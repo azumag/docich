@@ -720,10 +720,32 @@ class GatewayTests(unittest.TestCase):
         status=subprocess.check_output(['git','-C',self.doc,'status','--porcelain','--untracked-files=no','--ignore-submodules=all'],text=True)
         self.assertEqual(status,'')
 
-    def test_docich_git_deploy_refuses_tracked_drift(self):
+    def test_docich_git_deploy_preserves_and_converges_tracked_drift(self):
+        # Owner decision 2026-12-24: drift must not block a deploy.
         sha,bundle=self.make_docich_bundle()
         self.assertEqual(self.call(f'upload docich production {sha}',bundle).returncode,0)
+        self.assertEqual(self.call(f'bootstrap docich production {sha}').returncode,0)
         (self.doc/'app.py').write_text('manual-hotfix\n')
+        p=self.call(f'deploy docich production {sha}')
+        self.assertEqual(p.returncode,0,p.stderr.decode())
+        self.assertEqual((self.doc/'app.py').read_text(),'v2\n')
+        drift=json.loads(p.stdout.decode())['drift_preserved']
+        self.assertEqual((drift['count'],drift['paths']),(1,['checkout/app.py']))
+        saved=self.state/'drift-preserved'/drift['id']
+        self.assertEqual((saved/'0000.bin').read_text(),'manual-hotfix\n')
+        self.assertEqual((saved/'0000.bin').stat().st_mode&0o777,0o600)
+
+    def _unreviewed_commit(self):
+        """An out-of-band commit on production still refuses every deploy."""
+        (self.doc/'app.py').write_text('manual-hotfix\n')
+        subprocess.run(['git','-C',self.doc,'-c','user.email=t@example.com','-c','user.name=T',
+                        'commit','-qam','out-of-band'],check=True)
+
+    def test_docich_git_deploy_refuses_unreviewed_commit(self):
+        sha,bundle=self.make_docich_bundle()
+        self.assertEqual(self.call(f'upload docich production {sha}',bundle).returncode,0)
+        self.assertEqual(self.call(f'bootstrap docich production {sha}').returncode,0)
+        self._unreviewed_commit()
         p=self.call(f'deploy docich production {sha}')
         self.assertNotEqual(p.returncode,0)
         self.assertEqual((self.doc/'app.py').read_text(),'manual-hotfix\n')
@@ -737,7 +759,7 @@ class GatewayTests(unittest.TestCase):
         sha,bundle=self.make_docich_bundle()
         self.assertEqual(self.call(f'upload docich production {sha}',bundle).returncode,0)
         self.assertEqual(self.call(f'bootstrap docich production {sha}').returncode,0)
-        (self.doc/'app.py').write_text('manual-hotfix\n')
+        self._unreviewed_commit()
         p=self.call(f'deploy docich production {sha}')
         self.assertNotEqual(p.returncode,0)
         err=p.stderr.decode()
@@ -752,12 +774,12 @@ class GatewayTests(unittest.TestCase):
         sha,bundle=self.make_docich_bundle()
         self.assertEqual(self.call(f'upload docich production {sha}',bundle).returncode,0)
         self.assertEqual(self.call(f'bootstrap docich production {sha}').returncode,0)
-        (self.doc/'app.py').write_text('manual-hotfix\n')
+        self._unreviewed_commit()
         self.assertNotEqual(self.call(f'deploy docich production {sha}').returncode,0)
         p=self.call(f'status docich production {sha}')
         self.assertEqual(p.returncode,0,p.stderr.decode())
         self.assertEqual(json.loads(p.stdout.decode()).get('last_deploy_reject'),'tracked_vm_drift')
-        (self.doc/'app.py').write_text('v1\n')
+        subprocess.run(['git','-C',self.doc,'reset','-q','--hard','HEAD~1'],check=True)
         self.assertEqual(self.call(f'deploy docich production {sha}').returncode,0)
         p=self.call(f'status docich production {sha}')
         self.assertIsNone(json.loads(p.stdout.decode()).get('last_deploy_reject'))
@@ -770,7 +792,7 @@ class GatewayTests(unittest.TestCase):
         sha,bundle=self.make_docich_bundle()
         self.assertEqual(self.call(f'upload docich production {sha}',bundle).returncode,0)
         self.assertEqual(self.call(f'bootstrap docich production {sha}').returncode,0)
-        (self.doc/'app.py').write_text('manual-hotfix\n')
+        self._unreviewed_commit()
         self.assertNotEqual(self.call(f'deploy docich production {sha}').returncode,0)
         other='0'*40
         p=self.call(f'status docich production {other}')

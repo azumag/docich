@@ -308,9 +308,13 @@ jobs:
           python3 - "$out" >> "$GITHUB_OUTPUT" <<'PY'
           import json, re, sys
           try:
-              proj = json.loads(sys.argv[1]).get('projection') or {}
+              result = json.loads(sys.argv[1])
+              proj = result.get('projection') or {}
+              drift = result.get('drift_preserved') or {}
           except (ValueError, AttributeError):
-              proj = {}
+              proj, drift = {}, {}
+          if isinstance(drift, dict) and drift.get('count'):
+              print(f"::warning::Live drift was preserved and converged: {int(drift['count'])} file(s); see drift_preserved in the deploy output.", file=sys.stderr)
           if not isinstance(proj, dict):
               proj = {}
           status = proj.get('status') if proj.get('status') == 'applied' else ''
@@ -474,9 +478,13 @@ jobs:
           python3 - "$out" >> "$GITHUB_OUTPUT" <<'PY'
           import json, re, sys
           try:
-              proj = json.loads(sys.argv[1]).get('projection') or {}
+              result = json.loads(sys.argv[1])
+              proj = result.get('projection') or {}
+              drift = result.get('drift_preserved') or {}
           except (ValueError, AttributeError):
-              proj = {}
+              proj, drift = {}, {}
+          if isinstance(drift, dict) and drift.get('count'):
+              print(f"::warning::Live drift was preserved and converged: {int(drift['count'])} file(s); see drift_preserved in the deploy output.", file=sys.stderr)
           if not isinstance(proj, dict):
               proj = {}
           status = proj.get('status') if proj.get('status') == 'applied' else ''
