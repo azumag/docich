@@ -1033,10 +1033,36 @@ def test_generated_array_drops_empty_items_but_keeps_content():
     assert result.record["topic"]["transportRoutes"] == ["海路"]
 
 
+def test_overlong_array_item_is_compactly_clipped_without_extra_repair():
+    payload = {**_generation_payload(), "transportRoutes": ["あ" * 201]}
+
+    result = produce_record(
+        CORNER_ID, env=_env(), agents=AGENTS,
+        collector=_collector(), generator=_generator(output=payload), clock=lambda: 1000.0,
+    )
+
+    assert result.status == "ok"
+    item = result.record["topic"]["transportRoutes"][0]
+    assert len(item) == 200
+    assert item.endswith("…")
+
+
+def test_overlong_array_item_clipping_preserves_the_leading_sentence():
+    sentence = "確かめられた事実です。" + "補足です。" * 100
+    payload = {**_generation_payload(), "transportRoutes": [sentence]}
+
+    result = produce_record(
+        CORNER_ID, env=_env(), agents=AGENTS,
+        collector=_collector(), generator=_generator(output=payload), clock=lambda: 1000.0,
+    )
+
+    assert result.status == "ok"
+    assert result.record["topic"]["transportRoutes"] == ["確かめられた事実です。…"]
+
+
 @pytest.mark.parametrize("field,value", (
     ("region", ""),
     ("region", "あ" * 1601),
-    ("transportRoutes", ["あ" * 201]),
 ))
 def test_invalid_text_is_reported_without_spending_extra_repairs(field, value):
     invalid = json.dumps({**_generation_payload(), field: value}, ensure_ascii=False)

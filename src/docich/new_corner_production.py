@@ -167,6 +167,61 @@ class _ThemeFailure(Exception):
         self.status = status
 
 
+def _compact_generated_item(value: object, *, maximum: int) -> str:
+    """Normalize one generated array item, clipping only excess length.
+
+    The broadcast contract needs atomic labels/phrases, but weak draft models
+    sometimes turn one item into a long explanatory sentence.  Dropping the
+    whole draft for that shape failure is worse than keeping the leading
+    clause: no facts are added, and the ellipsis makes the truncation visible.
+    Empty items remain the caller's concern and URLs remain forbidden even
+    when they would have been clipped away.
+    """
+    if not isinstance(value, str):
+        raise ValueError("invalid_output")
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in value):
+        value = " ".join("".join(
+            " " if ord(ch) < 32 or ord(ch) == 127 else ch for ch in value
+        ).split())
+    text = " ".join(value.split())
+    if not text:
+        raise ValueError("invalid_output")
+    lowered = text.lower()
+    if "https://" in lowered or "http://" in lowered:
+        raise ValueError("invalid_output")
+    if len(text) <= maximum:
+        return text
+
+    room = maximum - 1
+    prefix = text[:room].rstrip()
+    sentence_positions = [
+        position for mark in "。！？!?"
+        if (position := prefix.find(mark)) >= 0
+    ]
+    first_sentence_end = min(sentence_positions) if sentence_positions else -1
+    last_sentence_end = max(
+        [position for mark in "。！？!?" if (position := prefix.rfind(mark)) >= 0],
+        default=-1,
+    )
+    clause_end = max(
+        max(prefix.rfind(mark) for mark in "、,，;；:："),
+        prefix.rfind(" "),
+    )
+    cut = -1
+    if first_sentence_end >= 8:
+        cut = first_sentence_end + 1
+    elif last_sentence_end >= max(24, room // 2):
+        cut = last_sentence_end + 1
+    elif clause_end >= max(16, room // 3):
+        cut = clause_end + 1
+    if cut > 0:
+        prefix = prefix[:cut].rstrip(" 、,，;；:：")
+    compact = prefix + "…"
+    if len(compact) > maximum:
+        raise ValueError("invalid_output")
+    return compact
+
+
 def _strict_text(value: object, *, maximum: int) -> str:
     if not isinstance(value, str):
         raise ValueError("invalid_output")
@@ -669,9 +724,7 @@ def _generated_from_data(data, keys: Sequence[str]) -> dict[str, object]:
                     raise ValueError("invalid_output")
                 if not entry.strip():
                     continue
-                text = _text(entry, maximum=MAX_GENERATED_ITEM_CHARS)
-                if "https://" in text or "http://" in text:
-                    raise ValueError("invalid_output")
+                text = _compact_generated_item(entry, maximum=MAX_GENERATED_ITEM_CHARS)
                 if text not in items:
                     items.append(text)
             if not items:
@@ -756,12 +809,12 @@ def _invalid_output_reason(raw: object, keys: Sequence[str]) -> str:
                         return "wrong_type"
                     if not entry.strip():
                         continue
+                    if "https://" in entry.lower() or "http://" in entry.lower():
+                        return "unsafe_url"
                     try:
-                        text = _text(entry, maximum=MAX_GENERATED_ITEM_CHARS)
+                        text = _compact_generated_item(entry, maximum=MAX_GENERATED_ITEM_CHARS)
                     except (TypeError, UnicodeError, ValueError):
                         return "invalid_text"
-                    if "https://" in text or "http://" in text:
-                        return "unsafe_url"
                     if text not in items:
                         items.append(text)
                 if not items:
