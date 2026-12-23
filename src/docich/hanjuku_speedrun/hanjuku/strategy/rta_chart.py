@@ -253,11 +253,19 @@ def note_departure(mem, general, source, target):
         'target': target, 'due': round(_cells(mem.get('chapter') or 0, source, target) * OBSERVATIONS_PER_CELL) + MARCH_MARGIN}}
 
 
+QUIET_OBSERVATIONS = 2      # a settle wait after a press is shorter than this
+
+
+def waiting(mem) -> bool:
+    """Whether the map only waits, so ``flows.fast_forward`` holds L+R."""
+    count = mem.get('_input_silence_count')
+    return type(count) is int and count >= QUIET_OBSERVATIONS
+
+
 def tick(mem):
     """One free-map observation: menus stop the field clock, so only these count."""
     if marches(mem):
-        from docich.hanjuku_speedrun.hanjuku.flows import fast_forward
-        passed = 2 if fast_forward.waiting(mem) else 1      # L+R doubles the field clock
+        passed = 2 if waiting(mem) else 1      # L+R doubles the field clock
         mem['rta_marches'] = {g: {**row, 'due': row['due'] - passed}
                               for g, row in marches(mem).items() if row['due'] > passed}
 

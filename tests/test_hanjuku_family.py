@@ -185,3 +185,14 @@ def test_allowlist_entries_still_exist():
         assert any(raw.strip() == line for raw in path.read_text(encoding="utf-8").splitlines()), (
             f"stale ALLOWED_LITERALS entry for {rel}: {line!r} ({reason})"
         )
+
+
+def test_the_corner_loop_uses_each_games_own_recap_module():
+    # The loop imported the original's module for both corners: its identity
+    # check refused every speedrun tick, so no chapter recap was ever spoken
+    # (g1841, 2026-12-24).
+    from docich import retro_corner
+    source = Path(retro_corner.__file__).read_text(encoding="utf-8")
+    assert "from . import hanjuku_periodic" not in source
+    identity = {"game": "hanjuku-speedrun", "runtime_id": "g1-abcdef12", "generation": 1, "lease_id": "lease"}
+    assert module("hanjuku-speedrun", "hanjuku_periodic").checked_identity(identity) == identity
