@@ -21235,13 +21235,14 @@ def _corner_monitor_projection(entry):
 # Corners entries that never stub individually: ``game_switch`` is the
 # identity of what is actually on screen, ``corner_rotation`` is the
 # ledger an operator opens diagnostics to check when the rotation wedges,
-# and ``new_corner_prepare`` is the fixed preflight outcome for a view whose
-# runtime evidence is rolled back with the failed start. All are bounded and
-# small, so the whole-section drop keeps them inside the omission marker too
-# (#3149): a fat envelope that still cannot fit must not blank the switch
-# identity, the failed-corner ledger, and that start-failure evidence at the
-# same time.
-_CORNER_HARD_KEEP = ("game_switch", "corner_rotation", "new_corner_prepare")
+# ``soren_game`` is the fixed board/runner liveness evidence used to tell a
+# frozen match from a stopped one, and ``new_corner_prepare`` is the fixed
+# preflight outcome for a view whose runtime evidence is rolled back with
+# the failed start. All are bounded and small, so the whole-section drop
+# keeps them inside the omission marker too (#3149): a fat envelope that
+# still cannot fit must not blank the switch identity, the failed-corner
+# ledger, board liveness, and that start-failure evidence at the same time.
+_CORNER_HARD_KEEP = ("game_switch", "corner_rotation", "soren_game", "new_corner_prepare")
 
 
 def _section_omission_stub(key, value):
