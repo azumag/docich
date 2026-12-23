@@ -60,11 +60,11 @@ def _missing(mem, general) -> bool:
     world = mem.get('world') or {}
     complete = world.get('garrison') or {}
     partial = world.get('garrison_partial') or {}
+    if general in (mem.get('generals_lost') or ()):
+        return True
     if any(isinstance(names, (list, tuple)) and general in names
            for names in (*complete.values(), *partial.values())):
         return False
-    if general in (mem.get('generals_lost') or ()):
-        return True
     if general in (world.get('general_location_unknown') or ()):
         return False
     if any(isinstance(row, dict) and row.get('general') == general

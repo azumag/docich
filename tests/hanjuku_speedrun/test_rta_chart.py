@@ -291,6 +291,8 @@ def test_chapter_two_without_venus_lets_the_mechanical_plan_attack():
     mem['generals_lost'] = [venus]
     assert rta_chart.param(mem, 'chart_only') is False        # confirmed gone
     mem['world']['garrison']['ハドリバーグ'] = [venus]
+    assert rta_chart.param(mem, 'chart_only') is False        # a stale write-back does not heal loss
+    mem['generals_lost'] = []
     assert rta_chart.param(mem, 'chart_only')
 
 
