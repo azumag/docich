@@ -10955,6 +10955,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2237-speedrun-winning-trade",
             "hanjuku-chart-v2238-speedrun-even-eggless",
             "hanjuku-chart-v2239-speedrun-push-position",
+            "hanjuku-chart-v2240-speedrun-egg-zone",
             "hanjuku-chart-v2176-recall-arrival-read",
             "hanjuku-chart-v2175-zero-power-skills",
             "hanjuku-chart-v2159-dark-eggman-melee",

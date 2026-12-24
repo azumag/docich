@@ -2918,7 +2918,7 @@ def _strong_general_level_melee(cur):
 
 MELEE_FRONT_START = 131       # both armies at their starting places
 MELEE_FRONT_SHIFT = 25        # this far from the start one side is being pushed
-CLASH_REACH = 40              # dots one exchange may move the front to the left
+CLASH_ZONE_MARGIN = 8         # reading and rounding error of the predicted contact
 
 
 def _front_shift(cur):
@@ -2927,17 +2927,44 @@ def _front_shift(cur):
     return MELEE_FRONT_START - front if type(front) is int else None
 
 
-def _clash_egg_out_of_reach(mem, cur):
-    """The next clash cannot happen where the enemy's egg check looks.
+def _egg_push_risk(mem, cur, triggers):
+    """Whether mashing now carries the next exchange into his egg checks.
 
-    gcgx: a clash triggers his egg only with the general at X <= chapter*4+32,
-    and he stands one rank behind the front. Standing still far from there
-    only let him push us back (g1841 ヘスティア 25 vs エシャロット 23).
+    Owner 2026-12-24: generals who check the clash, the wall or both keep the
+    egg while they are not pushed all the way; how far depends on the chapter.
+    EggHero analysis (GS_GenBat, GS_EggAI): the armies close in proportion to
+    their acceleration and meet 24 dots apart. On that contact he looks at his
+    X (<= chapter*4+32); thrown back 62-137 dots into the wall at X 4 he loses
+    4 HP and looks at the rest (< chapter+3, or a multiple of 4). Dead is safe.
+    None: the position or the checks are unknown, the blind rule decides.
     """
     from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
-    chapter, front = (mem or {}).get('chapter'), cur.get('melee_front')
-    return (rta_chart.enabled() and type(chapter) is int and type(front) is int
-            and front - CLASH_REAR_OFFSET - CLASH_REACH > chapter * 4 + 32)
+    chapter, fronts = (mem or {}).get('chapter'), cur.get('melee_fronts')
+    ally = reference.general_strength('しゅじんこう' if cur.get('ally') == NAME else cur.get('ally'))
+    enemy = reference.general_strength(cur.get('enemy'))
+    hp = cur.get('enemy_hp')
+    if (not rta_chart.enabled() or type(chapter) is not int or not fronts or ally is None or enemy is None
+            or triggers.has_egg is not True or type(hp) is not int or hp <= 0):
+        return None
+    current = cur.get('card_soldiers_current') is True
+    ours, theirs = ((n if current and type(n) is int else 0)
+                    for n in (cur.get('ally_soldiers'), cur.get('enemy_soldiers')))
+    push, resist = 2 * ours + CLASH_MASH_MAX + 16 + ally[1], 2 * theirs + 16 + enemy[1]
+    gap = max(0, fronts[1] - fronts[0] - CLASH_GAP)
+    contact = fronts[0] + gap * resist // (push + resist)
+    back = _backoff_dots(ours, theirs, ally[1]) or CLASH_BACKOFF_DOTS[10]
+    hit = max(3, (ally[1] + max(5, enemy[1] // 4 + 4)) // 4 + 2)
+    after = hp - hit - EGG_WALL_DAMAGE
+    risk = None
+    if hp > hit:
+        if triggers.clash_position is not False and contact <= chapter * 4 + 32 + CLASH_ZONE_MARGIN:
+            risk = 'clash'
+        elif contact - back <= CLASH_LEFT_WALL + CLASH_ZONE_MARGIN and after > 0 and (
+                triggers.wall_critical is not False and after < chapter + 3
+                or triggers.wall_mod4 is not False and after % 4 == 0):
+            risk = 'wall'
+    return {'risk': risk, 'contact_x': contact, 'clash_line': chapter * 4 + 32,
+            'thrown_to': contact - back, 'hp_after_wall': after}
 
 
 def _winning_trade(cur):
