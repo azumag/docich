@@ -1345,17 +1345,78 @@ SYS_TMP_ROOT_FILE_ALLOCATED_BUCKETS = (
     "gte_16m",
 )
 SYS_TMP_JSON_DEPTH_KEYS = ("root", "depth1", "deeper")
+SYS_TMP_ROOT_JSON_ARTIFACT_TOKENS = (
+    "tsuitate",
+    "ab",
+    "exp",
+    "lab",
+    "devin",
+    "dsh",
+    "eval",
+    "audit",
+    "evidence",
+    "decisions",
+    "events",
+    "checkpoint",
+    "hanjuku",
+    "soren",
+    "soren91",
+    "nethack",
+    "docich",
+    "session",
+    "message",
+    "part",
+    "boss",
+    "chart",
+    "rta",
+    "run",
+    "game",
+    "state",
+    "manifest",
+    "snapshot",
+    "export",
+    "capture",
+    "probe",
+    "candidate",
+    "trial",
+    "seed",
+    "iteration",
+    "variant",
+    "baseline",
+    "final",
+    "live",
+    "independent",
+    "verification",
+    "verify",
+    "result",
+    "report",
+    "summary",
+    "artifact",
+    "request",
+    "response",
+    "prompt",
+    "output",
+    "trace",
+    "invocation",
+    "tool",
+    "opencode",
+    "claude",
+    "codex",
+)
 SYS_TMP_ROOT_JSON_NAME_FEATURES = (
-    "uuid_like",
-    "timestamped",
-    "decimal",
-    "hex",
-    "random_tail",
-    "snake_words",
-    "kebab_words",
-    "single_token",
-    "separated_mixed",
-    "other",
+    tuple(f"token_{token}" for token in SYS_TMP_ROOT_JSON_ARTIFACT_TOKENS)
+    + (
+        "uuid_like",
+        "timestamped",
+        "decimal",
+        "hex",
+        "random_tail",
+        "snake_words",
+        "kebab_words",
+        "single_token",
+        "separated_mixed",
+        "other",
+    )
 )
 SYS_TMP_ROOT_JSON_NAME_CROSSTAB_KEEP = 12
 SYS_TMP_ROOT_DIR_ENTRY_BUCKETS = (
@@ -1452,6 +1513,11 @@ def _sys_tmp_root_json_name_feature(filename):
         return "other"
     if _SYS_TMP_UUID_LIKE_RE.fullmatch(stem):
         return "uuid_like"
+    first_token_match = re.match(r"[a-z0-9]+", stem.lower())
+    if first_token_match is not None:
+        token = first_token_match.group(0)
+        if token in SYS_TMP_ROOT_JSON_ARTIFACT_TOKENS:
+            return f"token_{token}"
     if _SYS_TMP_JSON_TIMESTAMP_RE.search(stem):
         return "timestamped"
     if re.fullmatch(r"[0-9]+", stem):
