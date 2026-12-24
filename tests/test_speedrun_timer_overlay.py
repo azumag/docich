@@ -418,6 +418,15 @@ def test_speedrun_work_goes_to_the_lower_card_not_the_top_banner(overlay_url, me
             assert sum("作業中バナー" in title for title in titles) == 1
             assert await page.locator(
                 "#toast-grid .toast .toast-body").first.inner_text() == "検証しています"
+            assert "work" in ((await page.locator(
+                "#toast-grid .toast").first.get_attribute("class")) or "")
+            work_style = await page.locator("#toast-grid .toast").first.evaluate(
+                "(el) => { const s = getComputedStyle(el);"
+                " return [s.backgroundColor, s.borderColor]; }")
+            other_style = await page.locator("#toast-grid .toast").nth(1).evaluate(
+                "(el) => { const s = getComputedStyle(el);"
+                " return [s.backgroundColor, s.borderColor]; }")
+            assert work_style != other_style
             assert await page.locator("#work").evaluate(TOP_WORK) == "none"
             assert "作業中" not in await page.locator("#top-rail").inner_text()
             shown = "#speedrun-timer" if measuring else "#summary"

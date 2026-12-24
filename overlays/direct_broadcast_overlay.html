@@ -655,6 +655,12 @@ html, body { color: #deedf7; font-family: "Noto Sans JP", "Segoe UI", sans-serif
 .toast.live-trade .toast-title { color: #fde68a; font-weight: 700; }
 .toast.live-trade .toast-time { color: #f6c564; }
 .toast.live-trade .toast-body { color: #fef3c7; }
+/* Speedrun work card: warm amber so it stands apart from the blue LIVE STATUS cards. */
+.toast.work { background: #2a1a06; border-color: #d97706; }
+.toast.work .toast-head { background: rgba(245, 158, 11, .18); border-bottom-color: #b46918; color: #fcd34d; }
+.toast.work .toast-title { color: #fde68a; font-weight: 700; }
+.toast.work .toast-time { color: #f6c564; }
+.toast.work .toast-body { color: #fef3c7; }
 /* Live cards also carry troop/garrison/order observations absent from the mock.
    Let the card claim its measured height rather than crop it at 390px. */
 html[data-hanjuku-active="1"] .feed-panel.panel-g { flex: 0 0 auto; }
@@ -4020,7 +4026,7 @@ html[data-soren-pip="1"] .ops-dashboard.micro .dash-kpi-value { font-size: 12px;
     const workState = state?.notifications?.work || {};
     if (!workState.active || !speedrunOnAir()) return [];
     return [{
-      category: 'system',
+      category: 'work',
       title: `⚙ ${workState.title || 'システム作業中'}`,
       body: workState.body || '',
       liveStatus: true,
