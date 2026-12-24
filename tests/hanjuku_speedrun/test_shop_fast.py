@@ -21,7 +21,8 @@ def test_the_month_buys_lots_of_the_short_kinds_only(ready):  # noqa: F811
     header = listing(617, ROWS).header
     b.plan_bargains(ready, ready['shop'], header, listed=dict(ROWS))
     items = ready['shop']['items']
-    assert items == [['リューキーシ', 2], ['ノリウツール', 3]]
+    # Nine of the dear kind are plenty; the short cheap one is filled up to its goal.
+    assert items == [['ノリウツール', 14]]
     for name, qty in items:
         assert b.merchant_card_spendable(ready, ready['shop'], header, name, dict(ROWS)[name]) >= qty * dict(ROWS)[name]
 
