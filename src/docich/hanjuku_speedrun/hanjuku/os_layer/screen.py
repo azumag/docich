@@ -1211,10 +1211,40 @@ def _melee_fronts(frame: Frame) -> tuple[int, int] | None:
                         columns[side].append(at // 3)
                     at = row.find(ink, at + 1)
     ours, theirs = (sorted(xs) for xs in columns)
-    if any(not MELEE_MIN_INK <= len(xs) <= MELEE_MAX_INK for xs in (ours, theirs)):
+    if not MELEE_MIN_INK <= len(ours) <= MELEE_MAX_INK or len(theirs) > MELEE_MAX_INK:
         return None
     # Quantiles: a soldier knocked out of the ranks flies across the field.
-    return theirs[len(theirs) * 9 // 10] - 13, ours[len(ours) // 10] - 2
+    front = ours[len(ours) // 10] - 2
+    # Our own general wears the enemy soldiers' green. With ヘスティア alone it
+    # was all that was left of "his army", so her front was read at 172, 154 and
+    # 149 while she stood at 10, 19 and 5 (g1841 2026-12-24 20:28:54).
+    left = [x for x in theirs if x < front - MELEE_OWN_GAP]
+    if len(left) >= MELEE_LONE_INK:
+        return left[len(left) * 9 // 10] - 13, front
+    lone = _melee_lone_front(frame, front)
+    return None if lone is None else (lone, front)
+
+
+MELEE_OWN_GAP = 4               # an enemy ink closer than this to our front is ours
+MELEE_LONE_INK = 60             # a soldier alone shows about 80 pixels of the army's inks
+MELEE_FLOOR_PIXELS = 150        # a tone this frequent on the band is floor, not a sprite
+
+
+def _melee_lone_front(frame: Frame, front: int) -> int | None:
+    """Left edge of the enemy general standing without soldiers, whatever he wears."""
+    band = frame.rgb[MELEE_BAND[0] * 768:MELEE_BAND[1] * 768]
+    tones = collections.Counter(band[i:i + 3] for i in range(0, len(band), 3))
+    floor = {tone for tone, count in tones.items() if count > MELEE_FLOOR_PIXELS}
+    rows = range(MELEE_BAND[1] - MELEE_BAND[0])
+    start = None
+    for x in range(max(0, front)):
+        if sum(band[(y * 256 + x) * 3:(y * 256 + x) * 3 + 3] not in floor for y in rows) >= 3:
+            start = x if start is None else start
+            if x - start >= 9:
+                return start
+        else:
+            start = None
+    return None
 
 
 def _battle_speech(frame: Frame) -> bool:
