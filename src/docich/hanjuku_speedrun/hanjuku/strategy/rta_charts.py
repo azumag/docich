@@ -428,7 +428,7 @@ RULES = {
               'cards': ('ブラッキー', 'クースカン', 'ファバード')},
          )},
         *(
-            {'id': f'5-retake-{number}', 'when': {'lost': (castle,)},
+            {'id': f'5-retake-{number}', 'when': {'lost': (castle,), 'boss_open': False},
              'send': (
                  {'general': '*', 'source': '*', 'target': castle,
                   'cards': ('ブラッキー', 'クースカン', 'ファバード')},
@@ -514,7 +514,7 @@ RULES = {
               'cards': ('ブラッキー', 'クースカン', 'ファバード')},
          )},
         *(
-            {'id': f'6-retake-{number}', 'when': {'lost': (castle,)},
+            {'id': f'6-retake-{number}', 'when': {'lost': (castle,), 'boss_open': False},
              'send': (
                  {'general': '*', 'source': '*', 'target': castle,
                   'cards': ('ブラッキー', 'クースカン', 'ファバード')},
