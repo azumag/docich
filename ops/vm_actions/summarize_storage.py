@@ -730,6 +730,8 @@ def render(data):
             json_files = _uint(item, "json_files")
             json_allocated = _uint(item, "json_allocated_bytes")
             incomplete_trees = _uint(item, "incomplete_trees")
+            same_user_trees = _uint(item, "same_user_trees")
+            same_user_allocated = _uint(item, "same_user_allocated_bytes")
             depth_stats = {
                 depth: (_uint(item, f"exact_json_{depth}_files"),
                         _uint(item, f"exact_json_{depth}_allocated_bytes"))
@@ -747,10 +749,11 @@ def render(data):
                         _uint(age_item, "trees"), _uint(age_item, "allocated_bytes"))
             if trees or allocated or json_files or json_allocated:
                 tail_rows.append((feature, trees, allocated, json_files, json_allocated,
-                                  incomplete_trees, depth_stats, fixed_age_buckets))
+                                  incomplete_trees, same_user_trees, same_user_allocated,
+                                  depth_stats, fixed_age_buckets))
         tail_rows.sort(key=lambda item: (-item[2], -item[4], -item[1], item[0]))
         rank = 0
-        for feature, trees, allocated, json_files, json_allocated, incomplete_trees, depth_stats, age_buckets in tail_rows[:SYS_TMP_RANDOM_TAIL_RANK_LIMIT]:
+        for feature, trees, allocated, json_files, json_allocated, incomplete_trees, same_user_trees, same_user_allocated, depth_stats, age_buckets in tail_rows[:SYS_TMP_RANDOM_TAIL_RANK_LIMIT]:
             rank += 1
             parts.append(f"sys_tmp_tail_feature{rank}={feature}")
             parts.append(f"sys_tmp_tail_feature{rank}_trees={trees}")
@@ -758,6 +761,8 @@ def render(data):
             parts.append(f"sys_tmp_tail_feature{rank}_json_files={json_files}")
             parts.append(f"sys_tmp_tail_feature{rank}_json_bytes={json_allocated}")
             parts.append(f"sys_tmp_tail_feature{rank}_incomplete={incomplete_trees}")
+            parts.append(f"sys_tmp_tail_feature{rank}_same_user_trees={same_user_trees}")
+            parts.append(f"sys_tmp_tail_feature{rank}_same_user_bytes={same_user_allocated}")
             for depth in SYS_TMP_JSON_DEPTH_KEYS:
                 depth_files, depth_allocated = depth_stats[depth]
                 parts.append(f"sys_tmp_tail_feature{rank}_exact_json_{depth}_files={depth_files}")
@@ -780,14 +785,18 @@ def render(data):
             referenced_trees = _uint(item, "referenced_trees")
             referenced_allocated = _uint(item, "referenced_allocated_bytes")
             complete = item.get("scan_complete") is True
+            scope = item.get("process_scope")
+            if scope != "same_user":
+                continue
             if trees or allocated or referenced_trees or referenced_allocated:
                 reference_rows.append((feature, trees, allocated, referenced_trees,
-                                       referenced_allocated, complete))
+                                       referenced_allocated, complete, scope))
         reference_rows.sort(key=lambda item: (-item[2], -item[3], -item[1], item[0]))
         reference_rank = 0
-        for feature, trees, allocated, referenced_trees, referenced_allocated, complete in reference_rows[:SYS_TMP_TAIL_REFERENCE_RANK_LIMIT]:
+        for feature, trees, allocated, referenced_trees, referenced_allocated, complete, scope in reference_rows[:SYS_TMP_TAIL_REFERENCE_RANK_LIMIT]:
             reference_rank += 1
             parts.append(f"sys_tmp_tail_reference{reference_rank}={feature}")
+            parts.append(f"sys_tmp_tail_reference{reference_rank}_scope={scope}")
             parts.append(f"sys_tmp_tail_reference{reference_rank}_complete={int(complete)}")
             parts.append(f"sys_tmp_tail_reference{reference_rank}_trees={trees}")
             parts.append(f"sys_tmp_tail_reference{reference_rank}_bytes={allocated}")

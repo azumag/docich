@@ -2006,11 +2006,16 @@ def _scan_sys_tmp_root_census(path, *, now=None, proc_root=None):
                     tail_feature = _sys_tmp_random_tail_feature(entry.name)
                     tail_item = result["other_dir_tail_features"].setdefault(
                         tail_feature, {"trees": 0, "allocated_bytes": 0,
+                                       "same_user_trees": 0,
+                                       "same_user_allocated_bytes": 0,
                                        "incomplete_trees": 0, "json_files": 0,
                                        "json_allocated_bytes": 0,
                                        "age_buckets": {}})
                     tail_item["trees"] += 1
                     tail_item["allocated_bytes"] += tree_allocated
+                    if st.st_uid == os.geteuid():
+                        tail_item["same_user_trees"] += 1
+                        tail_item["same_user_allocated_bytes"] += tree_allocated
                     if tail_feature in SYS_TMP_TAIL_REFERENCE_FEATURES:
                         tail_reference_candidates.setdefault(tail_feature, {})[
                             os.fsencode(entry.path)] = tree_allocated
@@ -2117,6 +2122,7 @@ def _scan_sys_tmp_root_census(path, *, now=None, proc_root=None):
             max_proc_fds=SYS_TMP_TAIL_REFERENCE_MAX_PROC_FDS,
             own_pid=os.getpid(),
             euid=os.geteuid(),
+            same_user_only=True,
         )
         rows = result["other_dir_tail_references"]
         for tail_feature, roots in tail_reference_candidates.items():
@@ -2126,6 +2132,7 @@ def _scan_sys_tmp_root_census(path, *, now=None, proc_root=None):
                 "referenced_trees": 0,
                 "referenced_allocated_bytes": 0,
                 "scan_complete": references_complete,
+                "process_scope": "same_user",
             }
             for root in referenced:
                 if root not in roots:
@@ -2481,14 +2488,16 @@ def _sys_tmp_git_clean(path):
     return status.stdout == b""
 
 
-def _sys_tmp_reference_scan(roots, *, proc_root, max_proc_fds, own_pid, euid):
+def _sys_tmp_reference_scan(roots, *, proc_root, max_proc_fds, own_pid, euid, same_user_only=False):
     """Return ``(referenced, complete)`` for the byte paths in ``roots``.
 
     A root is referenced when any process cmdline contains it. cwd and fd are
     read only for processes owned by ``euid`` (the same scope as the tmp .so
     scanner and the reviewed shell helper's effective view); other users'
     cwd/fd are not readable and must not make the whole scan incomplete.
-    Fd overflow and a missing proc root return ``complete=False``.
+    With ``same_user_only`` even cmdline is limited to that same fixed uid
+    scope, which is appropriate for observability but too weak for deletion
+    gates. Fd overflow and a missing proc root return ``complete=False``.
     """
     referenced = set()
     complete = True
@@ -2508,6 +2517,15 @@ def _sys_tmp_reference_scan(roots, *, proc_root, max_proc_fds, own_pid, euid):
             if not proc_entry.name.isdigit() or int(proc_entry.name) == own_pid:
                 continue
             base = Path(proc_entry.path)
+            if same_user_only:
+                try:
+                    if proc_entry.stat(follow_symlinks=False).st_uid != euid:
+                        continue
+                except FileNotFoundError:
+                    continue
+                except OSError:
+                    complete = False
+                    continue
             try:
                 with open(base / "cmdline", "rb") as handle:
                     cmdline = handle.read(SYS_TMP_RECLAIM_PROC_CMDLINE_BYTES)
