@@ -1546,18 +1546,20 @@ def _scan_sys_tmp_dir_tree_bounded(path, *, max_entries, remaining_entries):
 def _scan_sys_tmp_root_census(path, *, now=None):
     """Classify every root child before the recursive byte scan can cap out.
 
-    Only fixed shape/feature/bucket names and counts are retained. No per-root
-    byte total is reported here: unknown root directory trees contribute only
-    to fixed allocated-size buckets, and aggregate recursive byte accounting
-    remains in ``fixed_shapes``. Directory age is explicitly the root entry
-    mtime, not a recursive newest-file scan. ``scan_complete`` describes the
-    root enumeration; truncated or unreadable per-tree measurements land in
-    the fixed ``incomplete`` bucket instead.
+    Only fixed shape/feature/bucket names, counts and feature-level byte
+    totals are retained. No per-root byte total is reported here: unknown root
+    directory trees contribute only to fixed allocated-size buckets and to
+    aggregate byte totals for the fixed name-feature family. Directory age is
+    explicitly the root entry mtime, not a recursive newest-file scan.
+    ``scan_complete`` describes the root enumeration; truncated or unreadable
+    per-tree measurements land in the fixed ``incomplete`` bucket instead.
     """
     result = {"scan_complete": True,
               "total_count": 0,
               "shapes": {},
               "other_dir_features": {},
+              "other_dir_feature_tree_bytes": {},
+              "other_dir_feature_tree_incomplete": {},
               "other_file_features": {},
               "other_dir_mtime_age_buckets": {},
               "other_file_age_buckets": {},
@@ -1608,6 +1610,12 @@ def _scan_sys_tmp_root_census(path, *, now=None):
                     )
                     remaining_tree_entries -= tree_entries
                     result["tree_scan_entries"] += tree_entries
+                    if tree_allocated:
+                        feature_bytes = result["other_dir_feature_tree_bytes"]
+                        feature_bytes[feature] = feature_bytes.get(feature, 0) + tree_allocated
+                    if not tree_complete:
+                        incomplete = result["other_dir_feature_tree_incomplete"]
+                        incomplete[feature] = incomplete.get(feature, 0) + 1
                     bucket = (_sys_tmp_root_dir_tree_allocated_bucket(tree_allocated)
                               if tree_complete else "incomplete")
                     buckets = result["other_dir_tree_allocated_buckets"]
