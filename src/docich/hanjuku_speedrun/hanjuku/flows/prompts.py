@@ -410,7 +410,7 @@ def _bijin_hold_fallback(screen: Screen, mem, guard, gold):
 BIJIN_HAIR = ((255, 189, 82), (189, 113, 32))   # her blond hair, light and shade
 BIJIN_HAIR_MIN = (10, 20)                       # measured 27-44 / 62-78 pixels, every other frame 0
 BIJIN_TURN_WAIT_MS = 40     # as in the menu batches
-BIJIN_TURN_GAP_MS = 250     # between the two page turns of one observation
+BIJIN_STAGE_LEASE = 3       # observations she stays the owner on an unreadable frame
 
 
 def bijin_on_stage(frame) -> bool:
@@ -439,22 +439,31 @@ def bijin_pace_step(screen: Screen, mem, *, visitor=False):
     settle avoided that at 9-10 s a page (2026-12-25 02:10:52-02:11:14). The
     refusal is always the lower row, and Down does nothing on a page of speech,
     so Down+A turns a page and refuses a choice that has just opened.
+
+    2026-12-25 02:37:04-02:37:11 she was still accepted (480 -> 475G): a frame
+    without her or the gold line got the generic bare A, and the second Down of
+    a batch would move an open cursor back up. So one Down+A per observation,
+    and the unreadable frames between her pages are hers too.
     """
+    pace, tick = mem.get('bijin_pace'), int(mem.get('tick') or 0)
+    if (not visitor and screen.kind == 'unknown' and isinstance(pace, dict)
+            and type(pace.get('tick')) is int and 0 <= tick - pace['tick'] <= BIJIN_STAGE_LEASE):
+        return ([pad('a')] if pace.get('accept') else
+                [pad('down'), {'type': 'wait', 'ms': BIJIN_TURN_WAIT_MS}, pad('a')])
     if (not visitor or _flow(mem).get('month_sub')
             or screen.kind not in ('text', 'unknown', 'yes_no')):
         mem.pop('bijin_pace', None)
         return None
     gold = _bijin_gold(screen)
     accept = gold is not None and gold >= BIJIN_MIN_GOLD and not _level_capped(mem)
-    if not isinstance(mem.get('bijin_pace'), dict):
-        mem['bijin_pace'] = {'accept': accept}
+    mem['bijin_pace'] = {'accept': accept, 'tick': tick}
+    if not isinstance(pace, dict):
         _record(mem, 'bijin_on_stage', screen=screen.kind,
                 observed_metric={'text': screen.text[-80:], 'gold': gold, 'accept': accept},
                 reason='美女の会話を送る。断る時は選択肢が急に開いても断りを選ぶよう下+Aで送る')
     if accept:
         return [pad('a')]        # her upper row, the default, is the wanted one
-    turn = [pad('down'), {'type': 'wait', 'ms': BIJIN_TURN_WAIT_MS}, pad('a')]
-    return [*turn, {'type': 'wait', 'ms': BIJIN_TURN_GAP_MS}, *turn]
+    return [pad('down'), {'type': 'wait', 'ms': BIJIN_TURN_WAIT_MS}, pad('a')]
 
 
 def bijin_guard_step(screen: Screen, mem, *, phase=None, visitor=False):
