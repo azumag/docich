@@ -6956,6 +6956,74 @@ def test_encoder_survives_the_size_budget():
     assert payload['encoder']['frames_sent'] == 1
 
 
+def _relay_tcp_row(remote, state, tx=0, rx=0, retr=0, uid=999, local='0100007F:9C40'):
+    return (f"  1: {local} {remote} {state} {tx:08X}:{rx:08X} "
+            f"00:00000000 {retr:08X} {uid} 0 12345\n")
+
+
+def _write_relay_proc(tmp_path, rows):
+    proc = tmp_path / 'proc'
+    (proc / 'net').mkdir(parents=True)
+    (proc / 'net' / 'tcp').write_text(
+        '  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n'
+        + ''.join(rows))
+    return proc
+
+
+def test_relay_egress_aggregates_only_dedicated_user_external_sockets(tmp_path):
+    module = load_collector()
+    proc = _write_relay_proc(tmp_path, [
+        _relay_tcp_row('08080808:01BB', '01', tx=4096, rx=128, retr=3),
+        _relay_tcp_row('08080808:0050', '02', tx=8192, retr=1),
+        _relay_tcp_row('08080808:01BB', '01', tx=999999, retr=99, uid=1000),
+        _relay_tcp_row('0100007F:01BB', '01', tx=999999, retr=99),
+        _relay_tcp_row('00000000:0000', '0A', tx=999999, retr=99),
+    ])
+    with mock.patch.object(module.pwd, 'getpwnam', return_value=mock.Mock(pw_uid=999)):
+        output = module._collect_relay_egress(proc)
+    assert output['status'] == 'ok' and output['scan_complete'] is True
+    assert output['connections'] == 2
+    assert output['established'] == 1 and output['connecting'] == 1
+    assert output['tx_queue_bytes_total'] == 12288
+    assert output['tx_queue_bytes_max'] == 8192
+    assert output['rx_queue_bytes_total'] == 128
+    assert output['rx_queue_bytes_max'] == 128
+    assert output['retransmissions_total'] == 4
+    assert output['retransmissions_max'] == 3
+    published = json.dumps(output)
+    assert '08080808' not in published and '01BB' not in published
+    assert '12345' not in published and '999' not in published
+
+
+def test_relay_egress_handles_tcp6_and_loopback(tmp_path):
+    module = load_collector()
+    proc = _write_relay_proc(tmp_path, [])
+    external6 = '20010DB8000000000000000000000001'
+    loopback6 = '00000000000000000000000001000000'
+    (proc / 'net' / 'tcp6').write_text(
+        '  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n'
+        + _relay_tcp_row(f'{external6}:01BB', '04', tx=64, retr=2,
+                         local='00000000000000000000000000000000:9C40')
+        + _relay_tcp_row(f'{loopback6}:01BB', '01', tx=999999, retr=99,
+                         local='00000000000000000000000001000000:9C40'))
+    with mock.patch.object(module.pwd, 'getpwnam', return_value=mock.Mock(pw_uid=999)):
+        output = module._collect_relay_egress(proc)
+    assert output['connections'] == 1 and output['closing'] == 1
+    assert output['tx_queue_bytes_total'] == 64
+    assert output['retransmissions_total'] == 2
+    assert external6 not in json.dumps(output)
+
+
+def test_relay_egress_reports_missing_inputs_without_addresses(tmp_path):
+    module = load_collector()
+    with mock.patch.object(module.pwd, 'getpwnam', side_effect=KeyError):
+        assert module._collect_relay_egress(tmp_path)['status'] == 'user_missing'
+    with mock.patch.object(module.pwd, 'getpwnam', return_value=mock.Mock(pw_uid=999)):
+        output = module._collect_relay_egress(tmp_path)
+    assert output['status'] == 'proc_unavailable'
+    assert output['connections'] == 0
+
+
 def test_hanjuku_chart_worker_projection_is_bounded(tmp_path):
     # #2936: the worker claim record and history tail must project fixed
     # classifications only -- request ids, digests and prompt text stay in

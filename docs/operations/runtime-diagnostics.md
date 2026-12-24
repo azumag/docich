@@ -158,7 +158,15 @@ cleanup の成功・対象の不存在・すべての読み取りの成功を保
   "encoder": {"schema_version": 1, "present": true, "readable": true,
               "source": "twica_common", "state": "running", "ready": true,
               "frames_sent": 123456, "fps": 29.97, "progress_age_sec": 2,
-              "out_time_sec": 98765, "reason": "ok"},
+              "out_time_sec": 98765, "output_bytes": 123456789,
+              "bitrate_kbps": 2500.5, "dup_frames": 0, "drop_frames": 0,
+              "speed": 1.0, "reason": "ok"},
+  "relay_egress": {"status": "ok", "scan_complete": true,
+                   "connections": 2, "established": 2, "connecting": 0,
+                   "closing": 0, "other_state": 0,
+                   "tx_queue_bytes_total": 0, "tx_queue_bytes_max": 0,
+                   "rx_queue_bytes_total": 0, "rx_queue_bytes_max": 0,
+                   "retransmissions_total": 0, "retransmissions_max": 0},
   "webui": {"unit_file": true, "unit_active": true, "unit_enabled": true,
             "main_pid": 1234, "n_restarts": 0, "served_port": 8787,
             "served_reachable": true, "served_matches_deployed": true,
@@ -418,11 +426,18 @@ cleanup の成功・対象の不存在・すべての読み取りの成功を保
   アダプタの `run/twica-common/pipeline.json` と Soren `direct_stream` の
   `tmp/state/direct_stream/status.json` で、fresh な方を優先する（TwiCa 5秒、
   direct_stream 15秒）。`state` / `ready` / `frames_sent` / `fps` /
-  `progress_age_sec` / `out_time_sec` のみを返し、`source` は
+  `progress_age_sec` / `out_time_sec` / `output_bytes` / `bitrate_kbps` /
+  `dup_frames` / `drop_frames` / `speed` のみを返し、`source` は
   `twica_common` / `direct_stream` / `none`。`reason` は `ok` / `absent` /
   `stale` / `unreadable` / `invalid_schema`。供給元の記録には配信設定と
   再接続先チャンネルが含まれるため、**allowlistの数値・enumキーだけを写し、
   元のdictは保持しない**。URL・キー・チャンネル名・PIDは出さない。
+- `relay_egress` は relay 専用ユーザー `soren-relay` が持つ非loopback TCP socket
+  を `/proc/net/tcp*` から固定集計する。対象unitは reviewed nginx / stunnel relay
+  だけなので、外部送出の滞留をencoder手前のloopback入力と分けて観測できる。
+  出力は接続数、state別件数、tx/rx queue bytes、retransmissionsの合計・最大だけで、
+  remote/local address、port、inode、PID、stream key、channel名は出さない。
+  `status` は `ok` / `user_missing` / `proc_unavailable`。
 - `game_switch_fifo` は `game-switch/requests` のreceiptを固定上限で読み、queued件数と
   FIFO先頭の operation/target/age だけを出す。`accepted`/`allocating` のまま止まった
   receiptは `pending`（最大5件、status/operation/target/generation/age のみ）として出す。
