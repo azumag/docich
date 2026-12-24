@@ -96,7 +96,6 @@ class ScanSysTmpTestArtifactsTest(unittest.TestCase):
             'broadcast-yield-test',
             'burial-evidence',
             'burial-evidence-cli',
-            'cdp-host-smoke',
             'docich-browser-owner',
             'docich-context',
             'docich-owned-broadcast',
@@ -111,6 +110,8 @@ class ScanSysTmpTestArtifactsTest(unittest.TestCase):
             'game-lifecycle-node-identity',
             'game-lifecycle-node-invalid',
             'game-observation',
+            'golden-docich-shadow',
+            'legacy-soviet-now',
             'paper-improve-overlay',
             's91-profile',
             's91-report',
@@ -159,11 +160,18 @@ class ScanSysTmpTestArtifactsTest(unittest.TestCase):
         )
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
-            positives = tuple(root / f'{prefix}-a1B2c3' for prefix in prefixes)
+            positives = tuple(
+                root / (f'{prefix}-abc123_x' if prefix in {
+                    'golden-docich-shadow', 'legacy-soviet-now'}
+                        else f'{prefix}-a1B2c3')
+                for prefix in prefixes)
             negatives = (
                 root / 'broadcast-yield-test-qweRT6',
                 root / 'broadcast-yield-test-a1B2c',
                 root / 'docich-shared-overlay-Z9y8x7_extra',
+                root / 'cdp-host-smoke-a1B2c3',
+                root / 'golden-docich-shadow-abc123_x9',
+                root / 'legacy-soviet-now-ABC123_x',
                 root / 'unreviewed-test-a1B2c3',
                 root / 'kick_daemon_test_pusher-a1B2c3',
                 root / 'soren91-critical-shots-move-a1B2c3',
