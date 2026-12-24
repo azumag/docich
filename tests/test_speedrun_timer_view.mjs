@@ -252,6 +252,21 @@ test('line two shows the PB segment time and falls back to segment best without 
   const unreached = cell(noPb, 2, 9_500);
   assert.equal(unreached.ref, '');
   assert.equal(unreached.refIsBest, false);
+
+  // Without PB, a confirmed split's delta falls back to the segment best.
+  const noPbNullDelta = timer({
+    current_index: 1,
+    splits: [{index: 0, end_index: 0, segment_ms: 9_000, cumulative_ms: 9_000,
+      verdict: 'gold', delta_ms: null}],
+    comparison: {pb_total_ms: null, pb_segments_ms: [], pb_cumulative_ms: [],
+      gold_segments_ms: [8_000, null, null, null, null, null,
+        null, null, null, null, null, null],
+      sum_of_best_ms: null},
+  });
+  const fallback = cell(noPbNullDelta, 0, 9_500);
+  assert.equal(fallback.ref, '0:00:08');
+  assert.equal(fallback.refIsBest, true);
+  assert.equal(fallback.delta, '+0:01.000');
 });
 
 test('a stale running timer freezes the elapsed and reports itself', () => {
