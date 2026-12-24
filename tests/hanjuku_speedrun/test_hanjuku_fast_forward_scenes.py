@@ -156,3 +156,19 @@ def test_the_enemys_own_box_gets_no_turn_hold(key):
 def test_other_inputs_and_screens_get_no_turn_hold(kind, actions):
     assert battle_menus.summon_turn_hold(
         attack_box(0, kind), {'_summon_turn_hold': True}, kind, actions) is actions
+
+
+def test_the_summon_fast_forward_records_its_owner():
+    # docich#7901: タイプライタ・演出文の早送りAは所有者ある入力なのに無記録で、
+    # blind_a_streak の検出器が無審査Aと誤計数した。発火ごとに所有者を記録する。
+    screen = native('summon-attack-line')
+    mem = {'battle': {'summon_scene': True}, '_records': []}
+    actions = battle_menus.summon_dialogue_pace(screen, mem, 'dialogue', screen.kind, [], 'x')
+    assert actions == [BATTLE]
+    owned = [r for r in mem['_records'] if r.get('decision') == 'summon_dialogue_fast_forward']
+    assert len(owned) == 1
+
+
+def test_summon_fast_forward_decision_is_in_the_blind_a_reviewed_list():
+    from docich.hanjuku_speedrun.hanjuku.month_audit import BLIND_A_REVIEWED_DECISIONS
+    assert 'summon_dialogue_fast_forward' in BLIND_A_REVIEWED_DECISIONS
