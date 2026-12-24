@@ -21391,6 +21391,16 @@ def _corner_monitor_projection(entry, corner_name=None):
 _CORNER_HARD_KEEP = (
     "game_switch", "corner_rotation", "soren_game", "new_corner_prepare", "trpg_ledger"
 )
+# The runtime alert is assembled from these scalar counters. Keeping them in
+# the hard-ceiling stub costs only a few hundred bytes and prevents a named
+# severity trigger (for example ai_all_failed) from losing its public counts.
+_AI_HARD_KEEP_SCALARS = (
+    "attempts_15m", "successes", "failures_15m", "rate_limits_15m",
+    "fallbacks_15m", "all_failed_15m", "budget_exhausted_15m",
+)
+_AI_HARD_KEEP_COMPONENTS = (
+    "all_failed_components", "queue_giveup_components", "budget_exhausted_components",
+)
 
 
 def _section_omission_stub(key, value):
@@ -21435,6 +21445,24 @@ def _section_omission_stub(key, value):
             entry = value.get(keep)
             if type(entry) is int:
                 stub[keep] = entry
+    elif key == "ai" and isinstance(value, dict):
+        for keep in _AI_HARD_KEEP_SCALARS:
+            entry = value.get(keep)
+            if type(entry) is int and entry >= 0:
+                stub[keep] = entry
+        if value.get("recent_events_omitted") is True:
+            stub["recent_events_omitted"] = True
+        for keep in _AI_HARD_KEEP_COMPONENTS:
+            entry = value.get(keep)
+            if not isinstance(entry, dict):
+                continue
+            counts = {}
+            for component in AI_COMPONENTS:
+                count = entry.get(component)
+                if type(count) is int and count >= 0:
+                    counts[component] = count
+            if counts:
+                stub[keep] = counts
     return stub
 
 
