@@ -11107,6 +11107,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2273-speedrun-cheap-beggar",
             "hanjuku-chart-v2274-speedrun-ch12-chart",
             "hanjuku-chart-v2275-speedrun-die-with-egg",
+            "hanjuku-chart-v2276-speedrun-ch12-hub-read",
             "hanjuku-chart-v2176-recall-arrival-read",
             "hanjuku-chart-v2175-zero-power-skills",
             "hanjuku-chart-v2159-dark-eggman-melee",
