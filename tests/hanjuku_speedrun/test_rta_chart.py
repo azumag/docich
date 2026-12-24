@@ -446,3 +446,21 @@ def test_the_heros_castle_is_read_when_the_army_is_missing(monkeypatch):
     assert rta_chart.hidden_army({**mem, 'arrival_probe_tick': {'ビクトリア': 4900}}) is None
     assert rta_chart.hidden_army(_chapter_four(garrison, 4)) is None
     assert rta_chart.hidden_army({**mem, 'chapter': 3}) is None
+
+
+def test_a_boss_army_carries_the_cards_that_hurt_the_boss(monkeypatch):
+    # Owner 2026-12-24: the boss column of gcgx's card table decides.
+    from docich.hanjuku_speedrun import hanjuku_reference as reference
+    monkeypatch.setenv('DOCICH_HANJUKU_RTA_CHART', '1')
+    pick = reference.boss_carry_priority_cards
+    strong = [c for c in reference.BOSS_CARRY_PRIORITY if c not in ('フットバース', 'エンジェリン')]
+    damage = [reference.boss_damage_card(c) for c in strong]
+    assert damage == sorted(damage, reverse=True)
+    assert pick({'ミックミー': 9, 'ゼンマイン': 1, 'マグネガキン': 1, 'エンジェリン': 5}, 'ココット') == [
+        'マグネガキン', 'ゼンマイン', 'エンジェリン']
+    assert pick({'ミックミー': 17, 'フットバース': 27, 'ブラッキー': 99, 'クースカン': 71}, 'ココット') == [
+        'フットバース', 'ミックミー', 'ミックミー']
+    assert pick({'ブラッキー': 99, 'クースカン': 71, 'グリンボー': 98}, 'ココット') == [
+        'クースカン', 'ブラッキー', 'ブラッキー']
+    monkeypatch.setenv('DOCICH_HANJUKU_RTA_CHART', '0')
+    assert reference.boss_carry_order() is reference.CARRY_PRIORITY_CARDS

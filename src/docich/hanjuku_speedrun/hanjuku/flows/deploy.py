@@ -358,6 +358,10 @@ def _boss_balmung_kit(mem, order, inventory):
     avail = _boss_priority_stock(mem, inventory)
     general = _sortie_general(order, mem)
     priority = reference.boss_carry_priority_cards(avail, general, slots=CARRY_SLOTS)
+    original = _deploy_cards(order, mem)
+    if original and reference.boss_carry_order() is reference.BOSS_CARRY_PRIORITY:
+        priority = [card for card in priority
+                    if card in original or card not in reference.BOSS_CARRY_FILLERS]
     if not priority:
         return None
     month = mem.get('month') or f"chapter-{mem.get('chapter')}:unknown"
@@ -365,7 +369,6 @@ def _boss_balmung_kit(mem, order, inventory):
     if (priority[0] != 'バルムンク' and mem.get('rare_scan_month') != month
             and not panel_complete):
         return None  # finish the bounded sweep before committing below-rank stock
-    original = _deploy_cards(order, mem)
     accounted = list(priority)
     planned_rest = []
     for card in original:
@@ -664,9 +667,10 @@ def _strong_card_names(mem, order):
     monster-only eggless cards such as バグストーム off generals who cannot
     carry them.
     """
-    cards = tuple(reference.CARRY_PRIORITY_CARDS)
+    cards = tuple(reference.boss_carry_order())
     general = _sortie_general(order, mem)
     if not _is_boss_order(order, mem):
+        cards = tuple(reference.CARRY_PRIORITY_CARDS)
         cards = tuple(card for card in cards if card not in reference.BOSS_ONLY_CARDS)
     return tuple(card for card in cards if reference.card_carry_allowed(card, general))
 
