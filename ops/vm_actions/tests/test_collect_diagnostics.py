@@ -6866,13 +6866,19 @@ def test_encoder_falls_back_to_direct_stream_when_twica_is_stale(tmp_path):
         tmp_path, now,
         twica={'schema': 1, 'ready': True, 'frames_sent': 10},
         direct={'state': 'running', 'running': True, 'frame': 5, 'fps': 30,
-                'out_time_us': 5_000_000},
+                'out_time_us': 5_000_000, 'total_size': 12_345_678,
+                'bitrate': '2500.5kbits/s', 'dup_frames': 2, 'drop_frames': 3,
+                'speed': 0.98},
     )
     old = state_dir / 'twica-common' / 'pipeline.json'
     os.utime(old, (now - 600, now - 600))
     output = module._collect_encoder(state_dir, soren, now)
     assert output['source'] == 'direct_stream'
     assert output['frames_sent'] == 5 and output['out_time_sec'] == 5
+    assert output['output_bytes'] == 12_345_678
+    assert output['bitrate_kbps'] == 2500.5
+    assert output['dup_frames'] == 2 and output['drop_frames'] == 3
+    assert output['speed'] == 0.98
     assert output['reason'] == 'ok'
 
 
@@ -6919,6 +6925,9 @@ def test_encoder_never_leaks_stream_configuration_or_channel(tmp_path):
     state_dir, soren = _write_encoder_sources(
         tmp_path, now,
         direct={'state': 'running', 'running': True, 'frame': 5,
+                'total_size': 'DO-NOT-PUBLISH', 'bitrate': 'DO-NOT-PUBLISH',
+                'dup_frames': 'DO-NOT-PUBLISH', 'drop_frames': 'DO-NOT-PUBLISH',
+                'speed': 'DO-NOT-PUBLISH',
                 'config': {'rtmp_url': 'rtmp://DO-NOT-PUBLISH',
                            'stream_key': 'DO-NOT-PUBLISH'},
                 'reconnect': {'twitch_channel': 'DO-NOT-PUBLISH-CHANNEL'},
@@ -6926,6 +6935,9 @@ def test_encoder_never_leaks_stream_configuration_or_channel(tmp_path):
     )
     output = module._collect_encoder(state_dir, soren, now)
     assert output['source'] == 'direct_stream'
+    assert output['output_bytes'] is None and output['bitrate_kbps'] is None
+    assert output['dup_frames'] is None and output['drop_frames'] is None
+    assert output['speed'] is None
     published = json.dumps(output)
     assert 'DO-NOT-PUBLISH' not in published
     assert 'rtmp' not in published and 'channel' not in published

@@ -49,3 +49,14 @@ def test_a_general_who_won_a_defence_is_free_again():
     rta_chart.observe(mem, [{**row, 'outcome': 'win'}])
     assert set(mem['world']['sorties']) == {'I:2'}
     assert mem['world']['launched_orders'] == {}
+
+
+def test_a_route_already_walked_is_offered_under_a_fresh_id():
+    # g1841 2026-12-24 23:26: both relays of the plan carried finished ids.
+    mem = {'chapter': 6, 'tick': 100}
+    first = replan._mechanical_step(_order('ポワソン', 'move'), set(), mem)
+    mem['plan'] = {'orders': {f'A:bf8c3dee:{first}': 'done'}}
+    assert replan._mechanical_step(_order('ブリオッシュ', 'move'), set(), mem) != first
+    again = replan._mechanical_step(_order('ポワソン', 'move'), set(), mem)
+    assert again != first
+    assert replan._mechanical_step(_order('ポワソン', 'move'), set(), mem) == again

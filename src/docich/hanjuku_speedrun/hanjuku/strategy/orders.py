@@ -3077,12 +3077,16 @@ def _pending_dispatch_orders(mem):
     status = _plan_region(mem).get('orders') or {}
     current = [o for o in _orders(mem) if isinstance(o, dict)]
     steps = {o.get('step') for o in current}
+    owned = _owned(mem)
     waiting = []
     for order in (*current,
                   *(o for step, o in (_world(mem).get('launched_orders') or {}).items()
                     if step not in steps)):
         if not isinstance(order, dict) or not order.get('step'):
             continue
+        if (order.get('purpose') in ('attack', 'retake') and order.get('target') in owned
+                and order.get('roster_probe') is not True):
+            continue        # already ours: it starts never, so nothing yields to it
         if status.get(order['step']) in (None, 'pending') or _boss_retry_due(order, mem):
             waiting.append(order)
     return waiting
