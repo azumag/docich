@@ -23,7 +23,8 @@ def test_only_the_beauty_is_recognised(name, seen):
 
 
 def page(text, hand=None):
-    return SimpleNamespace(kind='text', hand=hand, lines=[SimpleNamespace(y=135, text=text)])
+    return SimpleNamespace(kind='text', hand=hand, lines=[
+        SimpleNamespace(y=135, cells=tuple((24 + 8 * i, c) for i, c in enumerate(text)))])
 
 
 def test_a_growing_line_gets_no_a():
@@ -49,6 +50,15 @@ def test_other_visitors_are_not_slowed():
     mem = {'_records': [], 'bijin_pace': {'page': 'x', 'same': 1, 'waits': 1}}
     assert prompts.bijin_pace_step(page('「どーも'), mem, visitor=False) is None
     assert 'bijin_pace' not in mem
+
+
+def test_the_audience_is_not_a_page():
+    state = {'policy': {'chapter': 2, 'month': '2-3', 'tick': 1000}}
+    sent = []
+    for _ in range(5):
+        actions, state = orchestrator.decide(frame('bijin_wink'), state)[:2]
+        sent += [a for a in actions if a.get('type') == 'pad']
+    assert not sent
 
 
 def test_the_measured_frame_sends_no_a():
