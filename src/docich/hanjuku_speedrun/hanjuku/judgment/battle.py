@@ -4308,6 +4308,20 @@ def _single_digit_eggless_melee_finish(mem, cur):
             'army_basis': army_basis, **hp_margin}
 
 
+def _losing_attack_worn_down(cur):
+    """An attacker behind in melee who has lost a third of his HP.
+
+    The egg was held down to 12 HP, but one clash takes more than that:
+    エシャロット went 46 -> 30 -> 6 -> 0 against ミモザ and fell with her egg
+    (g1841 2026-12-25 02:02:57). From here the hold only loses both.
+    """
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    hp, start = cur.get('ally_hp'), cur.get('start_ally_hp')
+    return (rta_chart.enabled() and cur.get('side') == 'attack'
+            and type(hp) is int and type(start) is int and 0 < hp * 3 <= start * 2
+            and _combat_behind(cur))
+
+
 def _copycat_egg_hold(mem, cur):
     """Evidence for not summoning before a まねっこエッグ holder has.
 
@@ -4322,7 +4336,8 @@ def _copycat_egg_hold(mem, cur):
         return None
     stats = reference.GENERAL_STATS.get(cur.get('enemy'))
     if (stats is None or stats[3] != 'まねっこ'
-            or _critical_survival_needed(cur) or _enemy_transformed(mem, cur)
+            or _critical_survival_needed(cur) or _losing_attack_worn_down(cur)
+            or _enemy_transformed(mem, cur)
             or cur.get('egg_battle') or mem.get('egg_battle') or cur.get('event_duel')
             or cur.get('egg_selected') or cur.get('egg_summon_seen') or cur.get('ally_egg_summoned')
             or cur.get('card_summon_observed') or cur.get('enemy_summon_observed')
@@ -4348,7 +4363,7 @@ def _thought_zero_egg_conservation(mem, cur):
     if copycat is not None:
         return {**copycat, 'thought': 0}
     if (cur.get('side') == 'defense'
-            or _critical_survival_needed(cur)
+            or _critical_survival_needed(cur) or _losing_attack_worn_down(cur)
             or _enemy_transformed(mem, cur)
             or cur.get('egg_battle') or mem.get('egg_battle') or cur.get('event_duel')
             or cur.get('egg_selected') or cur.get('egg_summon_seen') or cur.get('ally_egg_summoned')
