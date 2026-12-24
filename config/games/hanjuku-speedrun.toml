@@ -78,7 +78,12 @@ speaker = ""
 [hanjuku.scene_commentary]
 enabled = true
 cooldown_s = 25
-max_age_s = 45           # 場面が変われば期限前でも捨てる
+max_age_s = 60
+# 1試合ごとの実況はせず、攻略の流れと作戦の解説をまとめて話す (owner 2026-12-24)。
+# 普段は digest_s 秒ごと。ボス戦・城の増減・逆転勝ちは moment_gap_s 秒空いていれば先に話す
+# (ボスを倒したときだけは待たない)。digest_s = 0 で1試合ごとの実況へ戻る。
+digest_s = 480
+moment_gap_s = 240
 generation_timeout_s = 25
 
 # 15分ごとの進行実況。BOTではなくcornerが起動し、直近の進行・決定・出来事から

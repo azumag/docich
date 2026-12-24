@@ -20,7 +20,7 @@ import time
 import tomllib
 
 from docich.game_switch import atomic_write_json
-from docich.hanjuku_speedrun import hanjuku_scene_story as story
+from docich.hanjuku_speedrun import hanjuku_scene_flow as flow, hanjuku_scene_story as story
 from docich.retroarch_boundary import read_record
 
 VERSION = 'hanjuku-scene-v1'
@@ -93,6 +93,12 @@ def settings(raw):
                                   ('generation_timeout_s', 15, 1, 40)):
         value = raw.get(key, default)
         if type(value) not in (int, float) or not math.isfinite(value) or not low <= value <= high:
+            raise ValueError('invalid scene timing')
+        result[key] = float(value)
+    # digest_s > 0 replaces the line per battle with the flow of the run.
+    for key, default, high in (('digest_s', 0, 3600), ('moment_gap_s', 180, 3600)):
+        value = raw.get(key, default)
+        if type(value) not in (int, float) or not math.isfinite(value) or not 0 <= value <= high:
             raise ValueError('invalid scene timing')
         result[key] = float(value)
     return result
@@ -216,6 +222,8 @@ def publish(runtime, state, records, meta, cfg, *, now=None):
     scene = context(state)
     scene_id = digest(scene)
     epoch = epoch_id(scene)
+    if cfg.get('digest_s'):
+        return _publish_flow(runtime, state, records, ident, old, scene, scene_id, epoch, cfg, now)
     request = old.get('request')
     if (not isinstance(request, dict)
             or (request.get('scope') == 'history' and request.get('epoch_id') != epoch)
@@ -250,6 +258,34 @@ def publish(runtime, state, records, meta, cfg, *, now=None):
              'observed_at': now, 'scene_id': scene_id, 'scene': scene, 'seq': seq,
              'last_event_key': event_key or old.get('last_event_key'), 'request': request,
              'story': memory}
+    atomic_write_json(Path(runtime) / SCENE_FILE, value)
+    return value
+
+
+def _publish_flow(runtime, state, records, ident, old, scene, scene_id, epoch, cfg, now):
+    """One request per recap or turning point; ordinary battles only count."""
+    worker = read_record(Path(runtime) / WORKER_FILE, limit=32768) or {}
+    memory = flow.settle(flow.advance(old.get('flow'), state, records, now),
+                         worker if same_identity(worker, ident) else None, now)
+    request, seq = old.get('request'), number(old.get('seq'), 10**9) or 0
+    if (not flow.is_request(request) or not memory['asked']
+            or stamp(request.get('expires_at')) is None or request['expires_at'] <= now):
+        request = None
+    topic = flow.due(memory, cfg, now) if cfg['enabled'] and request is None else None
+    told, tactics = flow.points(memory, state, now) if topic else ([], [])
+    if told:
+        seq += 1
+        request = {'seq': seq, 'event_key': digest({'flow': seq, 'at': now}), 'at': now,
+                   'expires_at': now + cfg['max_age_s'], 'scene_id': scene_id, 'scope': flow.SCOPE,
+                   'epoch_id': epoch, 'source_scene': scene, 'points': told,
+                   'facts': [{'id': 'f1', 'kind': flow.KIND, 'topic': topic}]}
+        memory = flow.ask(memory, seq, now, tactics)
+    if not cfg['enabled']:
+        request = None
+    value = {'schema': 1, 'version': VERSION, **ident, 'enabled': cfg['enabled'],
+             'observed_at': now, 'scene_id': scene_id, 'scene': scene, 'seq': seq,
+             'last_event_key': (request or {}).get('event_key') or old.get('last_event_key'),
+             'request': request, 'flow': memory}
     atomic_write_json(Path(runtime) / SCENE_FILE, value)
     return value
 
