@@ -1538,6 +1538,13 @@ SYS_TMP_RANDOM_TAIL_FEATURES = (
     "no_random_tail",
 )
 SYS_TMP_RANDOM_TAIL_RANK_LIMIT = 3
+# Process-reference evidence is collected only for high-confidence tempfile
+# families. Positive references mean a live process mentions the root in its
+# cmdline or holds cwd/fd inside it; zero is not proof that the writer exited,
+# because a writer can create files without keeping the root open or visible in
+# argv. Only fixed counts/bytes are emitted, never pids, argv, paths or fds.
+SYS_TMP_TAIL_REFERENCE_FEATURES = frozenset({"python_tempfile_8"})
+SYS_TMP_TAIL_REFERENCE_MAX_PROC_FDS = 5000
 # Fixed OpenCode store layouts that can exist inside a temporary HOME or XDG
 # data root. Only these reviewed relative structures are probed; random session
 # filenames and file bodies never leave the scan.
@@ -1881,7 +1888,7 @@ def _scan_sys_tmp_dir_tree_bounded(
     return allocated, complete, entries_used
 
 
-def _scan_sys_tmp_root_census(path, *, now=None):
+def _scan_sys_tmp_root_census(path, *, now=None, proc_root=None):
     """Classify every root child before the recursive byte scan can cap out.
 
     Only fixed shape/feature/bucket names, counts and feature-level byte
@@ -1918,6 +1925,7 @@ def _scan_sys_tmp_root_census(path, *, now=None):
               "other_dir_tree_content_crosstab": {},
               "other_dir_tree_content_crosstab_distinct": 0,
               "other_dir_tail_features": {},
+              "other_dir_tail_references": {},
               "other_dir_root_json_name_crosstab": {},
               "other_dir_root_json_name_crosstab_distinct": 0,
               "other_dir_opencode_session_diff": {},
@@ -1925,6 +1933,7 @@ def _scan_sys_tmp_root_census(path, *, now=None):
               "tree_scan_entries": 0}
     now = time.time() if now is None else now
     remaining_tree_entries = SYS_TMP_ROOT_DIR_TREE_SCAN_TOTAL_ENTRIES
+    tail_reference_candidates = {}
     try:
         entries = os.scandir(path)
     except FileNotFoundError:
@@ -2002,6 +2011,9 @@ def _scan_sys_tmp_root_census(path, *, now=None):
                                        "age_buckets": {}})
                     tail_item["trees"] += 1
                     tail_item["allocated_bytes"] += tree_allocated
+                    if tail_feature in SYS_TMP_TAIL_REFERENCE_FEATURES:
+                        tail_reference_candidates.setdefault(tail_feature, {})[
+                            os.fsencode(entry.path)] = tree_allocated
                     tail_age_item = tail_item["age_buckets"].setdefault(
                         tree_age_bucket, {"trees": 0, "allocated_bytes": 0})
                     tail_age_item["trees"] += 1
@@ -2097,6 +2109,30 @@ def _scan_sys_tmp_root_census(path, *, now=None):
                     buckets[bucket] = buckets.get(bucket, 0) + 1
     except OSError:
         result["scan_complete"] = False
+    if proc_root is not None and tail_reference_candidates:
+        all_roots = [root for roots in tail_reference_candidates.values() for root in roots]
+        referenced, references_complete = _sys_tmp_reference_scan(
+            all_roots,
+            proc_root=Path(proc_root),
+            max_proc_fds=SYS_TMP_TAIL_REFERENCE_MAX_PROC_FDS,
+            own_pid=os.getpid(),
+            euid=os.geteuid(),
+        )
+        rows = result["other_dir_tail_references"]
+        for tail_feature, roots in tail_reference_candidates.items():
+            row = {
+                "trees": len(roots),
+                "allocated_bytes": sum(roots.values()),
+                "referenced_trees": 0,
+                "referenced_allocated_bytes": 0,
+                "scan_complete": references_complete,
+            }
+            for root in referenced:
+                if root not in roots:
+                    continue
+                row["referenced_trees"] += 1
+                row["referenced_allocated_bytes"] += roots[root]
+            rows[tail_feature] = row
     crosstab = result["other_dir_tree_crosstab"]
     ranked = sorted(
         crosstab.items(),
@@ -2191,7 +2227,7 @@ def _sys_tmp_shape(entry, st):
     return "other_file", False, True
 
 
-def _scan_sys_tmp_usage_and_top_level(path, *, max_entries=STORAGE_MAX_ENTRIES):
+def _scan_sys_tmp_usage_and_top_level(path, *, max_entries=STORAGE_MAX_ENTRIES, proc_root=None):
     """Measure /tmp once while classifying fixed shapes recursively.
 
     The legacy direct keys keep their old meaning (top-level entries only).
@@ -2205,7 +2241,7 @@ def _scan_sys_tmp_usage_and_top_level(path, *, max_entries=STORAGE_MAX_ENTRIES):
               "other": {"count": 0, "allocated_bytes": 0},
               "fixed_shapes": {name: {"count": 0, "allocated_bytes": 0}
                                for name in SYS_TMP_FIXED_SHAPES},
-              "root_census": _scan_sys_tmp_root_census(path),
+              "root_census": _scan_sys_tmp_root_census(path, proc_root=proc_root),
               "scan_complete": True}
     shapes_complete = True
 
@@ -2979,6 +3015,7 @@ def _collect_storage_breakdown(
     swap_file=Path("/swapfile"),
     run_soren_live=None,
     max_entries=STORAGE_MAX_ENTRIES,
+    sys_tmp_proc_root=None,
 ):
     """Fixed, bounded, identity-free storage attribution.
 
@@ -3023,7 +3060,7 @@ def _collect_storage_breakdown(
         default_db.parent / "log", max_entries=max_entries
     )
     sys_tmp_usage, sys_tmp_top_level = _scan_sys_tmp_usage_and_top_level(
-        sys_tmp, max_entries=max_entries)
+        sys_tmp, max_entries=max_entries, proc_root=sys_tmp_proc_root)
     sys_tmp_reclaim_precandidates = _scan_sys_tmp_reclaim_precandidates(
         sys_tmp, max_entries=max_entries)
 
@@ -22336,6 +22373,7 @@ def _hard_compact_storage_breakdown(section):
                     "other_dir_tree_content_crosstab",
                     "other_dir_root_json_name_crosstab",
                     "other_dir_tail_features",
+                    "other_dir_tail_references",
                     "other_dir_tree_signatures",
                     "other_dir_opencode_session_diff"):
             rows = top_level.get(key)
@@ -23707,7 +23745,8 @@ def main(argv):
         "audio_gaps": _collect_audio_gaps(now),
         "shared_runtime_pids": _collect_shared_runtime_pids(soren),
         "storage_breakdown": _collect_storage_breakdown(
-            soren, PROD_ROOT, run_soren_live=_program_state_dir()
+            soren, PROD_ROOT, run_soren_live=_program_state_dir(),
+            sys_tmp_proc_root=Path("/proc"),
         ),
         "storage_reclaim_staged": _collect_storage_reclaim_staged(now),
         "soren_duplicate_repair": _collect_soren_duplicate_repair(now),

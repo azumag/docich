@@ -1869,6 +1869,14 @@ game・corner・match語彙の `token_*`、または
 `sys_tmp_root_json_name<N>` / `_files` / `_bytes` / `_trees` / `_incomplete` として投影します。
 このshapeも生成元の証明ではなく、衝突しうる lexical 分類です。
 
+`python_tempfile_8` family については、tree pathを保持せず `/proc` の cmdline/cwd/fd参照だけを走査し、
+live processがrootを参照しているかを fixed count/bytes で集計します。alert context では
+`sys_tmp_tail_reference<N>` / `_complete` / `_trees` / `_bytes` / `_referenced_trees` /
+`_referenced_bytes` / `_unreferenced_trees` だけを出し、pid・argv・path・fd対象は出しません。
+正の参照はlive processとの関連を示しますが、0件は writer終了の証明ではありません
+（writerはrootをopenし続けず、argvにもpathを残さないため）。scan不能時は `_complete=0` で
+lower boundであることを明示し、storage本体の `scan_complete` とは分離します。
+
 さらに unknown tree が temporary HOME または XDG data root として使われた場合に現れる固定 OpenCode layout
 （`<tree>/.local/share/opencode/storage/session_diff` は `home_xdg`、`<tree>/opencode/storage/session_diff` は
 `xdg_root`、`<tree>/home/.local/share/opencode/storage/session_diff` は `nested_home_xdg`、
