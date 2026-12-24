@@ -730,6 +730,7 @@ def test_restore_waits_for_pinned_consumer_stop_ack_after_lost_response_and_resu
 
     soren_root = _pinned_soren_root()
     helper = soren_root / "lib" / "weather_audio_consumer.py"
+    monkeypatch.setenv("DOCICH_ROOT", str(ROOT))
     wrapper = _gated_real_consumer_wrapper(tmp_path)
     queue = tmp_path / "shared-queue"
     queue.mkdir()
