@@ -2796,6 +2796,7 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
         mem.pop('egg_choice', None)
     # A turn held to its next box shows no page between the two boxes.
     turn_held = mem.pop('summon_turn_held', False)
+    menu_moves = []
     if turn_held or kind not in ('egg_battle_menu', 'egg_battle_menu_pending'):
         # The pending kind is the same box mid-draw or accepted as static.
         battle_menus_flow.reset_egg_attack_turn_counters(mem)
@@ -3161,7 +3162,9 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
     elif kind=='egg_choice_menu':
         actions=battle_menus_flow.egg_choice_step(screen,mem)
     elif kind=='monster_menu':
-        actions=battle_menus_flow.monster_menu_step(screen,mem)
+        menu_moves, actions = battle_menus_flow.chain_confirm(
+            battle_menus_flow.monster_menu_step, screen, mem,
+            battle_menus_flow.monster_menu_step(screen, mem))
     elif kind=='monster_menu_pending':
         actions=battle_menus_flow.monster_menu_pending_step(screen,mem)
     elif kind=='egg_battle_menu_pending':
@@ -3173,7 +3176,9 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
     elif kind=='battle_menu_pending':
         actions=battle_menus_flow.battle_menu_pending_step(mem)
     elif kind=='battle_menu':
-        actions=battle_menus_flow.battle_menu_step(screen,mem)
+        menu_moves, actions = battle_menus_flow.chain_confirm(
+            battle_menus_flow.battle_menu_step, screen, mem,
+            battle_menus_flow.battle_menu_step(screen, mem))
     elif kind in {'attack_started','defense_started','boss_attack_started','field_encounter_started'}:
         actions=battle_flow.message_step(screen,mem)
     elif kind=='barrier_removed':
@@ -3790,6 +3795,8 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
     actions = actions if turn is None else turn
     from docich.hanjuku_speedrun.hanjuku.flows import fast_forward
     actions = fast_forward.step(mem, kind, state.get('screen_kind'), actions)
+    if menu_moves and actions and actions[0].get('buttons') == ['a']:
+        actions = [*menu_moves, *actions]
     updated['_records']=mem.pop('_records')
     updated['_experience']=mem.pop('_experience',None)
     updated['policy']=mem

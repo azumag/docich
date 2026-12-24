@@ -6,6 +6,7 @@ selects the option the judgment layer chose.
 """
 from __future__ import annotations
 
+import copy
 import re
 import time
 from collections import Counter
@@ -1100,6 +1101,39 @@ def _menu_move_batch(screen, label, move):
     for _ in range(count - 1):
         actions.extend([{'type': 'wait', 'ms': MENU_MOVE_RELEASE_MS}, pad(direction)])
     return actions
+
+
+def chain_confirm(step, screen, mem, actions):
+    """``(moves, actions)``: confirm a command row in the observation that reaches it.
+
+    Owner 2026-12-25 asked why the command boxes pause before a choice: the
+    press to the row and the A were two observations, about one second apart
+    (g1841: 50 of 50 such presses in battle_menu and monster_menu had moved
+    the cursor by the next look). The step runs once more on the same box with
+    the cursor on the row the run reaches, so its own bookkeeping books the
+    choice; ``moves`` go out before that A. Anything but one A puts ``mem``
+    back and keeps the plain move.
+    """
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    pads = [a for a in actions or () if isinstance(a, dict) and a.get('type') == 'pad']
+    ways = {tuple(a.get('buttons') or ()) for a in pads}
+    rows = sorted({line.y for line in screen.menu_rows or ()})
+    if (not rta_chart.enabled() or len(ways) != 1 or not ways <= {('up',), ('down',)}
+            or any(a.get('type') not in ('pad', 'wait') for a in actions)
+            or getattr(screen, 'hand', None) or type(screen.menu_cursor) is not int or screen.menu_cursor not in rows):
+        return [], actions
+    landing = rows.index(screen.menu_cursor) + len(pads) * (1 if ways == {('down',)} else -1)
+    if not 0 <= landing < len(rows):
+        return [], actions
+    there = copy.copy(screen)
+    there.menu_cursor, there.frame_sha256 = rows[landing], None
+    before = copy.deepcopy(mem)
+    confirm = step(there, mem)
+    if a_advance_actions(confirm):
+        return [*actions, {'type': 'wait', 'ms': MENU_MOVE_RELEASE_MS}], confirm
+    mem.clear()
+    mem.update(before)
+    return [], actions
 
 
 def _emit_moves(move):
