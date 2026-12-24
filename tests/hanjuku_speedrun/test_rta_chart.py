@@ -681,3 +681,8 @@ def test_a_card_list_with_counts_hidden_by_a_castle_is_still_used():
     assert mem['card_stock']['ダイチスイム'] == 27
     assert mem['card_stock']['フットバース'] == 99
     assert 'ブラッキー' not in mem['card_stock']
+    from docich.hanjuku_speedrun.hanjuku.strategy.bargains import note_card_carried, row_stock
+    for row in inventory['rows'][:2]:
+        note_card_carried(mem, row['card'], row_stock(mem, row), 1)
+    assert mem['card_stock']['ダイチスイム'] == 26
+    assert 'ブラッキー' not in mem['card_stock']
