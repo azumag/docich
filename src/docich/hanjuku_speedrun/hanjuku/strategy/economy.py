@@ -1069,11 +1069,11 @@ def _recruit_target(mem):
     target, cap = _uncapped_recruit_target(mem), _speedrun_general_cap(mem)
     if target is None or cap is None:
         return target
-    # The game holds 32 in all, the ones still on their way included.
-    from docich.hanjuku_speedrun.hanjuku.os_layer.roster import MAX_GENERALS
+    # Twenty in all, the ones still on their way or not located included (owner
+    # 2026-12-24: g1841 7-2 counted 21, placed nine of them and hired five more).
     total, serving = _recruit_headcount(mem)[0], _serving_headcount(mem)[0]
     if type(total) is int and type(serving) is int and serving < total:
-        cap = min(cap, serving + MAX_GENERALS - total)
+        cap = min(cap, serving + SPEEDRUN_GENERALS_WITH_CASH - total)
     return min(target, cap)
 
 
