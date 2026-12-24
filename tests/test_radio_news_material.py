@@ -90,6 +90,12 @@ def test_collect_rejects_unrelated_pages():
         related=lambda _t: []) == ("", [])
 
 
+def test_related_headlines_alone_are_not_material():
+    related = [{"title": "官民投資に160兆円 半導体が柱 - 時事ドットコム"},
+               {"title": "半導体の官民投資計画を決定 - 毎日新聞"}]
+    assert news_material.collect(HEADLINE, web=lambda q, t: [], related=lambda _t: related) == ("", [])
+
+
 def test_collect_survives_search_failures():
     def fail(*_args):
         raise OSError("down")

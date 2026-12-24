@@ -243,7 +243,8 @@ def collect(headline: str, *, web: Callable = _web_items, related: Callable = _r
                 dates.append(page_date(item["excerpt"]))
                 urls.append(item["url"])
 
-    if not articles and len(others) < 2:
+    # 関連見出しは本文の事実を持たない補助。記事が1件も無ければ資料なしとして呼び出し側の代替経路へ渡す。
+    if not articles:
         return "", []
     parts = [f"（検索資料{index}・ページ内の日付 {date}）\n{text}"
              for index, (date, text) in enumerate(zip(dates, articles), 1)]
