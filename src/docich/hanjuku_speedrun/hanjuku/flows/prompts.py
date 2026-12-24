@@ -431,7 +431,32 @@ def bijin_on_stage(frame) -> bool:
     return all(count >= least for count, least in zip(counts, BIJIN_HAIR_MIN))
 
 
-def bijin_pace_step(screen: Screen, mem, *, visitor=False):
+BEGGAR_SKIRT = 60           # dark pixels at y 109-113: 74 for the stout one, 23 / 35 for 美女
+BEGGAR_MIN_GOLD = 30        # her raised price; the first one was 5G
+
+
+def cheap_beggar_on_stage(frame) -> bool:
+    """Whether the blonde on stage is the stout one, who asks for a cheap thing."""
+    if not bijin_on_stage(frame):
+        return False
+    dark = 0
+    for y in range(109, 114):
+        row = frame.rgb[(y * 256 + 104) * 3:(y * 256 + 152) * 3]
+        dark += sum(max(row[i:i + 3]) <= 90 and max(row[i:i + 3]) - min(row[i:i + 3]) <= 8
+                    for i in range(0, len(row), 3))
+    return dark >= BEGGAR_SKIRT
+
+
+def _cheap_request(screen: Screen, gold, visitor) -> bool:
+    """Her own choice, うむッ!/いかんッ!; 美女 asks with うんデヘヘ!/けえんな!."""
+    words = [word for _x, y, word in _options(screen) if 176 <= y <= 208]
+    return (visitor and (gold is None or gold >= BEGGAR_MIN_GOLD)
+            and not _bijin_native_choice(screen) and not _is_bijin_request(screen.text)
+            and any(word.startswith('うむッ') for word in words)
+            and any(word.startswith('いかんッ') for word in words))
+
+
+def bijin_pace_step(screen: Screen, mem, *, visitor=False, cheap=False):
     """Turn 美女's pages at once, with the cursor already on the wanted answer.
 
     A choice can open between the observation and the press; a bare A then took
@@ -455,8 +480,10 @@ def bijin_pace_step(screen: Screen, mem, *, visitor=False):
         mem.pop('bijin_pace', None)
         return None
     gold = _bijin_gold(screen)
-    accept = gold is not None and gold >= BIJIN_MIN_GOLD and not _level_capped(mem)
-    mem['bijin_pace'] = {'accept': accept, 'tick': tick}
+    cheap = (cheap or isinstance(pace, dict) and pace.get('cheap') is True)
+    accept = (cheap and (gold is None or gold >= BEGGAR_MIN_GOLD)
+              or gold is not None and gold >= BIJIN_MIN_GOLD and not _level_capped(mem))
+    mem['bijin_pace'] = {'accept': accept, 'cheap': cheap, 'tick': tick}
     if not isinstance(pace, dict):
         _record(mem, 'bijin_on_stage', screen=screen.kind,
                 observed_metric={'text': screen.text[-80:], 'gold': gold, 'accept': accept},
@@ -524,7 +551,10 @@ def bijin_guard_step(screen: Screen, mem, *, phase=None, visitor=False):
         return None
     gold = _bijin_gold(screen)
     capped = _level_capped(mem)
-    accept = gold is not None and gold >= BIJIN_MIN_GOLD and not capped
+    # Owner 2026-12-25: the stout one asks for a cheap thing (5G) and, refused,
+    # asks again and again (50 s); she is accepted at the first question.
+    cheap = _cheap_request(screen, gold, visitor)
+    accept = cheap or gold is not None and gold >= BIJIN_MIN_GOLD and not capped
     if not request_seen:
         if screen.kind == 'gift_request':
             mem.pop('bijin_guard', None)
@@ -600,13 +630,14 @@ def bijin_guard_step(screen: Screen, mem, *, phase=None, visitor=False):
     else:
         choice = cur[2] if cur else label
     _record(mem, 'prompt', choice=choice, prompt=screen.text[-60:],
-            strategy_variant=('decline_bijin_level_cap' if capped else
+            strategy_variant=('accept_cheap_beggar' if cheap else 'decline_bijin_level_cap' if capped else
                               'accept_bijin_house' if accept else
                               'decline_bijin_unread_gold' if gold is None else 'decline_bijin_below_floor'),
             observed_metric={'gold': gold,
                              **({'hanjuku_level': mem['hanjuku_level']}
                                 if type(mem.get('hanjuku_level')) is int else {})},
-            reason=('半熟レベル14以上を確認したため半熟値を稼ぐ家の依頼を断る' if capped else
+            reason=('安いおねだりは断ると何度も聞かれるため最初に受ける' if cheap else
+                    '半熟レベル14以上を確認したため半熟値を稼ぐ家の依頼を断る' if capped else
                     '所持金1000G以上を確認したため依頼を受けて家を選ぶ' if accept else
                     '所持金1000G以上を確認できないため依頼を断る'))
     return actions if batch_confirmed else [pad('a')]
