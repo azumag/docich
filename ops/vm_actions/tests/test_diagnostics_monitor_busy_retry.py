@@ -31,6 +31,12 @@ class DiagnosticsMonitorBusyRetryContractTest(unittest.TestCase):
             self.assertNotIn('cat "$err"', text)
             self.assertNotIn('cat "$error_file"', text)
 
+    def test_post_deploy_monitors_probe_the_exact_deployed_sha(self):
+        expr = "${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || 'main' }}"
+        for text in (self.corner, self.storage):
+            self.assertIn(f"ref: {expr}", text)
+            self.assertIn('github.event.workflow_run.conclusion == \'success\'', text)
+
     def test_deploy_race_storage_probe_leaves_runtime_alert_state_unchanged(self):
         self.assertIn("diagnostics_reason=$reason", self.storage)
         self.assertIn("\"$reason\" == 'checkout_source_unavailable'", self.storage)

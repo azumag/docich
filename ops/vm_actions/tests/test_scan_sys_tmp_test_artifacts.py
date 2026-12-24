@@ -92,19 +92,89 @@ class ScanSysTmpTestArtifactsTest(unittest.TestCase):
                 os.path.realpath(old), os.path.realpath(small), os.path.realpath(direct)})
 
     def test_scan_outputs_only_exact_ephemeral_test_dirs(self):
+        prefixes = (
+            'broadcast-yield-test',
+            'burial-evidence',
+            'burial-evidence-cli',
+            'cdp-host-smoke',
+            'docich-browser-owner',
+            'docich-context',
+            'docich-owned-broadcast',
+            'docich-shared-overlay',
+            'docich-speedrun-timer',
+            'docich-stage-owner',
+            'docich-visibility',
+            'evaluate-deadline',
+            'evaluate-deadline-jev',
+            'evaluate-deadline-ok',
+            'game-lifecycle-node',
+            'game-lifecycle-node-identity',
+            'game-lifecycle-node-invalid',
+            'game-observation',
+            'paper-improve-overlay',
+            's91-profile',
+            's91-report',
+            'soren-ab-overlay',
+            'soren-no-ab-overlay',
+            'soren-broadcast-improve',
+            'soren-broadcast-nethack',
+            'soren-broadcast-overlay',
+            'soren-broadcast-system-metrics',
+            'soren-direct-overlay',
+            'soren-docich-state',
+            'soren-overlay-selection',
+            'soren-vis',
+            'soren91-audio-admission',
+            'soren91-bootstrap',
+            'soren91-calibration',
+            'soren91-comment-variation',
+            'soren91-critical-shots',
+            'soren91-critical-shots-fallback',
+            'soren91-critical-shots-reset',
+            'soren91-critical-shots-skip',
+            'soren91-critical-shots-duplicate',
+            'soren91-history-report',
+            'soren91-history-session',
+            'soren91-history-session-evidence',
+            'soren91-jev-follow',
+            'soren91-jev-queue',
+            'soren91-jev-rename',
+            'soren91-latency',
+            'soren91-mute',
+            'soren91-old-anchor',
+            'soren91-outside',
+            'soren91-reject-frames',
+            'soren91-retention',
+            'soren91-retention-outside',
+            'soren91-session-shots',
+            'soviet-static-build',
+            'soviet-static-external',
+            'stage-docich',
+            'stale-mute-e2e',
+            'twica-legacy',
+            'twica-policy',
+            'twica-roles',
+            'twica-real',
+            'yield-startup',
+        )
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
-            broadcast = root / 'broadcast-yield-test-a1B2c3'
-            overlay = root / 'docich-shared-overlay-Z9y8x7'
-            recent = root / 'broadcast-yield-test-qweRT6'
-            short = root / 'broadcast-yield-test-a1B2c'
-            long = root / 'docich-shared-overlay-Z9y8x7_extra'
-            for path in (broadcast, overlay, recent, short, long):
+            positives = tuple(root / f'{prefix}-a1B2c3' for prefix in prefixes)
+            negatives = (
+                root / 'broadcast-yield-test-qweRT6',
+                root / 'broadcast-yield-test-a1B2c',
+                root / 'docich-shared-overlay-Z9y8x7_extra',
+                root / 'unreviewed-test-a1B2c3',
+                root / 'kick_daemon_test_pusher-a1B2c3',
+                root / 'soren91-critical-shots-move-a1B2c3',
+            )
+            for path in positives + negatives:
                 path.mkdir()
                 data = path / 'data.bin'
                 data.write_text('x')
                 age(data, 3)
                 age(path, 3)
+            recent = negatives[0]
             stamp = time.time()
             os.utime(recent / 'data.bin', (stamp, stamp))
             os.utime(recent, (stamp, stamp))
@@ -112,7 +182,7 @@ class ScanSysTmpTestArtifactsTest(unittest.TestCase):
             result = self.run_scanner('--sys-tmp', root)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(set(result.stdout.splitlines()), {
-                os.path.realpath(broadcast), os.path.realpath(overlay)})
+                os.path.realpath(path) for path in positives})
 
     def test_scan_outputs_only_exact_idle_runtime_scratch_dirs(self):
         with tempfile.TemporaryDirectory() as td:

@@ -1105,7 +1105,10 @@ def _ready(order, mem) -> bool:
         # below instead of this one-general guard.
         # docich#5082: the bounded boss_last_general order is exactly the
         # one-general sortie this gate rejects; its own episode guards bound it.
-        if (chart.corridor(mem.get('chapter') or 0)
+        # The speedrun chart sends him alone: keeping one is no rule of the game
+        # (owner), and one general stood at イデ！ for 1000 observations while the
+        # others walked up ten castles (trial 2026-12-24).
+        if (chart.corridor(mem.get('chapter') or 0) and not rta_chart.active(mem)
                 and order.get('boss_last_general') is not True):
             source_names = (_world(mem).get('garrison') or {}).get(_source(order, mem))
             if source_names is not None and len(set(source_names)) < 2:

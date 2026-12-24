@@ -198,3 +198,18 @@ def test_the_back_of_chapter_eleven_falls_one_castle_at_a_time():
     assert set(first) == {'クラボニア'} and len(first) >= 4
     assert set(targets([*front, 'クラボニア'])) == {'アエンタール'}
     assert set(targets([*front, 'アエンタール'])) == {'クラボニア'}
+
+
+def test_one_general_at_the_gate_of_chapter_nine_marches_on_the_boss(monkeypatch):
+    # He stood there for 1000 observations while the others walked up ten castles
+    # (trial 2026-12-24); from the same save he left at once and got through.
+    from docich.hanjuku_speedrun.hanjuku.strategy import orders
+    monkeypatch.setattr(orders, '_boss_target_unlocked', lambda order, mem: True)
+    monkeypatch.setattr(orders, '_boss_companion_source_wait_expired', lambda mem, order: True)
+    owned = [c for c in chart.castles(9) if not chart.is_boss_castle(c)]
+    mem = memory(chapter=9, captured=owned, rta_boss_open=9, world={'garrison': {'イデ！': ['バタール']}})
+    order = {'step': 'b', 'general': 'バタール', 'source': 'イデ！', 'target': 'ボス', 'purpose': 'attack',
+             'cards': [], 'after': None, 'note': 'チャート9-boss: '}
+    assert orders._ready(order, mem)
+    monkeypatch.setattr(rta_chart, 'active', lambda mem: False)
+    assert not orders._ready(order, mem)

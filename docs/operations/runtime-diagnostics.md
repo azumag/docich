@@ -158,7 +158,15 @@ cleanup の成功・対象の不存在・すべての読み取りの成功を保
   "encoder": {"schema_version": 1, "present": true, "readable": true,
               "source": "twica_common", "state": "running", "ready": true,
               "frames_sent": 123456, "fps": 29.97, "progress_age_sec": 2,
-              "out_time_sec": 98765, "reason": "ok"},
+              "out_time_sec": 98765, "output_bytes": 123456789,
+              "bitrate_kbps": 2500.5, "dup_frames": 0, "drop_frames": 0,
+              "speed": 1.0, "reason": "ok"},
+  "relay_egress": {"status": "ok", "scan_complete": true,
+                   "connections": 2, "established": 2, "connecting": 0,
+                   "closing": 0, "other_state": 0,
+                   "tx_queue_bytes_total": 0, "tx_queue_bytes_max": 0,
+                   "rx_queue_bytes_total": 0, "rx_queue_bytes_max": 0,
+                   "retransmissions_total": 0, "retransmissions_max": 0},
   "webui": {"unit_file": true, "unit_active": true, "unit_enabled": true,
             "main_pid": 1234, "n_restarts": 0, "served_port": 8787,
             "served_reachable": true, "served_matches_deployed": true,
@@ -418,11 +426,18 @@ cleanup の成功・対象の不存在・すべての読み取りの成功を保
   アダプタの `run/twica-common/pipeline.json` と Soren `direct_stream` の
   `tmp/state/direct_stream/status.json` で、fresh な方を優先する（TwiCa 5秒、
   direct_stream 15秒）。`state` / `ready` / `frames_sent` / `fps` /
-  `progress_age_sec` / `out_time_sec` のみを返し、`source` は
+  `progress_age_sec` / `out_time_sec` / `output_bytes` / `bitrate_kbps` /
+  `dup_frames` / `drop_frames` / `speed` のみを返し、`source` は
   `twica_common` / `direct_stream` / `none`。`reason` は `ok` / `absent` /
   `stale` / `unreadable` / `invalid_schema`。供給元の記録には配信設定と
   再接続先チャンネルが含まれるため、**allowlistの数値・enumキーだけを写し、
   元のdictは保持しない**。URL・キー・チャンネル名・PIDは出さない。
+- `relay_egress` は relay 専用ユーザー `soren-relay` が持つ非loopback TCP socket
+  を `/proc/net/tcp*` から固定集計する。対象unitは reviewed nginx / stunnel relay
+  だけなので、外部送出の滞留をencoder手前のloopback入力と分けて観測できる。
+  出力は接続数、state別件数、tx/rx queue bytes、retransmissionsの合計・最大だけで、
+  remote/local address、port、inode、PID、stream key、channel名は出さない。
+  `status` は `ok` / `user_missing` / `proc_unavailable`。
 - `game_switch_fifo` は `game-switch/requests` のreceiptを固定上限で読み、queued件数と
   FIFO先頭の operation/target/age だけを出す。`accepted`/`allocating` のまま止まった
   receiptは `pending`（最大5件、status/operation/target/generation/age のみ）として出す。
@@ -1787,6 +1802,16 @@ closed vocabulary の shape 名と count/allocated bytes だけで残り、`brea
 `shape_breakdown` はさらに最大 3 件だけを `sys_tmp_other_shape<N>` / `_bytes` / `_count`
 として投影し、投影されなかった nonempty shape 数を `sys_tmp_other_shape_omitted` に入れます。
 compaction 前の診断でも、top 5 に入らなかった nonempty fixed shape を同じ上限で投影します。
+
+`root_census` は recursive scan が上限に達しても root child を別途 bounded に数え、
+`other_dir` / `other_file` だけを固定の structural feature（文字種・suffix形状・拡張子族）へ
+分けます。`other_dir` では feature ごとの count に加え、同じ bounded tree scan で得た
+allocated bytes の feature 合計と incomplete tree 数を返します。per-entry の byte total、
+path、ファイル名、prefix は出しません。tree scanが途中で切れた場合の bytes は観測できた
+範囲の lower bound で、incomplete count と一緒に読みます。feature 合計は tree ごとの
+測定を足す帰属指標なので、hardlinkが複数treeへまたがる場合は重複しえます。alert context では count順の
+feature に加えて、byte順の上位 feature も `sys_tmp_root_other_dir_feature_bytes<N>` /
+`_bytes` / `_count` / `_incomplete` として最大3件だけ投影します。
 
 ### `/tmp` reviewed artifact pre-candidates（#7108）
 
