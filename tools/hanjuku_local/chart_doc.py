@@ -22,9 +22,10 @@ from docich.hanjuku_speedrun.hanjuku.strategy import rta_charts as data  # noqa:
 
 START, END = '<!-- bot-chart:start (自動生成。手で直さない) -->', '<!-- bot-chart:end -->'
 BOSS = 'ボス城'
+NEAREST = '一番近い自城'
 WHEN = {
-    'captured': lambda v: f"{'・'.join(v)}がすべて自城",
-    'not_captured': lambda v: f"{'・'.join(v)}がどれもまだ自城でない",
+    'captured': lambda v: f"{'・'.join(v)}が{'すべて' if len(v) > 1 else ''}自城",
+    'not_captured': lambda v: f"{'・'.join(v)}が{'どれも' if len(v) > 1 else ''}まだ自城でない",
     'lost': lambda v: f"{'・'.join(v)}を奪われた",
     'any_lost': lambda v: '奪われた城がある' if v else '奪われた城がない',
     'all_normal': lambda v: '脇の城がすべて自城' if v else '脇の城が残っている',
@@ -98,10 +99,20 @@ def route_diagram(chapter):
         if 'retake' in rule['id'] or rule['id'].endswith('-rest'):
             continue
         for wish in rule.get('send', ()):
-            if wish['general'] == '*' and wish['source'] == '*':
-                continue
+            if wish.get('guard'):
+                continue            # the garrison moves are listed in the table
             source = wish['source']
-            if source == '*':
+            if source == '*' and wish['general'] == '*':
+                # The castle whose capture opens this rule is the way in.
+                if chart.is_boss_castle(wish['target']):
+                    if any(chart.is_boss_castle(w['target']) and w['source'] != '*' for w in rule['send']):
+                        continue
+                    source = NEAREST
+                elif rule['when'].get('captured'):
+                    source = rule['when']['captured'][-1]
+                else:
+                    continue
+            elif source == '*':
                 source = last.get(wish['general'], chart.home_castle(chapter))
             key = (wish['general'], source, wish['target'])
             last[wish['general']] = wish['target']
@@ -138,8 +149,9 @@ def rule_table(chapter):
     """Every rule that holds is applied, so a table reads better than a tree."""
     out = ['| 規則 | 状況（すべて満たすとき） | 出撃（上から優先） | 動き方 |', '|---|---|---|---|']
     for rule in data.RULES[chapter]:
-        sends = [f"{who(w['general'])}: {'一番近い自城' if w['source'] == '*' else castle(w['source'])}"
-                 f"→{castle(w['target'])}" for w in rule.get('send', ())]
+        sends = [f"{'手の空いた将軍' if w.get('guard') else who(w['general'])}: "
+                 f"{NEAREST if w['source'] == '*' else castle(w['source'])}→{castle(w['target'])}"
+                 f"{'（守備に移る）' if w.get('guard') else ''}" for w in rule.get('send', ())]
         does = [SET[key](value) for key, value in rule.get('set', {}).items()]
         out.append(f"| `{rule['id']}` | {'<br>'.join(conditions(rule['when']))} "
                    f"| {'<br>'.join(sends) or '—'} | {'<br>'.join(does) or '—'} |")
@@ -166,10 +178,19 @@ def month_table(chapter):
     return out + [f'| {n} | {name} | {count} |' for n, (name, count) in enumerate(rows, 1)]
 
 
+def undrawn(chapter):
+    """Castles no rule attacks: the reader must know the chart is silent there."""
+    aimed = {w['target'] for r in data.RULES[chapter] for w in r.get('send', ())}
+    return [c for c in chart.castles(chapter) if c not in aimed and c != chart.home_castle(chapter)]
+
+
 def render(chapter):
+    silent = undrawn(chapter)
     return '\n'.join([
         START, '', '## 進軍の順番', '',
-        '城の「放置」「連打」は白兵のやり方です（下の「戦い方」）。', '番号はおおよその順番です。出せない出撃は飛ばして次を見るので、状況によって前後します。', '', *route_diagram(chapter),
+        *(['城の「放置」「連打」は白兵のやり方です（下の「戦い方」）。'] if data.FIGHTS.get(chapter) else []),
+        '番号はおおよその順番です。出せない出撃は飛ばして次を見るので、状況によって前後します。', '', *route_diagram(chapter),
+        *(['', f"規則が無く、機械計画に任せている城: {'、'.join(silent)}"] if silent else []),
         '', '## 状況ごとの規則', '', '出撃を決めるたびに、下の規則を上から全部見て、合うものをすべて使います。',
         '動き方が食い違うときは上の規則が勝ちます。どの規則も決めないことは、従来の機械計画に任せます。', '',
         *rule_table(chapter),
