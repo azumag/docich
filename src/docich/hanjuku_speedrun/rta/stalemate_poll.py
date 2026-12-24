@@ -33,7 +33,9 @@ IDENTITY = stalemate.IDENTITY
 ENV = 'DOCICH_HANJUKU_RTA_STALEMATE_POLL'
 QUESTION = '前進がありませんので打ち切ろうと思いますが、いかがでしょうか？'
 CHOICES = ('打ち切る', '現状維持')
-DURATION_S = 120
+# 120 s closed before the owner could answer (g1841 2026-12-24, 0:0): the stream
+# itself lags, and the game goes on meanwhile, so a long poll costs nothing.
+DURATION_S = 600
 END_GRACE_S = 15
 CREATE_RETRY_S = 15
 CREATE_GIVEUP_S = 300
@@ -420,7 +422,7 @@ def tick(g, runtime, identity, run, *, chat=None, now=None, client_factory=None)
             )
             changed = True
         if state.get('announced_token') != ask_token:
-            _send_chat(chat, g, QUESTION,
+            _send_chat(chat, g, f'{QUESTION}（投票は{DURATION_S // 60}分間）',
                        f"{ident['runtime_id']}:{standoff['stages']}:{ask_token}:ask")
             state['announced_token'] = ask_token
             state['updated_at'] = now
