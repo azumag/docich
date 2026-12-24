@@ -1106,8 +1106,7 @@ def _ready(order, mem) -> bool:
         # docich#5082: the bounded boss_last_general order is exactly the
         # one-general sortie this gate rejects; its own episode guards bound it.
         if (chart.corridor(mem.get('chapter') or 0)
-                and order.get('boss_last_general') is not True
-                and not rta_chart.param(mem, 'solo_front', False)):     # whoever took イデ！ goes on
+                and order.get('boss_last_general') is not True):
             source_names = (_world(mem).get('garrison') or {}).get(_source(order, mem))
             if source_names is not None and len(set(source_names)) < 2:
                 return False

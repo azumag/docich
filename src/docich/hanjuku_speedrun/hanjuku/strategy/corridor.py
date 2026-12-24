@@ -80,8 +80,6 @@ SORTIE_ATTEMPT_TTL = 120
 # Ticks a march may take before a dispatched general is treated as unknown
 # rather than still on the road (a march is observed at ~1 tick/second).
 ARRIVAL_RECHECK_TICKS = 120
-CARRY_SLOTS = 3
-ROAD_CARDS = ('ミックミー', 'ブラッキー', 'グリンボー')
 MARCHING = MARCHING_STATUSES
 
 
@@ -1445,15 +1443,7 @@ def _capture_guard_short(mem, castle) -> bool:
 
 
 def _repelled_alone(mem, target) -> bool:
-    """The last attack on this castle lost against a barely-damaged defender.
-
-    The speedrun road never waits for a pair: chapter 9 (2026-12-24, two runs)
-    held the last castle before the boss for 1300 observations while the enemy
-    sent one general after another at it.
-    """
-    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
-    if rta_chart.param(mem, 'solo_front', False):
-        return False
+    """The last attack on this castle lost against a barely-damaged defender."""
     history = [h for h in (mem.get('sortie_history') or [])
                if isinstance(h, dict) and h.get('target') == target]
     if not history:
@@ -1673,12 +1663,6 @@ def _order(mem, source, hop, target, purpose, hero=False):
             if strong:
                 cards = list(strong)
                 strong_kit = True
-                from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
-                if rta_chart.param(mem, 'solo_front', False):
-                    # The third slot is for the army met on the road; two
-                    # cards stay for the castle (``rta_chart.kept_cards``).
-                    cards += [card for card in ROAD_CARDS if (stock.get(card) or 0) > cards.count(card)][
-                        :CARRY_SLOTS - len(cards)]
     order = {'step': _step(mem, source, hop, 'h' if hero else ''), 'general': chart_adjust.PROBE_GENERAL,
              'source': source, 'target': hop, 'cards': cards, 'after': None,
              'purpose': purpose, 'source_probe': True, 'corridor': True,

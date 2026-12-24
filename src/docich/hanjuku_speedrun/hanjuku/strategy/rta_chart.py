@@ -320,27 +320,6 @@ def note_departure(mem, general, source, target):
         'target': target, 'due': round(_cells(mem.get('chapter') or 0, source, target) * OBSERVATIONS_PER_CELL) + MARCH_MARGIN}}
 
 
-KEEP_ORDER = ('ファバード', 'マグネガキン', 'キャトルミュー', 'ハリケーン', 'クースカン', 'ブラッキー', 'ミックミー')
-
-
-def kept_cards(mem, cur, cards):
-    """The cards an army on the road saves for the castle it marches on.
-
-    Chapter 9 (two runs, 2026-12-24): attacks on a castle won 22 of 22 with a
-    card in hand and 19 of 35 without one, while the armies met on the road
-    were beaten 13 of 17 times with none. One card is not always enough: at
-    オオキク シフォン used his egg on three armies with ハリケーン alone and
-    fell at once to ミックミー with ハリケーン. The low-HP rescue may still
-    spend them.
-    """
-    if (not isinstance(cur, dict) or cur.get('castle') or cur.get('side') == 'defense'
-            or cur.get('entry_evidence') == 'measured_boss_entry'):
-        return []
-    ranked = sorted((card for card in cards if card), key=lambda card: (
-        KEEP_ORDER.index(card) if card in KEEP_ORDER else len(KEEP_ORDER)))
-    return ranked[:param(mem, 'keep_castle_cards', 0)]
-
-
 QUIET_OBSERVATIONS = 2      # a settle wait after a press is shorter than this
 
 
