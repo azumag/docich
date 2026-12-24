@@ -42,7 +42,7 @@ COMPACT_KEEP     = 200    # lines kept by one compaction
 MAX_LINE_BYTES   = 4096   # one over-long line is dropped, never truncated
 ```
 
-Worst case steady state: 240 points x ~400 B ≈ 96 KiB, hard-capped at 256 KiB,
+Typical steady state: 240 points x ~760 B ≈ 180 KiB, hard-capped at 256 KiB,
 one append per minute. Compaction rewrites at most 200 lines and only when the
 ring exceeds `MAX_POINTS` or `MAX_BYTES` (~every 40 minutes's worth of growth
 per compaction at a 240-point ring: compaction keeps 200, so it triggers every
@@ -57,10 +57,17 @@ never corrupt the ring, nor glue the next record to a partial line.
 ```json
 {"boot":"a1b2c3d4e5f6","cpu":[123456,98765,4321],
  "disk_ms":[123456,78901],"disk_sectors":[1111,2222],
+ "encoder":{"bitrate_kbps":3644.5,"drop_frames":14,"dup_frames":16,
+            "fps":20.0,"output_bytes":64868060683,"progress_age_sec":0,
+            "speed":1.0,"state":"running","status":"ok"},
  "load":[0.42,0.5,0.6],
  "mem_kb":{"available":111,"dirty":1,"swap_free":222,"swap_total":333,
            "total":444,"writeback":0},
  "psi":{"cpu":[1,2],"io":[3,4],"mem":[5,6]},
+ "relay":{"closing":0,"connections":3,"connecting":0,"established":3,
+          "other_state":0,"retransmissions_max":0,"retransmissions_total":0,
+          "rx_queue_bytes_max":0,"rx_queue_bytes_total":0,"scan_complete":true,
+          "status":"ok","tx_queue_bytes_max":4218,"tx_queue_bytes_total":8414},
  "t":1761000000,"units":63,"uptime_s":123456,"v":1}
 ```
 
@@ -106,6 +113,18 @@ never corrupt the ring, nor glue the next record to a partial line.
   (activating/reloading/deactivating, a scope without the unit, probe failure). Unit `i` occupies
   bits `2*i` and `2*i+1`. `UNIT_ORDER` is fixed in code and published once by
   diagnostics; no unit name is ever read from configuration.
+- `encoder`: fixed enum/numeric projection of the direct-stream ffmpeg progress
+  state: `status` (`absent`/`unreadable`/`invalid`/`stale`/`ok`), `state`
+  (`running`/`stopped`/`failed`/null), progress-file age, fps, cumulative output
+  bytes, bitrate kbit/s, duplicated/dropped frames and speed. The source JSON can
+  contain stream configuration; only these fixed fields are copied. No key,
+  channel, path or raw JSON is retained.
+- `relay`: fixed aggregate of external TCP rows owned by the dedicated
+  `soren-relay` user in `/proc/net/tcp*`: `status`
+  (`ok`/`user_missing`/`proc_unavailable`), scan completeness, fixed-state
+  connection counts, total/max tx/rx queue bytes and total/max current
+  retransmission counts. Loopback and listen rows are excluded. Addresses,
+  ports and socket identifiers are never retained.
 
 `UNIT_ORDER` (fixed tuple, both scopes probed with fixed argv only):
 
@@ -118,11 +137,15 @@ never corrupt the ring, nor glue the next record to a partial line.
 5 docich-audio-priority.service (system)
 ```
 
-No file content, no environment, no argv, no paths and no free text are ever
-recorded. The sampler reads only `/proc` (including `sys/kernel/random/boot_id`
-and `partitions`), the `/sys` fallbacks (`kernel/random/boot_id` and the
-`dev/block` readlink), and `systemctl is-active` output for those six fixed
-units.
+No environment, no argv, no paths and no free text are ever recorded. The
+sampler reads only `/proc` (including `sys/kernel/random/boot_id`,
+`partitions` and fixed aggregate TCP queue state), the `/sys` fallbacks
+(`kernel/random/boot_id` and the `dev/block` readlink), the fixed
+direct-stream progress JSON under the deployed sibling `soren` projection, and
+`systemctl is-active` output for those six fixed units. Reading that one state
+JSON is deliberately narrower than exporting diagnostics: only the fixed
+enum/numeric fields above survive, even if the source file contains sensitive
+stream configuration.
 
 ## Diagnostics projection (`host_metrics` key)
 
@@ -131,8 +154,13 @@ records, keeps the newest `SAMPLES_MAX = 8` for output **plus the last point of
 up to `HOST_METRICS_BOUNDARY_BOOTS = 2` older boots** (a post-reboot run must
 never hide the last point before the hang), and computes per-interval deltas only
 between consecutive records of the same boot (first record of a boot has `null`
-deltas). Output cap: `(SAMPLES_MAX + 2)` x ~600 B plus ~700 B metadata, kept
-under 8 KiB by a regression test.
+deltas). Output cap: `(SAMPLES_MAX + 2)` x ~700 B plus ~700 B metadata, kept
+under 9 KiB by a regression test. Each sample's `stream` field is one fixed
+9-position array rather than the verbose ring objects: one-letter encoder status
+(`a` absent, `u` unreadable, `i` invalid, `s` stale, `o` ok),
+fps/bitrate/dup/drop/speed, one-letter relay status (`u` user missing,
+`p` proc unavailable, `o` ok), then relay
+tx-queue-total/retransmissions-total.
 
 ```json
 "host_metrics": {
@@ -157,7 +185,8 @@ under 8 KiB by a regression test.
      "psi_cpu_some10": 1.0, "psi_io_some10": 3.0, "psi_mem_some10": 5.0,
      "disk_read_sectors": 2048, "disk_write_sectors": 4096, "disk_io_ms": 30,
      "units": 63,
-     "down_units": ["docich-paper-corner.timer"]}
+     "down_units": ["docich-paper-corner.timer"],
+     "stream": ["o",20.0,3644.5,16,14,1.0,"o",8414,0]}
   ]
 }
 ```

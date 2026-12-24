@@ -1484,6 +1484,33 @@ class RunTests(unittest.TestCase):
             snapshot,
         )
 
+    def test_stream_history_log_uses_only_fixed_numeric_ring_samples(self):
+        document = base_document()
+        document["diagnostics"]["host_metrics"] = {
+            "samples": [
+                {
+                    "age_sec": 120,
+                    "stream": ["o", 20.0, 3600.0, 15, 13, 1.0, "o", 7000, 0],
+                },
+                {
+                    "age_sec": 60,
+                    "stream": ["o", 20.0, 3644.5, 16, 14, 1.0, "o", 8414, 0],
+                },
+            ],
+        }
+        path = self._write(document)
+        logs = []
+        self.assertEqual(
+            health.run(FakeGh(), repo="azumag/docich", diagnostics_path=path, log=logs.append),
+            health.EXIT_OK,
+        )
+        line = next(line for line in logs if line.startswith("stream history snapshot: "))
+        self.assertEqual(
+            line,
+            "stream history snapshot: 60s/eo/ro/br3644.5/fps20/sp1/dup16/drop14/txq8414/retr0,"
+            "120s/eo/ro/br3600/fps20/sp1/dup15/drop13/txq7000/retr0",
+        )
+
     def test_malformed_diagnostics_leaves_state_untouched(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)

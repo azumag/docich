@@ -33,18 +33,24 @@
   home 直下を最後の候補とする。writer は ring が既にある候補に固定
   （履歴の分裂防止）、reader は同じ順で最初に見つかった ring を読み、
   `ring_path_kind`（`state`/`share`/`home`）でどれかを報告する（path は出さない）。
-- 最悪時の常駐サイズは約 96 KiB（240 点 × 約 400 B）、ハード上限 256 KiB、
+- 通常時の常駐サイズは約 180 KiB（240 点 × 約 760 B）、ハード上限 256 KiB、
   書き込みは毎分 1 回。storage 監視の alert 閾値（used_percent の WARN/CRITICAL）に
   影響する規模ではない。`storage_breakdown` の固定カテゴリにも追加しない
   （カテゴリを増やすと監視側の契約変更が必要になるため。サイズの上限はこの表と
   回帰テストで固定する）。
 - サンプラーは `/proc`（loadavg / stat / meminfo / uptime / diskstats /
-  pressure / mountinfo / `sys/kernel/random/boot_id` / partitions）、
-  `/sys`（boot_id と `dev/block` readlink の fallback）、固定 6 unit の
+  pressure / mountinfo / `sys/kernel/random/boot_id` / partitions / relay の
+  固定 TCP 集計）、`/sys`（boot_id と `dev/block` readlink の fallback）、
+  deployed sibling `soren` 投影内の固定 direct-stream progress JSON、固定 6 unit の
   `systemctl is-active` だけを読む。boot_id と device 名は **/proc 側を先**に
   読む（本番 VM の user unit 環境では /sys の読み取りが通らず /proc は全て通る
-  実測があるため）。ファイル内容・環境変数・argv・path・自由文は
-  記録しない。secret / prompt / 環境変数は保存しない。
+  実測があるため）。progress JSON には stream 設定を含みうるが、固定 enum/数値
+  だけを複写し、key/channel/path/raw JSON・環境変数・argv・自由文は記録しない。
+- `encoder`: direct-stream ffmpeg progress の fixed enum/数値（status/state/
+  progress age/fps/output bytes/bitrate/dup/drop/speed）。deploy 中で gateway が
+  `gateway_busy` でも 1 分履歴として残り、劣化窓を後から読めるようにする。
+- `relay`: `soren-relay` 所有で external な `/proc/net/tcp*` 行だけの固定集計
+  （接続状態数・tx/rx queue・retransmit）。address/port/socket id は残さない。
 - 圧縮は temp ファイル + `os.replace`、追記は単一 `write`。途中で落ちてもリングが
   壊れた状態を「正常」と読まない（読めない行は捨て、`status` で示す）。
 
@@ -52,10 +58,18 @@
 
 ```json
 {"boot":"a1b2c3d4e5f6","cpu":[123456,98765,4321],
- "disk_ms":[123456,78901],"disk_sectors":[1111,2222],"load":[0.42,0.5,0.6],
+ "disk_ms":[123456,78901],"disk_sectors":[1111,2222],
+ "encoder":{"bitrate_kbps":3644.5,"drop_frames":14,"dup_frames":16,
+            "fps":20.0,"output_bytes":64868060683,"progress_age_sec":0,
+            "speed":1.0,"state":"running","status":"ok"},
+ "load":[0.42,0.5,0.6],
  "mem_kb":{"available":111,"dirty":1,"swap_free":222,"swap_total":333,
            "total":444,"writeback":0},
  "psi":{"cpu":[1,2],"io":[3,4],"mem":[5,6]},
+ "relay":{"closing":0,"connections":3,"connecting":0,"established":3,
+          "other_state":0,"retransmissions_max":0,"retransmissions_total":0,
+          "rx_queue_bytes_max":0,"rx_queue_bytes_total":0,"scan_complete":true,
+          "status":"ok","tx_queue_bytes_max":4218,"tx_queue_bytes_total":8414},
  "t":1761000000,"units":63,"uptime_s":123456,"v":1}
 ```
 
@@ -78,6 +92,13 @@
 - `units`: 固定 `UNIT_ORDER` の各 unit を 2 bit で表す（`00` inactive、`01` active、
   `10` failed、`11` unknown = activating/reloading/deactivating・未導入・probe 失敗）。
   `11` を「停止」と混同しない。unit 名は diagnostics 側が `unit_order` として 1 回だけ出す。
+- `encoder` / `relay` は ring 内では self-describing object、diagnostics では容量節約の
+  ため fixed 9 要素配列 `stream` に投影する。順序は 1 文字 encoder status
+  （`a` absent / `u` unreadable / `i` invalid / `s` stale / `o` ok）、
+  fps/bitrate/dup/drop/speed、1 文字 relay status（`u` user missing /
+  `p` proc unavailable / `o` ok）、relay tx queue/retransmissions。
+  state/接続数は ring 内には残るが、劣化判別に必要な数値と source 健全性だけを
+  ceiling 優先で投影する。
 
 `UNIT_ORDER`（固定。設定から読まない）:
 
@@ -120,7 +141,8 @@ owner-only `diagnostics` に固定 field の投影を追加する。生ログ・
      "psi_io_some10": 3.0, "psi_io_full10": 1.0,
      "psi_mem_some10": 5.0, "psi_mem_full10": 2.0,
      "disk_read_sectors": 2048, "disk_write_sectors": 4096, "disk_io_ms": 30,
-     "units": 63, "down_units": ["docich-paper-corner.timer"]}
+     "units": 63, "down_units": ["docich-paper-corner.timer"],
+     "stream": ["o",20.0,3644.5,16,14,1.0,"o",8414,0]}
   ]
 }
 ```
@@ -159,7 +181,7 @@ owner-only `diagnostics` に固定 field の投影を追加する。生ログ・
   分母が 0 の interval は `null`、disk の逆転（カウンタリセット）は 0 に clamp する。
 - 出力は**最新 8 点 + 直前 boot の最終点（最大 2 boot 分）**。再起動後に sampler が
   窓を埋めると「最新 N 点」だけでは障害直前の点が消えるため、boot 境界の最終点を
-  必ず残す（合計 10 点まで、8 KiB 未満）。
+  必ず残す（合計 10 点まで、9 KiB 未満）。
 - 縮小は 2 段ある。compact envelope が hard ceiling 手前の headroom 帯（43 KiB超）に
   入った時は、whole-section drop を避けるため最新 5 点 + boot 境界点へ一度だけ畳む。
   それでも **hard ceiling（56 KiB）** に触れた時は、従来どおり古い点から 1 点ずつ落とす。

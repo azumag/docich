@@ -2787,6 +2787,78 @@ def _host_metrics_round(value):
     return None if value is None else round(float(value), 2)
 
 
+HOST_METRICS_STREAM_KEYS = frozenset({
+    "status", "state", "progress_age_sec", "fps", "output_bytes",
+    "bitrate_kbps", "dup_frames", "drop_frames", "speed",
+})
+HOST_METRICS_STREAM_STATUSES = frozenset({"absent", "unreadable", "invalid", "stale", "ok"})
+HOST_METRICS_STREAM_STATES = frozenset({"running", "stopped", "failed"})
+HOST_METRICS_RELAY_KEYS = frozenset({
+    "status", "scan_complete", "connections", "established", "connecting",
+    "closing", "other_state", "tx_queue_bytes_total", "tx_queue_bytes_max",
+    "rx_queue_bytes_total", "rx_queue_bytes_max", "retransmissions_total",
+    "retransmissions_max",
+})
+HOST_METRICS_RELAY_STATUSES = frozenset({"ok", "user_missing", "proc_unavailable"})
+
+
+def _host_metrics_stream(value):
+    """Validate one optional encoder sample as the fixed contract shape."""
+    if value is None:
+        return None
+    if not isinstance(value, dict) or set(value) != HOST_METRICS_STREAM_KEYS:
+        return False
+    if value["status"] not in HOST_METRICS_STREAM_STATUSES:
+        return False
+    if (value["state"] is not None
+            and value["state"] not in HOST_METRICS_STREAM_STATES):
+        return False
+    integer_fields = {
+        "progress_age_sec": 10**7,
+        "output_bytes": 2**53 - 1,
+        "dup_frames": 2**53 - 1,
+        "drop_frames": 2**53 - 1,
+    }
+    for key, maximum in integer_fields.items():
+        item = value[key]
+        if item is not None and _host_metrics_count(item, maximum) is None:
+            return False
+    for key, maximum in (("fps", 240), ("bitrate_kbps", 1_000_000), ("speed", 1000)):
+        item = value[key]
+        if item is not None and _host_metrics_float(item, maximum) is None:
+            return False
+    return dict(value)
+
+
+def _host_metrics_relay(value):
+    """Validate one optional relay sample as the fixed contract shape."""
+    if value is None:
+        return None
+    if not isinstance(value, dict) or set(value) != HOST_METRICS_RELAY_KEYS:
+        return False
+    if value["status"] not in HOST_METRICS_RELAY_STATUSES:
+        return False
+    if type(value["scan_complete"]) is not bool:
+        return False
+    count_fields = {
+        "connections": 4096,
+        "established": 4096,
+        "connecting": 4096,
+        "closing": 4096,
+        "other_state": 4096,
+        "tx_queue_bytes_total": 2**40,
+        "tx_queue_bytes_max": 2**40,
+        "rx_queue_bytes_total": 2**40,
+        "rx_queue_bytes_max": 2**40,
+        "retransmissions_total": 2**31 - 1,
+        "retransmissions_max": 2**31 - 1,
+    }
+    for key, maximum in count_fields.items():
+        if _host_metrics_count(value[key], maximum) is None:
+            return False
+    return dict(value)
+
+
 def _host_metrics_line(line, now):
     """Parse one ring line into the contract's fixed values, or ``None``.
 
@@ -2899,6 +2971,13 @@ def _host_metrics_line(line, now):
             return None
         disk_io_ms = disk_ms[0]
 
+    encoder = _host_metrics_stream(record.get("encoder"))
+    if encoder is False:
+        return None
+    relay = _host_metrics_relay(record.get("relay"))
+    if relay is False:
+        return None
+
     return {
         "boot": boot,
         "t": t,
@@ -2910,6 +2989,8 @@ def _host_metrics_line(line, now):
         "disk_sectors": disk_sectors,
         "disk_io_ms": disk_io_ms,
         "units": units,
+        "encoder": encoder,
+        "relay": relay,
     }
 
 
@@ -2931,6 +3012,36 @@ def _host_metrics_down_units(units):
         name for index, name in enumerate(UNIT_ORDER)
         if ((units >> (2 * index)) & 0b11) in (UNIT_STATE_INACTIVE,
                                                UNIT_STATE_FAILED)
+    ]
+
+
+def _host_metrics_stream_projection(record):
+    """Compact fixed positional stream sample for the diagnostics budget.
+
+    The ring keeps the self-describing encoder/relay objects. Diagnostics keeps
+    only the degradation discriminators because ten boundary samples would
+    otherwise consume most of the hard ceiling. Positions are contract-fixed:
+    one-letter encoder status, fps/bitrate/dup/drop/speed, one-letter relay
+    status, then relay tx queue/retransmissions.
+    """
+    encoder = record["encoder"]
+    relay = record["relay"]
+    if encoder is None and relay is None:
+        return None
+    encoder = encoder or {}
+    relay = relay or {}
+    encoder_status = {
+        "absent": "a", "unreadable": "u", "invalid": "i",
+        "stale": "s", "ok": "o", None: None,
+    }[encoder.get("status")]
+    relay_status = {
+        "user_missing": "u", "proc_unavailable": "p", "ok": "o", None: None,
+    }[relay.get("status")]
+    return [
+        encoder_status, encoder.get("fps"), encoder.get("bitrate_kbps"),
+        encoder.get("dup_frames"), encoder.get("drop_frames"),
+        encoder.get("speed"), relay_status,
+        relay.get("tx_queue_bytes_total"), relay.get("retransmissions_total"),
     ]
 
 
@@ -3323,6 +3434,7 @@ def _collect_host_metrics(home_root=None, now=None):
             "disk_io_ms": delta["disk_io_ms"],
             "units": record["units"],
             "down_units": _host_metrics_down_units(record["units"]),
+            "stream": _host_metrics_stream_projection(record),
         })
     samples = _host_metrics_trim_samples(samples, SAMPLES_MAX)
 

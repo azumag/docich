@@ -62,7 +62,7 @@ SAMPLE_KEYS = {
     "swap_total_kb", "dirty_kb", "writeback_kb", "psi_cpu_some10",
     "psi_cpu_full10", "psi_io_some10", "psi_io_full10", "psi_mem_some10",
     "psi_mem_full10", "disk_read_sectors",
-    "disk_write_sectors", "disk_io_ms", "units", "down_units",
+    "disk_write_sectors", "disk_io_ms", "units", "down_units", "stream",
 }
 MEM_DEFAULT = {
     "available": 111, "dirty": 1, "swap_free": 222,
@@ -247,7 +247,7 @@ class FreshRingProjectionTests(HostMetricsFixture):
 
         encoded = json.dumps(output, sort_keys=True, ensure_ascii=False)
         # 8 samples with the PSI some/full pairs stay well under 6 KiB; the
-        # 10-sample (three-boot) worst case is bounded separately at 8 KiB.
+        # 10-sample (three-boot) worst case is bounded separately at 9 KiB.
         self.assertLess(len(encoded.encode("utf-8")), 6144)
         self.assertNotIn(str(self.home), encoded)
         self.assertNotIn("ring.jsonl", encoded)
@@ -261,6 +261,29 @@ class FreshRingProjectionTests(HostMetricsFixture):
         self.assertEqual(output["ring_bytes"], path.stat().st_size)
         self.assertLessEqual(output["ring_bytes"],
                              output["retention"]["max_bytes"])
+
+    def test_stream_samples_are_projected_and_malformed_stream_rows_are_rejected(self):
+        encoder = {
+            "status": "ok", "state": "running", "progress_age_sec": 0,
+            "fps": 20.0, "output_bytes": 64868060683, "bitrate_kbps": 3644.5,
+            "dup_frames": 16, "drop_frames": 14, "speed": 1.0,
+        }
+        relay = {
+            "status": "ok", "scan_complete": True, "connections": 3,
+            "established": 3, "connecting": 0, "closing": 0, "other_state": 0,
+            "tx_queue_bytes_total": 8414, "tx_queue_bytes_max": 4218,
+            "rx_queue_bytes_total": 0, "rx_queue_bytes_max": 0,
+            "retransmissions_total": 0, "retransmissions_max": 0,
+        }
+        output = self.project([sample_record(NOW - 60, encoder=encoder, relay=relay)])
+        self.assertEqual(output["samples"][-1]["stream"], [
+            "o", 20.0, 3644.5, 16, 14, 1.0, "o", 8414, 0,
+        ])
+
+        malformed = dict(encoder)
+        malformed.pop("speed")
+        output = self.project([sample_record(NOW - 60, encoder=malformed, relay=relay)])
+        self.assertEqual(output["status"], "invalid")
 
     def test_malformed_lines_are_skipped_without_losing_valid_points(self):
         records = self.fresh_records(3)
@@ -913,15 +936,30 @@ class RebootBoundaryTests(HostMetricsFixture):
     def test_three_boots_with_all_units_down_stay_bounded(self):
         failed = sum(collector.UNIT_STATE_FAILED << (2 * index)
                      for index in range(len(collector.UNIT_ORDER)))
+        encoder = {
+            "status": "ok", "state": "running", "progress_age_sec": 0,
+            "fps": 20.0, "output_bytes": 2**53 - 1, "bitrate_kbps": 1000000.0,
+            "dup_frames": 2**53 - 1, "drop_frames": 2**53 - 1, "speed": 1000.0,
+        }
+        relay = {
+            "status": "ok", "scan_complete": True, "connections": 4096,
+            "established": 4096, "connecting": 4096, "closing": 4096,
+            "other_state": 4096, "tx_queue_bytes_total": 2**40,
+            "tx_queue_bytes_max": 2**40, "rx_queue_bytes_total": 2**40,
+            "rx_queue_bytes_max": 2**40, "retransmissions_total": 2**31 - 1,
+            "retransmissions_max": 2**31 - 1,
+        }
         records = [
-            sample_record(NOW - 60 * (20 - index), boot=BOOT_A, units=failed)
+            sample_record(NOW - 60 * (20 - index), boot=BOOT_A, units=failed,
+                          encoder=encoder, relay=relay)
             for index in range(3)
         ] + [
             sample_record(NOW - 60 * (17 - index), boot="c3d4e5f6a1b2",
-                          units=failed)
+                          units=failed, encoder=encoder, relay=relay)
             for index in range(3)
         ] + [
-            sample_record(NOW - 60 * (14 - index), boot=BOOT_B, units=failed)
+            sample_record(NOW - 60 * (14 - index), boot=BOOT_B, units=failed,
+                          encoder=encoder, relay=relay)
             for index in range(14)
         ]
         output = self.project(records)
@@ -931,7 +969,7 @@ class RebootBoundaryTests(HostMetricsFixture):
         self.assertEqual(len(output["samples"][-1]["down_units"]),
                          len(collector.UNIT_ORDER))
         encoded = json.dumps(output, sort_keys=True, ensure_ascii=False)
-        self.assertLess(len(encoded.encode("utf-8")), 8192)
+        self.assertLess(len(encoded.encode("utf-8")), 9216)
 
 
 class RuntimeHealthTests(unittest.TestCase):
