@@ -3005,7 +3005,9 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
                          and prompts_flow.bijin_on_stage(frame))
         actions = prompts_flow.bijin_guard_step(screen, mem, phase=phase, visitor=bijin_visitor)
         if actions is None:
-            actions = prompts_flow.bijin_pace_step(screen, mem, visitor=bijin_visitor)
+            actions = prompts_flow.bijin_pace_step(
+                screen, mem, visitor=bijin_visitor,
+                cheap=bijin_visitor and prompts_flow.cheap_beggar_on_stage(frame))
         # The measured monthly-event scene is phase 'concert', so a held beauty
         # request must suppress the no-input fallback there too; the guard only
         # sets `held` on its own request frame.

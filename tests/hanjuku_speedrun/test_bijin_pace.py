@@ -102,3 +102,30 @@ def test_an_unknown_pair_of_answers_is_refused_by_position(monkeypatch):
            for _ in range(prompts.BIJIN_UNKNOWN_LABEL_HOLD + 1)]
     assert not any(got[:-1])
     assert got[-1] == [prompts.pad('down')]
+
+
+@pytest.mark.parametrize('name,cheap', [('bijin_dislike', True), ('bijin', False), ('bijin_wink', False),
+                                        ('sugiyama', False), ('recruits', False)])
+def test_the_stout_beggar_is_told_from_the_beauty(name, cheap):
+    assert prompts.cheap_beggar_on_stage(frame(name)) is cheap
+
+
+def test_the_stout_beggars_pages_get_the_default_answer():
+    mem = {'_records': []}
+    assert prompts.bijin_pace_step(page(480), mem, visitor=True, cheap=True) == A
+    assert prompts.bijin_pace_step(page(480), mem, visitor=True) == A       # she stays the same one
+    assert buttons(prompts.bijin_pace_step(page(10), {'_records': []}, visitor=True, cheap=True)) == ['down', 'a']
+
+
+@pytest.mark.parametrize('labels,gold,variant', [
+    (('うむッ!', 'いかんッ!'), 480, 'accept_cheap_beggar'),
+    (('うむッ!', 'いかんッ!'), 10, 'decline_bijin_below_floor'),
+    (('うんデヘヘ!', 'けえんな!'), 480, 'decline_bijin_below_floor')])
+def test_her_first_question_is_accepted_and_the_beauty_is_refused(monkeypatch, labels, gold, variant):
+    screen, mem = last_question(), {'tick': 5, '_records': []}
+    screen.header['gold'] = gold
+    monkeypatch.setattr(prompts, '_options', lambda _s: [(184, 183, labels[0]), (184, 199, labels[1])])
+    monkeypatch.setattr(prompts, 'menu_to', lambda _s, label, **_k: next(
+        ('here' for word in labels if word.startswith(label)), None))
+    prompts.bijin_guard_step(screen, mem, phase='concert', visitor=True)
+    assert [r['strategy_variant'] for r in mem['_records'] if r['decision'] == 'prompt'] == [variant]
