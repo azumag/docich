@@ -35,6 +35,7 @@ WHEN = {
     'shopped': lambda v: 'この話で月一を終えた' if v else 'この話でまだ月一を迎えていない',
     'marching_max': lambda v: f'行軍中が{v}隊以下',
     'generals_min': lambda v: f'将軍が{v}人以上', 'generals_max': lambda v: f'将軍が{v}人以下',
+    'castles_left_max': lambda v: f'まだ取っていない城が{v}つ以下',
     'gold_min': lambda v: f'所持金が{v}G以上', 'gold_max': lambda v: f'所持金が{v}G以下',
     'guarded': lambda v: f"{'・'.join(v)}に脇の将軍がいる",
 }
@@ -49,7 +50,7 @@ SET = {
     'month_scan': lambda v: '月一の後に全将軍を読み直す' if v else '月一の後に全将軍を読み直さない',
     'house_scan': lambda v: '卵の修理先を探す' if v else '卵の修理先を探さない',
     'chart_only': lambda v: '規則に無い出撃はせず、城の間の移動だけする' if v else '規則に無い出撃も機械計画に任せる',
-    'boss_gates': lambda v: f"ボスへは{'・'.join(v)}からだけ出す（ほかの城からは着かない）",
+    'boss_gates': lambda v: f"ボスへは{'・'.join(v)}からだけ出す（ほかの城からは着きにくい）",
     'full_army': lambda v: f'将軍が{v}人未満なら月一で募集する',
 }
 SHORT = {'idle': '放置', 'mash': '連打'}

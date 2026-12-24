@@ -629,6 +629,12 @@ BOSS_GATES = {
          ('アブダレ', 'トウトウ'), ('アルブラーカ', 'トウトウ'), ('グルーポフ', 'バビラリー'))),
 }
 
+# The boss of chapter 6 stood open for 800 observations before the first army
+# left for it (seed 1): the walk to the gates starts while the last castles
+# fall. Same seeds 2026-12-24: 5585/5293/5546 s against 5781/6107/6502. Chapter 5
+# had no such gap and gained nothing.
+STAGE_LEFT = {6: 2}
+
 
 def _with_gates(number, gates, relays):
     rows = [{**rule, 'set': {**rule['set'], 'boss_gates': gates}} if rule['id'] == f'{number}-boss' else rule
@@ -636,7 +642,11 @@ def _with_gates(number, gates, relays):
     relay = {'id': f'{number}-relay', 'when': {'boss_open': True},
              'send': tuple({'general': '*', 'source': source, 'target': target, 'purpose': 'move',
                             'relay': True, 'cards': ()} for source, target in relays)}
-    return (*rows[:-1], relay, rows[-1])
+    if number not in STAGE_LEFT:
+        return (*rows[:-1], relay, rows[-1])
+    stage = {**relay, 'id': f'{number}-stage', 'when': {'boss_open': False, 'castles_left_max': STAGE_LEFT[number]},
+             'set': {'boss_gates': gates}}
+    return (*rows[:-1], relay, stage, rows[-1])
 
 
 RULES.update({number: _with_gates(number, *row) for number, row in BOSS_GATES.items()})
