@@ -40,7 +40,8 @@ def test_a_strong_general_level_on_hp_keeps_fighting_by_hand():
     assert not rules._egg_before_retreat({'egg_uses': {'ゼウス': 3}}, zeus())
 
 
-@pytest.mark.parametrize('cur', [zeus(ally_hp=45, enemy_hp=60), zeus(side='defense'), zeus(ally_hp=60, enemy_hp=85)],
-                         ids=['worn_down', 'defense', 'behind'])
+@pytest.mark.parametrize('cur', [zeus(ally_hp=45, enemy_hp=60), zeus(side='defense'), zeus(ally_hp=60, enemy_hp=85),
+                                 zeus(enemy='アテナ', enemy_hp=66)],
+                         ids=['worn_down', 'defense', 'behind', 'enemy_holds_an_egg'])
 def test_a_strong_general_in_trouble_still_uses_his_egg(cur):
     assert rules._egg_before_retreat({'egg_uses': {'ゼウス': 3}}, cur)
