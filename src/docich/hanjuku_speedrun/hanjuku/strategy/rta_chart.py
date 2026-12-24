@@ -396,6 +396,87 @@ def _arrival_probe(mem, owned):
     return None
 
 
+def _kings_open(mem) -> list:
+    """The fourth chapter's kings an army may march at now."""
+    if mem.get('chapter') != 4 or not active(mem):
+        return []
+    from docich.hanjuku_speedrun.hanjuku.strategy.orders import _boss_target_unlocked, _season_site_ready
+    return [site for site in chart.boss_sites(4)
+            if _season_site_ready({'target': site, 'purpose': 'attack'}, mem)
+            and _boss_target_unlocked({'target': site, 'purpose': 'attack'}, mem)]
+
+
+UNPLACED_MIN = 3        # one or two missing names are ordinary bookkeeping lag
+
+
+def hidden_army(mem):
+    """The hero's castle, when the list there no longer shows the army.
+
+    Recruits join there and drop its list; what is left is the hero alone, and
+    four sole defenders elsewhere read as "nobody to send" (g1841 2026-12-24
+    15:53-16:24: seventeen generals, five located, no sortie for 30 minutes).
+    """
+    if not _kings_open(mem):
+        return None
+    from docich.hanjuku_speedrun.hanjuku.state.regions import world as _world
+    from docich.hanjuku_speedrun.hanjuku.strategy import orders, replan, routes
+    total = mem.get('country_general_count')
+    total = total.get('count') if isinstance(total, dict) else None
+    world = _world(mem)
+    owned = replan._owned(mem) & set(chart.castles(4))
+    garrison = world.get('garrison') or {}
+    located = {name for castle in owned for name in replan._known_residents(mem, garrison, castle) or ()}
+    if type(total) is not int or total - len(located | replan._en_route(mem)[0]) < UNPLACED_MIN:
+        return None
+    castle = orders._hero_station(mem, owned)
+    now = int(mem.get('tick') or 0)
+    ticks = ((world.get('garrison_tick') or {}).get(castle), (mem.get('arrival_probe_tick') or {}).get(castle))
+    if (castle not in owned or orders.roster_probe_blocked(mem, castle)
+            or any(type(t) is int and 0 <= now - t < replan.STALE_ROSTER_PROBE_INTERVAL for t in ticks)):
+        return None
+    return castle
+
+
+KING_WAVE = 3           # armies on the road to one king at once
+
+
+def _king_wave(mem, garrison) -> list:
+    """Every spare general marches on the kings, up to three on each.
+
+    The mechanical plan has one order per king, so the armies arrived one by
+    one. Nearest king first; one general stays in each castle and two beside
+    the hero. Weakest first, as in every boss wave.
+    """
+    from collections import Counter
+    from docich.hanjuku_speedrun.hanjuku.strategy import orders, replan, routes
+    kings = _kings_open(mem)
+    if not kings:
+        return []
+    heading = Counter({site: replan._boss_wave_in_flight(mem, site) for site in kings})
+    reserve, wave, away = Counter(), [], replan._en_route(mem)[0]
+    spares = {}
+    for castle, names in garrison.items():
+        here = [n for n in names or () if n not in away]
+        if len(set(here)) != len(here):
+            continue
+        spare = len(here) - (3 if chart.HERO in here else 1)
+        ranked = orders._order_hero_alternatives(
+            {'target': kings[0], 'source': castle, 'purpose': 'attack'}, mem, here)
+        if spare > 0 and ranked:
+            spares[castle] = ranked[:spare]
+    legs = sorted((_cells(4, castle, site), castle, site) for castle in spares for site in kings
+                  if routes.allowed(mem, castle, site))
+    for _distance, castle, site in legs:
+        while spares[castle] and heading[site] < KING_WAVE:
+            general = spares[castle].pop(0)
+            cards = replan._boss_stock_cards(mem, None, general=general, reserve=reserve)
+            reserve.update(cards)
+            heading[site] += 1
+            wave.append({'general': general, 'source': castle, 'target': site, 'cards': cards,
+                         'after': None, 'purpose': 'attack', 'note': f'暫定: {general}で{site}へ波状攻撃'})
+    return wave
+
+
 def arrange(mem, candidates, request) -> dict:
     """The mechanical candidates with the matching rules' sorties in front."""
     found = matched(mem)
@@ -472,6 +553,18 @@ def arrange(mem, candidates, request) -> dict:
         rest = [o for o in rest if o.get('purpose') == 'move']
     if param(mem, 'bare', False):
         rest = [o if chart.is_boss_castle(o.get('target')) else {**o, 'cards': []} for o in rest]
+    kings = _king_wave(mem, garrison)
+    if kings:
+        named = {o['general'] for o in kings}
+        rest = [*kings, *(o for o in rest if o.get('general') not in named)]
+    hidden = hidden_army(mem)
+    if hidden is not None and not kings:
+        site = next((s for s in _kings_open(mem) if routes.allowed(mem, hidden, s)), None)
+        if site is not None:
+            rest = [{'general': chart_adjust.PROBE_GENERAL, 'source': hidden, 'target': site, 'cards': [],
+                     'after': None, 'purpose': 'attack', 'source_probe': True, 'roster_probe': True,
+                     'note': f'暫定: {hidden}の将軍一覧を読んで募集した将軍を確認する'},
+                    *(o for o in rest if o.get('roster_probe') is not True)]
     if boss_only and not sends:
         probe = _arrival_probe(mem, owned)
         if probe is not None:

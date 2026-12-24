@@ -10938,6 +10938,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2220-speedrun-autocarry-fixedkit-trace",
             "hanjuku-chart-v2221-speedrun-boss-mismatch-trace",
             "hanjuku-chart-v2222-speedrun-summon-ff-trace",
+            "hanjuku-chart-v2223-speedrun-king-wave",
             "hanjuku-chart-v2176-recall-arrival-read",
             "hanjuku-chart-v2175-zero-power-skills",
             "hanjuku-chart-v2159-dark-eggman-melee",
