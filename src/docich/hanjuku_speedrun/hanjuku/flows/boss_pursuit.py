@@ -37,6 +37,8 @@ PURSUIT_MARCH_MIN = 400       # a just-launched march is left alone this long
 # castle or to hand a visible camp to the recall owner, and the month closed
 # with zero sorties (month 64-3 audit: launches 0, departures 0). Leave a gap
 # between pursuit starts so the ordinary owners get the map frames back.
+CORNER_MARCH = 150            # イデ！ to the corner is 300 px, about 80 observations
+CORNER_ABANDON = 120          # a probe this old was taken over by another owner
 PURSUIT_START_GAP = 90        # ticks between two pursuit starts (~1.5 min)
 # Live g1288 2026-11-20: the seven wave entries were launched at ticks
 # 1475..23839 and were still being re-aimed past tick 32000. No redirect ever
@@ -719,6 +721,8 @@ def _note_stale_wave(mem):
 def _candidate(mem):
     """The oldest boss-bound general that has marched long enough to re-aim."""
     now = int(mem.get('tick') or 0)
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    march_min = CORNER_MARCH if rta_chart.active(mem) else PURSUIT_MARCH_MIN
     wave = mem.get(LIST_KEY) or {}
     fresh_any = any(isinstance(e, dict) and type(e.get('launched')) is int
                     and now - e['launched'] < PURSUIT_STALE_TICKS
@@ -726,7 +730,7 @@ def _candidate(mem):
     best = None
     for general, e in wave.items():
         launched = e.get('launched')
-        if type(launched) is int and now - launched < PURSUIT_MARCH_MIN:
+        if type(launched) is int and now - launched < march_min:
             continue
         # A fresh wave must not be queued behind the abandoned ones: the oldest
         # entry used to win the pick, so the new sortie waited while the stale
@@ -825,6 +829,30 @@ def _note_failure(mem, probe, reason):
 ACTIONABLE = frozenset({'map', 'main_menu', 'general_list', 'castle_menu',
                         'castle_info', 'map_target', 'card_select', 'text',
                         'world_map', 'unknown'})
+
+
+def waits_at_corner(mem):
+    """A wave general has not been sent on from the first corner yet.
+
+    Speedrun chapter 9 (2026-12-24): four armies stood at (564, 208), the
+    waypoint their march is first aimed at, for 2100 observations: every map
+    frame went to the next castle order first. The second leg goes ahead of it.
+    In the next trial one probe lost its screen to an event and an order, and
+    five more armies waited 1700 observations behind it: it is dropped.
+    """
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    if mem.get('chapter') != 9 or not rta_chart.active(mem):
+        return False
+    if isinstance(_flow(mem).get('boss_pursuit'), dict):
+        started = _flow(mem).get('boss_pursuit_start_tick')
+        if type(started) is not int or int(mem.get('tick') or 0) - started <= CORNER_ABANDON:
+            return True
+        _drop_probe(mem)
+    pick = _candidate(mem)
+    if pick is None or pick[1].get('pursuit_tick') is not None:
+        return False
+    _flow(mem).pop('boss_pursuit_start_tick', None)     # the first leg does not queue up
+    return True
 
 
 def step(screen, mem, frame):

@@ -24,6 +24,47 @@ def test_the_castle_where_a_march_stopped_is_read_while_others_march():
     assert rta_chart._arrival_probe({**mem, 'arrival_probe_tick': {'カルーン': 890}}, {home, *owned}) is None
 
 
+def test_the_ninth_boss_is_marched_on_once_its_skull_shows():
+    mem = memory(chapter=9, boss_skull_seen=9)
+    assert not any(rule['id'].startswith('9-boss') for rule in rta_chart.matched(mem))
+    rta_chart.observe(mem, [])
+    assert rta_chart.param(mem, 'boss_only') is True
+
+
+def test_an_army_at_the_corner_of_chapter_nine_goes_on_before_the_next_order():
+    # Four armies stood at (564, 208) for 2100 observations (2026-12-24).
+    from docich.hanjuku_speedrun.hanjuku.flows import boss_pursuit
+    wave = {'キッシュ': {'step': 'a', 'launched': 100}}
+    mem = memory(chapter=9, tick=249, boss_wave_generals=wave)
+    assert not boss_pursuit.waits_at_corner(mem)
+    assert boss_pursuit.waits_at_corner({**mem, 'tick': 250})
+    assert not boss_pursuit.waits_at_corner({**mem, 'tick': 250, 'chapter': 8})
+    sent = {'キッシュ': {**wave['キッシュ'], 'pursuit_tick': 510}}
+    assert not boss_pursuit.waits_at_corner({**mem, 'tick': 900, 'boss_wave_generals': sent})
+    # A probe that lost its screen does not keep the next armies waiting.
+    from docich.hanjuku_speedrun.hanjuku.state.regions import flow
+    stuck = {**mem, 'tick': 900}
+    flow(stuck).update(boss_pursuit={'general': 'オレガノ'}, boss_pursuit_start_tick=300)
+    assert boss_pursuit.waits_at_corner(stuck) and 'boss_pursuit' not in flow(stuck)
+
+
+def test_the_ninth_boss_phase_only_moves_generals_towards_its_gate():
+    # Twenty moves back to empty castles came first in the trial of 2026-12-24.
+    mem = memory(chapter=9, rta_boss_open=9, rta_shopped=9, captured=['カラ', 'イソ', 'イデ！', 'ハヤク'])
+    move = {'general': 'ゼウス', 'source': 'カラ', 'purpose': 'move', 'cards': [], 'after': None, 'note': ''}
+    plan = {'a': {**move, 'step': 'a', 'target': 'ハヤク'},
+            'b': {**move, 'step': 'b', 'target': 'イデ！', 'general': 'ヴィーナス'}}
+    garrison = {'カラ': ['ゼウス', 'ヴィーナス', 'ココット'], 'イデ！': ['ヘラ', 'ブリー']}
+    orders = rta_chart.arrange(mem, plan, request(garrison, chapter=9)).values()
+    moves = [o for o in orders if o['purpose'] == 'move']
+    assert moves and {o['target'] for o in moves} <= {'イソ', 'イデ！'}
+    # Seven generals stood at シマウ to the end of another trial: all but one go on.
+    garrison = {'シマウ': ['ゼウス', 'ヴィーナス', 'ココット', 'ヘパイストス'], 'カラ': [], 'イデ！': ['ヘラ', 'ブリー']}
+    mem = {**mem, 'captured': ['シマウ', 'カラ', 'イソ', 'イデ！']}
+    orders = rta_chart.arrange(mem, {}, request(garrison, chapter=9)).values()
+    assert len([o for o in orders if (o['source'], o['target']) == ('シマウ', 'カラ')]) == 3
+
+
 def test_the_boss_is_marched_on_from_the_gates_and_the_others_move_up_to_them():
     # Of 23 marches from ユージア and 13 from バビラリー on the sixth boss none
     # arrived; all nine from オケアナ did (2026-12-24).
@@ -116,3 +157,18 @@ def test_three_armies_go_to_one_castle_in_chapter_eight():
     mem = memory(chapter=8, captured=[c for c in everywhere if c != left], country_general_count={'count': 14})
     orders = rta_chart.arrange(mem, {}, request({home: names}, chapter=8)).values()
     assert len([o for o in orders if o['target'] == left]) == 3
+
+
+def test_one_general_at_the_gate_of_chapter_nine_marches_on_the_boss(monkeypatch):
+    # He stood there for 1000 observations while the others walked up ten castles
+    # (trial 2026-12-24); from the same save he left at once and got through.
+    from docich.hanjuku_speedrun.hanjuku.strategy import orders
+    monkeypatch.setattr(orders, '_boss_target_unlocked', lambda order, mem: True)
+    monkeypatch.setattr(orders, '_boss_companion_source_wait_expired', lambda mem, order: True)
+    owned = [c for c in chart.castles(9) if not chart.is_boss_castle(c)]
+    mem = memory(chapter=9, captured=owned, rta_boss_open=9, world={'garrison': {'イデ！': ['バタール']}})
+    order = {'step': 'b', 'general': 'バタール', 'source': 'イデ！', 'target': 'ボス', 'purpose': 'attack',
+             'cards': [], 'after': None, 'note': 'チャート9-boss: '}
+    assert orders._ready(order, mem)
+    monkeypatch.setattr(rta_chart, 'active', lambda mem: False)
+    assert not orders._ready(order, mem)
