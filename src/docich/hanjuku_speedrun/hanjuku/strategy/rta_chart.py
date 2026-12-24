@@ -437,15 +437,19 @@ def hidden_army(mem):
     Recruits join there and drop its list; what is left is the hero alone, and
     four sole defenders elsewhere read as "nobody to send" (g1841 2026-12-24
     15:53-16:24: seventeen generals, five located, no sortie for 30 minutes).
+    From chapter 4 on the army also arrives there after the starting party:
+    chapter 5 kept thirteen generals at home unread for 2600 observations
+    while single defenders held every other castle (seed 2, 2026-12-24).
     """
-    if not _kings_open(mem):
+    chapter = mem.get('chapter') or 0
+    if chapter < 4 or not active(mem):
         return None
     from docich.hanjuku_speedrun.hanjuku.state.regions import world as _world
     from docich.hanjuku_speedrun.hanjuku.strategy import orders, replan, routes
     total = mem.get('country_general_count')
     total = total.get('count') if isinstance(total, dict) else None
     world = _world(mem)
-    owned = replan._owned(mem) & set(chart.castles(4))
+    owned = replan._owned(mem) & set(chart.castles(chapter))
     garrison = world.get('garrison') or {}
     located = {name for castle in owned for name in replan._known_residents(mem, garrison, castle) or ()}
     if type(total) is not int or total - len(located | replan._en_route(mem)[0]) < UNPLACED_MIN:
@@ -579,14 +583,22 @@ def arrange(mem, candidates, request) -> dict:
     if kings:
         named = {o['general'] for o in kings}
         rest = [*kings, *(o for o in rest if o.get('general') not in named)]
-    hidden = hidden_army(mem)
+    hidden, hidden_probe = hidden_army(mem), None
     if hidden is not None and not kings:
         site = next((s for s in _kings_open(mem) if routes.allowed(mem, hidden, s)), None)
+        probe_first = site is None
+        if site is None:
+            # Any castle still to be taken will do: the list is read, nobody leaves.
+            enemy = sorted((c for c in cells if c not in owned and routes.allowed(mem, hidden, c)),
+                           key=lambda c: (chart.is_boss_castle(c), _cells(chapter, hidden, c), c))
+            site = enemy[0] if enemy else None
         if site is not None:
             rest = [{'general': chart_adjust.PROBE_GENERAL, 'source': hidden, 'target': site, 'cards': [],
                      'after': None, 'purpose': 'attack', 'source_probe': True, 'roster_probe': True,
                      'note': f'暫定: {hidden}の将軍一覧を読んで募集した将軍を確認する'},
                     *(o for o in rest if o.get('roster_probe') is not True)]
+            if probe_first:
+                hidden_probe, rest = rest[0], rest[1:]
     if boss_only and not sends:
         probe = _arrival_probe(mem, owned)
         if probe is not None:
@@ -600,4 +612,5 @@ def arrange(mem, candidates, request) -> dict:
                                                    'mechanical': len(rest)},
                 reason='今の状況に合うスピードランチャートの規則で出撃順を決める' if sends
                 else '出撃を決める規則が今の状況に無いため、機械計画の候補を使う')
-    return {f"{o['purpose']}_{n}": o for n, o in enumerate((*sends, *rest), 1)}
+    return {f"{o['purpose']}_{n}": o for n, o in enumerate(
+        (*([hidden_probe] if hidden_probe else []), *sends, *rest), 1)}

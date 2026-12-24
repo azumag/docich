@@ -508,3 +508,18 @@ def test_angel_restores_the_boss_fight_egg_once_per_spent_egg(monkeypatch):
     cur.update(ally_egg_summoned=True, ally_egg_lost=True)
     assert rules._card_healing_needed(mem, cur) is True
     assert _boss_card_priority_cards(mem, cur)[0] == 'エンジェリン'
+
+
+def test_the_army_that_arrives_after_the_starting_party_is_read():
+    # Chapter 5 seed 2 (2026-12-24): eighteen generals, one known per castle,
+    # thirteen idle at home, no attack for 2000 observations.
+    home = chart.home_castle(5)
+    garrison = {home: [chart.HERO], 'オトラント': ['キャンディー'], 'テラビル': ['ヴィーナス']}
+    mem = {'chapter': 5, 'tick': 5000, 'captured': ['オトラント', 'テラビル'], 'lost': [], '_records': [],
+           'garrison': dict(garrison), 'country_general_count': {'count': 18}, 'garrison_tick': {home: 4000}}
+    assert rta_chart.hidden_army(mem) == home
+    ask = {**request(garrison), 'chapter': 5, 'owned': [home, 'オトラント', 'テラビル']}
+    first = next(iter(rta_chart.arrange(mem, {}, ask).values()))
+    assert (first['source'], first['roster_probe']) == (home, True)
+    assert not chart.is_boss_castle(first['target'])
+    assert rta_chart.hidden_army({**mem, 'garrison_tick': {home: 4900}}) is None
