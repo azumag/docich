@@ -47,6 +47,10 @@ PARAMS = {
     # Only the chart's own sorties attack: the mechanical planner may still
     # move armies between our castles, but never starts an attack itself.
     'chart_only': bool,
+    # Recruit at the month visit while fewer than this many generals serve:
+    # FULL_ARMY(4) is sized for the opening chapters; a ten-castle chapter
+    # starves on two-per-source sorties long before the roster hits four.
+    'full_army': int,
 }
 
 # クイーン and her six soldiers are a pool of 130; the soldiers absorb first.
@@ -432,6 +436,9 @@ RULES = {
                  # 永久に止める（v6mL2実測: ファバード/マグネガキン残0で停滞）。
                  'month': {'cards': (('マグネガキン', 2), ('ファバード', 10),
                                      ('ブラッキー', 6), ('クースカン', 4)),
-                           'soldiers': 40}}},
+                           'soldiers': 40},
+                 # 10城+ボスを2人ずつ動かすには4人では足りない。消耗が
+                 # 進んだ終盤でも出撃元を確保できるよう月イチで補充する。
+                 'full_army': 14}},
     ),
 }

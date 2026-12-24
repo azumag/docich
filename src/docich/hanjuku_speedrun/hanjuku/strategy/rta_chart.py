@@ -210,7 +210,8 @@ def month_plan(mem, key, gold):
     from docich.hanjuku_speedrun.hanjuku.strategy.economy import RECRUIT_HIRE_CASH, RECRUIT_MINIMUM_GOLD
     # Owner 2026-12-24: a short army hires before the boss cards and soldiers.
     generals = known_generals(mem)
-    hire = 0 < generals < FULL_ARMY and gold >= RECRUIT_MINIMUM_GOLD
+    hire = (0 < generals < param(mem, 'full_army', FULL_ARMY)
+            and gold >= RECRUIT_MINIMUM_GOLD)
     stock, items = _stock(mem), []
     left = max(0, gold - RECRUIT_HIRE_CASH) if hire else gold
     for card, count in want['cards']:
