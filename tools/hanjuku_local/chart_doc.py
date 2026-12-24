@@ -48,6 +48,7 @@ SET = {
     'month_scan': lambda v: '月一の後に全将軍を読み直す' if v else '月一の後に全将軍を読み直さない',
     'house_scan': lambda v: '卵の修理先を探す' if v else '卵の修理先を探さない',
     'chart_only': lambda v: '規則に無い出撃はせず、城の間の移動だけする' if v else '規則に無い出撃も機械計画に任せる',
+    'full_army': lambda v: f'将軍が{v}人未満なら月一で募集する',
 }
 SHORT = {'idle': '放置', 'mash': '連打'}
 STYLE = {'idle': '何も押さない（放置で白兵）', 'mash': 'Aを途切れずに連打'}
