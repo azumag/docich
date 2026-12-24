@@ -231,13 +231,16 @@ def _positive_stock_entries(mem):
 
 
 def _note_autocarry_empty(mem, order, detail):
-    """Record once per step why auto-carry stayed empty despite positive stock.
+    """Record once per step the inputs of an empty auto-carry evaluation.
 
     docich#7351: 台帳に携行可能な札があるのに自動携行が空を返すと、月末監査は
     非携行出撃を起票するが、評価時の入力（在庫・消費・破棄・fixed・limit）は
     月末状態から復元できず、空を返した経路を静的に特定できなかった。出撃の
     たびに評価されるため 1 step 1 回に限定し、除外理由つきで decision log へ残す。
-    在庫が正でないなら空は当然なので記録しない。
+    docich#7886: 在庫が正でない評価は「空は当然」として記録しなかったが、それでは
+    出撃後に同じ月へ購入が載っただけの正しい出撃を、監査が月末在庫で誤起票する。
+    出撃時点の台帳が空だったこと自体が誤起票を弾く証拠なので、在庫の正否にかかわらず
+    空の評価は記録する。帳簿は 1 step 1 回で有界。
     """
     step = order.get('step')
     if not step:
@@ -249,9 +252,12 @@ def _note_autocarry_empty(mem, order, detail):
     # 窓の外にこぼれる。chapter 寿命のこの帳簿に detail を残せば、監査は mem
     # から直接読んで起票へ同梱できる（v2111 では True だけで経路を残せなかった）。
     recorded[step] = detail
+    positive = detail.get('stock') if isinstance(detail, dict) else None
+    reason = ('台帳に在庫があるのに自動携行が空を返したため、評価時の入力と除外理由を記録する'
+              if positive else
+              '出撃時点の台帳に在庫がなかったため、月末在庫との混同を避けるべく評価時の入力を記録する')
     _record(mem, 'cards_autocarry_empty', chart_step=step,
-            observed_metric=detail,
-            reason='台帳に在庫があるのに自動携行が空を返したため、評価時の入力と除外理由を記録する')
+            observed_metric=detail, reason=reason)
 
 
 def _auto_carry_safe_cards(mem, order, limit=None):
@@ -289,7 +295,7 @@ def _auto_carry_safe_cards(mem, order, limit=None):
             _record(mem, 'cards_autocarried', chart_step=step,
                     observed_metric={'cards': chosen},
                     reason='計画にカードが無いが通常キット (kit_policy) で選定できる札が在庫にあるため最大3枚まで携行する')
-        elif _positive_stock_entries(mem):
+        else:
             detail = {
                 'path': 'normal_sortie_selector',
                 'stock': dict(sorted(_positive_stock_entries(mem).items())),
@@ -346,14 +352,13 @@ def _auto_carry_safe_cards(mem, order, limit=None):
                 reason='計画にカードが無いが通常戦で使える安全な札（egg_drop 0）が在庫にあるため最大3枚まで携行する')
     else:
         positive = _positive_stock_entries(mem)
-        if positive:
-            _note_autocarry_empty(mem, order, {
-                'path': 'safe_cards',
-                'stock': dict(sorted(positive.items())),
-                'spent': sorted(spent), 'dropped': sorted(dropped),
-                'limit': limit,
-                'skip_reasons': {name: skip_reasons.get(name) for name in sorted(positive)},
-            })
+        _note_autocarry_empty(mem, order, {
+            'path': 'safe_cards',
+            'stock': dict(sorted(positive.items())),
+            'spent': sorted(spent), 'dropped': sorted(dropped),
+            'limit': limit,
+            'skip_reasons': {name: skip_reasons.get(name) for name in sorted(positive)},
+        })
     return chosen
 
 

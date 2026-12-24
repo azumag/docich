@@ -4412,6 +4412,19 @@ def test_anachronistic_only_card_files_nothing(runtime_dir):
     assert audit.load_incidents(runtime_dir) == []
 
 
+def test_empty_departure_stock_files_nothing(runtime_dir):
+    # docich#7886: 出撃時点の台帳が空（購入前）で、出撃後に同じ月へ入った札だけが
+    # 月末在庫へ載る構図。v2216 以降は空の評価も記録されるため、出撃時に携行
+    # できなかったことが証拠で分かり、正しかった非携行出撃を誤起票しない。
+    value = _cards_state(stock={'ノリウツール': 2})
+    _measured_empty_kit(value)
+    value['policy']['autocarry_empty_recorded'] = {'A:1:M1': {
+        'path': 'normal_sortie_selector', 'stock': {},
+        'spent': [], 'dropped': [], 'fixed': [], 'limit': 3}}
+    audit.observe(runtime_dir, audit.capture(value), value, [_launch_record()], now=1000)
+    assert audit.load_incidents(runtime_dir) == []
+
+
 def test_card_in_departure_stock_still_files(runtime_dir):
     # 出撃時スナップショットにもある札は従来どおり起票される（時間整合）。
     value = _cards_state(stock={'ノリウツール': 96})
