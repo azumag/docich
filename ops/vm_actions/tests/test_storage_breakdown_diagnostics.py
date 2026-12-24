@@ -699,6 +699,8 @@ class StorageBreakdownTests(unittest.TestCase):
             "tsuitate-v44-eval-20261224.json",
             "checkpoint-n9-2.json",
             "session-output.json",
+            "match-seed-1.json",
+            "egg-card-result.json",
             "2026-12-24-result.json",
             "12345678.json",
             "abcdef0123456789.json",
@@ -723,6 +725,8 @@ class StorageBreakdownTests(unittest.TestCase):
             "tsuitate-v44-eval-20261224.json": "token_tsuitate",
             "checkpoint-n9-2.json": "token_checkpoint",
             "session-output.json": "token_session",
+            "match-seed-1.json": "token_match",
+            "egg-card-result.json": "token_egg",
             "2026-12-24-result.json": "timestamped",
             "12345678.json": "decimal",
             "abcdef0123456789.json": "hex",
@@ -735,7 +739,7 @@ class StorageBreakdownTests(unittest.TestCase):
         }
         for filename, shape in direct_expected.items():
             self.assertEqual(collector._sys_tmp_root_json_name_feature(filename), shape)
-        for shape in ("token_tsuitate", "token_checkpoint", "token_session"):
+        for shape in ("token_checkpoint", "token_match", "token_egg"):
             key = f"python_tempfile_8|{shape}"
             self.assertEqual(rows[key]["files"], 1)
             self.assertEqual(rows[key]["trees"], 1)
