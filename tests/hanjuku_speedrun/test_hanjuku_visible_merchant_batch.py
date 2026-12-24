@@ -230,3 +230,31 @@ def test_native_frame_reaches_the_entry_cadence_with_a_fresh_merchant_context():
     assert observed['menu_navigation_reading']['step'] == observed['step']
     assert entry.observation_interval_ms(observed, actions) == 250
     assert not observed['policy']['shop'].get('bought')
+
+
+def _drive(mem, monkeypatch):
+    """The circular eight-row list; returns looks and the rows A was sent on."""
+    monkeypatch.setenv('DOCICH_HANJUKU_RTA_CHART', '1')
+    at, looks = 0, 0
+    while looks < 30:
+        top = native(0)
+        x0, y0, x1, y1 = top.hand
+        screen = replace(top, hand=(x0, y0 + 16 * at, x1, y1 + 16 * at), selected=NAMES[at])
+        actions = shop_step(screen, mem)
+        looks += 1
+        buttons = [a['buttons'][0] for a in actions if a['type'] == 'pad']
+        if 'a' in buttons:
+            assert buttons == ['a']          # never chained to a move
+            return looks, at
+        assert len(buttons) <= commands.MERCHANT_LIST_BATCH_MAX
+        at = (at + sum(1 if b == 'down' else -1 for b in buttons)) % len(NAMES)
+    raise AssertionError('no purchase')
+
+
+def test_the_speedrun_reads_and_reaches_the_row_in_batches(monkeypatch):
+    # Owner 2026-12-24: one row per look took most of the shopping time (v2241).
+    mem = memory()
+    mem['shop'].pop('listing_scan_complete', None)
+    looks, row = _drive(mem, monkeypatch)
+    assert row == len(NAMES) - 1
+    assert looks <= 6

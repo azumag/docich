@@ -11,7 +11,7 @@ from docich.hanjuku_speedrun import hanjuku_chart as chart
 from docich.hanjuku_speedrun.hanjuku_reference import weakest_general
 from docich.hanjuku_speedrun.hanjuku.decision_log import _record
 from docich.hanjuku_speedrun.hanjuku.flows.egg_recovery import MONTH_SUB_EXIT_KINDS
-from docich.hanjuku_speedrun.hanjuku.os_layer.commands import MERCHANT_LIST_PAD_FRAMES, MERCHANT_LIST_RELEASE_MS, menu_confirm_actions, menu_to, pad
+from docich.hanjuku_speedrun.hanjuku.os_layer.commands import MERCHANT_LIST_BATCH_MAX, MERCHANT_LIST_PAD_FRAMES, MERCHANT_LIST_RELEASE_MS, menu_confirm_actions, menu_to, pad
 from docich.hanjuku_speedrun.hanjuku.os_layer.font import UNKNOWN
 from docich.hanjuku_speedrun.hanjuku.os_layer.readers import ALL_CARD_NAMES, month_menu_ready, _current
 from docich.hanjuku_speedrun.hanjuku.os_layer.roster import fixed_wage, run_identity
@@ -345,7 +345,6 @@ def _finish_event_merchant_exit(mem, shop, header):
                 shop.pop(key, None)
 
 
-MERCHANT_SCAN_BATCH = 1
 MERCHANT_SCAN_PRESS_LIMIT = 48
 
 
@@ -363,11 +362,33 @@ def _merchant_visible_rows(screen):
     return rows
 
 
-def _scan_down_actions():
-    actions = [_merchant_pad('down')]
-    for _ in range(MERCHANT_SCAN_BATCH - 1):
-        actions.extend([{'type': 'wait', 'ms': MERCHANT_LIST_RELEASE_MS}, _merchant_pad('down')])
+def _merchant_batch():
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    return MERCHANT_LIST_BATCH_MAX if rta_chart.enabled() else 1
+
+
+def _merchant_steps(button, rows):
+    """Up to three cursor steps at the list's calibrated cadence, never an A.
+
+    A dropped step only leaves the cursor short: the next look reads the row
+    again and A goes out alone, on the target row (owner 2026-12-24: one row
+    per look took 13 of the 23 seconds of a purchase).
+    """
+    actions = [_merchant_pad(button)]
+    for _ in range(min(rows, _merchant_batch()) - 1):
+        actions.extend([{'type': 'wait', 'ms': MERCHANT_LIST_RELEASE_MS}, _merchant_pad(button)])
     return actions
+
+
+def _merchant_visible_distance(screen, name, rows):
+    names, current = [row[1] for row in rows], _current(screen)
+    if current is None or len(set(names)) != len(names) or current[2] not in names or name not in names:
+        return 1
+    return abs(names.index(name) - names.index(current[2])) or 1
+
+
+def _scan_down_actions():
+    return _merchant_steps('down', _merchant_batch())
 
 
 def _merchant_row_index(rows, hand):
@@ -438,7 +459,7 @@ def _merchant_listing_scan_step(shop, rows, screen):
         bottom = (same and cursor_index == len(rows) - 1
                   and scan['same_batches'] >= (2 if cursor_y is not None else 4))
         cycled = (scan.get('scrolled') and scan['stale_batches'] >= 2
-                  and presses >= MERCHANT_SCAN_BATCH * 4)
+                  and presses >= _merchant_batch() * 4)
         # A catalogue that fits exactly in the eight-row window never changes
         # its fingerprint: down at the bottom simply wraps the hand to the top.
         # Without this proof the old scan confused that full catalogue with a
@@ -463,7 +484,7 @@ def _merchant_listing_scan_step(shop, rows, screen):
     scan['last_fp'] = fingerprint
     scan['last_cursor'] = cursor_y
     scan['last_cursor_index'] = cursor_index
-    scan['presses'] = presses + MERCHANT_SCAN_BATCH
+    scan['presses'] = presses + _merchant_batch()
     return _scan_down_actions()
 
 
@@ -539,7 +560,7 @@ def _scanned_merchant_move(screen, shop, name, rows):
     delta = order.index(name) - order.index(current)
     if delta == 0:
         return None
-    return _merchant_pad('down' if delta > 0 else 'up')
+    return _merchant_steps('down' if delta > 0 else 'up', abs(delta))
 
 
 def _shop_list_exit(mem, shop, screen):
@@ -666,22 +687,22 @@ def shop_step(screen: Screen, mem):
         shop['items'][0] = [name, n]
         shop['want'] = [name, n, price]
         move = _merchant_menu_move(screen, shop, name, rows)
-        # Merchant purchases are consequential and this list scrolls.  Do not
-        # chain a multi-row cursor batch, nor append A before re-observing the
-        # cursor: one dropped or duplicated directional input would otherwise
-        # confirm the wrong row.  The calibrated single tap is slower, but the
-        # next frame owns verification and only a cursor already on the target
-        # receives A (owner report after #7422, 2026-12-20).
+        # Merchant purchases are consequential and this list scrolls: A is
+        # never appended to a move, the next look must find the cursor on the
+        # target row first (owner report after #7422, 2026-12-20).
         if move == 'here':
             shop.pop('unread_selection', None)
             return [_merchant_pad('a')]
         if move is not None:
             shop.pop('unread_selection', None)
-            return [move]
+            plain = menu_to(screen, name)
+            if isinstance(plain, dict) and plain.get('buttons') == move.get('buttons') in (['up'], ['down']):
+                return _merchant_steps(move['buttons'][0], _merchant_visible_distance(screen, name, rows))
+            return [move]           # the wrap over the end stays a single, watched step
         if move is None:
             scanned_move = _scanned_merchant_move(screen, shop, name, rows)
             if scanned_move is not None:
-                return [scanned_move]
+                return scanned_move
             if shop.get('unread_selection') != name:
                 shop['unread_selection_count'] = 0
                 _record(mem, 'situation_held', screen=kind,
