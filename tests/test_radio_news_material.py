@@ -70,7 +70,7 @@ def test_collect_searches_by_headline_and_hides_outlets_and_urls():
 
     def web(queries, _timeout):
         calls.append(queries)
-        return [{"url": f"https://example{len(calls)}.com/a", "excerpt": ARTICLE + f"官民投資の半導体枠は第{len(calls)}案です。"}]
+        return [{"url": f"https://example{len(calls)}.com/a", "excerpt": ARTICLE + f"官民投資の半導体枠は第{len(calls)}案として会議で示されました。"}]
 
     material, urls = news_material.collect(
         HEADLINE, web=web, related=lambda _t: [{"title": "官民投資に160兆円 半導体が柱 - 時事ドットコム"}])
