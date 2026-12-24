@@ -393,6 +393,45 @@ def _kit(mem, cards, general):
     return kit
 
 
+def _boss_kit(mem, cards, general):
+    """The rule's kit, its empty slots filled with the best stocked boss cards.
+
+    A chart order carries exactly its own list. With マグネガキン and ファバード
+    sold out, eleven armies in a row marched on だいまおう with nothing while 90
+    ブラッキー, 85 ミックミー and 79 クースカン stayed in stock (g1841 2026-12-24
+    19:49-20:09): アポロン lost his egg and had no card to follow it.
+    """
+    from docich.hanjuku_speedrun import hanjuku_reference as reference
+    kit, once = _kit(mem, cards, general), {'フットバース', 'ノリウツール', 'クースカン'}
+    left = {card: count - kit.count(card) for card, count in _stock(mem).items()
+            if type(count) is int and count > kit.count(card) and not (card in once and card in kit)}
+    return [*kit, *reference.boss_carry_priority_cards(left, general, CARRY_SLOTS - len(kit))]
+
+
+def _castle_kit(mem, cards, general):
+    """The rule's kit; a charted card that is sold out is replaced, not dropped.
+
+    アルブラーカ's only charted card is ファバード: with none left アルテミス
+    marched with nothing while 95 グリンボー, 89 ブラッキー and 78 クースカン
+    stayed in stock (g1841 2026-12-24 20:26:30). A kit held in full, and a wish
+    without cards, stay as written.
+    """
+    kit = _kit(mem, cards, general)
+    if len(kit) >= len(cards):
+        return kit
+    from docich.hanjuku_speedrun import hanjuku_reference as reference
+    held = _stock(mem)
+    spare = [card for card in CASTLE_FILLERS if card not in kit and held.get(card)
+             and reference.card_carry_allowed(card, general)]
+    return [*kit, *spare[:max(0, CARRY_SLOTS - len(kit))]]
+
+
+CARRY_SLOTS = 3
+# One of each, the cards the charts themselves give castle armies first; the
+# boss's better cards (ミックミー and up) are left for the boss.
+CASTLE_FILLERS = ('ブラッキー', 'クースカン', 'グリンボー', 'ミックミー')
+
+
 def _pick(mem, wish, names, used):
     from docich.hanjuku_speedrun.hanjuku.strategy.replan import _strongest_first, _too_hurt_to_attack
     free = [g for g in names if g not in used and g not in marches(mem)
@@ -697,7 +736,7 @@ def arrange(mem, candidates, request) -> dict:
                 continue
             target, purpose, cards = stop, 'move', ()
         order = {'general': general, 'source': source, 'target': target,
-                 'cards': _kit(mem, cards, general),
+                 'cards': (_boss_kit if chart.is_boss_castle(target) else _castle_kit)(mem, cards, general),
                  'after': None,
                  'purpose': purpose,
                  'note': f"チャート{rule['id']}: {general}で{target}へ"}

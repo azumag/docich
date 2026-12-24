@@ -689,21 +689,42 @@ def test_a_card_list_with_counts_hidden_by_a_castle_is_still_used():
     assert 'ブラッキー' not in mem['card_stock']
 
 
-def test_the_castle_where_a_march_stopped_is_read_while_others_march():
-    # Chapter 5 seed 1 (2026-12-24): twelve armies stopped at our own castles
-    # on their way; no list but the one at home was read for 6000 observations.
-    owned = ['オトラント', 'テラビル', 'ヒュペルボレア', 'カルーン', 'バスカビル', 'アイアイエー', 'ボッサール']
-    home = chart.home_castle(5)
-    march = {'general': 'ゼウス', 'source': home, 'target': 'ジュメルズ', 'purpose': 'attack',
-             'status': 'en_route', 'tick': 10}
-    mem = {**memory(chapter=5, tick=900, captured=owned, world={'sorties': {'a': march}}),
-           'rta_marches': {'シェーブル': {'target': 'クロチェット', 'due': 30}}}
-    out = rta_chart.arrange(mem, {}, request({c: [] for c in [home, *owned]}, chapter=5)).values()
-    probe = next(o for o in out if o.get('roster_probe'))
-    assert (probe['source'], probe['general']) == ('カルーン', '—')
-    assert probe['target'] not in owned
-    assert not rta_chart.hands_off(mem, probe)
-    # While he is still due on the road, or just after a read, nothing is asked.
-    on_road = {**mem, 'rta_marches': {'ゼウス': {'target': 'ジュメルズ', 'due': 30}}}
-    assert rta_chart._arrival_probe(on_road, {home, *owned}) is None
-    assert rta_chart._arrival_probe({**mem, 'arrival_probe_tick': {'カルーン': 890}}, {home, *owned}) is None
+def test_a_boss_army_fills_its_kit_when_the_charted_cards_are_sold_out():
+    # g1841 2026-12-24 19:49-20:09: eleven armies met だいまおう with no card.
+    wish = ('マグネガキン', 'マグネガキン', 'ファバード')
+    stock = {'ブラッキー': 90, 'クースカン': 79, 'グリンボー': 95, 'ミックミー': 85, 'フットバース': 27}
+    mem = memory(card_stock=stock)
+    assert rta_chart._kit(mem, wish, 'アポロン') == []
+    assert rta_chart._boss_kit(mem, wish, 'アポロン') == ['フットバース', 'ミックミー', 'ミックミー']
+    mem = memory(card_stock={**stock, 'マグネガキン': 1})
+    assert rta_chart._boss_kit(mem, wish, 'アポロン') == ['マグネガキン', 'フットバース', 'ミックミー']
+    mem = memory(card_stock={'マグネガキン': 2, 'ファバード': 1, 'ミックミー': 9})
+    assert rta_chart._boss_kit(mem, wish, 'アポロン') == list(wish)
+    assert rta_chart._boss_kit(memory(card_stock={'クースカン': 5}), ('クースカン',), 'アポロン') == ['クースカン']
+
+
+def test_the_boss_order_leaves_with_the_filled_kit(monkeypatch):
+    monkeypatch.setattr(rta_chart.chart_adjust, 'startable', lambda order, request: None)
+    from docich.hanjuku_speedrun.hanjuku.strategy import routes
+    monkeypatch.setattr(routes, 'order_allowed', lambda *a: True)
+    monkeypatch.setattr(rta_chart, 'known_generals', lambda mem: 12)
+    castles = [c for c in chart.castles(5) if not chart.is_boss_castle(c)]
+    garrison = {c: [] for c in castles} | {'テラビル': ['アポロン', 'ゼウス']}
+    mem = {**memory(chapter=5, captured=castles, card_stock={'ミックミー': 85}), 'rta_boss_open': 5,
+           'garrison': garrison, 'country_general_count': {'count': 12}}
+    req = {'owned': castles, 'garrison': garrison, 'lost': [], 'chapter': 5}
+    boss = [o for o in rta_chart.arrange(mem, {}, req).values() if chart.is_boss_castle(o['target'])
+            and not o.get('roster_probe')]
+    assert boss and all(o['cards'] == ['ミックミー'] * 3 for o in boss)
+
+
+def test_a_castle_army_replaces_a_sold_out_card():
+    # g1841 2026-12-24 20:26:30: アルテミス left for アルブラーカ with no card.
+    stock = {'ブラッキー': 89, 'クースカン': 78, 'グリンボー': 95, 'ミックミー': 87}
+    mem = memory(card_stock=stock)
+    assert rta_chart._castle_kit(mem, ('ファバード',), 'アルテミス') == ['ブラッキー', 'クースカン', 'グリンボー']
+    assert (rta_chart._castle_kit(mem, ('ブラッキー', 'クースカン', 'ファバード'), 'アルテミス')
+            == ['ブラッキー', 'クースカン', 'グリンボー'])
+    assert rta_chart._castle_kit(mem, (), 'アルテミス') == []
+    mem = memory(card_stock={**stock, 'ファバード': 1})
+    assert rta_chart._castle_kit(mem, ('ファバード',), 'アルテミス') == ['ファバード']

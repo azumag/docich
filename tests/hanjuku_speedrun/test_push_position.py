@@ -1,11 +1,15 @@
 """Owner 2026-12-24: who is pushing whom decides a melee too (v2239)."""
+from pathlib import Path
+
 import pytest
 
 from docich.hanjuku_speedrun.hanjuku_egg_reference import EggTriggers, THOUGHT_TRIGGERS
 from docich.hanjuku_speedrun.hanjuku.flows import battle as flow
 from docich.hanjuku_speedrun.hanjuku.judgment import battle
 from docich.hanjuku_speedrun.hanjuku.os_layer import screen
-from docich.hanjuku_speedrun.hanjuku.os_layer.pixels import Frame
+from docich.hanjuku_speedrun.hanjuku.os_layer.pixels import Frame, read_png
+
+FIXTURES = Path(__file__).resolve().parents[1] / 'fixtures' / 'hanjuku'
 
 
 @pytest.fixture(autouse=True)
@@ -87,3 +91,13 @@ def test_the_hold_near_his_line_is_bounded():
     assert looks == [False] * flow.EGG_ZONE_HOLD_LIMIT + [True]
     cur.update(egg_zone_holds=0, melee_fronts=(48, 200))
     assert flow._melee_step(mem, cur)
+
+
+@pytest.mark.parametrize('name, enemy_x, hp, risk', [
+    ('095', 8, 25, None), ('097', 19, 19, 'wall'), ('098', 4, 12, 'clash')])
+def test_a_general_without_soldiers_is_found_at_his_wall(name, enemy_x, hp, risk):
+    # g1841 2026-12-24 20:28:54: the hero's own green was read as ヘスティア's army.
+    fronts = screen._melee_fronts(read_png(FIXTURES / f'melee-lone-hestia-{name}.png'))
+    assert fronts[0] == enemy_x
+    cur = {'ally': 'しゅじんこう', 'enemy': 'ヘスティア', 'enemy_hp': hp, 'melee_fronts': fronts}
+    assert battle._egg_push_risk({'chapter': 6}, cur, THOUGHT_TRIGGERS[1])['risk'] == risk
