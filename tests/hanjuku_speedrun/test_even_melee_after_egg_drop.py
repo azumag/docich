@@ -28,3 +28,19 @@ def test_an_even_fight_after_the_enemy_dropped_his_egg_is_melee_only():
 ], ids=['egg_not_dropped', 'defense', 'stronger_enemy', 'larger_army', 'worn_down'])
 def test_the_egg_still_answers_a_dangerous_fight(cur):
     assert opens_egg(cur)
+
+
+def zeus(ally_hp=73, enemy_hp=73, **extra):
+    return {'ally': 'ゼウス', 'ally_hp': ally_hp, 'start_ally_hp': 85, 'side': 'attack',
+            'enemy': 'ポセイドン', 'enemy_hp': enemy_hp, 'start_enemy_hp': 85,
+            'ally_soldiers': 0, 'enemy_soldiers': 2, 'card_soldiers_current': True, **extra}
+
+
+def test_a_strong_general_level_on_hp_keeps_fighting_by_hand():
+    assert not rules._egg_before_retreat({'egg_uses': {'ゼウス': 3}}, zeus())
+
+
+@pytest.mark.parametrize('cur', [zeus(ally_hp=45, enemy_hp=60), zeus(side='defense'), zeus(ally_hp=60, enemy_hp=85)],
+                         ids=['worn_down', 'defense', 'behind'])
+def test_a_strong_general_in_trouble_still_uses_his_egg(cur):
+    assert rules._egg_before_retreat({'egg_uses': {'ゼウス': 3}}, cur)
