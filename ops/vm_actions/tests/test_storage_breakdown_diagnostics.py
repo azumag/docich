@@ -15,6 +15,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 COLLECTOR = ROOT / "ops" / "vm_actions" / "collect_diagnostics.py"
 SUMMARIZER = ROOT / "ops" / "vm_actions" / "summarize_storage.py"
+ARTIFACT_SCANNER = ROOT / "ops" / "vm_actions" / "scan_sys_tmp_test_artifacts.py"
 
 
 def load_module(name, path):
@@ -26,6 +27,7 @@ def load_module(name, path):
 
 collector = load_module("storage_breakdown_tested", COLLECTOR)
 summary = load_module("summarize_storage_tested", SUMMARIZER)
+artifact_scanner = load_module("sys_tmp_artifact_scanner_tested", ARTIFACT_SCANNER)
 
 
 
@@ -1483,6 +1485,18 @@ class StorageSummaryTests(unittest.TestCase):
         for metric in summary.OPENCODE_ATTRIBUTION_METRICS:
             self.assertIn(f"opencode_attr_corner_{metric}=0", context)
 
+    def test_sys_tmp_test_artifact_regex_matches_reclaim_scanner(self):
+        self.assertEqual(collector.SYS_TMP_TEST_ARTIFACT_RE.pattern,
+                         artifact_scanner.DIRECT_RE.pattern)
+
+        pattern = artifact_scanner.DIRECT_RE.pattern
+        start = pattern.index("(broadcast-yield-test")
+        suffix = "-[A-Za-z0-9]{6}"
+        end = pattern.index(suffix, start) + len(suffix)
+        ephemeral = pattern[start:end]
+        helper = (ROOT / "ops" / "vm_actions" / "storage_reclaim_staged.sh").read_text()
+        self.assertIn(ephemeral, helper)
+
     def test_sys_tmp_shape_vocabulary_matches_between_collector_and_summarizer(self):
         self.assertEqual(frozenset(collector.SYS_TMP_FIXED_SHAPES),
                          summary.SYS_TMP_FIXED_SHAPES)
@@ -2102,6 +2116,7 @@ class SysTmpReclaimPrecandidateTests(unittest.TestCase):
         self.write("vmops-gw-abc/data.bin", 1000)
         self.write("broadcast-yield-test-a1B2c3/data.bin", 1000)
         self.write("docich-shared-overlay-Z9y8x7/data.bin", 1000)
+        self.write("soren91-session-shots-a1B2c3/data.bin", 1000)
         self.write("docich-radio-abc123_x/data.bin", 1000)
         self.write("sudachi-venv/data.bin", 1000)
         self.write("pytest-abc-venv/data.bin", 1000)
@@ -2120,15 +2135,15 @@ class SysTmpReclaimPrecandidateTests(unittest.TestCase):
 
         self.assertTrue(result["scan_complete"])
         self.assertEqual(result["reference_gate"], "required")
-        self.assertEqual(result["count"], 12)
-        self.assertEqual(result["delete_count"], 9)
+        self.assertEqual(result["count"], 13)
+        self.assertEqual(result["delete_count"], 10)
         self.assertEqual(result["compress_count"], 3)
         self.assertGreater(result["allocated_bytes"], 0)
         families = result["families"]
         self.assertEqual(families["devin_overflow"]["count"], 1)
         self.assertEqual(families["evaluation_artifact"]["count"], 1)
         self.assertEqual(families["tsuitate_work"]["count"], 1)
-        self.assertEqual(families["test_artifact"]["count"], 3)
+        self.assertEqual(families["test_artifact"]["count"], 4)
         self.assertEqual(families["reproducible_env"]["count"], 1)
         self.assertEqual(families["pytest_run"]["count"], 1)
         self.assertEqual(families["cache_file"]["count"], 1)
@@ -2138,6 +2153,7 @@ class SysTmpReclaimPrecandidateTests(unittest.TestCase):
         encoded = json.dumps(result)
         for identity in (
             "vmops-gw-abc", "broadcast-yield-test", "docich-shared-overlay",
+            "soren91-session-shots",
             "docich-radio-abc123_x", "sudachi-venv", "exp-loose.json",
             "decisions-123r.jsonl", "devin-overflows-abc", "content.txt",
             "tsuitate-exp", "foo.json", str(self.sys_tmp),
