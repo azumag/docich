@@ -18,7 +18,7 @@ if str(ROOT / 'src') not in sys.path:
     sys.path.insert(0, str(ROOT / 'src'))
 
 from docich.hanjuku_speedrun import hanjuku_chart as chart  # noqa: E402
-from docich.hanjuku_speedrun.hanjuku.strategy import rta_charts as data  # noqa: E402
+from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart, rta_charts as data  # noqa: E402
 
 START, END = '<!-- bot-chart:start (自動生成。手で直さない) -->', '<!-- bot-chart:end -->'
 BOSS = 'ボス城'
@@ -176,10 +176,25 @@ def fight_table(chapter):
     return out
 
 
+def goal_table(chapter):
+    goals = rta_chart.card_goals({'chapter': chapter, 'card_stock': {}})
+    if not goals:
+        return ['月一の買い物はまだ決めていません（従来の計画のまま）。']
+    boss, best, order = rta_chart.boss_need({'chapter': chapter}), {}, []
+    for card, count in goals:
+        if card not in best:
+            order.append(card)
+        best[card] = max(count, best.get(card, 0))
+    return ['商人が売っている札のうち、足りないものだけを下の順で、この枚数になるまで買います。',
+            'クースカンとミックミーの最初の6枚とボス用を先にそろえます。ボス用の枚数は城攻めに持ち出しません。', '',
+            '| 順 | 札 | この枚数まで | うちボス用に残す |', '|---|---|---|---|',
+            *(f"| {n} | {card} | {best[card]} | {boss.get(card) or '—'} |" for n, card in enumerate(order, 1))]
+
+
 def month_table(chapter):
     plan = next((r['set']['month'] for r in data.RULES[chapter] if 'month' in r.get('set', {})), None)
     if plan is None:
-        return ['月一の買い物はまだ決めていません（従来の計画のまま）。']
+        return goal_table(chapter)
     out = ['| 順 | 買うもの | この数になるまで |', '|---|---|---|']
     rows = [*plan['cards'], ('兵士（残った金で）', plan['soldiers'])]
     return out + [f'| {n} | {name} | {count} |' for n, (name, count) in enumerate(rows, 1)]

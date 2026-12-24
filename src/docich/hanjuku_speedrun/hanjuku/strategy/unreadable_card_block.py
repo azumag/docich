@@ -131,8 +131,7 @@ def _effective_cards_nonempty(mem, order):
     supplements and the owner policy that auto-carries egg-safe cards all
     decide whether this order would enter the same contradiction again.
     """
-    from docich.hanjuku_speedrun.hanjuku.strategy.kit import _cap_card_ids, _is_boss_order, _strict_boss_cards, _with_extra_card, _with_strong_card, CARRY_SLOTS, select_normal_sortie_cards, strong_card_kit_cards
-    boss = _is_boss_order(order, mem)
+    from docich.hanjuku_speedrun.hanjuku.strategy.kit import _cap_card_ids, capped_ids, _strict_boss_cards, _with_extra_card, _with_strong_card, CARRY_SLOTS, select_normal_sortie_cards, strong_card_kit_cards
     step = order.get('step')
     if not isinstance(step, str) or not step:
         # Interim candidates have no step yet, but once one is assigned the
@@ -159,15 +158,15 @@ def _effective_cards_nonempty(mem, order):
             if card in cards:
                 cards.remove(card)
     if strict and rare is None:
-        return bool(_with_strong_card(cards, strong, mem, step, enforce_id_limit=not boss))
+        return bool(_with_strong_card(cards, strong, mem, step, enforce_id_limit=capped_ids(order, mem)))
     zero = mem.get('card_zero_at_start')
     if isinstance(zero, dict) and zero.get('step') == step:
         stock = mem.get('card_stock') if isinstance(mem.get('card_stock'), dict) else {}
         zero_cards = {c for c in (zero.get('cards') or ()) if int(stock.get(c) or 0) <= 0}
         cards = [card for card in cards if card not in zero_cards]
-    carried = _with_extra_card(_cap_card_ids(cards, enforce_limit=not boss),
+    carried = _with_extra_card(_cap_card_ids(cards, enforce_limit=capped_ids(order, mem)),
                                (mem.get('dropper_card_kit') or {}).get(step), mem, step,
-                               enforce_id_limit=not boss)
+                               enforce_id_limit=capped_ids(order, mem))
     # chapter 9's mechanical corridor move carries no cards by owner policy,
     # so kit._auto_carry_safe_cards refuses it and this mirror must too.
     if not carried and not (order.get('corridor') is True and order.get('purpose') == 'move'):
@@ -181,11 +180,11 @@ def _effective_cards_nonempty(mem, order):
                         | set((mem.get('card_drop') or {}).get(step) or ()))
             chosen = select_normal_sortie_cards(
                 mem, order, limit=max(room, 0), fixed=fixed, excluded=excluded)
-            carried = _cap_card_ids(chosen, enforce_limit=not boss)
+            carried = _cap_card_ids(chosen, enforce_limit=capped_ids(order, mem))
         else:
             for card in _safe_autocarries(mem, step, limit=max(room, 0)):
-                carried = _with_extra_card(carried, card, mem, step, enforce_id_limit=not boss)
-    return bool(_with_strong_card(carried, strong, mem, step, enforce_id_limit=not boss))
+                carried = _with_extra_card(carried, card, mem, step, enforce_id_limit=capped_ids(order, mem))
+    return bool(_with_strong_card(carried, strong, mem, step, enforce_id_limit=capped_ids(order, mem)))
 
 
 def order_blocked(mem, order, *, source=None):

@@ -35,6 +35,15 @@ CARD_IDS = reference.ALL_CARD_IDS
 ENEMY_EGG_CARD_ID_SUM = reference.ENEMY_EGG_CARD_ID_SUM
 
 
+def capped_ids(order, mem) -> bool:
+    """Whether this sortie keeps its card IDs under the enemy-egg threshold.
+
+    Not for the boss, nor (owner 2026-12-25) for a castle whose holders have no egg.
+    """
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    return not (_is_boss_order(order, mem) or rta_chart.eggless_castle(mem, order.get('target')))
+
+
 def _cap_card_ids(cards, *, enforce_limit=True):
     """Keep known cards in plan order, optionally under the enemy egg threshold."""
     kept, total = [], 0
@@ -78,10 +87,9 @@ def strong_card_kit_cards(value):
 
 def _fallback_card_key(mem, row):
     """One-shot cards the boss kit does not need, then the best stocked."""
-    from docich.hanjuku_speedrun.hanjuku.strategy.boss_cards import boss_kit
+    from docich.hanjuku_speedrun.hanjuku.strategy.boss_cards import reserved_cards
     name, count = row
-    kit = boss_kit(mem)
-    spare = count - int(((kit[1] if kit else {}) or {}).get(name) or 0)
+    spare = count - reserved_cards(mem).get(name, 0)
     return (not (name in NORMAL_SORTIE_CAPTURE_CARDS and spare > 0), -count)
 
 
@@ -157,7 +165,7 @@ def _deploy_cards(order, mem):
         for card in (mem.get('card_drop') or {}).get(order['step']) or ():
             if card in cards:
                 cards.remove(card)
-        return _with_strong_card(cards, strong, mem, order['step'], enforce_id_limit=not boss)
+        return _with_strong_card(cards, strong, mem, order['step'], enforce_id_limit=capped_ids(order, mem))
     cards = _carry_allowed_cards(
         list(rare_kit if rare_kit is not None else
              _plan_region(mem).get('card_override', {}).get(order['step'],
@@ -192,7 +200,7 @@ def _deploy_cards(order, mem):
         zero_cards = {c for c in (zero.get('cards') or ())
                       if int(live_stock.get(c) or 0) <= 0}
         cards = [card for card in cards if card not in zero_cards]
-    capped = _cap_card_ids(cards, enforce_limit=not boss)
+    capped = _cap_card_ids(cards, enforce_limit=capped_ids(order, mem))
     if not boss and capped != cards and (mem.get('cards_capped') or {}).get(order['step']) != capped:
         mem.setdefault('cards_capped', {})[order['step']] = capped
         _record(mem, 'cards_capped', chart_step=order['step'],
@@ -202,7 +210,7 @@ def _deploy_cards(order, mem):
     # 出撃時の卵落札 (#1553): 対戦相手が実測記録で判明している出撃は、卵落札を
     # 1枠に加える。追加後もID合計48未満を守る (``_with_extra_card``)。
     dropper = (mem.get('dropper_card_kit') or {}).get(order['step'])
-    carried = _with_extra_card(capped, dropper, mem, order['step'], enforce_id_limit=not boss)
+    carried = _with_extra_card(capped, dropper, mem, order['step'], enforce_id_limit=capped_ids(order, mem))
     if not carried:
         # owner 2026-11-24 / docich#5914 (owner 2026-12-01): 計画の札が確定
         # しない出撃でも取り消さず、在庫の安全な札（egg_drop 0）を携行枠まで
@@ -214,11 +222,11 @@ def _deploy_cards(order, mem):
             # _with_extra_card は重複札を落とすため使わない。ID<48 は selector が保証する。
             carried = _cap_card_ids(
                 _auto_carry_safe_cards(mem, order, limit=max(room, 0)),
-                enforce_limit=not boss)
+                enforce_limit=capped_ids(order, mem))
         else:
             for card in _auto_carry_safe_cards(mem, order, limit=max(room, 0)):
-                carried = _with_extra_card(carried, card, mem, order['step'], enforce_id_limit=not boss)
-    return _with_strong_card(carried, strong, mem, order['step'], enforce_id_limit=not boss)
+                carried = _with_extra_card(carried, card, mem, order['step'], enforce_id_limit=capped_ids(order, mem))
+    return _with_strong_card(carried, strong, mem, order['step'], enforce_id_limit=capped_ids(order, mem))
 
 
 def _positive_stock_entries(mem):
@@ -488,7 +496,7 @@ def select_normal_sortie_cards(mem, order, *, limit=CARRY_SLOTS, fixed=(),
     and never counted again against stock; additions must keep the total
     card-id sum below ``max_id_sum`` (48 = enemy-egg threshold).
     """
-    from docich.hanjuku_speedrun.hanjuku.strategy.boss_cards import boss_kit
+    from docich.hanjuku_speedrun.hanjuku.strategy.boss_cards import reserved_cards
 
     if not isinstance(order, dict):
         return []
@@ -506,6 +514,8 @@ def select_normal_sortie_cards(mem, order, *, limit=CARRY_SLOTS, fixed=(),
         return []
     fixed_list = [c for c in (fixed or ()) if isinstance(c, str) and c in CARD_IDS]
     fixed_id = sum(CARD_IDS[c] for c in fixed_list)
+    if max_id_sum == ENEMY_EGG_CARD_ID_SUM and not capped_ids(order, mem):
+        max_id_sum = 10 ** 6
     rem_slots = limit - len(fixed_list)
     rem_budget = max_id_sum - fixed_id
     if rem_slots <= 0 or rem_budget <= 0:
@@ -514,8 +524,7 @@ def select_normal_sortie_cards(mem, order, *, limit=CARRY_SLOTS, fixed=(),
     if not isinstance(stock, dict) or not stock:
         return list(fixed_list)
     general = _order_general(order, mem)
-    kit = boss_kit(mem)
-    boss_need = (kit[1] if kit else {}) or {}
+    boss_need = reserved_cards(mem)
     plan_reserve = {}
     if isinstance(planned_reserve, dict):
         plan_reserve = {k: v for k, v in planned_reserve.items()

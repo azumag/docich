@@ -579,6 +579,16 @@ class StorageBreakdownTests(unittest.TestCase):
             self.assertEqual(age_bucket, "lt_1h")
             self.assertEqual(item["count"], 1)
             self.assertGreater(item["allocated_bytes"], 0)
+        self.assertEqual(census["other_dir_tree_content_crosstab_distinct"], 8)
+        self.assertEqual(len(census["other_dir_tree_content_crosstab"]), 8)
+        for key, item in census["other_dir_tree_content_crosstab"].items():
+            feature, category = key.split("|")
+            self.assertIn(feature, census["other_dir_features"])
+            self.assertEqual(category, "other_extension")
+            self.assertEqual(item["files"], 1)
+            self.assertEqual(item["trees"], 1)
+            self.assertEqual(item["incomplete_trees"], 0)
+            self.assertGreater(item["allocated_bytes"], 0)
         self.assertEqual(census["tree_scan_entries"], 16)
         self.assertEqual(sum(census["other_file_allocated_buckets"].values()), 9)
         encoded = json.dumps(result)
@@ -609,6 +619,48 @@ class StorageBreakdownTests(unittest.TestCase):
         encoded = json.dumps(census)
         for identity in names:
             self.assertNotIn(identity, encoded)
+
+    def test_sys_tmp_tree_content_categories_dedupe_hardlinks_without_identity(self):
+        sys_tmp = self.base / "tmp"
+        first = sys_tmp / "alpha-one-Ab12cd"
+        second = sys_tmp / "beta-two-Zy98xw"
+        media = self.write(first / "movie.mp4", 128)
+        os.link(media, first / "copy.mp4")
+        self.write(first / "data.json", 128)
+        self.write(first / "notes", 128)
+        self.write(second / "other.webm", 128)
+
+        census = collector._scan_sys_tmp_root_census(sys_tmp)
+        rows = census["other_dir_tree_content_crosstab"]
+
+        self.assertEqual(rows["kebab_alnum_tail|media"]["files"], 2)
+        self.assertEqual(rows["kebab_alnum_tail|media"]["trees"], 2)
+        self.assertEqual(rows["kebab_alnum_tail|json_like"]["files"], 1)
+        self.assertEqual(rows["kebab_alnum_tail|no_extension"]["files"], 1)
+        self.assertEqual(rows["kebab_alnum_tail|media"]["incomplete_trees"], 0)
+        self.assertGreaterEqual(
+            rows["kebab_alnum_tail|media"]["allocated_bytes"],
+            rows["kebab_alnum_tail|json_like"]["allocated_bytes"] * 2,
+        )
+        encoded = json.dumps(census)
+        for identity in ("movie.mp4", "copy.mp4", "data.json", "other.webm"):
+            self.assertNotIn(identity, encoded)
+
+    def test_sys_tmp_tree_content_from_an_incomplete_tree_is_a_lower_bound(self):
+        sys_tmp = self.base / "tmp"
+        (sys_tmp / "unknown-deep").mkdir(parents=True)
+
+        def partial_scan(_path, *, max_entries, remaining_entries, content=None):
+            if content is not None:
+                content["media"] = {"files": 1, "allocated_bytes": 123}
+            return 4096, False, 3
+
+        with patch.object(collector, "_scan_sys_tmp_dir_tree_bounded", partial_scan):
+            census = collector._scan_sys_tmp_root_census(sys_tmp)
+
+        row = census["other_dir_tree_content_crosstab"]["separated_simple|media"]
+        self.assertEqual(row, {"files": 1, "allocated_bytes": 123, "trees": 1, "incomplete_trees": 1})
+        self.assertEqual(census["other_dir_feature_tree_incomplete"], {"separated_simple": 1})
 
     def test_sys_tmp_root_bucket_helpers_cover_fixed_boundaries(self):
         now = 1700000000
@@ -1687,6 +1739,25 @@ class StorageSummaryTests(unittest.TestCase):
                     "kebab_alnum_tail|not-a-size|lt_1h": {"count": 99, "allocated_bytes": 999999999},
                 },
                 "other_dir_tree_crosstab_distinct": 5,
+                "other_dir_tree_content_crosstab": {
+                    "kebab_alnum_tail|media": {
+                        "files": 10, "allocated_bytes": 800000,
+                        "trees": 2, "incomplete_trees": 1,
+                    },
+                    "hidden|archive": {
+                        "files": 3, "allocated_bytes": 400000,
+                        "trees": 1, "incomplete_trees": 0,
+                    },
+                    "kebab_alnum_tail|not-a-content-category": {
+                        "files": 99, "allocated_bytes": 999999999,
+                        "trees": 99, "incomplete_trees": 99,
+                    },
+                    "not-a-fixed-feature|media": {
+                        "files": 99, "allocated_bytes": 999999999,
+                        "trees": 99, "incomplete_trees": 99,
+                    },
+                },
+                "other_dir_tree_content_crosstab_distinct": 4,
                 "tree_scan_entries": 1234,
             },
         }
@@ -1741,8 +1812,18 @@ class StorageSummaryTests(unittest.TestCase):
         self.assertIn("sys_tmp_root_other_dir_tree_tuple3=hidden|1m_16m|lt_1h", context)
         self.assertIn("sys_tmp_root_other_dir_tree_tuple_ranked=3", context)
         self.assertIn("sys_tmp_root_other_dir_tree_tuple_omitted=2", context)
+        self.assertIn("sys_tmp_root_other_dir_tree_content_tuple_distinct=4", context)
+        self.assertIn("sys_tmp_root_other_dir_tree_content_tuple1=kebab_alnum_tail|media", context)
+        self.assertIn("sys_tmp_root_other_dir_tree_content_tuple1_files=10", context)
+        self.assertIn("sys_tmp_root_other_dir_tree_content_tuple1_bytes=800000", context)
+        self.assertIn("sys_tmp_root_other_dir_tree_content_tuple1_trees=2", context)
+        self.assertIn("sys_tmp_root_other_dir_tree_content_tuple1_incomplete_trees=1", context)
+        self.assertIn("sys_tmp_root_other_dir_tree_content_tuple2=hidden|archive", context)
+        self.assertIn("sys_tmp_root_other_dir_tree_content_tuple_ranked=2", context)
+        self.assertIn("sys_tmp_root_other_dir_tree_content_tuple_omitted=2", context)
         self.assertIn("sys_tmp_root_other_dir_tree_scan_entries=1234", context)
         self.assertNotIn("not-a-fixed-feature", context)
+        self.assertNotIn("not-a-content-category", context)
         self.assertNotIn("negative-invalid", context)
 
     def test_sys_tmp_root_census_incomplete_flags_storage_incomplete(self):

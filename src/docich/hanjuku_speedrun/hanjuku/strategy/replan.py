@@ -2065,10 +2065,9 @@ def _strong_stock_kit(mem, stock, general=None):
     を満たす場合だけ使う。未完了のボス注文が必要とする枚数は残し
     (``boss_kit``、g825)、携行ID合計は敵卵の閾値48未満を守る。
     """
-    from docich.hanjuku_speedrun.hanjuku.strategy.boss_cards import boss_kit
+    from docich.hanjuku_speedrun.hanjuku.strategy.boss_cards import reserved_cards
     from docich.hanjuku_speedrun.hanjuku.strategy.kit import CARRY_SLOTS
-    kit = boss_kit(mem)
-    need = kit[1] if kit else {}
+    need = reserved_cards(mem)
     priority = tuple(name for name in reference.CARRY_PRIORITY_CARDS
                      if name not in reference.BOSS_ONLY_CARDS
                      and reference.card_carry_allowed(name, general))
@@ -2131,9 +2130,8 @@ def _stock_cards(mem, wanted, *, general=None):
     # constraint when no wanted card is held and we rank the remaining stock.
     # Boss-only cards are never ordinary fallback stock, however abundant.
     if generic:
-        from docich.hanjuku_speedrun.hanjuku.strategy.boss_cards import boss_kit
-        kit = boss_kit(mem)
-        reserved = kit[1] if kit else {}
+        from docich.hanjuku_speedrun.hanjuku.strategy.boss_cards import reserved_cards
+        reserved = reserved_cards(mem)
     else:
         reserved = {}
     from docich.hanjuku_speedrun.hanjuku.strategy.kit import _fallback_card_key

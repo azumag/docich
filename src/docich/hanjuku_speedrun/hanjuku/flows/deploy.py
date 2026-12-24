@@ -25,7 +25,7 @@ from docich.hanjuku_speedrun.hanjuku.strategy.bargains import forget_picked, not
 from docich.hanjuku_speedrun.hanjuku.strategy.boss_cards import UNSEEN, boss_card_reserved, boss_kit
 from docich.hanjuku_speedrun.hanjuku.strategy import card_census as card_census_booking
 from docich.hanjuku_speedrun.hanjuku.strategy import unreadable_card_block
-from docich.hanjuku_speedrun.hanjuku.strategy.kit import CARD_IDS, CARD_MISS_LIMIT, CARD_SCROLL_LIMIT, CARD_UNREADABLE_LIMIT, CARRY_SLOTS, NORMAL_CARD_UNREADABLE_LIMIT, SORTIE_CONFIRM_UNREADABLE_LIMIT, ENEMY_EGG_CARD_ID_SUM, RARE_SCAN_LIMIT, SORTIE_CONFIRM_LIMIT, _cap_card_ids, _card_panel_complete, _deploy_cards, _extra_card_name, _is_boss_order, _observe_card_stock, observe_full_card_inventory, _sortie_defender, _strict_boss_cards, strong_card_kit_cards
+from docich.hanjuku_speedrun.hanjuku.strategy.kit import CARD_IDS, CARD_MISS_LIMIT, CARD_SCROLL_LIMIT, CARD_UNREADABLE_LIMIT, CARRY_SLOTS, NORMAL_CARD_UNREADABLE_LIMIT, SORTIE_CONFIRM_UNREADABLE_LIMIT, ENEMY_EGG_CARD_ID_SUM, RARE_SCAN_LIMIT, SORTIE_CONFIRM_LIMIT, _cap_card_ids, capped_ids, _card_panel_complete, _deploy_cards, _extra_card_name, _is_boss_order, _observe_card_stock, observe_full_card_inventory, _sortie_defender, _strict_boss_cards, strong_card_kit_cards
 from docich.hanjuku_speedrun.hanjuku.strategy.orders import SOURCE_LOCATION_RECHECK_LIMIT, SORTIE_CANCELLED_OBSERVED_LIMIT, SOURCE_DEFENDER_CANCEL_LIMIT, HERO_BROKEN_SORTIE_CANCEL_LIMIT, _boss_companion_wait_expired, _boss_egg_depleted, _boss_sole_consolidation_permitted, _boss_target_unlocked, _broken_hero_order, _boss_egg_depleted, _boss_target_unlocked, _broken_hero_order, clear_sortie_launch_priority, _continue_transit_sorties, _settle_listed_arrivals, _defense_move_pick, _few_castles, _finish_order, _garrison_move, _hero_source_alternative, _known_roster, _order, _site_king_down, drop_retired_step_context, _order_hero_alternatives, _record_source_defender_cancel, _sortie_ordered, hero_attack_sortie_allowed, _record_sortie_cancelled_observed, _reserve_source_guard, _retake_reserved, _sortie_general, _sortie_resume_due, _sortie_resume_owe, _sortie_resume_outcome, _source, _source_location_recheck, _source_spare_missing, _staffed_elsewhere, _unplaced_castle_generals
 
 
@@ -705,7 +705,7 @@ def _strong_card_inventory(mem, order, inventory, wanted) -> bool:
     budget_cards = [*picked, *wanted]
     budget_cards.extend(card for card in existing if card not in budget_cards)
     used = sum(CARD_IDS[c] for c in budget_cards)
-    boss = _is_boss_order(order, mem)
+    capped = capped_ids(order, mem)
     chosen, reserved = [], []
     for name in _strong_card_names(mem, order):
         if len(chosen) >= free_slots:
@@ -713,7 +713,7 @@ def _strong_card_inventory(mem, order, inventory, wanted) -> bool:
         if (name in wanted or name in picked or name in chosen or name in existing
                 or int(stock.get(name, 0) or 0) <= 0):
             continue
-        if not boss and used + CARD_IDS.get(name, ENEMY_EGG_CARD_ID_SUM) >= ENEMY_EGG_CARD_ID_SUM:
+        if capped and used + CARD_IDS.get(name, ENEMY_EGG_CARD_ID_SUM) >= ENEMY_EGG_CARD_ID_SUM:
             continue
         # Copies the pending base boss kit still needs are not spare (g825).
         if boss_card_reserved(mem, order, name):

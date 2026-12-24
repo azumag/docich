@@ -409,7 +409,7 @@ def _boss_kit(mem, cards, general):
     return [*kit, *reference.boss_carry_priority_cards(left, general, CARRY_SLOTS - len(kit))]
 
 
-def _castle_kit(mem, cards, general):
+def _castle_kit(mem, cards, general, target=None):
     """The rule's kit; a charted card that is sold out is replaced, not dropped.
 
     アルブラーカ's only charted card is ファバード: with none left アルテミス
@@ -417,11 +417,22 @@ def _castle_kit(mem, cards, general):
     stayed in stock (g1841 2026-12-24 20:26:30). A kit held in full, and a wish
     without cards, stay as written.
     """
+    from docich.hanjuku_speedrun import hanjuku_reference as reference
+    keep = boss_need(mem) if _stock(mem) else {}
+    held = {card: count - keep.get(card, 0) for card, count in _stock(mem).items()
+            if type(count) is int}
+    if target is not None and cards and eggless_castle(mem, target):
+        kit = []
+        for card in EGGLESS_KIT:
+            if (len(kit) < CARRY_SLOTS and held.get(card, 0) > kit.count(card)
+                    and reference.card_carry_allowed(card, general)):
+                kit.append(card)
+        if len(kit) == CARRY_SLOTS:
+            return kit
     kit = _kit(mem, cards, general)
+    kit = [card for n, card in enumerate(kit) if card not in keep or held.get(card, 0) > kit[:n].count(card)]
     if len(kit) >= len(cards):
         return kit
-    from docich.hanjuku_speedrun import hanjuku_reference as reference
-    held = _stock(mem)
     # Owner 2026-12-24: strong cards end the fight before the egg. デュオニソス
     # took ゼウス from 85 to 34 with ブラッキー, クースカン and グリンボー, then
     # met ローラーキラー, while 80 ミックミー stayed in stock (g1841 20:50:42).
@@ -449,6 +460,71 @@ def _egg_defender(mem, target):
         ours = {name for names in (_world(mem).get('garrison') or {}).values() for name in names or ()}
         names = [name for name in FIRST_DEFENDERS.get(mem.get('chapter'), {}).get(target, ()) if name not in ours]
     return next((name for name in names if name and enemy_egg_triggers(name).has_egg is True), None)
+
+
+def eggless_castle(mem, target) -> bool:
+    """Whether nobody known to hold this castle has an egg.
+
+    Owner 2026-12-25: without an egg holder there the card-ID limit is waived.
+    The general last met and those who open the chapter must all be known.
+    """
+    from docich.hanjuku_speedrun.hanjuku.state.regions import world as _world
+    from docich.hanjuku_speedrun.hanjuku_egg_reference import enemy_egg_triggers
+    chapter = mem.get('chapter')
+    if not enabled() or chapter in FIGHTS or not isinstance(target, str) or chart.is_boss_castle(target):
+        return False
+    names = []
+    row = (mem.get('castle_defenders') or {}).get(target)
+    if isinstance(row, dict) and row.get('chapter') == chapter:
+        names.append(row.get('general'))
+    if target not in (*(mem.get('captured') or ()), *(mem.get('lost') or ())):
+        ours = {name for held in (_world(mem).get('garrison') or {}).values() for name in held or ()}
+        names += [name for name in FIRST_DEFENDERS.get(chapter, {}).get(target, ()) if name not in ours]
+    return bool(names) and all(enemy_egg_triggers(name).has_egg is False for name in names)
+
+
+BOSS_ARMIES = 4         # boss kits kept in stock
+CASTLE_STOCK = {'クースカン': 6, 'ミックミー': 6}
+
+
+def boss_need(mem) -> dict:
+    """Copies of the chapter's boss cards that no castle sortie may take."""
+    chapter = mem.get('chapter')
+    if not active(mem) or chapter in FIGHTS:
+        return {}
+    kits = [wish['cards'] for rule in rules(chapter) or () for wish in rule.get('send', ())
+            if chart.is_boss_castle(wish['target'])]
+    names = {card for kit in kits for card in kit if isinstance(card, str)}
+    return {card: BOSS_ARMIES * max(kit.count(card) for kit in kits) for card in sorted(names)}
+
+
+def card_goals(mem) -> list:
+    """(card, copies to hold) in buying order: castles now, the boss, then a general stock.
+
+    The merchant planner knew nothing of the chart: g1841 2026-12-25 02:01 had
+    440G in chapter 8, bought one ハリケーン of the three each boss army takes,
+    and a castle sortie spent it a minute later. With 9000G it bought up to 99
+    of every kind and left 338G for the next month (chapter 10 seed 1).
+    """
+    from docich.hanjuku_speedrun.hanjuku.strategy.bargains import CARD_PURCHASE_PRIORITY
+    from docich.hanjuku_speedrun.hanjuku.strategy.economy import shop_price_ceiling
+    chapter = mem.get('chapter')
+    if not enabled() or chapter in (None, *FIGHTS):
+        return []
+    boss, castles = boss_need(mem), {}
+    done = set(mem.get('captured') or ())
+    for target, cards in {wish['target']: wish['cards'] for rule in rules(chapter) or ()
+                          for wish in rule.get('send', ())
+                          if wish.get('purpose') != 'move' and wish['target'] not in done
+                          and not chart.is_boss_castle(wish['target'])}.items():
+        for card in cards:
+            if isinstance(card, str):
+                castles[card] = castles.get(card, 0) + 1
+    goals = list(CASTLE_STOCK.items()) + list(boss.items())
+    goals += [(card, boss.get(card, 0) + count) for card, count in castles.items()]
+    goals += [(card, boss.get(card, 0) + (20 if shop_price_ceiling(card) <= 40 or card == 'フットバース' else 6))
+              for card in CARD_PURCHASE_PRIORITY]
+    return goals
 
 
 def _drop_card(mem, general, defender):
@@ -534,6 +610,10 @@ SLOT_FILLERS = ('ミックミー', 'クースカン', 'グリンボー', 'ブラ
 # IDs 13+17+17 = 47: one more and the enemy opens with his egg. By the owner's
 # sheet it wipes a general of up to 69 HP together with his soldiers.
 STRONG_CASTLE_KIT = ('クースカン', 'ミックミー', 'ミックミー')
+# Against a castle without an egg holder: the cards that fell a general at once,
+# one of the dear ones. IDs 31+17+17 = 65. The fourth replaces a missing ファバード:
+# only CARRY_SLOTS of them go.
+EGGLESS_KIT = ('ファバード', 'ミックミー', 'ミックミー', 'ミックミー')
 # One of each, the cards the charts themselves give castle armies first; the
 # boss's better cards (ミックミー and up) are left for the boss.
 CASTLE_FILLERS = ('ブラッキー', 'クースカン', 'グリンボー', 'ミックミー')
@@ -871,7 +951,8 @@ def arrange(mem, candidates, request) -> dict:
             target, purpose, cards = stop, 'move', ()
         order = {'general': general, 'source': source, 'target': target,
                  'cards': _with_drop_card(
-                     mem, (_boss_kit if chart.is_boss_castle(target) else _castle_kit)(mem, cards, general),
+                     mem, (_boss_kit(mem, cards, general) if chart.is_boss_castle(target)
+                           else _castle_kit(mem, cards, general, target if purpose != 'move' else None)),
                      general, foe if purpose != 'move' else None),
                  'after': None,
                  'purpose': purpose,
