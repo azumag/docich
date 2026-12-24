@@ -1835,6 +1835,14 @@ tree数・allocated bytes・`json_like` file数/bytes・incomplete tree数も ag
 `sys_tmp_tail_feature<N>` / `_trees` / `_bytes` / `_json_files` / `_json_bytes` / `_incomplete`
 として投影し、prefix・suffix・pathは出しません。
 
+さらに unknown tree が temporary HOME または XDG data root として使われた場合に現れる固定 OpenCode layout
+（`<tree>/.local/share/opencode/storage/session_diff` は `home_xdg`、`<tree>/opencode/storage/session_diff` は
+`xdg_root`）だけを structural fingerprint として数えます。symlinked layout component はたどらず、
+session filenameやfile bodyは読みません。direct regular fileの allocated bytesと、そのうち exact `.json` の
+file数/bytesだけを fixed layout ごとに aggregate し、alert context ではbyte順の2件だけを
+`sys_tmp_opencode_layout<N>` / `_trees` / `_bytes` / `_json_files` / `_json_bytes` / `_incomplete`
+として投影します。これは OpenCode 系一時homeの存在証拠であって、呼び出し元cornerやmodelの証明ではありません。
+
 ### `/tmp` reviewed artifact pre-candidates（#7108）
 
 `sys_tmp_reclaim_precandidates` は、reviewed scanner `scan_sys_tmp_test_artifacts.py` と同じ fixed shape・所有権・idle gate を通った非 git artifact の **pre-candidate** だけを aggregate した読み取り専用指標です。scanner は collector と同じく gateway の drift-verified diagnostics input でなければならず、drift時は read-only diagnostics 自体が fail-closed で拒否されます。対象 family は `devin_overflow`、`evaluation_artifact`、`test_artifact`、`pytest_run`、`reproducible_env`、`cache_file`、`runtime_evidence_file`、`agent_log_file` の closed vocabulary だけで、candidate path・ファイル名・内容は出力しません。
