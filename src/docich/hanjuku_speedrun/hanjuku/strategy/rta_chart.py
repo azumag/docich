@@ -13,7 +13,7 @@ import re
 from docich.hanjuku_speedrun import hanjuku_chart as chart
 from docich.hanjuku_speedrun import hanjuku_chart_adjust as chart_adjust
 from docich.hanjuku_speedrun.hanjuku.decision_log import _record
-from docich.hanjuku_speedrun.hanjuku.strategy.rta_charts import CORE, FIRST_DEFENDERS, PARAMS, RULES
+from docich.hanjuku_speedrun.hanjuku.strategy.rta_charts import CORE, FIGHTS, FIRST_DEFENDERS, PARAMS, RULES
 
 ENV = 'DOCICH_HANJUKU_RTA_CHART'
 ANY = '*'
@@ -430,7 +430,8 @@ def _egg_defender(mem, target):
     """The egg holder last met at this castle, or the one who opens the chapter there."""
     from docich.hanjuku_speedrun.hanjuku.state.regions import world as _world
     from docich.hanjuku_speedrun.hanjuku_egg_reference import enemy_egg_triggers
-    if chart.is_boss_castle(target):
+    # Chapters 1-2: general and cards of every fight are measured, egg included.
+    if chart.is_boss_castle(target) or mem.get('chapter') in FIGHTS:
         return None
     row = (mem.get('castle_defenders') or {}).get(target)
     if isinstance(row, dict) and row.get('chapter') == mem.get('chapter'):

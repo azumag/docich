@@ -766,16 +766,22 @@ def test_the_order_against_a_known_egg_holder_carries_the_dropper(monkeypatch):
 
 def test_the_first_defenders_are_known_before_any_fight():
     from docich.hanjuku_speedrun.hanjuku.strategy.rta_charts import FIRST_DEFENDERS
-    from docich.hanjuku_speedrun.hanjuku_egg_reference import GENERAL_EGGS, enemy_egg_triggers
+    from docich.hanjuku_speedrun.hanjuku_egg_reference import GENERAL_EGGS
     for chapter, castles in FIRST_DEFENDERS.items():
         assert set(castles) <= set(chart.castles(chapter))
         assert {name for names in castles.values() for name in names} <= set(GENERAL_EGGS)
-    chapter, target, name = next((c, castle, n) for c, castles in FIRST_DEFENDERS.items()
-                                 for castle, names in castles.items() for n in names
-                                 if enemy_egg_triggers(n).has_egg)
+    chapter, target, name = 6, 'イカリア', 'バゲット'
     mem = memory(chapter=chapter)
     assert rta_chart._egg_defender(mem, target) == name
     assert rta_chart._egg_defender({**mem, 'captured': [target]}, target) is None
     assert rta_chart._egg_defender({**mem, 'world': {'garrison': {'アルマムーン': [name]}}}, target) is None
     met = {target: {'chapter': chapter, 'general': 'ランプータン'}}
     assert rta_chart._egg_defender({**mem, 'castle_defenders': met}, target) == 'ランプータン'
+
+
+def test_the_first_defenders_cover_every_chapter():
+    from docich.hanjuku_speedrun.hanjuku.strategy.rta_charts import FIRST_DEFENDERS
+    assert set(FIRST_DEFENDERS) == set(range(1, 13))
+    assert rta_chart._egg_defender(memory(chapter=1), 'カストーラ') is None      # its fight is measured
+    assert rta_chart._egg_defender(memory(chapter=3), 'ドンダム') == 'アポロン'
+    assert rta_chart._egg_defender(memory(chapter=4), 'ビクトリア') == 'ブカティーニ'
