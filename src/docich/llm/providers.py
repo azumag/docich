@@ -342,7 +342,7 @@ def _opencode(spec: AgentSpec, request: DispatchRequest, timeout: float, env: di
     return ProviderResult(0, output=output)
 
 
-_LOW_REASONING_LABELS = frozenset({"CORNER:jiji-news-briefing", "CORNER:trpg-scenario"})
+_LOW_REASONING_LABELS = frozenset({"CORNER:jiji-news-briefing", "CORNER:trpg-scenario", "CORNER:hanjuku-scene"})
 
 
 def _direct_chat(spec: AgentSpec, request: DispatchRequest, timeout: float,
