@@ -671,7 +671,8 @@ def test_a_card_list_with_counts_hidden_by_a_castle_is_still_used():
     from docich.hanjuku_speedrun.hanjuku.strategy.kit import _observe_card_stock
     frame = read_png(Path(__file__).parent.parent
                      / 'fixtures/hanjuku/speedrun-ch8-card-list-castle-behind.png')
-    inventory = _measured_card_select(parse(frame), frame)
+    assert _measured_card_select(parse(frame), frame) is None    # one bad frame is read again
+    inventory = _measured_card_select(parse(frame), frame, hidden_counts=True)
     assert [(row['card'], row['stock'], bool(row.get('stock_unread'))) for row in inventory['rows']] == [
         ('ダイチスイム', 1, True), ('ブラッキー', 1, True),
         ('フットバース', 99, False), ('ダンスライン', 26, False)]

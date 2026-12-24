@@ -1204,8 +1204,11 @@ def _card_with_hidden_stock(row):
     return name
 
 
-def _measured_card_select(screen, frame=None):
+def _measured_card_select(screen, frame=None, hidden_counts=False):
     """Read contiguous rows in the measured g328 panel, never infer stock.
+
+    ``hidden_counts`` also takes a row whose name is whole and whose count stays
+    hidden (``stock_unread``); callers ask for it only after a plain read failed.
 
     Stock is right-aligned at x=232; live tens for 10-99 sit at x=224.
     Depleted final items disappear. Empty baselines must form a trailing
@@ -1249,7 +1252,7 @@ def _measured_card_select(screen, frame=None):
             return None
         digits = dict(row)
         ones = digits.get(232)
-        if ones == UNKNOWN:
+        if ones == UNKNOWN and hidden_counts:
             hidden = _card_with_hidden_stock(row)
             if hidden is None:
                 return None

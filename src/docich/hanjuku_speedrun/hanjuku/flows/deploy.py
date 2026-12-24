@@ -3926,6 +3926,10 @@ def deploy_step(screen: Screen, mem, *, frame=None):
         # monkeypatch this reader with a one-argument callable.
         inventory = (_measured_card_select(screen, frame) if frame is not None
                      else _measured_card_select(screen))
+        waits = [mem.get(key) for key in ('card_unreadable', 'boss_card_hold')]
+        if inventory is None and any(isinstance(w, dict) and w.get(order['step']) for w in waits):
+            # One bad frame is read again; counts that stay hidden are not waited for.
+            inventory = _measured_card_select(screen, frame, hidden_counts=True)
         if inventory is None:
             wanted = _deploy_cards(order, mem)
             for picked_card in picked:
@@ -4006,7 +4010,8 @@ def deploy_step(screen: Screen, mem, *, frame=None):
                         reason='切り札一覧を実測構造として読めないため携行札の選択を保留')
             return _hold_deploy(screen, mem, order,
                                 '切り札一覧の名前・数量・配置またはカーソルが実測構造と一致しないため保留', card=card)
-        mem.get('card_unreadable', {}).pop(order['step'], None)
+        if not any(row.get('stock_unread') for row in inventory['rows']):
+            mem.get('card_unreadable', {}).pop(order['step'], None)
         # A measured card panel is positive evidence that this source is not
         # trapped in the unreadable-list state.
         unreadable_card_block.clear(mem, source=_source(order, mem))

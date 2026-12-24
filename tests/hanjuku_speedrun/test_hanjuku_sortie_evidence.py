@@ -1423,3 +1423,14 @@ def test_one_missing_glyph_in_the_description_still_reads_the_panel():
                     for l in screen.lines]
     inventory = policy._measured_card_select(screen)
     assert inventory is not None and len(inventory['rows']) == 4
+
+
+def test_a_count_that_stays_hidden_is_read_once_more_and_then_picked():
+    screen = measured_card_select(selected=3)
+    replace_cell(screen, 103, 232, UNKNOWN)
+    mem = foot_order_memory()
+    assert policy.deploy_step(screen, mem) == []
+    assert mem['picked'] == []
+    assert policy.deploy_step(screen, mem) == [policy.pad('a')]
+    assert mem['picked'] == ['フットバース']
+    assert 'フットバース' not in mem.get('card_stock', {})
