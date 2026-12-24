@@ -392,6 +392,24 @@ def _kit(mem, cards, general):
     return kit
 
 
+def _boss_kit(mem, cards, general):
+    """The rule's kit, its empty slots filled with the best stocked boss cards.
+
+    A chart order carries exactly its own list. With マグネガキン and ファバード
+    sold out, eleven armies in a row marched on だいまおう with nothing while 90
+    ブラッキー, 85 ミックミー and 79 クースカン stayed in stock (g1841 2026-12-24
+    19:49-20:09): アポロン lost his egg and had no card to follow it.
+    """
+    from docich.hanjuku_speedrun import hanjuku_reference as reference
+    kit, once = _kit(mem, cards, general), {'フットバース', 'ノリウツール', 'クースカン'}
+    left = {card: count - kit.count(card) for card, count in _stock(mem).items()
+            if type(count) is int and count > kit.count(card) and not (card in once and card in kit)}
+    return [*kit, *reference.boss_carry_priority_cards(left, general, CARRY_SLOTS - len(kit))]
+
+
+CARRY_SLOTS = 3
+
+
 def _pick(mem, wish, names, used):
     from docich.hanjuku_speedrun.hanjuku.strategy.replan import _strongest_first, _too_hurt_to_attack
     free = [g for g in names if g not in used and g not in marches(mem)
@@ -669,7 +687,7 @@ def arrange(mem, candidates, request) -> dict:
                 continue
             target, purpose, cards = stop, 'move', ()
         order = {'general': general, 'source': source, 'target': target,
-                 'cards': _kit(mem, cards, general),
+                 'cards': (_boss_kit if chart.is_boss_castle(target) else _kit)(mem, cards, general),
                  'after': None,
                  'purpose': purpose,
                  'note': f"チャート{rule['id']}: {general}で{target}へ"}
