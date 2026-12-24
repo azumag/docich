@@ -21,7 +21,7 @@ import tempfile
 import time
 import unicodedata
 
-from docich.hanjuku_speedrun import hanjuku_scene as scene
+from docich.hanjuku_speedrun import hanjuku_scene as scene, hanjuku_scene_story as story
 from docich.config import load_global, load_game
 from docich.game_switch import atomic_write_json
 from docich.hanjuku_speedrun.hanjuku_run import append_log
@@ -109,13 +109,14 @@ def checked_request(snapshot):
     if (not isinstance(request, dict) or scene.number(request.get('seq'), 10**9) is None
             or request['seq'] < 1 or scene.stamp(request.get('at')) is None
             or scene.stamp(request.get('expires_at')) is None
-            or not 0 < request['expires_at'] - request['at'] <= 20
+            or not 0 < request['expires_at'] - request['at'] <= 60
             or request.get('scope') not in {'scene', 'history'}
             or any(not isinstance(request.get(k), str) or not re.fullmatch(r'[a-f0-9]{64}', request[k])
                    for k in ('event_key', 'scene_id', 'epoch_id'))
             or not isinstance(request.get('facts'), list) or not 1 <= len(request['facts']) <= scene.MAX_FACTS
             or any(not _fact_valid(value) for value in request['facts'])
-            or len({value['id'] for value in request['facts']}) != len(request['facts'])):
+            or len({value['id'] for value in request['facts']}) != len(request['facts'])
+            or not story.valid(request)):
         raise SceneError('no_facts')
     if request['scope'] == 'history' and any(value['kind'] not in scene.HISTORY_KINDS for value in request['facts']):
         raise SceneError('no_facts')
@@ -165,6 +166,8 @@ def current(g, runtime, expected=None, *, now=None):
 
 def build_prompt(snapshot, recent=()):
     request = checked_request(snapshot)
+    if request.get('points'):
+        return story.prompt(request, recent)
     # No raw OCR, internal free-form reasons, model output, paths or identities.
     return '\n'.join([
         'SFC「半熟英雄」の短い日本語実況を1文か2文、120文字以内で書いてください。',
@@ -202,7 +205,8 @@ def parse_output(output, snapshot):
         value = json.loads(output)
     except (ValueError, TypeError):
         raise SceneError('invalid_output') from None
-    facts = checked_request(snapshot)['facts']
+    request = checked_request(snapshot)
+    facts, points = request['facts'], request.get('points') or []
     if not isinstance(value, dict) or set(value) != {'text', 'fact_ids'}:
         raise SceneError('invalid_output')
     text = value['text']
@@ -216,13 +220,18 @@ def parse_output(output, snapshot):
         raise SceneError('invalid_output')
     used = [fact for fact in facts if fact['id'] in ids]
     from docich.hanjuku_speedrun.hanjuku_scene_grounding import claims_match
-    if not claims_match(text, used):
+    told = unicodedata.normalize('NFKC', text)
+    if points and not (story.numbers_match(told, request) and story.claims_match(told, used, request)):
         raise SceneError('invalid_output')
-    numbers = {str(item) for fact in used for item in fact.values() if type(item) is int}
+    # Numbers and streaks were proven above; the shared check covers the claims.
+    if not claims_match(re.sub(r'[0-9]+(?:連勝)?', '', told) if points else text, used):
+        raise SceneError('invalid_output')
+    numbers = set(re.findall(r'[0-9]+', '\n'.join(points)))
+    numbers |= {str(item) for fact in used for item in fact.values() if type(item) is int}
     if any(value not in numbers for value in re.findall(r'[0-9]+', unicodedata.normalize('NFKC', text))):
         raise SceneError('invalid_output')
     kinds = {fact['kind'] for fact in used}
-    if (re.search(r'死亡|戦死|亡くな|全滅|一撃|瞬殺|いま|今まさに|現在|これから|必ず|確実に', text)
+    if (re.search(r'死亡|戦死|亡くな|全滅|一撃|瞬殺|いま(?![すしせ])|今まさに|現在|これから|必ず|確実に', text)
             or re.search(r'[〇一二三四五六七八九十百千万]+(?:人|体|点|回|枚|HP|ダメージ|G|割)', text)
             or ('castle_owned_observed' not in kinds and re.search(r'占領|奪取|奪還|制圧', text))
             or ('egg_priority_replan' in kinds and re.search(r'回復(?:しました|した|完了|済み)|回復させ', text))):
@@ -237,7 +246,8 @@ def parse_output(output, snapshot):
     names = {item for fact in used for key, item in fact.items()
              if key in {'ally', 'enemy', 'castle', 'card'} and isinstance(item, str)}
     names.update(item for fact in used for item in fact.get('cards_used', []))
-    names.update({'エッグ', 'モンスター', 'ダメージ', 'ゴールド', 'メニュー', 'チャンス',
+    names.update(word for point in points for word in re.findall(r'[ァ-ヺ][ァ-ヺー・]+', point))
+    names.update({'エッグ', 'スピードラン', 'リード', 'ダメージ', 'ペース', 'ライバル', 'モンスター', 'ダメージ', 'ゴールド', 'メニュー', 'チャンス',
                   'ピンチ', 'バトル', 'レベル', 'タイミング', 'コスト', 'チャート', 'ボス'})
     if any(word not in names for word in re.findall(r'[ァ-ヺ][ァ-ヺー・]+', text)):
         raise SceneError('invalid_output')
@@ -323,16 +333,31 @@ def generate(g, runtime, snapshot, cfg, prompt):
 
     def valid(output):
         try:
-            return bool(parse_output(output, snapshot))
+            text = parse_output(output, snapshot)
+            return not snapshot['request'].get('points') or story.lively(text)
         except SceneError:
             return False
 
     result = run_prompt(g, label='CORNER:hanjuku-scene', agents=agents, prompt_text=prompt,
                         timeout=max(1, int(remaining)), timeout_sec=remaining,
-                        env={**os.environ, 'DOCICH_ALLOW_REAL_AI': '1'}, validator=valid)
+                        env=_scene_env(runtime), validator=valid)
     if result.returncode != 0 or not result.output.strip():
         raise SceneError('timeout' if result.failure_kind == 'timeout' else 'generation_failed')
     return GenerationOutput(result.output, None, result.last_agent or '')
+
+
+def _scene_env(runtime):
+    """A scene lives under a minute, so its timeout says little about a provider's health.
+
+    With the shared store one slow answer silenced the narrator for 5-60 min and
+    every other corner with it; scene failures stay in the runtime and expire
+    before the next battle. Rate limits remain shared.
+    """
+    memory = Path(runtime) / 'scene_llm'
+    return {**os.environ, 'DOCICH_ALLOW_REAL_AI': '1',
+            'DOCICH_LLM_FAILURE_BACKOFF_DIR': str(memory / 'backoff'),
+            'AI_FAIL_STREAK_DIR': str(memory / 'streak'),
+            'AI_BACKOFF_FAILURE_SEC': '45', 'AI_FAILURE_STREAK_MAX_BACKOFF_SEC': '180'}
 
 
 def _direct_agents(g):

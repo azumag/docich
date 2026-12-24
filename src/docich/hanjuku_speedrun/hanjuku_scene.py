@@ -20,6 +20,7 @@ import time
 import tomllib
 
 from docich.game_switch import atomic_write_json
+from docich.hanjuku_speedrun import hanjuku_scene_story as story
 from docich.retroarch_boundary import read_record
 
 VERSION = 'hanjuku-scene-v1'
@@ -88,8 +89,8 @@ def settings(raw):
         raise ValueError('invalid scene enable flag')
     result = {'enabled': enabled}
     for key, default, low, high in (('cooldown_s', 25, 25, 300),
-                                  ('max_age_s', 20, 5, 20),
-                                  ('generation_timeout_s', 15, 1, 15)):
+                                  ('max_age_s', 20, 5, 60),
+                                  ('generation_timeout_s', 15, 1, 40)):
         value = raw.get(key, default)
         if type(value) not in (int, float) or not math.isfinite(value) or not low <= value <= high:
             raise ValueError('invalid scene timing')
@@ -231,24 +232,32 @@ def publish(runtime, state, records, meta, cfg, *, now=None):
     found = found[:MAX_FACTS]
     event_key = digest({'scene': epoch if history else scene_id, 'facts': found}) if found else None
     seq = number(old.get('seq'), 10**9) or 0
+    memory, finished = story.advance(old.get('story') or {}, state, records, now)
+    if request and story.routine(found) and not story.routine(request.get('facts')):
+        event_key, found = None, []     # a receipt never cancels a battle being told
     if cfg['enabled'] and found and event_key != old.get('last_event_key'):
         seq += 1
         request = {'seq': seq, 'event_key': event_key, 'at': now,
                    'expires_at': now + cfg['max_age_s'], 'scene_id': scene_id,
                    'scope': scope, 'epoch_id': epoch, 'source_scene': scene,
                    'facts': [{**item, 'id': f'f{i + 1}'} for i, item in enumerate(found)]}
+        points, hp, odds = story.points(found, state, memory, finished)
+        if points:
+            request.update(points=points, hp=hp, odds=odds)
     if not cfg['enabled']:
         request = None
     value = {'schema': 1, 'version': VERSION, **ident, 'enabled': cfg['enabled'],
              'observed_at': now, 'scene_id': scene_id, 'scene': scene, 'seq': seq,
-             'last_event_key': event_key or old.get('last_event_key'), 'request': request}
+             'last_event_key': event_key or old.get('last_event_key'), 'request': request,
+             'story': memory}
     atomic_write_json(Path(runtime) / SCENE_FILE, value)
     return value
 
 
 def start_worker(repo_root, runtime, snapshot, cfg, *, now=None, popen=None):
     """Claim and transfer a nonblocking lock to one bounded child process."""
-    if not cfg['enabled'] or not snapshot.get('request'):
+    if (not cfg['enabled'] or not snapshot.get('request')
+            or story.routine(snapshot['request'].get('facts'))):
         return False
     now = time.time() if now is None else now
     runtime = Path(runtime)

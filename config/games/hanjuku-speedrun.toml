@@ -78,8 +78,8 @@ speaker = ""
 [hanjuku.scene_commentary]
 enabled = true
 cooldown_s = 25
-max_age_s = 20
-generation_timeout_s = 15
+max_age_s = 45           # 場面が変われば期限前でも捨てる
+generation_timeout_s = 25
 
 # 15分ごとの進行実況。BOTではなくcornerが起動し、直近の進行・決定・出来事から
 # LLMが複数候補を書き、直近の実況と似ていない候補だけを既存の音声queueで読み上げる。
