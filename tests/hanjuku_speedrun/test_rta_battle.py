@@ -37,6 +37,20 @@ def test_every_fight_has_an_input_without_any_card(row, carry):
     assert rta_battle.step(memory(), fight('ゼウス', 85, row['enemy'], 40), row)
 
 
+def test_a_fight_that_does_not_move_returns_to_the_usual_flow(carry):
+    mem, cur = memory(), fight('ゼウス', 85, 'カシュー', 40)
+    row = rta_battle.entry(mem, cur)
+    for _ in range(rta_battle.STALL_LOOKS):
+        assert rta_battle.step(mem, cur, row)
+    cur['enemy_hp'] -= 1                     # one lost soldier starts the count again
+    for _ in range(rta_battle.STALL_LOOKS):
+        assert rta_battle.step(mem, cur, row)
+        assert rta_battle.entry(mem, cur) is row
+    assert rta_battle.step(mem, cur, row) == []
+    assert rta_battle.entry(mem, cur) is None
+    assert [r['decision'] for r in mem['_records']].count('battle_rta_stalled') == 1
+
+
 def test_mash_is_batched_into_bounded_tap_sequences():
     actions = rta_battle._taps(50)
     assert [a['count'] for a in actions] == [10, 10, 10, 10, 10]
