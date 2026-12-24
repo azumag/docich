@@ -2809,6 +2809,32 @@ def _fragile_low_max_hp_egg_risk(cur):
     return hp * 10 <= ally_max * FRAGILE_EGG_REMAINING_TENTHS
 
 
+# After the enemy's egg is gone an own-egg battle (1-6 min) only replaces 10-20 s
+# of melee. A pool within 80% of his is a fair fight; once 30% of the opening HP
+# is lost, the usual rescue decides again.
+EVEN_MELEE_RATIO_TENTHS = 8
+
+
+def _even_melee_after_egg_drop(cur):
+    """An attack against a general whose egg was seen dropping, fought evenly.
+
+    g1841 2026-12-24 09:46: ココット 24x8 vs ヘスティア 25x9 spent her egg right
+    after グリンボー had dropped the enemy's, only for being 1 HP behind at the
+    start. The hero (game over), defences (the castle) and bosses are excluded.
+    """
+    hp, start = cur.get('ally_hp'), cur.get('start_ally_hp')
+    if (cur.get('enemy_egg_drop_confirmed') is not True or cur.get('side') == 'defense'
+            or cur.get('ally') in (NAME, 'しゅじんこう')
+            or cur.get('enemy') in chart.BOSSES.values() or cur.get('enemy') in reference.BOSS_GENERALS
+            or cur.get('card_damage_rescue_needed') or _summon_class_enemy(cur)
+            or type(hp) is not int or type(start) is not int
+            or hp * 10 <= start * EARLY_RESOURCE_RESCUE_REMAINING_TENTHS):
+        return False
+    balance = _melee_balance(cur)
+    ours, theirs = balance['ally_melee_score'], balance['enemy_melee_score']
+    return ours is not None and theirs is not None and ours * 10 >= theirs * EVEN_MELEE_RATIO_TENTHS
+
+
 def _survival_needed(cur):
     hp, enemy, start = (cur.get(k) for k in ('ally_hp', 'enemy_hp', 'start_ally_hp'))
     if any(type(n) is not int or n <= 0 for n in (hp, enemy)):
@@ -2832,6 +2858,8 @@ def _survival_needed(cur):
             and not _one_hit_lethal(cur) and not _hp1_resource_hold(cur)):
         cur['survival_needed_observed'] = True
         return True
+    if _even_melee_after_egg_drop(cur):
+        return False
     if _fragile_low_max_hp_egg_risk(cur):
         cur['survival_needed_observed'] = True
         return True
