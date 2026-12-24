@@ -2767,7 +2767,7 @@ BLIND_A_REVIEWED_DECISIONS = frozenset({
     'summon_dialogue_advanced', 'summon_dialogue_fast_forward',
     'chapter_end_save_accept', 'victory_menu_advance', 'egg_choice_select',
     'battle_okunote_select', 'battle_hero_retreat_select', 'unknown_hold_advance',
-    'season_king_battle_text',
+    'season_king_battle_text', 'battle_card_fast_forward',
 })
 
 
