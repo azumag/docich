@@ -10941,6 +10941,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2223-speedrun-king-wave",
             "hanjuku-chart-v2224-speedrun-lr-continuous",
             "hanjuku-chart-v2225-speedrun-boss-card-order",
+            "hanjuku-chart-v2226-speedrun-boss-angel-first",
             "hanjuku-chart-v2176-recall-arrival-read",
             "hanjuku-chart-v2175-zero-power-skills",
             "hanjuku-chart-v2159-dark-eggman-melee",
