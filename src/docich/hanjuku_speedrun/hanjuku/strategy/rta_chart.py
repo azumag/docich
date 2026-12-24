@@ -168,10 +168,10 @@ def note_boss_open(mem):
         mem['rta_boss_open'] = mem.get('chapter')
 
 
-# Chapter 1 reads the barrier text, chapter 4 has four sites, and the boss of
-# chapter 9 moves; everywhere else the boss castle appears (ドクロ on the whole
+# Chapter 1 reads the barrier text and chapter 4 has four sites. In chapter 9
+# the moving boss shows once イデ！ falls; everywhere else the boss castle appears (ドクロ on the whole
 # map) once every normal castle is held at the same time.
-BOSS_APPEARS = frozenset({2, 3, 5, 6, 7, 8, 10, 11, 12})
+BOSS_APPEARS = frozenset({2, 3, 5, 6, 7, 8, 9, 10, 11, 12})
 
 
 def _note_boss_appeared(mem):
@@ -881,6 +881,8 @@ def arrange(mem, candidates, request) -> dict:
             # The first chapter's chart is measured as a whole; elsewhere the
             # generals it leaves over follow to the same castle.
             and (chapter != 1 or o.get('purpose') == 'move' or o.get('target') not in aimed)
+            and not (o.get('purpose') == 'move' and param(mem, 'gate_moves', False)
+                     and gates and o.get('target') not in gates and o.get('source_probe') is not True)
             and not (o.get('general') in stay
                      and not chart.is_boss_castle(o.get('target')))
             and (o.get('purpose') == 'move' or not boss_only or chart.is_boss_castle(o.get('target')))

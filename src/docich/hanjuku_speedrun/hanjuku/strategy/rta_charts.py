@@ -32,6 +32,8 @@ PARAMS = {
     'hold_moves': bool,
     # Sorties toward the boss that may be on the road at once.
     'boss_marches': int,
+    # No other move than one to those castles: a lost castle does not close the boss.
+    'gate_moves': bool,
     # Armies under way to one castle at the same time (2 from chapter 5 on).
     'armies': int,
     # The castles a boss march arrives from; nobody marches on the boss from another.
@@ -571,7 +573,7 @@ RULES = {
 KIT = ('ブラッキー', 'クースカン', 'ファバード')
 
 
-def _road(number, home, boss_kit, first, then):
+def _road(number, home, boss_kit, first, then, boss_from='*'):
     """A castle-by-castle chapter: boss first, then the opening, then each next castle.
 
     ``first`` leaves home at once; ``then`` maps the castle just taken to the
@@ -585,8 +587,9 @@ def _road(number, home, boss_kit, first, then):
                                                'stock_short': boss_kit},
          'set': {'boss_marches': 0, 'boss_only': True}},
         {'id': f'{number}-boss', 'when': {'boss_open': True},
-         'send': (send('ボス', cards=boss_kit),),
-         'set': {'boss_marches': 1, 'boss_only': True}},
+         'send': (send('ボス', boss_from, cards=boss_kit),),
+         'set': {'boss_marches': 1, 'boss_only': True, 'bare': True,
+                 **({'gate_moves': True} if boss_from != '*' else {})}},
         {'id': f'{number}-open', 'when': {'boss_open': False},
          'send': tuple(send(target, home) for target in first)},
         *({'id': f'{number}-next-{n}', 'when': {'captured': (taken,), 'not_captured': (target,),
@@ -614,6 +617,13 @@ RULES.update({
               ('えど', 'まつやま'), ('おだわら', 'ひめじ'))),
 })
 
+# 第9話: 一本道。イデ！を落とすとボス（せいめいたい、HP500）が右上に現れる。
+# 他の城から出すと途中の自城で止まるので、ボスへはイデ！からだけ出す。
+RULES[9] = _road(9, 'アルマムーン', ('クースカン', 'クースカン', 'バルムンク'), ('ハヤク',),
+                 (('ハヤク', 'タオ'), ('タオ', 'サヌト'), ('サヌト', 'オシロガ'), ('オシロガ', 'ドンドン'),
+                  ('ドンドン', 'オオキク'), ('オオキク', 'ナッテ'), ('ナッテ', 'シマウ'), ('シマウ', 'カラ'),
+                  ('カラ', 'イソ'), ('イソ', 'イデ！')), boss_from='イデ！')
+
 
 # Where a boss march starts decides whether it arrives (153 trials, 2026-12-24;
 # arrived / sent). Chapter 5: カルーン 58/61 in 208 observations, home 11/47.
@@ -630,6 +640,12 @@ BOSS_GATES = {
         (('カバルッサ', 'オケアナ'), ('アルマムーン', 'カバルッサ'), ('ダーラント', 'セレーネ'),
          ('ユージア', 'セレーネ'), ('イカリア', 'セレーネ'), ('バビラリー', 'セレーネ'),
          ('アブダレ', 'トウトウ'), ('アルブラーカ', 'トウトウ'), ('グルーポフ', 'バビラリー'))),
+    # One road: a march stops at the next castle of ours. Three armies left イデ！
+    # and seven generals stayed at シマウ to the end of a trial (2026-12-24).
+    9: (('イデ！',),
+        (('イソ', 'イデ！'), ('カラ', 'イソ'), ('シマウ', 'カラ'), ('ナッテ', 'シマウ'), ('オオキク', 'ナッテ'),
+         ('ドンドン', 'オオキク'), ('オシロガ', 'ドンドン'), ('サヌト', 'オシロガ'), ('タオ', 'サヌト'),
+         ('ハヤク', 'タオ'), ('アルマムーン', 'ハヤク'))),
     8: (('おだわら', 'おかざき', 'まつやま'),
         (('あるまむーん', 'おかざき'), ('いちじょうだに', 'おかざき'), ('えど', 'まつやま'),
          ('しらかわ', 'おだわら'), ('ながはま', 'おだわら'), ('ひめじ', 'おだわら'),
@@ -641,7 +657,6 @@ BOSS_GATES = {
 # fall. Same seeds 2026-12-24: 5585/5293/5546 s against 5781/6107/6502. Chapter 5
 # had no such gap and gained nothing.
 STAGE_LEFT = {6: 2, 8: 2}
-
 
 def _with_gates(number, gates, relays):
     rows = [{**rule, 'set': {**rule['set'], 'boss_gates': gates}} if rule['id'] == f'{number}-boss' else rule
