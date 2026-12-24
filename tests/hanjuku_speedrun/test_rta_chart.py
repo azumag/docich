@@ -721,6 +721,10 @@ def test_the_boss_order_leaves_with_the_filled_kit(monkeypatch):
 def test_a_castle_army_replaces_a_sold_out_card():
     # g1841 2026-12-24 20:26:30: アルテミス left for アルブラーカ with no card.
     stock = {'ブラッキー': 89, 'クースカン': 78, 'グリンボー': 95, 'ミックミー': 87}
+    for wish in (('ファバード',), ('ブラッキー', 'クースカン', 'ファバード')):
+        assert (rta_chart._castle_kit(memory(card_stock=stock), wish, 'デュオニソス')
+                == ['クースカン', 'ミックミー', 'ミックミー'])
+    stock['ミックミー'] = 1
     mem = memory(card_stock=stock)
     assert rta_chart._castle_kit(mem, ('ファバード',), 'アルテミス') == ['ブラッキー', 'クースカン', 'グリンボー']
     assert (rta_chart._castle_kit(mem, ('ブラッキー', 'クースカン', 'ファバード'), 'アルテミス')

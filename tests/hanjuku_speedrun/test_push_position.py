@@ -70,7 +70,8 @@ def test_the_start_is_free_and_his_line_is_not():
 
 def test_a_wall_type_minds_the_hp_left_after_the_wall():
     hit = 23 - 4 - _risk(2, (30, 120), 23)['hp_after_wall']
-    assert _risk(2, (30, 120), hit + 4 + 9)['risk'] is None          # 9 left: neither low nor a multiple of 4
+    assert _risk(2, (30, 120), hit + 4 + 10)['risk'] is None         # 9-11 left: neither low nor a multiple of 4
+    assert _risk(2, (30, 120), hit + 4 + 13)['risk'] == 'wall'       # 12 is one off: ゼウス 34 -> 24, not 25
     assert _risk(2, (30, 120), hit + 4 + 12)['risk'] == 'wall'       # a multiple of 4
     assert _risk(2, (30, 120), hit + 4 + 7)['risk'] == 'wall'        # under chapter + 3
     assert _risk(2, (30, 120), hit + 4)['risk'] is None              # the wall kills him

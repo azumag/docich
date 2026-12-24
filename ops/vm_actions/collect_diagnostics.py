@@ -10973,6 +10973,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2255-speedrun-egg-drop-sender",
             "hanjuku-chart-v2256-speedrun-first-defenders",
             "hanjuku-chart-v2257-speedrun-first-defenders-all",
+            "hanjuku-chart-v2258-speedrun-strong-castle-kit",
             "hanjuku-chart-v2176-recall-arrival-read",
             "hanjuku-chart-v2175-zero-power-skills",
             "hanjuku-chart-v2159-dark-eggman-melee",

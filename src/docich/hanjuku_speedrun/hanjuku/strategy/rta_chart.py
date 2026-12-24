@@ -421,6 +421,12 @@ def _castle_kit(mem, cards, general):
         return kit
     from docich.hanjuku_speedrun import hanjuku_reference as reference
     held = _stock(mem)
+    # Owner 2026-12-24: strong cards end the fight before the egg. デュオニソス
+    # took ゼウス from 85 to 34 with ブラッキー, クースカン and グリンボー, then
+    # met ローラーキラー, while 80 ミックミー stayed in stock (g1841 20:50:42).
+    if all((held.get(card) or 0) >= STRONG_CASTLE_KIT.count(card)
+           and reference.card_carry_allowed(card, general) for card in STRONG_CASTLE_KIT):
+        return list(STRONG_CASTLE_KIT)
     spare = [card for card in CASTLE_FILLERS if card not in kit and held.get(card)
              and reference.card_carry_allowed(card, general)]
     return [*kit, *spare[:max(0, CARRY_SLOTS - len(kit))]]
@@ -495,6 +501,9 @@ def _with_drop_card(mem, kit, general, defender):
 
 
 CARRY_SLOTS = 3
+# IDs 13+17+17 = 47: one more and the enemy opens with his egg. By the owner's
+# sheet it wipes a general of up to 69 HP together with his soldiers.
+STRONG_CASTLE_KIT = ('クースカン', 'ミックミー', 'ミックミー')
 # One of each, the cards the charts themselves give castle armies first; the
 # boss's better cards (ミックミー and up) are left for the boss.
 CASTLE_FILLERS = ('ブラッキー', 'クースカン', 'グリンボー', 'ミックミー')
