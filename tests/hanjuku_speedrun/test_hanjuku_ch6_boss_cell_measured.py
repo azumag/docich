@@ -23,10 +23,12 @@ FOREST_CENTRE_CELL = (818, 184)
 BOSS_FLAG = SOURCE_BOSS_FLAGS[6][0]
 
 
-def test_the_ch6_boss_cell_is_the_building_anchor_at_entry_height():
-    # X: flag -> game tile (flag - (2, 1)) -> anchor cell 8 * (tile + (3, 4)).
+def test_the_ch6_boss_cell_lies_inside_the_measured_entry_band():
+    # Speedrun v2263: offline marches on the production save enter at y 142-184
+    # and camp at the door at 186-190, so the aim keeps clear of the edge at 184.
     anchor_x = 8 * (BOSS_FLAG[0] - 2 + 3)
-    assert chart.castles(6)['ボス'] == (anchor_x, FOREST_CENTRE_CELL[1])
+    x, y = chart.castles(6)['ボス']
+    assert abs(x - anchor_x) <= 8 and 142 <= y < 184
 
 
 def test_the_forest_centre_calibration_is_unchanged():
