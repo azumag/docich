@@ -313,4 +313,45 @@ RULES = {
                  'stay': ('ゼウス', 'ヴィーナス', 'ココット', 'どうし'),
                  'month_scan': False, 'house_scan': False}},
     ),
+    4: (
+        # 第4話: アルマムーンからボス（四季王x4）へは直接行けず、ハブの
+        # ビクトリア/マラコビアを先に取る（owner 2026-12-16）。主人公の攻撃
+        # 出撃はこの章では禁止（HERO_ATTACK_ALLOWED_CHAPTERS）なので、
+        # 名前指定はせず garrison 確認済みの最強将（'*'）に任せる。
+        {'id': '4-open', 'when': {'boss_open': False},
+         'send': (
+             {'general': '*', 'source': 'アルマムーン', 'target': 'ビクトリア',
+              'cards': ('エンジェリン', 'マグネガキン', 'ファバード')},
+             {'general': '*', 'source': 'アルマムーン', 'target': 'ミヒラギアン',
+              'cards': ('ブラッキー', 'クースカン', 'ファバード')},
+             {'general': '*', 'source': 'アルマムーン', 'target': 'アルカ',
+              'cards': ('グリンボー', 'グリンボー', 'ファバード')},
+             {'general': '*', 'source': 'アルマムーン', 'target': 'ネクスドリア',
+              'cards': ('エンジェリン', 'マグネガキン', 'ファバード')},
+         )},
+        {'id': '4-mara', 'when': {'captured': ('ビクトリア',), 'not_captured': ('マラコビア',),
+                                  'boss_open': False},
+         'send': (
+             {'general': '*', 'source': '*', 'target': 'マラコビア',
+              'cards': ('エンジェリン', 'マグネガキン', 'ファバード')},
+         )},
+        {'id': '4-funu', 'when': {'captured': ('アルカ',), 'not_captured': ('フヌイヌム',),
+                                  'boss_open': False},
+         'send': (
+             {'general': '*', 'source': '*', 'target': 'フヌイヌム',
+              'cards': ('ファバード', 'マグネガキン', 'マグネガキン')},
+         )},
+        *(
+            {'id': f'4-retake-{number}', 'when': {'lost': (castle,)},
+             'send': (
+                 {'general': '*', 'source': '*', 'target': castle,
+                  'cards': ('エンジェリン', 'マグネガキン', 'ファバード')},
+             )}
+            for number, castle in enumerate(('ビクトリア', 'マラコビア', 'ミヒラギアン', 'アルカ',
+                                             'フヌイヌム', 'ネクスドリア'), 1)
+        ),
+        {'id': '4-hands-off', 'when': {},
+         'set': {'hold_checks': True, 'hold_moves': True,
+                 'month_scan': False, 'house_scan': False}},
+    ),
 }
