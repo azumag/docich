@@ -476,6 +476,41 @@ def render(data):
         parts.append(f"sys_tmp_root_other_dir_tree_tuple_ranked={rank}")
         parts.append(
             f"sys_tmp_root_other_dir_tree_tuple_omitted={max(0, distinct - rank)}")
+        content_crosstab = root_census.get("other_dir_tree_content_crosstab")
+        content_crosstab = content_crosstab if isinstance(content_crosstab, dict) else {}
+        content_tuples = []
+        for key, item in content_crosstab.items():
+            if not isinstance(key, str) or not isinstance(item, dict):
+                continue
+            fields = key.split("|")
+            if len(fields) != 2:
+                continue
+            feature, category = fields
+            if (feature not in fixed_features
+                    or category not in SYS_TMP_ROOT_OTHER_FILE_FEATURES):
+                continue
+            files = _uint(item, "files")
+            allocated = _uint(item, "allocated_bytes")
+            trees = _uint(item, "trees")
+            incomplete_trees = _uint(item, "incomplete_trees")
+            if files or allocated:
+                content_tuples.append((key, files, allocated, trees, incomplete_trees))
+        content_tuples.sort(key=lambda item: (-item[2], -item[1], item[0]))
+        content_distinct = _uint(root_census, "other_dir_tree_content_crosstab_distinct")
+        parts.append(
+            f"sys_tmp_root_other_dir_tree_content_tuple_distinct={content_distinct}")
+        rank = 0
+        for key, files, allocated, trees, incomplete_trees in content_tuples[:SYS_TMP_ROOT_CROSSTAB_RANK_LIMIT]:
+            rank += 1
+            parts.append(f"sys_tmp_root_other_dir_tree_content_tuple{rank}={key}")
+            parts.append(f"sys_tmp_root_other_dir_tree_content_tuple{rank}_files={files}")
+            parts.append(f"sys_tmp_root_other_dir_tree_content_tuple{rank}_bytes={allocated}")
+            parts.append(f"sys_tmp_root_other_dir_tree_content_tuple{rank}_trees={trees}")
+            parts.append(
+                f"sys_tmp_root_other_dir_tree_content_tuple{rank}_incomplete_trees={incomplete_trees}")
+        parts.append(f"sys_tmp_root_other_dir_tree_content_tuple_ranked={rank}")
+        parts.append(
+            f"sys_tmp_root_other_dir_tree_content_tuple_omitted={max(0, content_distinct - rank)}")
         parts.append(
             f"sys_tmp_root_other_dir_tree_scan_entries={_uint(root_census, 'tree_scan_entries')}")
 
