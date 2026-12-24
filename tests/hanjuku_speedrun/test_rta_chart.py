@@ -722,6 +722,10 @@ def test_the_boss_order_leaves_with_the_filled_kit(monkeypatch):
 def test_a_castle_army_replaces_a_sold_out_card():
     # g1841 2026-12-24 20:26:30: アルテミス left for アルブラーカ with no card.
     stock = {'ブラッキー': 89, 'クースカン': 78, 'グリンボー': 95, 'ミックミー': 87}
+    for wish in (('ファバード',), ('ブラッキー', 'クースカン', 'ファバード')):
+        assert (rta_chart._castle_kit(memory(card_stock=stock), wish, 'デュオニソス')
+                == ['クースカン', 'ミックミー', 'ミックミー'])
+    stock['ミックミー'] = 1
     mem = memory(card_stock=stock)
     assert rta_chart._castle_kit(mem, ('ファバード',), 'アルテミス') == ['ブラッキー', 'クースカン', 'グリンボー']
     assert (rta_chart._castle_kit(mem, ('ブラッキー', 'クースカン', 'ファバード'), 'アルテミス')
@@ -729,3 +733,60 @@ def test_a_castle_army_replaces_a_sold_out_card():
     assert rta_chart._castle_kit(mem, (), 'アルテミス') == []
     mem = memory(card_stock={**stock, 'ファバード': 1})
     assert rta_chart._castle_kit(mem, ('ファバード',), 'アルテミス') == ['ファバード']
+
+
+def test_a_known_egg_holder_meets_a_general_who_can_drop_it():
+    # g1841 2026-12-24 20:35:19: ヴィーナス (82+27, remainder 13) could not.
+    stock = {'イッテツーン': 5, 'ブラッキー': 86, 'クースカン': 77, 'グリンボー': 90, 'フットバース': 27}
+    mem = memory(chapter=6, card_stock=stock,
+                 castle_defenders={'オケアナ': {'chapter': 6, 'general': 'ランプータン'}})
+    assert rta_chart._egg_defender(mem, 'オケアナ') == 'ランプータン'
+    assert rta_chart._egg_defender(mem, 'ユージア') is None
+    assert rta_chart._drop_card(mem, 'ヴィーナス', 'ランプータン') is None
+    names = ['ヴィーナス', 'ロックフォール', 'ナストリーニ', 'アルテミス', 'ガスパチョ', 'デュオニソス', 'ゼウス']
+    able = rta_chart._egg_drop_senders(mem, names, 'ランプータン')
+    assert able and 'ヴィーナス' not in able
+    from docich.hanjuku_speedrun import hanjuku_reference as reference
+    for name in able:
+        kit = rta_chart._with_drop_card(mem, ['ブラッキー', 'クースカン', 'グリンボー'], name, 'ランプータン')
+        total = reference.egg_drop_prediction('ランプータン', name)['max_hp_sum']
+        assert reference.can_drop_egg(kit[0], total) and len(kit) <= 3
+    assert rta_chart._with_drop_card(mem, ['ブラッキー'], 'ヴィーナス', 'ランプータン') == ['ブラッキー']
+
+
+def test_the_order_against_a_known_egg_holder_carries_the_dropper(monkeypatch):
+    from docich.hanjuku_speedrun.hanjuku.strategy import routes
+    monkeypatch.setattr(rta_chart.chart_adjust, 'startable', lambda order, request: None)
+    monkeypatch.setattr(routes, 'order_allowed', lambda *a: True)
+    owned = ['アルマムーン', 'カバルッサ']
+    garrison = {'アルマムーン': ['どうし', 'アルテミス', 'ゼウス'], 'カバルッサ': ['ヴィーナス', 'ロックフォール']}
+    mem = {**memory(chapter=6, captured=['カバルッサ'],
+                    card_stock={'グリンボー': 90, 'ブラッキー': 86, 'クースカン': 77, 'フットバース': 27, 'イッテツーン': 5}),
+           'garrison': garrison, 'castle_defenders': {'オケアナ': {'chapter': 6, 'general': 'ランプータン'}}}
+    req = {'owned': owned, 'garrison': garrison, 'lost': [], 'chapter': 6}
+    orders = [o for o in rta_chart.arrange(mem, {}, req).values() if o['target'] == 'オケアナ']
+    assert orders and orders[0]['general'] == 'ロックフォール'
+    assert orders[0]['cards'][0] in ('フットバース', 'イッテツーン')
+
+
+def test_the_first_defenders_are_known_before_any_fight():
+    from docich.hanjuku_speedrun.hanjuku.strategy.rta_charts import FIRST_DEFENDERS
+    from docich.hanjuku_speedrun.hanjuku_egg_reference import GENERAL_EGGS
+    for chapter, castles in FIRST_DEFENDERS.items():
+        assert set(castles) <= set(chart.castles(chapter))
+        assert {name for names in castles.values() for name in names} <= set(GENERAL_EGGS)
+    chapter, target, name = 6, 'イカリア', 'バゲット'
+    mem = memory(chapter=chapter)
+    assert rta_chart._egg_defender(mem, target) == name
+    assert rta_chart._egg_defender({**mem, 'captured': [target]}, target) is None
+    assert rta_chart._egg_defender({**mem, 'world': {'garrison': {'アルマムーン': [name]}}}, target) is None
+    met = {target: {'chapter': chapter, 'general': 'ランプータン'}}
+    assert rta_chart._egg_defender({**mem, 'castle_defenders': met}, target) == 'ランプータン'
+
+
+def test_the_first_defenders_cover_every_chapter():
+    from docich.hanjuku_speedrun.hanjuku.strategy.rta_charts import FIRST_DEFENDERS
+    assert set(FIRST_DEFENDERS) == set(range(1, 13))
+    assert rta_chart._egg_defender(memory(chapter=1), 'カストーラ') is None      # its fight is measured
+    assert rta_chart._egg_defender(memory(chapter=3), 'ドンダム') == 'アポロン'
+    assert rta_chart._egg_defender(memory(chapter=4), 'ビクトリア') == 'ブカティーニ'

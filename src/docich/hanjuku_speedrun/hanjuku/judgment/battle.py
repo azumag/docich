@@ -2967,6 +2967,11 @@ def _front_shift(cur):
     return MELEE_FRONT_START - front if type(front) is int else None
 
 
+# The hit is an estimate: ゼウス was expected at 25 behind the wall, stood at 24
+# and used his egg (g1841 2026-12-24 20:51:24, 34 -> 24).
+CLASH_HIT_ERROR = 1
+
+
 def _egg_push_risk(mem, cur, triggers):
     """Whether mashing now carries the next exchange into his egg checks.
 
@@ -3000,8 +3005,9 @@ def _egg_push_risk(mem, cur, triggers):
         if triggers.clash_position is not False and contact <= chapter * 4 + 32 + CLASH_ZONE_MARGIN:
             risk = 'clash'
         elif contact - back <= CLASH_LEFT_WALL + CLASH_ZONE_MARGIN and after > 0 and (
-                triggers.wall_critical is not False and after < chapter + 3
-                or triggers.wall_mod4 is not False and after % 4 == 0):
+                triggers.wall_critical is not False and after - CLASH_HIT_ERROR < chapter + 3
+                or triggers.wall_mod4 is not False
+                and any((after + off) % 4 == 0 for off in range(-CLASH_HIT_ERROR, CLASH_HIT_ERROR + 1))):
             risk = 'wall'
     return {'risk': risk, 'contact_x': contact, 'clash_line': chapter * 4 + 32,
             'thrown_to': contact - back, 'hp_after_wall': after}
