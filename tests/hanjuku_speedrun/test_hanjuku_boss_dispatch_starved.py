@@ -146,8 +146,8 @@ def test_outside_the_boss_phase_fully_blocked_orders_never_yield():
     # Every pending order gated by order_start_blocker: nothing can launch,
     # so the survey/SELECT/recall work keeps its frames and the starved
     # record names each order's first blocker instead.
-    order = plan_order(purpose='attack', target=HOME)
-    mem = boss_phase_mem(lost=[NON_BOSS[-1]],
+    order = plan_order(purpose='attack', source=NON_BOSS[-1], target=NON_BOSS[-2])
+    mem = boss_phase_mem(captured=NON_BOSS[:-2],
                          chart_plan={'request_id': 'p', 'orders': [order]})
     assert orders.order_dispatch_starved(mem) is False
     starved = [r for r in mem['_records'] if r['decision'] == 'order_dispatch_starved']
