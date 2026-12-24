@@ -25,6 +25,16 @@ def test_every_rule_and_fight_is_drawn(chapter):
     assert all(row['note'] in text for row in FIGHTS.get(chapter, ()))
 
 
+@pytest.mark.parametrize('chapter', sorted(RULES))
+def test_every_attacked_castle_is_on_the_map(chapter):
+    diagram = '\n'.join(doc.route_diagram(chapter))
+    named = '\n'.join(doc.undrawn(chapter))
+    for rule in RULES[chapter]:
+        for wish in rule.get('send', ()):
+            assert wish['target'] in diagram
+            assert wish['target'] not in named
+
+
 def test_only_the_marked_part_is_rewritten(tmp_path):
     page = tmp_path / '1.md'
     page.write_text(f'# 題\n\n前書き\n\n{doc.START}\n古い\n{doc.END}\n\n実測メモ\n', encoding='utf-8')
