@@ -3512,6 +3512,29 @@ def _okunote_risk_protected(mem, cur, hp, ally_full, enemy_full):
 OKUNOTE_AHEAD_CLOSES = 6    # B presses on one rescue menu while we lead the melee
 
 
+def _drop_kit_left_at_the_gate(screen, mem, cur):
+    """A grey きりふだ row before any card was used: the kit never left with him.
+
+    g1841 2026-12-25 06:06 ch9: キール reached シマウ while ユイートル's target was
+    still being picked. The defence inherited the sortie's three cards, the box
+    was opened and closed three times for them, and he fell from 57 HP with
+    おくのて, the only live row, protected by cards he did not carry.
+    """
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    if (not rta_chart.enabled() or not getattr(screen, 'hidden_battle_commands', False)
+            or cur.get('side') == 'attack' or cur.get('cards_used')
+            or not (cur.get('planned_cards') or cur.get('card_flow'))):
+        return
+    _record(mem, 'battle_kit_not_carried', **_battle_labels(cur),
+            observed_metric={'cards': list(cur.get('planned_cards') or ())},
+            reason='きりふだの行が灰色で1枚も使っていないため、出発前に攻め込まれて札を持っていないとみなし、奥の手の判定へ進む')
+    cur['planned_cards'] = []
+    cur.pop('card_flow', None)
+    plan = cur.get('egg_plan')
+    if isinstance(plan, dict):
+        plan['cards'] = []
+
+
 def okunote_step(screen, mem):
     cur = mem.get('battle')
     if not cur:
@@ -3625,6 +3648,7 @@ def okunote_step(screen, mem):
         # chart inventory/house state cannot prove the currently usable menu.
         cur['okunote_only_observed'] = ((screen.hidden_battle_commands or 'おくのて' in labels)
             and not labels.intersection({'たまごをつかう', 'きりふだ', 'たいきゃく'}))
+        _drop_kit_left_at_the_gate(screen, mem, cur)
         guard = cur.get('okunote_egg_preempt') or cur.get('okunote_summon_preempt') or {}
         if guard.get('selected'):
             # g1097 23:06: 親メニュー (きりふだ/たいきゃく/おくのて) が実は
