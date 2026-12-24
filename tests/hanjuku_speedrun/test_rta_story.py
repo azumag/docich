@@ -56,3 +56,23 @@ def test_the_opening_ends_at_the_first_map_even_after_a_chapter_transition():
     assert story.step(PAGE, mem, 'event', 'unknown', []) is None
     mem['chapter_transition_pending'] = True        # the next chapter's end
     assert story.step(PAGE, mem, 'dialogue', 'text', A)
+
+
+def test_a_boss_already_met_is_fought_not_read():
+    # g1841 chapter 6 (2026-12-24 22:51): the bursts picked こうげき in every
+    # command box and ココット died with three ビッグウェイブ unused.
+    mem = {'chapter': 6, 'boss_hp_seen': {'castle': 'ボス', 'hp': 1457}}
+    story.step(PAGE, mem, 'event', 'boss_attack_started', A)
+    assert story.step(PAGE, mem, 'dialogue', 'unknown', []) is None
+    assert story.step(PAGE, mem, 'concert', 'unknown', []) is None      # the red flash
+    mem['boss_hp_seen']['hp'] = 40
+    assert story.step(PAGE, mem, 'concert', 'text', A)                  # the curtain
+
+
+def test_the_first_line_of_the_fight_ends_the_boss_speech():
+    mem = {'chapter': 6}
+    story.step(PAGE, mem, 'event', 'boss_attack_started', A)
+    assert story.step(PAGE, mem, 'dialogue', 'text', A)
+    line = SimpleNamespace(hand=None, text='ラズベリー の こうげき！')
+    assert story.step(line, mem, 'dialogue', 'text', A) is None
+    assert story.step(PAGE, mem, 'dialogue', 'unknown', []) is None

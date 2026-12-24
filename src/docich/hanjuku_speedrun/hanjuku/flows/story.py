@@ -20,6 +20,10 @@ PHASES = frozenset({'concert', 'event', 'dialogue'})
 SCENE_KINDS = frozenset({'text', 'unknown', 'boss_attack_started'})
 FIELD_KINDS = frozenset({'map', 'main_menu', 'month_menu', 'world_map', 'castle_menu'})
 TAP_FRAMES, GAP_FRAMES, TAPS = 4, 4, 8
+# Lines only a fight writes. The command box between them stays for less than
+# one burst, which picks its first row and leaves the three cards unused.
+FIGHT_TEXT = ('こうげき', 'ポイント', 'ダメージ', 'もういっちょ')
+CURTAIN_HP = 300        # a boss last read above this is still standing
 
 
 def _ms(frames):
@@ -32,7 +36,13 @@ def _burst():
     return [action for _ in range(TAPS) for action in (tap, gap)][:-1]
 
 
-def note(mem, phase, kind):
+def _boss_hp(mem):
+    seen = mem.get('boss_hp_seen')
+    hp = seen.get('hp') if isinstance(seen, dict) else None
+    return hp if type(hp) is int else None
+
+
+def note(mem, phase, kind, text=''):
     """Follow which scripted scene is on: 'opening', 'boss', 'field' or none."""
     scene = mem.get('story_scene')
     if kind in FIELD_KINDS:
@@ -45,10 +55,15 @@ def note(mem, phase, kind):
     elif mem.get('chapter_transition_pending') or scene is None and (not mem.get('chapter') and not mem.get('resume_chapter_pending')):
         scene = 'opening'
     elif kind == 'boss_attack_started':
-        scene = 'boss'
+        # Only the first army hears the boss speak. The next ones start at his
+        # monster: 24 HP ココット, ユイートル and シャルドネ each died with three
+        # ビッグウェイブ in hand (g1841 chapter 6, 2026-12-24 22:35-22:51).
+        scene = 'boss' if _boss_hp(mem) is None else 'boss_battle'
+    elif scene == 'boss' and any(word in text for word in FIGHT_TEXT):
+        scene = 'boss_battle'
     elif scene == 'boss' and kind not in SCENE_KINDS:
         scene = 'boss_battle'      # the panel or a command box: its own flow paces it
-    elif scene == 'boss_battle' and phase == 'concert':
+    elif scene == 'boss_battle' and phase == 'concert' and (_boss_hp(mem) or 0) <= CURTAIN_HP:
         scene = 'boss'             # the curtain scene after the battle
     if scene:
         mem['story_scene'] = scene
@@ -61,7 +76,8 @@ def step(screen, mem, phase, kind, actions, *, guarded=False):
     """The page-turning burst, or None to keep the planned input."""
     if not rta_chart.enabled():
         return None
-    if (note(mem, phase, kind) not in ('opening', 'boss') or guarded
+    text = str(getattr(screen, 'text', '') or '').replace(' ', '')
+    if (note(mem, phase, kind, text) not in ('opening', 'boss') or guarded
             or mem.get('bijin_gift_hold') is True or mem.get('bijin_guard')
             or mem.get('bijin_pace')):
         return None
