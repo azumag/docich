@@ -29,3 +29,15 @@ def test_the_ninth_boss_is_marched_on_once_its_skull_shows():
     assert not any(rule['id'].startswith('9-boss') for rule in rta_chart.matched(mem))
     rta_chart.observe(mem, [])
     assert rta_chart.param(mem, 'boss_only') is True
+
+
+def test_an_army_at_the_corner_of_chapter_nine_goes_on_before_the_next_order():
+    # Four armies stood at (564, 208) for 2100 observations (2026-12-24).
+    from docich.hanjuku_speedrun.hanjuku.flows import boss_pursuit
+    wave = {'キッシュ': {'step': 'a', 'launched': 100}}
+    mem = memory(chapter=9, tick=499, boss_wave_generals=wave)
+    assert not boss_pursuit.waits_at_corner(mem)
+    assert boss_pursuit.waits_at_corner({**mem, 'tick': 500})
+    assert not boss_pursuit.waits_at_corner({**mem, 'tick': 500, 'chapter': 8})
+    sent = {'キッシュ': {**wave['キッシュ'], 'pursuit_tick': 510}}
+    assert not boss_pursuit.waits_at_corner({**mem, 'tick': 900, 'boss_wave_generals': sent})

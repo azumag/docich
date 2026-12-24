@@ -827,6 +827,22 @@ ACTIONABLE = frozenset({'map', 'main_menu', 'general_list', 'castle_menu',
                         'world_map', 'unknown'})
 
 
+def waits_at_corner(mem):
+    """A wave general has not been sent on from the first corner yet.
+
+    Speedrun chapter 9 (2026-12-24): four armies stood at (564, 208), the
+    waypoint their march is first aimed at, for 2100 observations: every map
+    frame went to the next castle order first. The second leg goes ahead of it.
+    """
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    if mem.get('chapter') != 9 or not rta_chart.active(mem):
+        return False
+    if isinstance(_flow(mem).get('boss_pursuit'), dict):
+        return True
+    pick = _candidate(mem)
+    return pick is not None and pick[1].get('pursuit_tick') is None
+
+
 def step(screen, mem, frame):
     """Owner the screen only while a pursuit is queued or may be started."""
     if (mem.get('chapter') or 0) != 9:

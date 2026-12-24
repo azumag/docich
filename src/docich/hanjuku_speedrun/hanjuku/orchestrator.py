@@ -3060,6 +3060,10 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
     if actions is None:
         from docich.hanjuku_speedrun.hanjuku.flows import arrival_status
         actions = arrival_status.step(screen, mem)
+    if actions is None:
+        from docich.hanjuku_speedrun.hanjuku.flows import boss_pursuit
+        if boss_pursuit.waits_at_corner(mem):
+            actions = boss_pursuit.step(screen, mem, frame)
     # docich#5812: when the month scan yielded this exact map frame to a
     # startable order, dispatch owns it before boss pursuit or housekeeping.
     # The latch is re-armed only while the bounded floor yield repeats, so a
