@@ -6,14 +6,13 @@ viewers:
 
 * ``打ち切る`` (cut off) wins only with strictly more votes than
   ``現状維持`` (keep going); ties, zero votes and unreadable results keep the
-  run going unless the poll path itself stays unavailable.
+  run going, and so does a poll that cannot be created, read or ended.
 * Any new stage while the poll is active cancels the poll and the cutoff.
 * ``現状維持`` restarts the no-progress clock for the same limit again.
 
 The corner side owns the network poll and the durable state file; the bot
 observation only reads that file, so no network call ever blocks game input.
-When polls are disabled, unconfigured or fail for too long, the previous
-automatic cutoff remains the fallback.
+Only when polls are disabled or unconfigured does the automatic cutoff remain.
 """
 from __future__ import annotations
 
@@ -209,16 +208,23 @@ def _votes(row):
     return votes if isinstance(votes, list) and len(votes) == len(CHOICES) else None
 
 
-def _fallback_cutoff(state, standoff, now, reason, runtime):
+def _maintain(state, votes, now, reason=None):
     state.update(
-        status='cutoff', poll_id=None, cutoff_token=uuid.uuid4().hex,
-        cutoff_stages=standoff['stages'], cutoff_chapter=standoff['chapter'],
-        cutoff_votes=None, decided_at=now, updated_at=now,
-        last_error=reason,
+        status='maintain', poll_id=None, hold_token=uuid.uuid4().hex,
+        awaiting_hold=True, maintain_votes=votes, cutoff_votes=None,
+        cutoff_token=None, cutoff_stages=None, cutoff_chapter=None,
+        ask_token=None, asked_stages=None, asked_chapter=None,
+        announced_token=None, create_failed_since=None, decided_at=now,
+        updated_at=now, last_error=reason,
     )
+
+
+def _unanswered(state, now, reason, runtime):
+    """No countable vote: the run goes on (owner 2026-12-24) and is asked later."""
+    _maintain(state, None, now, reason)
     _write(runtime, state)
-    _event(runtime, {'event': 'stalemate_poll_fallback', 'reason': reason})
-    return {'action': 'cutoff', 'fallback': True, 'reason': reason}
+    _event(runtime, {'event': 'stalemate_poll_unanswered', 'reason': reason})
+    return {'action': 'maintain', 'reason': reason}
 
 
 def _decide(state, standoff, votes, now, runtime):
@@ -232,13 +238,7 @@ def _decide(state, standoff, votes, now, runtime):
         _write(runtime, state)
         _event(runtime, {'event': 'stalemate_poll_cutoff', 'votes': list(votes)})
         return {'action': 'cutoff', 'votes': list(votes)}
-    state.update(
-        status='maintain', poll_id=None, hold_token=uuid.uuid4().hex,
-        awaiting_hold=True, maintain_votes=list(votes), cutoff_votes=None,
-        cutoff_token=None, cutoff_stages=None, cutoff_chapter=None,
-        ask_token=None, asked_stages=None, asked_chapter=None,
-        announced_token=None, decided_at=now, updated_at=now, last_error=None,
-    )
+    _maintain(state, list(votes), now)
     _write(runtime, state)
     _event(runtime, {'event': 'stalemate_poll_maintain', 'votes': list(votes)})
     return {'action': 'maintain', 'votes': list(votes)}
@@ -261,13 +261,13 @@ def _active_tick(client, state, standoff, now, runtime):
         code = getattr(exc, 'code', 'transport')
         state.update(last_read_attempt=now, last_error=code, updated_at=now)
         if now >= float(deadline) + READ_GIVEUP_S:
-            return _fallback_cutoff(state, standoff, now, 'poll_unreadable', runtime)
+            return _unanswered(state, now, 'poll_unreadable', runtime)
         _write(runtime, state)
         return {'action': 'waiting', 'error': code}
     if row is None:
         state.update(last_read_attempt=now, last_error='not_found', updated_at=now)
         if now >= float(deadline) + READ_GIVEUP_S:
-            return _fallback_cutoff(state, standoff, now, 'poll_not_found', runtime)
+            return _unanswered(state, now, 'poll_not_found', runtime)
         _write(runtime, state)
         return {'action': 'waiting', 'error': 'not_found'}
     status = row.get('status')
@@ -286,25 +286,25 @@ def _active_tick(client, state, standoff, now, runtime):
                 code = getattr(exc, 'code', 'transport')
                 state.update(last_error=code, updated_at=now)
                 if now >= float(deadline) + 60:
-                    return _fallback_cutoff(state, standoff, now, 'poll_end_failed', runtime)
+                    return _unanswered(state, now, 'poll_end_failed', runtime)
                 _write(runtime, state)
                 return {'action': 'waiting', 'error': code}
             if row is None:
                 if now >= float(deadline) + 60:
-                    return _fallback_cutoff(state, standoff, now, 'poll_end_unreadable', runtime)
+                    return _unanswered(state, now, 'poll_end_unreadable', runtime)
                 return {'action': 'waiting', 'error': 'poll_end_unreadable'}
             status = row.get('status')
         else:
             return {'action': 'waiting', 'poll_id': poll_id}
     if status == 'ACTIVE':
         if now >= float(deadline) + 60:
-            return _fallback_cutoff(state, standoff, now, 'poll_still_active', runtime)
+            return _unanswered(state, now, 'poll_still_active', runtime)
         return {'action': 'waiting', 'poll_id': poll_id}
     votes = _votes(row)
     if votes is None:
         state.update(last_read_attempt=now, last_error='votes_unreadable', updated_at=now)
         if now >= float(deadline) + READ_GIVEUP_S:
-            return _fallback_cutoff(state, standoff, now, 'poll_votes_unreadable', runtime)
+            return _unanswered(state, now, 'poll_votes_unreadable', runtime)
         _write(runtime, state)
         return {'action': 'waiting', 'error': 'votes_unreadable'}
     return _decide(state, standoff, votes, now, runtime)
@@ -321,16 +321,22 @@ def tick(g, runtime, identity, run, *, chat=None, now=None, client_factory=None)
         if os.environ.get(ENV, '1') == '0' or not stalemate.enabled():
             return {'action': 'disabled'}
         standoff = _standoff(run)
+        failed = False
         if client_factory is None:
             from docich.mystery_api import configured_poll_client as client_factory
         try:
             client, reason = client_factory(g)
         except Exception as exc:
-            client, reason = None, getattr(exc, 'code', 'configuration')
+            # Unreadable settings are not a switched-off poll: ask once they read.
+            client, reason, failed = None, getattr(exc, 'code', 'configuration'), True
         state = _read(runtime, ident)
         created = not state
         if created:
-            state = _base(ident, 'poll' if client is not None else 'auto', now)
+            state = _base(ident, 'poll' if client is not None or failed else 'auto', now)
+        if client is None and failed:
+            state.update(mode='poll', updated_at=now, last_error=reason)
+            _write(runtime, state)
+            return {'action': 'waiting', 'error': reason}
         if client is None:
             if (state.get('mode') != 'auto' or state.get('status') != 'idle'
                     or state.get('poll_id') is not None):
@@ -430,7 +436,7 @@ def tick(g, runtime, identity, run, *, chat=None, now=None, client_factory=None)
         failed_since = state.get('create_failed_since')
         if _finite(failed_since):
             if now - float(failed_since) >= CREATE_GIVEUP_S:
-                return _fallback_cutoff(state, standoff, now, 'poll_create_failed', runtime)
+                return _unanswered(state, now, 'poll_create_failed', runtime)
             last_attempt = state.get('last_create_attempt')
             if _finite(last_attempt) and now - float(last_attempt) < CREATE_RETRY_S:
                 if changed:
@@ -448,7 +454,7 @@ def tick(g, runtime, identity, run, *, chat=None, now=None, client_factory=None)
                 failed_since = now
             state.update(last_create_attempt=now, last_error=code, updated_at=now)
             if now - float(failed_since) >= CREATE_GIVEUP_S:
-                return _fallback_cutoff(state, standoff, now, 'poll_create_failed', runtime)
+                return _unanswered(state, now, 'poll_create_failed', runtime)
             _write(runtime, state)
             return {'action': 'create_failed', 'error': code}
         state.update(

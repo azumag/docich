@@ -194,7 +194,7 @@ def test_poll_feature_switch_keeps_the_automatic_cutoff(tmp_path, monkeypatch):
     assert observe(tmp_path)['terminal_reason'] == stalemate.REASON
 
 
-def test_create_failure_retries_then_falls_back_to_cutoff(tmp_path):
+def test_create_failure_retries_then_keeps_the_run_going(tmp_path):
     client = FakePoll(create_error=APIError('rejected'))
     chats = []
     assert tick(tmp_path, run_state(), client,
@@ -206,14 +206,23 @@ def test_create_failure_retries_then_falls_back_to_cutoff(tmp_path):
     assert tick(tmp_path, run_state(), client, now=1016)['action'] == 'create_failed'
     assert len(client.created) == 2 and len(chats) == 1
     assert tick(tmp_path, run_state(), client, now=1300) == {
-        'action': 'cutoff', 'fallback': True, 'reason': 'poll_create_failed'}
+        'action': 'maintain', 'reason': 'poll_create_failed'}
     state = json.loads((tmp_path / stalemate_poll.FILE).read_text())
-    assert state['status'] == 'cutoff' and state['cutoff_token']
+    assert state['status'] == 'maintain' and state['cutoff_token'] is None
     write_run(tmp_path, run_state()['stalemate'])
-    assert observe(tmp_path)['terminal_reason'] == stalemate.REASON
+    assert observe(tmp_path)['terminal_reason'] is None
 
 
-def test_unreadable_active_poll_falls_back_after_grace(tmp_path):
+def test_unreadable_settings_keep_the_run_going(tmp_path):
+    def broken(_g):
+        raise APIError('configuration')
+    assert stalemate_poll.tick(None, tmp_path, IDENTITY, run_state(), now=1000,
+                               client_factory=broken) == {'action': 'waiting', 'error': 'configuration'}
+    write_run(tmp_path, run_state()['stalemate'])
+    assert observe(tmp_path)['terminal_reason'] is None
+
+
+def test_unreadable_active_poll_keeps_the_run_going_after_grace(tmp_path):
     client = FakePoll()
     tick(tmp_path, run_state(), client, now=1000)
     client.list_error = APIError('transport')
@@ -221,7 +230,7 @@ def test_unreadable_active_poll_falls_back_after_grace(tmp_path):
         'action': 'waiting', 'error': 'transport'}
     # deadline = 1000 + 600 + 15 = 1615; read give-up adds 120 seconds.
     assert tick(tmp_path, run_state(), client, now=1736) == {
-        'action': 'cutoff', 'fallback': True, 'reason': 'poll_unreadable'}
+        'action': 'maintain', 'reason': 'poll_unreadable'}
 
 
 class _FakeResponse:
