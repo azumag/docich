@@ -5798,6 +5798,9 @@ def _own_egg_positive(mem, battle):
     return uses is not None and uses > 0
 
 
+_WEIGHING_UNHURT = []      # a card gate is being asked on behalf of _unhurt_with_cards
+
+
 def _unhurt_with_cards(mem, battle):
     """Whether an attacker still at his starting HP has cards left to spend.
 
@@ -5805,8 +5808,13 @@ def _unhurt_with_cards(mem, battle):
     the first loss (owner 2026-12-25: ココット 24 against シュガー 49 opened the
     egg with ゼンマイン and ハリケーン unused). The hero keeps the egg first:
     his defeat ends the game.
+    The card gate asks ``_dying_with_egg`` through ``_score_pressure``, which
+    asks this again: the inner question gets the answer without the exception
+    (RecursionError 2026-12-25, up to 13 observations a run without an input).
     """
     from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    if _WEIGHING_UNHURT:
+        return False
     if (not rta_chart.enabled() or not isinstance(battle, dict) or battle.get('side') == 'defense'
             or _boss_battle(battle) or _is_hero_general(battle.get('ally'))
             or battle.get('egg_battle') or battle.get('ally_egg_lost')
@@ -5820,8 +5828,12 @@ def _unhurt_with_cards(mem, battle):
         return False
     kit = _confirmed_carried_kit(mem, battle) or []
     pending = [*(battle.get('cards_selected') or ()), *(battle.get('cards_missing') or ())]
-    return any(kit.count(card) > pending.count(card)
-               and _card_damage_gate(mem, battle, card, listed_cards=kit)['allowed'] for card in set(kit))
+    _WEIGHING_UNHURT.append(True)
+    try:
+        return any(kit.count(card) > pending.count(card)
+                   and _card_damage_gate(mem, battle, card, listed_cards=kit)['allowed'] for card in set(kit))
+    finally:
+        _WEIGHING_UNHURT.pop()
 
 
 def _dying_with_egg(mem, battle):
