@@ -103,7 +103,11 @@ def slow_cursor(masks, frame):
 
 def test_text_and_cursor_match_the_plain_loops_on_saved_screens():
     cursors = 0
-    for path in sorted(FIXTURES.glob('*.png'))[::25]:
+    paths = sorted(FIXTURES.glob('*.png'))[::25]
+    cursor_path = FIXTURES / 'snow-field-unknown-114efaac.png'
+    if cursor_path.exists() and cursor_path not in paths:
+        paths.append(cursor_path)
+    for path in paths:
         frame = pixels.read_png(path).resized()
         masks = font.row_masks(frame, font.light)
         lines = font.read_lines(frame, masks=masks)

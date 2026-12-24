@@ -20,11 +20,15 @@ def test_original_pink_greeting_does_not_consume_the_house_scan_budget():
     assert bot.classify(frame)=='concert'
     state={'policy': {'chapter':1,'month':'1-7',
         'house':{'phase':'leave_roster','chapter':1,'age':0,'total':0,'seen':[],'pending':[]}}}
+    seen_a=False
     for _ in range(4):
         actions,state=bot.decide(frame,state)
-        assert actions==[{'type': 'pad', 'buttons': ['a'], 'hold_ms': 100}]
+        # v2201 waits for the line to settle; only A may be sent, never a house scan.
+        assert all(a.get('type')=='pad' and a.get('buttons')==['a'] for a in actions)
+        seen_a=seen_a or bool(actions)
         assert _state_flow(state['policy'])['house']['age']==0 and _state_flow(state['policy'])['house']['total']==0
         assert not any(r['decision']=='house_deferred' for r in state['_records'])
+    assert seen_a
 
 
 @pytest.mark.parametrize('context', [None, {}, {'ally':'ゼウス','ally_hp':85,'enemy':'シナモン','enemy_hp':39}])

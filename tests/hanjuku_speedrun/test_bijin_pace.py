@@ -22,6 +22,10 @@ def test_only_the_beauty_is_recognised(name, seen):
     assert prompts.bijin_on_stage(frame(name)) is seen
 
 
+def test_a_frame_without_pixels_is_not_the_beauty():
+    assert prompts.bijin_on_stage(SimpleNamespace()) is False
+
+
 def page(text, hand=None):
     return SimpleNamespace(kind='text', hand=hand, lines=[
         SimpleNamespace(y=135, cells=tuple((24 + 8 * i, c) for i, c in enumerate(text)))])
