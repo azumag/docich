@@ -538,3 +538,46 @@ RULES = {
                  'full_army': 16}},
     ),
 }
+
+
+KIT = ('ブラッキー', 'クースカン', 'ファバード')
+
+
+def _road(number, home, boss_kit, first, then, army=16):
+    """A castle-by-castle chapter: boss first, then the opening, then each next castle.
+
+    ``first`` leaves home at once; ``then`` maps the castle just taken to the
+    next one. Lost castles are retaken only until the boss castle appears.
+    """
+    def send(target, source='*', cards=KIT):
+        return {'general': '*', 'source': source, 'target': target, 'cards': cards}
+    castles = (*first, *(target for _taken, target in then))
+    return (
+        {'id': f'{number}-boss-wait', 'when': {'boss_open': True, 'shopped': False,
+                                               'stock_short': boss_kit},
+         'set': {'boss_marches': 0, 'boss_only': True}},
+        {'id': f'{number}-boss', 'when': {'boss_open': True},
+         'send': (send('ボス', cards=boss_kit),),
+         'set': {'boss_marches': 1, 'boss_only': True}},
+        {'id': f'{number}-open', 'when': {'boss_open': False},
+         'send': tuple(send(target, home) for target in first)},
+        *({'id': f'{number}-next-{n}', 'when': {'captured': (taken,), 'not_captured': (target,),
+                                                'boss_open': False},
+           'send': (send(target),)}
+          for n, (taken, target) in enumerate(then, 1)),
+        *({'id': f'{number}-retake-{n}', 'when': {'lost': (castle,), 'boss_open': False},
+           'send': (send(castle),)}
+          for n, castle in enumerate(castles, 1)),
+        {'id': f'{number}-hands-off', 'when': {},
+         'set': {'hold_checks': True, 'hold_moves': True,
+                 'month_scan': False, 'house_scan': False, 'full_army': army}},
+    )
+
+
+RULES.update({
+    # 第7話: ランパイア（HP426）。退却するとHPが200戻るので、部隊を続けて送る。
+    7: _road(7, 'アルマムーン', ('マグネガキン', 'マグネガキン', 'ファバード'),
+             ('ベンゴディ', 'レオナール'),
+             (('ベンゴディ', 'フィロメラ'), ('レオナール', 'ロキュータ'), ('ロキュータ', 'リデンブロック'),
+              ('フィロメラ', 'マンシー'), ('リデンブロック', 'プルートー'), ('プルートー', 'ハシオクラム'))),
+})
