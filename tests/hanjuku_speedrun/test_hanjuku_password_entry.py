@@ -173,3 +173,30 @@ def test_a_wrong_first_word_is_held_and_never_continued(monkeypatch):
 def test_a_used_grey_row_is_never_reconfirmed():
     # かんじゅく + われらが entered after the hand already sat on them.
     assert observe(screen('duplicate-grey'), {}) == []
+
+
+def half_written(cut):
+    """The real prompt-only frame with everything right of *cut* unwritten."""
+    frame = read_png(FIXTURES / 'hanjuku-password-prompt-only.png')
+    rgb, row = bytearray(frame.rgb), frame.width * 3
+    for y in range(143, 167):
+        blank = (y + 32) * row
+        rgb[y * row + cut * 3:(y + 1) * row] = frame.rgb[blank + cut * 3:blank + row]
+    return parse(type(frame)(frame.width, frame.height, bytes(rgb)))
+
+
+def test_a_prompt_still_being_written_waits_instead_of_pressing_a():
+    # Chapter 11 boss, 2026-12-25: read as plain text it drew a burst of A,
+    # whose leftovers entered かんじゅく, the row the hand starts on.
+    mem = {}
+    for cut in (48, 72, 104, 136):
+        frame = half_written(cut)
+        assert frame.kind == 'password_entry', (cut, frame.text)
+        assert observe(frame, mem) == []
+    assert observe(screen('prompt-only'), mem) == [A]
+
+
+def test_a_prompt_that_never_completes_is_still_pressed_in_the_end():
+    mem, frame = {}, half_written(104)
+    sent = [observe(frame, mem) for _ in range(password._PROMPT_WAIT_MAX + 1)]
+    assert sent == [[]] * password._PROMPT_WAIT_MAX + [[A]]

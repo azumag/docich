@@ -168,6 +168,38 @@ def test_the_hero_is_not_left_alone_at_home_in_the_last_chapters():
     assert len([o for o in orders if o['source'] == 'アルマムーン' and o.get('roster_probe') is not True]) == 2
 
 
+def test_chapter_eleven_fills_the_hub_and_sends_several_armies_from_it():
+    home = {'アルマムーン': ['どうし', 'ドリアン', 'ブラウニー', 'バジル', 'リースリング', 'カペリーニ'],
+            'タタール': ['ヘラ', 'シナモン', 'マスカット', 'チコリ', 'ブリー', 'キッシュ']}
+    mem = memory(chapter=11, captured=['タタール', 'タプロベイン', 'チリベット', 'ゴンダル', 'マランマ', 'ジャンセニア'])
+    hub = {'step': 'h', 'general': 'どうし', 'source': 'アルマムーン', 'target': 'タタール', 'purpose': 'move',
+           'hero_hub_move': True, 'cards': [], 'after': None, 'note': ''}
+    orders = list(rta_chart.arrange(mem, {'h': hub}, request(home, chapter=11)).values())
+    assert not any(o.get('hero_hub_move') for o in orders)
+    assert ('アルマムーン', 'タタール') in {(o['source'], o['target']) for o in orders if o['purpose'] == 'move'}
+    back = [o for o in orders if o['source'] == 'タタール' and o['purpose'] != 'move']
+    assert not any(o['source'] == 'アルマムーン' and o['target'] in chart.gateway(11)['back'] for o in orders)
+    assert len(back) >= 3 and {o['target'] for o in back} <= {'クラボニア', 'トリフェ', 'アエンタール', 'ネペンテ'}
+
+
+def test_the_back_of_chapter_eleven_falls_one_castle_at_a_time():
+    # Three castles attacked at once got one general each, and each of them fell
+    # after two or three wins (trial 2026-12-24).
+    front = ['タタール', 'タプロベイン', 'チリベット', 'ゴンダル', 'マランマ', 'ジャンセニア']
+    garrison = {'タタール': ['ゼウス', 'ココット', 'マサラ', 'ディアナ', 'ヘルメス', 'アポロン', 'クレソン']}
+    stray = {'step': 'm', 'general': 'クレソン', 'source': 'タタール', 'target': 'トリフェ', 'purpose': 'attack',
+             'cards': [], 'after': None, 'note': ''}
+    def targets(captured):
+        mem = memory(chapter=11, captured=captured, country_general_count={'count': 14})
+        orders = rta_chart.arrange(mem, {'m': stray}, request({**{c: [] for c in captured}, **garrison}, chapter=11)).values()
+        return [o['target'] for o in orders if o['target'] in chart.gateway(11)['back']
+                and not o.get('source_probe')]
+    first = targets(front)
+    assert set(first) == {'クラボニア'} and len(first) >= 4
+    assert set(targets([*front, 'クラボニア'])) == {'アエンタール'}
+    assert set(targets([*front, 'アエンタール'])) == {'クラボニア'}
+
+
 def test_one_general_at_the_gate_of_chapter_nine_marches_on_the_boss(monkeypatch):
     # He stood there for 1000 observations while the others walked up ten castles
     # (trial 2026-12-24); from the same save he left at once and got through.

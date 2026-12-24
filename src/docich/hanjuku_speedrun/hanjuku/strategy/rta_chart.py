@@ -892,6 +892,9 @@ def arrange(mem, candidates, request) -> dict:
         if wish['source'] != ANY:
             return [wish['source']] if wish['source'] in listed else []
         usable = gates if gates and chart.is_boss_castle(wish['target']) else listed & set(cells)
+        behind = chart.gateway(chapter)
+        if behind and wish['target'] in behind['back']:
+            usable = usable & {behind['hub'], *behind['back']}
         return sorted(usable, key=lambda c: (_cells(chapter, c, wish['target']), c))
 
     chapter = mem.get('chapter') or 0
@@ -901,6 +904,8 @@ def arrange(mem, candidates, request) -> dict:
     # One march in four never arrives (five runs of chapters 5 and 6,
     # 2026-12-24), and its castle then waited 2200 observations with seven
     # generals idle at home. Once every target has an army, idle ones follow.
+    # Castles taken one after another: only the first one not held is marched on.
+    later = [c for c in param(mem, 'focus', ()) if c not in owned][1:]
     follow = False
     armies = param(mem, 'armies', 2 if chapter >= FOLLOW_FROM else 1)
     passes = (False, *(True,) * (armies - 1))
@@ -913,7 +918,7 @@ def arrange(mem, candidates, request) -> dict:
                        or spare(source) < FOLLOW_SPARE):
             continue
         purpose = wish.get('purpose') or ('retake' if target in (request.get('lost') or ()) else 'attack')
-        if purpose != 'move' and target in owned:
+        if purpose != 'move' and (target in owned or target in later):
             continue
         if wish.get('relay') is True:
             if not gates or target not in listed:
@@ -969,6 +974,8 @@ def arrange(mem, candidates, request) -> dict:
             and (chapter != 1 or o.get('purpose') == 'move' or o.get('target') not in aimed)
             and not (o.get('purpose') == 'move' and param(mem, 'gate_moves', False)
                      and gates and o.get('target') not in gates and o.get('source_probe') is not True)
+            and (o.get('purpose') == 'move' or o.get('source_probe') is True or o.get('target') not in later)
+            and not (o.get('hero_hub_move') is True and param(mem, 'hero_home', False))
             and not (o.get('general') in stay
                      and not chart.is_boss_castle(o.get('target')))
             and (o.get('purpose') == 'move' or not boss_only or chart.is_boss_castle(o.get('target')))

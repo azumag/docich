@@ -48,6 +48,7 @@ _GRID_COLS = (24, 96, 168)
 _NAV_MAX = 40              # 1 語あたりの up/down 往復の上限 (10 行の探索に十分)
 _NAV_IDLE = 2              # 同じ画面が2回続いたら端とみなす (入力遅延を1回許す)
 _PROMPT_A_MAX = 3          # リスト未表示のプロンプトで送る A の上限
+_PROMPT_WAIT_MAX = 20      # 案内文が書き終わるのを待つ観測数の上限
 _A_FRAMES = 10             # 実測: 押下10フレームで受理
 _NAV_FRAMES = 8            # 実測: 押下8フレームで 1 行動く
 
@@ -201,6 +202,7 @@ def password_step(screen, mem):
         st.pop('noted', None)
         st.pop('held_key', None)
         st['prompt_presses'] = 0
+        st['prompt_waits'] = 0
         st['done_frames'] = 0
         _reset_nav(st)
         st.pop('nav_presses', None)
@@ -238,6 +240,13 @@ def password_step(screen, mem):
             return _hold(mem, screen, st, 'password_entry_list_unreadable',
                          '入力済み欄か手はあるが右リストが読めないため保留',
                          {'entered': entered[:10], 'hand': getattr(screen, 'hand', None)})
+        # A prompt still being written: an A here could land on the list that
+        # opens next and enter whatever word the hand starts on.
+        waited = int(st.get('prompt_waits') or 0)
+        if ('イレテクダサイ' not in (getattr(screen, 'text', '') or '').replace(' ', '')
+                and waited < _PROMPT_WAIT_MAX):
+            st['prompt_waits'] = waited + 1
+            return []
         presses = int(st.get('prompt_presses') or 0)
         if presses >= _PROMPT_A_MAX:
             return _hold(mem, screen, st, 'password_entry_list_missing',
