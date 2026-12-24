@@ -2186,6 +2186,21 @@ def _boss_entry_resource_names(resources):
     return 'と'.join(names) if names else '卵'
 
 
+def _boss_entry_mismatched_line(battle):
+    """Render the count of in-window battle rows whose actor/step evidence did
+    not belong to this boss entry (docich#7897). ``battle_rows`` at zero with
+    mismatches present means the fight happened but attribution lost it; zero
+    mismatches means no battle was tracked at all."""
+    count = int((battle or {}).get('battle_rows_mismatched') or 0)
+    samples = (battle or {}).get('battle_rows_mismatched_samples') or []
+    labels = []
+    for sample in samples[:4]:
+        if isinstance(sample, dict):
+            labels.append(f"{sample.get('decision') or '?'}:{sample.get('general') or '-'}/{sample.get('step') or '-'}")
+    suffix = f"（例: {'、'.join(labels)}）" if labels else ''
+    return f"- 帰属の合わない窓内の戦闘行: {count}件{suffix}"
+
+
 def _boss_entry_event(entry, now):
     used = set(entry.get('used_resources') or ())
     entry_resources = entry.get('resources') or ['egg']
@@ -2228,6 +2243,8 @@ def _boss_entry_event(entry, now):
         'entered_at': entry['at'],
         'observed_seconds': round(_boss_entry_active_seconds(entry, now), 1),
         'battle_rows': int(entry.get('battle_rows') or 0),
+        'battle_rows_mismatched': int(entry.get('battle_rows_mismatched') or 0),
+        'battle_rows_mismatched_samples': list(entry.get('battle_rows_mismatched_samples') or [])[:4],
         'panel_read': type(entry.get('panel_read_at')) in (int, float),
         'reason': (('ボス城へ突入した将軍について、戦闘の決定行はあるのに敵名・HP・メニュー測定が一度も読めず、'
                     + 'と'.join(labels.get(name, name) for name in resources) +
@@ -2514,11 +2531,24 @@ def _track_boss_entry_eggs(runtime, state, after, records, now, on_sealed=None):
                 'cards_used', 'cards_selected', 'cards_left_unused'))
             panel_evidence = bool(enemy) or hp_read or menu_read
             for entry in active:
-                if (float(entry.get('at') or 0) <= float(at)
-                        and _boss_entry_decision_matches(entry, record)):
+                if float(entry.get('at') or 0) > float(at):
+                    continue
+                if _boss_entry_decision_matches(entry, record):
                     entry['battle_rows'] = int(entry.get('battle_rows') or 0) + 1
                     if panel_evidence and type(entry.get('panel_read_at')) not in (int, float):
                         entry['panel_read_at'] = float(at)
+                else:
+                    # docich#7897: 窓内に将軍・step の合わない戦闘行があるかを数える。
+                    # battle_rows がゼロでも、この件数があれば「戦闘が無かった」のではなく
+                    # 帰属のミスマッチ（計測穴）と公開情報だけで分けられる。起票判定は変えない。
+                    entry['battle_rows_mismatched'] = int(entry.get('battle_rows_mismatched') or 0) + 1
+                    samples = entry.setdefault('battle_rows_mismatched_samples', [])
+                    if isinstance(samples, list) and len(samples) < 4:
+                        samples.append({
+                            'decision': decision,
+                            'general': _bounded_text(_boss_entry_record_general(record), 48),
+                            'step': _bounded_text(record.get('chart_step'), 64),
+                        })
         if decision == 'attack_observed':
             metric = record.get('observed_metric')
             metric = metric if isinstance(metric, dict) else {}
@@ -8899,6 +8929,7 @@ def render(record):
             f"- 将軍: {battle.get('general') or '不明'} / 卵 {battle.get('egg_uses')}個"
             f" ({battle.get('egg_source') or '不明'})",
             f"- {resource_names}の使用決定なしで {battle.get('observed_seconds')}秒 / 勝敗は未観測",
+            _boss_entry_mismatched_line(battle),
             _diag_frames_line(record),
             '',
         ]
@@ -8912,6 +8943,7 @@ def render(record):
             f"- 戦闘の決定行 {battle.get('battle_rows')}件で敵名・HP・メニュー測定は一度も読めず"
             f" / {resource_names}の使用決定なしで {battle.get('observed_seconds')}秒 / 勝敗は未観測",
             f"- 資源温存の判断ミスではなくパネル未読が上位原因（diag frame を確認）",
+            _boss_entry_mismatched_line(battle),
             _diag_frames_line(record),
             '',
         ]
