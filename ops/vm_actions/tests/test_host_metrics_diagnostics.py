@@ -669,19 +669,65 @@ class HostMetricsBudgetTests(HostMetricsFixture):
         payload = base_payload(host_metrics=self.projection())
         pad_section(payload, collector.HARD_JSON_BYTES + 50 * 1024)
 
+        total = payload["host_metrics"]["points"]
+        newest = copy.deepcopy(payload["host_metrics"]["samples"][-1])
         text = collector._diagnostics_budget(payload)
 
         self.assertLessEqual(len(text.encode("utf-8")),
                              collector.HARD_JSON_BYTES)
-        for key in collector._HARD_DROP_ORDER:
+        for key in collector._HARD_DROP_ORDER[:-1]:
             expected = {"status": "output_omitted", "reason": "hard_ceiling"}
             if key == "ai":
                 expected["recent_events_omitted"] = True
             self.assertEqual(payload[key], expected, key)
+        host = payload["host_metrics"]
+        self.assertEqual(host["status"], "ok")
+        self.assertEqual(host["reason"], "hard_ceiling")
+        self.assertEqual(host["runtime"], FIXED_RUNTIME)
+        self.assertEqual(host["points"], 1)
+        self.assertEqual(len(host["samples"]), 1)
+        self.assertEqual(host["samples"][0]["t"], newest["t"])
+        self.assertEqual(host["samples"][0]["boot"], newest["boot"])
+        self.assertLessEqual(set(host["samples"][0]), set(newest))
+        self.assertEqual(host["samples_omitted"], total - 1)
         # The filler forced every reviewed section out; the pathological
         # fallback then keeps only ``meta`` (the envelope still identifies the
         # deployed SHA) instead of returning a document the gateway rejects.
         self.assertIn("meta", payload)
+
+    def test_host_metrics_omission_floor_keeps_only_fixed_runtime_fields(self):
+        value = {
+            "status": "raw ring status",
+            "runtime": {
+                **FIXED_RUNTIME,
+                "service_state": "not-a-state",
+                "service_result": "raw systemd text",
+                "service_n_restarts": -1,
+                "unexpected": "DO-NOT-PUBLISH",
+                "journal": {
+                    **FIXED_RUNTIME["journal"],
+                    "signature": "raw journal text",
+                    "lines": 10**9,
+                    "unexpected": "DO-NOT-PUBLISH",
+                },
+            },
+            "samples": [],
+        }
+
+        stub = collector._section_omission_stub("host_metrics", value)
+        runtime = stub["runtime"]
+
+        self.assertEqual(stub["status"], "output_omitted")
+        self.assertIsNone(runtime["service_state"])
+        self.assertIsNone(runtime["service_result"])
+        self.assertIsNone(runtime["service_n_restarts"])
+        self.assertEqual(runtime["timer_state"], FIXED_RUNTIME["timer_state"])
+        self.assertIsNone(runtime["journal"]["signature"])
+        self.assertEqual(runtime["journal"]["lines"], 0)
+        encoded = json.dumps(stub)
+        self.assertNotIn("DO-NOT-PUBLISH", encoded)
+        self.assertNotIn("raw systemd text", encoded)
+        self.assertNotIn("raw journal text", encoded)
 
     def test_payloads_without_host_metrics_are_byte_identical_to_before(self):
         cases = [

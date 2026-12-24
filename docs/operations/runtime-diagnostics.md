@@ -1448,7 +1448,10 @@ collector では障害直前のホスト状態を復元できない（#2278）�
   （production envelope はもともと soft target を超えており、soft で縮めても届かない
   うえ既存 section を小さな超過で落とすため）。hard ceiling でも収まらない時だけ
   `_HARD_DROP_ORDER` の**最後**に落とす。#2578 の事後調査証拠そのもの
-  なので、他の optional detail より優先して残す。既存キーの形・意味は変えない。
+  なので、他の optional detail より優先して残す。whole-section drop が必要な極端な
+  envelope でも、omission marker には fixed enum/count だけの sampler runtime と最新 1 点を
+  残す（systemd/journal の本文や path は残さない）。これにより section drop と sampler 停止を
+  区別できる。既存キーの形・意味は変えない。
 - 導入は deploy hook `ops/vm_actions/ensure_host_metrics_timer.sh` のみ
   （手動 `systemctl`・SSH コピーを正規経路にしない）。
 - 詳細・受入の確認手順・戻し方は [host-metrics-ring.md](host-metrics-ring.md)。
