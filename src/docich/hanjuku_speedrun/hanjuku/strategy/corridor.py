@@ -349,7 +349,7 @@ def _hero_moved(mem, wave) -> bool:
     if (mem.get('chapter') == 9 and rta_chart.enabled() and wave.get('hero_absent') is not True):
         # One hop per capture never closes a gap of two castles. He may walk on
         # as soon as the last hop is over.
-        return NAME in _en_route(mem)[0]
+        return NAME in _en_route(mem)[0] and _walked_hero(mem) is None
     return wave.get('hero_absent') is True or any(
         sortie['tick'] >= wave['tick'] and sortie.get('general') == NAME for _, sortie, _, _ in _march(mem))
 
@@ -431,7 +431,7 @@ def orders(mem) -> list[dict]:
     routes_by = {source: routes.path(mem, source, target, owned) for source in sorted(owned)}
     front = next((s for s, r in routes_by.items() if r and len(r) == 2), None)
     wave = _wave(mem, target, front, lost=lost)
-    hero_at = _hero_castle(mem) or _believed_hero(mem)
+    hero_at = _hero_castle(mem) or _believed_hero(mem) or _walked_hero(mem)
     attacks, moves, hero = [], [], []
     for source, route in routes_by.items():
         if not route or len(route) < 2:
@@ -1514,6 +1514,8 @@ HERO_POST_HOPS = 3          # the hero stands this many castles from the target
 HERO_POST = 'hero_post'
 HERO_LOCATE = 'hero_locate'
 HERO_POST_TTL = 7200        # observations a departed hero's destination stays believed
+HERO_WALK_TICKS = 100       # observations one hop of the chapter 9 road takes him
+HERO_WALK_MISSES = 4        # lists without him before the locating reads take over
 HERO_LOCATE_BUDGET = 4      # castle-list visits a chapter may spend looking for the hero
 HERO_LOCATE_SPACING = 240   # ticks between two hero-locating visits
 
@@ -1540,6 +1542,39 @@ def _believed_hero(mem):
     return castle
 
 
+def _hero_walk_open(mem):
+    """The castle his last recorded hop leads to, in the speedrun's chapter 9."""
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    post = mem.get(HERO_POST)
+    if mem.get('chapter') != 9 or not rta_chart.enabled() or not isinstance(post, dict):
+        return None
+    castle = post.get('castle')
+    return castle if castle in _owned(mem) and type(post.get('tick')) is int else None
+
+
+def _walked_hero(mem):
+    """Where he should have arrived by now, though no list has shown it yet.
+
+    An arrival inside our own castles is only seen in the castle's list, and
+    nobody opens that list for him: g1841 05:13-05:33 2026-12-25 he reached
+    サヌト, stayed "on the road" for 800 observations, then "unknown", while the
+    front moved on six castles. One hop takes about a minute, so his next order
+    opens the list itself; a list without him waits one more hop's time.
+    """
+    castle = _hero_walk_open(mem)
+    if castle is None:
+        return None
+    active = str(_plan_region(mem).get('active') or '')
+    if active.startswith(f'{PREFIX}{castle}>') and active.rsplit(':', 1)[-1].startswith('h'):
+        return castle                      # his order is reading that list now
+    post = mem[HERO_POST]
+    seen = [post['tick'], post.get('miss_tick'),
+            ((mem.get(DRAINED) or {}).get(castle) or {}).get('tick'),
+            (_world(mem).get('garrison_tick') or {}).get(castle)]
+    last = max(tick for tick in seen if type(tick) is int)
+    return castle if int(mem.get('tick') or 0) - last >= HERO_WALK_TICKS else None
+
+
 def note_hero_post(mem, castle, *, tick=None):
     """Record where the hero is believed to stand (departure or live list)."""
     if not isinstance(castle, str) or not castle:
@@ -1563,7 +1598,8 @@ def _hero_locate_order(mem, routes_by, target, lost, visited=()):
     the castle the hero should hold is read first, then the front, then the
     rear.
     """
-    if _hero_castle(mem) or _believed_hero(mem) or NAME in _en_route(mem)[0]:
+    if (_hero_castle(mem) or _believed_hero(mem) or NAME in _en_route(mem)[0]
+            or _hero_walk_open(mem)):
         return None
     if _unaccounted(mem) <= 0:
         return None      # the headcount does not prove anybody is missing
@@ -1691,6 +1727,12 @@ def _order(mem, source, hop, target, purpose, hero=False):
 
 def hero_absent(mem):
     """The hero order's live list did not show him: drop it for this wave."""
+    if _hero_walk_open(mem) is not None and _hero_castle(mem) is None:
+        post = mem[HERO_POST]
+        post['misses'] = int(post.get('misses') or 0) + 1
+        post['miss_tick'] = int(mem.get('tick') or 0)
+        if post['misses'] < HERO_WALK_MISSES:
+            return                         # still walking: look again a hop later
     wave = mem.get(WAVE)
     if isinstance(wave, dict):
         wave['hero_absent'] = True
