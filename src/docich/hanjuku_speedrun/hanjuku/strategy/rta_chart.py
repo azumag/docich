@@ -18,7 +18,7 @@ from docich.hanjuku_speedrun.hanjuku.strategy.rta_charts import CORE, FIGHTS, FI
 ENV = 'DOCICH_HANJUKU_RTA_CHART'
 ANY = '*'
 WHEN = frozenset({'captured', 'not_captured', 'lost', 'any_lost', 'all_normal', 'boss_open', 'stock', 'stock_short', 'shopped', 'marching_max',
-                  'generals_min', 'generals_max', 'gold_min', 'gold_max', 'guarded'})
+                  'generals_min', 'generals_max', 'gold_min', 'gold_max', 'guarded', 'castles_left_max'})
 # Measured 2026-12-23: アルマムーン→キカンドン, 182 cells, 2060 frames (34 s).
 # A free map is read about every 0.6-1.5 s; the margin covers the detours.
 OBSERVATIONS_PER_CELL = 0.27
@@ -97,6 +97,7 @@ def situation(mem) -> dict:
             and not mem.get('home_lost'),
             'boss_open': mem.get('rta_boss_open') == chapter,
             'stock': _stock(mem), 'shopped': mem.get('rta_shopped') == chapter,
+            'castles_left': len(normal - captured - {chart.home_castle(chapter)}),
             'marching': len(marches(mem)),
             'generals': total.get('count') if isinstance(total, dict) else None,
             'gold': mem.get('gold'), 'guarded': guarded}

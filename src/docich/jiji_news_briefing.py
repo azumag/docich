@@ -264,6 +264,8 @@ _BRACKETED_MEDIA = re.compile(
     re.I,
 )
 _MEDIA_ATTRIBUTION = re.compile(
+    rf"(?:{_MEDIA_PATTERN})(?:が|の)(?:報じる|伝える)(?:ところ(?:では|によると|によれば)|には)[、,]?\s*|"
+    rf"(?:{_MEDIA_PATTERN})の(?:見出し|記事|報道)に(?:よると|よれば|よりますと)[、,]?\s*|"
     rf"(?:{_MEDIA_PATTERN})(?:の報道)?によると[、,]?\s*|"
     rf"(?:{_MEDIA_PATTERN})(?:の報道)?が(?:[^。！？\n]{{0,32}})?報じ(?:ました|ている|た)[。、,]?",
     re.I,

@@ -142,6 +142,12 @@ class StagedTests(unittest.TestCase):
             p / 'vm-repair-broker-z9y8x7w6',
             p / 'soren91-launcher-qwe123_x',
             p / 'docich-web-batch-abc123_x',
+            p / 'docich-web-direct-z9y8x7w6',
+            p / 'docich-research-abc123_x',
+            p / 'docich-paper-ai-canary-z9y8x7w6',
+            p / 'hanjuku-preview-abc123_x',
+            p / 'hanjuku-recipient-z9y8x7w6',
+            p / 'n04b-repro-abc123_x',
             p / 'docich-say-text-z9y8x7w6',
         )
         recent = p / 'soren-bilingual-tts.qweRT6'

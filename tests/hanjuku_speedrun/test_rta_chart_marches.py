@@ -89,3 +89,14 @@ def test_every_castle_leads_to_a_gate():
             for _ in range(len(castles)):
                 castle = way.get(castle, castle)
             assert castle in gates
+
+
+def test_generals_walk_to_the_gates_while_the_last_castles_fall():
+    held = [c for c in chart.castles(6) if not chart.is_boss_castle(c) and c != 'アルマムーン']
+    garrison = {'カバルッサ': ['シェーブル', 'クレソン'], 'オケアナ': ['ヘルメス']}
+    def moves(captured):
+        mem = memory(chapter=6, captured=captured, country_general_count={'count': 14})
+        orders = rta_chart.arrange(mem, {}, request(garrison, chapter=6)).values()
+        return {(o['source'], o['target']) for o in orders if o['purpose'] == 'move'}
+    assert ('カバルッサ', 'オケアナ') in moves([c for c in held if c not in ('トウトウ', 'アブダレ')])
+    assert not moves([c for c in held if c not in ('トウトウ', 'アブダレ', 'セレーネ')])
