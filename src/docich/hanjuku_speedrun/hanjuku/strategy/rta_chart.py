@@ -741,6 +741,9 @@ def arrange(mem, candidates, request) -> dict:
     garrison = request.get('garrison') or {}
     heading = [row['target'] for row in marches(mem).values()]
     boss_limit, boss_only = param(mem, 'boss_marches'), param(mem, 'boss_only', False)
+    # Whether a boss march arrives depends on the castle it leaves from; with
+    # every gate lost the others try as before.
+    gates = set(param(mem, 'boss_gates', ())) & listed
     wave = boss_limit is not None and known_generals(mem) >= WAVE_ARMY
     if wave:
         boss_limit = None
@@ -768,7 +771,8 @@ def arrange(mem, candidates, request) -> dict:
     def sources(wish):
         if wish['source'] != ANY:
             return [wish['source']] if wish['source'] in listed else []
-        return sorted(listed & set(cells), key=lambda c: (_cells(chapter, c, wish['target']), c))
+        usable = gates if gates and chart.is_boss_castle(wish['target']) else listed & set(cells)
+        return sorted(usable, key=lambda c: (_cells(chapter, c, wish['target']), c))
 
     chapter = mem.get('chapter') or 0
     cells = chart.castles(chapter)
@@ -788,7 +792,10 @@ def arrange(mem, candidates, request) -> dict:
         purpose = wish.get('purpose') or ('retake' if target in (request.get('lost') or ()) else 'attack')
         if purpose != 'move' and target in owned:
             continue
-        if not room(target):
+        if wish.get('relay') is True:
+            if not gates or target not in listed:
+                continue
+        elif not room(target):
             continue
         if wish.get('guard') is True and (target not in owned or target in now_guarded or target in heading):
             continue
@@ -840,7 +847,8 @@ def arrange(mem, candidates, request) -> dict:
                      and not chart.is_boss_castle(o.get('target')))
             and (o.get('purpose') == 'move' or not boss_only or chart.is_boss_castle(o.get('target')))
             and not (o.get('purpose') != 'move' and chart.is_boss_castle(o.get('target'))
-                     and not room(o.get('target')))]
+                     and (not room(o.get('target'))
+                          or gates and o.get('source') not in gates and o.get('source_probe') is not True))]
     if wave:
         rest = _wave_guarded(mem, rest, garrison)
     if param(mem, 'chart_only', False):
