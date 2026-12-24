@@ -425,7 +425,9 @@ def bijin_pace_step(screen: Screen, mem, *, visitor=False):
             or screen.kind not in ('text', 'unknown', 'yes_no')):
         mem.pop('bijin_pace', None)
         return None
-    page = '\n'.join(line.text for line in screen.lines if line.y >= 128).strip()
+    # The audience right of the message panel reads as unknown glyphs (x=248).
+    page = '\n'.join(''.join(char for x, char in line.cells if x < 240)
+                     for line in screen.lines if line.y >= 128).strip()
     pace = mem.get('bijin_pace')
     if not isinstance(pace, dict):
         pace = {'page': None, 'same': 0, 'waits': 0}
