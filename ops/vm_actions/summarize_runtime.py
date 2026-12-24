@@ -65,6 +65,12 @@ STALE_LOCK_LANES = (
 # the output lanes and the allowlist cannot drift apart.
 STALE_LOCK_NAMED_LANES = frozenset(STALE_LOCK_LANES) - {"other"}
 
+STALE_LOCK_OWNER_STATES = (
+    "alive",
+    "dead",
+    "unknown",
+)
+
 # Keep in sync with ``collect_diagnostics.SEVERITY_TRIGGERS`` (#3658). Each
 # fixed name is projected as ``severity_trigger_<name>=0/1`` so a WARN runtime
 # health alert names the branch that fired even when the public actionable
@@ -173,6 +179,24 @@ def _stale_lock_counts(queues):
         normalized = name.strip().lower()
         bucket = normalized if normalized in STALE_LOCK_NAMED_LANES else "other"
         counts[bucket] += 1
+    return counts
+
+
+def _stale_lock_owner_counts(queues):
+    """Count stale locks by owner liveness without exposing owner identity."""
+    counts = Counter()
+    lanes = queues.get("lanes") if isinstance(queues, dict) else None
+    if not isinstance(lanes, dict):
+        return counts
+    for state in lanes.values():
+        if not isinstance(state, dict) or state.get("stale_suspected") is not True:
+            continue
+        if state.get("owner_alive") is True:
+            counts["alive"] += 1
+        elif type(state.get("owner_pid")) is int:
+            counts["dead"] += 1
+        else:
+            counts["unknown"] += 1
     return counts
 
 
@@ -305,6 +329,7 @@ def summarize(data):
     queue_giveup_component_counts = Counter()
     all_failed_component_counts = Counter()
     stale_lock_counts = _stale_lock_counts(queues)
+    stale_lock_owner_counts = _stale_lock_owner_counts(queues)
     if isinstance(recent, list):
         for event in recent:
             cause = _failure_cause(event)
@@ -373,6 +398,10 @@ def summarize(data):
         f"stale_locks={_integer(queues, 'stale_locks')}",
     ]
     parts.extend(f"stale_lock_{lane}={stale_lock_counts[lane]}" for lane in STALE_LOCK_LANES)
+    parts.extend(
+        f"stale_lock_owner_{state}={stale_lock_owner_counts[state]}"
+        for state in STALE_LOCK_OWNER_STATES
+    )
     parts.extend(
         [
             f"queue_giveups_15m={_integer(queues, 'queue_giveups_15m')}",

@@ -49,6 +49,29 @@ class StaleLockSummaryTests(unittest.TestCase):
         self.assertNotIn("SECRET_OWNER", summary)
         self.assertNotIn("owner_pid", summary)
 
+    def test_stale_lock_owner_liveness_is_counted_without_identity(self):
+        data = {
+            "status": "warn",
+            "workers": {},
+            "queues": {
+                "stale_locks": 3,
+                "lanes": {
+                    "radio": {"stale_suspected": True, "owner_alive": True, "owner_pid": 101},
+                    "comment": {"stale_suspected": True, "owner_alive": False, "owner_pid": 102},
+                    "corner": {"stale_suspected": True, "owner_alive": False},
+                },
+            },
+            "ai": {},
+            "improvement": {},
+        }
+        _, summary = self.mod.summarize(data)
+        self.assertIn("stale_lock_owner_alive=1", summary)
+        self.assertIn("stale_lock_owner_dead=1", summary)
+        self.assertIn("stale_lock_owner_unknown=1", summary)
+        self.assertNotIn("owner_pid", summary)
+        self.assertNotIn("101", summary)
+        self.assertNotIn("102", summary)
+
     def test_corner_and_improve_stale_locks_use_their_own_buckets(self):
         data = {
             "status": "warn",
