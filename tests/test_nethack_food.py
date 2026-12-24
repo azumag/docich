@@ -8,7 +8,7 @@ def items(*lines: str):
 
 def test_prefers_first_visibly_safe_paid_food():
     inventory = items(
-        "a - a lichen corpse",
+        "a - a newt corpse",
         "b - an uncursed food ration",
         "c - an apple",
     )
@@ -24,7 +24,7 @@ def test_rejects_unpaid_food():
 
 def test_rejects_food_needing_extra_safety_context():
     inventory = items(
-        "a - a lichen corpse",
+        "a - a newt corpse",
         "b - an egg",
         "c - a tin",
     )
@@ -41,3 +41,39 @@ def test_accepts_simple_visible_fruit():
     chosen = production_food_item(inventory)
     assert chosen is not None
     assert chosen.letter == "q"
+
+
+def test_accepts_starting_foods_that_were_not_categorized_as_food():
+    inventory = items(
+        "b - an uncursed candy bar",
+        "c - an uncursed cream pie",
+        "d - 2 uncursed slime molds",
+        "e - a clove of garlic",
+        "f - a sprig of wolfsbane",
+    )
+    chosen = production_food_item(inventory)
+    assert chosen is not None
+    assert chosen.letter == "d"
+
+
+def test_accepts_visible_lichen_corpse_but_not_other_corpses():
+    inventory = items(
+        "a - a newt corpse",
+        "b - a lichen corpse",
+        "c - a lizard corpse",
+    )
+    chosen = production_food_item(inventory)
+    assert chosen is not None
+    assert chosen.letter == "b"
+    assert production_food_item(items("a - a newt corpse")) is None
+
+
+
+def test_prefers_more_nutritious_safe_food_regardless_of_inventory_order():
+    inventory = items(
+        "a - an apple",
+        "b - an uncursed food ration",
+    )
+    chosen = production_food_item(inventory)
+    assert chosen is not None
+    assert chosen.letter == "b"

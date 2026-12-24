@@ -41,14 +41,18 @@ MAX_REQUEST_BYTES = 256 * 1024
 MAX_RESPONSE_BYTES = 256 * 1024
 _SUCCESS_STATES = frozenset({"review_ready", "no_new_runs"})
 _PROGRESS_INTENTS = frozenset({
-    "advance_message", "decline_attack", "decline_save", "prompt_decision",
+    "advance_message", "decline_attack", "decline_burden", "decline_save", "prompt_decision",
     "status_emergency", "status_recovery", "food_emergency", "survival_emergency", "seek_food",
     "hold_low_hp", "hold_impaired", "inspect_screen", "assess_contact",
     "explore_step", "exploration_blocked", "progress_blocked", "rest_turn",
-    "retreat_step", "bump_creature", "open_door_start", "open_door_direction",
-    "descend_stairs", "unblock_step",
+    "retreat_step", "bump_creature", "push_boulder", "open_door_start", "open_door_direction",
+    "descend_stairs", "unblock_step", "food_acquisition", "food_item_step",
+    "food_recovery", "open_inventory", "close_inventory", "eat_start",
+    "eat_select", "quaff_start", "quaff_select", "throw_start",
+    "throw_select", "throw_direction", "search_hidden", "search_step",
+    "kick_door", "kick_step",
 })
-_PROGRESS_KEYS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ .>")
+_PROGRESS_KEYS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ .>#")
 _PROGRESS_PROMPTS = frozenset({"none", "more", "yes_no", "direction", "selection", "text", "unknown"})
 
 

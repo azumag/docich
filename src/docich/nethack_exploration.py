@@ -28,11 +28,26 @@ DIRECTIONS = CARDINAL + DIAGONAL
 MOVE_KEYS = frozenset(key for _dx, _dy, key in DIRECTIONS)
 PASSABLE = frozenset({".", "#", "<", ">"})
 OPEN_DOOR_GLYPHS = frozenset({"-", "|", "−"})
+WALL_GLYPHS = frozenset({"-", "|", "−"})
+TERRAIN_MEMORY_GLYPHS = PASSABLE | OPEN_DOOR_GLYPHS | frozenset({"+"})
+SEARCH_STAGNATION_TURNS = 80
+SEARCH_ATTEMPTS_PER_POSITION = 12
+# A locked door breaks in ~2-3 kicks for a strong early hero (dokick.c:
+# rnl(35) < average ability, roughly 40-45% per kick at neutral luck), so ten
+# bounded kicks per door are generous without risking a whole nutrition
+# budget on one unlucky doorway.
+KICK_ATTEMPTS_PER_DOOR = 10
 # Floor-item glyphs. An item is not a route and stays out of normal planning,
 # but the hero can safely stand on its tile, so a single item blocking a
 # one-tile corridor must not freeze the run forever. ``+`` is excluded because
 # it is also the closed-door glyph; `` ` `` is a boulder, not an item.
 ITEM_GLYPHS = frozenset({"!", "?", "%", "$", "(", "[", ")", "/", "=", '"', "*"})
+COMESTIBLE_GLYPHS = frozenset({"%"})
+# Pet-shaped glyph classes. They are not intrinsically safe/tame, but a
+# normal bump never bypasses NetHack's pet/peaceful confirmation; treating
+# them as movable only for path planning lets the reviewed resolver either
+# displace a pet or engage a creature that is genuinely blocking the corridor.
+DOMESTIC_PET_GLYPHS = frozenset({"d", "f", "u"})
 
 
 @dataclass
@@ -48,6 +63,11 @@ class LevelMemory:
     # canary catalog to close only a doorway the hero actually opened, never a
     # wall tile that happens to share the '-', '|' glyphs of an open door.
     doors: set[tuple[int, int]] = field(default_factory=set)
+    # Terrain-only memory version. Monsters/items passing over a tile do not
+    # count as map discovery; a newly seen corridor or a wall turning into a
+    # secret door does. Search attempts are bounded per hero position.
+    map_version: int = 0
+    searches: dict[tuple[int, int], int] = field(default_factory=dict)
 
 
 class NethackExplorationMemory:
@@ -55,6 +75,10 @@ class NethackExplorationMemory:
 
     def __init__(self) -> None:
         self.levels: dict[int, LevelMemory] = {}
+        self._last_visit_marker: tuple[int, tuple[int, int], object] | None = None
+        # depth -> (map_version, turn) of the last terrain change, updated on
+        # every observation rather than only when a stagnation planner runs.
+        self.last_change: dict[int, tuple[int, int]] = {}
 
     def level(self, dungeon_level: int) -> LevelMemory:
         return self.levels.setdefault(dungeon_level, LevelMemory())
@@ -109,10 +133,13 @@ class NethackExplorationMemory:
         if depth is None:
             return None
         memory = self.level(depth)
+        version_before = memory.map_version
         for y, row in enumerate(obs.map_rows):
             for x, glyph in enumerate(row):
-                if glyph != " ":
-                    memory.seen[(x, y)] = glyph
+                if glyph in TERRAIN_MEMORY_GLYPHS:
+                    if memory.seen.get((x, y)) != glyph:
+                        memory.seen[(x, y)] = glyph
+                        memory.map_version += 1
                     if glyph == ">":
                         memory.down_stairs.add((x, y))
                     elif glyph == "<":
@@ -120,7 +147,25 @@ class NethackExplorationMemory:
                     elif glyph == "+":
                         memory.doors.add((x, y))
         if obs.player is not None:
-            memory.visits[obs.player] = memory.visits.get(obs.player, 0) + 1
+            # Multiple planners can examine the same capture (base policy,
+            # then the production fallback). A tile visit means time/occupancy,
+            # not the number of planning passes, so count a frame only once.
+            marker = (
+                depth,
+                obs.player,
+                obs.vitals.turn if obs.vitals.turn is not None else hash(obs.raw_text),
+            )
+            if marker != self._last_visit_marker:
+                memory.visits[obs.player] = memory.visits.get(obs.player, 0) + 1
+                self._last_visit_marker = marker
+        # Stagnation evidence must be independent of which planner runs first:
+        # a door/kick/search preemption that wins several frames must not
+        # reset or delay the pocket-exhaustion clock (2026-12-24 validation:
+        # the open-door flow starved the search baseline past turn 200).
+        if obs.vitals.turn is not None:
+            prior = self.last_change.get(depth)
+            if prior is None or memory.map_version != version_before:
+                self.last_change[depth] = (memory.map_version, obs.vitals.turn)
         return memory
 
 
@@ -199,6 +244,7 @@ class ExplorationStep:
     target: tuple[int, int]
     target_glyph: str
     reason: str
+    destination: tuple[int, int] | None = None
 
 
 class NethackExplorer:
@@ -209,10 +255,40 @@ class NethackExplorer:
         # Updated only by the production resolver from returned action plans.
         # A visible floor does not prove a diagonal doorway/squeeze is legal.
         self.blocked_steps: set[tuple[tuple[int, int], str]] = set()
+        # (depth, x, y) item tiles the hero already stepped onto once. With
+        # autopickup enabled a pickable item is collected during that first
+        # step, so a glyph still visible afterwards is permanent refuse the
+        # configuration refuses to lift (the corpse exclusion) -- harness
+        # val5-b oscillated for hundreds of turns between two adjacent goblin
+        # corpses it could never pick up. New items dropped on the tile later
+        # are a rare, acceptable false negative compared with that loop.
+        self.unacquirable_items: set[tuple[int, int, int]] = set()
+        # (depth, x, y, key) boulder pushes that NetHack refused "in vain".
+        # Unlike blocked_steps this memory deliberately survives position and
+        # map changes: the squeeze drops the hero into the boulder's own
+        # square, so scene-scoped blocking expired before the loop came back
+        # (validation val7-c: 300 pushes through one corridor mouth). Two
+        # independent failures are required because a monster -- not the
+        # geometry -- can rarely be the obstruction.
+        self.failed_pushes: dict[tuple[int, int, int, str], int] = {}
         # '-' and '|' also draw walls. Treat them as passable only after this
         # runtime opened the coordinate from a visible '+' door.
         self.opened_doors: set[tuple[int, int, int]] = set()
         self.failed_doors: set[tuple[int, int, int]] = set()
+        # Current coverage destination. Recomputing the least-visited cell on
+        # every capture makes narrow corridors degenerate into a reversal
+        # loop, especially when a pet occupies the next tile. Keep the chosen
+        # destination until it is reached or its route disappears.
+        self._travel_target: tuple[int, tuple[int, int]] | None = None
+        self._search_target: tuple[int, tuple[int, int]] | None = None
+        self.door_kicks: dict[tuple[int, int, int], int] = {}
+        self._kick_target: tuple[int, tuple[int, int]] | None = None
+        # depth -> map_version at which pocket exhaustion latched. Moving
+        # toward a search/kick position visits fresher tiles, which would
+        # otherwise disarm the per-position revisit gate mid-approach and
+        # thrash between exploration and investigation. New terrain (a found
+        # passage, a kicked-open door) invalidates the latch by itself.
+        self._stagnant_latch: dict[int, int] = {}
 
     def mark_opened_door(self, door: tuple[int, int, int]) -> None:
         self.opened_doors.add(door)
@@ -220,13 +296,27 @@ class NethackExplorer:
     def mark_failed_door(self, door: tuple[int, int, int]) -> None:
         self.failed_doors.add(door)
 
-    def _neighbors(self, obs: NethackObservation, pos: tuple[int, int], directions):
+    def _neighbors(
+        self,
+        obs: NethackObservation,
+        pos: tuple[int, int],
+        directions,
+        movable_glyphs: frozenset[str] = frozenset(),
+    ):
         for dx, dy, key in directions:
             nxt = (pos[0] + dx, pos[1] + dy)
-            if _passable(obs, nxt, self.opened_doors) and (pos, key) not in self.blocked_steps:
+            glyph = _glyph(obs, nxt)
+            if (
+                (_passable(obs, nxt, self.opened_doors) or glyph in movable_glyphs)
+                and (pos, key) not in self.blocked_steps
+            ):
                 yield nxt, key
 
-    def plan_step(self, obs: NethackObservation) -> ExplorationStep | None:
+    def plan_step(
+        self,
+        obs: NethackObservation,
+        movable_glyphs: frozenset[str] = frozenset(),
+    ) -> ExplorationStep | None:
         memory = self.memory.update(obs)
         if memory is None or obs.player is None or obs.prompt != "none":
             return None
@@ -238,13 +328,368 @@ class NethackExplorer:
         # stale memory may justify one `>` only after the hero actually stands
         # on that coordinate (#2672), but it must not attract exploration.
         stair_step = self._plan_step(obs, memory, CARDINAL, stairs_only=True)
-        if stair_step is not None:
-            return stair_step
-        stair_step = self._plan_step(obs, memory, DIRECTIONS, stairs_only=True)
+        if stair_step is None:
+            stair_step = self._plan_step(obs, memory, DIRECTIONS, stairs_only=True)
+        if stair_step is None and movable_glyphs:
+            stair_step = self._plan_step(
+                obs, memory, CARDINAL,
+                stairs_only=True,
+                movable_glyphs=movable_glyphs,
+            ) or self._plan_step(
+                obs, memory, DIRECTIONS,
+                stairs_only=True,
+                movable_glyphs=movable_glyphs,
+            )
         if stair_step is not None:
             return stair_step
 
-        return self._plan_step(obs, memory, CARDINAL) or self._plan_step(obs, memory, DIRECTIONS)
+        depth = obs.vitals.dungeon_level
+        preferred = None
+        if depth is not None and self._travel_target is not None:
+            preferred_depth, preferred_pos = self._travel_target
+            if preferred_depth == depth and preferred_pos != obs.player:
+                preferred = preferred_pos
+            else:
+                self._travel_target = None
+        strict_step = self._plan_step(
+            obs, memory, CARDINAL, preferred_target=preferred
+        ) or self._plan_step(
+            obs, memory, DIRECTIONS, preferred_target=preferred
+        )
+        step = strict_step
+        if movable_glyphs:
+            movable_step = self._plan_step(
+                obs, memory, CARDINAL,
+                preferred_target=preferred,
+                movable_glyphs=movable_glyphs,
+            ) or self._plan_step(
+                obs, memory, DIRECTIONS,
+                preferred_target=preferred,
+                movable_glyphs=movable_glyphs,
+            )
+            if movable_step is not None and (
+                strict_step is None or movable_step.key != strict_step.key
+            ):
+                prefer_movable = strict_step is None
+                if strict_step is not None:
+                    strict_destination = strict_step.destination
+                    movable_destination = movable_step.destination
+                    strict_visits = memory.visits.get(strict_destination, 0)
+                    movable_visits = memory.visits.get(movable_destination, 0)
+                    strict_frontier = (
+                        strict_destination is not None
+                        and _frontier(obs, strict_destination, self.failed_doors)
+                    )
+                    movable_frontier = (
+                        movable_destination is not None
+                        and _frontier(obs, movable_destination, self.failed_doors)
+                    )
+                    prefer_movable = (
+                        movable_destination == preferred and strict_destination != preferred
+                    ) or movable_visits < strict_visits or (
+                        movable_visits == strict_visits
+                        and movable_frontier
+                        and not strict_frontier
+                    )
+                if prefer_movable:
+                    step = movable_step
+        if step is not None and depth is not None and step.destination is not None:
+            self._travel_target = (depth, step.destination)
+        return step
+
+    @staticmethod
+    def _searchable_position(obs: NethackObservation, pos: tuple[int, int]) -> bool:
+        # Secret doors look like ordinary walls; secret corridors often look
+        # like unmapped blank rock at a dead end. Both are worth a bounded
+        # manual search once exploration has stagnated.
+        for dx, dy, _key in DIRECTIONS:
+            if _glyph(obs, (pos[0] + dx, pos[1] + dy)) in WALL_GLYPHS | frozenset({" "}):
+                return True
+        return False
+
+    def _search_stagnant(self, obs: NethackObservation, memory: LevelMemory) -> bool:
+        depth = obs.vitals.dungeon_level
+        turn = obs.vitals.turn
+        if depth is None or turn is None or obs.player is None:
+            return False
+        prior = self.memory.last_change.get(depth)
+        if prior is None or prior[0] != memory.map_version:
+            return False
+        if self._stagnant_latch.get(depth) == memory.map_version:
+            return True
+        if (
+            turn - prior[1] >= SEARCH_STAGNATION_TURNS
+            and memory.visits.get(obs.player, 0) >= 3
+        ):
+            self._stagnant_latch[depth] = memory.map_version
+            return True
+        return False
+
+    def note_search(self, obs: NethackObservation) -> None:
+        depth = obs.vitals.dungeon_level
+        if depth is None or obs.player is None:
+            return
+        memory = self.memory.level(depth)
+        memory.searches[obs.player] = memory.searches.get(obs.player, 0) + 1
+
+    def note_kick(self, door: tuple[int, int, int]) -> None:
+        self.door_kicks[door] = self.door_kicks.get(door, 0) + 1
+
+    def _kickable_doors(self, depth: int | None) -> list[tuple[int, int, int]]:
+        if depth is None:
+            return []
+        return [
+            door for door in sorted(self.failed_doors)
+            if door[0] == depth and self.door_kicks.get(door, 0) < KICK_ATTEMPTS_PER_DOOR
+        ]
+
+    def _prune_opened_failed_doors(self, obs: NethackObservation) -> None:
+        """Forget failed-door memory once the tile is visible and open/gone.
+
+        A door the hero opened or smashed is progress, not a permanent locked
+        obstacle: validation val6-a oscillated for hundreds of turns around a
+        door its own earlier kick had already destroyed, because the phantom
+        stayed in ``failed_doors`` and kept drawing kick approaches while the
+        ``+`` glyph check rightly refused to start another kick. The glyph is
+        only trustworthy while visible, but every tile the hero stands next to
+        is visible by construction.
+        """
+        depth = obs.vitals.dungeon_level
+        if depth is None:
+            return
+        for door in list(self.failed_doors):
+            if door[0] != depth:
+                continue
+            glyph = _glyph(obs, (door[1], door[2]))
+            if glyph not in {"+", " "}:
+                self.failed_doors.discard(door)
+
+    def kick_door_direction(self, obs: NethackObservation) -> tuple[tuple[int, int, int], str] | None:
+        """A cardinally adjacent locked door worth kicking, if stagnant.
+
+        Kicking is noisy and abuses a turn, so it stays behind the same
+        stagnation evidence as searching: while fresh terrain is still being
+        revealed, ordinary exploration is the better use of the turn. Once a
+        pocket is provably exhausted, the locked door is certain progress --
+        the level is connected behind it -- and the kick preempts wandering.
+        """
+        memory = self.memory.update(obs)
+        if memory is None or obs.player is None or obs.prompt != "none":
+            return None
+        if not self._search_stagnant(obs, memory):
+            return None
+        self._prune_opened_failed_doors(obs)
+        px, py = obs.player
+        for door in self._kickable_doors(obs.vitals.dungeon_level):
+            for dx, dy, key in CARDINAL:
+                if (px + dx, py + dy) == (door[1], door[2]) and _glyph(obs, (door[1], door[2])) == "+":
+                    return door, key
+        return None
+
+    def plan_kick_approach(self, obs: NethackObservation) -> ExplorationStep | None:
+        """Move toward a tile cardinally adjacent to a kickable locked door."""
+        memory = self.memory.update(obs)
+        if memory is None or obs.player is None or obs.prompt != "none":
+            return None
+        if not self._search_stagnant(obs, memory):
+            return None
+        self._prune_opened_failed_doors(obs)
+        doors = self._kickable_doors(obs.vitals.dungeon_level)
+        if not doors:
+            return None
+        targets: set[tuple[int, int]] = set()
+        for door in doors:
+            for dx, dy, _key in CARDINAL:
+                pos = (door[1] + dx, door[2] + dy)
+                if pos != obs.player and _passable(obs, pos, self.opened_doors):
+                    targets.add(pos)
+        if not targets:
+            return None
+        start = obs.player
+        for door in doors:
+            for dx, dy, _key in CARDINAL:
+                if (start[0] + dx, start[1] + dy) == (door[1], door[2]):
+                    # Already standing on a kick position: the direct kick
+                    # either fires this frame or is deliberately unavailable
+                    # (cap/visibility) -- stepping to a *different* adjacent
+                    # tile and back is the val6-a ping-pong, never progress.
+                    return None
+        queue = deque([start])
+        parent: dict[tuple[int, int], tuple[tuple[int, int], str] | None] = {start: None}
+        distance = {start: 0}
+        found: list[tuple[int, int]] = []
+        while queue:
+            pos = queue.popleft()
+            if pos in targets:
+                found.append(pos)
+            for nxt, key in self._neighbors(obs, pos, DIRECTIONS):
+                if nxt in parent:
+                    continue
+                parent[nxt] = (pos, key)
+                distance[nxt] = distance[pos] + 1
+                queue.append(nxt)
+        if not found:
+            return None
+        depth = obs.vitals.dungeon_level
+        preferred = None
+        if depth is not None and self._kick_target is not None:
+            preferred_depth, preferred_pos = self._kick_target
+            if preferred_depth == depth and preferred_pos in found:
+                preferred = preferred_pos
+            else:
+                self._kick_target = None
+        target = preferred if preferred is not None else min(found, key=lambda p: (distance[p], p[1], p[0]))
+        if depth is not None:
+            self._kick_target = (depth, target)
+        cursor = target
+        first_key = None
+        first_target = None
+        while cursor != start:
+            edge = parent.get(cursor)
+            if edge is None:
+                return None
+            prev, key = edge
+            first_key = key
+            first_target = cursor
+            if prev == start:
+                break
+            cursor = prev
+        if first_key is None or first_target is None:
+            return None
+        glyph = _glyph(obs, first_target)
+        if not _passable(obs, first_target, self.opened_doors):
+            return None
+        return ExplorationStep(
+            key=first_key,
+            source=start,
+            target=first_target,
+            target_glyph=glyph,
+            reason="move toward the locked door worth kicking",
+            destination=target,
+        )
+
+    def plan_search_step(self, obs: NethackObservation) -> ExplorationStep | None:
+        """Move to a bounded search position, or return ``s`` when already there.
+
+        This planner activates only after terrain discovery has stagnated in a
+        much-revisited pocket. It is intentionally systematic rather than a
+        numeric-prefix search macro: each ``s`` is one reviewed game turn, and
+        a position is exhausted after SEARCH_ATTEMPTS_PER_POSITION tries.
+        """
+        memory = self.memory.update(obs)
+        if memory is None or obs.player is None or obs.prompt != "none":
+            return None
+        start = obs.player
+
+        def available(pos: tuple[int, int]) -> bool:
+            return (
+                self._searchable_position(obs, pos)
+                and memory.searches.get(pos, 0) < SEARCH_ATTEMPTS_PER_POSITION
+            )
+
+        depth = obs.vitals.dungeon_level
+        preferred = None
+        if depth is not None and self._search_target is not None:
+            preferred_depth, preferred_pos = self._search_target
+            if preferred_depth == depth and available(preferred_pos):
+                preferred = preferred_pos
+            else:
+                self._search_target = None
+
+        queue = deque([start])
+        parent: dict[tuple[int, int], tuple[tuple[int, int], str] | None] = {start: None}
+        distance = {start: 0}
+        candidates: list[tuple[int, int]] = []
+        frontier_reachable = 0
+        while queue:
+            pos = queue.popleft()
+            if pos != start and available(pos):
+                candidates.append(pos)
+            if _frontier(obs, pos, self.failed_doors):
+                frontier_reachable += 1
+            for nxt, key in self._neighbors(obs, pos, DIRECTIONS):
+                if nxt in parent:
+                    continue
+                parent[nxt] = (pos, key)
+                distance[nxt] = distance[pos] + 1
+                queue.append(nxt)
+        # Activation is the disjunction of two independent proofs of a sealed
+        # pocket. The turn timer is the legacy evidence; the structural one is
+        # frontier exhaustion -- no reachable tile borders the unmapped at all,
+        # so ordinary exploration provably cannot discover anything anywhere in
+        # the pocket. The timer alone was starved for hundreds of turns in
+        # validation val9-a: least-visited circling kept revealing one dark
+        # tile at a time, resetting the 80-turn clock while nothing productive
+        # happened. Frontier exhaustion cannot false-fire on an open pocket:
+        # unattempted doors and corridor mouths into the unmapped are frontier
+        # by definition. The moment a search actually finds a secret passage
+        # the frontier reappears and ordinary exploration resumes by itself.
+        if not self._search_stagnant(obs, memory) and frontier_reachable > 0:
+            return None
+        if available(start):
+            return ExplorationStep(
+                key="s", source=start, target=start,
+                target_glyph="@", reason="search this stagnant wall-adjacent position",
+                destination=start,
+            )
+        if not candidates:
+            return None
+        def unseen_density(pos: tuple[int, int]) -> int:
+            # Secret passages hide in blank rock beyond dead ends, and secret
+            # doors hide in walls whose far side was never mapped. Neither is
+            # visible from inside the pocket, but both cluster within two
+            # tiles of the position that can discover them. A uniform
+            # wall-adjacent search order wastes the per-position cap on the
+            # interior of fully mapped rooms (validation val8-a/c spent
+            # 600-850 searches across 50-70 positions without discriminating
+            # dead ends from room interiors).
+            count = 0
+            for dx in range(-2, 3):
+                for dy in range(-2, 3):
+                    if dx == 0 and dy == 0:
+                        continue
+                    if _glyph(obs, (pos[0] + dx, pos[1] + dy)) == " ":
+                        count += 1
+            return count
+
+        if preferred in candidates:
+            target = preferred
+        else:
+            target = min(candidates, key=lambda p: (
+                -unseen_density(p),
+                memory.searches.get(p, 0),
+                distance[p],
+                p[1],
+                p[0],
+            ))
+        if depth is not None:
+            self._search_target = (depth, target)
+        cursor = target
+        first_key = None
+        first_target = None
+        while cursor != start:
+            edge = parent.get(cursor)
+            if edge is None:
+                return None
+            prev, key = edge
+            first_key = key
+            first_target = cursor
+            if prev == start:
+                break
+            cursor = prev
+        if first_key is None or first_target is None:
+            return None
+        glyph = _glyph(obs, first_target)
+        if not _passable(obs, first_target, self.opened_doors):
+            return None
+        return ExplorationStep(
+            key=first_key,
+            source=start,
+            target=first_target,
+            target_glyph=glyph,
+            reason="move to the most promising stagnant wall-adjacent position",
+            destination=target,
+        )
 
     def plan_unblock_step(self, obs: NethackObservation) -> ExplorationStep | None:
         """One adjacent floor-item tile when strict planning has no route.
@@ -277,6 +722,77 @@ class NethackExplorer:
                 )
         return None
 
+    def plan_item_step(
+        self,
+        obs: NethackObservation,
+        item_glyphs: frozenset[str] = COMESTIBLE_GLYPHS,
+    ) -> ExplorationStep | None:
+        """First step toward the nearest reachable visible item glyph."""
+        if obs.prompt != "none" or obs.player is None:
+            return None
+        start = obs.player
+        queue = deque([start])
+        parent: dict[tuple[int, int], tuple[tuple[int, int], str] | None] = {start: None}
+        found_pos: tuple[int, int] | None = None
+        found_key: str | None = None
+        found_item: tuple[int, int] | None = None
+
+        while queue and found_item is None:
+            pos = queue.popleft()
+            for dx, dy, key in DIRECTIONS:
+                nxt = (pos[0] + dx, pos[1] + dy)
+                glyph = _glyph(obs, nxt)
+                if (
+                    glyph in item_glyphs
+                    and (pos, key) not in self.blocked_steps
+                    and (obs.vitals.dungeon_level or -1, nxt[0], nxt[1]) not in self.unacquirable_items
+                ):
+                    found_pos = pos
+                    found_key = key
+                    found_item = nxt
+                    break
+                if _passable(obs, nxt, self.opened_doors) and (pos, key) not in self.blocked_steps and nxt not in parent:
+                    parent[nxt] = (pos, key)
+                    queue.append(nxt)
+
+        if found_pos is None or found_key is None or found_item is None:
+            return None
+        if found_pos == start:
+            first_key = found_key
+            first_target = found_item
+        else:
+            cursor = found_pos
+            first_key = None
+            first_target = None
+            while cursor != start:
+                edge = parent.get(cursor)
+                if edge is None:
+                    return None
+                prev, key = edge
+                first_key = key
+                first_target = cursor
+                if prev == start:
+                    break
+                cursor = prev
+            if first_key is None or first_target is None:
+                return None
+        glyph = _glyph(obs, first_target)
+        if first_target != found_item and not _passable(obs, first_target, self.opened_doors):
+            return None
+        if first_target == found_item and glyph not in item_glyphs:
+            return None
+        if first_target == found_item:
+            depth = obs.vitals.dungeon_level
+            if depth is not None:
+                self.unacquirable_items.add((depth, found_item[0], found_item[1]))
+        return ExplorationStep(
+            key=first_key,
+            source=start,
+            target=first_target,
+            target_glyph=glyph,
+            reason="nearest visible comestible",
+        )
+
     def _plan_step(
         self,
         obs: NethackObservation,
@@ -284,6 +800,8 @@ class NethackExplorer:
         directions,
         *,
         stairs_only: bool = False,
+        preferred_target: tuple[int, int] | None = None,
+        movable_glyphs: frozenset[str] = frozenset(),
     ) -> ExplorationStep | None:
         start = obs.player
         assert start is not None
@@ -294,9 +812,9 @@ class NethackExplorer:
 
         while queue:
             pos = queue.popleft()
-            if pos != start and _frontier(obs, pos, self.failed_doors):
+            if pos != start and _glyph(obs, pos) not in movable_glyphs:
                 candidates.append(pos)
-            for nxt, key in self._neighbors(obs, pos, directions):
+            for nxt, key in self._neighbors(obs, pos, directions, movable_glyphs):
                 if nxt in parent:
                     continue
                 parent[nxt] = (pos, key)
@@ -313,16 +831,35 @@ class NethackExplorer:
             reason = "reachable visible down-staircase"
         elif stairs_only:
             return None
+        elif preferred_target in candidates:
+            target = preferred_target
+            reason = "continue toward the current exploration destination"
         elif candidates:
-            # Prefer least-visited frontier, then shortest route, then stable
-            # coordinate ordering for deterministic tests/replays.
+            # Frontier first: a cell bordering unexplored terrain is the only
+            # step that can reveal new map. Interior coverage of a lit room
+            # reveals nothing, yet least-visited-first ordering spent most of
+            # every validation run re-stepping it -- val6 measured only
+            # 19-36% of moves reaching a first-time tile, and single dungeon
+            # levels churned past turn 1000. Visit count still breaks ties
+            # between frontier cells, which keeps dead-end wall edges from
+            # dominating: their visits accumulate and younger frontier wins,
+            # while the stagnation-triggered wall search handles the truly
+            # exhausted pocket.
             target = min(
                 candidates,
-                key=lambda p: (memory.visits.get(p, 0), distance[p], p[1], p[0]),
+                key=lambda p: (
+                    0 if _frontier(obs, p, self.failed_doors) else 1,
+                    memory.visits.get(p, 0),
+                    distance[p], p[1], p[0],
+                ),
             )
-            reason = "visible frontier with lowest visit count"
+            reason = (
+                "visible frontier with lowest visit count"
+                if _frontier(obs, target, self.failed_doors)
+                else "reachable cell with lowest visit count"
+            )
         else:
-            direct = [nxt for nxt, _key in self._neighbors(obs, start, directions)]
+            direct = [nxt for nxt, _key in self._neighbors(obs, start, directions, movable_glyphs)]
             if not direct:
                 return None
             target = min(
@@ -355,9 +892,10 @@ class NethackExplorer:
         if first_key is None or first_target is None:
             return None
         glyph = _glyph(obs, first_target)
-        if not _passable(obs, first_target, self.opened_doors):
+        if not _passable(obs, first_target, self.opened_doors) and glyph not in movable_glyphs:
             # Final fail-closed check: never let a stale parent map move onto a
-            # creature, item, trap, door or blank cell.
+            # creature, item, trap, door or blank cell. Movable pet-shaped
+            # glyphs are the sole reviewed exception requested by the caller.
             return None
         return ExplorationStep(
             key=first_key,
@@ -365,4 +903,5 @@ class NethackExplorer:
             target=first_target,
             target_glyph=glyph,
             reason=reason,
+            destination=target,
         )

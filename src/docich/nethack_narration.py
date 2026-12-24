@@ -20,6 +20,7 @@ from .trading.soren_output import enqueue_audio_text
 _TEXT = {
     "advance_message": "画面の続きを確認するため、メッセージを送ります。",
     "decline_save": "終了を避けるため、セーブ確認を断って冒険を続けます。",
+    "decline_burden": "重くなりすぎる荷物を拾わず、移動力を守ります。",
     "prompt_decision": "ゲームの質問が表示されているため、内容を確認してから回答します。",
     "survival_emergency": "体力が危険な水準です。安全な画面では . で1ターン待機します。",
     "status_emergency": "重い状態異常が見えています。安全な画面では . で1ターン進めます。",
@@ -33,6 +34,11 @@ _TEXT = {
     "explore_step": "見えている安全な地形を選び、一歩ずつ探索します。",
     "descend_stairs": "下り階段の上にいるので、次の階へ降ります。",
     "unblock_step": "床の物品が唯一の通り道なので、その上へ一歩進みます。",
+    "push_boulder": "大岩を押して、塞がれた通路を開きます。",
+    "search_hidden": "行き止まりの壁を調べ、隠し扉や隠し通路を探します。",
+    "search_step": "壁の近くの未調査の位置へ移動して、隠し扉を探す準備をします。",
+    "kick_door": "鍵のかかった扉を蹴り破って、先へ進めるようにします。",
+    "kick_step": "鍵のかかった扉の近くへ移動して、蹴り破る準備をします。",
     "exploration_blocked": "安全に進める道が見えないので、. で1ターン進めて様子を見ます。",
 }
 

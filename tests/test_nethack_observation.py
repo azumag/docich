@@ -399,7 +399,7 @@ class TestNethackObservation(unittest.TestCase):
         self.assertEqual(obs.vitals.hp, 16)
         self.assertEqual(obs.vitals.hp_max, 16)
         self.assertEqual(obs.vitals.dungeon_level, 1)
-        self.assertIn("Dlvl:1", obs.status_lines[0])
+        self.assertTrue(any("Dlvl:1" in line for line in obs.status_lines))
         # The map starts below the message row and stops before the status row.
         self.assertTrue(any("|$....f.....|" in row for row in obs.map_rows))
 
@@ -439,3 +439,66 @@ def test_sentence_terminated_message_with_question_marks_is_not_a_prompt(message
 def test_question_forms_keep_blocking_even_with_odd_punctuation(message):
     obs = normalize_tty(tty_layout(message))
     assert obs.prompt not in {"none"}
+
+def test_multi_item_floor_listing_pager_is_a_more_prompt():
+    # Harness val4-c 2026-12-25: stepping onto a cluttered tile overlays the
+    # "Things that are here:" listing; the trailing ':' masqueraded as an
+    # input prompt and the run idled at T21. The listing is generated item
+    # prose, never an input request.
+    lines = [" " * 80 for _ in range(24)]
+    lines[0] = " " * 41 + "Things that are here:"
+    lines[1] = " " * 41 + "a human corpse"
+    lines[2] = "     ------------                        a yellow gem"
+    lines[3] = "     |..<.......|                        7 darts"
+    lines[4] = "     |..........+                        --More--"
+    lines[5] = "     |..........|"
+    lines[18] = "         -.-.----"
+    lines[19] = "         |...>..|"
+    lines[20] = "         |.@....|"
+    lines[21] = "         --------"
+    lines[22] = "Bot0 the Stripling             St:16 Dx:15 Co:16 In:12 Wi:9 Ch:7 Lawful"
+    lines[23] = "Dlvl:1 $:0 HP:16(16) Pw:2(2) AC:6 Xp:1 T:21"
+    text = "\n".join(line.ljust(80) for line in lines)
+    obs = normalize_tty(text)
+    assert obs.prompt == "more"
+
+
+def test_floor_listing_pager_does_not_override_a_real_question_row():
+    # If any row inside the pager page is a genuine question the frame must
+    # stay blocking; the heading alone never authorizes input.
+    lines = [" " * 80 for _ in range(24)]
+    lines[0] = " " * 41 + "Things that are here:"
+    lines[1] = " " * 41 + "Really attack the kitten? [yn] (n)"
+    lines[4] = "     |..........+                        --More--"
+    lines[22] = "Bot0 the Stripling             St:16 Dx:15 Co:16 In:12 Wi:9 Ch:7 Lawful"
+    lines[23] = "Dlvl:1 $:0 HP:16(16) Pw:2(2) AC:6 Xp:1 T:21"
+    text = "\n".join(line.ljust(80) for line in lines)
+    obs = normalize_tty(text)
+    assert obs.prompt != "more"
+
+def test_status_attributes_row_is_not_part_of_the_map():
+    # Harness val5-a 2026-12-25: the hero walked to the bottom map row and the
+    # parser kept the name/attributes status row in the map. Its letters parse
+    # as creature glyphs ("I" of "In:9" sat directly below the hero), so the
+    # resolver spent 840 iterations bumping a phantom at the map edge.
+    lines = [" " * 80 for _ in range(24)]
+    lines[0] = ""
+    lines[20] = "     -----%#--"
+    lines[21] = "          @d"
+    lines[22] = "Bot0 the Stripling             St:17 Dx:13 Co:18 In:9 Wi:9 Ch:9 Lawful"
+    lines[23] = "Dlvl:1 $:0 HP:16(16) Pw:2(2) AC:6 Xp:1 T:1096"
+    text = "\n".join(line.ljust(80) for line in lines)
+    obs = normalize_tty(text)
+    assert obs.player is not None
+    px, py = obs.player
+    # No row below the hero may exist in the map: the attributes line is
+    # status, not terrain.
+    assert py + 1 >= len(obs.map_rows)
+    joined = "\n".join(obs.map_rows)
+    assert "St:17" not in joined
+    assert "In:9" not in joined
+    glyphs = set(obs.visible_neighbors())
+    assert "I" not in glyphs
+    assert "W" not in glyphs
+    assert "S" not in glyphs
+

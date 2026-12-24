@@ -3,7 +3,13 @@ from __future__ import annotations
 import unittest
 
 from docich.actions import Action
-from docich.nethack_exploration import ExplorationStep, NethackExplorer, PASSABLE
+from docich.nethack_exploration import (
+    DOMESTIC_PET_GLYPHS,
+    ExplorationStep,
+    NethackExplorer,
+    ITEM_GLYPHS,
+    PASSABLE,
+)
 from docich.nethack_observation import normalize_tty
 from docich.nethack_policy import (
     NethackLayeredPolicy,
@@ -33,6 +39,21 @@ def obs(map_rows: tuple[str, str], *, hp="10(10)", condition=""):
 
 
 class TestNethackExplorer(unittest.TestCase):
+    def test_item_tile_is_not_targeted_again_after_the_first_step_onto_it(self) -> None:
+        # Harness val5-b 2026-12-25: adjacent goblin corpses (autopickup-
+        # excluded, so never lifted) lured the hero back and forth through
+        # x=15 rows 6-11 for hundreds of turns. A tile already stepped onto
+        # has nothing acquirable left: either autopickup took the item or the
+        # configuration refuses it permanently.
+        observation = obs(("###@%      ", "           "))
+        explorer = NethackExplorer()
+        step = explorer.plan_item_step(observation)
+        self.assertIsNotNone(step)
+        assert step is not None
+        self.assertEqual(step.key, "l")
+        again = explorer.plan_item_step(observation)
+        self.assertIsNone(again)
+
     def test_step_is_only_onto_visible_passable_cardinal_cell(self) -> None:
         observation = obs(("###@.      ", "           "))
         step = NethackExplorer().plan_step(observation)
@@ -88,6 +109,74 @@ class TestNethackExplorer(unittest.TestCase):
         explorer = NethackExplorer()
         explorer.blocked_steps.add((observation.player, "l"))
         self.assertIsNone(explorer.plan_unblock_step(observation))
+
+    def test_item_step_targets_adjacent_comestible_directly(self) -> None:
+        observation = obs(("###@%      ", "           "))
+        step = NethackExplorer().plan_item_step(observation)
+        self.assertIsNotNone(step)
+        assert step is not None
+        self.assertEqual(step.key, "l")
+        self.assertEqual(step.target_glyph, "%")
+
+    def test_item_step_routes_through_passable_floor_but_not_through_item(self) -> None:
+        observation = obs(("#@.%#      ", "           "))
+        step = NethackExplorer().plan_item_step(observation)
+        self.assertIsNotNone(step)
+        assert step is not None
+        self.assertEqual(step.key, "l")
+        self.assertEqual(step.target_glyph, ".")
+        direct = NethackExplorer().plan_item_step(obs(("#@%#       ", "           ")))
+        self.assertIsNotNone(direct)
+        assert direct is not None
+        self.assertEqual(direct.target_glyph, "%")
+        unreachable = obs(("#@-%       ", "           "))
+        self.assertIsNone(NethackExplorer().plan_item_step(unreachable))
+
+    def test_item_step_respects_a_refused_direction(self) -> None:
+        observation = obs(("###@%      ", "           "))
+        explorer = NethackExplorer()
+        explorer.blocked_steps.add((observation.player, "l"))
+        self.assertIsNone(explorer.plan_item_step(observation))
+
+    def test_pet_shaped_blocker_is_used_only_when_it_protects_fresh_coverage(self) -> None:
+        observation = obs(("#@d..      ", "            "))
+        explorer = NethackExplorer()
+        depth = observation.vitals.dungeon_level
+        assert depth is not None
+        assert observation.player is not None
+        backward = (observation.player[0] - 1, observation.player[1])
+        explorer.memory.level(depth).visits[backward] = 4
+        step = explorer.plan_step(observation, movable_glyphs=DOMESTIC_PET_GLYPHS)
+        self.assertIsNotNone(step)
+        assert step is not None
+        self.assertEqual(step.key, "l")
+        self.assertEqual(step.target_glyph, "d")
+        strict = NethackExplorer()
+        strict.memory.level(depth).visits[backward] = 4
+        strict_step = strict.plan_step(observation)
+        self.assertIsNotNone(strict_step)
+        assert strict_step is not None
+        self.assertEqual(strict_step.key, "h")
+
+    def test_floor_item_route_is_used_when_it_protects_fresh_coverage(self) -> None:
+        observation = obs(("#@)..      ", "            "))
+        explorer = NethackExplorer()
+        depth = observation.vitals.dungeon_level
+        assert depth is not None
+        assert observation.player is not None
+        backward = (observation.player[0] - 1, observation.player[1])
+        explorer.memory.level(depth).visits[backward] = 4
+        step = explorer.plan_step(observation, movable_glyphs=ITEM_GLYPHS)
+        self.assertIsNotNone(step)
+        assert step is not None
+        self.assertEqual(step.key, "l")
+        self.assertEqual(step.target_glyph, ")")
+        strict = NethackExplorer()
+        strict.memory.level(depth).visits[backward] = 4
+        strict_step = strict.plan_step(observation)
+        self.assertIsNotNone(strict_step)
+        assert strict_step is not None
+        self.assertEqual(strict_step.key, "h")
 
     def test_visit_memory_changes_tie_breaking(self) -> None:
         explorer = NethackExplorer()

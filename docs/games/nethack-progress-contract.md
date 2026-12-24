@@ -23,15 +23,18 @@ fail-closed に残るのは **`.` が質問への回答になり得る局面だ�
 reviewed action として追加しました（#2666）。hero glyph が足元の地形を隠すため、現在の1 frame から
 階段を推測することはせず、exploration memory に記録済みのタイルだけを根拠にします。
 祈り `#pray` だけは、次節の観測条件を満たす場合に限り reviewed 回復actionとして追加しました（#759）。
+この変更では、同じ1エピソード1回の祈りを severe status に加えて、初期祈りtimeout経過後の
+`Weak/Fainting/Starved` と、次の一打で死亡し得る低HP緊急時にも限定的に適用します。
 閉じた扉は、探索・食料探索・低HP/食料危険状態でも、隣接creatureがなく方向入力が信頼できる隣接扉なら `o` と確認済み方向を別々の観測で1回試します。HP 50%以下や `Hungry` はそれだけでは開扉を止めません。`Fainted`・移動障害状態・重篤な病状では止めます。
 ロック解除・蹴破り・別promptへの回答は行わず、開かなかった扉は同じruntimeで再試行せず探索frontierから外します。
 開いた扉は、直後の観測で同じ座標が開扉glyphへ変わった場合だけ通行可能として記憶します。
 
-## severe status の reviewed 回復（#759）
+## severe status・生存危機の reviewed 回復（#759）
 
 severe status（`Sick/FoodPois/Ill/Slime/Strngl/Stone/TermIll`）はターン経過では回復せず、
-治療なしでは時間切れで死亡します。そこで `.` の待機だけに頼らず、観測条件を満たす場合だけ
-reviewed な祈り回復を実行します。
+治療なしでは時間切れで死亡します。`Weak` 以上の空腹は NetHack の major trouble であり、
+成功した祈りは栄養を回復します。HP 3以下または最大HPの10%以下では、次の接触で死亡し得ます。
+そこで `.` の待機だけに頼らず、観測条件を満たす場合だけ reviewed な祈り回復を実行します。
 
 本番 surface へ追加した回復actionは **拡張コマンド `#pray` のみ**です。実機 NetHack 5.0.0
 （canary と同じ source と nethackrc）で確認した実際のキー列:
@@ -53,21 +56,54 @@ NetHack 5.0.0 は `paranoid_confirmation` の既定が `pray swim trap`（`optio
   （`pray.c` `prayer_done()` の `Inhell` 分岐）。Dlvl不明・21以上は fail-closed
 - 隣接creatureの有無では**変えない**（issue #759: severe 状態自体が時間切れで致死。
   脅威回避は別判断）
-- **1エピソード1回**: severe が継続している間は2度目の祈りを生成しない。
-  再許可は **完全な** severe-free frame（`turn_ready`、つまり prompt 無し・player 一意・
-  HP/HP最大値/階層が読める）を観測したときだけ行う。status 2行が欠落した不完全な frame
-  （pager・部分キャプチャ）は condition が空に見えるが改善の証拠ではない。神の立場
-  （`ublesscnt`/`Luck`/`ugangr`）は TTY から観測できず、早すぎる祈りは
+- 空腹による祈りは `turn` が読める場合 `T > 300` のときだけ行う。NetHack 3.6.7 の初期
+  prayer timeout は300で1ターンごとに減る（`u_init.c` / `allmain.c`）ため、それより早い
+  人工・部分的な空腹frameでは確定的に無駄な祈りを消費しない。`turn` が読めない環境では
+  緊急回避として従来どおり許可するが、本番は `time` option で `T:` を必須観測にする
+- 低HPによる祈りは、最大HPの10%以下またはHP3以下の緊急時だけに限る。NetHackの
+  `critically_low_hp` 自体は XL1-5 では HP5以下や最大HPの20%程度を major trouble と
+  みなすが、HP4/16程度で直ちに祈ると、勝てる戦闘・退避・治癒薬より先に不可視の
+  prayer timeoutを消費する。携帯している非呪いの治癒薬が使える局面では薬を先に使う
+- **1エピソード1回**: severe status、空腹大問題、低HP緊急のいずれかが継続している間は
+  2度目の祈りを生成しない。再許可は **完全な** trouble-free frame（`turn_ready`、つまり
+  prompt 無し・player 一意・HP/HP最大値/階層が読める）を観測したときだけ行う。status 2行が
+  欠落した不完全な frame（pager・部分キャプチャ）は condition が空に見えるが改善の証拠ではない。
+  神の立場（`ublesscnt`/`Luck`/`ugangr`）は TTY から観測できず、早すぎる祈りは
   `gods_upset`/`angrygods` を引くため
 - 祈りの途中で期待した prompt が消えた/変わった場合は、打ちかけの入力を破棄して
   fail-closed（推測でキーを足さない）。送信が ack されなかった継続キーは保持し、
   再計画で同じキーを送り直す。map の差分（遠方1マス、却下された fresh capture）だけでは
   継続状態も予算も失わない — 破棄は「期待した prompt が消えた」ときだけ
 
-採用しなかった回復手段: 治癒薬・ユニコーンの角・ユーカリ・cure sickness 呪文・polyself・
+採用しなかった回復手段: ユニコーンの角・ユーカリ・cure sickness 呪文・polyself・
 `R` での首輪取り外しは、確定した inventory 観測か選択 prompt 契約が必要なため surface に
-入れません（item key の推測は issue 要件に反する）。`food_emergency`・`survival_emergency`
-への適用も既存契約どおり行いません。
+入れません（item key の推測は issue 要件に反する）。非呪いで視覚的に治癒系と分かる薬だけは、
+次節の inventory probe 契約を満たす場合に限り低HP時の祈りより先に使います。
+
+## inventory probe と限定的なアイテム使用
+
+空腹・低HP・投げられる敵への対応では、まず `i` で表示中 inventory を読みます。inventoryを
+見る操作自体はターンを消費せず読み取り専用です。解析するのは画面に inventory letter と
+説明が両方見える行だけで、menu本文・BUC・個数・装備中・unpaidを推測で補いません。
+一覧は Escape で閉じ、以後の使用キーは必ず完全な gameplay frame に戻ってから送ります。
+
+アイテム使用は有限状態の1 flow だけです。選択promptでは probe 済みの同一letterが提示される
+場合だけその1キーを送ります。NetHackが `[b-gp]` のように連番を hyphen 圧縮するため、
+範囲は実際のletter集合へ展開して照合します。letterが消えた・画面が変わった・期待するpromptが
+来ない場合は Escape で中断し、同じframeへ推測キーを足しません。変更のないcaptureが続いた
+場合も flow を破棄し、menuを毎capture開き直さないようprobe間隔を置きます。
+
+許可する利用は次だけです。
+
+- 食料: visible identity が安全な comestible だけ。腐敗判定が要る通常 corpse・egg・tinは除き、
+  腐らない lichen corpse / lizard corpse は例外として許可します。選択は栄養価の高い既知食料を優先し、
+  unpaid品は使いません。食事は occupation なので、開始後は hunger が見えても移動や接触で中断せず、
+  明示 `.` で食事の終了または再probe時期を待ちます
+- 治癒薬: `potion of healing/extra healing/full healing` とvisible identityで分かり、
+  cursedでもunpaidでもないものだけ。使用後は旧letterを信じず再probeします
+- 投射物: dart/arrow/bolt/spear/javelin/shuriken/flint/rockのうち weaponカテゴリで、
+  cursed・unpaid・装備中ではないものだけ。隣接した敵性glyphが同一方向に見える間だけ方向を送り、
+  pet/平和的な確認を回避する強制攻撃や `y` 回答は使いません
 
 ## canary の severe recovery 証拠と acceptance（#2650）
 
@@ -103,16 +139,19 @@ acceptance episode（#2650 Plan 2）は canary worker の内部だけで使う�
 | 最上段に完全な未回答 `Really save? [yn] (n)` / `Really attack …? [yn] (n)`（既定表示は省略可） | `n` 1個。全く同じ観測には再送しない。save拒否は下記のcanonical所有権確認が必須 |
 | 開扉pendingに一致しない方向prompt、その他の質問、選択・命名・メニュー、曖昧/回答済み/切れた確認 | 無入力 |
 | `Sick/FoodPois/Ill/Slime/Strngl/Stone/TermIll` | 移動・接触・開扉は不可。祈り回復の観測条件を満たせば reviewed な `#pray`、満たさなければ `.` 1ターン（次節）。いずれも隣接creatureの有無では変えない |
-| `Weak/Fainting/Starved` | 移動・接触は不可。`Fainted`でなく、隣接creature/移動障害がなければ隣接扉を1回試して食料・退路を探す |
+| `Weak/Fainting/Starved` | まずinventoryと可視食料を優先する。携帯食・可視食がなく、`T>300`またはturn不明なら1エピソード1回の `#pray`。それ以外は `Fainted` でない限り食料探索・扉開き・退避/接触を行う |
 | `Fainted` | 開扉入力は送らず、回復を待つ |
 | player・HP・HP最大値・階層を確認できない、死亡HP | 無入力 |
 | 隣接creatureなし、低HP/移動障害の判断、空腹で移動候補なし | `.` 1ターン |
 | 隣接creatureあり、移動障害なし | 可視安全マスへの縦横1歩 → 斜め1歩 → creature への通常接触1回 → 全候補拒否後は `.` 1ターン |
 | `Blind/Conf/Stun/Hallu` と隣接creature | 退避移動はしない。候補が尽きたら `.` 1ターン |
-| `Hungry`（critical HPとの同時発生も含む） | 可視探索/退避・隣接扉の1回開扉 → 通常接触。全候補拒否後は `.` 1ターン |
+| `Hungry`（critical HPとの同時発生も含む） | inventory probeと安全な携帯食・可視食料を優先し、無ければ可視探索/退避・隣接扉の1回開扉 → 通常接触。全候補拒否後は `.` 1ターン |
 | 探索・食料探索・低HP/食料危険hold中に隣接する未試行の閉扉がある | HP 50%以下や `Hungry` でも `o` を送信し、次のfresh観測が同じ扉への `In what direction?` の場合だけ方向を1キー送信。隣接creature・移動障害・`Fainted`では行わない |
 | 通常の探索 | 可視 `.` / `#` / `<` / `>` と、このruntimeで開いたことを観測確認した扉への縦横優先の1歩。縦横候補なしなら斜め |
 | 探索判断で可視の通行可能マスが隣接しない（`exploration_blocked`）、隣接creatureなし・移動障害/食料危機/重い状態異常なし | 隣接する可視floor item（`!` `?` `%` `$` `(` `[` `)` `/` `=` `"` `*`）へ1歩だけ進む `unblock_step`。itemは踏んでも危険ではなく、1マス幅の通路を塞ぐitemで停止し続けないため。`+` は閉扉glyphと区別できないため対象外、`` ` `` はboulderで対象外。itemがmimicの場合は通常の接触として扱われる（glyphからmimicとは判定しない） |
+| 可視の探索済み pocket だけが残り、未踏の安全地形・未踏floor itemがなく、上下左右にboulder `` ` `` が隣接する | 通常の方向キー1個でboulderを押す `push_boulder`。押せなければターンが進まないbounded失敗としてその方向を再試行しない（squeezeでターンだけ進む失敗も同様に bounded）。boulderをitem扱いで踏むわけではない。押し失敗の証拠（"in vain"）は `--More--` ページャの内側にだけ現れるため、ページャ通過中に採取し、(階, 押した位置, 方向) のレベル永続メモリへ記録する — squeeze でheroがboulderのマスへ移されるとシーン単位の blocked_steps が位置ずれで効かずループした（val7-c で300回）。2回の独立した失敗でその方向はその階では押さない |
+| 探索停滞（同上）かつ隣接する縦横に開扉失敗済み（locked判明）の閉扉 `+` がある、隣接creatureなし・移動障害/重い状態異常なし | `#` `k` `i` `c` `k` Enter を1フレーム1キーで打ち、方向promptには検証済みの同じ扉への方向キー1個だけを送る `kick_door`。扉へ向かう途中は可視安全な1歩 `kick_step`。dokick.c は筋力/器用/体力の平均で扉を破壊するため、早期の強いheroなら数回で破れ、1扉あたり10回で打ち切る。shopの扉やMinetownでは蹴らない保証はglyphだけではできないため、停滞時の最終手段に限定する。扉が開いた/砕けた場合は failed 記録を消して通行可能扱いに戻す |
+| 同じ階で地形記憶が80ターン以上変化せず、現在地を3回以上再訪している（探索停滞=隠し扉/隠し通路の可能性）、隣接creatureなし・移動障害/重い状態異常なし | `s` 1個で周囲8マスを調べる `search_hidden`、または壁/未踏空白に隣接する未到達の調査位置への可視安全な1歩 `search_step`。1位置あたり12回までで打ち切り、同じ壁を無限に調べて餓死しない。新しい地形が見えた時点で通常探索へ即座に戻る。NetHackの階は必ず連結しており、行き止まり pocket は隠し扉を意味するため。locked扉がある時は `kick_door`/`kick_step` を先に試す。調査位置の順位は未踏空白の密度（5x5近傍の空白数）が第一キー — 行き止まりや未探索領域に面した壁こそ隠し扉/通路があり得る場所で、マップ済み部屋の内側の壁を一律に調べても時間を浪費するだけだった（val8-a/c で600-850回のsearchが無差別に散った）。発動条件は80ターンの地形変化なし（従来）に加えて、**到達可能な探索frontierの枯渇**でも即座に満たす — 未踏空白や未試行の扉に隣接する安全マスがpocket内に1つも無いなら、通常探索は何も発見できないことが構造的に証明されているため。80ターンタイマ単独では、最終訪問巡りが暗いマスを1枚ずつめくり続けて発動が数百ターン遅れた（val9-a）。廊下は隣接する岩盤がTTYでは常に空白表示のため、廊下を含む階ではfrontier枯渇は起きにくいが、出口の無い小部屋（val2-b 型）では正確に発火する |
 | 下り階段 `>` を過去の観測で同じ階・同じ座標に記憶しており、hero がその上にいて complete frame | `>` 1個（降下）。hero glyph は地形を隠すため、記憶した階段タイルだけを根拠にする。prompt のある frame では送らない |
 | 安全マスなしの探索判断（隣接floor itemもない） | `.` 1ターン |
 
@@ -174,6 +213,58 @@ fresh captureから入力到達までの短い区間のTTY変化を原子的に�
 [通常攻撃・ペット保護](https://github.com/NetHack/NetHack/blob/NetHack-3.6.7_Released/src/uhitm.c) と
 [移動制限](https://github.com/NetHack/NetHack/blob/NetHack-3.6.7_Released/src/hack.c) です。
 本番の装備/実効設定/入力結果はこのコード調査からは確定できません。
+
+### 交戦glyphと退避の限界（2026-12-25 validation 証拠）
+
+接触時に逃走ではなく通常接触を選ぶ creature glyph は `MELEE_ENGAGE_GLYPHS` で allowlist 管理します。
+`c`（cockatrice: 素手接触で石化）・`e`（floating eye: 視線で麻痹）・`S`（毒ヘビ）・`f/d/u`（pet glyphと
+区別できない）等は意図的に外します。val4-b では kobold zombie（大文字 `Z`）に47ターンで約20回殴られ、
+祈りによる全快が2回入っても一度も反撃せず死亡しました。zombie は低速の近接のみcreatureであり、
+`B`（bat、速度が速く逃走不能）・`G`（gnome class）とともに交戦対象へ追加しています。
+小文字 `z` は無関係の zruty で元々対象です。逃走は同速度のcreatureを振り切れず、接触回避に使えません。
+
+### ステータス属性行の地図混入（2026-12-25 val5-a 修正）
+
+tty のstatusは2行（名前/属性行 `St:… Dx:…` と `HP`/`Dlvl` 行）です。属性行は HP/Dlvl を持たないため
+status検出から漏れ、最下行の地図rowとして残ると、その文字 `S D C I W h n i L` などがcreature glyphに
+見えます。heroが地図最下行まで進んだ val5-a は、属性行の文字を phantom creature と誤認して840回
+連続で南端へ空振り接触し続けました。属性行（`St:数値` と `Dx:数値` の両方を含む）をHP行の直上として
+status blockへ明示的に含め、地図から除外します。
+
+### 探索対象順序と停滞時の振る舞い（2026-12-25 val6 修正）
+
+探索目的地の順序は frontier（未踏地形に隣接し、新しい地図を明かし得るマス）を最優先とし、
+訪問回数は同順位内の tie-break に留めます。灯火された部屋の内部を踏み直しても新情報は得られず、
+least-visited 優先では val6 の移動の 64-81% が既訪問マスの再踏みで、1階あたり1000ターンを超える
+churn になっていました。dead-end の永久 frontier は訪問回数の蓄積で相対的に下がり、
+それでも残る停滞は search/kick の既存機構が処理します。
+
+pet（`d`/`f`/`u`）は経路探索で movable 例外として通過を許します。pet は一時的な占有にすぎず、
+通常 bump 1回で押しのけられるためです。strict な pet-free 経路が同じ新鮮さならそちらを優先し、
+pet 経路は frontier/新鮮さを守る場合だけ選びます。先頭の1歩が pet タイルになる場合は
+`explore_step` ではなく reviewed な `bump_creature`（押しのけ/入れ替わり）として発行します。
+val6-b では pet を blocker 扱いした探索層と bump する接触層が逆向きに動き、
+1本の通路で 85 回の swap ループになりました。
+
+kick 済み・開放済みの扉の phantom 防止: 扉タイルが可視で `+` でなくなった時点で
+failed_doors から除去します（結果 frame の喪失で成功が記録されなくても、phantom target への
+kick approach を無限に繰り返さない。val6-a は既に砕けた扉の周囲を数百ターン往復した）。
+また hero が既に扉に隣接している時は approach step を生成しません（隣接タイル間の ping-pong 防止）。
+
+### 低HP時の rest 原則（2026-12-25 契約行の明確化）
+
+隣接 creature がいない低HP判断（hold_low_hp / survival_emergency）では step-out せず `.` で
+1ターン休みます。移動は休息を上回る回復を生まず、4/16 での徘徊は新しい怪物に会うだけです。
+ただし空腹（`Hungry`/Weak/Fainting/Starved）が同時にある時は契約行どおり食料探索を優先し、
+rest しません（空腹では進行しない探索は餓死を待つだけなので）。
+
+### 拾得不能アイテムの再誘引防止（2026-12-25 val5-b/c 修正）
+
+autopickup 例外で拾わない corpse（cockatrice死体の石化防止）が可視 `%` として残り続けると、
+食料誘引が同じ死体へ何度でもheroを戻しました。val5-b は隣接する2つの goblin 死体の間を数百ターン
+往復しています。一度踏んだitemタイルは「拾えるものはその一歩で回収済みか、設定が永久に拒否している」
+ため、(階,座標)を `unacquirable_items` に記録して item step の対象から外します。後から新しいitemが
+落ちる稀な偽陰性は、無限往復に比べて許容します。
 
 ## キー送信の空回り防止
 

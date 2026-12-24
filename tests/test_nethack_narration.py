@@ -346,6 +346,11 @@ SAFE_STALLED_FRAMES = {
 @pytest.mark.parametrize("intent,text", sorted(SAFE_STALLED_FRAMES.items()))
 def test_brain_rests_one_turn_instead_of_freezing_on_a_safe_stalled_hold(intent, text):
     brain = build_brain(SimpleNamespace(), game())
+    if intent == "hold_low_hp":
+        # #2806: critical HP probes the visible inventory for a healing potion
+        # first (inventory viewing costs no game turn); a no-food listing also
+        # holds no potion, so the reviewed rest resumes unchanged afterwards.
+        _drain_inventory_probe(brain, text)
     actions = brain.decide(observation(text))
     assert [(a.type, a.text) for a in actions] == [("text", ".")]
     # the policy's own verdict is untouched, so downstream layers still see the hold
@@ -378,9 +383,9 @@ def _drain_inventory_probe(brain, text):
 ])
 def test_brain_never_rests_beside_a_recognized_creature(intent, text):
     brain = build_brain(SimpleNamespace(), game())
-    if intent == "seek_food":
-        # #2806: a Hungry frame probes the visible inventory first; a no-food
-        # probe leaves the reviewed step contract unchanged.
+    if intent in {"seek_food", "hold_low_hp"}:
+        # #2806: a Hungry or critically hurt frame probes the visible inventory
+        # first; a no-food probe leaves the reviewed step contract unchanged.
         _drain_inventory_probe(brain, text)
         actions = brain.decide(observation(text))
     else:
@@ -398,6 +403,7 @@ def test_brain_uses_normal_bump_only_after_no_safe_step_exists():
     # No terrain exit: one normal bump can fight or displace. Never force-fight.
     brain = build_brain(SimpleNamespace(), game())
     walled = "msg\n-d@-\n----\n" + _status(hp="4(10)")
+    _drain_inventory_probe(brain, walled)
     assert [a.text for a in brain.decide(observation(walled))] == ["h"]
     assert brain.last_progress_decision.intent == "bump_creature"
     assert brain.last_decision.actions == ()
@@ -408,25 +414,33 @@ def test_brain_prefers_real_step_and_uses_explicit_wait_without_one():
     step = brain.decide(observation("msg\n###@.\n     \n" + _status()))
     assert [a.text for a in step] in (["h"], ["j"], ["k"], ["l"])
     assert brain.last_decision.intent == "explore_step"
-    # owner decision 2026-09-23: 空腹の全tierで完全なframeなら `.` を送る
+    # owner decision 2026-09-23: 空腹の全tierで完全なframeなら入力を送る
     # (入力なしが永久凍結になるため)。質問・未知画面・player不明は依然無入力。
-    # #2806: each food-emergency frame probes the visible inventory first;
-    # after a no-food probe the reviewed wait turn resumes unchanged.
+    # #2806: each food-emergency frame probes the visible inventory first.
+    # After a no-food probe the contract's Weak/Fainting/Starved row applies:
+    # with nothing edible carried or visible the hero keeps exploring for
+    # food ("それ以外は Fainted でない限り食料探索・扉開き・退避/接触を行う");
+    # the explicit `.` wait remains the fallback once no movement candidate
+    # exists. Freezing without input is still forbidden either way.
     for extra in ("Fainting", "Weak", "Starved"):
         text = "msg\n###@.\n     \n" + _status(extra=extra)
         if _advance(brain, text) == ["i"]:
             _advance(brain, NO_FOOD_LISTING)
-        assert [a.text for a in brain.decide(observation(text))] == ["."]
+        assert [a.text for a in brain.decide(observation(text))] in (["h"], ["j"], ["k"], ["l"])
         assert brain.last_decision.intent == "food_emergency"
 
 
 def test_brain_steps_out_of_the_production_deadlock():
     # Production 2026-09-19, generation 250: HP 4/16 with ':' adjacent, a
     # byte-identical screen for minutes and "0 actions" on every iteration.
+    # Since the melee-engagement contract a slow weak newt is now fought
+    # directly (retreating never opened distance in that pocket: validation
+    # val4-b); a diagonal engagement or a cardinal step both break the freeze.
     brain = build_brain(SimpleNamespace(), game())
     frozen = "msg\n.:...\n..@..\n" + _status(hp="4(16)")
+    _drain_inventory_probe(brain, frozen)
     actions = brain.decide(observation(frozen))
-    assert [a.text for a in actions] in (["h"], ["j"], ["k"], ["l"])
+    assert [a.text for a in actions] in (["h"], ["j"], ["k"], ["l"], ["y"])
     assert [a.text for a in actions] != ["."]
     assert brain.last_decision.intent == "survival_emergency"
 
@@ -435,7 +449,9 @@ def test_brain_waits_a_turn_at_critical_hp_instead_of_freezing():
     # Production 2026-09-19: HP 4/16 with nothing adjacent reported "0 actions"
     # on every iteration until the corner's stall guard ended it.
     brain = build_brain(SimpleNamespace(), game())
-    actions = brain.decide(observation("msg\n###@.\n     \n" + _status(hp="4(16)")))
+    critical = "msg\n###@.\n     \n" + _status(hp="4(16)")
+    _drain_inventory_probe(brain, critical)
+    actions = brain.decide(observation(critical))
     assert [(a.type, a.text) for a in actions] == [("text", ".")]
     assert brain.last_decision.intent == "survival_emergency"
     assert brain.last_decision.actions == ()

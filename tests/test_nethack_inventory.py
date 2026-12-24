@@ -2,7 +2,11 @@ from __future__ import annotations
 
 import unittest
 
-from docich.nethack_inventory import parse_visible_inventory
+from docich.nethack_inventory import (
+    parse_visible_inventory,
+    production_healing_potion,
+    production_throwable_item,
+)
 
 
 class TestVisibleInventory(unittest.TestCase):
@@ -51,6 +55,30 @@ What do you want to use? [a-z ?*]
         items = parse_visible_inventory(text)
         self.assertEqual(len(items), 1)
         self.assertEqual(items[0].description, "a dagger")
+
+    def test_healing_potion_requires_visible_true_name(self) -> None:
+        items = parse_visible_inventory(
+            "a - a potion called cloudy\n"
+            "b - an uncursed potion of healing\n"
+            "c - a cursed potion of extra healing\n"
+        )
+        chosen = production_healing_potion(items)
+        self.assertIsNotNone(chosen)
+        assert chosen is not None
+        self.assertEqual(chosen.letter, "b")
+        self.assertIsNone(production_healing_potion(items[:1]))
+
+    def test_throwable_requires_projectile_and_rejects_melee_weapon_in_hand(self) -> None:
+        items = parse_visible_inventory(
+            "a - a +1 long sword (weapon in hand)\n"
+            "b - 30 +2 darts (at the ready)\n"
+            "c - 10 +0 arrows (in quiver)\n"
+        )
+        chosen = production_throwable_item(items)
+        self.assertIsNotNone(chosen)
+        assert chosen is not None
+        self.assertEqual(chosen.letter, "b")
+        self.assertIsNone(production_throwable_item(items[:1]))
 
     def test_unknown_visible_description_stays_unknown(self) -> None:
         items = parse_visible_inventory(" z - a mysterious object\n")

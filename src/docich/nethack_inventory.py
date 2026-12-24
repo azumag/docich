@@ -31,8 +31,23 @@ _CATEGORY_WORDS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("ring", ("ring",)),
     ("amulet", ("amulet",)),
     ("armor", ("armor", "mail", "cloak", "helmet", "helm", "boots", "gloves", "shield")),
-    ("weapon", ("sword", "dagger", "axe", "spear", "bow", "arrow", "mace", "club", "whip", "blade")),
-    ("food", ("ration", "food", "corpse", "tin", "apple", "orange", "melon", "carrot", "egg")),
+    (
+        "weapon",
+        (
+            "sword", "dagger", "axe", "spear", "bow", "arrow", "mace",
+            "club", "whip", "blade", "dart", "crossbow bolt", "bolt",
+            "javelin", "shuriken", "ya", "flint stone", "rock",
+        ),
+    ),
+    (
+        "food",
+        (
+            "ration", "food", "corpse", "tin", "apple", "orange", "melon",
+            "carrot", "egg", "cream pie", "candy bar", "slime mold", "pancake",
+            "fortune cookie", "lembas wafer", "banana", "kelp frond",
+            "eucalyptus leaf", "clove of garlic", "sprig of wolfsbane", "potato",
+        ),
+    ),
     ("tool", ("lamp", "key", "pick-axe", "pickaxe", "mirror", "whistle", "bag", "box", "chest", "towel")),
     ("gem", ("gem", "stone")),
 )
@@ -117,6 +132,50 @@ def parse_visible_inventory(text: str) -> tuple[VisibleInventoryItem, ...]:
             )
         )
     return tuple(items)
+
+
+_HEALING_POTION_NAMES = (
+    "potion of extra healing",
+    "potion of full healing",
+    "potion of healing",
+)
+
+_THROWABLE_RE = re.compile(
+    r"\b(?:darts?|arrows?|ya|crossbow bolts?|bolts?|spears?|javelins?|shuriken|flint stones?|rocks?)\b",
+    re.IGNORECASE,
+)
+
+
+def production_healing_potion(
+    inventory: tuple[VisibleInventoryItem, ...],
+) -> VisibleInventoryItem | None:
+    for item in inventory:
+        lower = item.description.lower()
+        if (
+            item.category_hint == "potion"
+            and any(name in lower for name in _HEALING_POTION_NAMES)
+            and item.buc != "cursed"
+            and not item.unpaid
+        ):
+            return item
+    return None
+
+
+def production_throwable_item(
+    inventory: tuple[VisibleInventoryItem, ...],
+) -> VisibleInventoryItem | None:
+    for item in inventory:
+        lower = item.description.lower()
+        if (
+            item.category_hint == "weapon"
+            and _THROWABLE_RE.search(lower)
+            and "weapon in hand" not in lower
+            and "alternate weapon" not in lower
+            and item.buc != "cursed"
+            and not item.unpaid
+        ):
+            return item
+    return None
 
 
 def inventory_public_summary(items: tuple[VisibleInventoryItem, ...]) -> list[dict[str, object]]:
