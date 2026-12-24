@@ -44,7 +44,7 @@ PARAMS = {
     # Read every general again after the month / look for damaged eggs.
     'month_scan': bool,
     'house_scan': bool,
-    'keep_castle_card': bool,    # an army saves its best card for the castle, not a fight on the road
+    'keep_castle_cards': int,    # an army saves its best cards for the castle, not a fight on the road
     'solo_front': bool,          # the road's front attacks without waiting for a second general
     # Only the chart's own sorties attack: the mechanical planner may still
     # move armies between our castles, but never starts an attack itself.
@@ -479,7 +479,7 @@ RULES = {
         ),
         {'id': '5-hands-off', 'when': {},
          'set': {'hold_checks': True, 'hold_moves': True,
-                 'month_scan': False, 'house_scan': False, 'keep_castle_card': True}},
+                 'month_scan': False, 'house_scan': False, 'keep_castle_cards': 1}},
     ),
     6: (
         # 第6話: measured_orders(6)。準備の章でボスはハードマン→ハードロボの
@@ -560,7 +560,7 @@ RULES = {
         ),
         {'id': '6-hands-off', 'when': {},
          'set': {'hold_checks': True, 'hold_moves': True,
-                 'month_scan': False, 'house_scan': False, 'keep_castle_card': True}},
+                 'month_scan': False, 'house_scan': False, 'keep_castle_cards': 1}},
     ),
 }
 
@@ -595,7 +595,7 @@ def _road(number, home, boss_kit, first, then, boss_from='*'):
           for n, castle in enumerate(castles, 1)),
         {'id': f'{number}-hands-off', 'when': {},
          'set': {'hold_checks': True, 'hold_moves': True,
-                 'month_scan': False, 'house_scan': False, 'keep_castle_card': True}},
+                 'month_scan': False, 'house_scan': False, 'keep_castle_cards': 1}},
     )
 
 
@@ -614,7 +614,7 @@ RULES.update({
 # 第9話: 一本道。イデ！を落とすとボス（せいめいたい、HP500）が右上に現れる。
 # 他の城から出すと途中の自城で止まるので、ボスへはイデ！からだけ出す。
 RULES[9] = tuple(
-    {**rule, 'set': {**rule['set'], 'solo_front': True}} if rule['id'] == '9-hands-off' else rule
+    {**rule, 'set': {**rule['set'], 'solo_front': True, 'keep_castle_cards': 2}} if rule['id'] == '9-hands-off' else rule
     for rule in _road(9, 'アルマムーン', ('クースカン', 'クースカン', 'バルムンク'), ('ハヤク',),
                       (('ハヤク', 'タオ'), ('タオ', 'サヌト'), ('サヌト', 'オシロガ'), ('オシロガ', 'ドンドン'),
                        ('ドンドン', 'オオキク'), ('オオキク', 'ナッテ'), ('ナッテ', 'シマウ'), ('シマウ', 'カラ'),

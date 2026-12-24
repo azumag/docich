@@ -47,7 +47,7 @@ SET = {
     'bare': lambda v: '規則に無い脇の出撃には札を持たせない' if v else '脇の出撃にも札を持たせる',
     'month': lambda v: '月一の買い物は下の表のとおり',
     'month_scan': lambda v: '月一の後に全将軍を読み直す' if v else '月一の後に全将軍を読み直さない',
-    'keep_castle_card': lambda v: ('途中の敵には、一番効く札1枚を残して戦う' if v
+    'keep_castle_cards': lambda v: (f'途中の敵には、効く札を{v}枚残して戦う' if v
                                    else '途中の敵にも札を使い切る'),
     'solo_front': lambda v: '前線は2人目を待たずに攻める' if v else '前線は2人そろうまで待つ',
     'house_scan': lambda v: '卵の修理先を探す' if v else '卵の修理先を探さない',

@@ -31,15 +31,23 @@ def test_the_road_to_the_ninth_boss_never_waits_for_a_pair():
     assert corridor._repelled_alone(memory(chapter=12, **lost), 'イデ！') is True
 
 
-def test_the_best_card_is_saved_for_the_castle_at_the_end_of_the_march():
+def test_the_best_cards_are_saved_for_the_castle_at_the_end_of_the_march():
     mem = memory(chapter=9)
-    hand = ['イッテツーン', 'ゼンマイン', 'ファバード']
-    assert rta_chart.kept_card(mem, {'ally': 'マサラ'}, hand) == 'ファバード'
-    assert rta_chart.kept_card(mem, {'ally': 'マサラ'}, hand[:1]) == 'イッテツーン'
-    assert rta_chart.kept_card(mem, {'ally': 'マサラ'}, []) is None
-    assert rta_chart.kept_card(mem, {'castle': 'イデ！', 'side': 'attack'}, hand) is None
-    assert rta_chart.kept_card(mem, {'castle': 'イソ', 'side': 'defense'}, hand) is None
-    assert rta_chart.kept_card(memory(chapter=2), {'ally': 'マサラ'}, hand) is None
+    hand = ['ミックミー', 'ゼンマイン', 'ミックミー', 'ハリケーン']
+    assert rta_chart.kept_cards(mem, {'ally': 'マサラ'}, hand) == ['ハリケーン', 'ミックミー']
+    assert rta_chart.kept_cards(mem, {'ally': 'マサラ'}, hand[:1]) == ['ミックミー']
+    assert rta_chart.kept_cards(memory(chapter=5), {'ally': 'マサラ'}, hand) == ['ハリケーン']
+    assert rta_chart.kept_cards(mem, {'ally': 'マサラ'}, []) == []
+    assert rta_chart.kept_cards(mem, {'castle': 'イデ！', 'side': 'attack'}, hand) == []
+    assert rta_chart.kept_cards(mem, {'castle': 'イソ', 'side': 'defense'}, hand) == []
+    assert rta_chart.kept_cards(memory(chapter=2), {'ally': 'マサラ'}, hand) == []
+
+
+def test_the_front_of_the_road_carries_a_third_card_for_the_fight_on_the_way():
+    from docich.hanjuku_speedrun.hanjuku.strategy import corridor
+    mem = memory(chapter=9, card_stock={'ハリケーン': 24, 'ミックミー': 64})
+    cards = corridor._order(mem, 'ドンドン', 'オオキク', 'オオキク', 'attack')['cards']
+    assert sorted(cards) == sorted(['ハリケーン', 'ミックミー', 'ミックミー'])
 
 
 def test_the_ninth_boss_is_marched_on_once_its_skull_shows():

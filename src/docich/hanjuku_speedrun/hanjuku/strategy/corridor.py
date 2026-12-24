@@ -80,6 +80,8 @@ SORTIE_ATTEMPT_TTL = 120
 # Ticks a march may take before a dispatched general is treated as unknown
 # rather than still on the road (a march is observed at ~1 tick/second).
 ARRIVAL_RECHECK_TICKS = 120
+CARRY_SLOTS = 3
+ROAD_CARDS = ('ミックミー', 'ブラッキー', 'グリンボー')
 MARCHING = MARCHING_STATUSES
 
 
@@ -1671,6 +1673,12 @@ def _order(mem, source, hop, target, purpose, hero=False):
             if strong:
                 cards = list(strong)
                 strong_kit = True
+                from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+                if rta_chart.param(mem, 'solo_front', False):
+                    # The third slot is for the army met on the road; two
+                    # cards stay for the castle (``rta_chart.kept_cards``).
+                    cards += [card for card in ROAD_CARDS if (stock.get(card) or 0) > cards.count(card)][
+                        :CARRY_SLOTS - len(cards)]
     order = {'step': _step(mem, source, hop, 'h' if hero else ''), 'general': chart_adjust.PROBE_GENERAL,
              'source': source, 'target': hop, 'cards': cards, 'after': None,
              'purpose': purpose, 'source_probe': True, 'corridor': True,

@@ -1423,7 +1423,7 @@ def _card_chain_needed(mem, cur):
         return False
     from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
     left = _carried_cards_left(mem, cur)
-    return bool(left) and not (len(left) == 1 and rta_chart.kept_card(mem, cur, left))
+    return len(left) > len(rta_chart.kept_cards(mem, cur, left))
 
 
 def _post_summon_rescue_rearm(mem, cur):
@@ -2701,7 +2701,8 @@ def battle_step(screen: Screen, mem):
             from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
             in_hand = [row['name'] for row in egg_plan.get('cards', [])
                        for _ in range(int(row.get('available') or 0))]
-            if in_hand.count(tactic['card']) == 1 and rta_chart.kept_card(mem, cur, in_hand) == tactic['card']:
+            kept = rta_chart.kept_cards(mem, cur, in_hand)
+            if tactic['card'] in kept and in_hand.count(tactic['card']) <= kept.count(tactic['card']):
                 continue      # the castle at the end of this march needs it more
         strong_evidence = None
         if tactic.get('strong_only'):
