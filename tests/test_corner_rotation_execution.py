@@ -444,6 +444,71 @@ def test_text_game_manual_pin_keeps_individual_manual_runner_compatible(tmp_path
         adapter._select_game("manual-request", pinned="nethack")
 
 
+def test_text_game_pending_moon_buggy_ab_is_prioritized(tmp_path, monkeypatch):
+    from docich import moon_buggy_ab
+
+    adapter = _text_game_adapter(tmp_path, monkeypatch)
+    request_id = next(
+        f"text-request-{index}" for index in range(200)
+        if adapter._select_game(f"text-request-{index}") != "moon-buggy"
+    )
+    moon_buggy_ab.stage(
+        tmp_path / "run", {"laser_period": 7.0}, {"laser_period": 8.0},
+        source_date="2026-12-24", headless_baseline_mean=10.0,
+        headless_candidate_mean=12.0,
+    )
+    assert adapter._select_game(request_id) == "moon-buggy"
+
+    adapter.state_path.parent.mkdir(parents=True, exist_ok=True)
+    adapter.state_path.write_text(json.dumps({"status": "completed", "game": "moon-buggy"}))
+    assert adapter._select_game(f"{request_id}-next") == "moon-buggy"
+    adapter.state_path.unlink()
+
+    adapter.state_path.write_text(json.dumps({
+        "status": "starting", "rotation_request_id": request_id, "game": "ninvaders",
+    }))
+    assert adapter._select_game(request_id) == "ninvaders"
+    adapter.state_path.unlink()
+
+    assert adapter._select_game(request_id, pinned="nsnake") == "nsnake"
+    corners = tmp_path / "run" / "corners"
+    corners.mkdir(parents=True, exist_ok=True)
+    (corners / "moon-buggy.paused").write_text("")
+    assert adapter._select_game(request_id) != "moon-buggy"
+
+
+def test_text_game_terminal_moon_buggy_ab_is_not_prioritized(tmp_path, monkeypatch):
+    from docich import moon_buggy_ab
+
+    adapter = _text_game_adapter(tmp_path, monkeypatch)
+    request_id = next(
+        f"text-request-{index}" for index in range(200)
+        if adapter._select_game(f"text-request-{index}") != "moon-buggy"
+    )
+    original = adapter._select_game(request_id)
+    state_dir = tmp_path / "run"
+    moon_buggy_ab.stage(
+        state_dir, {"laser_period": 7.0}, {"laser_period": 8.0},
+        source_date="2026-12-24", headless_baseline_mean=10.0,
+        headless_candidate_mean=12.0,
+    )
+    scorelog = state_dir / "scores.jsonl"
+    for score in (10, 12, 11, 13):
+        moon_buggy_ab.select_arm(state_dir)
+        moon_buggy_ab.record_score(state_dir, scorelog, score)
+    assert moon_buggy_ab.pending_matches(state_dir) is None
+    assert adapter._select_game(request_id) == original
+
+
+def test_text_game_invalid_moon_buggy_ab_state_does_not_wedge_selection(tmp_path, monkeypatch):
+    adapter = _text_game_adapter(tmp_path, monkeypatch)
+    state_dir = tmp_path / "run"
+    state_dir.mkdir(parents=True)
+    (state_dir / "moon_buggy_ab.json").write_text('{"broken": true}')
+    selected = adapter._select_game("text-request-invalid-ab")
+    assert selected in TEXT_GAMES
+
+
 def test_text_game_nsnake_target_is_scoped_to_runtime(tmp_path, monkeypatch):
     adapter = _text_game_adapter(tmp_path, monkeypatch)
     monkeypatch.setattr(adapter, "_select_game", lambda _request_id, pinned=None: "nsnake")

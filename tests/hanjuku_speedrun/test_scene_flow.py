@@ -144,3 +144,14 @@ def test_output_is_bound_to_the_points(run, text, ok):
     else:
         with pytest.raises(worker.SceneError):
             worker.parse_output(output, snapshot)
+
+
+def test_the_hero_rule_is_told_once_a_run_and_others_rest():
+    state = {'policy': {'chapter': 6}}
+    memory = {**flow._fresh(6, 0), 'tactics': ['hero_home', 'camp']}
+    assert flow.points(memory, state, 10)[1] == ['camp']
+    memory['told'] = {'hero_home': 10, 'camp': 10}
+    assert flow.points(memory, state, 3000)[1] == []
+    assert flow.points(memory, state, 10 + flow.TACTIC_REST_S)[1] == ['camp']
+    memory['tactics'] = ['hero_home']
+    assert flow.points(memory, state, 10**9)[1] == []

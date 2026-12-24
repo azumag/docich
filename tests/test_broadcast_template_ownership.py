@@ -151,6 +151,18 @@ class BroadcastTemplateOwnershipTest(unittest.TestCase):
         say_body = _declarations(html, ".toast.say .toast-body")
         self.assertIn("line-height: 1.3;", say_body)
 
+    def test_speaking_card_has_its_own_color(self):
+        # Owner 2026-12-24: the speech card must stand apart from every other card.
+        html = TEMPLATE.read_text(encoding="utf-8")
+        selectors = (".toast.say", ".toast.work", ".toast.paper-trade", ".toast.live-trade")
+        for prop in ("background", "border-color"):
+            colors = [
+                re.search(prop + r":\s*(#[0-9a-fA-F]{6})", _declarations(html, selector)).group(1).lower()
+                for selector in selectors
+            ]
+            colors.append({"background": "#051422", "border-color": "#325e77"}[prop])
+            self.assertEqual(len(set(colors)), len(colors), (prop, colors))
+
     def test_notification_strip_draws_no_colored_left_band(self):
         # Owner 2026-11-08: the left overlay's notification strip (decisions,
         # decision entries, state-change toasts) must not draw the colored

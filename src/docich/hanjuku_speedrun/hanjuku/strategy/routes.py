@@ -487,7 +487,14 @@ def source_unlisted(mem, source):
     repeats the same bounded failure.
     """
     rows = mem.get('castle_unlisted_sources')
-    return isinstance(rows, dict) and isinstance(source, str) and source in rows
+    if not (isinstance(rows, dict) and isinstance(source, str) and source in rows):
+        return False
+    # The list holds every castle we own: a later whole-map read with our flag
+    # on it outdates the miss (g1841 ch6 2026-12-24: カバルッサ stayed barred for
+    # 1100 ticks after it was ours again, and no sortie left for two months).
+    flag = (mem.get('world_flags') or {}).get(source) or {}
+    return not (flag.get('kind') == 'own' and flag.get('chapter') == mem.get('chapter')
+                and int(flag.get('tick') or 0) > int(rows[source] or 0))
 
 
 def source_keep(mem, source):

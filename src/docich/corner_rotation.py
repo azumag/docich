@@ -481,6 +481,10 @@ class CornerRotationManager:
         def beat():
             while not stop.wait(HEARTBEAT_INTERVAL_S):
                 self._write_heartbeat(pending)
+                # The rotation lock is ours for the whole slot, so no other tick
+                # may restore a broadcast yield that vanished mid-corner
+                # (2026-12-24 21:13: PiP gone and Soren BGM on air for 13 min).
+                self._reconcile_broadcast_yield({"pending": pending})
 
         thread = threading.Thread(target=beat, name="corner-rotation-heartbeat",
                                   daemon=True)

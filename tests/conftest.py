@@ -53,6 +53,11 @@ def pytest_collection_modifyitems(config, items):
 os.environ.setdefault('DOCICH_DISABLE_ISSUE_FILER', '1')
 os.environ.setdefault('DOCICH_HANJUKU_RTA_REVIEW', '0')
 os.environ.setdefault('DOCICH_DISABLE_TIMETABLE_CHAT', '1')
+# The production VM is also used to run tests.  A rotation tick under test sees
+# yield mode disabled and would clear the *live* broadcast yield through the
+# default absolute control script (PiP removed, Soren BGM on air). Forced, not
+# setdefault: an inherited production value must not reach a test either.
+os.environ['SOREN_YIELD_CONTROL_SCRIPT'] = '/nonexistent/docich-tests/broadcast_yield_control.sh'
 
 _HTTP_API_TEST_FILES = frozenset({
     'test_webui.py',

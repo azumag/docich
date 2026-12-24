@@ -200,7 +200,7 @@ preview deploy の成功後、gateway は `state/releases/docich` の展開済�
 
 Git bundle は `ops/vm_actions/prune_bundles.py` と `.github/workflows/vm-bundle-retention.yml` で別途ローテーションします。current production / previous HEAD / retained preview / active pending repair から参照されるbundleは常に保護します。未参照bundleは経過日数に関係なく新しい方から2件を残します（既定 `min_age_seconds=0` / `keep_unreferenced=2`）。参照中のbundleは件数制限の対象外です。deployment recovery中、非active repair、production tracked/submodule drift、scan不完全、未知entry/symlink、またはscan後の候補変化がある場合は1件も削除しません。mutationは既存owner-only production `exec` を使うため、gatewayの `vm-operations.lock` 内でupload/deploy/previewと直列化されます。詳細は `BUNDLE_RETENTION.md` を参照してください。
 
-`.github/workflows/vm-storage-monitor.yml` は毎時17分・47分にproduction `status` だけをforced-command gateway経由で読み、80%でWARN、90%でCRITICALのGitHub Issueを1件だけ作ります。同一severityのopen Issueがあれば最新snapshotへ更新し、severity変化時は旧Issueを閉じて新しいseverityを作成し、80%未満へ戻るとopen alertを閉じます。通知には使用率・空き容量・総容量・workflow URLだけを載せ、VMログ、filesystem path、資格情報、command outputは載せません。手動確認は workflow_dispatch でも実行できます。
+`.github/workflows/vm-storage-monitor.yml` は毎時17分・47分にproduction `status` だけをforced-command gateway経由で読み、80%でWARN、90%でCRITICALのGitHub Issueを1件だけ作ります。同一severityのopen Issueがあれば最新snapshotへ更新し、severity変化時は旧Issueを閉じて新しいseverityを作成し、80%未満へ戻るとopen alertを閉じます。通知には使用率・空き容量・総容量・workflow URLだけを載せ、VMログ、filesystem path、資格情報、command outputは載せません。手動確認は workflow_dispatch でも実行できます。デプロイ等がVMロックを保持中で `gateway_busy` と拒否されたときだけ、最大12回（待機は合計255秒まで）再試行します。それでも読めない場合と他の拒否理由では、固定理由コードを出してrunを失敗させます。
 
 インストール済みgatewayは `/usr/local/libexec/azumag-vm-ops/gateway.py` を実行するため、gateway sourceを更新したmainをproductionへdeployしただけでは実行ファイルは切り替わりません。既存のowner-only運用経路でroot-owned installed copyを明示更新し、repo sourceとの一致とproduction statusの新フィールドを確認してから反映済みと扱います。
 

@@ -3333,8 +3333,15 @@ def next_order(mem):
     if stored_plan and any(
             isinstance(o, dict) and routes.source_unlisted(mem, _source(o, mem))
             for o in stored_plan.get('orders') or ()):
-        _plan_region(mem)['chart_plan'] = None
-        mem.pop('chart_plan_tick', None)
+        # One barred source must not take the other castles' sorties with it.
+        usable = [o for o in stored_plan.get('orders') or ()
+                  if not (isinstance(o, dict)
+                          and routes.source_unlisted(mem, _source(o, mem)))]
+        if usable:
+            _plan_region(mem)['chart_plan'] = {**stored_plan, 'orders': usable}
+        else:
+            _plan_region(mem)['chart_plan'] = None
+            mem.pop('chart_plan_tick', None)
         unlisted_sources = sorted({
             o.get('source')
             for o in stored_plan.get('orders') or ()
@@ -3342,7 +3349,7 @@ def next_order(mem):
         })
         _record(mem, 'chart_plan_dropped_unlisted_source',
                 observed_metric={'sources': unlisted_sources[:6]},
-                reason='保存計画が城一覧に無いと実測された出撃元を使っているため破棄し、別の城で組み直す')
+                reason='城一覧に無いと実測された出撃元の指示だけを保存計画から外す')
     status = _plan_region(mem).setdefault('orders', {})
     from docich.hanjuku_speedrun.hanjuku.strategy import corridor
     if corridor.mechanical(mem):
