@@ -40,3 +40,22 @@ def test_the_cards_come_before_the_egg_until_he_is_hurt(monkeypatch):
 def test_the_egg_comes_first_without_a_card_to_spend(monkeypatch, extra):
     mem, cur = fight(monkeypatch, **extra)
     assert rules._dying_with_egg(mem, cur)
+
+
+def test_a_card_gate_that_asks_about_the_egg_does_not_recurse(monkeypatch):
+    # _card_damage_gate -> _score_pressure -> _dying_with_egg -> here again.
+    mem, cur = fight(monkeypatch)
+    asked = []
+    monkeypatch.setattr(rules, '_card_damage_gate', lambda m, c, card, **_: (
+        asked.append(rules._dying_with_egg(m, c)), {'allowed': True})[1])
+    assert not rules._dying_with_egg(mem, cur)
+    assert asked == [True]              # the inner answer leaves the exception out
+    assert not rules._WEIGHING_UNHURT
+
+
+def test_the_guard_is_released_when_the_gate_fails(monkeypatch):
+    mem, cur = fight(monkeypatch)
+    monkeypatch.setattr(rules, '_card_damage_gate', lambda *a, **k: 1 / 0)
+    with pytest.raises(ZeroDivisionError):
+        rules._unhurt_with_cards(mem, cur)
+    assert not rules._WEIGHING_UNHURT
