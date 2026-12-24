@@ -383,6 +383,28 @@ def _merchant_steps(button, rows):
     return actions
 
 
+def _merchant_buy_actions(screen, shop, name, price, rows, listed, gold, button=None):
+    """Cursor steps, the card's A and the おいくつ A in one look, or None.
+
+    The digit editor shows count x price before anything is paid, so a wrong
+    row is caught there; that needs a price no other listed card shares. The
+    same row asked again at the same gold is walked one look at a time.
+    """
+    if _merchant_batch() <= 1 or shop.get('prompt_chained') == [name, gold]:
+        return None
+    steps = []
+    if button is not None:
+        count = _merchant_visible_distance(screen, name, rows)
+        if (count > _merchant_batch() or name not in [row[1] for row in rows]
+                or list(listed.values()).count(price) != 1):
+            return None
+        for _ in range(count):
+            steps += [_merchant_pad(button), {'type': 'wait', 'ms': MERCHANT_LIST_RELEASE_MS}]
+    shop['prompt_chained'] = [name, gold]
+    return steps + [_merchant_pad('a'), {'type': 'wait', 'ms': SHOP_PROMPT_GAP_MS},
+                    _merchant_pad('a')]
+
+
 def _merchant_visible_distance(screen, name, rows):
     names, current = [row[1] for row in rows], _current(screen)
     if current is None or len(set(names)) != len(names) or current[2] not in names or name not in names:
@@ -695,18 +717,18 @@ def shop_step(screen: Screen, mem):
         # target row first (owner report after #7422, 2026-12-20).
         if move == 'here':
             shop.pop('unread_selection', None)
-            if _merchant_batch() > 1 and shop.get('prompt_chained') != [name, gold]:
-                # The second A only answers おいくつ; the quantity and the price
-                # are read before any A that pays. The same row asked again at
-                # the same gold goes alone, so a refusal line stays readable.
-                shop['prompt_chained'] = [name, gold]
-                return [_merchant_pad('a'), {'type': 'wait', 'ms': SHOP_PROMPT_GAP_MS},
-                        _merchant_pad('a')]
+            chained = _merchant_buy_actions(screen, shop, name, price, rows, listed, gold)
+            if chained is not None:
+                return chained
             return [_merchant_pad('a')]
         if move is not None:
             shop.pop('unread_selection', None)
             plain = menu_to(screen, name)
             if isinstance(plain, dict) and plain.get('buttons') == move.get('buttons') in (['up'], ['down']):
+                chained = _merchant_buy_actions(screen, shop, name, price, rows, listed, gold,
+                                                move['buttons'][0])
+                if chained is not None:
+                    return chained
                 return _merchant_steps(move['buttons'][0], _merchant_visible_distance(screen, name, rows))
             return [move]           # the wrap over the end stays a single, watched step
         if move is None:
@@ -1025,6 +1047,18 @@ def quantity_step(screen: Screen, mem, soldiers=False):
             return _quote_stall_decline(screen, mem, shop, want, 'quote_stall_no_target')
         return [pad('b')]
     shop.pop('quantity_unreadable_count', None)
+    if not soldiers and _merchant_batch() > 1:
+        quote = re.findall(r'(\d+)こで(\d+)G', ''.join((screen.text or '').split()))
+        if len(quote) == 1 and int(quote[0][1]) != int(quote[0][0]) * want[2]:
+            # A dropped cursor step opened another row: leave unpaid, and the
+            # list walks to this row again one look at a time.
+            return [pad('b')]
+        if value == target and _quote_row_matches(screen, mem, shop, want, value):
+            # Count, price and funds are already checked on this live quote.
+            # If the second A is lost, the quote's own うむッ! is accepted by
+            # the generic rule without booking the row twice.
+            _record_quote_purchase(screen, mem, shop, want, value)
+            return [pad('a'), {'type': 'wait', 'ms': SHOP_PROMPT_GAP_MS}, pad('a')]
     # Digit editor: hand x>=200 is the ones digit, a smaller x the tens digit.
     ones_selected = screen.hand[0] >= 200
     tens, ones = divmod(value % 100, 10)
