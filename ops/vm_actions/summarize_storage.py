@@ -170,6 +170,17 @@ SYS_TMP_RANDOM_TAIL_FEATURES = frozenset({
 SYS_TMP_RANDOM_TAIL_RANK_LIMIT = 3
 SYS_TMP_TAIL_REFERENCE_FEATURES = frozenset({"python_tempfile_8"})
 SYS_TMP_TAIL_REFERENCE_RANK_LIMIT = 2
+SYS_TMP_TAIL_REFERENCE_SCAN_KEYS = (
+    "scan_processes",
+    "scan_same_user_processes",
+    "scan_foreign_processes",
+    "scan_stat_errors",
+    "scan_cmdline_errors",
+    "scan_cwd_errors",
+    "scan_fd_errors",
+    "scan_fds",
+    "scan_fd_cap_exceeded",
+)
 SYS_TMP_OPENCODE_LAYOUTS = frozenset({"home_xdg", "xdg_root", "nested_home_xdg", "nested_xdg_root"})
 SYS_TMP_OPENCODE_LAYOUT_RANK_LIMIT = 4
 SYS_TMP_TREE_SIGNATURES = frozenset({
@@ -790,10 +801,10 @@ def render(data):
                 continue
             if trees or allocated or referenced_trees or referenced_allocated:
                 reference_rows.append((feature, trees, allocated, referenced_trees,
-                                       referenced_allocated, complete, scope))
+                                       referenced_allocated, complete, scope, item))
         reference_rows.sort(key=lambda item: (-item[2], -item[3], -item[1], item[0]))
         reference_rank = 0
-        for feature, trees, allocated, referenced_trees, referenced_allocated, complete, scope in reference_rows[:SYS_TMP_TAIL_REFERENCE_RANK_LIMIT]:
+        for feature, trees, allocated, referenced_trees, referenced_allocated, complete, scope, item in reference_rows[:SYS_TMP_TAIL_REFERENCE_RANK_LIMIT]:
             reference_rank += 1
             parts.append(f"sys_tmp_tail_reference{reference_rank}={feature}")
             parts.append(f"sys_tmp_tail_reference{reference_rank}_scope={scope}")
@@ -804,6 +815,10 @@ def render(data):
             parts.append(f"sys_tmp_tail_reference{reference_rank}_referenced_bytes={referenced_allocated}")
             parts.append(
                 f"sys_tmp_tail_reference{reference_rank}_unreferenced_trees={max(0, trees - referenced_trees)}")
+            if not complete:
+                for scan_key in SYS_TMP_TAIL_REFERENCE_SCAN_KEYS:
+                    parts.append(
+                        f"sys_tmp_tail_reference{reference_rank}_{scan_key}={_uint(item, scan_key)}")
         parts.append(f"sys_tmp_tail_reference_ranked={reference_rank}")
         parts.append(
             f"sys_tmp_tail_reference_omitted={max(0, len(reference_rows) - reference_rank)}")

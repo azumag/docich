@@ -2116,6 +2116,7 @@ def _scan_sys_tmp_root_census(path, *, now=None, proc_root=None):
         result["scan_complete"] = False
     if proc_root is not None and tail_reference_candidates:
         all_roots = [root for roots in tail_reference_candidates.values() for root in roots]
+        reference_stats = {}
         referenced, references_complete = _sys_tmp_reference_scan(
             all_roots,
             proc_root=Path(proc_root),
@@ -2123,6 +2124,7 @@ def _scan_sys_tmp_root_census(path, *, now=None, proc_root=None):
             own_pid=os.getpid(),
             euid=os.geteuid(),
             same_user_only=True,
+            stats=reference_stats,
         )
         rows = result["other_dir_tail_references"]
         for tail_feature, roots in tail_reference_candidates.items():
@@ -2133,6 +2135,15 @@ def _scan_sys_tmp_root_census(path, *, now=None, proc_root=None):
                 "referenced_allocated_bytes": 0,
                 "scan_complete": references_complete,
                 "process_scope": "same_user",
+                "scan_processes": reference_stats.get("processes_seen", 0),
+                "scan_same_user_processes": reference_stats.get("same_user_processes", 0),
+                "scan_foreign_processes": reference_stats.get("foreign_processes", 0),
+                "scan_stat_errors": reference_stats.get("stat_errors", 0),
+                "scan_cmdline_errors": reference_stats.get("cmdline_errors", 0),
+                "scan_cwd_errors": reference_stats.get("cwd_errors", 0),
+                "scan_fd_errors": reference_stats.get("fd_errors", 0),
+                "scan_fds": reference_stats.get("fds_seen", 0),
+                "scan_fd_cap_exceeded": reference_stats.get("fd_cap_exceeded", 0),
             }
             for root in referenced:
                 if root not in roots:
@@ -2488,7 +2499,7 @@ def _sys_tmp_git_clean(path):
     return status.stdout == b""
 
 
-def _sys_tmp_reference_scan(roots, *, proc_root, max_proc_fds, own_pid, euid, same_user_only=False):
+def _sys_tmp_reference_scan(roots, *, proc_root, max_proc_fds, own_pid, euid, same_user_only=False, stats=None):
     """Return ``(referenced, complete)`` for the byte paths in ``roots``.
 
     A root is referenced when any process cmdline contains it. cwd and fd are
@@ -2502,6 +2513,19 @@ def _sys_tmp_reference_scan(roots, *, proc_root, max_proc_fds, own_pid, euid, sa
     referenced = set()
     complete = True
     fds_seen = 0
+    fd_cap_exceeded = False
+    if stats is not None:
+        stats.update({
+            "processes_seen": 0,
+            "same_user_processes": 0,
+            "foreign_processes": 0,
+            "stat_errors": 0,
+            "cmdline_errors": 0,
+            "cwd_errors": 0,
+            "fd_errors": 0,
+            "fds_seen": 0,
+            "fd_cap_exceeded": 0,
+        })
     try:
         proc_entries = os.scandir(proc_root)
     except OSError:
@@ -2516,15 +2540,23 @@ def _sys_tmp_reference_scan(roots, *, proc_root, max_proc_fds, own_pid, euid, sa
         for proc_entry in proc_entries:
             if not proc_entry.name.isdigit() or int(proc_entry.name) == own_pid:
                 continue
+            if stats is not None:
+                stats["processes_seen"] += 1
             base = Path(proc_entry.path)
             if same_user_only:
                 try:
                     if proc_entry.stat(follow_symlinks=False).st_uid != euid:
+                        if stats is not None:
+                            stats["foreign_processes"] += 1
                         continue
+                    if stats is not None:
+                        stats["same_user_processes"] += 1
                 except FileNotFoundError:
                     continue
                 except OSError:
                     complete = False
+                    if stats is not None:
+                        stats["stat_errors"] += 1
                     continue
             try:
                 with open(base / "cmdline", "rb") as handle:
@@ -2533,6 +2565,8 @@ def _sys_tmp_reference_scan(roots, *, proc_root, max_proc_fds, own_pid, euid, sa
                 continue
             except OSError:
                 complete = False
+                if stats is not None:
+                    stats["cmdline_errors"] += 1
                 continue
             for root in roots:
                 if root in cmdline:
@@ -2544,6 +2578,8 @@ def _sys_tmp_reference_scan(roots, *, proc_root, max_proc_fds, own_pid, euid, sa
                 continue
             except OSError:
                 complete = False
+                if stats is not None:
+                    stats["stat_errors"] += 1
                 continue
             try:
                 _mark(os.fsencode(os.readlink(base / "cwd")))
@@ -2551,11 +2587,17 @@ def _sys_tmp_reference_scan(roots, *, proc_root, max_proc_fds, own_pid, euid, sa
                 pass
             except OSError:
                 complete = False
+                if stats is not None:
+                    stats["cwd_errors"] += 1
             try:
                 with os.scandir(base / "fd") as fds:
                     for fd_entry in fds:
                         fds_seen += 1
                         if fds_seen > max_proc_fds:
+                            fd_cap_exceeded = True
+                            if stats is not None:
+                                stats["fds_seen"] = fds_seen
+                                stats["fd_cap_exceeded"] = 1
                             return referenced, False
                         try:
                             _mark(os.fsencode(os.readlink(fd_entry.path)))
@@ -2565,6 +2607,11 @@ def _sys_tmp_reference_scan(roots, *, proc_root, max_proc_fds, own_pid, euid, sa
                 continue
             except OSError:
                 complete = False
+                if stats is not None:
+                    stats["fd_errors"] += 1
+    if stats is not None:
+        stats["fds_seen"] = fds_seen
+        stats["fd_cap_exceeded"] = int(fd_cap_exceeded)
     return referenced, complete
 
 

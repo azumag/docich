@@ -1878,7 +1878,9 @@ root entryがdiagnostics実行者と同じuidの `_same_user_trees` / `_same_use
 `_referenced_bytes` / `_unreferenced_trees` だけを出し、pid・argv・path・fd対象は出しません。
 正の参照はlive processとの関連を示しますが、0件は writer終了の証明ではありません
 （writerはrootをopenし続けず、argvにもpathを残さないため）。scan不能時は `_complete=0` で
-lower boundであることを明示し、storage本体の `scan_complete` とは分離します。
+lower boundであることを明示し、storage本体の `scan_complete` とは分離します。`_complete=0` のときだけ、
+走査したprocess数・same/foreign内訳・stat/cmdline/cwd/fd error数・fd走査数・fd cap到達flagを
+`_scan_*` の固定数値で出し、incompleteの原因类别を切り分けます。process名やerror本文は出しません。
 
 さらに unknown tree が temporary HOME または XDG data root として使われた場合に現れる固定 OpenCode layout
 （`<tree>/.local/share/opencode/storage/session_diff` は `home_xdg`、`<tree>/opencode/storage/session_diff` は
