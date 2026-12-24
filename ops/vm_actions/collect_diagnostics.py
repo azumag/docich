@@ -1492,8 +1492,14 @@ def _sys_tmp_root_dir_tree_allocated_bucket(allocated_bytes):
     return "gte_256m"
 
 
-def _scan_sys_tmp_dir_tree_bounded(path, *, max_entries, remaining_entries):
-    """Return (allocated bytes, complete, entries used) without following links."""
+def _scan_sys_tmp_dir_tree_bounded(path, *, max_entries, remaining_entries, content=None):
+    """Return (allocated bytes, complete, entries used) without following links.
+
+    When ``content`` is a dict, regular files are also aggregated there by the
+    fixed ``SYS_TMP_ROOT_OTHER_FILE_FEATURES`` family. The same inode is counted
+    once, matching the tree allocated-byte accounting; a truncated scan leaves
+    only the measured lower bound in the dict.
+    """
     if max_entries < 1 or remaining_entries < 1:
         return 0, False, 0
     allocated = 0
@@ -1506,9 +1512,11 @@ def _scan_sys_tmp_dir_tree_bounded(path, *, max_entries, remaining_entries):
         entries_used += 1
         key = (int(st.st_dev), int(st.st_ino))
         if key in seen:
-            return
+            return None
         seen.add(key)
-        allocated += _storage_allocated_bytes(st)
+        allocated_bytes = _storage_allocated_bytes(st)
+        allocated += allocated_bytes
+        return allocated_bytes
 
     try:
         root_st = os.lstat(path)
@@ -1538,7 +1546,14 @@ def _scan_sys_tmp_dir_tree_bounded(path, *, max_entries, remaining_entries):
                     except OSError:
                         complete = False
                         continue
-                    account(st)
+                    charged = account(st)
+                    if (charged is not None and content is not None
+                            and stat.S_ISREG(st.st_mode)):
+                        category = _sys_tmp_root_other_file_feature(entry.name)
+                        item = content.setdefault(
+                            category, {"files": 0, "allocated_bytes": 0})
+                        item["files"] += 1
+                        item["allocated_bytes"] += charged
                     if stat.S_ISLNK(st.st_mode):
                         continue
                     if stat.S_ISDIR(st.st_mode):
@@ -1558,9 +1573,12 @@ def _scan_sys_tmp_root_census(path, *, now=None):
     explicitly the root entry mtime, not a recursive newest-file scan.
     ``scan_complete`` describes the root enumeration; truncated or unreadable
     per-tree measurements land in the fixed ``incomplete`` bucket instead.
-    The feature/size/age cross-tab is an aggregate fixed-vocabulary histogram,
-    not a per-root row. Only the byte-heaviest combinations are retained, while
-    ``other_dir_tree_crosstab_distinct`` remains the exact distinct count.
+    The feature/size/age and feature/content cross-tabs are aggregate
+    fixed-vocabulary histograms, not per-root rows. Only the byte-heaviest
+    combinations are retained, while the ``*_distinct`` companions remain the
+    exact distinct counts. Content rows count regular files and allocated
+    bytes observed inside the trees; rows from incomplete trees are lower
+    bounds and carry ``incomplete_trees`` rather than pretending to be exact.
     """
     result = {"scan_complete": True,
               "total_count": 0,
@@ -1576,6 +1594,8 @@ def _scan_sys_tmp_root_census(path, *, now=None):
               "other_dir_tree_allocated_buckets": {},
               "other_dir_tree_crosstab": {},
               "other_dir_tree_crosstab_distinct": 0,
+              "other_dir_tree_content_crosstab": {},
+              "other_dir_tree_content_crosstab_distinct": 0,
               "tree_scan_entries": 0}
     now = time.time() if now is None else now
     remaining_tree_entries = SYS_TMP_ROOT_DIR_TREE_SCAN_TOTAL_ENTRIES
@@ -1613,10 +1633,12 @@ def _scan_sys_tmp_root_census(path, *, now=None):
                     bucket = _sys_tmp_root_dir_entry_bucket(entry.path)
                     buckets = result["other_dir_entry_buckets"]
                     buckets[bucket] = buckets.get(bucket, 0) + 1
+                    tree_content = {}
                     tree_allocated, tree_complete, tree_entries = _scan_sys_tmp_dir_tree_bounded(
                         entry.path,
                         max_entries=SYS_TMP_ROOT_DIR_TREE_SCAN_PER_DIR_ENTRIES,
                         remaining_entries=remaining_tree_entries,
+                        content=tree_content,
                     )
                     remaining_tree_entries -= tree_entries
                     result["tree_scan_entries"] += tree_entries
@@ -1636,6 +1658,19 @@ def _scan_sys_tmp_root_census(path, *, now=None):
                         tuple_key, {"count": 0, "allocated_bytes": 0})
                     item["count"] += 1
                     item["allocated_bytes"] += tree_allocated
+                    content_crosstab = result["other_dir_tree_content_crosstab"]
+                    for category, content_item in tree_content.items():
+                        if category not in SYS_TMP_ROOT_OTHER_FILE_FEATURES:
+                            continue
+                        key = f"{feature}|{category}"
+                        item = content_crosstab.setdefault(
+                            key, {"files": 0, "allocated_bytes": 0,
+                                  "trees": 0, "incomplete_trees": 0})
+                        item["files"] += content_item["files"]
+                        item["allocated_bytes"] += content_item["allocated_bytes"]
+                        item["trees"] += 1
+                        if not tree_complete:
+                            item["incomplete_trees"] += 1
                 elif shape == "other_file":
                     feature = _sys_tmp_root_other_file_feature(entry.name)
                     features = result["other_file_features"]
@@ -1655,6 +1690,13 @@ def _scan_sys_tmp_root_census(path, *, now=None):
     result["other_dir_tree_crosstab_distinct"] = len(ranked)
     result["other_dir_tree_crosstab"] = dict(
         ranked[:SYS_TMP_ROOT_DIR_CROSSTAB_KEEP])
+    content_crosstab = result["other_dir_tree_content_crosstab"]
+    content_ranked = sorted(
+        content_crosstab.items(),
+        key=lambda item: (-item[1]["allocated_bytes"], -item[1]["files"], item[0]))
+    result["other_dir_tree_content_crosstab_distinct"] = len(content_ranked)
+    result["other_dir_tree_content_crosstab"] = dict(
+        content_ranked[:SYS_TMP_ROOT_DIR_CROSSTAB_KEEP])
     return result
 
 

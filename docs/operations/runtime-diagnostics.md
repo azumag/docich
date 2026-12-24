@@ -1813,6 +1813,15 @@ path、ファイル名、prefix は出しません。tree scanが途中で切れ
 feature に加えて、byte順の上位 feature も `sys_tmp_root_other_dir_feature_bytes<N>` /
 `_bytes` / `_count` / `_incomplete` として最大3件だけ投影します。
 
+同じ bounded tree scan は、unknown tree 内の regular file だけを固定 content category
+（`media` / `archive` / `json_like` / `log_like` / `text_like` / `script` /
+`no_extension` / `hidden` / `other_extension`）へ集計し、root name feature との
+`feature|category` histogram として返します。ファイル名や tree 識別子は出しません。
+1つのtree内では hardlinkされた同じinodeを1回だけ数え、incomplete tree由来の行は
+観測できた範囲の lower bound として `incomplete_trees` を伴います。alert context では
+byte順の上位最大3件だけを `sys_tmp_root_other_dir_tree_content_tuple<N>` /
+`_files` / `_bytes` / `_trees` / `_incomplete_trees` として投影します。
+
 ### `/tmp` reviewed artifact pre-candidates（#7108）
 
 `sys_tmp_reclaim_precandidates` は、reviewed scanner `scan_sys_tmp_test_artifacts.py` と同じ fixed shape・所有権・idle gate を通った非 git artifact の **pre-candidate** だけを aggregate した読み取り専用指標です。scanner は collector と同じく gateway の drift-verified diagnostics input でなければならず、drift時は read-only diagnostics 自体が fail-closed で拒否されます。対象 family は `devin_overflow`、`evaluation_artifact`、`test_artifact`、`pytest_run`、`reproducible_env`、`cache_file`、`runtime_evidence_file`、`agent_log_file` の closed vocabulary だけで、candidate path・ファイル名・内容は出力しません。
