@@ -81,12 +81,12 @@ def test_an_open_barrier_stays_open_when_a_side_castle_is_lost():
     assert not rta_chart.situation(mem)['boss_open']
 
 
-def test_the_boss_castle_stays_once_every_castle_was_held():
+def test_the_boss_castle_stays_once_its_skull_was_on_the_map():
     normal = [c for c in chart.castles(5) if not chart.is_boss_castle(c) and c != chart.home_castle(5)]
-    mem = {'chapter': 5, 'captured': normal[1:], '_records': []}
+    mem = {'chapter': 5, 'captured': list(normal), '_records': []}
     rta_chart.observe(mem, [])
-    assert 'rta_boss_open' not in mem
-    mem['captured'] = list(normal)
+    assert 'rta_boss_open' not in mem       # the ledger alone may be stale
+    mem['boss_skull_seen'] = 5
     rta_chart.observe(mem, [])
     mem.update(captured=normal[1:], lost=normal[:1])
     now = [rule['id'] for rule in rta_chart.matched(mem)]

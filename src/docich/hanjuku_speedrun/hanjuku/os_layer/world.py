@@ -889,6 +889,7 @@ def _apply_skull_boss(mem, frame):
                     reason='ボスドクロが1つに検出されないためセル未測定。検出数で原因を切り分ける')
         return
     mem.pop('boss_skull_unmeasured', None)
+    mem['boss_skull_seen'] = chapter        # the boss castle is on the map now
     cell = skull_cell_at(skulls[0], chapter)
     if cell is None:
         return

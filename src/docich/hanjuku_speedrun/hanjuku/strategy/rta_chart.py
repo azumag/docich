@@ -178,13 +178,15 @@ def _note_boss_appeared(mem):
 
     Real ROM 2026-12-24: chapter 5 with two castles lost still showed the
     ドクロ, while the chart went back to retakes for thousands of seconds.
+    Only the ドクロ itself counts: in chapter 6 the ledger held all eleven
+    castles for a moment with none on the map, and eleven armies camped there.
     """
     chapter = mem.get('chapter')
     if (chapter in BOSS_APPEARS and rules(chapter) and mem.get('rta_boss_open') != chapter
-            and situation(mem)['all_normal']):
+            and mem.get('boss_skull_seen') == chapter):
         mem['rta_boss_open'] = chapter
         _record(mem, 'rta_boss_appeared', observed_metric={'captured': len(mem.get('captured') or ())},
-                reason='全通常城を同時に持ちボス城が現れたので、城を奪われてもボス攻撃を続ける')
+                reason='全体マップでボス城のドクロを見たので、城を奪われてもボス攻撃を続ける')
 
 
 def note_shopped(mem):
