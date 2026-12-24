@@ -584,3 +584,40 @@ def test_generals_who_have_not_arrived_do_not_stop_the_hiring():
     assert economy._recruit_sufficient(country(MAX_GENERALS)) is True
     # One or two missing names are bookkeeping, not an army on its way.
     assert economy._serving_headcount(country(4))[0] == 4
+
+
+def test_once_the_boss_castle_stands_the_lists_are_read_during_a_march():
+    # g1841 2026-12-24 19:40-19:49: five recruits unread at home behind one march.
+    mem = {**memory(chapter=5), 'rta_boss_open': 5}
+    rta_chart.note_departure(mem, 'ロックフォール', 'アイアイエー', 'プトレマイス')
+    assert rta_chart.param(mem, 'hold_checks', False) is True
+    read = {'step': 'r', 'purpose': 'move', 'roster_probe': True, 'source': 'アルマムーン'}
+    assert not rta_chart.hands_off(mem, read)
+    mem['plan'] = {'orders': {'l': 'launched_unconfirmed'}}
+    assert rta_chart.hands_off(mem, {'step': 'l', 'purpose': 'move', 'source': 'アイアイエー'})
+    mem['rta_boss_open'] = None
+    assert rta_chart.hands_off(mem, read)
+
+
+def test_a_check_that_waits_leaves_the_next_order_to_start(monkeypatch):
+    from types import SimpleNamespace
+    from docich.hanjuku_speedrun.hanjuku.flows import map as flow
+    check = {'step': 'l', 'purpose': 'move', 'general': 'ロックフォール',
+             'source': 'アイアイエー', 'target': 'プトレマイス'}
+    attack = {'step': 'b', 'purpose': 'attack', 'general': 'アルテミス',
+              'source': 'アルマムーン', 'target': 'ボス'}
+    mem = {**memory(chapter=5), 'rta_boss_open': 5, 'tick': 900,
+           'plan': {'orders': {'l': 'launched_unconfirmed'}},
+           'sorties': {'l': {**check, 'status': 'launched_unconfirmed'}}}
+    rta_chart.note_departure(mem, 'ロックフォール', 'アイアイエー', 'プトレマイス')
+    seen = []
+    monkeypatch.setattr(flow, '_owned', lambda mem: {'アイアイエー', 'アルマムーン', 'プトレマイス'})
+    monkeypatch.setattr(flow, '_order_for_step', lambda mem, step: {'l': check, 'b': attack}.get(step))
+    monkeypatch.setattr(flow, 'next_order', lambda mem: attack)
+    monkeypatch.setattr(flow, '_off_chart', lambda mem: None)
+    monkeypatch.setattr(flow, '_world_map_wanted', lambda mem: False)
+    monkeypatch.setattr(flow, '_order_start_due', lambda mem, step: seen.append(step))
+    screen = SimpleNamespace(kind='map', marker=None, text='', lines=(), hand=None, header=None,
+                             cursor=(120, 100), has=lambda word: False)
+    flow.map_step(screen, mem, None)
+    assert seen == ['b']
