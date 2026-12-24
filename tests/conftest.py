@@ -51,6 +51,7 @@ def pytest_collection_modifyitems(config, items):
 # Never let a regression test spawn a real gh issue filer. Production and
 # manual runs leave this unset and keep the normal detached filing path.
 os.environ.setdefault('DOCICH_DISABLE_ISSUE_FILER', '1')
+os.environ.setdefault('DOCICH_HANJUKU_RTA_REVIEW', '0')
 os.environ.setdefault('DOCICH_DISABLE_TIMETABLE_CHAT', '1')
 
 _HTTP_API_TEST_FILES = frozenset({

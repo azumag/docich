@@ -314,11 +314,11 @@ _WORDS = {'スピードラン', 'タイム', 'ボス', 'マップ', 'メニュ�
           'スムーズ', 'タイミング', 'ダウン', 'バトル'}
 
 
-def text_valid(text, request):
+def text_valid(text, request, low=MIN_TEXT, high=MAX_TEXT):
     """Free wording, but no number, name or outcome the points do not hold."""
     text = unicodedata.normalize('NFKC', text)
     material = unicodedata.normalize('NFKC', '\n'.join(request['points']))
-    if not MIN_TEXT <= len(text) <= MAX_TEXT or re.search(r'[\x00-\x1f<>`{}]|https?://', text):
+    if not low <= len(text) <= high or re.search(r'[\x00-\x1f<>`{}]|https?://', text):
         return False
     if (re.search(r'死亡|戦死|亡くな|全滅|必ず|確実に', text) or story._REPORT.search(text)
             or re.search(r'倒し(?:た|ました|切|き)|撃破', text) and '倒した' not in material

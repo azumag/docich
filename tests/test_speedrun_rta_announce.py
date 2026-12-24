@@ -334,7 +334,7 @@ def test_hook_records_a_confirmed_split_and_launches_delivery(tmp_path, monkeypa
         at=base + 10)
     items = announce.pending(runtime)
     assert [item['text'] for item in items] == [
-        '第1話を0分10秒で通過。区間ベスト更新です。']
+        '第1話を0分10秒で通過。この章の初めての記録です。']
     assert launches
 
 
@@ -374,7 +374,7 @@ def test_split_lost_to_lock_collision_is_retried_on_the_next_observation(
     hook_observe(runtime, shot, at=base + 11)
     items = announce.pending(runtime)
     assert [item['text'] for item in items] == [
-        '第1話を0分10秒で通過。区間ベスト更新です。']
+        '第1話を0分10秒で通過。この章の初めての記録です。']
     assert items[0]['key'].endswith(':split:0:0')
 
     # The receipt now suppresses the same split on later observations.

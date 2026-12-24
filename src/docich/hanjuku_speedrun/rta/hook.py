@@ -16,7 +16,7 @@ import sys
 import time
 
 from ...naming import validate_runtime_id
-from . import announce, stalemate, store, timer as timer_mod
+from . import announce, chapter_review, stalemate, store, timer as timer_mod
 
 GAME = timer_mod.GAME
 
@@ -349,6 +349,8 @@ def _announce_changes(runtime, timer, run, *, finished=False, dnf=False):
                 runtime, split, attempt_id=timer.get('attempt_id'),
                 identity=identity,
                 at_ms=timer.get('heartbeat_at_ms'), terminal=finished or dnf)
+            if not dnf:
+                chapter_review.launch(runtime, timer, split)
     except Exception:
         # Announcements are a side channel; a timer record must still commit.
         return
