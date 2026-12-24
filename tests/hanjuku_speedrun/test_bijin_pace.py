@@ -8,12 +8,12 @@ from docich.hanjuku_speedrun.hanjuku import orchestrator
 from docich.hanjuku_speedrun.hanjuku.flows import prompts
 from docich.hanjuku_speedrun.hanjuku_pixels import read_png
 
-FIXTURES = Path(__file__).resolve().parents[1] / 'fixtures' / 'hanjuku'
+FIXTURES = Path(__file__).resolve().parents[1] / 'fixtures' / 'hanjuku-monthly-visitor'
 A = [prompts.pad('a')]
 
 
 def frame(name):
-    return read_png(FIXTURES / f'monthly_visitor_{name}_g1841.png').resized()
+    return read_png(FIXTURES / f'{name}_g1841.png').resized()
 
 
 @pytest.mark.parametrize('name,seen', [('bijin', True), ('bijin_wink', True),
@@ -78,3 +78,9 @@ def test_the_measured_frame_sends_no_a():
     state = {'policy': {'chapter': 2, 'month': '2-3', 'tick': 1000}}
     actions, _ = orchestrator.decide(frame('bijin'), state)[:2]
     assert not any(a.get('type') == 'pad' for a in actions)
+
+
+def test_the_blond_hero_in_a_story_scene_is_not_her():
+    state = {'policy': {'chapter': 2, 'month': '2-7', 'tick': 1000}}
+    _, state = orchestrator.decide(frame('hero_story'), state)[:2]
+    assert not any(r['decision'] == 'bijin_on_stage' for r in state['_records'])
