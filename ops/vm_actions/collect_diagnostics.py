@@ -1365,6 +1365,15 @@ SYS_TMP_ROOT_DIR_TREE_SCAN_TOTAL_ENTRIES = 50000
 SYS_TMP_ROOT_DIR_TREE_SCAN_PER_DIR_ENTRIES = 5000
 SYS_TMP_ROOT_DIR_CROSSTAB_KEEP = 12
 SYS_TMP_ROOT_DIR_CONTENT_DETAIL_KEEP = 3
+# Fixed generator-family tail shapes. They are evidence about which tempdir
+# API shape a name resembles, never proof of attribution or an identity.
+SYS_TMP_RANDOM_TAIL_FEATURES = (
+    "node_mkdtemp_6",
+    "python_tempfile_8",
+    "other_tail",
+    "no_random_tail",
+)
+SYS_TMP_RANDOM_TAIL_RANK_LIMIT = 3
 _SYS_TMP_UUID_LIKE_RE = re.compile(
     r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-"
     r"[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\Z")
@@ -1373,12 +1382,30 @@ _SYS_TMP_HEX16_RE = re.compile(r"[0-9A-Fa-f]{16}\Z")
 _SYS_TMP_DECIMAL_RE = re.compile(r"[0-9]+\Z")
 _SYS_TMP_KEBAB_ALNUM_TAIL_RE = re.compile(
     r"[a-z][a-z0-9]*(?:-[a-z][a-z0-9]*)*-[A-Za-z0-9_]{6,10}\Z")
+_SYS_TMP_RANDOM_TAIL_RE = re.compile(
+    r"[A-Za-z0-9][A-Za-z0-9._-]*[-_.]([A-Za-z0-9_]{6,10})\Z")
 _SYS_TMP_SNAKE_ALNUM_TAIL_RE = re.compile(
     r"[a-z][a-z0-9]*(?:_[a-z][a-z0-9]*)*_[A-Za-z0-9]{6,10}\Z")
 _SYS_TMP_DOTTED_ALNUM_TAIL_RE = re.compile(
     r"[a-z][a-z0-9]*(?:\.[a-z0-9]+)*\.[A-Za-z0-9]{6,10}\Z")
 _SYS_TMP_ALNUM_RE = re.compile(r"[A-Za-z0-9]+\Z")
 _SYS_TMP_SIMPLE_SEPARATOR_RE = re.compile(r"[A-Za-z0-9._-]+\Z")
+
+
+def _sys_tmp_random_tail_feature(name):
+    match = _SYS_TMP_RANDOM_TAIL_RE.fullmatch(name)
+    if match is None:
+        return "no_random_tail"
+    tail = match.group(1)
+    # A lowercase alphabetic final word is indistinguishable from an ordinary
+    # hyphenated name component, so only tails with a digit/underscore/uppercase
+    # character are attributed to the high-precision tempdir families.
+    ambiguous = re.fullmatch(r"[a-z]+", tail) is not None
+    if not ambiguous and len(tail) == 6 and re.fullmatch(r"[A-Za-z0-9]{6}", tail):
+        return "node_mkdtemp_6"
+    if not ambiguous and len(tail) == 8 and re.fullmatch(r"[a-z0-9_]{8}", tail):
+        return "python_tempfile_8"
+    return "other_tail"
 
 
 def _sys_tmp_root_other_dir_feature(name):
@@ -1611,6 +1638,7 @@ def _scan_sys_tmp_root_census(path, *, now=None):
               "other_dir_tree_crosstab_distinct": 0,
               "other_dir_tree_content_crosstab": {},
               "other_dir_tree_content_crosstab_distinct": 0,
+              "other_dir_tail_features": {},
               "tree_scan_entries": 0}
     now = time.time() if now is None else now
     remaining_tree_entries = SYS_TMP_ROOT_DIR_TREE_SCAN_TOTAL_ENTRIES
@@ -1674,6 +1702,19 @@ def _scan_sys_tmp_root_census(path, *, now=None):
                     item["count"] += 1
                     item["allocated_bytes"] += tree_allocated
                     content_crosstab = result["other_dir_tree_content_crosstab"]
+                    tail_feature = _sys_tmp_random_tail_feature(entry.name)
+                    tail_item = result["other_dir_tail_features"].setdefault(
+                        tail_feature, {"trees": 0, "allocated_bytes": 0,
+                                       "incomplete_trees": 0, "json_files": 0,
+                                       "json_allocated_bytes": 0})
+                    tail_item["trees"] += 1
+                    tail_item["allocated_bytes"] += tree_allocated
+                    if not tree_complete:
+                        tail_item["incomplete_trees"] += 1
+                    json_content = tree_content.get("json_like")
+                    if isinstance(json_content, dict):
+                        tail_item["json_files"] += json_content.get("files", 0)
+                        tail_item["json_allocated_bytes"] += json_content.get("allocated_bytes", 0)
                     for category, content_item in tree_content.items():
                         if category not in SYS_TMP_ROOT_OTHER_FILE_FEATURES:
                             continue

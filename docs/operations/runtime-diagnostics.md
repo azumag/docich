@@ -1827,6 +1827,14 @@ lower boundです。alert context ではbyte順の上位最大3件だけを
 `_size_<bucket>_bytes` と、`json_like`なら `_ext_<json|jsonl|ndjson>_files` /
 `_ext_<json|jsonl|ndjson>_bytes` を投影します。
 
+`other_dir` の名前が random tail を持つ場合、同じ tree scan では tail の固定生成元 family shape
+（Node `mkdtemp` 様の6文字英数字 `node_mkdtemp_6`、Python `tempfile` 様の8文字小文字英数字/underscore
+`python_tempfile_8`、その他のtail `other_tail`、random tailなし `no_random_tail`）ごとの
+tree数・allocated bytes・`json_like` file数/bytes・incomplete tree数も aggregate します。
+これは tempdir API の形状に過ぎず、生成元の証明ではありません。小文字 alphabet だけの末尾は普通の hyphen/underscore 名と区別できないため `other_tail` に残します。alert context ではbyte順の上位最大3件だけを
+`sys_tmp_tail_feature<N>` / `_trees` / `_bytes` / `_json_files` / `_json_bytes` / `_incomplete`
+として投影し、prefix・suffix・pathは出しません。
+
 ### `/tmp` reviewed artifact pre-candidates（#7108）
 
 `sys_tmp_reclaim_precandidates` は、reviewed scanner `scan_sys_tmp_test_artifacts.py` と同じ fixed shape・所有権・idle gate を通った非 git artifact の **pre-candidate** だけを aggregate した読み取り専用指標です。scanner は collector と同じく gateway の drift-verified diagnostics input でなければならず、drift時は read-only diagnostics 自体が fail-closed で拒否されます。対象 family は `devin_overflow`、`evaluation_artifact`、`test_artifact`、`pytest_run`、`reproducible_env`、`cache_file`、`runtime_evidence_file`、`agent_log_file` の closed vocabulary だけで、candidate path・ファイル名・内容は出力しません。

@@ -161,6 +161,13 @@ SYS_TMP_ROOT_OTHER_FILE_FEATURES = frozenset({
 })
 SYS_TMP_ROOT_FEATURE_RANK_LIMIT = 3
 SYS_TMP_ROOT_CROSSTAB_RANK_LIMIT = 3
+SYS_TMP_RANDOM_TAIL_FEATURES = frozenset({
+    "node_mkdtemp_6",
+    "python_tempfile_8",
+    "other_tail",
+    "no_random_tail",
+})
+SYS_TMP_RANDOM_TAIL_RANK_LIMIT = 3
 SYS_TMP_ROOT_JSON_EXTENSIONS = ("json", "jsonl", "ndjson")
 SYS_TMP_ROOT_AGE_BUCKETS = (
     "future",
@@ -540,6 +547,31 @@ def render(data):
             f"sys_tmp_root_other_dir_tree_content_tuple_omitted={max(0, content_distinct - rank)}")
         parts.append(
             f"sys_tmp_root_other_dir_tree_scan_entries={_uint(root_census, 'tree_scan_entries')}")
+        tail_features = root_census.get("other_dir_tail_features")
+        tail_features = tail_features if isinstance(tail_features, dict) else {}
+        tail_rows = []
+        for feature, item in tail_features.items():
+            if feature not in SYS_TMP_RANDOM_TAIL_FEATURES or not isinstance(item, dict):
+                continue
+            trees = _uint(item, "trees")
+            allocated = _uint(item, "allocated_bytes")
+            json_files = _uint(item, "json_files")
+            json_allocated = _uint(item, "json_allocated_bytes")
+            incomplete_trees = _uint(item, "incomplete_trees")
+            if trees or allocated or json_files or json_allocated:
+                tail_rows.append((feature, trees, allocated, json_files, json_allocated, incomplete_trees))
+        tail_rows.sort(key=lambda item: (-item[2], -item[4], -item[1], item[0]))
+        rank = 0
+        for feature, trees, allocated, json_files, json_allocated, incomplete_trees in tail_rows[:SYS_TMP_RANDOM_TAIL_RANK_LIMIT]:
+            rank += 1
+            parts.append(f"sys_tmp_tail_feature{rank}={feature}")
+            parts.append(f"sys_tmp_tail_feature{rank}_trees={trees}")
+            parts.append(f"sys_tmp_tail_feature{rank}_bytes={allocated}")
+            parts.append(f"sys_tmp_tail_feature{rank}_json_files={json_files}")
+            parts.append(f"sys_tmp_tail_feature{rank}_json_bytes={json_allocated}")
+            parts.append(f"sys_tmp_tail_feature{rank}_incomplete={incomplete_trees}")
+        parts.append(f"sys_tmp_tail_feature_ranked={rank}")
+        parts.append(f"sys_tmp_tail_feature_omitted={max(0, len(tail_rows) - rank)}")
 
     precandidates = breakdown.get("sys_tmp_reclaim_precandidates")
     if isinstance(precandidates, dict):

@@ -657,6 +657,32 @@ class StorageBreakdownTests(unittest.TestCase):
         for identity in ("movie.mp4", "copy.mp4", "data.json", "other.webm"):
             self.assertNotIn(identity, encoded)
 
+    def test_sys_tmp_tail_features_aggregate_generator_shapes_without_identity(self):
+        sys_tmp = self.base / "tmp"
+        for name in ("node-one-Ab12cd", "node-two-Zy98xw"):
+            self.write(sys_tmp / name / "data.json", 128)
+        self.write(sys_tmp / "python-one-abc12345" / "data.json", 256)
+        self.write(sys_tmp / "other-one-Abc1234" / "data.json", 512)
+        self.write(sys_tmp / "snake_one_Ab12cd" / "data.json", 2048)
+        self.write(sys_tmp / "plainname" / "data.json", 1024)
+
+        census = collector._scan_sys_tmp_root_census(sys_tmp)
+        rows = census["other_dir_tail_features"]
+
+        self.assertEqual(rows["node_mkdtemp_6"]["trees"], 3)
+        self.assertEqual(rows["node_mkdtemp_6"]["json_files"], 3)
+        self.assertEqual(rows["python_tempfile_8"]["trees"], 1)
+        self.assertEqual(rows["python_tempfile_8"]["json_files"], 1)
+        self.assertEqual(rows["other_tail"]["trees"], 1)
+        self.assertEqual(rows["no_random_tail"]["trees"], 1)
+        self.assertGreater(rows["node_mkdtemp_6"]["allocated_bytes"], 0)
+        self.assertGreater(rows["python_tempfile_8"]["json_allocated_bytes"], 0)
+        self.assertEqual(rows["node_mkdtemp_6"]["incomplete_trees"], 0)
+        encoded = json.dumps(census)
+        for identity in ("node-one-Ab12cd", "python-one-abc12345", "other-one-Abc1234"):
+            self.assertNotIn(identity, encoded)
+        self.assertEqual(collector._sys_tmp_random_tail_feature("static-alpha-report"), "other_tail")
+
     def test_sys_tmp_tree_content_from_an_incomplete_tree_is_a_lower_bound(self):
         sys_tmp = self.base / "tmp"
         (sys_tmp / "unknown-deep").mkdir(parents=True)
@@ -1780,6 +1806,22 @@ class StorageSummaryTests(unittest.TestCase):
                     },
                 },
                 "other_dir_tree_content_crosstab_distinct": 4,
+                "other_dir_tail_features": {
+                    "node_mkdtemp_6": {
+                        "trees": 4, "allocated_bytes": 700000,
+                        "incomplete_trees": 1, "json_files": 8,
+                        "json_allocated_bytes": 600000,
+                    },
+                    "python_tempfile_8": {
+                        "trees": 2, "allocated_bytes": 500000,
+                        "incomplete_trees": 0, "json_files": 3,
+                        "json_allocated_bytes": 450000,
+                    },
+                    "not-a-tail-feature": {
+                        "trees": 99, "allocated_bytes": 999999999,
+                        "json_files": 99, "json_allocated_bytes": 999999999,
+                    },
+                },
                 "tree_scan_entries": 1234,
             },
         }
@@ -1853,6 +1895,16 @@ class StorageSummaryTests(unittest.TestCase):
         self.assertIn("sys_tmp_root_other_dir_tree_content_tuple_ranked=2", context)
         self.assertIn("sys_tmp_root_other_dir_tree_content_tuple_omitted=2", context)
         self.assertIn("sys_tmp_root_other_dir_tree_scan_entries=1234", context)
+        self.assertIn("sys_tmp_tail_feature1=node_mkdtemp_6", context)
+        self.assertIn("sys_tmp_tail_feature1_trees=4", context)
+        self.assertIn("sys_tmp_tail_feature1_bytes=700000", context)
+        self.assertIn("sys_tmp_tail_feature1_json_files=8", context)
+        self.assertIn("sys_tmp_tail_feature1_json_bytes=600000", context)
+        self.assertIn("sys_tmp_tail_feature1_incomplete=1", context)
+        self.assertIn("sys_tmp_tail_feature2=python_tempfile_8", context)
+        self.assertIn("sys_tmp_tail_feature2_json_bytes=450000", context)
+        self.assertIn("sys_tmp_tail_feature_ranked=2", context)
+        self.assertIn("sys_tmp_tail_feature_omitted=0", context)
         self.assertNotIn("not-a-fixed-feature", context)
         self.assertNotIn("not-a-content-category", context)
         self.assertNotIn("not-a-size", context)
