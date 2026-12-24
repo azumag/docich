@@ -1018,7 +1018,23 @@ def _chapter_start_count(count):
     return 6 if count is None else count
 
 
+# Owner 2026-12-24: spare cash is no reason to hire in the speedrun. One hire
+# takes 37 s; g1841 2-9 hired 16+ generals in one visit (10 minutes) toward 32
+# while chapter 3 had fought with ten. Chapter 12 keeps its gather-all plan.
+SPEEDRUN_GENERALS = 12
+
+
+def _speedrun_general_cap(mem):
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    return SPEEDRUN_GENERALS if rta_chart.enabled() and mem.get('chapter') != 12 else None
+
+
 def _recruit_target(mem):
+    target, cap = _uncapped_recruit_target(mem), _speedrun_general_cap(mem)
+    return target if target is None or cap is None else min(target, cap)
+
+
+def _uncapped_recruit_target(mem):
     from docich.hanjuku_speedrun.hanjuku.os_layer.roster import roles
     chapter = mem.get('chapter')
     boss = chart.boss_castle(chapter)
@@ -1096,7 +1112,7 @@ def _stop_unneeded_recruit(mem, shop):
                     and _recruit_wage_hires(mem) > 0)):
             return False
     sufficient = _recruit_sufficient(mem)
-    if sufficient:
+    if sufficient and _speedrun_general_cap(mem) is None:
         # docich#4724: a full roster is not a full army. ch6 23-x held 32
         # generals, gold 9849 and only 50 soldiers, so every sortie left with
         # the same thin army and the chapter ground on. When spare cash covers
