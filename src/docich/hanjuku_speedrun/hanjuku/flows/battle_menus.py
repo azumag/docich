@@ -2568,7 +2568,7 @@ def _carried_card_source(mem, cur):
     elif not planned:
         source = list(kit)
     if _boss_battle(cur):
-        rank = {card: index for index, card in enumerate(reference.CARRY_PRIORITY_CARDS)}
+        rank = {card: index for index, card in enumerate(reference.boss_carry_order())}
         source = [card for _index, card in sorted(
             enumerate(source), key=lambda item: (rank.get(item[1], len(rank)), item[0]))]
     return source

@@ -14,6 +14,8 @@ Sources:
 """
 from __future__ import annotations
 
+import os
+
 from docich.hanjuku_speedrun.hanjuku_egg_reference import general_max_hp, general_debut_chapter
 
 # 切り札 basic stats: the whole gcgx kirihuda.html table (decimal ID 0..31).
@@ -619,6 +621,25 @@ CARRY_PRIORITY_CARDS = ('バルムンク', 'グルミー', 'エンジェリン',
                         'ハリケーン', 'ビッグウェイブ', 'マグネガキン', 'リューキーシ',
                         'ドデカヘー', 'キャトルミュー', 'ゼンマイン', 'ミックミー',
                         'フットバース', 'ノリウツール', 'クースカン', 'バグストーム')
+# スピードラン版のボス専用順 (owner 2026-12-24): gcgx 切り札表の「ボス」ダメージが高い順。
+# 同じ値なら攻撃力半減・状態異常の付く札を先に、自軍を半減させるファバードを後に置く。
+# フットバースは2しか与えないが防御力半減で卵の攻撃が伸びるため、50以上の札の次に1枚だけ。
+# エンジェリン (0ダメージ・卵の回数を戻す) も同じ位置に置く。
+BOSS_CARRY_PRIORITY = (
+    'バルムンク', 'グルミー', 'ハリケーン', 'ビッグウェイブ', 'ファバード', 'キャトルミュー',
+    'マグネガキン', 'ドデカヘー', 'リューキーシ', 'ゼンマイン', 'バグストーム',
+    'フットバース', 'エンジェリン', 'ブンシーン', 'ミックミー',
+    'カンケリン', 'クースカン', 'ブラッキー', 'グリンボー', 'ラピニアール', 'イッテツーン',
+    'ダイチスイム', 'ノリウツール')
+# これより後ろは空き枠を埋めるだけの札で、チャートの予定札を押しのけない。
+BOSS_CARRY_FILLERS = BOSS_CARRY_PRIORITY[BOSS_CARRY_PRIORITY.index('ミックミー') + 1:]
+
+
+def boss_carry_order() -> tuple:
+    """The boss's own card order; the shared one while the speedrun chart is off."""
+    return BOSS_CARRY_PRIORITY if os.environ.get('DOCICH_HANJUKU_RTA_CHART') != '0' else CARRY_PRIORITY_CARDS
+
+
 # ボス以外に使わない札 (owner 2026-11-06: 「バルムンクはボス専用」)。将軍へのダメージは
 # 16しかなく、ボス250・モンスター255が本領なので、通常戦の卵落としや強い札として
 # 携行しても戦闘側の使用直前ゲートが開かない。携行だけして将軍の敗北で失う矛盾を
@@ -661,7 +682,7 @@ def card_carry_allowed(card: str | None, general: str | None) -> bool:
 
 
 def boss_carry_priority_cards(available, general: str | None, slots: int = 3) -> list[str]:
-    """Choose stocked boss-carry copies in ``CARRY_PRIORITY_CARDS`` order.
+    """Choose stocked boss-carry copies in ``boss_carry_order``.
 
     ``available`` is a measured card-name -> copy-count mapping.  Copies of a
     higher-priority card keep their rank before lower cards, and the priority
@@ -674,7 +695,9 @@ def boss_carry_priority_cards(available, general: str | None, slots: int = 3) ->
     # 状態異常・防御半減・自軍半減の札は重ねても効果が伸びず/危険だけ増える。
     # ダメージ・回復札は従来どおり実在庫の複数枚を優先度順に使える。
     single_copy = {'フットバース', 'ノリウツール', 'クースカン', 'バグストーム'}
-    for card in CARRY_PRIORITY_CARDS:
+    if boss_carry_order() is BOSS_CARRY_PRIORITY:
+        single_copy.add('エンジェリン')
+    for card in boss_carry_order():
         if not card_carry_allowed(card, general):
             continue
         try:
