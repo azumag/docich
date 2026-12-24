@@ -21,7 +21,7 @@ import tempfile
 import time
 import unicodedata
 
-from docich.hanjuku_speedrun import hanjuku_scene as scene, hanjuku_scene_story as story
+from docich.hanjuku_speedrun import hanjuku_scene as scene, hanjuku_scene_flow as flow, hanjuku_scene_story as story
 from docich.config import load_global, load_game
 from docich.game_switch import atomic_write_json
 from docich.hanjuku_speedrun.hanjuku_run import append_log
@@ -110,11 +110,13 @@ def checked_request(snapshot):
             or request['seq'] < 1 or scene.stamp(request.get('at')) is None
             or scene.stamp(request.get('expires_at')) is None
             or not 0 < request['expires_at'] - request['at'] <= 60
-            or request.get('scope') not in {'scene', 'history'}
+            or request.get('scope') not in {'scene', 'history', flow.SCOPE}
             or any(not isinstance(request.get(k), str) or not re.fullmatch(r'[a-f0-9]{64}', request[k])
                    for k in ('event_key', 'scene_id', 'epoch_id'))
             or not isinstance(request.get('facts'), list) or not 1 <= len(request['facts']) <= scene.MAX_FACTS
-            or any(not _fact_valid(value) for value in request['facts'])
+            or any(not (flow.fact_valid if flow.is_request(request) else _fact_valid)(value)
+                   for value in request['facts'])
+            or flow.is_request(request) and not request.get('points')
             or len({value['id'] for value in request['facts']}) != len(request['facts'])
             or not story.valid(request)):
         raise SceneError('no_facts')
@@ -166,6 +168,8 @@ def current(g, runtime, expected=None, *, now=None):
 
 def build_prompt(snapshot, recent=()):
     request = checked_request(snapshot)
+    if flow.is_request(request):
+        return flow.prompt(request, recent)
     if request.get('points'):
         return story.prompt(request, recent)
     # No raw OCR, internal free-form reasons, model output, paths or identities.
@@ -211,6 +215,10 @@ def parse_output(output, snapshot):
         raise SceneError('invalid_output')
     text = value['text']
     ids = value['fact_ids']
+    if flow.is_request(request):
+        if not isinstance(text, str) or ids != ['f1'] or not flow.text_valid(text.strip(), request):
+            raise SceneError('invalid_output')
+        return text.strip()
     if (not isinstance(text, str) or not text.strip() or len(text.strip()) > scene.MAX_TEXT
             or not isinstance(ids, list) or not 1 <= len(ids) <= len(facts)
             or any(not isinstance(item, str) for item in ids) or len(set(ids)) != len(ids)
@@ -334,7 +342,8 @@ def generate(g, runtime, snapshot, cfg, prompt):
     def valid(output):
         try:
             text = parse_output(output, snapshot)
-            return not snapshot['request'].get('points') or story.lively(text)
+            return (flow.is_request(snapshot['request']) or not snapshot['request'].get('points')
+                    or story.lively(text))
         except SceneError:
             return False
 
