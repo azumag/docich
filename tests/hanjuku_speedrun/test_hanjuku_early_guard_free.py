@@ -36,13 +36,13 @@ def generals(names):
 @pytest.mark.parametrize('chapter', [1, 2, 3])
 def test_early_chapter_sender_floor_and_source_keep_are_guard_free(chapter):
     mem = memory(chapter)
-    assert chart.GUARD_FREE_CHAPTERS == frozenset({1, 2, 3, 9})
+    assert chart.GUARD_FREE_CHAPTERS == frozenset({1, 2, 3, 6, 9})
     assert chart.guard_free(chapter)
     assert chart.sender_min(chapter) == 1
     assert p.routes.source_keep(mem, 'アルマムーン') == 0
 
 
-@pytest.mark.parametrize('chapter', [4, 5, 6, 7, 8, 10, 11, 12])
+@pytest.mark.parametrize('chapter', [4, 5, 7, 8, 10, 11, 12])
 def test_later_non_corridor_chapters_still_keep_a_defender(chapter):
     mem = {'chapter': chapter}
     assert not chart.guard_free(chapter)
@@ -58,6 +58,16 @@ def test_early_chapter_singleton_sortie_is_not_held_for_source_defender(chapter)
     assert not p._source_spare_missing(order, mem)
     assert p.deploy_step(generals(['ゼウス']), mem) == [p.pad('a')]
     assert not [r for r in mem['_records'] if r.get('decision') == 'sortie_held_source_defender']
+
+
+def test_the_defender_floor_ends_once_the_boss_castle_appeared():
+    mem = {'chapter': 5, 'rta_boss_open': 5}
+    with chart.map_context(mem):
+        assert chart.guard_free()
+        assert chart.sender_min(5) == 1
+        assert not chart.guard_free(7)
+    with chart.map_context({'chapter': 5}):
+        assert not chart.guard_free()
 
 
 def test_chapter_four_singleton_sortie_still_needs_a_defender():

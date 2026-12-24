@@ -81,6 +81,19 @@ def test_an_open_barrier_stays_open_when_a_side_castle_is_lost():
     assert not rta_chart.situation(mem)['boss_open']
 
 
+def test_the_boss_castle_stays_once_every_castle_was_held():
+    normal = [c for c in chart.castles(5) if not chart.is_boss_castle(c) and c != chart.home_castle(5)]
+    mem = {'chapter': 5, 'captured': normal[1:], '_records': []}
+    rta_chart.observe(mem, [])
+    assert 'rta_boss_open' not in mem
+    mem['captured'] = list(normal)
+    rta_chart.observe(mem, [])
+    mem.update(captured=normal[1:], lost=normal[:1])
+    now = [rule['id'] for rule in rta_chart.matched(mem)]
+    assert rta_chart.situation(mem)['boss_open']
+    assert '5-boss-wait' in now and not [i for i in now if i.startswith('5-retake')]
+
+
 def test_an_unread_value_never_satisfies_a_bound():
     now = rta_chart.situation(memory())
     assert not rta_chart.matches({'gold_max': 1000}, now)
