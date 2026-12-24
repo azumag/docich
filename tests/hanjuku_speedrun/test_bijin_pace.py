@@ -44,6 +44,15 @@ def test_a_settled_page_is_turned_once():
     assert got == [[], [], A, [], []]
 
 
+def test_a_turned_page_is_only_retried_after_the_bounded_wait():
+    mem = {'_records': []}
+    got = [prompts.bijin_pace_step(page('「どうしさま'), mem, visitor=True)
+           for _ in range(3 + prompts.BIJIN_PACE_MAX)]
+    assert got[:3] == [[], [], A]
+    assert got[3:-1] == [[]] * (prompts.BIJIN_PACE_MAX - 1)
+    assert got[-1] == A
+
+
 def test_a_blank_page_is_bounded():
     mem = {'_records': []}
     got = [prompts.bijin_pace_step(page(''), mem, visitor=True) for _ in range(prompts.BIJIN_PACE_MAX)]

@@ -434,15 +434,25 @@ def bijin_pace_step(screen: Screen, mem, *, visitor=False):
                      for line in screen.lines if line.y >= 128).strip()
     pace = mem.get('bijin_pace')
     if not isinstance(pace, dict):
-        pace = {'page': None, 'same': 0, 'waits': 0}
+        pace = {'page': None, 'same': 0, 'waits': 0, 'sent': None}
         _record(mem, 'bijin_on_stage', screen=screen.kind, observed_metric={'text': page[-80:]},
                 reason='美女が舞台にいるため、文字が止まるまでAを送らず選択肢を待つ')
+    if page and page == pace.get('sent'):
+        # Do not immediately repeat A on a page already turned; only a bounded
+        # retry recovers a lost press when the exact same page stays on screen.
+        pace['waits'] = int(pace.get('waits') or 0) + 1
+        mem['bijin_pace'] = pace
+        if pace['waits'] < BIJIN_PACE_MAX:
+            return []
+        pace['page'], pace['same'], pace['waits'] = page, 0, 0
+        return [pad('a')]
     pace['same'] = int(pace['same']) + 1 if page == pace['page'] else 0
     pace['page'], pace['waits'] = page, int(pace['waits']) + 1
     mem['bijin_pace'] = pace
     if (page and pace['same'] >= BIJIN_PAGE_SETTLED) or pace['waits'] >= BIJIN_PACE_MAX:
         # After A turns the page, wait for the next page to settle again.
         pace['page'], pace['same'], pace['waits'] = None, 0, 0
+        pace['sent'] = page or None
         return [pad('a')]
     return []
 
