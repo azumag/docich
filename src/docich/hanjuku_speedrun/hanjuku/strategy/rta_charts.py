@@ -362,7 +362,7 @@ RULES = {
         # 第5話: measured_orders(5)。ホームのアルマムーンから4城へ同時出撃し、
         # 取れた城から順に奥へ伸ばす一本道構成。ボスは完熟大魔城の1体だけで、
         # 全通常城制圧後に開く。主人公の攻撃出撃は禁止章なので '*' に任せる。
-        {'id': '5-boss-wait', 'when': {'boss_open': True,
+        {'id': '5-boss-wait', 'when': {'boss_open': True, 'shopped': False,
                                       'stock_short': ('マグネガキン', 'マグネガキン', 'ファバード')},
          'set': {'boss_marches': 0, 'boss_only': True}},
         {'id': '5-boss', 'when': {'boss_open': True},
@@ -431,14 +431,10 @@ RULES = {
         {'id': '5-hands-off', 'when': {},
          'set': {'hold_checks': True, 'hold_moves': True,
                  'month_scan': False, 'house_scan': False,
-                 # マグネガキンはボス専用で通常買い物に出ない。月イチ計画が
-                 # 無いと stock_short が永続し 5-boss-wait がボス出撃を
-                 # 永久に止める（v6mL2実測: ファバード/マグネガキン残0で停滞）。
-                 'month': {'cards': (('マグネガキン', 2), ('ファバード', 10),
-                                     ('ブラッキー', 6), ('クースカン', 4)),
-                           'soldiers': 40},
                  # 10城+ボスを2人ずつ動かすには4人では足りない。消耗が
                  # 進んだ終盤でも出撃元を確保できるよう月イチで補充する。
+                 # month の資金計画は卵回復・値引きを止めて消耗を悪化させる
+                 # ため使わない（v6oL 0/3 vs v6pL 3/3 で第6話到達、2026-12-24）。
                  'full_army': 14}},
     ),
 }
