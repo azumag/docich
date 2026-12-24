@@ -182,7 +182,7 @@ def reading(screen):
         rows = _named_rows(screen, 144, range(39, 152, 16))
         return _reading(screen, 'castle_roster', rows, _hand_cursor(screen, rows or []), scrolling=True)
     if screen.kind == 'card_select':
-        inventory = _measured_card_select(screen)
+        inventory = _measured_card_select(screen, hidden_counts=True)
         if inventory:
             rows = [(160, row['y'], row['card']) for row in inventory['rows']]
             return _reading(screen, 'sortie_cards', rows, (160, inventory['selected_y']), scrolling=True)

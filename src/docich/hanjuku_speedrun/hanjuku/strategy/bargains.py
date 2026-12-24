@@ -129,6 +129,14 @@ def note_card_bought(mem, name, qty):
     mem.setdefault('card_stock', {})[name] = min(count + qty, HOLD_CAP)
 
 
+def row_stock(mem, row):
+    """A list row's count, or what the ledger knows when the count was hidden (None if nothing)."""
+    if not row.get('stock_unread'):
+        return row['stock']
+    known = (mem.get('card_stock') or {}).get(row['card'])
+    return known if type(known) is int and known > 0 else None
+
+
 def note_card_carried(mem, name, shown, taken):
     """The panel row is the ledger after taking ``taken`` copies.
 
