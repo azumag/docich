@@ -445,12 +445,7 @@ RULES = {
         ),
         {'id': '5-hands-off', 'when': {},
          'set': {'hold_checks': True, 'hold_moves': True,
-                 'month_scan': False, 'house_scan': False,
-                 # 10城+ボスを2人ずつ動かすには4人では足りない。消耗が
-                 # 進んだ終盤でも出撃元を確保できるよう月イチで補充する。
-                 # month の資金計画は卵回復・値引きを止めて消耗を悪化させる
-                 # ため使わない（v6oL 0/3 vs v6pL 3/3 で第6話到達、2026-12-24）。
-                 'full_army': 14}},
+                 'month_scan': False, 'house_scan': False}},
     ),
     6: (
         # 第6話: measured_orders(6)。準備の章でボスはハードマン→ハードロボの
@@ -531,10 +526,49 @@ RULES = {
         ),
         {'id': '6-hands-off', 'when': {},
          'set': {'hold_checks': True, 'hold_moves': True,
-                 'month_scan': False, 'house_scan': False,
-                 # 11城+2段ボスを2人ずつ動かすには消耗が激しい。月イチで
-                 # 募集を強める。month 資金計画は第5話と同じく経済を止める
-                 # ため使わない（洞窟商人の貯金と値引き経路を生かす）。
-                 'full_army': 16}},
+                 'month_scan': False, 'house_scan': False}},
     ),
 }
+
+
+KIT = ('ブラッキー', 'クースカン', 'ファバード')
+
+
+def _road(number, home, boss_kit, first, then):
+    """A castle-by-castle chapter: boss first, then the opening, then each next castle.
+
+    ``first`` leaves home at once; ``then`` maps the castle just taken to the
+    next one. Lost castles are retaken only until the boss castle appears.
+    """
+    def send(target, source='*', cards=KIT):
+        return {'general': '*', 'source': source, 'target': target, 'cards': cards}
+    castles = (*first, *(target for _taken, target in then))
+    return (
+        {'id': f'{number}-boss-wait', 'when': {'boss_open': True, 'shopped': False,
+                                               'stock_short': boss_kit},
+         'set': {'boss_marches': 0, 'boss_only': True}},
+        {'id': f'{number}-boss', 'when': {'boss_open': True},
+         'send': (send('ボス', cards=boss_kit),),
+         'set': {'boss_marches': 1, 'boss_only': True}},
+        {'id': f'{number}-open', 'when': {'boss_open': False},
+         'send': tuple(send(target, home) for target in first)},
+        *({'id': f'{number}-next-{n}', 'when': {'captured': (taken,), 'not_captured': (target,),
+                                                'boss_open': False},
+           'send': (send(target),)}
+          for n, (taken, target) in enumerate(then, 1)),
+        *({'id': f'{number}-retake-{n}', 'when': {'lost': (castle,), 'boss_open': False},
+           'send': (send(castle),)}
+          for n, castle in enumerate(castles, 1)),
+        {'id': f'{number}-hands-off', 'when': {},
+         'set': {'hold_checks': True, 'hold_moves': True,
+                 'month_scan': False, 'house_scan': False}},
+    )
+
+
+RULES.update({
+    # 第7話: ランパイア（HP426）。退却するとHPが200戻るので、部隊を続けて送る。
+    7: _road(7, 'アルマムーン', ('マグネガキン', 'マグネガキン', 'ファバード'),
+             ('ベンゴディ', 'レオナール'),
+             (('ベンゴディ', 'フィロメラ'), ('レオナール', 'ロキュータ'), ('ロキュータ', 'リデンブロック'),
+              ('フィロメラ', 'マンシー'), ('リデンブロック', 'プルートー'), ('プルートー', 'ハシオクラム'))),
+})

@@ -564,6 +564,28 @@ def test_the_army_that_arrives_after_the_starting_party_is_read():
     assert rta_chart.hands_off(mem, {**first, 'source': 'オトラント'})
 
 
+def test_generals_who_have_not_arrived_do_not_stop_the_hiring():
+    # Chapter 5 seed 1 (2026-12-24): 21 in the country, five on the map, eight
+    # months without a hire while 450 to 1287G lay unused.
+    from docich.hanjuku_speedrun.hanjuku.os_layer.roster import MAX_GENERALS
+    home = chart.home_castle(5)
+    RUN = {'game': 'hanjuku-speedrun', 'generation': 1, 'lease_id': 'x', 'runtime_id': 'r'}
+
+    def country(total, chapter=5):
+        return {'chapter': chapter, 'month': '4-6', 'tick': 5000, 'captured': ['オトラント'], 'lost': [],
+                '_records': [], 'gold': 800, 'garrison': {home: [chart.HERO], 'オトラント': ['キャンディー']},
+                '_run_identity': RUN, 'country_general_count': {
+                    'count': total, 'scope': [chapter, '4-6'], 'identity': RUN, 'tick': 4990}}
+    assert economy._recruit_headcount(country(21))[:2] == (21, True)
+    assert economy._serving_headcount(country(21))[0] == 2
+    assert economy._recruit_sufficient(country(21)) is False
+    # The game's limit counts everyone, so only the free places are asked for.
+    assert economy._recruit_target(country(MAX_GENERALS - 1)) <= 3
+    assert economy._recruit_sufficient(country(MAX_GENERALS)) is True
+    # One or two missing names are bookkeeping, not an army on its way.
+    assert economy._serving_headcount(country(4))[0] == 4
+
+
 def test_once_the_boss_castle_stands_the_lists_are_read_during_a_march():
     # g1841 2026-12-24 19:40-19:49: five recruits unread at home behind one march.
     mem = {**memory(chapter=5), 'rta_boss_open': 5}

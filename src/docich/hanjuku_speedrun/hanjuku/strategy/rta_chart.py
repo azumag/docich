@@ -473,6 +473,16 @@ PROBE_RETRY = 120       # a list read that a battle broke off is asked again aft
 UNPLACED_MIN = 3        # one or two missing names are ordinary bookkeeping lag
 
 
+def placed_generals(mem) -> set:
+    """Generals known to stand in our castles or to be marching."""
+    from docich.hanjuku_speedrun.hanjuku.state.regions import world as _world
+    from docich.hanjuku_speedrun.hanjuku.strategy import replan
+    owned = replan._owned(mem) & set(chart.castles(mem.get('chapter') or 0))
+    garrison = _world(mem).get('garrison') or {}
+    located = {name for castle in owned for name in replan._known_residents(mem, garrison, castle) or ()}
+    return located | replan._en_route(mem)[0]
+
+
 def hidden_army(mem):
     """The hero's castle, when the list there no longer shows the army.
 
@@ -491,9 +501,7 @@ def hidden_army(mem):
     total = total.get('count') if isinstance(total, dict) else None
     world = _world(mem)
     owned = replan._owned(mem) & set(chart.castles(chapter))
-    garrison = world.get('garrison') or {}
-    located = {name for castle in owned for name in replan._known_residents(mem, garrison, castle) or ()}
-    if type(total) is not int or total - len(located | replan._en_route(mem)[0]) < UNPLACED_MIN:
+    if type(total) is not int or total - len(placed_generals(mem)) < UNPLACED_MIN:
         return None
     castle = orders._hero_station(mem, owned)
     now = int(mem.get('tick') or 0)

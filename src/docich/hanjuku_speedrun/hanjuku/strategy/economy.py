@@ -1045,9 +1045,36 @@ def _speedrun_visit_hires(mem, count, need):
     return min(need, max(SPEEDRUN_GENERALS - count, SPEEDRUN_EXTRA_HIRES))
 
 
+def _serving_headcount(mem):
+    """``_recruit_headcount`` without the generals who have not arrived yet.
+
+    After a chapter change the country counts the whole army of the last one,
+    but only three of them reach our castle a month. A hire stands there at
+    once, so the enough-of-them question is asked about those we can send
+    (chapter 5 seed 1 2026-12-24: 21 counted, five on the map, eight months
+    without a hire at 450 to 1287G).
+    """
+    count, complete, names = _recruit_headcount(mem)
+    from docich.hanjuku_speedrun.hanjuku.os_layer.roster import MAX_GENERALS
+    if complete and type(count) is int and count < MAX_GENERALS and _speedrun_general_cap(mem) is not None:
+        from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+        if rta_chart.active(mem) and (mem.get('chapter') or 0) >= 5:
+            placed = len(rta_chart.placed_generals(mem))
+            if placed and count - placed >= rta_chart.UNPLACED_MIN:
+                return placed, complete, names
+    return count, complete, names
+
+
 def _recruit_target(mem):
     target, cap = _uncapped_recruit_target(mem), _speedrun_general_cap(mem)
-    return target if target is None or cap is None else min(target, cap)
+    if target is None or cap is None:
+        return target
+    # The game holds 32 in all, the ones still on their way included.
+    from docich.hanjuku_speedrun.hanjuku.os_layer.roster import MAX_GENERALS
+    total, serving = _recruit_headcount(mem)[0], _serving_headcount(mem)[0]
+    if type(total) is int and type(serving) is int and serving < total:
+        cap = min(cap, serving + MAX_GENERALS - total)
+    return min(target, cap)
 
 
 def _uncapped_recruit_target(mem):
@@ -1091,7 +1118,7 @@ def _uncapped_recruit_target(mem):
 
 
 def _recruit_sufficient(mem):
-    count, complete, names = _recruit_headcount(mem)
+    count, complete, names = _serving_headcount(mem)
     target = _recruit_target(mem)
     from docich.hanjuku_speedrun.hanjuku.os_layer.roster import MAX_GENERALS
     # At the cap no recruit can be placed: the missing visible names are not a
@@ -1111,7 +1138,7 @@ def _stop_unneeded_recruit(mem, shop):
         return True
     if _batch_continuing(shop) or shop.get('rta_recruit'):
         return False  # preserve the initial shortage across a paid batch
-    count, complete, _ = _recruit_headcount(mem)
+    count, complete, _ = _serving_headcount(mem)
     if count is None:
         count = _garrison_lower_bound(mem)
     gold = mem.get('gold')
@@ -1163,7 +1190,7 @@ def _stop_unneeded_recruit(mem, shop):
 
 
 def _recruit_shortage(mem):
-    count, complete, names = _recruit_headcount(mem)
+    count, complete, names = _serving_headcount(mem)
     if count is None:
         # Owner 2026-11-06: the month's first menu runs before the national
         # status read; the garrison still proves a shortage (lower bound).
