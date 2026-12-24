@@ -651,9 +651,10 @@ class HostMetricsBudgetTests(HostMetricsFixture):
         self.assertLessEqual(len(text.encode("utf-8")),
                              collector.HARD_JSON_BYTES)
         for key in collector._HARD_DROP_ORDER:
-            self.assertEqual(payload[key],
-                             {"status": "output_omitted",
-                              "reason": "hard_ceiling"}, key)
+            expected = {"status": "output_omitted", "reason": "hard_ceiling"}
+            if key == "ai":
+                expected["recent_events_omitted"] = True
+            self.assertEqual(payload[key], expected, key)
         # The filler forced every reviewed section out; the pathological
         # fallback then keeps only ``meta`` (the envelope still identifies the
         # deployed SHA) instead of returning a document the gateway rejects.
