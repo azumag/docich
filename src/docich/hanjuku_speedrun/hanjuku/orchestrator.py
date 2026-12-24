@@ -1381,6 +1381,39 @@ def _boss_window_blind_a_guard(mem):
     return False
 
 
+STUCK_TEXT_OBSERVATIONS = 7   # below PHASE_A_ESCAPE_MAX: A before that owner's B
+
+
+def stuck_text_advance_step(screen, mem, actions):
+    """One A for a readable line with nothing to choose that no owner advances.
+
+    g1841 2026-12-24 17:39: the story after the last 四季王 still carried the
+    boss-entry window. The three bounded presses were spent while the summon
+    pacing withheld each of them, then the line got nothing but B for two
+    minutes. Count only what was really planned, and never run out: with
+    nothing to choose, only A moves such a page.
+    """
+    # The puppet on the story's TV reads as a hand: without a menu row and
+    # without a question there is still nothing it could choose.
+    choice = screen.hand is not None and (screen.menu_rows or '?' in (screen.text or '') or '？' in (screen.text or ''))
+    if screen.kind != 'text' or not screen.text or choice or not _boss_window_blind_a_guard(mem):
+        mem.pop('stuck_text', None)
+        return None
+    if _single_pad(actions, 'a'):
+        mem.pop('stuck_text', None)
+        return None
+    watch = mem.get('stuck_text')
+    n = watch['n'] + 1 if isinstance(watch, dict) and watch.get('text') == screen.text else 1
+    if n < STUCK_TEXT_OBSERVATIONS:
+        mem['stuck_text'] = {'text': screen.text, 'n': n}
+        return None
+    mem.pop('stuck_text', None)
+    decision_log._record(mem, 'stuck_text_advance', screen=screen.kind,
+                         observed_metric={'observations': n, 'text': screen.text[:40]},
+                         reason='選択肢のない同じ文面がAの入力なしで続いたため、Aを1回送って進める')
+    return [pad('a')]
+
+
 # A map with no cursor sprite cannot be steered: nav_step has no cell to read
 # and map_step plans no input, so the generic no-input gate only moves the
 # screen after NO_INPUT_HOLD_MAX observations (~150 s at the 1.5 s interval).
@@ -3335,6 +3368,9 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
                                         'frame_sha256':digest},
                        reason='イベント会話が同一文面のまま他担当の待機で止まっているため、Aで会話を進める')
         actions=[pad('a')]
+    stuck_text = stuck_text_advance_step(screen, mem, actions)
+    if stuck_text is not None:
+        actions = stuck_text
     # 保留の廃止: a screen that froze while we planned no input must not stay
     # that way. The streak counts only observations whose frame digest is one of
     # the two most recent distinct images -- the same evidence
