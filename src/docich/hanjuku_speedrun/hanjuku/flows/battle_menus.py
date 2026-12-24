@@ -2235,6 +2235,13 @@ def summon_dialogue_pace(screen, mem, phase, kind, actions, digest):
     seen = mem.get('summon_dialogue')
     previous_key = seen.get('key') if isinstance(seen, dict) else None
     if _summon_fast_forward_text(screen, previous_key, key):
+        # docich#7901: タイプライタ・演出文の早送りAは設計上の所有者ある入力だが、
+        # 記録を書かないため blind_a_streak の検出器が「読めない画面の無審査A」と
+        # 誤計数した（boss_window で20連打の起票）。白兵パワー連打と同じく発火ごとに
+        # 所有者を記録し、監査が意図的な早送りと無所属の連打を分けられるようにする。
+        _record(mem, 'summon_dialogue_fast_forward',
+                **_battle_labels(battle if isinstance(battle, dict) else {}),
+                reason='召喚戦のタイプライタ・演出文と分かるページのため、所有者としてA長押しで早送りする')
         mem['summon_dialogue'] = {'key': key, 'looks': 1}
         return [hold_a(BATTLE_TEXT_HOLD_A_FRAMES)]
     looks = (seen['looks'] + 1 if isinstance(seen, dict) and seen.get('key') == key
