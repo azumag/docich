@@ -244,7 +244,9 @@ def _drive(mem, monkeypatch):
         looks += 1
         buttons = [a['buttons'][0] for a in actions if a['type'] == 'pad']
         if 'a' in buttons:
-            assert buttons == ['a']          # never chained to a move
+            assert buttons == ['a', 'a']     # never chained to a move
+            again = shop_step(screen, mem)   # a refusal must stay readable
+            assert [a['type'] for a in again] == ['pad']
             return looks, at
         assert len(buttons) <= commands.MERCHANT_LIST_BATCH_MAX
         at = (at + sum(1 if b == 'down' else -1 for b in buttons)) % len(NAMES)
