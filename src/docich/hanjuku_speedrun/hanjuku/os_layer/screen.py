@@ -805,7 +805,7 @@ class Screen:
     egg_rows: list[EggRow] = field(default_factory=list)
     # (味方, 敵) の兵士数。読めない側は None、フィールド計測なしは全体で None。
     field_soldiers: tuple[int | None, int | None] | None = None
-    melee_front: int | None = None     # x midway between the two armies' front ranks
+    melee_fronts: tuple[int, int] | None = None   # sprite X of the enemy's and our front rank
     enemy_skull_army: bool = False      # field_soldiers[1] counts skulls only, no general
     # ぶつかり合いの連打ゲージ実測 (敵側・味方側)。パネルが無い時は空。
     clash_gauges: list[ClashGauge] = field(default_factory=list)
@@ -1188,12 +1188,12 @@ MELEE_MIN_INK, MELEE_MAX_INK = 24, 900
 _TEAM_INKS = tuple({bytes(tone): None for tone in colors} for colors in SOLDIER_TEAM_COLORS)
 
 
-def _melee_front(frame: Frame) -> int | None:
-    """Where the armies meet: the middle between both front ranks.
+def _melee_fronts(frame: Frame) -> tuple[int, int] | None:
+    """Left edges of both front ranks, in the game's own X (48 and 200 at the start).
 
     The enemy comes from the left, we from the right, and HP falls when a
     general is thrown against his own wall. Owner 2026-12-24: the position
-    decides as much as the HP. Measured on g1841: 131 at the start, 106 -> 60
+    decides as much as the HP. The middle on g1841: 131 at the start, 106 -> 60
     while キャラウェイ went 40 -> 8. By eye about 170 while アンディーブ took
     ジェラート from 49 to 23.
     """
@@ -1213,7 +1213,7 @@ def _melee_front(frame: Frame) -> int | None:
     if any(not MELEE_MIN_INK <= len(xs) <= MELEE_MAX_INK for xs in (ours, theirs)):
         return None
     # Quantiles: a soldier knocked out of the ranks flies across the field.
-    return (theirs[len(theirs) * 9 // 10] + ours[len(ours) // 10]) // 2
+    return theirs[len(theirs) * 9 // 10] - 13, ours[len(ours) // 10] - 2
 
 
 def _enemy_field_soldiers(frame: Frame, skulls_seen: list | None = None) -> int | None:
@@ -2001,7 +2001,7 @@ def parse(frame: Frame, *, phase: str | None = None) -> Screen:
     if screen.battle is not None:
         # 召喚メニューのフレームでは _battle() は None (敵側は兵士ではなく
         # 召喚獣なので上書きしない)。読み取りは直近の通常戦闘フレームのもの。
-        screen.melee_front = _melee_front(frame)
+        screen.melee_fronts = _melee_fronts(frame)
         screen.field_soldiers = _field_soldiers(frame)
         screen.clash_gauges = [g for g in (_clash_gauge(frame, side)
                                            for side in ('enemy', 'ally')) if g]

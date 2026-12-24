@@ -1,6 +1,8 @@
 """Owner 2026-12-24: who is pushing whom decides a melee too (v2239)."""
 import pytest
 
+from docich.hanjuku_speedrun.hanjuku_egg_reference import EggTriggers, THOUGHT_TRIGGERS
+from docich.hanjuku_speedrun.hanjuku.flows import battle as flow
 from docich.hanjuku_speedrun.hanjuku.judgment import battle
 from docich.hanjuku_speedrun.hanjuku.os_layer import screen
 from docich.hanjuku_speedrun.hanjuku.os_layer.pixels import Frame
@@ -27,10 +29,9 @@ def _field(enemy_x, ally_x, stray=None):
 
 
 def test_the_front_is_read_from_the_floor():
-    assert abs(screen._melee_front(_field(55, 202)) - 132) <= 2
-    assert screen._melee_front(_field(10, 104)) < 70
-    assert abs(screen._melee_front(_field(55, 202, stray=230)) - 132) <= 2     # knocked out of the ranks
-    assert screen._melee_front(_field(None, 202)) is None
+    assert screen._melee_fronts(_field(54, 202)) == (48, 200)
+    assert screen._melee_fronts(_field(54, 202, stray=230)) == (48, 200)     # knocked out of the ranks
+    assert screen._melee_fronts(_field(None, 202)) is None
 
 
 def _fight(**now):
@@ -50,6 +51,39 @@ def test_standing_at_our_own_wall_is_not_winning():
     assert not battle._winning_trade({**ahead, 'melee_front': 170})
 
 
-@pytest.mark.parametrize('chapter,front,free', [(5, 131, True), (5, 100, False), (5, None, False), (12, 131, False)])
-def test_mash_while_the_enemy_is_far_from_his_egg_line(chapter, front, free):
-    assert battle._clash_egg_out_of_reach({'chapter': chapter}, {'melee_front': front}) is free
+def _risk(thought, fronts, hp, chapter=5):
+    cur = {'ally': 'ヘスティア', 'enemy': 'エシャロット', 'enemy_hp': hp, 'melee_fronts': fronts}
+    return battle._egg_push_risk({'chapter': chapter}, cur, THOUGHT_TRIGGERS[thought])
+
+
+def test_the_start_is_free_and_his_line_is_not():
+    assert _risk(1, (48, 200), 23)['risk'] is None
+    assert _risk(1, (20, 100), 23)['risk'] == 'clash'
+    # The line moves with the chapter: 36 in the first, 80 in the last.
+    assert _risk(1, (48, 120), 23, chapter=1)['risk'] is None
+    assert _risk(1, (48, 120), 23, chapter=12)['risk'] == 'clash'
+
+
+def test_a_wall_type_minds_the_hp_left_after_the_wall():
+    hit = 23 - 4 - _risk(2, (30, 120), 23)['hp_after_wall']
+    assert _risk(2, (30, 120), hit + 4 + 9)['risk'] is None          # 9 left: neither low nor a multiple of 4
+    assert _risk(2, (30, 120), hit + 4 + 12)['risk'] == 'wall'       # a multiple of 4
+    assert _risk(2, (30, 120), hit + 4 + 7)['risk'] == 'wall'        # under chapter + 3
+    assert _risk(2, (30, 120), hit + 4)['risk'] is None              # the wall kills him
+    assert _risk(2, (48, 200), hit + 4 + 12)['contact_x'] > 90
+
+
+def test_unknown_facts_leave_the_blind_rule_in_charge():
+    assert _risk(1, None, 23) is None
+    assert battle._egg_push_risk({'chapter': 5}, {'ally': 'ヘスティア', 'enemy': 'キャラウェイ', 'enemy_hp': 20,
+                                                  'melee_fronts': (48, 200)}, EggTriggers(False)) is None
+
+
+def test_the_hold_near_his_line_is_bounded():
+    mem = {'chapter': 5, 'tick': 1}
+    cur = {'ally': 'ヘスティア', 'enemy': 'エシャロット', 'side': 'attack', 'start_ally_hp': 25, 'start_enemy_hp': 46,
+           'ally_hp': 25, 'enemy_hp': 23, 'melee_fronts': (20, 100)}
+    looks = [bool(flow._melee_step(mem, cur)) for _ in range(flow.EGG_ZONE_HOLD_LIMIT + 1)]
+    assert looks == [False] * flow.EGG_ZONE_HOLD_LIMIT + [True]
+    cur.update(egg_zone_holds=0, melee_fronts=(48, 200))
+    assert flow._melee_step(mem, cur)
