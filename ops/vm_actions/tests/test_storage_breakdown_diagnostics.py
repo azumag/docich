@@ -734,7 +734,11 @@ class StorageBreakdownTests(unittest.TestCase):
 
         self.assertEqual(row["trees"], 2)
         self.assertEqual(row["referenced_trees"], 1)
+        self.assertEqual(row["process_scope"], "same_user")
         self.assertTrue(row["scan_complete"])
+        feature = census["other_dir_tail_features"]["python_tempfile_8"]
+        self.assertEqual(feature["same_user_trees"], 2)
+        self.assertEqual(feature["same_user_allocated_bytes"], feature["allocated_bytes"])
         self.assertGreater(row["referenced_allocated_bytes"], 0)
         self.assertLess(row["referenced_allocated_bytes"], row["allocated_bytes"])
         encoded = json.dumps(census)
@@ -752,6 +756,28 @@ class StorageBreakdownTests(unittest.TestCase):
         self.assertFalse(row["scan_complete"])
         self.assertEqual(row["trees"], 1)
         self.assertEqual(row["referenced_trees"], 0)
+
+    def test_same_user_reference_scope_skips_foreign_processes_without_incomplete(self):
+        sys_tmp = self.base / "tmp"
+        root = sys_tmp / "probe-one-abc12345"
+        self.write(root / "data.json", 256)
+        proc = self.base / "proc"
+        process = proc / "1234"
+        process.mkdir(parents=True)
+        (process / "cmdline").write_bytes(b"python\0" + os.fsencode(root) + b"\0")
+        root_bytes = os.fsencode(root)
+
+        foreign_refs, foreign_complete = collector._sys_tmp_reference_scan(
+            [root_bytes], proc_root=proc, max_proc_fds=100,
+            own_pid=os.getpid(), euid=os.geteuid() + 1,
+            same_user_only=True)
+        same_refs, same_complete = collector._sys_tmp_reference_scan(
+            [root_bytes], proc_root=proc, max_proc_fds=100,
+            own_pid=os.getpid(), euid=os.geteuid(),
+            same_user_only=True)
+
+        self.assertEqual((foreign_refs, foreign_complete), (set(), True))
+        self.assertEqual((same_refs, same_complete), ({root_bytes}, True))
 
     def test_sys_tmp_root_json_name_features_are_fixed_shapes_without_identity(self):
         sys_tmp = self.base / "tmp"
@@ -2025,6 +2051,7 @@ class StorageSummaryTests(unittest.TestCase):
                 "other_dir_tail_features": {
                     "node_mkdtemp_6": {
                         "trees": 4, "allocated_bytes": 700000,
+                        "same_user_trees": 3, "same_user_allocated_bytes": 600000,
                         "incomplete_trees": 1, "json_files": 8,
                         "json_allocated_bytes": 600000,
                         "exact_json_root_files": 6,
@@ -2041,6 +2068,7 @@ class StorageSummaryTests(unittest.TestCase):
                     },
                     "python_tempfile_8": {
                         "trees": 2, "allocated_bytes": 500000,
+                        "same_user_trees": 2, "same_user_allocated_bytes": 500000,
                         "incomplete_trees": 0, "json_files": 3,
                         "json_allocated_bytes": 450000,
                         "exact_json_root_files": 1,
@@ -2060,11 +2088,13 @@ class StorageSummaryTests(unittest.TestCase):
                         "trees": 2, "allocated_bytes": 500000,
                         "referenced_trees": 1, "referenced_allocated_bytes": 300000,
                         "scan_complete": True,
+                        "process_scope": "same_user",
                     },
                     "node_mkdtemp_6": {
                         "trees": 99, "allocated_bytes": 999999999,
                         "referenced_trees": 99, "referenced_allocated_bytes": 999999999,
                         "scan_complete": True,
+                        "process_scope": "same_user",
                     },
                 },
                 "other_dir_root_json_name_crosstab": {
@@ -2198,6 +2228,8 @@ class StorageSummaryTests(unittest.TestCase):
         self.assertIn("sys_tmp_tail_feature1_json_files=8", context)
         self.assertIn("sys_tmp_tail_feature1_json_bytes=600000", context)
         self.assertIn("sys_tmp_tail_feature1_incomplete=1", context)
+        self.assertIn("sys_tmp_tail_feature1_same_user_trees=3", context)
+        self.assertIn("sys_tmp_tail_feature1_same_user_bytes=600000", context)
         self.assertIn("sys_tmp_tail_feature1_exact_json_root_files=6", context)
         self.assertIn("sys_tmp_tail_feature1_exact_json_root_bytes=500000", context)
         self.assertIn("sys_tmp_tail_feature1_exact_json_depth1_files=2", context)
@@ -2223,6 +2255,7 @@ class StorageSummaryTests(unittest.TestCase):
         self.assertIn("sys_tmp_tail_feature_ranked=2", context)
         self.assertIn("sys_tmp_tail_feature_omitted=0", context)
         self.assertIn("sys_tmp_tail_reference1=python_tempfile_8", context)
+        self.assertIn("sys_tmp_tail_reference1_scope=same_user", context)
         self.assertIn("sys_tmp_tail_reference1_complete=1", context)
         self.assertIn("sys_tmp_tail_reference1_trees=2", context)
         self.assertIn("sys_tmp_tail_reference1_bytes=500000", context)

@@ -1870,8 +1870,11 @@ game・corner・match語彙の `token_*`、または
 このshapeも生成元の証明ではなく、衝突しうる lexical 分類です。
 
 `python_tempfile_8` family については、tree pathを保持せず `/proc` の cmdline/cwd/fd参照だけを走査し、
-live processがrootを参照しているかを fixed count/bytes で集計します。alert context では
-`sys_tmp_tail_reference<N>` / `_complete` / `_trees` / `_bytes` / `_referenced_trees` /
+live processがrootを参照しているかを fixed count/bytes で集計します。対象processはdiagnostics実行者と
+同じuidに限定した `same_user` scopeで、他uidのcmdlineまで読むことはしません。tail family rowには
+root entryがdiagnostics実行者と同じuidの `_same_user_trees` / `_same_user_bytes` も出し、
+参照scanの対象外だった可能性を固定countで切り分けます。alert context では
+`sys_tmp_tail_reference<N>` / `_scope` / `_complete` / `_trees` / `_bytes` / `_referenced_trees` /
 `_referenced_bytes` / `_unreferenced_trees` だけを出し、pid・argv・path・fd対象は出しません。
 正の参照はlive processとの関連を示しますが、0件は writer終了の証明ではありません
 （writerはrootをopenし続けず、argvにもpathを残さないため）。scan不能時は `_complete=0` で
