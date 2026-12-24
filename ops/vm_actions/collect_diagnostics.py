@@ -1364,6 +1364,7 @@ SYS_TMP_ROOT_DIR_TREE_ALLOCATED_BUCKETS = (
 SYS_TMP_ROOT_DIR_TREE_SCAN_TOTAL_ENTRIES = 50000
 SYS_TMP_ROOT_DIR_TREE_SCAN_PER_DIR_ENTRIES = 5000
 SYS_TMP_ROOT_DIR_CROSSTAB_KEEP = 12
+SYS_TMP_ROOT_DIR_CONTENT_DETAIL_KEEP = 3
 _SYS_TMP_UUID_LIKE_RE = re.compile(
     r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-"
     r"[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\Z")
@@ -1554,6 +1555,17 @@ def _scan_sys_tmp_dir_tree_bounded(path, *, max_entries, remaining_entries, cont
                             category, {"files": 0, "allocated_bytes": 0})
                         item["files"] += 1
                         item["allocated_bytes"] += charged
+                        size_bucket = _sys_tmp_root_file_allocated_bucket(charged)
+                        sizes = item.setdefault("size_buckets", {}).setdefault(
+                            size_bucket, {"files": 0, "allocated_bytes": 0})
+                        sizes["files"] += 1
+                        sizes["allocated_bytes"] += charged
+                        if category == "json_like":
+                            extension = entry.name.rsplit(".", 1)[-1].lower()
+                            extensions = item.setdefault("json_extensions", {}).setdefault(
+                                extension, {"files": 0, "allocated_bytes": 0})
+                            extensions["files"] += 1
+                            extensions["allocated_bytes"] += charged
                     if stat.S_ISLNK(st.st_mode):
                         continue
                     if stat.S_ISDIR(st.st_mode):
@@ -1579,6 +1591,9 @@ def _scan_sys_tmp_root_census(path, *, now=None):
     exact distinct counts. Content rows count regular files and allocated
     bytes observed inside the trees; rows from incomplete trees are lower
     bounds and carry ``incomplete_trees`` rather than pretending to be exact.
+    Exact JSON extension and allocated-size distributions are kept only for
+    the byte-heaviest ``SYS_TMP_ROOT_DIR_CONTENT_DETAIL_KEEP`` content rows so
+    the diagnostics envelope remains bounded.
     """
     result = {"scan_complete": True,
               "total_count": 0,
@@ -1671,6 +1686,20 @@ def _scan_sys_tmp_root_census(path, *, now=None):
                         item["trees"] += 1
                         if not tree_complete:
                             item["incomplete_trees"] += 1
+                        for bucket, bucket_item in (content_item.get("size_buckets") or {}).items():
+                            if bucket not in SYS_TMP_ROOT_FILE_ALLOCATED_BUCKETS or not isinstance(bucket_item, dict):
+                                continue
+                            sizes = item.setdefault("size_buckets", {}).setdefault(
+                                bucket, {"files": 0, "allocated_bytes": 0})
+                            sizes["files"] += bucket_item.get("files", 0)
+                            sizes["allocated_bytes"] += bucket_item.get("allocated_bytes", 0)
+                        for extension, extension_item in (content_item.get("json_extensions") or {}).items():
+                            if extension not in {"json", "jsonl", "ndjson"} or not isinstance(extension_item, dict):
+                                continue
+                            extensions = item.setdefault("json_extensions", {}).setdefault(
+                                extension, {"files": 0, "allocated_bytes": 0})
+                            extensions["files"] += extension_item.get("files", 0)
+                            extensions["allocated_bytes"] += extension_item.get("allocated_bytes", 0)
                 elif shape == "other_file":
                     feature = _sys_tmp_root_other_file_feature(entry.name)
                     features = result["other_file_features"]
@@ -1695,8 +1724,14 @@ def _scan_sys_tmp_root_census(path, *, now=None):
         content_crosstab.items(),
         key=lambda item: (-item[1]["allocated_bytes"], -item[1]["files"], item[0]))
     result["other_dir_tree_content_crosstab_distinct"] = len(content_ranked)
-    result["other_dir_tree_content_crosstab"] = dict(
-        content_ranked[:SYS_TMP_ROOT_DIR_CROSSTAB_KEEP])
+    kept_content = []
+    for index, row in enumerate(content_ranked[:SYS_TMP_ROOT_DIR_CROSSTAB_KEEP]):
+        key, item = row
+        if index >= SYS_TMP_ROOT_DIR_CONTENT_DETAIL_KEEP:
+            item = {field: value for field, value in item.items()
+                    if field not in {"size_buckets", "json_extensions"}}
+        kept_content.append((key, item))
+    result["other_dir_tree_content_crosstab"] = dict(kept_content)
     return result
 
 

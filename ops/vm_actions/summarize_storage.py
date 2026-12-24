@@ -161,6 +161,7 @@ SYS_TMP_ROOT_OTHER_FILE_FEATURES = frozenset({
 })
 SYS_TMP_ROOT_FEATURE_RANK_LIMIT = 3
 SYS_TMP_ROOT_CROSSTAB_RANK_LIMIT = 3
+SYS_TMP_ROOT_JSON_EXTENSIONS = ("json", "jsonl", "ndjson")
 SYS_TMP_ROOT_AGE_BUCKETS = (
     "future",
     "lt_1h",
@@ -494,13 +495,13 @@ def render(data):
             trees = _uint(item, "trees")
             incomplete_trees = _uint(item, "incomplete_trees")
             if files or allocated:
-                content_tuples.append((key, files, allocated, trees, incomplete_trees))
+                content_tuples.append((key, files, allocated, trees, incomplete_trees, item))
         content_tuples.sort(key=lambda item: (-item[2], -item[1], item[0]))
         content_distinct = _uint(root_census, "other_dir_tree_content_crosstab_distinct")
         parts.append(
             f"sys_tmp_root_other_dir_tree_content_tuple_distinct={content_distinct}")
         rank = 0
-        for key, files, allocated, trees, incomplete_trees in content_tuples[:SYS_TMP_ROOT_CROSSTAB_RANK_LIMIT]:
+        for key, files, allocated, trees, incomplete_trees, item in content_tuples[:SYS_TMP_ROOT_CROSSTAB_RANK_LIMIT]:
             rank += 1
             parts.append(f"sys_tmp_root_other_dir_tree_content_tuple{rank}={key}")
             parts.append(f"sys_tmp_root_other_dir_tree_content_tuple{rank}_files={files}")
@@ -508,6 +509,32 @@ def render(data):
             parts.append(f"sys_tmp_root_other_dir_tree_content_tuple{rank}_trees={trees}")
             parts.append(
                 f"sys_tmp_root_other_dir_tree_content_tuple{rank}_incomplete_trees={incomplete_trees}")
+            if rank != 1:
+                continue
+            size_buckets = item.get("size_buckets")
+            size_buckets = size_buckets if isinstance(size_buckets, dict) else {}
+            for bucket in SYS_TMP_ROOT_FILE_ALLOCATED_BUCKETS:
+                bucket_item = size_buckets.get(bucket)
+                bucket_item = bucket_item if isinstance(bucket_item, dict) else {}
+                parts.append(
+                    f"sys_tmp_root_other_dir_tree_content_tuple1_size_{bucket}_files="
+                    f"{_uint(bucket_item, 'files')}")
+                parts.append(
+                    f"sys_tmp_root_other_dir_tree_content_tuple1_size_{bucket}_bytes="
+                    f"{_uint(bucket_item, 'allocated_bytes')}")
+            if not key.endswith("|json_like"):
+                continue
+            extensions = item.get("json_extensions")
+            extensions = extensions if isinstance(extensions, dict) else {}
+            for extension in SYS_TMP_ROOT_JSON_EXTENSIONS:
+                extension_item = extensions.get(extension)
+                extension_item = extension_item if isinstance(extension_item, dict) else {}
+                parts.append(
+                    f"sys_tmp_root_other_dir_tree_content_tuple1_ext_{extension}_files="
+                    f"{_uint(extension_item, 'files')}")
+                parts.append(
+                    f"sys_tmp_root_other_dir_tree_content_tuple1_ext_{extension}_bytes="
+                    f"{_uint(extension_item, 'allocated_bytes')}")
         parts.append(f"sys_tmp_root_other_dir_tree_content_tuple_ranked={rank}")
         parts.append(
             f"sys_tmp_root_other_dir_tree_content_tuple_omitted={max(0, content_distinct - rank)}")

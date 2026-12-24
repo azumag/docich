@@ -1818,9 +1818,14 @@ feature に加えて、byte順の上位 feature も `sys_tmp_root_other_dir_feat
 `no_extension` / `hidden` / `other_extension`）へ集計し、root name feature との
 `feature|category` histogram として返します。ファイル名や tree 識別子は出しません。
 1つのtree内では hardlinkされた同じinodeを1回だけ数え、incomplete tree由来の行は
-観測できた範囲の lower bound として `incomplete_trees` を伴います。alert context では
-byte順の上位最大3件だけを `sys_tmp_root_other_dir_tree_content_tuple<N>` /
-`_files` / `_bytes` / `_trees` / `_incomplete_trees` として投影します。
+観測できた範囲の lower bound として `incomplete_trees` を伴います。diagnostics では
+byte順上位3件のcontent rowにだけ、固定allocated-size bucket分布と、`json_like`では
+exact extension（`json` / `jsonl` / `ndjson`）の固定分布を保持します。これらも同じ
+lower boundです。alert context ではbyte順の上位最大3件だけを
+`sys_tmp_root_other_dir_tree_content_tuple<N>` / `_files` / `_bytes` / `_trees` /
+`_incomplete_trees` として投影し、上位1件についてだけ `_size_<bucket>_files` /
+`_size_<bucket>_bytes` と、`json_like`なら `_ext_<json|jsonl|ndjson>_files` /
+`_ext_<json|jsonl|ndjson>_bytes` を投影します。
 
 ### `/tmp` reviewed artifact pre-candidates（#7108）
 

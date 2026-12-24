@@ -589,6 +589,9 @@ class StorageBreakdownTests(unittest.TestCase):
             self.assertEqual(item["trees"], 1)
             self.assertEqual(item["incomplete_trees"], 0)
             self.assertGreater(item["allocated_bytes"], 0)
+        detailed = [key for key, item in census["other_dir_tree_content_crosstab"].items()
+                    if "size_buckets" in item or "json_extensions" in item]
+        self.assertEqual(len(detailed), 3)
         self.assertEqual(census["tree_scan_entries"], 16)
         self.assertEqual(sum(census["other_file_allocated_buckets"].values()), 9)
         encoded = json.dumps(result)
@@ -636,6 +639,14 @@ class StorageBreakdownTests(unittest.TestCase):
         self.assertEqual(rows["kebab_alnum_tail|media"]["files"], 2)
         self.assertEqual(rows["kebab_alnum_tail|media"]["trees"], 2)
         self.assertEqual(rows["kebab_alnum_tail|json_like"]["files"], 1)
+        json_row = rows["kebab_alnum_tail|json_like"]
+        self.assertEqual(json_row["json_extensions"]["json"]["files"], 1)
+        self.assertEqual(json_row["size_buckets"]["4k_1m"]["files"], 1)
+        self.assertEqual(sum(item["files"] for item in json_row["size_buckets"].values()), json_row["files"])
+        self.assertEqual(sum(item["allocated_bytes"] for item in json_row["size_buckets"].values()),
+                         json_row["allocated_bytes"])
+        self.assertEqual(sum(item["files"] for item in json_row["json_extensions"].values()), json_row["files"])
+        self.assertNotIn("json_extensions", rows["kebab_alnum_tail|media"])
         self.assertEqual(rows["kebab_alnum_tail|no_extension"]["files"], 1)
         self.assertEqual(rows["kebab_alnum_tail|media"]["incomplete_trees"], 0)
         self.assertGreaterEqual(
@@ -1740,9 +1751,20 @@ class StorageSummaryTests(unittest.TestCase):
                 },
                 "other_dir_tree_crosstab_distinct": 5,
                 "other_dir_tree_content_crosstab": {
-                    "kebab_alnum_tail|media": {
+                    "kebab_alnum_tail|json_like": {
                         "files": 10, "allocated_bytes": 800000,
                         "trees": 2, "incomplete_trees": 1,
+                        "size_buckets": {
+                            "4k_1m": {"files": 7, "allocated_bytes": 100000},
+                            "1m_16m": {"files": 2, "allocated_bytes": 200000},
+                            "gte_16m": {"files": 1, "allocated_bytes": 500000},
+                            "not-a-size": {"files": 99, "allocated_bytes": 999999999},
+                        },
+                        "json_extensions": {
+                            "json": {"files": 9, "allocated_bytes": 750000},
+                            "ndjson": {"files": 1, "allocated_bytes": 50000},
+                            "not-an-extension": {"files": 99, "allocated_bytes": 999999999},
+                        },
                     },
                     "hidden|archive": {
                         "files": 3, "allocated_bytes": 400000,
@@ -1813,17 +1835,28 @@ class StorageSummaryTests(unittest.TestCase):
         self.assertIn("sys_tmp_root_other_dir_tree_tuple_ranked=3", context)
         self.assertIn("sys_tmp_root_other_dir_tree_tuple_omitted=2", context)
         self.assertIn("sys_tmp_root_other_dir_tree_content_tuple_distinct=4", context)
-        self.assertIn("sys_tmp_root_other_dir_tree_content_tuple1=kebab_alnum_tail|media", context)
+        self.assertIn("sys_tmp_root_other_dir_tree_content_tuple1=kebab_alnum_tail|json_like", context)
         self.assertIn("sys_tmp_root_other_dir_tree_content_tuple1_files=10", context)
         self.assertIn("sys_tmp_root_other_dir_tree_content_tuple1_bytes=800000", context)
         self.assertIn("sys_tmp_root_other_dir_tree_content_tuple1_trees=2", context)
         self.assertIn("sys_tmp_root_other_dir_tree_content_tuple1_incomplete_trees=1", context)
+        self.assertIn("sys_tmp_root_other_dir_tree_content_tuple1_size_zero_files=0", context)
+        self.assertIn("sys_tmp_root_other_dir_tree_content_tuple1_size_4k_1m_files=7", context)
+        self.assertIn("sys_tmp_root_other_dir_tree_content_tuple1_size_4k_1m_bytes=100000", context)
+        self.assertIn("sys_tmp_root_other_dir_tree_content_tuple1_size_1m_16m_files=2", context)
+        self.assertIn("sys_tmp_root_other_dir_tree_content_tuple1_size_gte_16m_bytes=500000", context)
+        self.assertIn("sys_tmp_root_other_dir_tree_content_tuple1_ext_json_files=9", context)
+        self.assertIn("sys_tmp_root_other_dir_tree_content_tuple1_ext_json_bytes=750000", context)
+        self.assertIn("sys_tmp_root_other_dir_tree_content_tuple1_ext_jsonl_files=0", context)
+        self.assertIn("sys_tmp_root_other_dir_tree_content_tuple1_ext_ndjson_files=1", context)
         self.assertIn("sys_tmp_root_other_dir_tree_content_tuple2=hidden|archive", context)
         self.assertIn("sys_tmp_root_other_dir_tree_content_tuple_ranked=2", context)
         self.assertIn("sys_tmp_root_other_dir_tree_content_tuple_omitted=2", context)
         self.assertIn("sys_tmp_root_other_dir_tree_scan_entries=1234", context)
         self.assertNotIn("not-a-fixed-feature", context)
         self.assertNotIn("not-a-content-category", context)
+        self.assertNotIn("not-a-size", context)
+        self.assertNotIn("not-an-extension", context)
         self.assertNotIn("negative-invalid", context)
 
     def test_sys_tmp_root_census_incomplete_flags_storage_incomplete(self):
