@@ -63,3 +63,8 @@ def test_a_hand_left_on_greyed_rows_is_lifted_after_b_and_a_both_fail():
         if escape:
             sent.append([a['buttons'][0] for a in escape])
     assert sent == [['a'], ['up'] * 4]
+
+
+def test_a_general_with_an_egg_goes_first():
+    mem = memory(a=march('ライム', 200), b=march('ピオーネ', 300))
+    assert map_flow.boss_door_candidate(mem) == ('b', 'ピオーネ')

@@ -651,15 +651,12 @@ BOSS_GATES = {
 # had no such gap and gained nothing.
 STAGE_LEFT = {6: 2}
 
-RELAY_ALL = frozenset({9})      # every idle general at once, not one per plan
-
-
 def _with_gates(number, gates, relays):
     rows = [{**rule, 'set': {**rule['set'], 'boss_gates': gates}} if rule['id'] == f'{number}-boss' else rule
             for rule in RULES[number]]
     relay = {'id': f'{number}-relay', 'when': {'boss_open': True},
              'send': tuple({'general': '*', 'source': source, 'target': target, 'purpose': 'move',
-                            'relay': True, 'cards': (), 'all': number in RELAY_ALL} for source, target in relays)}
+                            'relay': True, 'cards': ()} for source, target in relays)}
     if number not in STAGE_LEFT:
         return (*rows[:-1], relay, rows[-1])
     stage = {**relay, 'id': f'{number}-stage', 'when': {'boss_open': False, 'castles_left_max': STAGE_LEFT[number]},

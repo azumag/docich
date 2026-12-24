@@ -10981,6 +10981,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2261-speedrun-boss-gates",
             "hanjuku-chart-v2262-speedrun-boss-commands",
             "hanjuku-chart-v2263-speedrun-boss-door-camps",
+            "hanjuku-chart-v2264-speedrun-relay-everyone",
             "hanjuku-chart-v2176-recall-arrival-read",
             "hanjuku-chart-v2175-zero-power-skills",
             "hanjuku-chart-v2159-dark-eggman-melee",
@@ -12998,6 +12999,7 @@ def _collect_external_video(state_dir, now):
 # reconnect channel name, which must never cross this boundary.
 _ENCODER_STATES = frozenset({"running", "stopped", "failed"})
 _ENCODER_MAX_FRAMES = 2 ** 53 - 1
+_ENCODER_BITRATE_RE = re.compile(r"^([0-9]+(?:\.[0-9]+)?)kbits/s\Z")
 
 
 def _encoder_count(value):
@@ -13014,6 +13016,11 @@ def _normalize_encoder(kind, data):
         "frames_sent": None,
         "fps": None,
         "out_time_sec": None,
+        "output_bytes": None,
+        "bitrate_kbps": None,
+        "dup_frames": None,
+        "drop_frames": None,
+        "speed": None,
     }
     if kind == "twica":
         if (type(data.get("schema")) is not int
@@ -13046,6 +13053,19 @@ def _normalize_encoder(kind, data):
     out_time_us = data.get("out_time_us")
     if type(out_time_us) is int and 0 <= out_time_us <= 10 ** 15:
         normalized["out_time_sec"] = out_time_us // 1_000_000
+    normalized["output_bytes"] = _encoder_count(data.get("total_size"))
+    normalized["dup_frames"] = _encoder_count(data.get("dup_frames"))
+    normalized["drop_frames"] = _encoder_count(data.get("drop_frames"))
+    bitrate = data.get("bitrate")
+    if isinstance(bitrate, str) and len(bitrate) <= 32:
+        match = _ENCODER_BITRATE_RE.fullmatch(bitrate)
+        if match:
+            kbps = float(match.group(1))
+            if math.isfinite(kbps) and 0 <= kbps <= 1_000_000:
+                normalized["bitrate_kbps"] = round(kbps, 1)
+    speed = data.get("speed")
+    if type(speed) in (int, float) and math.isfinite(speed) and 0 <= speed <= 1000:
+        normalized["speed"] = round(float(speed), 2)
     return normalized
 
 
@@ -13068,6 +13088,11 @@ def _collect_encoder(state_dir, soren, now):
         "fps": None,
         "progress_age_sec": None,
         "out_time_sec": None,
+        "output_bytes": None,
+        "bitrate_kbps": None,
+        "dup_frames": None,
+        "drop_frames": None,
+        "speed": None,
         "reason": "absent",
     }
     candidates = (
