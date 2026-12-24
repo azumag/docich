@@ -50,10 +50,21 @@ def test_autocarry_empty_records_spent_and_dropped_reasons():
         'クースカン': 'spent', 'ノリウツール': 'dropped'}
 
 
-def test_autocarry_empty_is_not_recorded_without_positive_stock():
+def test_autocarry_empty_is_recorded_even_without_positive_stock():
+    # docich#7886: 出撃時点の在庫が空でも評価を記録する。記録が無いと、出撃後に
+    # 同じ月へ入った購入が月末在庫へ載り、正しかった非携行出撃を監査が誤起票する。
     mem = _mem({'ブラッキー': 0})
     assert kit._auto_carry_safe_cards(mem, {'step': 's1'}) == []
-    assert not any(r.get('decision') == 'cards_autocarry_empty' for r in mem['_records'])
+    record = next(r for r in mem['_records'] if r.get('decision') == 'cards_autocarry_empty')
+    assert record['observed_metric']['stock'] == {}
+    assert '在庫がなかった' in record['reason']
+
+
+def test_autocarry_empty_is_recorded_with_no_stock_at_all():
+    mem = _mem({})
+    assert kit._auto_carry_safe_cards(mem, {'step': 's1'}) == []
+    record = next(r for r in mem['_records'] if r.get('decision') == 'cards_autocarry_empty')
+    assert record['observed_metric']['stock'] == {}
 
 
 def test_autocarry_empty_is_not_recorded_when_a_card_is_chosen():

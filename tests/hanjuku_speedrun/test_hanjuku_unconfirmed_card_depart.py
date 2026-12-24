@@ -109,19 +109,22 @@ def test_no_held_cards_leaves_the_planned_kit_empty():
     # a fallback kit. Whether that empty kit may depart is decided later from
     # explicit inventory evidence, not by this helper.
     # v2111: 在庫正で自動携行が空を返す時は除外理由つきの診断を1 step 1 回
-    # 記録する（docich#7351）。egg-unsafe だけの在庫では記録が出るが、
-    # 在庫なしでは空が当然なので記録しない。
+    # 記録する（docich#7351）。v2216 (docich#7886): 台帳が空の評価も記録する。
+    # 記録が無いと、出撃後に同じ月へ入った購入を月末在庫で誤起票するため。
+    # 台帳自体が無い退化系では評価に到達せず記録は出ない。
     mem = {'chapter': 3, 'tick': 100, '_records': [], 'card_stock': {'ブラッキー': 3}}
     assert kit._deploy_cards(_empty_plan_order(), mem) == []
     records = [r for r in mem['_records'] if r['decision'] == 'cards_autocarry_empty']
     assert len(records) == 1
     assert records[0]['observed_metric']['skip_reasons'] == {'ブラッキー': 'egg_drop'}
-    for stock in ({}, None):
-        mem = {'chapter': 3, 'tick': 100, '_records': []}
-        if stock is not None:
-            mem['card_stock'] = stock
-        assert kit._deploy_cards(_empty_plan_order(), mem) == []
-        assert not mem['_records']
+    mem = {'chapter': 3, 'tick': 100, '_records': [], 'card_stock': {}}
+    assert kit._deploy_cards(_empty_plan_order(), mem) == []
+    records = [r for r in mem['_records'] if r['decision'] == 'cards_autocarry_empty']
+    assert len(records) == 1
+    assert records[0]['observed_metric']['stock'] == {}
+    mem = {'chapter': 3, 'tick': 100, '_records': []}
+    assert kit._deploy_cards(_empty_plan_order(), mem) == []
+    assert not mem['_records']
 
 
 def test_spent_and_dropped_safe_cards_are_not_auto_carried():

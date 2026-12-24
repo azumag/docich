@@ -8854,7 +8854,7 @@ def render(record):
         if not (sortie_cards.get('autocarry_empty') or []):
             body += [
                 '- 出撃時の自動携行評価: 当月の記録に cards_autocarry_empty なし'
-                '（出撃が窓の外・在庫なし・または経路未到達）',
+                '（出撃が窓の外または経路未到達。在庫なしの評価も v2216 以降は記録される）',
             ]
         body.append('')
     if battle_menu:
