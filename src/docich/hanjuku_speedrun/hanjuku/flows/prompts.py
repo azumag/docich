@@ -401,7 +401,7 @@ BIJIN_PACE_MAX = 12         # observations without an A before one is sent anywa
 
 def bijin_on_stage(frame) -> bool:
     """Whether 美女 stands on the monthly-event stage (measured hair colours)."""
-    if frame is None or frame.width != 256 or frame.height < 118:
+    if getattr(frame, 'width', None) != 256 or frame.height < 118:
         return False
     counts = [0, 0]
     for y in range(80, 118):
@@ -437,7 +437,8 @@ def bijin_pace_step(screen: Screen, mem, *, visitor=False):
     pace['page'], pace['waits'] = page, int(pace['waits']) + 1
     mem['bijin_pace'] = pace
     if (page and pace['same'] >= BIJIN_PAGE_SETTLED) or pace['waits'] >= BIJIN_PACE_MAX:
-        pace['same'] = pace['waits'] = 0
+        # One more read than a fresh page: this frame may predate the A.
+        pace['same'], pace['waits'] = -1, 0
         return [pad('a')]
     return []
 
