@@ -9,9 +9,17 @@ docich#5077 extended the same idea to the no-source case: when every measured
 castle fails the two-general launch rule, an unread castle is the only place
 a sendable pair can hide, so it is probed too (throttled by its last start).
 """
+import pytest
+
 from docich.hanjuku_speedrun import hanjuku_chart as chart
 from docich.hanjuku_speedrun.hanjuku.strategy import orders, replan
 from docich.hanjuku_speedrun.hanjuku.state.regions import world as _world
+
+
+@pytest.fixture(autouse=True)
+def defender_kept_in_chapter_six(monkeypatch):
+    """Chapter 6 may send its last general since v2236; pin the rule still live in chapters 7-12."""
+    monkeypatch.setattr(chart, 'GUARD_FREE_CHAPTERS', frozenset({1, 2, 3, 9}))
 
 ANY = replan.MOVE_ANY_GENERAL   # 余剰将軍（旧: しょうぐん も後方互換で受理）
 
