@@ -51,6 +51,15 @@ def test_copies_bought_but_not_listed_yet_count_toward_the_goal(unseen, buys):
     assert bargains.merchant_card_spendable(mem, shop, header, 'ハリケーン', 92) == buys * 92
 
 
+@pytest.mark.parametrize('chapter', range(3, 13))
+def test_every_chapter_opens_the_merchant_before_a_listing_is_read(chapter):
+    # バルムンク, one of chapter 9's boss cards, is won and never sold.
+    mem = memory(chapter=chapter, card_stock={})
+    shop, header = plan(mem, 1000, {'クースカン': 12, 'フットバース': 4})
+    assert shop['items'] and 'バルムンク' not in dict(shop['items'])
+    assert bargains.merchant_card_spendable(mem, shop, header, 'クースカン', 12) > 0
+
+
 def test_a_rich_month_stops_at_the_goals():
     mem = memory(chapter=10)
     shop, _ = plan(mem, 9000, {'クースカン': 24, 'ファバード': 96, 'フットバース': 4, 'ノリウツール': 18})

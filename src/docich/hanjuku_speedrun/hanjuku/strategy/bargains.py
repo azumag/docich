@@ -642,7 +642,7 @@ def plan_bargains(mem, shop, header, *, listed=None):
         # copy of a short kind opens the merchant; the real prices size the rest.
         wanted = {}
         for name, goal in goals:
-            price = KNOWN_PRICES[name] if listed is None else listed.get(name)
+            price = KNOWN_PRICES.get(name) if listed is None else listed.get(name)
             ceiling = shop_price_ceiling(name)
             if (name in queued or type(price) is not int or ceiling is None or not 0 < price <= ceiling
                     or listed is None and (name in UNPRICED_CARDS or wanted)):
