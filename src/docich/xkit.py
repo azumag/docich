@@ -144,6 +144,14 @@ class XKit:
     def keyup(self, keys: list[str]) -> None:
         procs.run(["xdotool", "keyup", "--delay", "0", *keys], env_extra=self._env())
 
+    def hold_in_background(self, keys: list[str], hold_ms: int) -> "BackgroundHold":
+        """Press now, release after ``hold_ms`` even if this process is gone."""
+        argv = ["xdotool", "keydown", "--delay", "0", *keys, "sleep", f"{max(hold_ms, 0) / 1000:.3f}",
+                "keyup", "--delay", "0", *reversed(keys)]
+        process = subprocess.Popen(argv, env={**os.environ, **self._env()}, stdin=subprocess.DEVNULL,
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return BackgroundHold(self, keys, process)
+
     def tap(self, keys: list[str], hold_ms: int = 100) -> None:
         self.keydown(keys)
         time.sleep(max(hold_ms, 0) / 1000)
@@ -195,3 +203,18 @@ class XKit:
             ["xdotool", "mousemove", str(x), str(y), "click", str(button)],
             env_extra=self._env(),
         )
+
+
+class BackgroundHold:
+    """Keys one xdotool process holds down and releases by itself."""
+
+    def __init__(self, xkit, keys, process):
+        self._xkit, self._keys, self._process = xkit, list(keys), process
+
+    def cancel(self, *, release: bool) -> None:
+        """End the timer; ``release=False`` leaves the keys down for a next hold."""
+        if self._process.poll() is None:
+            self._process.kill()
+            self._process.wait()
+            if release:
+                self._xkit.keyup(list(reversed(self._keys)))

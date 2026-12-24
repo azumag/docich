@@ -8,7 +8,10 @@ from __future__ import annotations
 
 from docich.hanjuku_speedrun.hanjuku.strategy.rta_chart import QUIET_OBSERVATIONS, waiting  # noqa: F401
 
-HOLD_MS = 1000
+# One cycle was 2.1 s with a 1 s hold: half of every wait ran at normal speed
+# (g1841 2026-12-24). An adapter that holds in the background covers all of it;
+# one that blocks, started before that, covers two thirds.
+HOLD_MS = 2000
 
 
 def step(mem, kind, previous_kind, actions):

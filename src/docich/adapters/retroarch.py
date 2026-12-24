@@ -20,7 +20,7 @@ from pathlib import Path
 from .. import procs
 from ..actions import Action
 from ..hold_until import INPUT_WAIT_S, LOOK_TIMEOUT_S, hold_until_command
-from ..hanjuku_family import ORIGINAL, hotload, is_hanjuku, module
+from ..hanjuku_family import ORIGINAL, SPEEDRUN, hotload, is_hanjuku, module
 from ..game_switch import (DeadlineExceededError, ReadinessTimeoutError, RuntimeSpec,
                            RoundBoundaryUnsupportedError, atomic_write_json)
 from ..netcmd import send_ra_cmd
@@ -484,6 +484,14 @@ class RetroArchAdapter(Adapter):
         return frame.rgb, frame.width
 
     def _act(self, action: Action, native=None) -> None:
+        # The speedrun's L+R wait returns at once and stays held while the next
+        # frame is read: blocking for the hold left the field at normal speed
+        # for the other half of every cycle (g1841 2026-12-24).
+        waiting = (action.type == "pad" and set(action.buttons) == {"l", "r"}
+                   and self.ctx.game.name == SPEEDRUN)
+        held, self._background_hold = getattr(self, "_background_hold", None), None
+        if held is not None:
+            held.cancel(release=not waiting)
         if action.type == "pad":
             buttons = self._resolved_buttons()
             keys = []
@@ -496,6 +504,9 @@ class RetroArchAdapter(Adapter):
                 # The receipt must carry the measured hold, not the fallback.
                 action.hold_ms = hold_until_command(
                     self.ctx.xkit, keys, lambda: self._look(native), action.hold_ms)
+                return
+            if waiting:
+                self._background_hold = self.ctx.xkit.hold_in_background(keys, action.hold_ms + 500)
                 return
             self.ctx.xkit.tap(keys, action.hold_ms)
             return
