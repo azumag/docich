@@ -678,7 +678,12 @@ def _attack_defender_successor(mem, cur, b):
     if not eligible:
         cur.pop('attack_successor_seen', None)
         return False
-    if cur.get('attack_successor_seen') != reading:
+    # A roster general at his full HP is no misread. Waiting for the second
+    # panel cost ビシソワーズ (15 -> 9 -> 0) her only chance to open the box:
+    # she fell to マサラ with two cards left (g1841 2026-12-25 03:03:52).
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    certain = rta_chart.enabled() and b.enemy_hp == maximum
+    if cur.get('attack_successor_seen') != reading and not certain:
         cur['attack_successor_seen'] = reading
         return False
     context = {'castle': cur['castle'], 'side': 'attack', 'general': cur['ally'],
