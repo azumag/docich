@@ -167,10 +167,10 @@ def note_boss_open(mem):
         mem['rta_boss_open'] = mem.get('chapter')
 
 
-# Chapter 1 reads the barrier text, chapter 4 has four sites, and the boss of
-# chapter 9 moves; everywhere else the boss castle appears (ドクロ on the whole
+# Chapter 1 reads the barrier text and chapter 4 has four sites. In chapter 9
+# the moving boss shows once イデ！ falls; everywhere else the boss castle appears (ドクロ on the whole
 # map) once every normal castle is held at the same time.
-BOSS_APPEARS = frozenset({2, 3, 5, 6, 7, 8, 10, 11, 12})
+BOSS_APPEARS = frozenset({2, 3, 5, 6, 7, 8, 9, 10, 11, 12})
 
 
 def _note_boss_appeared(mem):
@@ -318,6 +318,24 @@ def note_departure(mem, general, source, target):
         return
     mem['rta_marches'] = {**marches(mem), general: {
         'target': target, 'due': round(_cells(mem.get('chapter') or 0, source, target) * OBSERVATIONS_PER_CELL) + MARCH_MARGIN}}
+
+
+KEEP_ORDER = ('ファバード', 'マグネガキン', 'キャトルミュー', 'ハリケーン', 'クースカン', 'ブラッキー', 'ミックミー')
+
+
+def kept_card(mem, cur, cards):
+    """The card an army on the road saves for the castle it marches on, or None.
+
+    Chapter 9 (two runs, 2026-12-24): attacks on a castle won 22 of 22 with a
+    card in hand and 19 of 35 without one, while the armies met on the road
+    were beaten 13 of 17 times with none. The low-HP rescue may still spend it.
+    """
+    if (not isinstance(cur, dict) or cur.get('castle') or cur.get('side') == 'defense'
+            or cur.get('entry_evidence') == 'measured_boss_entry'
+            or not param(mem, 'keep_castle_card', False)):
+        return None
+    cards = [card for card in cards if card]
+    return next((card for card in KEEP_ORDER if card in cards), cards[0] if cards else None)
 
 
 QUIET_OBSERVATIONS = 2      # a settle wait after a press is shorter than this

@@ -1421,7 +1421,9 @@ def _card_chain_needed(mem, cur):
     enemy_hp = cur.get('enemy_hp')
     if type(enemy_hp) is not int or enemy_hp <= 1:
         return False
-    return bool(_carried_cards_left(mem, cur))
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    left = _carried_cards_left(mem, cur)
+    return bool(left) and not (len(left) == 1 and rta_chart.kept_card(mem, cur, left))
 
 
 def _post_summon_rescue_rearm(mem, cur):
@@ -2695,6 +2697,12 @@ def battle_step(screen: Screen, mem):
         if (tactic.get('boss_only')
                 and not _boss_tactics_allowed(mem, cur)):
             continue          # do not spend the boss kit in an unmeasured road fight
+        if egg_plan.get('kit_known'):
+            from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+            in_hand = [row['name'] for row in egg_plan.get('cards', [])
+                       for _ in range(int(row.get('available') or 0))]
+            if in_hand.count(tactic['card']) == 1 and rta_chart.kept_card(mem, cur, in_hand) == tactic['card']:
+                continue      # the castle at the end of this march needs it more
         strong_evidence = None
         if tactic.get('strong_only'):
             # Owner 2026-11-04: 切り札はピンチの救済ではなく、状況を有利にする

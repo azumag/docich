@@ -29,3 +29,21 @@ def test_the_road_to_the_ninth_boss_never_waits_for_a_pair():
     lost = {'sortie_history': [{'target': 'イデ！', 'outcome': 'lost', 'enemy_hp': 80}]}
     assert corridor._repelled_alone(memory(chapter=9, **lost), 'イデ！') is False
     assert corridor._repelled_alone(memory(chapter=12, **lost), 'イデ！') is True
+
+
+def test_the_best_card_is_saved_for_the_castle_at_the_end_of_the_march():
+    mem = memory(chapter=9)
+    hand = ['イッテツーン', 'ゼンマイン', 'ファバード']
+    assert rta_chart.kept_card(mem, {'ally': 'マサラ'}, hand) == 'ファバード'
+    assert rta_chart.kept_card(mem, {'ally': 'マサラ'}, hand[:1]) == 'イッテツーン'
+    assert rta_chart.kept_card(mem, {'ally': 'マサラ'}, []) is None
+    assert rta_chart.kept_card(mem, {'castle': 'イデ！', 'side': 'attack'}, hand) is None
+    assert rta_chart.kept_card(mem, {'castle': 'イソ', 'side': 'defense'}, hand) is None
+    assert rta_chart.kept_card(memory(chapter=2), {'ally': 'マサラ'}, hand) is None
+
+
+def test_the_ninth_boss_is_marched_on_once_its_skull_shows():
+    mem = memory(chapter=9, boss_skull_seen=9)
+    assert not any(rule['id'].startswith('9-boss') for rule in rta_chart.matched(mem))
+    rta_chart.observe(mem, [])
+    assert rta_chart.param(mem, 'boss_only') is True
