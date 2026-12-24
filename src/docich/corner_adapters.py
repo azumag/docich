@@ -342,6 +342,16 @@ class TextGameCornerAdapter(GameCornerAdapter):
             return {}
         return state if isinstance(state, dict) else {}
 
+    def _moon_buggy_ab_pending(self):
+        if "moon-buggy" not in self.corner.games:
+            return False
+        try:
+            from .moon_buggy_ab import MoonBuggyABError, pending_matches
+            remaining = pending_matches(self.g.state_dir)
+        except MoonBuggyABError:
+            return False
+        return remaining is not None and remaining > 0
+
     def _select_game(self, request_id, pinned=None):
         if not isinstance(request_id, str) or not request_id:
             raise CornerExecutionError("text-game selection requires a request id")
@@ -360,6 +370,8 @@ class TextGameCornerAdapter(GameCornerAdapter):
         candidates = self._candidates()
         if not candidates:
             raise CornerExecutionError("no playable text-game subgame")
+        if "moon-buggy" in candidates and self._moon_buggy_ab_pending():
+            return "moon-buggy"
         if len(candidates) > 1 and current in self.corner.games:
             candidates = [game for game in candidates if game != current]
         return min(
