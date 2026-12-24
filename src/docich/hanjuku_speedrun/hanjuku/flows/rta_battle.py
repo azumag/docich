@@ -23,6 +23,7 @@ OPENING_TAPS = 6                # one exchange before a card chain
 END_TAPS = 8
 IDLE_MS = 500
 CARD_TRIES = 2
+STALL_LOOKS = 15                 # about 13 s; a whole measured fight takes 10-14 s
 
 
 def _force(name, hp):
@@ -47,7 +48,7 @@ def entry(mem, cur):
     # once his soldiers run low. Mashing him down invites exactly that and left
     # our own egg unused (g1841 ココット, 2026-12-24), so defences and fights
     # going against us keep the usual egg denial, own egg and retreat.
-    if cur.get('side') == 'defense' or _losing(cur):
+    if cur.get('side') == 'defense' or cur.get('rta_stalled') or _losing(cur):
         return None
     for row in FIGHTS.get(mem.get('chapter'), ()):
         if row['enemy'] not in ('*', cur.get('enemy')):
@@ -116,6 +117,27 @@ def _next_card(mem, cur, row):
     return None
 
 
+def _stalled(mem, cur):
+    """Neither side lost a soldier for a whole fight's length: hand it back.
+
+    Avoiding the egg must never cost more than the egg (owner, 2026-12-24), so
+    the usual flow gets its cards, our egg and the retreat again.
+    """
+    seen = [cur.get('ally_hp'), cur.get('enemy_hp')]
+    if any(type(hp) is not int for hp in seen) or seen != cur.get('rta_seen_hp'):
+        cur['rta_seen_hp'], cur['rta_still'] = seen, 0
+        return False
+    cur['rta_still'] += 1
+    if cur['rta_still'] < STALL_LOOKS:
+        return False
+    cur['rta_stalled'] = True
+    _record(mem, 'battle_rta_stalled', enemy=cur.get('enemy'), general=cur.get('ally'),
+            observed_metric={'enemy_hp': seen[1], 'ally_hp': seen[0], 'looks': cur['rta_still']},
+            strategy_variant='rta_chart',
+            reason='チャートの戦い方で双方のHPが動かないため、通常の戦い方（切り札・自分の卵・退却）へ戻す')
+    return True
+
+
 def step(mem, cur, row):
     card = _next_card(mem, cur, row)
     if card is not None:
@@ -128,6 +150,8 @@ def step(mem, cur, row):
                                  'chain': cur.get('rta_chain')},
                 strategy_variant='rta_chart', reason=row['note'], resulting_event='card_planned')
         return [pad('b')]
+    if _stalled(mem, cur):
+        return []
     if not cur.get('rta_rush'):
         cur['rta_rush'] = True
         _record(mem, 'battle_rta_rush', enemy=cur.get('enemy'), general=cur.get('ally'),
