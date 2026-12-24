@@ -426,6 +426,66 @@ def _castle_kit(mem, cards, general):
     return [*kit, *spare[:max(0, CARRY_SLOTS - len(kit))]]
 
 
+def _egg_defender(mem, target):
+    """The defender last met at this castle, when he still has an egg."""
+    from docich.hanjuku_speedrun.hanjuku_egg_reference import enemy_egg_triggers
+    row = (mem.get('castle_defenders') or {}).get(target)
+    if not isinstance(row, dict) or row.get('chapter') != mem.get('chapter') or chart.is_boss_castle(target):
+        return None
+    name = row.get('general')
+    return name if name and enemy_egg_triggers(name).has_egg is True else None
+
+
+def _drop_card(mem, general, defender):
+    """The stocked card with which this general knocks the defender's egg out."""
+    from docich.hanjuku_speedrun import hanjuku_reference as reference
+    total = reference.egg_drop_prediction(defender, 'しゅじんこう' if general == chart.HERO else general)['max_hp_sum']
+    if total is None:
+        return None
+    stock = _stock(mem)
+    held = [card for card in DROP_CARDS if type(stock.get(card)) is int and stock[card] > 0
+            and reference.card_carry_allowed(card, general)]
+    # Whatever drops it does; the smaller 卵落 leaves the rarer card in stock.
+    return next(iter(sorted(reference.egg_droppers(held, total), key=lambda card: -stock[card])), None)
+
+
+# The boss's cards (マグネガキン, グルミー, バルムンク) are not spent on a castle.
+DROP_CARDS = ('イッテツーン', 'フットバース', 'グリンボー', 'リューキーシ', 'ブラッキー', 'ブンシーン',
+              'ミックミー', 'ダイチスイム')
+
+
+def _egg_drop_senders(mem, names, defender):
+    """The generals who can drop his egg and are at least his equal without it.
+
+    The drop needs 卵落 > (both max HP) mod 16, so the general decides it: no
+    card does it for ヴィーナス (82+27 = 13), who lost to ランプータン's ランプキン
+    (g1841 2026-12-24 20:35:19).
+    """
+    from docich.hanjuku_speedrun import hanjuku_reference as reference
+    foe = reference.general_strength(defender)
+    able = []
+    for name in names:
+        ours = reference.general_strength(name)
+        if foe and ours and ours[0] * ours[1] >= foe[0] * foe[1] and _drop_card(mem, name, defender):
+            able.append(name)
+    return able
+
+
+def _with_drop_card(mem, kit, general, defender):
+    """His egg goes first: the dropping card leads, the ID sum stays under 48."""
+    from docich.hanjuku_speedrun import hanjuku_reference as reference
+    card = _drop_card(mem, general, defender) if defender else None
+    if card is None:
+        return kit
+    rest = list(kit)
+    if card in rest:
+        rest.remove(card)
+    kit = [card, *rest][:CARRY_SLOTS]
+    while len(kit) > 1 and sum(reference.ALL_CARD_IDS.get(c, 99) for c in kit) >= reference.ENEMY_EGG_CARD_ID_SUM:
+        kit.pop()
+    return kit
+
+
 CARRY_SLOTS = 3
 # One of each, the cards the charts themselves give castle armies first; the
 # boss's better cards (ミックミー and up) are left for the boss.
@@ -721,7 +781,9 @@ def arrange(mem, candidates, request) -> dict:
         names = (wish['general'],) if blind else garrison.get(source) or ()
         if wish['general'] == ANY and not chart.is_boss_castle(target):
             names = [name for name in names if name not in stay]
-        general = _pick(mem, wish['general'], names, used)
+        foe = _egg_defender(mem, target) if purpose != 'move' else None
+        general = (_pick(mem, ANY, _egg_drop_senders(mem, names, foe), used)
+                   if foe and wish['general'] == ANY else None) or _pick(mem, wish['general'], names, used)
         if general is None:
             continue
         cards = wish['cards']
@@ -736,7 +798,9 @@ def arrange(mem, candidates, request) -> dict:
                 continue
             target, purpose, cards = stop, 'move', ()
         order = {'general': general, 'source': source, 'target': target,
-                 'cards': (_boss_kit if chart.is_boss_castle(target) else _castle_kit)(mem, cards, general),
+                 'cards': _with_drop_card(
+                     mem, (_boss_kit if chart.is_boss_castle(target) else _castle_kit)(mem, cards, general),
+                     general, foe if purpose != 'move' else None),
                  'after': None,
                  'purpose': purpose,
                  'note': f"チャート{rule['id']}: {general}で{target}へ"}
