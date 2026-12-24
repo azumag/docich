@@ -719,11 +719,49 @@ class StorageBreakdownTests(unittest.TestCase):
                          "session-four.json", "secret.json"):
             self.assertNotIn(identity, encoded)
 
+    def test_sys_tmp_tree_signatures_are_fixed_and_do_not_follow_symlinked_children(self):
+        sys_tmp = self.base / "tmp"
+        docich = sys_tmp / "probe-doc-abc12345"
+        self.write(docich / "src/package.json", 128)
+        (docich / "ops").mkdir(parents=True)
+        (docich / "scripts").mkdir(parents=True)
+        (docich / "tests").mkdir()
+        soviet = sys_tmp / "probe-sov-def45678"
+        self.write(soviet / "strategy.py", 64)
+        self.write(soviet / "eloop_lib.sh", 64)
+        (soviet / "game_history").mkdir(parents=True)
+        browser = sys_tmp / "probe-web-ghi90123"
+        self.write(browser / "Default/preferences.json", 256)
+        self.write(browser / "Local State", 64)
+        nested = sys_tmp / "probe-home-mno45678"
+        self.write(nested / "home/state.json", 128)
+        home_root = sys_tmp / "probe-xdg-pqr90123"
+        self.write(home_root / ".local/share/state.json", 128)
+        symlinked = sys_tmp / "probe-link-jkl23456"
+        symlinked.mkdir(parents=True)
+        (symlinked / "ops").symlink_to(docich / "ops", target_is_directory=True)
+        (symlinked / "src").symlink_to(docich / "src", target_is_directory=True)
+        (symlinked / "scripts").symlink_to(docich / "scripts", target_is_directory=True)
+        (symlinked / "tests").symlink_to(docich / "tests", target_is_directory=True)
+
+        census = collector._scan_sys_tmp_root_census(sys_tmp)
+        rows = census["other_dir_tree_signatures"]
+
+        self.assertEqual(rows["docich_export"]["trees"], 1)
+        self.assertEqual(rows["soviet_tree"]["trees"], 1)
+        self.assertEqual(rows["browser_profile"]["trees"], 1)
+        self.assertEqual(rows["nested_home"]["trees"], 1)
+        self.assertEqual(rows["home_root"]["trees"], 1)
+        self.assertGreater(rows["docich_export"]["json_allocated_bytes"], 0)
+        encoded = json.dumps(census)
+        for identity in ("probe-doc-abc12345", "preferences.json", "Local State"):
+            self.assertNotIn(identity, encoded)
+
     def test_sys_tmp_tree_content_from_an_incomplete_tree_is_a_lower_bound(self):
         sys_tmp = self.base / "tmp"
         (sys_tmp / "unknown-deep").mkdir(parents=True)
 
-        def partial_scan(_path, *, max_entries, remaining_entries, content=None, opencode=None):
+        def partial_scan(_path, *, max_entries, remaining_entries, content=None, opencode=None, signatures=None):
             if content is not None:
                 content["media"] = {"files": 1, "allocated_bytes": 123}
             return 4096, False, 3
@@ -1879,6 +1917,22 @@ class StorageSummaryTests(unittest.TestCase):
                         "json_files": 99, "json_allocated_bytes": 999999999,
                     },
                 },
+                "other_dir_tree_signatures": {
+                    "docich_export": {
+                        "trees": 4, "allocated_bytes": 900000,
+                        "incomplete_trees": 1, "json_files": 12,
+                        "json_allocated_bytes": 850000,
+                    },
+                    "browser_profile": {
+                        "trees": 2, "allocated_bytes": 200000,
+                        "incomplete_trees": 0, "json_files": 3,
+                        "json_allocated_bytes": 100000,
+                    },
+                    "not-a-signature": {
+                        "trees": 99, "allocated_bytes": 999999999,
+                        "json_files": 99, "json_allocated_bytes": 999999999,
+                    },
+                },
                 "tree_scan_entries": 1234,
             },
         }
@@ -1974,6 +2028,15 @@ class StorageSummaryTests(unittest.TestCase):
         self.assertIn("sys_tmp_opencode_layout3_json_bytes=280000", context)
         self.assertIn("sys_tmp_opencode_layout_ranked=3", context)
         self.assertIn("sys_tmp_opencode_layout_omitted=0", context)
+        self.assertIn("sys_tmp_tree_signature1=docich_export", context)
+        self.assertIn("sys_tmp_tree_signature1_trees=4", context)
+        self.assertIn("sys_tmp_tree_signature1_bytes=900000", context)
+        self.assertIn("sys_tmp_tree_signature1_json_files=12", context)
+        self.assertIn("sys_tmp_tree_signature1_json_bytes=850000", context)
+        self.assertIn("sys_tmp_tree_signature1_incomplete=1", context)
+        self.assertIn("sys_tmp_tree_signature2=browser_profile", context)
+        self.assertIn("sys_tmp_tree_signature_ranked=2", context)
+        self.assertIn("sys_tmp_tree_signature_omitted=0", context)
         self.assertNotIn("not-a-fixed-feature", context)
         self.assertNotIn("not-a-content-category", context)
         self.assertNotIn("not-a-size", context)

@@ -1843,9 +1843,21 @@ tree数・allocated bytes・`json_like` file数/bytes・incomplete tree数も ag
 `xdg_root`、`<tree>/home/.local/share/opencode/storage/session_diff` は `nested_home_xdg`、
 `<tree>/home/opencode/storage/session_diff` は `nested_xdg_root`）だけを structural fingerprint として数えます。symlinked layout component はたどらず、
 session filenameやfile bodyは読みません。direct regular fileの allocated bytesと、そのうち exact `.json` の
-file数/bytesだけを fixed layout ごとに aggregate し、alert context ではbyte順の2件だけを
+file数/bytesだけを fixed layout ごとに aggregate し、alert context ではbyte順の上位最大4件だけを
 `sys_tmp_opencode_layout<N>` / `_trees` / `_bytes` / `_json_files` / `_json_bytes` / `_incomplete`
-として投影します（最大4件）。これは OpenCode 系一時homeの存在証拠であって、呼び出し元cornerやmodelの証明ではありません。
+として投影します。これは OpenCode 系一時homeの存在証拠であって、呼び出し元cornerやmodelの証明ではありません。
+
+加えて同じ tree scan は、unknown tree の第一階層だけを固定 structural signature
+（docich export らしい `ops`+`src`+`scripts`+`tests` は `docich_export`、soviet tree らしい
+`strategy.py`+`eloop_lib.sh` は `soviet_tree`、browser profile らしい
+`Default`+`Local State` は `browser_profile`、第一階層の `home` は `nested_home`、第一階層の
+`.local` は `home_root`）として aggregate します。signature は排他ではなく、
+symlinked child はたどらず signature にも使いません。first-level child名を raw で保持せず、
+tree全体の allocated bytes・`json_like` file数/bytes・incomplete tree数だけを fixed signature ごとに
+集計します。incomplete treeでは第一階層を全部読めていないことがあるため、0件や不一致は否定証拠ではなく、
+1件以上は構造が似ている証拠に過ぎません。alert context ではbyte順の上位最大5件だけを
+`sys_tmp_tree_signature<N>` / `_trees` / `_bytes` / `_json_files` / `_json_bytes` / `_incomplete`
+として投影し、個別tree識別子やpathは出しません。
 
 ### `/tmp` reviewed artifact pre-candidates（#7108）
 

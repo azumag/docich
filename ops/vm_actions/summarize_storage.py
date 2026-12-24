@@ -170,6 +170,10 @@ SYS_TMP_RANDOM_TAIL_FEATURES = frozenset({
 SYS_TMP_RANDOM_TAIL_RANK_LIMIT = 3
 SYS_TMP_OPENCODE_LAYOUTS = frozenset({"home_xdg", "xdg_root", "nested_home_xdg", "nested_xdg_root"})
 SYS_TMP_OPENCODE_LAYOUT_RANK_LIMIT = 4
+SYS_TMP_TREE_SIGNATURES = frozenset({
+    "docich_export", "soviet_tree", "browser_profile", "nested_home", "home_root",
+})
+SYS_TMP_TREE_SIGNATURE_RANK_LIMIT = 5
 SYS_TMP_ROOT_JSON_EXTENSIONS = ("json", "jsonl", "ndjson")
 SYS_TMP_ROOT_AGE_BUCKETS = (
     "future",
@@ -599,6 +603,31 @@ def render(data):
             parts.append(f"sys_tmp_opencode_layout{rank}_incomplete={incomplete_trees}")
         parts.append(f"sys_tmp_opencode_layout_ranked={rank}")
         parts.append(f"sys_tmp_opencode_layout_omitted={max(0, len(layout_rows) - rank)}")
+        signatures = root_census.get("other_dir_tree_signatures")
+        signatures = signatures if isinstance(signatures, dict) else {}
+        signature_rows = []
+        for signature, item in signatures.items():
+            if signature not in SYS_TMP_TREE_SIGNATURES or not isinstance(item, dict):
+                continue
+            trees = _uint(item, "trees")
+            allocated = _uint(item, "allocated_bytes")
+            json_files = _uint(item, "json_files")
+            json_allocated = _uint(item, "json_allocated_bytes")
+            incomplete_trees = _uint(item, "incomplete_trees")
+            if trees or allocated or json_files or json_allocated:
+                signature_rows.append((signature, trees, allocated, json_files, json_allocated, incomplete_trees))
+        signature_rows.sort(key=lambda item: (-item[2], -item[4], -item[1], item[0]))
+        rank = 0
+        for signature, trees, allocated, json_files, json_allocated, incomplete_trees in signature_rows[:SYS_TMP_TREE_SIGNATURE_RANK_LIMIT]:
+            rank += 1
+            parts.append(f"sys_tmp_tree_signature{rank}={signature}")
+            parts.append(f"sys_tmp_tree_signature{rank}_trees={trees}")
+            parts.append(f"sys_tmp_tree_signature{rank}_bytes={allocated}")
+            parts.append(f"sys_tmp_tree_signature{rank}_json_files={json_files}")
+            parts.append(f"sys_tmp_tree_signature{rank}_json_bytes={json_allocated}")
+            parts.append(f"sys_tmp_tree_signature{rank}_incomplete={incomplete_trees}")
+        parts.append(f"sys_tmp_tree_signature_ranked={rank}")
+        parts.append(f"sys_tmp_tree_signature_omitted={max(0, len(signature_rows) - rank)}")
 
     precandidates = breakdown.get("sys_tmp_reclaim_precandidates")
     if isinstance(precandidates, dict):

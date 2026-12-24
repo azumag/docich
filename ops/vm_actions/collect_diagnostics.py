@@ -1383,6 +1383,16 @@ SYS_TMP_OPENCODE_LAYOUTS = {
     "nested_home_xdg": ("home", ".local", "share", "opencode"),
     "nested_xdg_root": ("home", "opencode"),
 }
+# Fixed first-level structural fingerprints. They are aggregate evidence about
+# what a tree resembles, never proof of attribution or an identity.
+SYS_TMP_TREE_SIGNATURES = {
+    "docich_export": frozenset({"ops", "src", "scripts", "tests"}),
+    "soviet_tree": frozenset({"strategy.py", "eloop_lib.sh"}),
+    "browser_profile": frozenset({"Default", "Local State"}),
+    "nested_home": frozenset({"home"}),
+    "home_root": frozenset({".local"}),
+}
+_SYS_TMP_TREE_SIGNATURE_NAMES = frozenset().union(*SYS_TMP_TREE_SIGNATURES.values())
 _SYS_TMP_UUID_LIKE_RE = re.compile(
     r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-"
     r"[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\Z")
@@ -1529,7 +1539,8 @@ def _sys_tmp_root_dir_tree_allocated_bucket(allocated_bytes):
     return "gte_256m"
 
 
-def _scan_sys_tmp_dir_tree_bounded(path, *, max_entries, remaining_entries, content=None, opencode=None):
+def _scan_sys_tmp_dir_tree_bounded(
+        path, *, max_entries, remaining_entries, content=None, opencode=None, signatures=None):
     """Return (allocated bytes, complete, entries used) without following links.
 
     When ``content`` is a dict, regular files are also aggregated there by the
@@ -1538,6 +1549,8 @@ def _scan_sys_tmp_dir_tree_bounded(path, *, max_entries, remaining_entries, cont
     are aggregated there as structural evidence only. The same inode is counted
     once, matching the tree allocated-byte accounting; a truncated scan leaves
     only the measured lower bound in the dicts. No filenames or bodies leave.
+    When ``signatures`` is a dict, fixed first-level structural signature names
+    are marked there; arbitrary child names are not retained.
     """
     if max_entries < 1 or remaining_entries < 1:
         return 0, False, 0
@@ -1545,6 +1558,7 @@ def _scan_sys_tmp_dir_tree_bounded(path, *, max_entries, remaining_entries, cont
     entries_used = 0
     complete = True
     seen = set()
+    top_names = set()
 
     def account(st):
         nonlocal allocated, entries_used
@@ -1586,6 +1600,11 @@ def _scan_sys_tmp_dir_tree_bounded(path, *, max_entries, remaining_entries, cont
                         complete = False
                         continue
                     charged = account(st)
+                    if stat.S_ISLNK(st.st_mode):
+                        continue
+                    if (current_relative == () and entry.name in _SYS_TMP_TREE_SIGNATURE_NAMES
+                            and (stat.S_ISDIR(st.st_mode) or stat.S_ISREG(st.st_mode))):
+                        top_names.add(entry.name)
                     if (charged is not None and content is not None
                             and stat.S_ISREG(st.st_mode)):
                         category = _sys_tmp_root_other_file_feature(entry.name)
@@ -1616,12 +1635,14 @@ def _scan_sys_tmp_dir_tree_bounded(path, *, max_entries, remaining_entries, cont
                             if entry.name.endswith(".json"):
                                 item["json_files"] += 1
                                 item["json_allocated_bytes"] += charged
-                    if stat.S_ISLNK(st.st_mode):
-                        continue
                     if stat.S_ISDIR(st.st_mode):
                         stack.append((Path(entry.path), (*current_relative, entry.name)))
         except OSError:
             complete = False
+    if signatures is not None:
+        for name, required in SYS_TMP_TREE_SIGNATURES.items():
+            if required <= top_names:
+                signatures[name] = True
     return allocated, complete, entries_used
 
 
@@ -1663,6 +1684,7 @@ def _scan_sys_tmp_root_census(path, *, now=None):
               "other_dir_tree_content_crosstab_distinct": 0,
               "other_dir_tail_features": {},
               "other_dir_opencode_session_diff": {},
+              "other_dir_tree_signatures": {},
               "tree_scan_entries": 0}
     now = time.time() if now is None else now
     remaining_tree_entries = SYS_TMP_ROOT_DIR_TREE_SCAN_TOTAL_ENTRIES
@@ -1702,12 +1724,14 @@ def _scan_sys_tmp_root_census(path, *, now=None):
                     buckets[bucket] = buckets.get(bucket, 0) + 1
                     tree_content = {}
                     tree_opencode = {}
+                    tree_signatures = {}
                     tree_allocated, tree_complete, tree_entries = _scan_sys_tmp_dir_tree_bounded(
                         entry.path,
                         max_entries=SYS_TMP_ROOT_DIR_TREE_SCAN_PER_DIR_ENTRIES,
                         remaining_entries=remaining_tree_entries,
                         content=tree_content,
                         opencode=tree_opencode,
+                        signatures=tree_signatures,
                     )
                     remaining_tree_entries -= tree_entries
                     result["tree_scan_entries"] += tree_entries
@@ -1741,6 +1765,19 @@ def _scan_sys_tmp_root_census(path, *, now=None):
                     if isinstance(json_content, dict):
                         tail_item["json_files"] += json_content.get("files", 0)
                         tail_item["json_allocated_bytes"] += json_content.get("allocated_bytes", 0)
+                    for signature in tree_signatures:
+                        signature_rows = result["other_dir_tree_signatures"]
+                        aggregate = signature_rows.setdefault(
+                            signature, {"trees": 0, "allocated_bytes": 0,
+                                        "incomplete_trees": 0, "json_files": 0,
+                                        "json_allocated_bytes": 0})
+                        aggregate["trees"] += 1
+                        aggregate["allocated_bytes"] += tree_allocated
+                        if not tree_complete:
+                            aggregate["incomplete_trees"] += 1
+                        if isinstance(json_content, dict):
+                            aggregate["json_files"] += json_content.get("files", 0)
+                            aggregate["json_allocated_bytes"] += json_content.get("allocated_bytes", 0)
                     for layout, layout_item in tree_opencode.items():
                         layouts = result["other_dir_opencode_session_diff"]
                         aggregate = layouts.setdefault(
