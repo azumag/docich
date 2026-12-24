@@ -21,7 +21,10 @@ SCOPE = 'flow'
 TOPICS = ('digest', 'moment')
 MIN_TEXT, MAX_TEXT = 50, 220
 RETRY_S = 90             # after a request that was never spoken
-TACTIC_REST_S = 2400     # the same tactic is not explained again before this
+TACTIC_REST_S = 7200     # the same tactic is not explained again before this
+# Always true, so it was ready every time: spoken at 18:11, 18:59, 19:41, 20:25
+# and 21:05 on g1841 (owner, 2026-12-24: too often). Once a run is enough.
+TOLD_ONCE = frozenset({'hero_home'})
 TRIES = 6
 SENT = 4
 
@@ -265,7 +268,8 @@ def points(memory, state, now):
     if memory['streak']:
         news.append('{}はこの章で{}連勝'.format(*memory['streak']))
     ready = [key for key in memory['tactics'] if key in TACTICS
-             and now - memory['told'].get(key, -TACTIC_REST_S) >= TACTIC_REST_S]
+             and (key not in memory['told'] or key not in TOLD_ONCE
+                  and now - memory['told'][key] >= TACTIC_REST_S)]
     ready.sort(key=lambda key: (memory['told'].get(key, 0), list(TACTICS).index(key)))
     tactics = ready[:1]
     if not news and not tactics:
