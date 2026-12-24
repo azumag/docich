@@ -49,6 +49,7 @@ SET = {
     'month_scan': lambda v: '月一の後に全将軍を読み直す' if v else '月一の後に全将軍を読み直さない',
     'house_scan': lambda v: '卵の修理先を探す' if v else '卵の修理先を探さない',
     'chart_only': lambda v: '規則に無い出撃はせず、城の間の移動だけする' if v else '規則に無い出撃も機械計画に任せる',
+    'boss_gates': lambda v: f"ボスへは{'・'.join(v)}からだけ出す（ほかの城からは着かない）",
     'full_army': lambda v: f'将軍が{v}人未満なら月一で募集する',
 }
 SHORT = {'idle': '放置', 'mash': '連打'}
@@ -99,7 +100,7 @@ def route_diagram(chapter):
         if 'retake' in rule['id'] or rule['id'].endswith('-rest'):
             continue
         for wish in rule.get('send', ()):
-            if wish.get('guard'):
+            if wish.get('guard') or wish.get('relay'):
                 continue            # the garrison moves are listed in the table
             source = wish['source']
             if source == '*' and wish['general'] == '*':
@@ -151,7 +152,7 @@ def rule_table(chapter):
     for rule in data.RULES[chapter]:
         sends = [f"{'手の空いた将軍' if w.get('guard') else who(w['general'])}: "
                  f"{NEAREST if w['source'] == '*' else castle(w['source'])}→{castle(w['target'])}"
-                 f"{'（守備に移る）' if w.get('guard') else ''}" for w in rule.get('send', ())]
+                 f"{'（守備に移る）' if w.get('guard') else '（ボスへの中継）' if w.get('relay') else ''}" for w in rule.get('send', ())]
         does = [SET[key](value) for key, value in rule.get('set', {}).items()]
         out.append(f"| `{rule['id']}` | {'<br>'.join(conditions(rule['when']))} "
                    f"| {'<br>'.join(sends) or '—'} | {'<br>'.join(does) or '—'} |")

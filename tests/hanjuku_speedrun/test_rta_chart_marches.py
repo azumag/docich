@@ -41,3 +41,35 @@ def test_an_army_at_the_corner_of_chapter_nine_goes_on_before_the_next_order():
     assert not boss_pursuit.waits_at_corner({**mem, 'tick': 500, 'chapter': 8})
     sent = {'キッシュ': {**wave['キッシュ'], 'pursuit_tick': 510}}
     assert not boss_pursuit.waits_at_corner({**mem, 'tick': 900, 'boss_wave_generals': sent})
+
+
+def test_the_boss_is_marched_on_from_the_gates_and_the_others_move_up_to_them():
+    # Of 23 marches from ユージア and 13 from バビラリー on the sixth boss none
+    # arrived; all nine from オケアナ did (2026-12-24).
+    garrison = {'アルマムーン': ['ゼウス', 'ココット'], 'ユージア': ['マサラ', 'ディアナ'],
+                'オケアナ': ['ヘルメス', 'アポロン'], 'カバルッサ': ['シェーブル'], 'セレーネ': ['クレソン']}
+    mem = memory(chapter=6, captured=[c for c in garrison if c != 'アルマムーン'], rta_boss_open=6, rta_shopped=6,
+                 country_general_count={'count': 14})
+    far = {'step': 'm', 'general': 'ディアナ', 'source': 'ユージア', 'target': 'ボス', 'purpose': 'attack',
+           'cards': [], 'after': None, 'note': ''}
+    orders = list(rta_chart.arrange(mem, {'far': far}, request(garrison, chapter=6)).values())
+    assert {o['source'] for o in orders if o['target'] == 'ボス'} == {'オケアナ'}
+    moves = {(o['source'], o['target']) for o in orders if o['purpose'] == 'move'}
+    assert {('アルマムーン', 'カバルッサ'), ('ユージア', 'セレーネ')} <= moves
+    # Every gate lost: the other castles try as before.
+    lost = {c: names for c, names in garrison.items() if c not in ('オケアナ', 'セレーネ')}
+    mem = {**mem, 'captured': [c for c in lost if c != 'アルマムーン']}
+    orders = list(rta_chart.arrange(mem, {'far': far}, request(lost, chapter=6)).values())
+    assert {o['source'] for o in orders if o['target'] == 'ボス'} == {'カバルッサ'}
+    assert not any(o['purpose'] == 'move' for o in orders)
+
+
+def test_every_castle_leads_to_a_gate():
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_charts
+    for number, (gates, relays) in rta_charts.BOSS_GATES.items():
+        way, castles = dict(relays), {c for c in chart.castles(number) if not chart.is_boss_castle(c)}
+        assert set(gates) | set(way) == castles and not set(gates) & set(way)
+        for castle in way:
+            for _ in range(len(castles)):
+                castle = way.get(castle, castle)
+            assert castle in gates

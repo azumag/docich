@@ -20,6 +20,7 @@ recorded with each decision; the chart grows where no rule matched.
   castle not ours, target taken or already being marched at) is skipped.
   ``general`` '*' is the strongest known non-hero general at the source;
   ``source`` '*' is the nearest of our castles that has one to send.
+  ``relay`` moves everybody spare on, not one army at a time.
 ``set``: switches for the rest of the bot (the first match wins), see PARAMS.
 """
 
@@ -31,6 +32,8 @@ PARAMS = {
     'hold_moves': bool,
     # Sorties toward the boss that may be on the road at once.
     'boss_marches': int,
+    # The castles a boss march arrives from; nobody marches on the boss from another.
+    'boss_gates': tuple,
     # Leave lost side castles alone: beating the boss ends the chapter.
     'boss_only': bool,
     # Generals who hold their castle instead of attacking a side castle.
@@ -615,3 +618,32 @@ RULES[9] = _road(9, 'アルマムーン', ('クースカン', 'クースカン',
                  (('ハヤク', 'タオ'), ('タオ', 'サヌト'), ('サヌト', 'オシロガ'), ('オシロガ', 'ドンドン'),
                   ('ドンドン', 'オオキク'), ('オオキク', 'ナッテ'), ('ナッテ', 'シマウ'), ('シマウ', 'カラ'),
                   ('カラ', 'イソ'), ('イソ', 'イデ！')), boss_from='イデ！')
+
+
+# Where a boss march starts decides whether it arrives (153 trials, 2026-12-24;
+# arrived / sent). Chapter 5: カルーン 58/61 in 208 observations, home 11/47.
+# Chapter 6: オケアナ 9/9 in 279, セレーネ 13/13, トウトウ 6/6, home 66/155,
+# ユージア 0/23, ダーラント 0/15, バビラリー 0/13. The rest stood still on the way and came
+# back into the books 2200 observations later. (gates, then the way to them)
+BOSS_GATES = {
+    5: (('カルーン', 'ジュメルズ', 'テラビル', 'バスカビル'),
+        (('アルマムーン', 'カルーン'), ('オトラント', 'カルーン'), ('クロチェット', 'ジュメルズ'),
+         ('ヒュペルボレア', 'ジュメルズ'), ('ボッサール', 'ジュメルズ'), ('アイアイエー', 'ジュメルズ'),
+         ('プトレマイス', 'バスカビル'))),
+    6: (('オケアナ', 'セレーネ', 'トウトウ'),
+        (('カバルッサ', 'オケアナ'), ('アルマムーン', 'カバルッサ'), ('ダーラント', 'セレーネ'),
+         ('ユージア', 'セレーネ'), ('イカリア', 'セレーネ'), ('バビラリー', 'セレーネ'),
+         ('アブダレ', 'トウトウ'), ('アルブラーカ', 'トウトウ'), ('グルーポフ', 'バビラリー'))),
+}
+
+
+def _with_gates(number, gates, relays):
+    rows = [{**rule, 'set': {**rule['set'], 'boss_gates': gates}} if rule['id'] == f'{number}-boss' else rule
+            for rule in RULES[number]]
+    relay = {'id': f'{number}-relay', 'when': {'boss_open': True},
+             'send': tuple({'general': '*', 'source': source, 'target': target, 'purpose': 'move',
+                            'relay': True, 'cards': ()} for source, target in relays)}
+    return (*rows[:-1], relay, rows[-1])
+
+
+RULES.update({number: _with_gates(number, *row) for number, row in BOSS_GATES.items()})
