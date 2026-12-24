@@ -895,8 +895,13 @@ def _decode_frame(path):
     return alternate if better else primary
 
 
-def decide_observation(obs):
-    """One observation -> (response payload, exit code, record decision names)."""
+def decide_observation(obs, respond=None):
+    """One observation -> (response payload, exit code, record decision names).
+
+    ``respond`` receives the payload as soon as the decision and the memory the
+    next observation reads are durable, so the button goes out before the
+    evidence and side channels run (they held every input for about 0.3 s).
+    """
     actions=[]
     interval_ms=1500
     code=0
@@ -972,29 +977,42 @@ def decide_observation(obs):
             # (g1153 2026-11-08 19:26: the v519 carry-manifest set made the
             # bot-state write raise TypeError on every observation).
             fault_identity, fault_chapter, fault_month = _fault_context(state, meta)
-            for label, effect in (
-                    ('persist_failed', lambda: persist(
-                        runtime, state, records, meta, actions=actions,
-                        frame_sha256=frame.digest(), frame=frame)),
-                    ('rta_failed', lambda: rta_hook.observe(runtime, records, state, meta, screenshot=Path(obs['screenshot']))),
-                    ('month_audit_failed', lambda: month_audit.observe(
-                        runtime, audit_before, state, records, actions=actions, frame=frame,
-                        run=(meta.get('hanjuku') if isinstance(meta, dict) else None),
-                        on_sealed=lambda record: month_audit.spawn_issue_filer(
-                            runtime, record))),
-                    ('adjust_request_failed', lambda: publish_adjust_request(runtime, records, meta)),
-                    ('interim_failed', lambda: ask_interim(runtime, state, meta)),
-                    ('fault_issue_failed', lambda: fault_issue.note_decision_faults(
-                        runtime, records, identity=fault_identity,
-                        chapter=fault_chapter, month=fault_month,
-                        bot_version=BOT_VERSION, now=time.time())),
-                    ('state_write_failed', lambda: atomic_write_json(
-                        runtime/'hanjuku_bot.json',
-                        state_budget.compact_state(state, BOT_STATE_LIMIT)))):
-                try:
-                    effect()
-                except Exception as exc:
-                    print(f'hanjuku-bot: {label} {_where(exc)}', file=sys.stderr)
+            def run_effects(effects):
+                for label, effect in effects:
+                    try:
+                        effect()
+                    except Exception as exc:
+                        print(f'hanjuku-bot: {label} {_where(exc)}', file=sys.stderr)
+
+            write_state=('state_write_failed', lambda: atomic_write_json(
+                runtime/'hanjuku_bot.json',
+                state_budget.compact_state(state, BOT_STATE_LIMIT)))
+            # The send receipt names this decision from the stored trace, so
+            # both writes come before the answer.
+            run_effects((
+                ('persist_failed', lambda: persist(
+                    runtime, state, records, meta, actions=actions,
+                    frame_sha256=frame.digest(), frame=frame)),
+                write_state))
+            interim=state.get('chart_interim_answer')
+            if respond is not None:
+                respond({'actions':actions, 'observation_interval_ms':interval_ms})
+            run_effects((
+                ('rta_failed', lambda: rta_hook.observe(runtime, records, state, meta, screenshot=Path(obs['screenshot']))),
+                ('month_audit_failed', lambda: month_audit.observe(
+                    runtime, audit_before, state, records, actions=actions, frame=frame,
+                    run=(meta.get('hanjuku') if isinstance(meta, dict) else None),
+                    on_sealed=lambda record: month_audit.spawn_issue_filer(
+                        runtime, record))),
+                ('adjust_request_failed', lambda: publish_adjust_request(runtime, records, meta)),
+                ('interim_failed', lambda: ask_interim(runtime, state, meta)),
+                ('fault_issue_failed', lambda: fault_issue.note_decision_faults(
+                    runtime, records, identity=fault_identity,
+                    chapter=fault_chapter, month=fault_month,
+                    bot_version=BOT_VERSION, now=time.time()))))
+            # Of these, only the interim chart answer changes the memory.
+            if state.get('chart_interim_answer') is not interim:
+                run_effects((write_state,))
             if isinstance(updated_experience,dict):
                 try:
                     hanjuku_experience.save(experience_path,updated_experience)
@@ -1064,13 +1082,20 @@ def serve():
             print(json.dumps({'actions': [], 'observation_interval_ms': 1500,
                               'error': 'invalid_json'}), flush=True)
             continue
+        answered = []
+
+        def respond(payload):
+            answered.append(True)
+            print(json.dumps(payload), flush=True)
+
         try:
-            payload, _code, decisions = decide_observation(obs)
+            payload, _code, decisions = decide_observation(obs, respond)
         except Exception as exc:                    # never wedge the pipe
             print(f'hanjuku-bot: serve_observation_failed {_where(exc)}', file=sys.stderr)
             payload = {'actions': [], 'observation_interval_ms': 1500}
             decisions = set()
-        print(json.dumps(payload), flush=True)
+        if not answered:
+            respond(payload)
         count += 1
         if (decisions & RECYCLE_DECISIONS or count >= SERVE_MAX_OBSERVATIONS
                 or time.time() - started >= SERVE_MAX_SECONDS

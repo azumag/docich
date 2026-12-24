@@ -5298,40 +5298,62 @@ def _touch_month(observed, after, now, runtime=None):
         observed['ledger_launches'] = month_sorties['launches']
 
 
+def _newest_lines(path, limit=MAX_READ_BYTES, block=1 << 17):
+    """Complete lines of the last ``limit`` bytes, newest first, read on demand."""
+    with path.open('rb') as stream:
+        end = stream.seek(0, 2)
+        floor, carry = max(0, end - limit), b''
+        while end > floor:
+            start = max(floor, end - block)
+            stream.seek(start)
+            lines = (stream.read(end - start) + carry).split(b'\n')
+            # The first piece may continue in the block before this one.
+            carry, end = lines[0], start
+            yield from reversed(lines[1:])
+        if floor == 0 and carry:
+            yield carry
+
+
+# Rows are appended in time order by one process; this only absorbs a small
+# clock step before the reader stops looking further back.
+READ_BACK_SLACK_S = 60.0
+
+
 def _read_decisions(runtime, since, until, identity):
+    """Decision rows of a window. Reads back from the end, not the whole log:
+    a 120 s window used to parse up to two full logs before every input."""
     runtime = Path(runtime)
     rows = []
-    for name in ('hanjuku_decisions.previous.jsonl', 'hanjuku_decisions.jsonl'):
+    for name in ('hanjuku_decisions.jsonl', 'hanjuku_decisions.previous.jsonl'):
         path = runtime / name
         try:
             if path.is_symlink() or not path.is_file():
                 continue
-            size = path.stat().st_size
-            offset = max(0, size - MAX_READ_BYTES)
-            with path.open('rb') as stream:
-                stream.seek(offset)
-                raw = stream.read(MAX_READ_BYTES + 1)
-            if offset:
-                raw = raw.partition(b'\n')[2]
-            lines = raw.decode('utf-8', errors='replace').splitlines()
+            passed = False
+            for line in _newest_lines(path):
+                try:
+                    row = json.loads(line)
+                except ValueError:
+                    continue
+                if not isinstance(row, dict):
+                    continue
+                at = row.get('at')
+                if type(at) not in (int, float):
+                    continue
+                if at < since - READ_BACK_SLACK_S:
+                    passed = True
+                    break
+                if row.get('event') != 'decision' or not since <= at <= until:
+                    continue
+                if identity and any(row.get(name) not in (None, identity.get(name))
+                                    for name in ('runtime_id', 'generation', 'lease_id')):
+                    continue
+                rows.append(row)
         except (OSError, ValueError):
             continue
-        for line in lines:
-            if not line.strip():
-                continue
-            try:
-                row = json.loads(line)
-            except ValueError:
-                continue
-            if not isinstance(row, dict) or row.get('event') != 'decision':
-                continue
-            at = row.get('at')
-            if type(at) not in (int, float) or not since <= at <= until:
-                continue
-            if identity and any(row.get(name) not in (None, identity.get(name))
-                                for name in ('runtime_id', 'generation', 'lease_id')):
-                continue
-            rows.append(row)
+        if passed:
+            break
+    rows.reverse()      # file order again, so equal times keep it
     rows.sort(key=lambda row: row.get('at') or 0)
     return rows
 
