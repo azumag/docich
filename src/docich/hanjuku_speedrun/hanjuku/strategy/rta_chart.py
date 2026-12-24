@@ -359,6 +359,7 @@ def hands_off(mem, order) -> bool:
                          and (order.get('source') == hidden_army(mem)
                               or reads_stops(mem) and str(order.get('note') or '').endswith(ARRIVAL_NOTE))))
     return (order.get('purpose') == 'move' and param(mem, 'hold_moves', False)
+            and not (_hub_leg(order) and param(mem, 'hero_home') is False)
             and not ((mem.get('chapter') or 0) >= FOLLOW_FROM
                      and str(order.get('note') or '').startswith('チャート')))
 
@@ -717,9 +718,8 @@ def _arrival_probe(mem, owned):
         if not param(mem, 'boss_only', False):
             open_sites = [c for c in chart.castles(mem.get('chapter') or 0)
                           if c not in owned and not chart.is_boss_castle(c) and routes.allowed(mem, castle, c)]
-            # With every castle ours only the boss is left to aim at. Chapter 12
-            # then minted no read at all: the hero stood at the hub for 500 to
-            # 700 observations while the boss waves waited to see him there.
+            # With every castle ours only the boss is left to aim at; chapter 12
+            # then minted no read at all until a castle was lost.
             site = min(open_sites, key=lambda c: (_cells(mem.get('chapter') or 0, castle, c), c),
                        default=site if _staged_hero_due(mem, sortie) else None)
         if site is None:
@@ -858,6 +858,11 @@ FOLLOW_FROM = 5         # the first chapter with an army to spare
 FOLLOW_SPARE = 3        # idle generals at the source before one follows
 
 
+def _hub_leg(order) -> bool:
+    """The hero's march to the chapter's hub, or an escort's ahead of him."""
+    return order.get('hero_hub_move') is True or order.get('hero_escort_move') is True
+
+
 def arrange(mem, candidates, request) -> dict:
     """The mechanical candidates with the matching rules' sorties in front."""
     found = matched(mem)
@@ -866,6 +871,7 @@ def arrange(mem, candidates, request) -> dict:
     from docich.hanjuku_speedrun.hanjuku.state.regions import world as _world
     from docich.hanjuku_speedrun.hanjuku.os_layer.world import NAME
     from docich.hanjuku_speedrun.hanjuku.strategy import routes
+    from collections import Counter
     owned = set(request.get('owned') or ())
     # One order from a castle missing in the game's own list drops the whole
     # plan (chapter 6 seed 3 2026-12-24: the same send came back every time, no
@@ -881,7 +887,11 @@ def arrange(mem, candidates, request) -> dict:
     if wave:
         boss_limit = None
     stay = set(param(mem, 'stay', ()))
-    used, aimed, sends, leaving = set(), [], [], {}
+    # Where the hero is to stand at the hub early, he and his escort go first and
+    # no castle march takes the escort away.
+    escort = [o for o in candidates.values() if _hub_leg(o)] if param(mem, 'hero_home') is False else []
+    used, aimed, sends = {o.get('general') for o in escort}, [], []
+    leaving = dict(Counter(o.get('source') for o in escort))
     away = _away(mem)
 
     def can_leave(source):
@@ -985,7 +995,7 @@ def arrange(mem, candidates, request) -> dict:
         leaving[source] = leaving.get(source, 0) + 1
         sends.append(order)
     rest = [o for o in candidates.values()
-            if o.get('general') not in used
+            if o.get('general') not in used and not any(o is leg for leg in escort)
             # The first chapter's chart is measured as a whole; elsewhere the
             # generals it leaves over follow to the same castle.
             and (chapter != 1 or o.get('purpose') == 'move' or o.get('target') not in aimed)
@@ -1041,4 +1051,4 @@ def arrange(mem, candidates, request) -> dict:
                 reason='今の状況に合うスピードランチャートの規則で出撃順を決める' if sends
                 else '出撃を決める規則が今の状況に無いため、機械計画の候補を使う')
     return {f"{o['purpose']}_{n}": o for n, o in enumerate(
-        (*([hidden_probe] if hidden_probe else []), *sends, *rest), 1)}
+        (*([hidden_probe] if hidden_probe else []), *escort, *sends, *rest), 1)}

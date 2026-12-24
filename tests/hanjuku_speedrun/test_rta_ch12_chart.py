@@ -59,8 +59,6 @@ def probe(mem):
 
 
 def test_the_hub_is_read_for_the_hero_when_every_castle_is_ours(monkeypatch):
-    # Two seeds 2026-12-25: he left at 606 and 570; the hub was first read at 1535
-    # and 1581, once a lost castle gave the read something to aim at.
     order = probe(staged(monkeypatch))
     assert (order['source'], order['target'], order['roster_probe']) == ('ヘリオポリス', 'ボス', True)
 
@@ -72,3 +70,36 @@ def test_the_hub_is_read_for_the_hero_when_every_castle_is_ours(monkeypatch):
     {'arrival_probe_tick': {'ヘリオポリス': 1100}}])
 def test_the_hub_is_not_read_without_a_hero_due(monkeypatch, change):
     assert probe(staged(monkeypatch, **change)) is None
+
+
+HUB_MOVES = ({'general': 'グレイ', 'source': 'アルマムーン', 'target': 'ヘリオポリス', 'purpose': 'move',
+              'cards': [], 'hero_escort_move': True},
+             {'general': 'どうし', 'source': 'アルマムーン', 'target': 'ヘリオポリス', 'purpose': 'move',
+              'cards': [], 'hero_hub_move': True})
+
+
+def arranged(monkeypatch, captured):
+    mem = memory(monkeypatch, captured=captured, tick=100)
+    home = ['どうし', 'グレイ', 'ゼウス', 'ブリー', 'キール']
+    request = {'owned': ['アルマムーン', *captured], 'garrison': {'アルマムーン': home}, 'lost': []}
+    monkeypatch.setattr(rta_chart, 'hidden_army', lambda mem: None)
+    monkeypatch.setattr(rta_chart, 'reads_stops', lambda mem: False)
+    monkeypatch.setattr(rta_chart.chart_adjust, 'startable', lambda order, request: None)
+    return list(rta_chart.arrange(mem, {str(n): dict(o) for n, o in enumerate(HUB_MOVES)}, request).values())
+
+
+def test_the_hero_goes_to_the_hub_before_the_castles(monkeypatch):
+    orders = arranged(monkeypatch, ['ブラックランド', 'ヘリオポリス'])
+    assert [o['general'] for o in orders[:2]] == ['グレイ', 'どうし']
+    # Three stay beside him, so nobody else leaves home for a castle.
+    assert not [o for o in orders[2:] if o['source'] == 'アルマムーン' and o['purpose'] != 'move']
+
+
+def test_the_castles_come_first_until_the_hub_is_ours(monkeypatch):
+    assert arranged(monkeypatch, ['ブラックランド'])[0]['purpose'] == 'attack'
+
+
+@pytest.mark.parametrize('captured, held', [(['ブラックランド'], True), (['ヘリオポリス'], False)])
+def test_marches_on_the_road_do_not_hold_the_hub_move(monkeypatch, captured, held):
+    mem = memory(monkeypatch, captured=captured, rta_marches={'ゼウス': {'target': 'ラグナグ', 'due': 50}})
+    assert [rta_chart.hands_off(mem, order) for order in HUB_MOVES] == [held, held]

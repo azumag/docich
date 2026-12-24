@@ -38,7 +38,8 @@ PARAMS = {
     'home_keep': int,
     # Castles attacked one at a time, in this order.
     'focus': tuple,
-    # The hero does not move to the chapter's hub.
+    # True: the hero does not move to the chapter's hub. False: he goes as soon
+    # as it is ours, ahead of the castle marches.
     'hero_home': bool,
     # Armies under way to one castle at the same time (2 from chapter 5 on).
     'armies': int,
@@ -720,3 +721,10 @@ RULES[12] = tuple(rule for rule in _road(
      ('ブラックランド', 'ラグナグ'), ('アファニア', 'ユーフォニア'), ('ラグナグ', 'アトランテ'),
      ('ヘリオポリス', 'ディランダ'), ('アファニア', 'ファンゴル')), keep=2)
     if not rule['id'].startswith('12-boss'))
+# The hub march is long (635 to 1500 observations, 2026-12-25) and no boss sortie
+# starts before he is there, so he goes when the hub is ours (owner's order), not
+# after the tenth castle. Attacks that left him two companions kept him at home
+# every month: the march needs four at the source.
+RULES[12] = (*RULES[12][:-1],
+             {'id': '12-hub', 'when': {'captured': ('ヘリオポリス',)}, 'set': {'hero_home': False, 'home_keep': 3}},
+             RULES[12][-1])
