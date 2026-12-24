@@ -12,6 +12,13 @@ import pytest
 
 from docich.hanjuku_speedrun import hanjuku_chart_adjust as adj
 from docich.hanjuku_speedrun.hanjuku.strategy import orders as O
+from docich.hanjuku_speedrun import hanjuku_chart
+
+
+@pytest.fixture(autouse=True)
+def defender_kept_in_chapter_six(monkeypatch):
+    """Chapter 6 may send its last general since v2236; pin the rule still live in chapters 7-12."""
+    monkeypatch.setattr(hanjuku_chart, 'GUARD_FREE_CHAPTERS', frozenset({1, 2, 3, 9}))
 
 
 def doc(purpose):
