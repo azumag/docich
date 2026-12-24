@@ -175,6 +175,7 @@ SYS_TMP_TREE_SIGNATURES = frozenset({
 })
 SYS_TMP_TREE_SIGNATURE_RANK_LIMIT = 5
 SYS_TMP_ROOT_JSON_EXTENSIONS = ("json", "jsonl", "ndjson")
+SYS_TMP_JSON_DEPTH_KEYS = ("root", "depth1", "deeper")
 SYS_TMP_ROOT_AGE_BUCKETS = (
     "future",
     "lt_1h",
@@ -564,11 +565,17 @@ def render(data):
             json_files = _uint(item, "json_files")
             json_allocated = _uint(item, "json_allocated_bytes")
             incomplete_trees = _uint(item, "incomplete_trees")
+            depth_stats = {
+                depth: (_uint(item, f"exact_json_{depth}_files"),
+                        _uint(item, f"exact_json_{depth}_allocated_bytes"))
+                for depth in SYS_TMP_JSON_DEPTH_KEYS
+            }
             if trees or allocated or json_files or json_allocated:
-                tail_rows.append((feature, trees, allocated, json_files, json_allocated, incomplete_trees))
+                tail_rows.append((feature, trees, allocated, json_files, json_allocated,
+                                  incomplete_trees, depth_stats))
         tail_rows.sort(key=lambda item: (-item[2], -item[4], -item[1], item[0]))
         rank = 0
-        for feature, trees, allocated, json_files, json_allocated, incomplete_trees in tail_rows[:SYS_TMP_RANDOM_TAIL_RANK_LIMIT]:
+        for feature, trees, allocated, json_files, json_allocated, incomplete_trees, depth_stats in tail_rows[:SYS_TMP_RANDOM_TAIL_RANK_LIMIT]:
             rank += 1
             parts.append(f"sys_tmp_tail_feature{rank}={feature}")
             parts.append(f"sys_tmp_tail_feature{rank}_trees={trees}")
@@ -576,6 +583,10 @@ def render(data):
             parts.append(f"sys_tmp_tail_feature{rank}_json_files={json_files}")
             parts.append(f"sys_tmp_tail_feature{rank}_json_bytes={json_allocated}")
             parts.append(f"sys_tmp_tail_feature{rank}_incomplete={incomplete_trees}")
+            for depth in SYS_TMP_JSON_DEPTH_KEYS:
+                depth_files, depth_allocated = depth_stats[depth]
+                parts.append(f"sys_tmp_tail_feature{rank}_exact_json_{depth}_files={depth_files}")
+                parts.append(f"sys_tmp_tail_feature{rank}_exact_json_{depth}_bytes={depth_allocated}")
         parts.append(f"sys_tmp_tail_feature_ranked={rank}")
         parts.append(f"sys_tmp_tail_feature_omitted={max(0, len(tail_rows) - rank)}")
         opencode_layouts = root_census.get("other_dir_opencode_session_diff")

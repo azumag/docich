@@ -662,6 +662,9 @@ class StorageBreakdownTests(unittest.TestCase):
         for name in ("node-one-Ab12cd", "node-two-Zy98xw"):
             self.write(sys_tmp / name / "data.json", 128)
         self.write(sys_tmp / "python-one-abc12345" / "data.json", 256)
+        self.write(sys_tmp / "python-one-abc12345" / "child/depth-one.json", 256)
+        self.write(sys_tmp / "python-one-abc12345" / "child/grand/depth-two.json", 256)
+        self.write(sys_tmp / "python-one-abc12345" / "ignored.jsonl", 256)
         self.write(sys_tmp / "other-one-Abc1234" / "data.json", 512)
         self.write(sys_tmp / "snake_one_Ab12cd" / "data.json", 2048)
         self.write(sys_tmp / "plainname" / "data.json", 1024)
@@ -672,7 +675,12 @@ class StorageBreakdownTests(unittest.TestCase):
         self.assertEqual(rows["node_mkdtemp_6"]["trees"], 3)
         self.assertEqual(rows["node_mkdtemp_6"]["json_files"], 3)
         self.assertEqual(rows["python_tempfile_8"]["trees"], 1)
-        self.assertEqual(rows["python_tempfile_8"]["json_files"], 1)
+        self.assertEqual(rows["python_tempfile_8"]["json_files"], 4)
+        self.assertEqual(rows["python_tempfile_8"]["exact_json_root_files"], 1)
+        self.assertEqual(rows["python_tempfile_8"]["exact_json_depth1_files"], 1)
+        self.assertEqual(rows["python_tempfile_8"]["exact_json_deeper_files"], 1)
+        self.assertEqual(rows["node_mkdtemp_6"]["exact_json_root_files"], 3)
+        self.assertNotIn("exact_json_depth1_files", rows["node_mkdtemp_6"])
         self.assertEqual(rows["other_tail"]["trees"], 1)
         self.assertEqual(rows["no_random_tail"]["trees"], 1)
         self.assertGreater(rows["node_mkdtemp_6"]["allocated_bytes"], 0)
@@ -761,7 +769,7 @@ class StorageBreakdownTests(unittest.TestCase):
         sys_tmp = self.base / "tmp"
         (sys_tmp / "unknown-deep").mkdir(parents=True)
 
-        def partial_scan(_path, *, max_entries, remaining_entries, content=None, opencode=None, signatures=None):
+        def partial_scan(_path, *, max_entries, remaining_entries, content=None, opencode=None, signatures=None, json_depths=None):
             if content is not None:
                 content["media"] = {"files": 1, "allocated_bytes": 123}
             return 4096, False, 3
@@ -1885,11 +1893,23 @@ class StorageSummaryTests(unittest.TestCase):
                         "trees": 4, "allocated_bytes": 700000,
                         "incomplete_trees": 1, "json_files": 8,
                         "json_allocated_bytes": 600000,
+                        "exact_json_root_files": 6,
+                        "exact_json_root_allocated_bytes": 500000,
+                        "exact_json_depth1_files": 2,
+                        "exact_json_depth1_allocated_bytes": 100000,
+                        "exact_json_deeper_files": 0,
+                        "exact_json_deeper_allocated_bytes": 0,
                     },
                     "python_tempfile_8": {
                         "trees": 2, "allocated_bytes": 500000,
                         "incomplete_trees": 0, "json_files": 3,
                         "json_allocated_bytes": 450000,
+                        "exact_json_root_files": 1,
+                        "exact_json_root_allocated_bytes": 150000,
+                        "exact_json_depth1_files": 1,
+                        "exact_json_depth1_allocated_bytes": 150000,
+                        "exact_json_deeper_files": 1,
+                        "exact_json_deeper_allocated_bytes": 150000,
                     },
                     "not-a-tail-feature": {
                         "trees": 99, "allocated_bytes": 999999999,
@@ -2012,6 +2032,12 @@ class StorageSummaryTests(unittest.TestCase):
         self.assertIn("sys_tmp_tail_feature1_json_files=8", context)
         self.assertIn("sys_tmp_tail_feature1_json_bytes=600000", context)
         self.assertIn("sys_tmp_tail_feature1_incomplete=1", context)
+        self.assertIn("sys_tmp_tail_feature1_exact_json_root_files=6", context)
+        self.assertIn("sys_tmp_tail_feature1_exact_json_root_bytes=500000", context)
+        self.assertIn("sys_tmp_tail_feature1_exact_json_depth1_files=2", context)
+        self.assertIn("sys_tmp_tail_feature1_exact_json_depth1_bytes=100000", context)
+        self.assertIn("sys_tmp_tail_feature1_exact_json_deeper_files=0", context)
+        self.assertIn("sys_tmp_tail_feature1_exact_json_deeper_bytes=0", context)
         self.assertIn("sys_tmp_tail_feature2=python_tempfile_8", context)
         self.assertIn("sys_tmp_tail_feature2_json_bytes=450000", context)
         self.assertIn("sys_tmp_tail_feature_ranked=2", context)

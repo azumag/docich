@@ -1344,6 +1344,7 @@ SYS_TMP_ROOT_FILE_ALLOCATED_BUCKETS = (
     "1m_16m",
     "gte_16m",
 )
+SYS_TMP_JSON_DEPTH_KEYS = ("root", "depth1", "deeper")
 SYS_TMP_ROOT_DIR_ENTRY_BUCKETS = (
     "empty",
     "one",
@@ -1540,7 +1541,8 @@ def _sys_tmp_root_dir_tree_allocated_bucket(allocated_bytes):
 
 
 def _scan_sys_tmp_dir_tree_bounded(
-        path, *, max_entries, remaining_entries, content=None, opencode=None, signatures=None):
+        path, *, max_entries, remaining_entries, content=None, opencode=None,
+        signatures=None, json_depths=None):
     """Return (allocated bytes, complete, entries used) without following links.
 
     When ``content`` is a dict, regular files are also aggregated there by the
@@ -1550,7 +1552,9 @@ def _scan_sys_tmp_dir_tree_bounded(
     once, matching the tree allocated-byte accounting; a truncated scan leaves
     only the measured lower bound in the dicts. No filenames or bodies leave.
     When ``signatures`` is a dict, fixed first-level structural signature names
-    are marked there; arbitrary child names are not retained.
+    are marked there; arbitrary child names are not retained. When
+    ``json_depths`` is a dict, exact JSON-extension regular files are split
+    only into fixed root/depth1/deeper buckets.
     """
     if max_entries < 1 or remaining_entries < 1:
         return 0, False, 0
@@ -1623,6 +1627,13 @@ def _scan_sys_tmp_dir_tree_bounded(
                                 extension, {"files": 0, "allocated_bytes": 0})
                             extensions["files"] += 1
                             extensions["allocated_bytes"] += charged
+                            if json_depths is not None and extension == "json":
+                                depth = len(current_relative)
+                                depth_key = "root" if depth == 0 else "depth1" if depth == 1 else "deeper"
+                                depth_item = json_depths.setdefault(
+                                    depth_key, {"files": 0, "allocated_bytes": 0})
+                                depth_item["files"] += 1
+                                depth_item["allocated_bytes"] += charged
                     if (charged is not None and opencode is not None
                             and stat.S_ISREG(st.st_mode)):
                         for layout, prefix in SYS_TMP_OPENCODE_LAYOUTS.items():
@@ -1725,6 +1736,7 @@ def _scan_sys_tmp_root_census(path, *, now=None):
                     tree_content = {}
                     tree_opencode = {}
                     tree_signatures = {}
+                    tree_json_depths = {}
                     tree_allocated, tree_complete, tree_entries = _scan_sys_tmp_dir_tree_bounded(
                         entry.path,
                         max_entries=SYS_TMP_ROOT_DIR_TREE_SCAN_PER_DIR_ENTRIES,
@@ -1732,6 +1744,7 @@ def _scan_sys_tmp_root_census(path, *, now=None):
                         content=tree_content,
                         opencode=tree_opencode,
                         signatures=tree_signatures,
+                        json_depths=tree_json_depths,
                     )
                     remaining_tree_entries -= tree_entries
                     result["tree_scan_entries"] += tree_entries
@@ -1765,6 +1778,15 @@ def _scan_sys_tmp_root_census(path, *, now=None):
                     if isinstance(json_content, dict):
                         tail_item["json_files"] += json_content.get("files", 0)
                         tail_item["json_allocated_bytes"] += json_content.get("allocated_bytes", 0)
+                    for depth in SYS_TMP_JSON_DEPTH_KEYS:
+                        depth_content = tree_json_depths.get(depth)
+                        if isinstance(depth_content, dict):
+                            tail_item[f"exact_json_{depth}_files"] = (
+                                tail_item.get(f"exact_json_{depth}_files", 0)
+                                + depth_content.get("files", 0))
+                            tail_item[f"exact_json_{depth}_allocated_bytes"] = (
+                                tail_item.get(f"exact_json_{depth}_allocated_bytes", 0)
+                                + depth_content.get("allocated_bytes", 0))
                     for signature in tree_signatures:
                         signature_rows = result["other_dir_tree_signatures"]
                         aggregate = signature_rows.setdefault(
