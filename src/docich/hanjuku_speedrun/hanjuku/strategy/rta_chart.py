@@ -167,6 +167,26 @@ def note_boss_open(mem):
         mem['rta_boss_open'] = mem.get('chapter')
 
 
+# Chapter 1 reads the barrier text, chapter 4 has four sites, and the boss of
+# chapter 9 moves; everywhere else the boss castle appears (ドクロ on the whole
+# map) once every normal castle is held at the same time.
+BOSS_APPEARS = frozenset({2, 3, 5, 6, 7, 8, 10, 11, 12})
+
+
+def _note_boss_appeared(mem):
+    """The boss castle stays on the map when a side castle is lost afterwards.
+
+    Real ROM 2026-12-24: chapter 5 with two castles lost still showed the
+    ドクロ, while the chart went back to retakes for thousands of seconds.
+    """
+    chapter = mem.get('chapter')
+    if (chapter in BOSS_APPEARS and rules(chapter) and mem.get('rta_boss_open') != chapter
+            and situation(mem)['all_normal']):
+        mem['rta_boss_open'] = chapter
+        _record(mem, 'rta_boss_appeared', observed_metric={'captured': len(mem.get('captured') or ())},
+                reason='全通常城を同時に持ちボス城が現れたので、城を奪われてもボス攻撃を続ける')
+
+
 def note_shopped(mem):
     if rules(mem.get('chapter')):
         mem['rta_shopped'] = mem.get('chapter')
@@ -174,6 +194,7 @@ def note_shopped(mem):
 
 def observe(mem, records):
     """Follow this observation's records: the month's end and arrivals."""
+    _note_boss_appeared(mem)
     for row in records:
         kind = row.get('decision')
         if kind == 'month_done':
