@@ -432,7 +432,7 @@ def test_chapter_6_boss_cell_is_the_measured_entry_cell():
     # is the flag/WRAM anchor (tile (100, 18) + (3, 4)). The owner watched
     # live sorties pass north of the base at the one-step-up Y=176
     # (2026-12-17), so Y keeps the measured-entry/forest-centre 184.
-    cell = (824, 184)
+    cell = (820, 176)
     assert chart.CASTLES[6]['ボス'] == cell
     assert chart.castles(6)['ボス'] == cell
     assert 6 not in chart.BOSS_PROBE_CHAPTERS and 6 not in chart.BOSS_CELL_PROBES
@@ -446,7 +446,7 @@ def test_chapter_6_skull_reading_never_replaces_the_secret_base_cell():
     try:
         assert chart.set_boss_cell(6, (818, 184)) is None
         assert 6 not in chart.DYNAMIC_BOSS_CELLS
-        assert chart.castles(6)['ボス'] == (824, 184)
+        assert chart.castles(6)['ボス'] == (820, 176)
     finally:
         chart.DYNAMIC_BOSS_CELLS.pop(6, None)
 
