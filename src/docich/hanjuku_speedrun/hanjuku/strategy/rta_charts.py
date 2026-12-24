@@ -536,7 +536,7 @@ RULES = {
 KIT = ('ブラッキー', 'クースカン', 'ファバード')
 
 
-def _road(number, home, boss_kit, first, then):
+def _road(number, home, boss_kit, first, then, boss_from='*'):
     """A castle-by-castle chapter: boss first, then the opening, then each next castle.
 
     ``first`` leaves home at once; ``then`` maps the castle just taken to the
@@ -550,7 +550,7 @@ def _road(number, home, boss_kit, first, then):
                                                'stock_short': boss_kit},
          'set': {'boss_marches': 0, 'boss_only': True}},
         {'id': f'{number}-boss', 'when': {'boss_open': True},
-         'send': (send('ボス', cards=boss_kit),),
+         'send': (send('ボス', boss_from, cards=boss_kit),),
          'set': {'boss_marches': 1, 'boss_only': True}},
         {'id': f'{number}-open', 'when': {'boss_open': False},
          'send': tuple(send(target, home) for target in first)},
@@ -580,9 +580,10 @@ RULES.update({
 })
 
 # 第9話: 一本道。イデ！を落とすとボス（せいめいたい、HP500）が右上に現れる。
+# 他の城から出すと途中の自城で止まるので、ボスへはイデ！からだけ出す。
 RULES[9] = tuple(
     {**rule, 'set': {**rule['set'], 'solo_front': True}} if rule['id'] == '9-hands-off' else rule
     for rule in _road(9, 'アルマムーン', ('クースカン', 'クースカン', 'バルムンク'), ('ハヤク',),
                       (('ハヤク', 'タオ'), ('タオ', 'サヌト'), ('サヌト', 'オシロガ'), ('オシロガ', 'ドンドン'),
                        ('ドンドン', 'オオキク'), ('オオキク', 'ナッテ'), ('ナッテ', 'シマウ'), ('シマウ', 'カラ'),
-                       ('カラ', 'イソ'), ('イソ', 'イデ！'))))
+                       ('カラ', 'イソ'), ('イソ', 'イデ！')), boss_from='イデ！'))
