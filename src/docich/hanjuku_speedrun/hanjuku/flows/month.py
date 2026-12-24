@@ -3333,7 +3333,11 @@ def month_sub_step(screen: Screen, mem, *, boss_dispatch=False):
     if _is_duel_confirmation_screen(screen):
         interrupt_month_payment(mem)
         return None
-    if boss_dispatch:
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    if boss_dispatch and not rta_chart.enabled():
+        # The field stands still under this menu, so leaving it early sends
+        # nobody sooner; the speedrun left the building list six times in 40 s
+        # and built nothing (g1841 2026-12-24 23:02).
         # Only the ledger read is guarded: a missing/odd region shape must not
         # hide a programming error in the month flow itself.
         try:
