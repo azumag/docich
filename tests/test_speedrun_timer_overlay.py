@@ -322,6 +322,8 @@ def test_running_timer_draws_total_twelve_cells_colors_and_deltas(overlay_url):
 
             assert await page.locator('.srt-cell[data-index="0"] .srt-cell-time').inner_text() == "1:01.000"
             assert await page.locator('.srt-cell[data-index="0"] .srt-cell-delta').inner_text() == "−0:01.022"
+            assert await page.locator('.srt-cell[data-index="0"] .srt-cell-best').inner_text() == "1:01.000"
+            assert await _color(page, '.srt-cell[data-index="0"] .srt-cell-best') == GOLD
             assert await _color(page, '.srt-cell[data-index="0"] .srt-cell-time') == GOLD
             assert await _color(page, '.srt-cell[data-index="1"] .srt-cell-time') == BLUE
             assert await page.locator('.srt-cell[data-index="1"] .srt-cell-delta').inner_text() == "+0:15.210"
@@ -331,10 +333,12 @@ def test_running_timer_draws_total_twelve_cells_colors_and_deltas(overlay_url):
             running = page.locator('.srt-cell[data-index="4"]')
             assert "is-running" in (await running.get_attribute("class"))
             assert re.fullmatch(r"0:0[5-9]\.\d{3}", await running.locator(".srt-cell-time").inner_text())
+            assert await running.locator(".srt-cell-best").inner_text() == ""
             assert await _color(page, '.srt-cell[data-index="4"] .srt-cell-time') == RED
 
             unreached = page.locator('.srt-cell[data-index="5"]')
             assert await unreached.locator(".srt-cell-time").inner_text() == "PB 0:00:10"
+            assert await unreached.locator(".srt-cell-best").inner_text() == ""
             assert await _color(page, '.srt-cell[data-index="5"] .srt-cell-time') == GRAY
         finally:
             await context.close()
@@ -349,11 +353,13 @@ def test_merged_range_and_unreached_cells_are_gray(overlay_url):
             await _wait_timer(page)
             first = page.locator('.srt-cell[data-index="1"]')
             assert await first.locator(".srt-cell-time").inner_text() == "1:30.000"
+            assert await first.locator(".srt-cell-best").inner_text() == "0:30.000"
             assert await _color(page, '.srt-cell[data-index="1"] .srt-cell-time') == BLUE
-            for index in (2, 3):
+            for index, best_text in ((2, "0:40.000"), (3, "0:50.000")):
                 cell = page.locator(f'.srt-cell[data-index="{index}"]')
                 assert await cell.locator(".srt-cell-time").inner_text() == ""
                 assert await cell.locator(".srt-cell-delta").inner_text() == "結合"
+                assert await cell.locator(".srt-cell-best").inner_text() == best_text
                 assert await _color(page, f'.srt-cell[data-index="{index}"] .srt-cell-delta') == GRAY
                 assert "is-gray" in (await cell.get_attribute("class"))
             assert await page.locator('.srt-cell[data-index="5"] .srt-cell-time').inner_text() == "PB 0:00:10"
