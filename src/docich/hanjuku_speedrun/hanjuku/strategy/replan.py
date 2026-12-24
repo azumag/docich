@@ -2065,10 +2065,9 @@ def _strong_stock_kit(mem, stock, general=None):
     を満たす場合だけ使う。未完了のボス注文が必要とする枚数は残し
     (``boss_kit``、g825)、携行ID合計は敵卵の閾値48未満を守る。
     """
-    from docich.hanjuku_speedrun.hanjuku.strategy.boss_cards import boss_kit
+    from docich.hanjuku_speedrun.hanjuku.strategy.boss_cards import reserved_cards
     from docich.hanjuku_speedrun.hanjuku.strategy.kit import CARRY_SLOTS
-    kit = boss_kit(mem)
-    need = kit[1] if kit else {}
+    need = reserved_cards(mem)
     priority = tuple(name for name in reference.CARRY_PRIORITY_CARDS
                      if name not in reference.BOSS_ONLY_CARDS
                      and reference.card_carry_allowed(name, general))
@@ -2131,9 +2130,8 @@ def _stock_cards(mem, wanted, *, general=None):
     # constraint when no wanted card is held and we rank the remaining stock.
     # Boss-only cards are never ordinary fallback stock, however abundant.
     if generic:
-        from docich.hanjuku_speedrun.hanjuku.strategy.boss_cards import boss_kit
-        kit = boss_kit(mem)
-        reserved = kit[1] if kit else {}
+        from docich.hanjuku_speedrun.hanjuku.strategy.boss_cards import reserved_cards
+        reserved = reserved_cards(mem)
     else:
         reserved = {}
     from docich.hanjuku_speedrun.hanjuku.strategy.kit import _fallback_card_key
@@ -5483,8 +5481,19 @@ def _mechanical_step(order, used, mem=None):
             general = order.get('general')
             if general and general != MOVE_ANY_GENERAL:
                 key += ':' + str(general)
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    finished = set()
+    if mem is not None and rta_chart.enabled() and order.get('roster_probe') is not True:
+        # The request id stays while no castle changes hands, so a route walked
+        # once was "done" for everybody after (g1841 2026-12-24 23:21-23:26:
+        # both relays of the plan carried finished ids, twelve generals stood at
+        # home and the bot waited with L+R).
+        if order.get('general') and order.get('general') != MOVE_ANY_GENERAL:
+            key += '@' + str(order['general'])
+        finished = {str(name).rsplit(':', 1)[-1]
+                    for name, state in (_plan_region(mem).get('orders') or {}).items() if state == 'done'}
     step = 'M' + hashlib.sha1(key.encode()).hexdigest()[:6]
-    while step in used:
+    while step in used or step in finished:
         step = 'M' + hashlib.sha1((step + key).encode()).hexdigest()[:6]
     used.add(step)
     return step

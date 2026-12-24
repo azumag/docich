@@ -41,10 +41,13 @@ def test_every_rule_names_things_that_exist(chapter):
         for name, value in rule.get('set', {}).items():
             assert type(value) is PARAMS[name]
         for wish in rule.get('send', ()):
-            assert wish['target'] in cells
+            # Chapter 9's boss has no fixed place; its cell is measured once it shows.
+            assert wish['target'] in cells or (chapter == 9 and wish['target'] == chart.boss_castle(9))
             assert wish['source'] == '*' or wish['source'] in cells
             assert wish['general'] != chart.HERO or rule['id'] in HERO_RULES
-            assert flat(wish['cards']) <= set(economy.KNOWN_PRICES)
+            # バルムンク comes from events only; no merchant sells it.
+            assert flat(wish['cards']) <= set(economy.KNOWN_PRICES) | (
+                {'バルムンク'} if chart.is_boss_castle(wish['target']) else set())
 
 
 # -- matching ---------------------------------------------------------------
@@ -595,9 +598,10 @@ def test_generals_who_have_not_arrived_do_not_stop_the_hiring():
                     'count': total, 'scope': [chapter, '4-6'], 'identity': RUN, 'tick': 4990}}
     assert economy._recruit_headcount(country(21))[:2] == (21, True)
     assert economy._serving_headcount(country(21))[0] == 2
-    assert economy._recruit_sufficient(country(21)) is False
+    # Owner 2026-12-24: twenty in all, located or not.
+    assert economy._recruit_sufficient(country(21)) is True
+    assert economy._recruit_target(country(18)) == 4
     # The game's limit counts everyone, so only the free places are asked for.
-    assert economy._recruit_target(country(MAX_GENERALS - 1)) <= 3
     assert economy._recruit_sufficient(country(MAX_GENERALS)) is True
     # One or two missing names are bookkeeping, not an army on its way.
     assert economy._serving_headcount(country(4))[0] == 4

@@ -1984,6 +1984,16 @@ def battle_menu_hold_advance(screen, mem, actions, digest):
                                               'limit': BATTLE_MENU_CURSOR_NUDGES},
                              reason='カーソルが読めない行にあるためAが効かない。カーソルを上の行へ1回だけ動かす')
         return [pad('up')]
+    if buttons == ('b',) and watch.pop('flipped', None):
+        # The A changed nothing either. Offline g1841 2026-12-24: the search for
+        # おくのて under a summon left the hand on greyed rows only, where A is
+        # refused and B reopens the same box; こうげき is above the window.
+        decision_log._record(mem, 'battle_menu_cursor_lift', screen=screen.kind,
+                             observed_metric={'digest': digest[:16]},
+                             reason='BもAも効かないため、カーソルを選べる行のある上へ戻す')
+        return [pad('up')] * 4
+    if buttons == ('b',):
+        watch['flipped'] = True
     other = 'a' if buttons == ('b',) else 'b'
     decision_log._record(mem, 'battle_menu_hold_advance', screen=screen.kind,
                          observed_metric={'digest': digest[:16],
@@ -2995,7 +3005,9 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
                          and prompts_flow.bijin_on_stage(frame))
         actions = prompts_flow.bijin_guard_step(screen, mem, phase=phase, visitor=bijin_visitor)
         if actions is None:
-            actions = prompts_flow.bijin_pace_step(screen, mem, visitor=bijin_visitor)
+            actions = prompts_flow.bijin_pace_step(
+                screen, mem, visitor=bijin_visitor,
+                cheap=bijin_visitor and prompts_flow.cheap_beggar_on_stage(frame))
         # The measured monthly-event scene is phase 'concert', so a held beauty
         # request must suppress the no-input fallback there too; the guard only
         # sets `held` on its own request frame.
@@ -3060,6 +3072,10 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
     if actions is None:
         from docich.hanjuku_speedrun.hanjuku.flows import arrival_status
         actions = arrival_status.step(screen, mem)
+    if actions is None:
+        from docich.hanjuku_speedrun.hanjuku.flows import boss_pursuit
+        if boss_pursuit.waits_at_corner(mem):
+            actions = boss_pursuit.step(screen, mem, frame)
     # docich#5812: when the month scan yielded this exact map frame to a
     # startable order, dispatch owns it before boss pursuit or housekeeping.
     # The latch is re-armed only while the bounded floor yield repeats, so a

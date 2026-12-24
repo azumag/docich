@@ -409,8 +409,8 @@ def _bijin_hold_fallback(screen: Screen, mem, guard, gold):
 
 BIJIN_HAIR = ((255, 189, 82), (189, 113, 32))   # her blond hair, light and shade
 BIJIN_HAIR_MIN = (10, 20)                       # measured 27-44 / 62-78 pixels, every other frame 0
-BIJIN_PAGE_SETTLED = 2      # repeats of one page before A may turn it
-BIJIN_PACE_MAX = 12         # observations without an A before one is sent anyway
+BIJIN_TURN_WAIT_MS = 40     # as in the menu batches
+BIJIN_STAGE_LEASE = 3       # observations she stays the owner on an unreadable frame
 
 
 def bijin_on_stage(frame) -> bool:
@@ -431,41 +431,66 @@ def bijin_on_stage(frame) -> bool:
     return all(count >= least for count, least in zip(counts, BIJIN_HAIR_MIN))
 
 
-def bijin_pace_step(screen: Screen, mem, *, visitor=False):
-    """Turn 美女's pages only once they stopped changing.
+BEGGAR_SKIRT = 60           # dark pixels at y 109-113: 74 for the stout one, 23 / 35 for 美女
+BEGGAR_MIN_GOLD = 30        # her raised price; the first one was 5G
 
-    g1841 2026-12-24 09:02:18-09:02:25: an A went out on every observation
-    while her line was still being drawn. The choice opened between the
-    observation and the press, so the A took its default うんデヘヘ! and neither
-    the request nor the choice was ever read.
+
+def cheap_beggar_on_stage(frame) -> bool:
+    """Whether the blonde on stage is the stout one, who asks for a cheap thing."""
+    if not bijin_on_stage(frame):
+        return False
+    dark = 0
+    for y in range(109, 114):
+        row = frame.rgb[(y * 256 + 104) * 3:(y * 256 + 152) * 3]
+        dark += sum(max(row[i:i + 3]) <= 90 and max(row[i:i + 3]) - min(row[i:i + 3]) <= 8
+                    for i in range(0, len(row), 3))
+    return dark >= BEGGAR_SKIRT
+
+
+def _cheap_request(screen: Screen, gold, visitor) -> bool:
+    """Her own choice, うむッ!/いかんッ!; 美女 asks with うんデヘヘ!/けえんな!."""
+    words = [word for _x, y, word in _options(screen) if 176 <= y <= 208]
+    return (visitor and (gold is None or gold >= BEGGAR_MIN_GOLD)
+            and not _bijin_native_choice(screen) and not _is_bijin_request(screen.text)
+            and any(word.startswith('うむッ') for word in words)
+            and any(word.startswith('いかんッ') for word in words))
+
+
+def bijin_pace_step(screen: Screen, mem, *, visitor=False, cheap=False):
+    """Turn 美女's pages at once, with the cursor already on the wanted answer.
+
+    A choice can open between the observation and the press; a bare A then took
+    the default うんデヘヘ! (g1841 2026-12-24 09:02). Waiting for each page to
+    settle avoided that at 9-10 s a page (2026-12-25 02:10:52-02:11:14). The
+    refusal is always the lower row, and Down does nothing on a page of speech,
+    so Down+A turns a page and refuses a choice that has just opened.
+
+    2026-12-25 02:37:04-02:37:11 she was still accepted (480 -> 475G): a frame
+    without her or the gold line got the generic bare A, and the second Down of
+    a batch would move an open cursor back up. So one Down+A per observation,
+    and the unreadable frames between her pages are hers too.
     """
+    pace, tick = mem.get('bijin_pace'), int(mem.get('tick') or 0)
+    if (not visitor and screen.kind == 'unknown' and isinstance(pace, dict)
+            and type(pace.get('tick')) is int and 0 <= tick - pace['tick'] <= BIJIN_STAGE_LEASE):
+        return ([pad('a')] if pace.get('accept') else
+                [pad('down'), {'type': 'wait', 'ms': BIJIN_TURN_WAIT_MS}, pad('a')])
     if (not visitor or _flow(mem).get('month_sub')
             or screen.kind not in ('text', 'unknown', 'yes_no')):
         mem.pop('bijin_pace', None)
         return None
-    # The audience right of the message panel reads as unknown glyphs (x=248).
-    page = '\n'.join(''.join(char for x, char in line.cells if x < 240)
-                     for line in screen.lines if line.y >= 128).strip()
-    pace = mem.get('bijin_pace')
+    gold = _bijin_gold(screen)
+    cheap = (cheap or isinstance(pace, dict) and pace.get('cheap') is True)
+    accept = (cheap and (gold is None or gold >= BEGGAR_MIN_GOLD)
+              or gold is not None and gold >= BIJIN_MIN_GOLD and not _level_capped(mem))
+    mem['bijin_pace'] = {'accept': accept, 'cheap': cheap, 'tick': tick}
     if not isinstance(pace, dict):
-        pace = {'page': None, 'same': 0, 'waits': 0}
-        _record(mem, 'bijin_on_stage', screen=screen.kind, observed_metric={'text': page[-80:]},
-                reason='美女が舞台にいるため、文字が止まるまでAを送らず選択肢を待つ')
-    pace['same'] = int(pace['same']) + 1 if page == pace['page'] else 0
-    pace['page'], pace['waits'] = page, int(pace['waits']) + 1
-    mem['bijin_pace'] = pace
-    settled = (page and pace['same'] >= BIJIN_PAGE_SETTLED
-               and pace.get('sent') != page)
-    if settled or pace['waits'] >= BIJIN_PACE_MAX:
-        # A settled page is pressed only once: if the turn fails the input was
-        # dropped, and the slow `waits` exhaustion (not the quick settle path)
-        # is what retries it. Pressing the same settled page again after a few
-        # observations re-opens the g1841 race -- the choice can appear between
-        # the observation and the press and take the press as its default.
-        pace['sent'] = page
-        pace['same'], pace['waits'] = -1, 0
-        return [pad('a')]
-    return []
+        _record(mem, 'bijin_on_stage', screen=screen.kind,
+                observed_metric={'text': screen.text[-80:], 'gold': gold, 'accept': accept},
+                reason='美女の会話を送る。断る時は選択肢が急に開いても断りを選ぶよう下+Aで送る')
+    if accept:
+        return [pad('a')]        # her upper row, the default, is the wanted one
+    return [pad('down'), {'type': 'wait', 'ms': BIJIN_TURN_WAIT_MS}, pad('a')]
 
 
 def bijin_guard_step(screen: Screen, mem, *, phase=None, visitor=False):
@@ -526,7 +551,10 @@ def bijin_guard_step(screen: Screen, mem, *, phase=None, visitor=False):
         return None
     gold = _bijin_gold(screen)
     capped = _level_capped(mem)
-    accept = gold is not None and gold >= BIJIN_MIN_GOLD and not capped
+    # Owner 2026-12-25: the stout one asks for a cheap thing (5G) and, refused,
+    # asks again and again (50 s); she is accepted at the first question.
+    cheap = _cheap_request(screen, gold, visitor)
+    accept = cheap or gold is not None and gold >= BIJIN_MIN_GOLD and not capped
     if not request_seen:
         if screen.kind == 'gift_request':
             mem.pop('bijin_guard', None)
@@ -602,13 +630,14 @@ def bijin_guard_step(screen: Screen, mem, *, phase=None, visitor=False):
     else:
         choice = cur[2] if cur else label
     _record(mem, 'prompt', choice=choice, prompt=screen.text[-60:],
-            strategy_variant=('decline_bijin_level_cap' if capped else
+            strategy_variant=('accept_cheap_beggar' if cheap else 'decline_bijin_level_cap' if capped else
                               'accept_bijin_house' if accept else
                               'decline_bijin_unread_gold' if gold is None else 'decline_bijin_below_floor'),
             observed_metric={'gold': gold,
                              **({'hanjuku_level': mem['hanjuku_level']}
                                 if type(mem.get('hanjuku_level')) is int else {})},
-            reason=('半熟レベル14以上を確認したため半熟値を稼ぐ家の依頼を断る' if capped else
+            reason=('安いおねだりは断ると何度も聞かれるため最初に受ける' if cheap else
+                    '半熟レベル14以上を確認したため半熟値を稼ぐ家の依頼を断る' if capped else
                     '所持金1000G以上を確認したため依頼を受けて家を選ぶ' if accept else
                     '所持金1000G以上を確認できないため依頼を断る'))
     return actions if batch_confirmed else [pad('a')]

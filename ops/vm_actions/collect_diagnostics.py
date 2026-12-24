@@ -45,6 +45,10 @@ Observed sources (all read-only):
   - a fixed-label Chromium process inventory (owner / type / count / CPU /
     RSS / age only; cmdline, URL, path and PID are never emitted) for #970
     browser attribution.
+  - fixed aggregate TCP counters for the dedicated stream-relay user's
+    non-loopback sockets under /proc/net/tcp*: connection state counts,
+    tx/rx queue bytes and retransmission totals/maxima only. Addresses,
+    ports, inodes, PIDs, stream keys and channel names are never emitted.
   - docich program/corner state under the production state_dir
     (game_switch.json, game-switch/requests/*.json, weather_corner.json, tsuitate_corner.json,
     yoso_corner.json, doushi_corner.json, lawsim_corner.json, retro_corner.json,
@@ -152,10 +156,12 @@ import configparser
 import datetime as dt
 import fcntl
 import hashlib
+import ipaddress
 import json
 import errno
 import math
 import os
+import pwd
 import re
 import sqlite3
 import stat
@@ -1154,9 +1160,13 @@ SYS_TMP_FIXED_SHAPES = (
     "symlink",
 )
 SYS_TMP_OVERFLOW_ROOT_RE = re.compile(r"devin-overflows-[A-Za-z0-9_.=-]+\Z")
+# Reviewed test-only tempdir prefixes use exact generator suffixes: Node
+# mkdtemp uses six random alphanumerics and Python tempfile uses eight lowercase
+# alphanumerics/underscores. Keep collector, scanner and staged-validator copies
+# in sync; underscore-separated dynamic labels stay out.
 SYS_TMP_TEST_ARTIFACT_RE = re.compile(
     r"(?:(?:vmops-gw|vmops-config|playwright_chromiumdev_profile)-[A-Za-z0-9_.=-]+"
-    r"|(?:broadcast-yield-test|docich-shared-overlay)-[A-Za-z0-9]{6})\Z")
+    r"|(broadcast-yield-test|burial-evidence(-cli)?|docich-((browser|stage)-owner|context|owned-broadcast|shared-overlay|speedrun-timer|visibility)|evaluate-deadline(-(jev|ok))?|game-(lifecycle-node(-(identity|invalid))?|observation)|paper-improve-overlay|s91-(profile|report)|soren-(((no-)?ab|direct)-overlay|broadcast-(improve|nethack|overlay|system-metrics)|docich-state|overlay-selection|vis)|soren91-(audio-admission|bootstrap|calibration|comment-variation|critical-shots(-(fallback|reset|skip|duplicate))?|history-(report|session(-evidence)?)|jev-(follow|queue|rename)|latency|mute|old-anchor|outside|reject-frames|retention(-outside)?|session-shots)|soviet-static-(build|external)|stage-docich|stale-mute-e2e|twica-(legacy|policy|roles|real)|yield-startup)-[A-Za-z0-9]{6}|(legacy-soviet-now|golden-docich-shadow)-[a-z0-9_]{8})\Z")
 # Exact private working directories created by reviewed runtime/helper code.
 # They are not long-term stores; an idle unreferenced copy has no production
 # consumer. The suffix widths mirror mktemp/tempfile exactly.
@@ -1353,6 +1363,7 @@ SYS_TMP_ROOT_DIR_TREE_ALLOCATED_BUCKETS = (
 )
 SYS_TMP_ROOT_DIR_TREE_SCAN_TOTAL_ENTRIES = 50000
 SYS_TMP_ROOT_DIR_TREE_SCAN_PER_DIR_ENTRIES = 5000
+SYS_TMP_ROOT_DIR_CROSSTAB_KEEP = 12
 _SYS_TMP_UUID_LIKE_RE = re.compile(
     r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-"
     r"[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\Z")
@@ -1481,8 +1492,14 @@ def _sys_tmp_root_dir_tree_allocated_bucket(allocated_bytes):
     return "gte_256m"
 
 
-def _scan_sys_tmp_dir_tree_bounded(path, *, max_entries, remaining_entries):
-    """Return (allocated bytes, complete, entries used) without following links."""
+def _scan_sys_tmp_dir_tree_bounded(path, *, max_entries, remaining_entries, content=None):
+    """Return (allocated bytes, complete, entries used) without following links.
+
+    When ``content`` is a dict, regular files are also aggregated there by the
+    fixed ``SYS_TMP_ROOT_OTHER_FILE_FEATURES`` family. The same inode is counted
+    once, matching the tree allocated-byte accounting; a truncated scan leaves
+    only the measured lower bound in the dict.
+    """
     if max_entries < 1 or remaining_entries < 1:
         return 0, False, 0
     allocated = 0
@@ -1495,9 +1512,11 @@ def _scan_sys_tmp_dir_tree_bounded(path, *, max_entries, remaining_entries):
         entries_used += 1
         key = (int(st.st_dev), int(st.st_ino))
         if key in seen:
-            return
+            return None
         seen.add(key)
-        allocated += _storage_allocated_bytes(st)
+        allocated_bytes = _storage_allocated_bytes(st)
+        allocated += allocated_bytes
+        return allocated_bytes
 
     try:
         root_st = os.lstat(path)
@@ -1527,7 +1546,14 @@ def _scan_sys_tmp_dir_tree_bounded(path, *, max_entries, remaining_entries):
                     except OSError:
                         complete = False
                         continue
-                    account(st)
+                    charged = account(st)
+                    if (charged is not None and content is not None
+                            and stat.S_ISREG(st.st_mode)):
+                        category = _sys_tmp_root_other_file_feature(entry.name)
+                        item = content.setdefault(
+                            category, {"files": 0, "allocated_bytes": 0})
+                        item["files"] += 1
+                        item["allocated_bytes"] += charged
                     if stat.S_ISLNK(st.st_mode):
                         continue
                     if stat.S_ISDIR(st.st_mode):
@@ -1540,24 +1566,36 @@ def _scan_sys_tmp_dir_tree_bounded(path, *, max_entries, remaining_entries):
 def _scan_sys_tmp_root_census(path, *, now=None):
     """Classify every root child before the recursive byte scan can cap out.
 
-    Only fixed shape/feature/bucket names and counts are retained. No per-root
-    byte total is reported here: unknown root directory trees contribute only
-    to fixed allocated-size buckets, and aggregate recursive byte accounting
-    remains in ``fixed_shapes``. Directory age is explicitly the root entry
-    mtime, not a recursive newest-file scan. ``scan_complete`` describes the
-    root enumeration; truncated or unreadable per-tree measurements land in
-    the fixed ``incomplete`` bucket instead.
+    Only fixed shape/feature/bucket names, counts and feature-level byte
+    totals are retained. No per-root byte total is reported here: unknown root
+    directory trees contribute only to fixed allocated-size buckets and to
+    aggregate byte totals for the fixed name-feature family. Directory age is
+    explicitly the root entry mtime, not a recursive newest-file scan.
+    ``scan_complete`` describes the root enumeration; truncated or unreadable
+    per-tree measurements land in the fixed ``incomplete`` bucket instead.
+    The feature/size/age and feature/content cross-tabs are aggregate
+    fixed-vocabulary histograms, not per-root rows. Only the byte-heaviest
+    combinations are retained, while the ``*_distinct`` companions remain the
+    exact distinct counts. Content rows count regular files and allocated
+    bytes observed inside the trees; rows from incomplete trees are lower
+    bounds and carry ``incomplete_trees`` rather than pretending to be exact.
     """
     result = {"scan_complete": True,
               "total_count": 0,
               "shapes": {},
               "other_dir_features": {},
+              "other_dir_feature_tree_bytes": {},
+              "other_dir_feature_tree_incomplete": {},
               "other_file_features": {},
               "other_dir_mtime_age_buckets": {},
               "other_file_age_buckets": {},
               "other_file_allocated_buckets": {},
               "other_dir_entry_buckets": {},
               "other_dir_tree_allocated_buckets": {},
+              "other_dir_tree_crosstab": {},
+              "other_dir_tree_crosstab_distinct": 0,
+              "other_dir_tree_content_crosstab": {},
+              "other_dir_tree_content_crosstab_distinct": 0,
               "tree_scan_entries": 0}
     now = time.time() if now is None else now
     remaining_tree_entries = SYS_TMP_ROOT_DIR_TREE_SCAN_TOTAL_ENTRIES
@@ -1589,23 +1627,50 @@ def _scan_sys_tmp_root_census(path, *, now=None):
                     feature = _sys_tmp_root_other_dir_feature(entry.name)
                     features = result["other_dir_features"]
                     features[feature] = features.get(feature, 0) + 1
-                    bucket = _sys_tmp_root_age_bucket(st.st_mtime, now)
+                    age_bucket = _sys_tmp_root_age_bucket(st.st_mtime, now)
                     buckets = result["other_dir_mtime_age_buckets"]
-                    buckets[bucket] = buckets.get(bucket, 0) + 1
+                    buckets[age_bucket] = buckets.get(age_bucket, 0) + 1
                     bucket = _sys_tmp_root_dir_entry_bucket(entry.path)
                     buckets = result["other_dir_entry_buckets"]
                     buckets[bucket] = buckets.get(bucket, 0) + 1
+                    tree_content = {}
                     tree_allocated, tree_complete, tree_entries = _scan_sys_tmp_dir_tree_bounded(
                         entry.path,
                         max_entries=SYS_TMP_ROOT_DIR_TREE_SCAN_PER_DIR_ENTRIES,
                         remaining_entries=remaining_tree_entries,
+                        content=tree_content,
                     )
                     remaining_tree_entries -= tree_entries
                     result["tree_scan_entries"] += tree_entries
-                    bucket = (_sys_tmp_root_dir_tree_allocated_bucket(tree_allocated)
-                              if tree_complete else "incomplete")
+                    if tree_allocated:
+                        feature_bytes = result["other_dir_feature_tree_bytes"]
+                        feature_bytes[feature] = feature_bytes.get(feature, 0) + tree_allocated
+                    if not tree_complete:
+                        incomplete = result["other_dir_feature_tree_incomplete"]
+                        incomplete[feature] = incomplete.get(feature, 0) + 1
+                    tree_bucket = (_sys_tmp_root_dir_tree_allocated_bucket(tree_allocated)
+                                   if tree_complete else "incomplete")
                     buckets = result["other_dir_tree_allocated_buckets"]
-                    buckets[bucket] = buckets.get(bucket, 0) + 1
+                    buckets[tree_bucket] = buckets.get(tree_bucket, 0) + 1
+                    tuple_key = f"{feature}|{tree_bucket}|{age_bucket}"
+                    crosstab = result["other_dir_tree_crosstab"]
+                    item = crosstab.setdefault(
+                        tuple_key, {"count": 0, "allocated_bytes": 0})
+                    item["count"] += 1
+                    item["allocated_bytes"] += tree_allocated
+                    content_crosstab = result["other_dir_tree_content_crosstab"]
+                    for category, content_item in tree_content.items():
+                        if category not in SYS_TMP_ROOT_OTHER_FILE_FEATURES:
+                            continue
+                        key = f"{feature}|{category}"
+                        item = content_crosstab.setdefault(
+                            key, {"files": 0, "allocated_bytes": 0,
+                                  "trees": 0, "incomplete_trees": 0})
+                        item["files"] += content_item["files"]
+                        item["allocated_bytes"] += content_item["allocated_bytes"]
+                        item["trees"] += 1
+                        if not tree_complete:
+                            item["incomplete_trees"] += 1
                 elif shape == "other_file":
                     feature = _sys_tmp_root_other_file_feature(entry.name)
                     features = result["other_file_features"]
@@ -1618,6 +1683,20 @@ def _scan_sys_tmp_root_census(path, *, now=None):
                     buckets[bucket] = buckets.get(bucket, 0) + 1
     except OSError:
         result["scan_complete"] = False
+    crosstab = result["other_dir_tree_crosstab"]
+    ranked = sorted(
+        crosstab.items(),
+        key=lambda item: (-item[1]["allocated_bytes"], -item[1]["count"], item[0]))
+    result["other_dir_tree_crosstab_distinct"] = len(ranked)
+    result["other_dir_tree_crosstab"] = dict(
+        ranked[:SYS_TMP_ROOT_DIR_CROSSTAB_KEEP])
+    content_crosstab = result["other_dir_tree_content_crosstab"]
+    content_ranked = sorted(
+        content_crosstab.items(),
+        key=lambda item: (-item[1]["allocated_bytes"], -item[1]["files"], item[0]))
+    result["other_dir_tree_content_crosstab_distinct"] = len(content_ranked)
+    result["other_dir_tree_content_crosstab"] = dict(
+        content_ranked[:SYS_TMP_ROOT_DIR_CROSSTAB_KEEP])
     return result
 
 
@@ -10980,6 +11059,17 @@ def _project_corner_state(data):
             "hanjuku-chart-v2260-speedrun-unlisted-source",
             "hanjuku-chart-v2261-speedrun-boss-gates",
             "hanjuku-chart-v2262-speedrun-boss-commands",
+            "hanjuku-chart-v2263-speedrun-boss-door-camps",
+            "hanjuku-chart-v2264-speedrun-relay-everyone",
+            "hanjuku-chart-v2265-speedrun-relay-step-ids",
+            "hanjuku-chart-v2266-speedrun-twenty-generals",
+            "hanjuku-chart-v2267-speedrun-cards-before-egg",
+            "hanjuku-chart-v2268-speedrun-fill-card-slots",
+            "hanjuku-chart-v2269-speedrun-bijin-talk-speed",
+            "hanjuku-chart-v2270-speedrun-bijin-refuse",
+            "hanjuku-chart-v2271-speedrun-ch11-chart",
+            "hanjuku-chart-v2272-speedrun-chart-card-goals",
+            "hanjuku-chart-v2273-speedrun-cheap-beggar",
             "hanjuku-chart-v2176-recall-arrival-read",
             "hanjuku-chart-v2175-zero-power-skills",
             "hanjuku-chart-v2159-dark-eggman-melee",
@@ -12997,6 +13087,7 @@ def _collect_external_video(state_dir, now):
 # reconnect channel name, which must never cross this boundary.
 _ENCODER_STATES = frozenset({"running", "stopped", "failed"})
 _ENCODER_MAX_FRAMES = 2 ** 53 - 1
+_ENCODER_BITRATE_RE = re.compile(r"^([0-9]+(?:\.[0-9]+)?)kbits/s\Z")
 
 
 def _encoder_count(value):
@@ -13013,6 +13104,11 @@ def _normalize_encoder(kind, data):
         "frames_sent": None,
         "fps": None,
         "out_time_sec": None,
+        "output_bytes": None,
+        "bitrate_kbps": None,
+        "dup_frames": None,
+        "drop_frames": None,
+        "speed": None,
     }
     if kind == "twica":
         if (type(data.get("schema")) is not int
@@ -13045,6 +13141,19 @@ def _normalize_encoder(kind, data):
     out_time_us = data.get("out_time_us")
     if type(out_time_us) is int and 0 <= out_time_us <= 10 ** 15:
         normalized["out_time_sec"] = out_time_us // 1_000_000
+    normalized["output_bytes"] = _encoder_count(data.get("total_size"))
+    normalized["dup_frames"] = _encoder_count(data.get("dup_frames"))
+    normalized["drop_frames"] = _encoder_count(data.get("drop_frames"))
+    bitrate = data.get("bitrate")
+    if isinstance(bitrate, str) and len(bitrate) <= 32:
+        match = _ENCODER_BITRATE_RE.fullmatch(bitrate)
+        if match:
+            kbps = float(match.group(1))
+            if math.isfinite(kbps) and 0 <= kbps <= 1_000_000:
+                normalized["bitrate_kbps"] = round(kbps, 1)
+    speed = data.get("speed")
+    if type(speed) in (int, float) and math.isfinite(speed) and 0 <= speed <= 1000:
+        normalized["speed"] = round(float(speed), 2)
     return normalized
 
 
@@ -13067,6 +13176,11 @@ def _collect_encoder(state_dir, soren, now):
         "fps": None,
         "progress_age_sec": None,
         "out_time_sec": None,
+        "output_bytes": None,
+        "bitrate_kbps": None,
+        "dup_frames": None,
+        "drop_frames": None,
+        "speed": None,
         "reason": "absent",
     }
     candidates = (
@@ -13110,6 +13224,135 @@ def _collect_encoder(state_dir, soren, now):
         return result
     if invalid is not None:
         result.update(source=invalid[0], present=True, readable=False, reason=invalid[1])
+    return result
+
+
+# Relay egress projection (#7924). The dedicated relay account is shared only
+# by the reviewed nginx/stunnel relay units. We aggregate fixed TCP counters
+# for its non-loopback sockets in memory; addresses, ports, inodes and process
+# identifiers never leave this boundary.
+_RELAY_EGRESS_USER = "soren-relay"
+_RELAY_EGRESS_MAX_ROWS = 10000
+_RELAY_EGRESS_MAX_COUNT = 4096
+_RELAY_EGRESS_MAX_QUEUE_BYTES = 2 ** 40
+_RELAY_EGRESS_MAX_RETRANSMITS = 2 ** 31 - 1
+_RELAY_TCP_CONNECTING_STATES = frozenset({"02", "03"})
+_RELAY_TCP_CLOSING_STATES = frozenset({"04", "05", "06", "08", "09", "0B"})
+_RELAY_TCP_ESTABLISHED_STATE = "01"
+_RELAY_TCP_LISTEN_STATE = "0A"
+
+
+def _relay_egress_result(status):
+    return {
+        "status": status,
+        "scan_complete": status == "ok",
+        "connections": 0,
+        "established": 0,
+        "connecting": 0,
+        "closing": 0,
+        "other_state": 0,
+        "tx_queue_bytes_total": 0,
+        "tx_queue_bytes_max": 0,
+        "rx_queue_bytes_total": 0,
+        "rx_queue_bytes_max": 0,
+        "retransmissions_total": 0,
+        "retransmissions_max": 0,
+    }
+
+
+def _relay_remote_is_loopback(hex_address):
+    """Decode one kernel-printed address only enough to test loopback."""
+    try:
+        raw = bytes.fromhex(hex_address)
+        if len(raw) == 4:
+            return ipaddress.IPv4Address(raw[::-1]).is_loopback
+        if len(raw) == 16:
+            network_order = b"".join(raw[index:index + 4][::-1] for index in range(0, 16, 4))
+            address = ipaddress.IPv6Address(network_order)
+            if address.is_loopback:
+                return True
+            mapped = address.ipv4_mapped
+            return mapped is not None and mapped.is_loopback
+    except (ValueError, ipaddress.AddressValueError):
+        pass
+    return False
+
+
+def _relay_bounded_total(current, value, maximum):
+    return min(maximum, current + value)
+
+
+def _merge_relay_tcp_text(result, text, uid):
+    lines = text.splitlines()
+    if len(lines) > _RELAY_EGRESS_MAX_ROWS + 1:
+        result["scan_complete"] = False
+        lines = lines[:_RELAY_EGRESS_MAX_ROWS + 1]
+    for line in lines[1:]:
+        parts = line.split()
+        if len(parts) < 10:
+            if line.strip():
+                result["scan_complete"] = False
+            continue
+        try:
+            remote_address, remote_port_hex = parts[2].rsplit(":", 1)
+            state = parts[3].upper()
+            tx_hex, rx_hex = parts[4].split(":", 1)
+            tx_queue = int(tx_hex, 16)
+            rx_queue = int(rx_hex, 16)
+            retransmissions = int(parts[6], 16)
+            row_uid = int(parts[7], 10)
+            remote_port = int(remote_port_hex, 16)
+        except (IndexError, ValueError):
+            result["scan_complete"] = False
+            continue
+        if row_uid != uid or state == _RELAY_TCP_LISTEN_STATE or remote_port == 0:
+            continue
+        if _relay_remote_is_loopback(remote_address):
+            continue
+        result["connections"] = min(_RELAY_EGRESS_MAX_COUNT, result["connections"] + 1)
+        if state == _RELAY_TCP_ESTABLISHED_STATE:
+            result["established"] = min(_RELAY_EGRESS_MAX_COUNT, result["established"] + 1)
+        elif state in _RELAY_TCP_CONNECTING_STATES:
+            result["connecting"] = min(_RELAY_EGRESS_MAX_COUNT, result["connecting"] + 1)
+        elif state in _RELAY_TCP_CLOSING_STATES:
+            result["closing"] = min(_RELAY_EGRESS_MAX_COUNT, result["closing"] + 1)
+        else:
+            result["other_state"] = min(_RELAY_EGRESS_MAX_COUNT, result["other_state"] + 1)
+        tx_queue = min(tx_queue, _RELAY_EGRESS_MAX_QUEUE_BYTES)
+        rx_queue = min(rx_queue, _RELAY_EGRESS_MAX_QUEUE_BYTES)
+        retransmissions = min(retransmissions, _RELAY_EGRESS_MAX_RETRANSMITS)
+        result["tx_queue_bytes_total"] = _relay_bounded_total(
+            result["tx_queue_bytes_total"], tx_queue, _RELAY_EGRESS_MAX_QUEUE_BYTES)
+        result["tx_queue_bytes_max"] = max(result["tx_queue_bytes_max"], tx_queue)
+        result["rx_queue_bytes_total"] = _relay_bounded_total(
+            result["rx_queue_bytes_total"], rx_queue, _RELAY_EGRESS_MAX_QUEUE_BYTES)
+        result["rx_queue_bytes_max"] = max(result["rx_queue_bytes_max"], rx_queue)
+        result["retransmissions_total"] = _relay_bounded_total(
+            result["retransmissions_total"], retransmissions, _RELAY_EGRESS_MAX_RETRANSMITS)
+        result["retransmissions_max"] = max(result["retransmissions_max"], retransmissions)
+
+
+def _collect_relay_egress(proc_root=Path("/proc")):
+    """Fixed aggregate of external TCP health for the dedicated relay user."""
+    try:
+        uid = pwd.getpwnam(_RELAY_EGRESS_USER).pw_uid
+    except KeyError:
+        return _relay_egress_result("user_missing")
+    result = _relay_egress_result("ok")
+    found = False
+    for name in ("tcp", "tcp6"):
+        path = Path(proc_root) / "net" / name
+        if not path.exists():
+            continue
+        found = True
+        try:
+            text = path.read_text(encoding="ascii", errors="ignore")
+        except OSError:
+            result["scan_complete"] = False
+            continue
+        _merge_relay_tcp_text(result, text, uid)
+    if not found:
+        return _relay_egress_result("proc_unavailable")
     return result
 
 
@@ -22707,6 +22950,7 @@ def main(argv):
         "pulse_sink_inputs": _collect_pulse_sink_inputs(),
         "pulse_source_outputs": _collect_pulse_source_outputs(),
         "encoder": _collect_encoder(_program_state_dir(), soren, now),
+        "relay_egress": _collect_relay_egress(),
         "corner_bgm": corner_bgm,
         "resolver_daemon": _collect_resolver_daemon(),
         "nethack_history": _collect_nethack_history(_program_state_dir(), now),

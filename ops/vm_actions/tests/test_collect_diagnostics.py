@@ -6866,13 +6866,19 @@ def test_encoder_falls_back_to_direct_stream_when_twica_is_stale(tmp_path):
         tmp_path, now,
         twica={'schema': 1, 'ready': True, 'frames_sent': 10},
         direct={'state': 'running', 'running': True, 'frame': 5, 'fps': 30,
-                'out_time_us': 5_000_000},
+                'out_time_us': 5_000_000, 'total_size': 12_345_678,
+                'bitrate': '2500.5kbits/s', 'dup_frames': 2, 'drop_frames': 3,
+                'speed': 0.98},
     )
     old = state_dir / 'twica-common' / 'pipeline.json'
     os.utime(old, (now - 600, now - 600))
     output = module._collect_encoder(state_dir, soren, now)
     assert output['source'] == 'direct_stream'
     assert output['frames_sent'] == 5 and output['out_time_sec'] == 5
+    assert output['output_bytes'] == 12_345_678
+    assert output['bitrate_kbps'] == 2500.5
+    assert output['dup_frames'] == 2 and output['drop_frames'] == 3
+    assert output['speed'] == 0.98
     assert output['reason'] == 'ok'
 
 
@@ -6919,6 +6925,9 @@ def test_encoder_never_leaks_stream_configuration_or_channel(tmp_path):
     state_dir, soren = _write_encoder_sources(
         tmp_path, now,
         direct={'state': 'running', 'running': True, 'frame': 5,
+                'total_size': 'DO-NOT-PUBLISH', 'bitrate': 'DO-NOT-PUBLISH',
+                'dup_frames': 'DO-NOT-PUBLISH', 'drop_frames': 'DO-NOT-PUBLISH',
+                'speed': 'DO-NOT-PUBLISH',
                 'config': {'rtmp_url': 'rtmp://DO-NOT-PUBLISH',
                            'stream_key': 'DO-NOT-PUBLISH'},
                 'reconnect': {'twitch_channel': 'DO-NOT-PUBLISH-CHANNEL'},
@@ -6926,6 +6935,9 @@ def test_encoder_never_leaks_stream_configuration_or_channel(tmp_path):
     )
     output = module._collect_encoder(state_dir, soren, now)
     assert output['source'] == 'direct_stream'
+    assert output['output_bytes'] is None and output['bitrate_kbps'] is None
+    assert output['dup_frames'] is None and output['drop_frames'] is None
+    assert output['speed'] is None
     published = json.dumps(output)
     assert 'DO-NOT-PUBLISH' not in published
     assert 'rtmp' not in published and 'channel' not in published
@@ -6942,6 +6954,74 @@ def test_encoder_survives_the_size_budget():
     with mock.patch.object(module, 'MAX_JSON_BYTES', 10):
         module._diagnostics_budget(payload)
     assert payload['encoder']['frames_sent'] == 1
+
+
+def _relay_tcp_row(remote, state, tx=0, rx=0, retr=0, uid=999, local='0100007F:9C40'):
+    return (f"  1: {local} {remote} {state} {tx:08X}:{rx:08X} "
+            f"00:00000000 {retr:08X} {uid} 0 12345\n")
+
+
+def _write_relay_proc(tmp_path, rows):
+    proc = tmp_path / 'proc'
+    (proc / 'net').mkdir(parents=True)
+    (proc / 'net' / 'tcp').write_text(
+        '  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n'
+        + ''.join(rows))
+    return proc
+
+
+def test_relay_egress_aggregates_only_dedicated_user_external_sockets(tmp_path):
+    module = load_collector()
+    proc = _write_relay_proc(tmp_path, [
+        _relay_tcp_row('08080808:01BB', '01', tx=4096, rx=128, retr=3),
+        _relay_tcp_row('08080808:0050', '02', tx=8192, retr=1),
+        _relay_tcp_row('08080808:01BB', '01', tx=999999, retr=99, uid=1000),
+        _relay_tcp_row('0100007F:01BB', '01', tx=999999, retr=99),
+        _relay_tcp_row('00000000:0000', '0A', tx=999999, retr=99),
+    ])
+    with mock.patch.object(module.pwd, 'getpwnam', return_value=mock.Mock(pw_uid=999)):
+        output = module._collect_relay_egress(proc)
+    assert output['status'] == 'ok' and output['scan_complete'] is True
+    assert output['connections'] == 2
+    assert output['established'] == 1 and output['connecting'] == 1
+    assert output['tx_queue_bytes_total'] == 12288
+    assert output['tx_queue_bytes_max'] == 8192
+    assert output['rx_queue_bytes_total'] == 128
+    assert output['rx_queue_bytes_max'] == 128
+    assert output['retransmissions_total'] == 4
+    assert output['retransmissions_max'] == 3
+    published = json.dumps(output)
+    assert '08080808' not in published and '01BB' not in published
+    assert '12345' not in published and '999' not in published
+
+
+def test_relay_egress_handles_tcp6_and_loopback(tmp_path):
+    module = load_collector()
+    proc = _write_relay_proc(tmp_path, [])
+    external6 = '20010DB8000000000000000000000001'
+    loopback6 = '00000000000000000000000001000000'
+    (proc / 'net' / 'tcp6').write_text(
+        '  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n'
+        + _relay_tcp_row(f'{external6}:01BB', '04', tx=64, retr=2,
+                         local='00000000000000000000000000000000:9C40')
+        + _relay_tcp_row(f'{loopback6}:01BB', '01', tx=999999, retr=99,
+                         local='00000000000000000000000001000000:9C40'))
+    with mock.patch.object(module.pwd, 'getpwnam', return_value=mock.Mock(pw_uid=999)):
+        output = module._collect_relay_egress(proc)
+    assert output['connections'] == 1 and output['closing'] == 1
+    assert output['tx_queue_bytes_total'] == 64
+    assert output['retransmissions_total'] == 2
+    assert external6 not in json.dumps(output)
+
+
+def test_relay_egress_reports_missing_inputs_without_addresses(tmp_path):
+    module = load_collector()
+    with mock.patch.object(module.pwd, 'getpwnam', side_effect=KeyError):
+        assert module._collect_relay_egress(tmp_path)['status'] == 'user_missing'
+    with mock.patch.object(module.pwd, 'getpwnam', return_value=mock.Mock(pw_uid=999)):
+        output = module._collect_relay_egress(tmp_path)
+    assert output['status'] == 'proc_unavailable'
+    assert output['connections'] == 0
 
 
 def test_hanjuku_chart_worker_projection_is_bounded(tmp_path):

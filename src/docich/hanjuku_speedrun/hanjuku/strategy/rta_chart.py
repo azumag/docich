@@ -168,10 +168,10 @@ def note_boss_open(mem):
         mem['rta_boss_open'] = mem.get('chapter')
 
 
-# Chapter 1 reads the barrier text, chapter 4 has four sites, and the boss of
-# chapter 9 moves; everywhere else the boss castle appears (ドクロ on the whole
+# Chapter 1 reads the barrier text and chapter 4 has four sites. In chapter 9
+# the moving boss shows once イデ！ falls; everywhere else the boss castle appears (ドクロ on the whole
 # map) once every normal castle is held at the same time.
-BOSS_APPEARS = frozenset({2, 3, 5, 6, 7, 8, 10, 11, 12})
+BOSS_APPEARS = frozenset({2, 3, 5, 6, 7, 8, 9, 10, 11, 12})
 
 
 def _note_boss_appeared(mem):
@@ -409,7 +409,7 @@ def _boss_kit(mem, cards, general):
     return [*kit, *reference.boss_carry_priority_cards(left, general, CARRY_SLOTS - len(kit))]
 
 
-def _castle_kit(mem, cards, general):
+def _castle_kit(mem, cards, general, target=None):
     """The rule's kit; a charted card that is sold out is replaced, not dropped.
 
     アルブラーカ's only charted card is ファバード: with none left アルテミス
@@ -417,11 +417,22 @@ def _castle_kit(mem, cards, general):
     stayed in stock (g1841 2026-12-24 20:26:30). A kit held in full, and a wish
     without cards, stay as written.
     """
+    from docich.hanjuku_speedrun import hanjuku_reference as reference
+    keep = boss_need(mem) if _stock(mem) else {}
+    held = {card: count - keep.get(card, 0) for card, count in _stock(mem).items()
+            if type(count) is int}
+    if target is not None and cards and eggless_castle(mem, target):
+        kit = []
+        for card in EGGLESS_KIT:
+            if (len(kit) < CARRY_SLOTS and held.get(card, 0) > kit.count(card)
+                    and reference.card_carry_allowed(card, general)):
+                kit.append(card)
+        if len(kit) == CARRY_SLOTS:
+            return kit
     kit = _kit(mem, cards, general)
+    kit = [card for n, card in enumerate(kit) if card not in keep or held.get(card, 0) > kit[:n].count(card)]
     if len(kit) >= len(cards):
         return kit
-    from docich.hanjuku_speedrun import hanjuku_reference as reference
-    held = _stock(mem)
     # Owner 2026-12-24: strong cards end the fight before the egg. デュオニソス
     # took ゼウス from 85 to 34 with ブラッキー, クースカン and グリンボー, then
     # met ローラーキラー, while 80 ミックミー stayed in stock (g1841 20:50:42).
@@ -449,6 +460,71 @@ def _egg_defender(mem, target):
         ours = {name for names in (_world(mem).get('garrison') or {}).values() for name in names or ()}
         names = [name for name in FIRST_DEFENDERS.get(mem.get('chapter'), {}).get(target, ()) if name not in ours]
     return next((name for name in names if name and enemy_egg_triggers(name).has_egg is True), None)
+
+
+def eggless_castle(mem, target) -> bool:
+    """Whether nobody known to hold this castle has an egg.
+
+    Owner 2026-12-25: without an egg holder there the card-ID limit is waived.
+    The general last met and those who open the chapter must all be known.
+    """
+    from docich.hanjuku_speedrun.hanjuku.state.regions import world as _world
+    from docich.hanjuku_speedrun.hanjuku_egg_reference import enemy_egg_triggers
+    chapter = mem.get('chapter')
+    if not enabled() or chapter in FIGHTS or not isinstance(target, str) or chart.is_boss_castle(target):
+        return False
+    names = []
+    row = (mem.get('castle_defenders') or {}).get(target)
+    if isinstance(row, dict) and row.get('chapter') == chapter:
+        names.append(row.get('general'))
+    if target not in (*(mem.get('captured') or ()), *(mem.get('lost') or ())):
+        ours = {name for held in (_world(mem).get('garrison') or {}).values() for name in held or ()}
+        names += [name for name in FIRST_DEFENDERS.get(chapter, {}).get(target, ()) if name not in ours]
+    return bool(names) and all(enemy_egg_triggers(name).has_egg is False for name in names)
+
+
+BOSS_ARMIES = 4         # boss kits kept in stock
+CASTLE_STOCK = {'クースカン': 6, 'ミックミー': 6}
+
+
+def boss_need(mem) -> dict:
+    """Copies of the chapter's boss cards that no castle sortie may take."""
+    chapter = mem.get('chapter')
+    if not active(mem) or chapter in FIGHTS:
+        return {}
+    kits = [wish['cards'] for rule in rules(chapter) or () for wish in rule.get('send', ())
+            if chart.is_boss_castle(wish['target'])]
+    names = {card for kit in kits for card in kit if isinstance(card, str)}
+    return {card: BOSS_ARMIES * max(kit.count(card) for kit in kits) for card in sorted(names)}
+
+
+def card_goals(mem) -> list:
+    """(card, copies to hold) in buying order: castles now, the boss, then a general stock.
+
+    The merchant planner knew nothing of the chart: g1841 2026-12-25 02:01 had
+    440G in chapter 8, bought one ハリケーン of the three each boss army takes,
+    and a castle sortie spent it a minute later. With 9000G it bought up to 99
+    of every kind and left 338G for the next month (chapter 10 seed 1).
+    """
+    from docich.hanjuku_speedrun.hanjuku.strategy.bargains import CARD_PURCHASE_PRIORITY
+    from docich.hanjuku_speedrun.hanjuku.strategy.economy import shop_price_ceiling
+    chapter = mem.get('chapter')
+    if not enabled() or chapter in (None, *FIGHTS):
+        return []
+    boss, castles = boss_need(mem), {}
+    done = set(mem.get('captured') or ())
+    for target, cards in {wish['target']: wish['cards'] for rule in rules(chapter) or ()
+                          for wish in rule.get('send', ())
+                          if wish.get('purpose') != 'move' and wish['target'] not in done
+                          and not chart.is_boss_castle(wish['target'])}.items():
+        for card in cards:
+            if isinstance(card, str):
+                castles[card] = castles.get(card, 0) + 1
+    goals = list(CASTLE_STOCK.items()) + list(boss.items())
+    goals += [(card, boss.get(card, 0) + count) for card, count in castles.items()]
+    goals += [(card, boss.get(card, 0) + (20 if shop_price_ceiling(card) <= 40 or card == 'フットバース' else 6))
+              for card in CARD_PURCHASE_PRIORITY]
+    return goals
 
 
 def _drop_card(mem, general, defender):
@@ -501,10 +577,43 @@ def _with_drop_card(mem, kit, general, defender):
     return kit
 
 
+def _filled(mem, order):
+    """The order's empty card slots filled as far as the ID sum (< 48) allows.
+
+    One army often fights twice: on the road, then at the castle. バトウラ left
+    with ミックミー and ころぼぐんだん (17+23), spent ミックミー on the road, dropped
+    ミモザ's egg with the other and then had nothing against her 66 HP, while 98
+    グリンボー (ID 5, 32 damage) stayed in stock (g1841 2026-12-25 02:09:26).
+    An order written without cards stays without.
+    """
+    from docich.hanjuku_speedrun import hanjuku_reference as reference
+    kit = list(order.get('cards') or ())
+    if (not kit or (mem.get('chapter') or 0) < FOLLOW_FROM or order.get('purpose') == 'move'
+            or chart.is_boss_castle(order.get('target'))):
+        return order
+    held = _stock(mem)
+    while len(kit) < CARRY_SLOTS:
+        total = sum(reference.ALL_CARD_IDS.get(card, 99) for card in kit)
+        card = next((card for card in SLOT_FILLERS if (held.get(card) or 0) > kit.count(card)
+                     and total + reference.ALL_CARD_IDS[card] < reference.ENEMY_EGG_CARD_ID_SUM
+                     and not (card == 'クースカン' and card in kit)
+                     and reference.card_carry_allowed(card, order.get('general'))), None)
+        if card is None:
+            break
+        kit.append(card)
+    return {**order, 'cards': kit}
+
+
 CARRY_SLOTS = 3
+# Strongest against a general first; the last two are light enough for any kit.
+SLOT_FILLERS = ('ミックミー', 'クースカン', 'グリンボー', 'ブラッキー')
 # IDs 13+17+17 = 47: one more and the enemy opens with his egg. By the owner's
 # sheet it wipes a general of up to 69 HP together with his soldiers.
 STRONG_CASTLE_KIT = ('クースカン', 'ミックミー', 'ミックミー')
+# Against a castle without an egg holder: the cards that fell a general at once,
+# one of the dear ones. IDs 31+17+17 = 65. The fourth replaces a missing ファバード:
+# only CARRY_SLOTS of them go.
+EGGLESS_KIT = ('ファバード', 'ミックミー', 'ミックミー', 'ミックミー')
 # One of each, the cards the charts themselves give castle armies first; the
 # boss's better cards (ミックミー and up) are left for the boss.
 CASTLE_FILLERS = ('ブラッキー', 'クースカン', 'グリンボー', 'ミックミー')
@@ -671,6 +780,11 @@ def hidden_army(mem):
     fresh = replan.STALE_ROSTER_PROBE_INTERVAL
     if type(month) is int and type(read) is int and month <= now:
         fresh = MONTH_FRESH if read > month else 0
+    if castle in owned and (world.get('garrison') or {}).get(castle) is None:
+        # Newcomers and a defence drop the list; the read before them says
+        # nothing about who is there now (g1841 2026-12-24 23:04-23:15: eight
+        # generals at home, none of them known, one of them sent in 11 minutes).
+        fresh = 0
     if (type(read) is int and 0 <= now - read < fresh
             or type(asked) is int and 0 <= now - asked < PROBE_RETRY):
         return None
@@ -733,6 +847,7 @@ def arrange(mem, candidates, request) -> dict:
     if not found:
         return candidates
     from docich.hanjuku_speedrun.hanjuku.state.regions import world as _world
+    from docich.hanjuku_speedrun.hanjuku.os_layer.world import NAME
     from docich.hanjuku_speedrun.hanjuku.strategy import routes
     owned = set(request.get('owned') or ())
     # One order from a castle missing in the game's own list drops the whole
@@ -754,7 +869,11 @@ def arrange(mem, candidates, request) -> dict:
 
     def can_leave(source):
         """One general stays; an army still counted as marching is not there."""
-        here = len(set(garrison.get(source) or ()) - away) - leaving.get(source, 0)
+        there = set(garrison.get(source) or ()) - away
+        here = len(there) - leaving.get(source, 0)
+        heroes, keep = there & {chart.HERO, NAME}, param(mem, 'home_keep', 0)
+        if keep and heroes and here - len(heroes) <= keep:
+            return False
         return here >= chart.sender_min(chapter)
 
     def spare(source):
@@ -764,7 +883,7 @@ def arrange(mem, candidates, request) -> dict:
     def room(target):
         if not chart.is_boss_castle(target):
             if follow:      # a second army only behind a first one
-                return heading.count(target) + aimed.count(target) == 1
+                return 0 < heading.count(target) + aimed.count(target) < armies
             return target not in heading and target not in aimed
         planned = heading.count(target) + sum(o['target'] == target for o in sends)
         return boss_limit is None or planned < boss_limit
@@ -773,6 +892,9 @@ def arrange(mem, candidates, request) -> dict:
         if wish['source'] != ANY:
             return [wish['source']] if wish['source'] in listed else []
         usable = gates if gates and chart.is_boss_castle(wish['target']) else listed & set(cells)
+        behind = chart.gateway(chapter)
+        if behind and wish['target'] in behind['back']:
+            usable = usable & {behind['hub'], *behind['back']}
         return sorted(usable, key=lambda c: (_cells(chapter, c, wish['target']), c))
 
     chapter = mem.get('chapter') or 0
@@ -782,16 +904,21 @@ def arrange(mem, candidates, request) -> dict:
     # One march in four never arrives (five runs of chapters 5 and 6,
     # 2026-12-24), and its castle then waited 2200 observations with seven
     # generals idle at home. Once every target has an army, idle ones follow.
+    # Castles taken one after another: only the first one not held is marched on.
+    later = [c for c in param(mem, 'focus', ()) if c not in owned][1:]
     follow = False
-    passes = (False, True) if chapter >= FOLLOW_FROM else (False,)
+    armies = param(mem, 'armies', 2 if chapter >= FOLLOW_FROM else 1)
+    passes = (False, *(True,) * (armies - 1))
     for follow, wish, rule, source in ((f, w, r, s) for f in passes for r in found
-                                       for w in r.get('send', ()) for s in sources(w)):
+                                       for w in r.get('send', ())
+                                       # One name per pass: a relay moves everybody spare on.
+                                       for s in sources(w) for _ in range(max(1, spare(s)) if w.get('relay') else 1)):
         target = wish['target']
         if follow and (chart.is_boss_castle(target) or wish.get('purpose') == 'move'
                        or spare(source) < FOLLOW_SPARE):
             continue
         purpose = wish.get('purpose') or ('retake' if target in (request.get('lost') or ()) else 'attack')
-        if purpose != 'move' and target in owned:
+        if purpose != 'move' and (target in owned or target in later):
             continue
         if wish.get('relay') is True:
             if not gates or target not in listed:
@@ -824,7 +951,8 @@ def arrange(mem, candidates, request) -> dict:
             target, purpose, cards = stop, 'move', ()
         order = {'general': general, 'source': source, 'target': target,
                  'cards': _with_drop_card(
-                     mem, (_boss_kit if chart.is_boss_castle(target) else _castle_kit)(mem, cards, general),
+                     mem, (_boss_kit(mem, cards, general) if chart.is_boss_castle(target)
+                           else _castle_kit(mem, cards, general, target if purpose != 'move' else None)),
                      general, foe if purpose != 'move' else None),
                  'after': None,
                  'purpose': purpose,
@@ -844,6 +972,10 @@ def arrange(mem, candidates, request) -> dict:
             # The first chapter's chart is measured as a whole; elsewhere the
             # generals it leaves over follow to the same castle.
             and (chapter != 1 or o.get('purpose') == 'move' or o.get('target') not in aimed)
+            and not (o.get('purpose') == 'move' and param(mem, 'gate_moves', False)
+                     and gates and o.get('target') not in gates and o.get('source_probe') is not True)
+            and (o.get('purpose') == 'move' or o.get('source_probe') is True or o.get('target') not in later)
+            and not (o.get('hero_hub_move') is True and param(mem, 'hero_home', False))
             and not (o.get('general') in stay
                      and not chart.is_boss_castle(o.get('target')))
             and (o.get('purpose') == 'move' or not boss_only or chart.is_boss_castle(o.get('target')))
@@ -856,6 +988,8 @@ def arrange(mem, candidates, request) -> dict:
         rest = [o for o in rest if o.get('purpose') == 'move']
     if param(mem, 'bare', False):
         rest = [o if chart.is_boss_castle(o.get('target')) else {**o, 'cards': []} for o in rest]
+    else:
+        sends, rest = [_filled(mem, o) for o in sends], [_filled(mem, o) for o in rest]
     kings = _king_wave(mem, garrison)
     if kings:
         named = {o['general'] for o in kings}

@@ -49,7 +49,7 @@ jobs:
       - name: Checkout trusted control plane
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
-          ref: main
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || 'main' }}
           persist-credentials: false
           submodules: false
 

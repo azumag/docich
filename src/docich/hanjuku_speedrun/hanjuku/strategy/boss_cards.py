@@ -59,6 +59,12 @@ def boss_kit(mem):
     return step, Counter(order['cards'])
 
 
+def reserved_cards(mem):
+    """Copies of each card that only a boss sortie may take."""
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    return rta_chart.boss_need(mem) or dict((boss_kit(mem) or (None, {}))[1])
+
+
 def _unseen(mem):
     ledger = mem.get(UNSEEN)
     return ledger if isinstance(ledger, dict) else {}
@@ -218,8 +224,8 @@ def boss_card_reserved(mem, order, card):
         return False
     if card in reference.BOSS_ONLY_CARDS:
         return True
-    kit = boss_kit(mem)
-    if kit is None or card not in kit[1]:
+    need = reserved_cards(mem)
+    if card not in need:
         return False
     seen = (mem.get('card_stock') or {}).get(card)
-    return type(seen) is int and seen <= kit[1][card]
+    return type(seen) is int and seen <= need[card]

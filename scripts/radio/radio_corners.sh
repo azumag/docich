@@ -67,6 +67,14 @@ _news_collect_material() {
 		collect --headline "$1" --urls-file "$2" 2>/dev/null
 }
 
+# 候補一覧から、指定した見出しのブロック（「■ 見出し」と続く行）を除く。
+_news_blocks_without() {
+	NEWS_DROP_LINE="■ $2" awk '
+		/^■ / { skip = ($0 == ENVIRON["NEWS_DROP_LINE"]) }
+		!skip { print }
+	' <<<"$1"
+}
+
 # 見出し末尾の「 - 媒体名」を外す（既読台帳・URL照合には元の見出しを使うこと）。
 _news_headline_without_outlet() {
 	python3 "$_RADIO_DOCICH_ROOT/scripts/radio/news_material.py" headline --headline "$1" 2>/dev/null ||
@@ -209,14 +217,43 @@ start_radio_corner_news() {
 	fi
 	unread_news_headlines=$(_prepare_news_prompt_blocks "$unread_news_headlines")
 
-	# スクリプト側でランダムに1本選定
-	local selected_news selected_block
-	selected_block=$(_random_pick_news_block "$unread_news_headlines")
+	# スクリプト側で選定し、見出しから記事を検索する。独立した記事が2件そろった話題を優先し、
+	# そろわなければ1件でも取れた最初の話題、全滅なら最初に選定した話題を使う（最大4件・約150秒）。
+	local selected_news="" selected_block="" news_material="" news_urls=""
+	local news_pool="$unread_news_headlines" news_candidate news_candidate_block
+	local news_found news_found_count news_urls_file news_try news_search_started=$SECONDS
+	news_urls_file=$(mktemp /tmp/eloop_news_urls_XXXXXXXX)
+	for news_try in 1 2 3 4; do
+		[ "$news_try" -eq 1 ] || [ $((SECONDS - news_search_started)) -lt 90 ] || break
+		news_candidate_block=$(_random_pick_news_block "$news_pool")
+		[ -n "$news_candidate_block" ] || break
+		news_candidate=$(printf '%s\n' "$news_candidate_block" | head -n 1 | sed 's/^■ //')
+		news_pool=$(_news_blocks_without "$news_pool" "$news_candidate")
+		if [ -z "$selected_block" ]; then
+			selected_block="$news_candidate_block"
+			selected_news="$news_candidate"
+		fi
+		: >"$news_urls_file"
+		if news_found=$(_news_collect_material "$news_candidate" "$news_urls_file" </dev/null) && [ -n "$news_found" ]; then
+			news_found_count=$(wc -l <"$news_urls_file" | tr -d ' ')
+			log "[NEWS] 見出し検索: 独立記事${news_found_count}件 (${#news_found}字): $news_candidate"
+			if [ -z "$news_material" ] || [ "$news_found_count" -ge 2 ]; then
+				selected_block="$news_candidate_block"
+				selected_news="$news_candidate"
+				news_material="$news_found"
+				news_urls=$(cat "$news_urls_file")
+			fi
+			[ "$news_found_count" -lt 2 ] || break
+		else
+			log "[NEWS] 見出し検索: 資料なし: $news_candidate"
+			[ "${NEWS_WEB_MATERIAL_ENABLED:-1}" = "1" ] || break
+		fi
+	done
+	rm -f "$news_urls_file"
 	if [ -z "$selected_block" ]; then
 		_news_self_search_fallback "$game_num" "$score" "ニュースブロック選定失敗"
 		return
 	fi
-	selected_news=$(printf '%s\n' "$selected_block" | head -n 1 | sed 's/^■ //')
 	log "[NEWS] スクリプト選定: ${selected_news}"
 
 	# AIスパム判定（宣伝・アフィリエイト記事を弾く）
@@ -248,23 +285,20 @@ start_radio_corner_news() {
 		log "[NEWS] 既読記録: ${selected_news}"
 	fi
 
-	# 見出しから記事を検索して素材を作る。複数資料がそろえば配信元のRSS要約は渡さない。
-	local news_material="" news_urls_file news_prompt_block="$selected_block"
-	news_urls_file=$(mktemp /tmp/eloop_news_urls_XXXXXXXX)
-	if news_material=$(_news_collect_material "$selected_news" "$news_urls_file") && [ -n "$news_material" ]; then
-		if [ "$(wc -l <"$news_urls_file")" -ge 2 ]; then
+	# 独立した記事が2件以上そろえば、配信元のRSS要約は渡さず検索資料から構成する。
+	local news_prompt_block="$selected_block"
+	if [ -n "$news_material" ]; then
+		if [ "$(printf '%s\n' "$news_urls" | grep -c .)" -ge 2 ]; then
 			news_prompt_block="■ $(_news_headline_without_outlet "$selected_news")"
 			local news_published
 			news_published=$(printf '%s\n' "$selected_block" | grep -m1 '^【内部メタ情報' || true)
 			[ -n "$news_published" ] && news_prompt_block+=$'\n'"$news_published"
 		fi
 		news_prompt_block+=$'\n\n【見出しから検索した資料】\n'"$news_material"
-		log "[NEWS] 見出し検索: 記事$(wc -l <"$news_urls_file" | tr -d ' ')件 (${#news_material}字) urls=$(tr '\n' ' ' <"$news_urls_file")"
+		log "[NEWS] 参照URL: $(printf '%s' "$news_urls" | tr '\n' ' ')"
 	else
-		news_material=""
-		log "[NEWS] 見出し検索: 資料なし → RSS要約から構成"
+		log "[NEWS] 見出し検索: 全候補で資料なし → RSS要約から構成"
 	fi
-	rm -f "$news_urls_file"
 
 	local prompt_file
 	prompt_file=$(mktemp /tmp/eloop_radio_prompt_XXXXXXXX)
@@ -1932,7 +1966,7 @@ start_radio_corner_jiji() {
 					continue
 				fi
 				jiji_found_urls=$(cat "$jiji_urls_file")
-				log "[JIJI] 見出し検索: 記事$(wc -l <"$jiji_urls_file" | tr -d ' ')件 (${#jiji_found}字): $jiji_candidate"
+				log "[JIJI] 見出し検索: 独立記事$(wc -l <"$jiji_urls_file" | tr -d ' ')件 (${#jiji_found}字): $jiji_candidate"
 				if [ -z "$jiji_material" ] || [ "$(wc -l <"$jiji_urls_file")" -ge 2 ]; then
 					headline="$jiji_candidate"
 					jiji_material="$jiji_found"

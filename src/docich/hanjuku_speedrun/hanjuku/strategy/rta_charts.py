@@ -32,6 +32,16 @@ PARAMS = {
     'hold_moves': bool,
     # Sorties toward the boss that may be on the road at once.
     'boss_marches': int,
+    # No other move than one to those castles: a lost castle does not close the boss.
+    'gate_moves': bool,
+    # Generals who stay beside the hero: his defeat ends the game.
+    'home_keep': int,
+    # Castles attacked one at a time, in this order.
+    'focus': tuple,
+    # The hero does not move to the chapter's hub.
+    'hero_home': bool,
+    # Armies under way to one castle at the same time (2 from chapter 5 on).
+    'armies': int,
     # The castles a boss march arrives from; nobody marches on the boss from another.
     'boss_gates': tuple,
     # Leave lost side castles alone: beating the boss ends the chapter.
@@ -569,7 +579,7 @@ RULES = {
 KIT = ('ブラッキー', 'クースカン', 'ファバード')
 
 
-def _road(number, home, boss_kit, first, then):
+def _road(number, home, boss_kit, first, then, boss_from='*', gate_moves=False, keep=0):
     """A castle-by-castle chapter: boss first, then the opening, then each next castle.
 
     ``first`` leaves home at once; ``then`` maps the castle just taken to the
@@ -583,8 +593,9 @@ def _road(number, home, boss_kit, first, then):
                                                'stock_short': boss_kit},
          'set': {'boss_marches': 0, 'boss_only': True}},
         {'id': f'{number}-boss', 'when': {'boss_open': True},
-         'send': (send('ボス', cards=boss_kit),),
-         'set': {'boss_marches': 1, 'boss_only': True}},
+         'send': (send('ボス', boss_from, cards=boss_kit),),
+         'set': {'boss_marches': 1, 'boss_only': True, 'bare': True,
+                 **({'gate_moves': True} if gate_moves else {})}},
         {'id': f'{number}-open', 'when': {'boss_open': False},
          'send': tuple(send(target, home) for target in first)},
         *({'id': f'{number}-next-{n}', 'when': {'captured': (taken,), 'not_captured': (target,),
@@ -596,7 +607,8 @@ def _road(number, home, boss_kit, first, then):
           for n, castle in enumerate(castles, 1)),
         {'id': f'{number}-hands-off', 'when': {},
          'set': {'hold_checks': True, 'hold_moves': True,
-                 'month_scan': False, 'house_scan': False}},
+                 'month_scan': False, 'house_scan': False,
+                 **({'home_keep': keep} if keep else {})}},
     )
 
 
@@ -612,11 +624,19 @@ RULES.update({
               ('えど', 'まつやま'), ('おだわら', 'ひめじ'))),
 })
 
+# 第9話: 一本道。イデ！を落とすとボス（せいめいたい、HP500）が右上に現れる。
+# 他の城から出すと途中の自城で止まるので、ボスへはイデ！からだけ出す。
+RULES[9] = _road(9, 'アルマムーン', ('クースカン', 'クースカン', 'バルムンク'), ('ハヤク',),
+                 (('ハヤク', 'タオ'), ('タオ', 'サヌト'), ('サヌト', 'オシロガ'), ('オシロガ', 'ドンドン'),
+                  ('ドンドン', 'オオキク'), ('オオキク', 'ナッテ'), ('ナッテ', 'シマウ'), ('シマウ', 'カラ'),
+                  ('カラ', 'イソ'), ('イソ', 'イデ！')), boss_from='イデ！', gate_moves=True)
+
 
 # Where a boss march starts decides whether it arrives (153 trials, 2026-12-24;
 # arrived / sent). Chapter 5: カルーン 58/61 in 208 observations, home 11/47.
 # Chapter 6: オケアナ 9/9 in 279, セレーネ 13/13, トウトウ 6/6, home 66/155,
-# ユージア 0/23, ダーラント 0/15, バビラリー 0/13. The rest stood still on the way and came
+# ユージア 0/23, ダーラント 0/15, バビラリー 0/13. Chapter 8: おだわら 6/8,
+# まつやま 3/3, いちじょうだに 0/4. The rest stood still on the way and came
 # back into the books 2200 observations later. (gates, then the way to them)
 BOSS_GATES = {
     5: (('カルーン', 'ジュメルズ', 'テラビル', 'バスカビル'),
@@ -627,14 +647,23 @@ BOSS_GATES = {
         (('カバルッサ', 'オケアナ'), ('アルマムーン', 'カバルッサ'), ('ダーラント', 'セレーネ'),
          ('ユージア', 'セレーネ'), ('イカリア', 'セレーネ'), ('バビラリー', 'セレーネ'),
          ('アブダレ', 'トウトウ'), ('アルブラーカ', 'トウトウ'), ('グルーポフ', 'バビラリー'))),
+    # One road: a march stops at the next castle of ours. Three armies left イデ！
+    # and seven generals stayed at シマウ to the end of a trial (2026-12-24).
+    9: (('イデ！',),
+        (('イソ', 'イデ！'), ('カラ', 'イソ'), ('シマウ', 'カラ'), ('ナッテ', 'シマウ'), ('オオキク', 'ナッテ'),
+         ('ドンドン', 'オオキク'), ('オシロガ', 'ドンドン'), ('サヌト', 'オシロガ'), ('タオ', 'サヌト'),
+         ('ハヤク', 'タオ'), ('アルマムーン', 'ハヤク'))),
+    8: (('おだわら', 'おかざき', 'まつやま'),
+        (('あるまむーん', 'おかざき'), ('いちじょうだに', 'おかざき'), ('えど', 'まつやま'),
+         ('しらかわ', 'おだわら'), ('ながはま', 'おだわら'), ('ひめじ', 'おだわら'),
+         ('しまばら', 'いちじょうだに'))),
 }
 
 # The boss of chapter 6 stood open for 800 observations before the first army
 # left for it (seed 1): the walk to the gates starts while the last castles
 # fall. Same seeds 2026-12-24: 5585/5293/5546 s against 5781/6107/6502. Chapter 5
 # had no such gap and gained nothing.
-STAGE_LEFT = {6: 2}
-
+STAGE_LEFT = {6: 2, 8: 2}
 
 def _with_gates(number, gates, relays):
     rows = [{**rule, 'set': {**rule['set'], 'boss_gates': gates}} if rule['id'] == f'{number}-boss' else rule
@@ -650,3 +679,35 @@ def _with_gates(number, gates, relays):
 
 
 RULES.update({number: _with_gates(number, *row) for number, row in BOSS_GATES.items()})
+
+# Chapter 8, two seeds 2026-12-24: 8279/6540 s with three armies to a castle and
+# the gates above, 7938/9682 with two armies, 6629/12285 with neither.
+RULES[8] = tuple({**rule, 'set': {**rule['set'], 'armies': 3}} if rule['id'] == '8-hands-off' else rule
+                 for rule in RULES[8])
+
+# 第10話: ジュアムはケントルムかカロナックからだけ攻められる。ボスへは本城からだけ。
+# Sending all four home generals at once left the hero alone, and he lost (2026-12-24).
+RULES[10] = _road(10, 'アルマムーン', ('エンジェリン', 'マグネガキン', 'ファバード'),
+                  ('マカリア', 'ピランドリア', 'トルストリア', 'ファルゲ'),
+                  (('マカリア', 'コッカーニュ'), ('ピランドリア', 'カルカル'), ('トルストリア', 'カロナック'),
+                   ('ファルゲ', 'ケントルム'), ('ケントルム', 'ジュアム')), boss_from='アルマムーン', keep=2)
+
+# 第11話: 敵城は最初から3人ずつ。奥の4城へはタタールからしか行けない。
+# It was held by one man at a time - 40 sorties and twelve lost defences in 14000
+# observations while seven generals waited at home for the hero's move there. So
+# everybody spare walks to タタール, and the hero stays. Three castles attacked at
+# once got one general each, who beat two or three and fell (no new castle in 7000
+# observations), so the back half falls one castle at a time.
+RULES[11] = _road(11, 'アルマムーン', ('エンジェリン', 'マグネガキン', 'ファバード'),
+                  ('チリベット', 'ゴンダル', 'タプロベイン'),
+                  (('タプロベイン', 'タタール'), ('チリベット', 'マランマ'), ('ゴンダル', 'ジャンセニア'),
+                   ('タタール', 'クラボニア'), ('クラボニア', 'アエンタール'), ('アエンタール', 'トリフェ'),
+                   ('トリフェ', 'ネペンテ')), keep=2)
+RULES[11] = (*RULES[11][:-1],
+             {'id': '11-supply', 'when': {'captured': ('タタール',), 'boss_open': False},
+              'send': tuple({'general': '*', 'source': source, 'target': 'タタール', 'purpose': 'move',
+                             'relay': True, 'cards': ()}
+                            for source in ('アルマムーン', 'タプロベイン', 'チリベット', 'ゴンダル', 'マランマ',
+                                           'ジャンセニア')),
+              'set': {'boss_gates': ('タタール',), 'focus': ('クラボニア', 'アエンタール', 'トリフェ', 'ネペンテ')}},
+             {**RULES[11][-1], 'set': {**RULES[11][-1]['set'], 'armies': 5, 'hero_home': True}})

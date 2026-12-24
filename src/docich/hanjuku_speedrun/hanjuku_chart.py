@@ -298,7 +298,11 @@ def confirmed_boss_probe_cell(mem):
     return None
 
 
-SECRET_BASE_CELLS = {6: {'ボス': (824, 184)}}
+# Measured 2026-12-24 on the production g1841 save: from the camp at its door
+# (820, 192) a march aimed at y 142-184 enters (x 800-836 tried), one aimed at
+# y 186-190 camps there. (824, 184) was that edge itself, so a Y jump landing a
+# few px low left six generals in one camp on the doorstep.
+SECRET_BASE_CELLS = {6: {'ボス': (820, 176)}}
 for _chapter, _cells in SECRET_BASE_CELLS.items():
     CASTLES[_chapter].update(_cells)
 del _chapter, _cells

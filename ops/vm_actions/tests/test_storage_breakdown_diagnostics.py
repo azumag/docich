@@ -15,6 +15,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 COLLECTOR = ROOT / "ops" / "vm_actions" / "collect_diagnostics.py"
 SUMMARIZER = ROOT / "ops" / "vm_actions" / "summarize_storage.py"
+ARTIFACT_SCANNER = ROOT / "ops" / "vm_actions" / "scan_sys_tmp_test_artifacts.py"
 
 
 def load_module(name, path):
@@ -26,6 +27,7 @@ def load_module(name, path):
 
 collector = load_module("storage_breakdown_tested", COLLECTOR)
 summary = load_module("summarize_storage_tested", SUMMARIZER)
+artifact_scanner = load_module("sys_tmp_artifact_scanner_tested", ARTIFACT_SCANNER)
 
 
 
@@ -562,12 +564,103 @@ class StorageBreakdownTests(unittest.TestCase):
         self.assertEqual(census["other_file_age_buckets"], {"lt_1h": 9})
         self.assertEqual(census["other_dir_entry_buckets"], {"one": 8})
         self.assertEqual(census["other_dir_tree_allocated_buckets"], {"lt_64k": 8})
+        self.assertEqual(
+            set(census["other_dir_feature_tree_bytes"]),
+            set(census["other_dir_features"]),
+        )
+        self.assertTrue(all(total > 0 for total in census["other_dir_feature_tree_bytes"].values()))
+        self.assertEqual(census["other_dir_feature_tree_incomplete"], {})
+        self.assertEqual(census["other_dir_tree_crosstab_distinct"], 8)
+        self.assertEqual(len(census["other_dir_tree_crosstab"]), 8)
+        for key, item in census["other_dir_tree_crosstab"].items():
+            feature, size_bucket, age_bucket = key.split("|")
+            self.assertIn(feature, census["other_dir_features"])
+            self.assertEqual(size_bucket, "lt_64k")
+            self.assertEqual(age_bucket, "lt_1h")
+            self.assertEqual(item["count"], 1)
+            self.assertGreater(item["allocated_bytes"], 0)
+        self.assertEqual(census["other_dir_tree_content_crosstab_distinct"], 8)
+        self.assertEqual(len(census["other_dir_tree_content_crosstab"]), 8)
+        for key, item in census["other_dir_tree_content_crosstab"].items():
+            feature, category = key.split("|")
+            self.assertIn(feature, census["other_dir_features"])
+            self.assertEqual(category, "other_extension")
+            self.assertEqual(item["files"], 1)
+            self.assertEqual(item["trees"], 1)
+            self.assertEqual(item["incomplete_trees"], 0)
+            self.assertGreater(item["allocated_bytes"], 0)
         self.assertEqual(census["tree_scan_entries"], 16)
         self.assertEqual(sum(census["other_file_allocated_buckets"].values()), 9)
         encoded = json.dumps(result)
         for identity in ("alpha-beta-Ab12cd", "org.chromium.Ab12cd",
                          "plainnotes", "worker.out", "odd.weird"):
             self.assertNotIn(identity, encoded)
+
+    def test_sys_tmp_root_crosstab_aggregates_same_feature_size_and_age(self):
+        sys_tmp = self.base / "tmp"
+        names = ("alpha-one-Ab12cd", "beta-two-Zy98xw")
+        aged = 1700000000 - 10 * 86400
+        for name in names:
+            directory = sys_tmp / name
+            self.write(directory / "payload.bin", 128)
+            for path in (directory / "payload.bin", directory):
+                os.utime(path, (aged, aged))
+
+        with patch.object(collector.time, "time", return_value=1700000000):
+            census = collector._scan_sys_tmp_root_census(sys_tmp)
+
+        key = "kebab_alnum_tail|lt_64k|7d_30d"
+        self.assertEqual(census["other_dir_tree_crosstab_distinct"], 1)
+        self.assertEqual(census["other_dir_tree_crosstab"][key]["count"], 2)
+        self.assertEqual(
+            census["other_dir_tree_crosstab"][key]["allocated_bytes"],
+            census["other_dir_feature_tree_bytes"]["kebab_alnum_tail"],
+        )
+        encoded = json.dumps(census)
+        for identity in names:
+            self.assertNotIn(identity, encoded)
+
+    def test_sys_tmp_tree_content_categories_dedupe_hardlinks_without_identity(self):
+        sys_tmp = self.base / "tmp"
+        first = sys_tmp / "alpha-one-Ab12cd"
+        second = sys_tmp / "beta-two-Zy98xw"
+        media = self.write(first / "movie.mp4", 128)
+        os.link(media, first / "copy.mp4")
+        self.write(first / "data.json", 128)
+        self.write(first / "notes", 128)
+        self.write(second / "other.webm", 128)
+
+        census = collector._scan_sys_tmp_root_census(sys_tmp)
+        rows = census["other_dir_tree_content_crosstab"]
+
+        self.assertEqual(rows["kebab_alnum_tail|media"]["files"], 2)
+        self.assertEqual(rows["kebab_alnum_tail|media"]["trees"], 2)
+        self.assertEqual(rows["kebab_alnum_tail|json_like"]["files"], 1)
+        self.assertEqual(rows["kebab_alnum_tail|no_extension"]["files"], 1)
+        self.assertEqual(rows["kebab_alnum_tail|media"]["incomplete_trees"], 0)
+        self.assertGreaterEqual(
+            rows["kebab_alnum_tail|media"]["allocated_bytes"],
+            rows["kebab_alnum_tail|json_like"]["allocated_bytes"] * 2,
+        )
+        encoded = json.dumps(census)
+        for identity in ("movie.mp4", "copy.mp4", "data.json", "other.webm"):
+            self.assertNotIn(identity, encoded)
+
+    def test_sys_tmp_tree_content_from_an_incomplete_tree_is_a_lower_bound(self):
+        sys_tmp = self.base / "tmp"
+        (sys_tmp / "unknown-deep").mkdir(parents=True)
+
+        def partial_scan(_path, *, max_entries, remaining_entries, content=None):
+            if content is not None:
+                content["media"] = {"files": 1, "allocated_bytes": 123}
+            return 4096, False, 3
+
+        with patch.object(collector, "_scan_sys_tmp_dir_tree_bounded", partial_scan):
+            census = collector._scan_sys_tmp_root_census(sys_tmp)
+
+        row = census["other_dir_tree_content_crosstab"]["separated_simple|media"]
+        self.assertEqual(row, {"files": 1, "allocated_bytes": 123, "trees": 1, "incomplete_trees": 1})
+        self.assertEqual(census["other_dir_feature_tree_incomplete"], {"separated_simple": 1})
 
     def test_sys_tmp_root_bucket_helpers_cover_fixed_boundaries(self):
         now = 1700000000
@@ -639,6 +732,11 @@ class StorageBreakdownTests(unittest.TestCase):
 
         self.assertTrue(census["scan_complete"])
         self.assertEqual(census["other_dir_tree_allocated_buckets"], {"incomplete": 1})
+        key = next(iter(census["other_dir_tree_crosstab"]))
+        self.assertEqual(key.split("|")[1], "incomplete")
+        self.assertEqual(census["other_dir_tree_crosstab"][key]["count"], 1)
+        self.assertEqual(census["other_dir_feature_tree_incomplete"], {"separated_simple": 1})
+        self.assertGreater(census["other_dir_feature_tree_bytes"]["separated_simple"], 0)
         self.assertEqual(census["tree_scan_entries"], 1)
 
     def test_sys_tmp_root_census_stays_complete_when_recursive_scan_caps(self):
@@ -1475,6 +1573,18 @@ class StorageSummaryTests(unittest.TestCase):
         for metric in summary.OPENCODE_ATTRIBUTION_METRICS:
             self.assertIn(f"opencode_attr_corner_{metric}=0", context)
 
+    def test_sys_tmp_test_artifact_regex_matches_reclaim_scanner(self):
+        self.assertEqual(collector.SYS_TMP_TEST_ARTIFACT_RE.pattern,
+                         artifact_scanner.DIRECT_RE.pattern)
+
+        pattern = artifact_scanner.DIRECT_RE.pattern
+        start = pattern.index("(broadcast-yield-test")
+        suffix = "-[a-z0-9_]{8}"
+        end = pattern.index(suffix, start) + len(suffix)
+        ephemeral = pattern[start:end]
+        helper = (ROOT / "ops" / "vm_actions" / "storage_reclaim_staged.sh").read_text()
+        self.assertIn(ephemeral, helper)
+
     def test_sys_tmp_shape_vocabulary_matches_between_collector_and_summarizer(self):
         self.assertEqual(frozenset(collector.SYS_TMP_FIXED_SHAPES),
                          summary.SYS_TMP_FIXED_SHAPES)
@@ -1595,6 +1705,16 @@ class StorageSummaryTests(unittest.TestCase):
                     "alnum_9_16": 1,
                     "not-a-fixed-feature": 99,
                 },
+                "other_dir_feature_tree_bytes": {
+                    "hidden": 900000,
+                    "kebab_alnum_tail": 700000,
+                    "alnum_9_16": 100000,
+                    "not-a-fixed-feature": 999999999,
+                },
+                "other_dir_feature_tree_incomplete": {
+                    "hidden": 1,
+                    "not-a-fixed-feature": 99,
+                },
                 "other_file_features": {
                     "log_like": 5,
                     "json_like": 3,
@@ -1611,6 +1731,33 @@ class StorageSummaryTests(unittest.TestCase):
                     "gte_256m": 1,
                     "incomplete": 1,
                 },
+                "other_dir_tree_crosstab": {
+                    "kebab_alnum_tail|16m_256m|7d_30d": {"count": 2, "allocated_bytes": 500000},
+                    "hidden|gte_256m|gte_30d": {"count": 1, "allocated_bytes": 900000},
+                    "hidden|1m_16m|lt_1h": {"count": 2, "allocated_bytes": 100000},
+                    "not-a-fixed-feature|gte_256m|gte_30d": {"count": 99, "allocated_bytes": 999999999},
+                    "kebab_alnum_tail|not-a-size|lt_1h": {"count": 99, "allocated_bytes": 999999999},
+                },
+                "other_dir_tree_crosstab_distinct": 5,
+                "other_dir_tree_content_crosstab": {
+                    "kebab_alnum_tail|media": {
+                        "files": 10, "allocated_bytes": 800000,
+                        "trees": 2, "incomplete_trees": 1,
+                    },
+                    "hidden|archive": {
+                        "files": 3, "allocated_bytes": 400000,
+                        "trees": 1, "incomplete_trees": 0,
+                    },
+                    "kebab_alnum_tail|not-a-content-category": {
+                        "files": 99, "allocated_bytes": 999999999,
+                        "trees": 99, "incomplete_trees": 99,
+                    },
+                    "not-a-fixed-feature|media": {
+                        "files": 99, "allocated_bytes": 999999999,
+                        "trees": 99, "incomplete_trees": 99,
+                    },
+                },
+                "other_dir_tree_content_crosstab_distinct": 4,
                 "tree_scan_entries": 1234,
             },
         }
@@ -1628,6 +1775,16 @@ class StorageSummaryTests(unittest.TestCase):
         self.assertIn("sys_tmp_root_other_dir_feature2=hidden", context)
         self.assertIn("sys_tmp_root_other_dir_feature_ranked=3", context)
         self.assertIn("sys_tmp_root_other_dir_feature_omitted=0", context)
+        self.assertIn("sys_tmp_root_other_dir_feature_bytes1=hidden", context)
+        self.assertIn("sys_tmp_root_other_dir_feature_bytes1_bytes=900000", context)
+        self.assertIn("sys_tmp_root_other_dir_feature_bytes1_count=2", context)
+        self.assertIn("sys_tmp_root_other_dir_feature_bytes1_incomplete=1", context)
+        self.assertIn("sys_tmp_root_other_dir_feature_bytes2=kebab_alnum_tail", context)
+        self.assertIn("sys_tmp_root_other_dir_feature_bytes2_bytes=700000", context)
+        self.assertIn("sys_tmp_root_other_dir_feature_bytes2_count=4", context)
+        self.assertIn("sys_tmp_root_other_dir_feature_bytes2_incomplete=0", context)
+        self.assertIn("sys_tmp_root_other_dir_feature_bytes_ranked=3", context)
+        self.assertIn("sys_tmp_root_other_dir_feature_bytes_omitted=0", context)
         self.assertIn("sys_tmp_root_other_file_feature1=log_like", context)
         self.assertIn("sys_tmp_root_other_file_feature1_count=5", context)
         self.assertIn("sys_tmp_root_other_file_feature_ranked=3", context)
@@ -1645,8 +1802,28 @@ class StorageSummaryTests(unittest.TestCase):
         self.assertIn("sys_tmp_root_other_dir_tree_alloc_1m_16m=2", context)
         self.assertIn("sys_tmp_root_other_dir_tree_alloc_gte_256m=1", context)
         self.assertIn("sys_tmp_root_other_dir_tree_alloc_incomplete=1", context)
+        self.assertIn("sys_tmp_root_other_dir_tree_tuple_distinct=5", context)
+        self.assertIn("sys_tmp_root_other_dir_tree_tuple1=hidden|gte_256m|gte_30d", context)
+        self.assertIn("sys_tmp_root_other_dir_tree_tuple1_count=1", context)
+        self.assertIn("sys_tmp_root_other_dir_tree_tuple1_bytes=900000", context)
+        self.assertIn("sys_tmp_root_other_dir_tree_tuple2=kebab_alnum_tail|16m_256m|7d_30d", context)
+        self.assertIn("sys_tmp_root_other_dir_tree_tuple2_count=2", context)
+        self.assertIn("sys_tmp_root_other_dir_tree_tuple2_bytes=500000", context)
+        self.assertIn("sys_tmp_root_other_dir_tree_tuple3=hidden|1m_16m|lt_1h", context)
+        self.assertIn("sys_tmp_root_other_dir_tree_tuple_ranked=3", context)
+        self.assertIn("sys_tmp_root_other_dir_tree_tuple_omitted=2", context)
+        self.assertIn("sys_tmp_root_other_dir_tree_content_tuple_distinct=4", context)
+        self.assertIn("sys_tmp_root_other_dir_tree_content_tuple1=kebab_alnum_tail|media", context)
+        self.assertIn("sys_tmp_root_other_dir_tree_content_tuple1_files=10", context)
+        self.assertIn("sys_tmp_root_other_dir_tree_content_tuple1_bytes=800000", context)
+        self.assertIn("sys_tmp_root_other_dir_tree_content_tuple1_trees=2", context)
+        self.assertIn("sys_tmp_root_other_dir_tree_content_tuple1_incomplete_trees=1", context)
+        self.assertIn("sys_tmp_root_other_dir_tree_content_tuple2=hidden|archive", context)
+        self.assertIn("sys_tmp_root_other_dir_tree_content_tuple_ranked=2", context)
+        self.assertIn("sys_tmp_root_other_dir_tree_content_tuple_omitted=2", context)
         self.assertIn("sys_tmp_root_other_dir_tree_scan_entries=1234", context)
         self.assertNotIn("not-a-fixed-feature", context)
+        self.assertNotIn("not-a-content-category", context)
         self.assertNotIn("negative-invalid", context)
 
     def test_sys_tmp_root_census_incomplete_flags_storage_incomplete(self):
@@ -2074,6 +2251,8 @@ class SysTmpReclaimPrecandidateTests(unittest.TestCase):
         self.write("vmops-gw-abc/data.bin", 1000)
         self.write("broadcast-yield-test-a1B2c3/data.bin", 1000)
         self.write("docich-shared-overlay-Z9y8x7/data.bin", 1000)
+        self.write("soren91-session-shots-a1B2c3/data.bin", 1000)
+        self.write("legacy-soviet-now-abc123_x/data.bin", 1000)
         self.write("docich-radio-abc123_x/data.bin", 1000)
         self.write("sudachi-venv/data.bin", 1000)
         self.write("pytest-abc-venv/data.bin", 1000)
@@ -2092,15 +2271,15 @@ class SysTmpReclaimPrecandidateTests(unittest.TestCase):
 
         self.assertTrue(result["scan_complete"])
         self.assertEqual(result["reference_gate"], "required")
-        self.assertEqual(result["count"], 12)
-        self.assertEqual(result["delete_count"], 9)
+        self.assertEqual(result["count"], 14)
+        self.assertEqual(result["delete_count"], 11)
         self.assertEqual(result["compress_count"], 3)
         self.assertGreater(result["allocated_bytes"], 0)
         families = result["families"]
         self.assertEqual(families["devin_overflow"]["count"], 1)
         self.assertEqual(families["evaluation_artifact"]["count"], 1)
         self.assertEqual(families["tsuitate_work"]["count"], 1)
-        self.assertEqual(families["test_artifact"]["count"], 3)
+        self.assertEqual(families["test_artifact"]["count"], 5)
         self.assertEqual(families["reproducible_env"]["count"], 1)
         self.assertEqual(families["pytest_run"]["count"], 1)
         self.assertEqual(families["cache_file"]["count"], 1)
@@ -2110,6 +2289,7 @@ class SysTmpReclaimPrecandidateTests(unittest.TestCase):
         encoded = json.dumps(result)
         for identity in (
             "vmops-gw-abc", "broadcast-yield-test", "docich-shared-overlay",
+            "soren91-session-shots", "legacy-soviet-now",
             "docich-radio-abc123_x", "sudachi-venv", "exp-loose.json",
             "decisions-123r.jsonl", "devin-overflows-abc", "content.txt",
             "tsuitate-exp", "foo.json", str(self.sys_tmp),

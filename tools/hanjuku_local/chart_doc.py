@@ -18,7 +18,7 @@ if str(ROOT / 'src') not in sys.path:
     sys.path.insert(0, str(ROOT / 'src'))
 
 from docich.hanjuku_speedrun import hanjuku_chart as chart  # noqa: E402
-from docich.hanjuku_speedrun.hanjuku.strategy import rta_charts as data  # noqa: E402
+from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart, rta_charts as data  # noqa: E402
 
 START, END = '<!-- bot-chart:start (自動生成。手で直さない) -->', '<!-- bot-chart:end -->'
 BOSS = 'ボス城'
@@ -50,6 +50,11 @@ SET = {
     'month_scan': lambda v: '月一の後に全将軍を読み直す' if v else '月一の後に全将軍を読み直さない',
     'house_scan': lambda v: '卵の修理先を探す' if v else '卵の修理先を探さない',
     'chart_only': lambda v: '規則に無い出撃はせず、城の間の移動だけする' if v else '規則に無い出撃も機械計画に任せる',
+    'gate_moves': lambda v: 'ボスへ出す城へ集める以外の移動はしない' if v else 'ほかの城への移動もする',
+    'home_keep': lambda v: f'主人公のそばに{v}人残す' if v else '主人公のそばに残す人数は決めない',
+    'focus': lambda v: f"{'→'.join(v)}の順に1城ずつ、全員で攻める",
+    'hero_home': lambda v: '主人公を拠点の城へ移さない' if v else '主人公を拠点の城へ移す',
+    'armies': lambda v: f'1つの城へ同時に{v}隊まで送る',
     'boss_gates': lambda v: f"ボスへは{'・'.join(v)}からだけ出す（ほかの城からは着きにくい）",
     'full_army': lambda v: f'将軍が{v}人未満なら月一で募集する',
 }
@@ -171,10 +176,25 @@ def fight_table(chapter):
     return out
 
 
+def goal_table(chapter):
+    goals = rta_chart.card_goals({'chapter': chapter, 'card_stock': {}})
+    if not goals:
+        return ['月一の買い物はまだ決めていません（従来の計画のまま）。']
+    boss, best, order = rta_chart.boss_need({'chapter': chapter}), {}, []
+    for card, count in goals:
+        if card not in best:
+            order.append(card)
+        best[card] = max(count, best.get(card, 0))
+    return ['商人が売っている札のうち、足りないものだけを下の順で、この枚数になるまで買います。',
+            'クースカンとミックミーの最初の6枚とボス用を先にそろえます。ボス用の枚数は城攻めに持ち出しません。', '',
+            '| 順 | 札 | この枚数まで | うちボス用に残す |', '|---|---|---|---|',
+            *(f"| {n} | {card} | {best[card]} | {boss.get(card) or '—'} |" for n, card in enumerate(order, 1))]
+
+
 def month_table(chapter):
     plan = next((r['set']['month'] for r in data.RULES[chapter] if 'month' in r.get('set', {})), None)
     if plan is None:
-        return ['月一の買い物はまだ決めていません（従来の計画のまま）。']
+        return goal_table(chapter)
     out = ['| 順 | 買うもの | この数になるまで |', '|---|---|---|']
     rows = [*plan['cards'], ('兵士（残った金で）', plan['soldiers'])]
     return out + [f'| {n} | {name} | {count} |' for n, (name, count) in enumerate(rows, 1)]

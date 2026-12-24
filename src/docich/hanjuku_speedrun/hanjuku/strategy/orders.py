@@ -1105,7 +1105,10 @@ def _ready(order, mem) -> bool:
         # below instead of this one-general guard.
         # docich#5082: the bounded boss_last_general order is exactly the
         # one-general sortie this gate rejects; its own episode guards bound it.
-        if (chart.corridor(mem.get('chapter') or 0)
+        # The speedrun chart sends him alone: keeping one is no rule of the game
+        # (owner), and one general stood at イデ！ for 1000 observations while the
+        # others walked up ten castles (trial 2026-12-24).
+        if (chart.corridor(mem.get('chapter') or 0) and not rta_chart.active(mem)
                 and order.get('boss_last_general') is not True):
             source_names = (_world(mem).get('garrison') or {}).get(_source(order, mem))
             if source_names is not None and len(set(source_names)) < 2:
@@ -3077,12 +3080,16 @@ def _pending_dispatch_orders(mem):
     status = _plan_region(mem).get('orders') or {}
     current = [o for o in _orders(mem) if isinstance(o, dict)]
     steps = {o.get('step') for o in current}
+    owned = _owned(mem)
     waiting = []
     for order in (*current,
                   *(o for step, o in (_world(mem).get('launched_orders') or {}).items()
                     if step not in steps)):
         if not isinstance(order, dict) or not order.get('step'):
             continue
+        if (order.get('purpose') in ('attack', 'retake') and order.get('target') in owned
+                and order.get('roster_probe') is not True):
+            continue        # already ours: it starts never, so nothing yields to it
         if status.get(order['step']) in (None, 'pending') or _boss_retry_due(order, mem):
             waiting.append(order)
     return waiting
