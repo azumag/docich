@@ -24,7 +24,7 @@ from docich.hanjuku_speedrun import hanjuku_reference as reference
 from docich.hanjuku_speedrun.hanjuku_egg_reference import enemy_egg_triggers, general_max_hp
 from docich.hanjuku_speedrun.hanjuku_egg_stock import observed_uses
 from docich.hanjuku_speedrun.hanjuku.decision_log import _record, _tally
-from docich.hanjuku_speedrun.hanjuku.judgment.battle import EGG_WALL_DAMAGE, _clash_egg_out_of_reach, _egg_lethal_flow, DEFENDER_SUMMON_OPEN_LIMIT, CARD_LIST_OPEN_WAITS, COMMAND_OPEN_CONFIRM_SECONDS, COMMAND_OPEN_CRITICAL_MELEE, COMMAND_OPEN_CRITICAL_RETRY_SECONDS, COMMAND_OPEN_RETRY, DEFENDER_EGG_OPEN_LIMIT, DUEL_EVENT_TOKENS, DUEL_EVENT_WINDOW, OPENING_RESOURCE_MENU_LIMIT, CARD_CONTROL_SETUP, _conserved_army_recheck, ENTRY_RETURN_KINDS, GENERAL_CRITICAL_RETREAT_HP, HERO_RECALL_MIN_HP, RETREAT_CARD_GRACE_LIMIT, CARD_OPEN_ATTEMPTS, CARD_SPEND_ATTEMPT_LIMIT, _retreat_cards_to_spend, _retreat_immediate_loss, HERO_RECALL_RATIO_TENTHS, MELEE_HOLD_LIMIT, MELEE_HP_HOLD_DIVISOR, MELEE_HP_HOLD_FLOOR, _battle_context, _battle_labels, _card_actor_labels, _begin_card_flow, _bind_battle_strategy, _bind_event_duel, _bind_substitute_defender, _boss_tactics_allowed, _card_advantage_conservation, _card_chain_attempt_count, _card_damage_context, _card_damage_gate, _card_damage_key, _card_damage_recheck_resources, _card_selection_copy_entries, _card_healing_needed, _card_miss_evidence, _confirm_card_effect, _card_melee_ready, _card_menu_open_retry_counters, _card_menu_open_retry_step, _read_kit_menu_open_retry_step, _card_use_unclassified, _card_usable_here, _charted_melee, _command_open_critical_egg_melee, _command_open_critical_melee, _command_open_dying_egg, _command_open_retry, _command_open_wait, _copycat_egg_hold, _critical_safe_card, _critical_survival_needed, _defender_egg_window, _defender_last_resort, _defender_summon_preempt, _defense_kit_read_unread, _defense_kit_read_window, _egg_attempt_spent, _egg_before_retreat, _egg_rescue_pending, _egg_drop_evidence, _egg_drop_tactics, _egg_drop_trace, _egg_plan, _hero_marching, EGG_CAPTURE_CARDS, EGG_LETHAL_CARDS, _egg_capture_conditions, _egg_capture_tactics, _egg_denial_lethal_tactics, _egg_race_pressure, _score_pressure, _monster_only_eggless_card_allowed, _release_interrupted_card_flow, _remember_egg_preempted_card, _hero_losing_melee, _hero_retreat_needed, _is_hero_general, _hold_general_loss_metric, _hold_melee_egg, _melee_balance, _measured_boss_entry_context, _measured_boss_kit, _boss_late_entry_ticks, _launched_carried_snapshot, _note_card_used, _dying_with_egg, _migrate_card_evidence, _observe_egg_drop_candidate, _one_hit_lethal, _hp1_resource_hold, _opening_resource_menu, _single_digit_eggless_melee_finish, _early_resource_rescue_needed, _own_egg_empty, _own_egg_positive, _strong_card_tactics, _strong_enemy, _survival_needed, _survival_state, _tactic_enemy_ok, _unreadable_power_mash_ready, reset_battle_controls, HERO_SURVIVAL_REOPEN_LIMIT
+from docich.hanjuku_speedrun.hanjuku.judgment.battle import EGG_WALL_DAMAGE, _egg_push_risk, _egg_lethal_flow, DEFENDER_SUMMON_OPEN_LIMIT, CARD_LIST_OPEN_WAITS, COMMAND_OPEN_CONFIRM_SECONDS, COMMAND_OPEN_CRITICAL_MELEE, COMMAND_OPEN_CRITICAL_RETRY_SECONDS, COMMAND_OPEN_RETRY, DEFENDER_EGG_OPEN_LIMIT, DUEL_EVENT_TOKENS, DUEL_EVENT_WINDOW, OPENING_RESOURCE_MENU_LIMIT, CARD_CONTROL_SETUP, _conserved_army_recheck, ENTRY_RETURN_KINDS, GENERAL_CRITICAL_RETREAT_HP, HERO_RECALL_MIN_HP, RETREAT_CARD_GRACE_LIMIT, CARD_OPEN_ATTEMPTS, CARD_SPEND_ATTEMPT_LIMIT, _retreat_cards_to_spend, _retreat_immediate_loss, HERO_RECALL_RATIO_TENTHS, MELEE_HOLD_LIMIT, MELEE_HP_HOLD_DIVISOR, MELEE_HP_HOLD_FLOOR, _battle_context, _battle_labels, _card_actor_labels, _begin_card_flow, _bind_battle_strategy, _bind_event_duel, _bind_substitute_defender, _boss_tactics_allowed, _card_advantage_conservation, _card_chain_attempt_count, _card_damage_context, _card_damage_gate, _card_damage_key, _card_damage_recheck_resources, _card_selection_copy_entries, _card_healing_needed, _card_miss_evidence, _confirm_card_effect, _card_melee_ready, _card_menu_open_retry_counters, _card_menu_open_retry_step, _read_kit_menu_open_retry_step, _card_use_unclassified, _card_usable_here, _charted_melee, _command_open_critical_egg_melee, _command_open_critical_melee, _command_open_dying_egg, _command_open_retry, _command_open_wait, _copycat_egg_hold, _critical_safe_card, _critical_survival_needed, _defender_egg_window, _defender_last_resort, _defender_summon_preempt, _defense_kit_read_unread, _defense_kit_read_window, _egg_attempt_spent, _egg_before_retreat, _egg_rescue_pending, _egg_drop_evidence, _egg_drop_tactics, _egg_drop_trace, _egg_plan, _hero_marching, EGG_CAPTURE_CARDS, EGG_LETHAL_CARDS, _egg_capture_conditions, _egg_capture_tactics, _egg_denial_lethal_tactics, _egg_race_pressure, _score_pressure, _monster_only_eggless_card_allowed, _release_interrupted_card_flow, _remember_egg_preempted_card, _hero_losing_melee, _hero_retreat_needed, _is_hero_general, _hold_general_loss_metric, _hold_melee_egg, _melee_balance, _measured_boss_entry_context, _measured_boss_kit, _boss_late_entry_ticks, _launched_carried_snapshot, _note_card_used, _dying_with_egg, _migrate_card_evidence, _observe_egg_drop_candidate, _one_hit_lethal, _hp1_resource_hold, _opening_resource_menu, _single_digit_eggless_melee_finish, _early_resource_rescue_needed, _own_egg_empty, _own_egg_positive, _strong_card_tactics, _strong_enemy, _survival_needed, _survival_state, _tactic_enemy_ok, _unreadable_power_mash_ready, reset_battle_controls, HERO_SURVIVAL_REOPEN_LIMIT
 from docich.hanjuku_speedrun.hanjuku.judgment.retreat import retreat_allowed_general
 from docich.hanjuku_speedrun.hanjuku.os_layer.commands import BATTLE_TEXT_HOLD_A_FRAMES, _human_menu_open, hold_a, pad
 from docich.hanjuku_speedrun.hanjuku.os_layer.navigation import forget_target_placement
@@ -897,7 +897,9 @@ def _card_battle_reading(screen, cur, mem=None):
             cur['ally_hp_positive_seen'] = True
     cur['enemy_panel_egg_seen'] = bool(getattr(b, 'enemy_egg', False))
     cur['ally_panel_egg_seen'] = bool(getattr(b, 'ally_egg', False))
-    cur['melee_front'] = getattr(screen, 'melee_front', None)
+    fronts = getattr(screen, 'melee_fronts', None)
+    cur['melee_fronts'] = fronts
+    cur['melee_front'] = (fronts[0] + 13 + fronts[1] + 2) // 2 if fronts else None
     if mem is not None:
         _remember_general_for_summon(mem, cur, b.ally, b.ally_hp)
     # Trigger B: HP re-observation invalidates a stale conserve latch.
@@ -2887,6 +2889,9 @@ def _one_hit_finish_step(mem, cur):
     return _power_mash(mem, cur)
 
 
+EGG_ZONE_HOLD_LIMIT = 20       # looks per fight; avoiding his egg must not stall it
+
+
 def _melee_step(mem, cur):
     side = cur.get('side')
     defense = True if side == 'defense' else False if side == 'attack' else None
@@ -2920,7 +2925,18 @@ def _melee_step(mem, cur):
     # The existing HP/count budgets still end a passive hold boundedly.
     duel = cur.get('event_duel') is True
     safe = (triggers.has_egg is False or triggers.clash_position is False
-            or charted or forced or probe or duel or _clash_egg_out_of_reach(mem, cur))
+            or charted or forced or probe or duel)
+    # Owner 2026-12-24: an enemy who checks the clash or the wall keeps his egg
+    # as long as he is not pushed all the way. The exchanges go on without A,
+    # so this hold is measured per look and does not use up the blind budget.
+    push_risk = None if charted or probe or duel else _egg_push_risk(mem, cur, triggers)
+    if push_risk is not None:
+        zone_holds = int(cur.get('egg_zone_holds') or 0)
+        held = bool(push_risk['risk']) and zone_holds < EGG_ZONE_HOLD_LIMIT and not (
+            type(start_hp) is int and type(hp) is int and hp * 2 <= start_hp)
+        cur['egg_zone_holds'] = zone_holds + 1 if held else zone_holds
+        safe, forced = not held, bool(cur.get('melee_forced'))
+        holds = 0
     cur['melee_forced'] = forced
     # A probe is in `safe`, so melee_holds stays zero.  Only probe_ticks is
     # incremented below; inventory rechecks are not copied into either count.
@@ -2980,7 +2996,7 @@ def _melee_step(mem, cur):
     # requested A frames; the executor's fence/delivery result remains separate.
     _record(mem, 'battle_melee', **_battle_labels(cur),
             enemy=cur.get('enemy'), enemy_hp=cur.get('enemy_hp'), ally_hp=cur.get('ally_hp'),
-            observed_metric={'melee_balance': _melee_balance(cur), 'melee_front': cur.get('melee_front')},
+            observed_metric={'melee_balance': _melee_balance(cur), 'melee_front': cur.get('melee_front'), 'egg_push': push_risk},
             egg_risk_flags=asdict(triggers), melee_control_mode=mode,
             enemy_egg_dropped=None,
             enemy_egg_drop_expected=cur.get('enemy_egg_drop_expected') is True,
@@ -2995,8 +3011,8 @@ def _melee_step(mem, cur):
                     else '保持中のHP劣化が予算に達したため押し込む' if hold_cut
                     else '卵の激突リスクの保留上限に達したため押し込む' if holds >= MELEE_HOLD_LIMIT
                     else '保持の打ち切り後はこの戦闘を通しで押し込む' if forced
-                    else '戦線が敵の卵の激突判定の位置まで押し込んでいないため押す'
-                    if safe and triggers.has_egg is not False and triggers.clash_position is not False
+                    else '敵の卵の判定位置まで押し込まないため押す' if push_risk is not None and safe
+                    else '押し込むと敵の卵の判定（接触・壁）に入るため、連打せずに削り合う' if push_risk is not None
                     else '卵の激突判定なし' if safe
                     else '敵の卵の激突判定の位置に近いか、戦線の位置を読めないため入力保留'))
     return actions
