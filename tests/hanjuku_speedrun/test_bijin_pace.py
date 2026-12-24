@@ -34,8 +34,19 @@ def page(gold):
 def test_every_observation_turns_the_page_with_the_cursor_on_the_refusal(gold):
     mem = {'_records': []}
     for _ in range(3):
-        assert buttons(prompts.bijin_pace_step(page(gold), mem, visitor=True)) == ['down', 'a'] * 2
+        assert buttons(prompts.bijin_pace_step(page(gold), mem, visitor=True)) == ['down', 'a']
     assert [r['decision'] for r in mem['_records']] == ['bijin_on_stage']
+
+
+def test_an_unreadable_frame_between_her_pages_gets_no_bare_a():
+    # g1841 2026-12-25 02:37:06: the generic A accepted her request here.
+    mem = {'_records': [], 'tick': 10}
+    prompts.bijin_pace_step(page(480), mem, visitor=True)
+    blank = SimpleNamespace(kind='unknown', hand=None, lines=[], text='', header=None)
+    mem['tick'] = 11
+    assert buttons(prompts.bijin_pace_step(blank, mem, visitor=False)) == ['down', 'a']
+    mem['tick'] = 20
+    assert prompts.bijin_pace_step(blank, mem, visitor=False) is None and 'bijin_pace' not in mem
 
 
 def test_with_the_gold_for_her_house_the_default_answer_is_taken():
@@ -59,7 +70,7 @@ def test_the_measured_frames_never_send_a_bare_a(name):
     for _ in range(5):
         actions, state = orchestrator.decide(frame(name), state)[:2]
         sent += buttons(actions)
-    assert sent == ['down', 'a'] * 10
+    assert sent == ['down', 'a'] * 5
 
 
 def test_the_blond_hero_in_a_story_scene_is_not_her():
