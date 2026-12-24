@@ -426,6 +426,12 @@ RULES = {
         ),
         {'id': '5-hands-off', 'when': {},
          'set': {'hold_checks': True, 'hold_moves': True,
-                 'month_scan': False, 'house_scan': False}},
+                 'month_scan': False, 'house_scan': False,
+                 # マグネガキンはボス専用で通常買い物に出ない。月イチ計画が
+                 # 無いと stock_short が永続し 5-boss-wait がボス出撃を
+                 # 永久に止める（v6mL2実測: ファバード/マグネガキン残0で停滞）。
+                 'month': {'cards': (('マグネガキン', 2), ('ファバード', 10),
+                                     ('ブラッキー', 6), ('クースカン', 4)),
+                           'soldiers': 40}}},
     ),
 }
