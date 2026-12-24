@@ -1862,6 +1862,77 @@ def _note_chikujou_unseen(mem, sub, names, state):
     return unseen
 
 
+CHIKUJOU_KEY_GAP_MS = 50       # the merchant list's calibrated release
+CHIKUJOU_RESULT_GAP_MS = 400   # from うむッ! to the result line's own A
+CHIKUJOU_SCROLL_MAX = 6
+
+
+def _speedrun():
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    return rta_chart.enabled()
+
+
+def _chikujou_keys(button, count, *, confirm=False):
+    actions = []
+    for _ in range(max(0, count)):
+        actions.extend([pad(button), {'type': 'wait', 'ms': CHIKUJOU_KEY_GAP_MS}])
+    if confirm:
+        return actions + [pad('a')]
+    return actions[:-1]
+
+
+def _chikujou_pick(screen, mem, label):
+    """Walk to a visible castle and confirm in one go, or None.
+
+    The quote names its castle and nothing is paid before it is read, so a
+    dropped step cannot buy the wrong row (owner 2026-12-24).
+    """
+    resolved = _chikujou_list_rows(screen, mem.get('chapter') or 1)
+    cur = _current(screen)
+    if resolved is None or cur not in resolved[1]:
+        return None
+    rows = resolved[1]
+    at = [i for i, row in enumerate(rows) if row[2] == label]
+    if len(at) != 1 or any(b[1] - a[1] != 16 for a, b in zip(rows, rows[1:])):
+        return None
+    delta = at[0] - rows.index(cur)
+    return _chikujou_keys('down' if delta > 0 else 'up', abs(delta), confirm=True)
+
+
+def _chikujou_scroll_count(mem, labels, rows, cur, names, action):
+    """Presses that bring the nearest remaining castle under the cursor."""
+    if not _speedrun():
+        return 1
+    order = [key for key in labels
+             if key in {_chikujou_castle_key(name) for name in _chikujou_list_members(mem)}]
+    keys = [_chikujou_castle_key(row[2]) for row in rows]
+    if any(key not in order for key in keys):
+        return 1
+    at = order.index(_chikujou_castle_key(cur[2]))
+    ahead = [abs(order.index(key) - at) for name in names or ()
+             if (key := _chikujou_castle_key(name)) in order and key not in keys
+             and (order.index(key) > at) == (action == 'down')]
+    return max(1, min(min(ahead, default=1), CHIKUJOU_SCROLL_MAX))
+
+
+def _chikujou_known_max(mem):
+    """Level-5 castles read in this chapter that we still hold."""
+    state = mem.get('chikujou_maxed')
+    if not _speedrun() or not isinstance(state, dict) or state.get('chapter') != mem.get('chapter'):
+        return []
+    members = set(_chikujou_list_members(mem))
+    state['castles'] = [c for c in state.get('castles') or [] if c in members]
+    return list(state['castles'])
+
+
+def _note_chikujou_max(mem, castles):
+    if not _speedrun():
+        return
+    known = _chikujou_known_max(mem)
+    mem['chikujou_maxed'] = {'chapter': mem.get('chapter'),
+                             'castles': list(dict.fromkeys([*known, *castles]))}
+
+
 def _chikujou_wait(screen, mem, sub, reason, extra_metric=None):
     sub['build_wait'] = int(sub.get('build_wait') or 0) + 1
     if sub['build_wait'] < CHIKUJOU_WAIT_LIMIT:
@@ -2051,7 +2122,9 @@ def _chikujou_scroll(screen, mem, sub, names=None):
     defer_state = mem.get('chikujou_defer') if isinstance(mem.get('chikujou_defer'), dict) else {}
     if defer_state.get('key') != defer_key:
         defer_state = {'key': defer_key, 'count': 0}
-    if (launch_step and int(state.get('presses') or 0) >= 1
+    # The speedrun reopened the list twice a month for this (g1841 5-12): the
+    # reopening costs more than the rest of the scan.
+    if (launch_step and not _speedrun() and int(state.get('presses') or 0) >= 1
             and int(defer_state.get('count') or 0) < CHIKUJOU_DEFER_LIMIT):
         defer_state['count'] = int(defer_state.get('count') or 0) + 1
         mem['chikujou_defer'] = defer_state
@@ -2122,7 +2195,9 @@ def _chikujou_scroll(screen, mem, sub, names=None):
     _record(mem, 'chikujou_scroll', month=sub.get('key'),
             observed_metric=metric,
             reason='未試行の所有城が画面外に残るため、4行の築城一覧を上下へ送って確認する')
-    return [pad(action)]
+    count = 1 if state.get('mode') == 'probe' else _chikujou_scroll_count(
+        mem, labels, rows, cur, names, action)
+    return _chikujou_keys(action, count)
 
 
 def _month_chikujou(screen, mem, shop):
@@ -2151,6 +2226,7 @@ def _month_chikujou(screen, mem, shop):
         shop['chikujou'] = 'skipped'
         return None
     tried = shop.setdefault('chikujou_tried', [])
+    tried.extend(c for c in _chikujou_known_max(mem) if c not in tried)
     if not any(c not in tried for c in _chikujou_candidates(mem)):
         shop['chikujou'] = 'done' if shop.get('chikujou_upgrades') else 'skipped'
         return None
@@ -2437,6 +2513,16 @@ def _chikujou_step(screen, mem, sub):
     if sub.get('confirm_sent'):
         # A paid result may have been missed. A readable list permits a safe
         # return for receipt checking, never another selection/confirmation.
+        if (_speedrun() and 'ぞうちくなさいます' in text and sub.get('chosen')
+                and type(sub.get('quoted_cost')) is int and sub['quoted_cost'] > 0
+                and type(sub.get('confirm_gold')) is int
+                and header.get('gold') == sub['confirm_gold'] - sub['quoted_cost']):
+            # The chained A already closed the result line; the exact debit on
+            # the native list is the receipt.
+            sub['upgraded'] = True
+            sub['build_wait'] = 0
+            continuation = _chikujou_continue_list(screen, mem, sub)
+            return continuation if continuation is not None else [pad('b')]
         if 'ぞうちくなさいます' in text or 'おかねがたりませんぞ' in text:
             return [pad('b')]
         return _chikujou_wait(screen, mem, sub, 'confirmation_result_unconfirmed')
@@ -2476,6 +2562,14 @@ def _chikujou_step(screen, mem, sub):
                 sub['decline_sent'] = True
             return actions if actions is not None else [pad('b')]
         chosen = sub.get('chosen')
+        if _speedrun() and chosen and not _chikujou_text_has_castle(text, chosen, 'じょうですな'):
+            # A dropped cursor step opened a neighbour's quote. Any untried
+            # holding is a wanted upgrade, so take the castle it names.
+            named = [c for c in _chikujou_candidates(mem)
+                     if c not in (sub.get('rows_tried') or [])
+                     and _chikujou_text_has_castle(text, c, 'じょうですな')]
+            if len(named) == 1:
+                chosen = sub['chosen'] = named[0]
         if not (chosen in _chikujou_candidates(mem)
                 and _chikujou_text_has_castle(text, chosen, 'じょうですな')):
             return _chikujou_wait(screen, mem, sub, 'quote_castle_unconfirmed')
@@ -2489,6 +2583,8 @@ def _chikujou_step(screen, mem, sub):
             _record(mem, 'chikujou_confirm', month=key,
                     observed_metric={'castle': chosen, 'cost': cost, 'gold': gold, 'reserve': reserve},
                     reason=f'{chosen}を{cost}Gで増築し、実際の支払いを照合して次の城へ進む')
+            if _speedrun():
+                return [*actions, {'type': 'wait', 'ms': CHIKUJOU_RESULT_GAP_MS}, pad('a')]
             return actions
         return actions if actions is not None else _chikujou_wait(screen, mem, sub, 'quote_cursor_unread')
     if sub.get('declined'):
@@ -2557,6 +2653,7 @@ def _chikujou_step(screen, mem, sub):
             # refusal is otherwise indistinguishable from ignored input.
             # Skip observed capped rows before A, only in this month's substate.
             tried.extend(maxed)
+            _note_chikujou_max(mem, maxed)
             _record(mem, 'chikujou_max_level_seen', month=key,
                     observed_metric={'castles': maxed, 'level': 5},
                     reason='実一覧でレベル5を確認した城は当月の選択を省き、未表示の増築候補へ進む')
@@ -2574,6 +2671,13 @@ def _chikujou_step(screen, mem, sub):
                 sub['chosen'] = name
                 sub['build_wait'] = 0
                 return [pad('a')]
+            if _speedrun():
+                label = _chikujou_screen_label(screen, name, mem.get('chapter') or 1)
+                picked = _chikujou_pick(screen, mem, label) if label else None
+                if picked is not None:
+                    sub['chosen'] = name
+                    sub['build_wait'] = 0
+                    return picked
             return [move]
         if names:
             return _chikujou_scroll(screen, mem, sub, names)

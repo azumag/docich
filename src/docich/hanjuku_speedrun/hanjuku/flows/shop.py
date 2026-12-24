@@ -362,6 +362,9 @@ def _merchant_visible_rows(screen):
     return rows
 
 
+SHOP_PROMPT_GAP_MS = 400
+
+
 def _merchant_batch():
     from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
     return MERCHANT_LIST_BATCH_MAX if rta_chart.enabled() else 1
@@ -692,6 +695,13 @@ def shop_step(screen: Screen, mem):
         # target row first (owner report after #7422, 2026-12-20).
         if move == 'here':
             shop.pop('unread_selection', None)
+            if _merchant_batch() > 1 and shop.get('prompt_chained') != [name, gold]:
+                # The second A only answers おいくつ; the quantity and the price
+                # are read before any A that pays. The same row asked again at
+                # the same gold goes alone, so a refusal line stays readable.
+                shop['prompt_chained'] = [name, gold]
+                return [_merchant_pad('a'), {'type': 'wait', 'ms': SHOP_PROMPT_GAP_MS},
+                        _merchant_pad('a')]
             return [_merchant_pad('a')]
         if move is not None:
             shop.pop('unread_selection', None)
