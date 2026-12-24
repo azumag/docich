@@ -116,6 +116,12 @@ class AssessTests(unittest.TestCase):
                          collector._TSUITATE_SETTLE_REFUSALS)
         self.assertEqual(collector.NEW_CORNER_PREPARE_STAGES, PREPARE_STAGES)
         self.assertEqual(collector.NEW_CORNER_PREPARE_STATUSES, PREPARE_STATUSES)
+        self.assertEqual(health.HOST_METRICS_UNIT_STATES,
+                         frozenset(collector.HOST_METRICS_UNIT_STATE_ENUMS) | {"unknown"})
+        self.assertEqual(health.HOST_METRICS_SERVICE_RESULTS,
+                         frozenset(collector.HOST_METRICS_RESULT_ENUMS) | {"unknown"})
+        self.assertEqual(health.HOST_METRICS_JOURNAL_SIGNATURES,
+                         frozenset(collector.HOST_METRICS_JOURNAL_SIGNATURES))
 
     def test_healthy_snapshot_has_no_alerts(self):
         assessment = health.assess(base_document())
@@ -1482,6 +1488,32 @@ class RunTests(unittest.TestCase):
         self.assertIn(
             "tsuitate=interrupted switch_error=source_fence_lost settle_refusal=none",
             snapshot,
+        )
+
+    def test_host_metrics_sampler_log_uses_only_fixed_runtime_fields(self):
+        document = base_document()
+        document["diagnostics"]["host_metrics"] = {
+            "status": "ok",
+            "newest_age_sec": 61,
+            "points_available": 8,
+            "runtime": {
+                "timer_state": "active",
+                "service_state": "inactive",
+                "service_result": "success",
+                "journal": {"signature": "finished", "refused_record_bytes": None},
+            },
+        }
+        path = self._write(document)
+        logs = []
+        self.assertEqual(
+            health.run(FakeGh(), repo="azumag/docich", diagnostics_path=path, log=logs.append),
+            health.EXIT_OK,
+        )
+        line = next(line for line in logs if line.startswith("host metrics sampler: "))
+        self.assertEqual(
+            line,
+            "host metrics sampler: status=ok newest=61s points=8 timer=active "
+            "service=inactive result=success journal=finished refused=-",
         )
 
     def test_stream_history_log_uses_only_fixed_numeric_ring_samples(self):

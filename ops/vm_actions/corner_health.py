@@ -98,6 +98,17 @@ SOREN_GAME_STATES = frozenset({"MOVE", "DROP", "WAITING", "STOP", "GAMEOVER", "u
 SOREN_BRIDGE_ANOMALIES = frozenset({"move_frozen_bridge_alive", "jev_board_absent_bridge_alive"})
 ENCODER_STATUSES = frozenset({"running", "stopped", "failed", "unknown"})
 RELAY_EGRESS_STATUSES = frozenset({"ok", "user_missing", "proc_unavailable"})
+HOST_METRICS_STATUSES = frozenset({"absent", "unreadable", "invalid", "stale", "ok"})
+HOST_METRICS_UNIT_STATES = frozenset({
+    "active", "inactive", "failed", "activating", "deactivating", "reloading", "unknown",
+})
+HOST_METRICS_SERVICE_RESULTS = frozenset({
+    "success", "exit-code", "signal", "oom", "core-dump", "timeout", "start-limit-hit", "unknown",
+})
+HOST_METRICS_JOURNAL_SIGNATURES = frozenset({
+    "oom", "timeout", "python_traceback", "sampler_refused", "exited",
+    "finished", "starting", "other",
+})
 NEW_CORNER_PREPARE_STAGES = frozenset({
     "config", "theme", "material", "discovery", "primary", "draft", "record", "production", "validation", "storage",
 })
@@ -438,6 +449,29 @@ def _history_number(value):
     return f"{float(value):.2f}".rstrip("0").rstrip(".")
 
 
+def _host_metrics_sampler_summary(host_metrics):
+    """Fixed sampler health line; journal text and unit output never leave."""
+    if not isinstance(host_metrics, dict):
+        return ""
+    runtime = host_metrics.get("runtime")
+    runtime = runtime if isinstance(runtime, dict) else {}
+    journal = runtime.get("journal")
+    journal = journal if isinstance(journal, dict) else {}
+    newest_age = _bounded_int(host_metrics.get("newest_age_sec"), 7 * 86400)
+    points = _bounded_int(host_metrics.get("points_available"), 1000)
+    refused = _bounded_int(journal.get("refused_record_bytes"), 10 * 1024 * 1024)
+    return (
+        f"status={_fixed(host_metrics.get('status'), HOST_METRICS_STATUSES)}"
+        f" newest={newest_age}s"
+        f" points={points}"
+        f" timer={_fixed(runtime.get('timer_state'), HOST_METRICS_UNIT_STATES)}"
+        f" service={_fixed(runtime.get('service_state'), HOST_METRICS_UNIT_STATES)}"
+        f" result={_fixed(runtime.get('service_result'), HOST_METRICS_SERVICE_RESULTS)}"
+        f" journal={_optional_fixed(journal.get('signature'), HOST_METRICS_JOURNAL_SIGNATURES)}"
+        f" refused={refused if refused >= 0 else '-'}"
+    )
+
+
 def _stream_history(host_metrics):
     """Compact newest-first encoder/relay history from the fixed ring projection."""
     if not isinstance(host_metrics, dict):
@@ -631,6 +665,9 @@ def _snapshot(corners, rotation, audio_priority=None, now=None,
         result["hanjuku_mirror_framerate"] = (
             framerate if type(framerate) is int and 0 <= framerate <= 240 else -1
         )
+    host_metrics_sampler = _host_metrics_sampler_summary(host_metrics)
+    if host_metrics_sampler:
+        result["host_metrics_sampler"] = host_metrics_sampler
     stream_history = _stream_history(host_metrics)
     if stream_history:
         result["stream_history"] = stream_history
@@ -1377,6 +1414,8 @@ def run(
                 f" mirror_fps={snapshot['hanjuku_mirror_framerate']}"
             )
         log(line)
+        if "host_metrics_sampler" in snapshot:
+            log(f"host metrics sampler: {snapshot['host_metrics_sampler']}")
         if "stream_history" in snapshot:
             log(f"stream history snapshot: {snapshot['stream_history']}")
     try:
