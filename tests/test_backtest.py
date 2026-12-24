@@ -32,7 +32,9 @@ from docich.trading.backtest import (  # noqa: E402
     summarize_trades,
     v3_buy_execution_price,
 )
+import docich.trading.backtest as backtest_module  # noqa: E402
 from docich.trading.liquidity import active_bar_fraction  # noqa: E402
+from docich.trading.market_data import frame_from_ohlcv  # noqa: E402
 from docich.trading.ohlcv_store import BAR_MS, OhlcvStore, day_start_ms  # noqa: E402
 from docich.trading.strategy_lab import experiment_from_mapping  # noqa: E402
 
@@ -140,6 +142,48 @@ def test_replay_frame_active_fraction_uses_past_volumes():
     # The frame has the newest 25 bars; active_bar_fraction looks at its newest
     # 24, twelve of which are positive in this fixture.
     assert active_bar_fraction(frame) == D("0.5")
+
+
+def test_replay_frame_matches_generic_frame_constructor():
+    data = rows([100 + index for index in range(31)])
+    bars = normalize_bars(data)
+    end_index = 29
+    actual = replay_frame("BTC/JPY", bars, end_index)
+    window = bars[end_index - HISTORY_LIMIT + 1:end_index + 1]
+    expected = frame_from_ohlcv(
+        "BTC/JPY",
+        [bar.ohlcv_row() for bar in window],
+        timeframe="5m",
+        now=bars[end_index].ts_ms / 1000.0 + 300,
+        min_bars=HISTORY_LIMIT,
+    )
+    assert actual == expected
+
+
+def test_entry_scan_cache_reuses_identical_deterministic_simulation(monkeypatch):
+    spec = experiment()
+    base = [100] * 25 + [99.8, 100, 101] * 10
+    original = backtest_module.scan_experiment_entries
+    calls = []
+
+    def counting(*args, **kwargs):
+        calls.append(1)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(backtest_module, "scan_experiment_entries", counting)
+    cache = {}
+    first = simulate_symbol(
+        rows(base), spec, symbol="BTC/JPY", spread_bps="20", entry_scan_cache=cache
+    )
+    first_scan_count = len(calls)
+    assert first_scan_count > 0
+    assert cache
+    calls.clear()
+    second = simulate_symbol(
+        rows(base), spec, symbol="BTC/JPY", spread_bps="20", entry_scan_cache=cache
+    )
+    assert second == first
+    assert calls == []
 
 
 def test_v4_limit_is_half_spread_below_close_and_fill_has_maker_rebate():
