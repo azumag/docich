@@ -10952,6 +10952,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2234-speedrun-chapter-review",
             "hanjuku-chart-v2235-speedrun-send-first",
             "hanjuku-chart-v2236-speedrun-send-everyone",
+            "hanjuku-chart-v2237-speedrun-winning-trade",
             "hanjuku-chart-v2176-recall-arrival-read",
             "hanjuku-chart-v2175-zero-power-skills",
             "hanjuku-chart-v2159-dark-eggman-melee",
