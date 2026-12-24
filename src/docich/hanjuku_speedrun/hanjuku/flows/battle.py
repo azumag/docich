@@ -497,6 +497,46 @@ def observe_season_king_panel(screen, mem):
     _tally(mem, 'battles_started')
 
 
+SPEECH_REOPEN_SECONDS = 2.0
+
+
+def _speech_swallowed_open(mem, cur, screen):
+    """Re-send a menu B that the opening speech swallowed.
+
+    g1841 ビシソワーズ 27 vs チキータ 74 (2026-12-24): the game drops B while a
+    general speaks. The blind draw window waited 8.9 s and she died with her
+    egg and two cards; ラビオリ's box in the same castle opened one second after
+    the B sent past the speech. Once per opening, only when the speech was
+    still on screen after our B.
+    """
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    flow, pending = cur.get('card_flow'), cur.get('command_open_pending')
+    if isinstance(pending, dict):
+        clock, key = pending, 'issued_at'
+    elif isinstance(flow, dict) and flow.get('stage') == 'menu':
+        clock, key = flow, 'menu_open_issued_at'
+    else:
+        return False
+    if not rta_chart.enabled() or cur.get('ally_hp') == 0 or cur.get('enemy_hp') == 0:
+        return False
+    if getattr(screen, 'battle_speech', False):
+        clock['speech_after_b'] = True
+        return False
+    issued = clock.get(key)
+    if (clock.get('speech_after_b') is not True or clock.get('speech_reopened')
+            or type(issued) not in (int, float)
+            or time.monotonic() - issued < SPEECH_REOPEN_SECONDS):
+        return False
+    clock.update({'speech_reopened': True, key: time.monotonic(), 'waits': 0})
+    if clock is flow:
+        flow['menu_open_last_b_frame'] = int(flow.get('battle_frames_without_receipt') or 0)
+    _record(mem, 'battle_speech_menu_reopen', **_battle_labels(cur),
+            observed_metric={'ally_hp': cur.get('ally_hp'), 'enemy_hp': cur.get('enemy_hp'),
+                             'open_elapsed_s': round(time.monotonic() - issued, 3)},
+            reason='将軍のセリフ中に送ったBは受け付けられないため、セリフが消えたところで開き直す')
+    return True
+
+
 def _opening_b_preempt_wanted(mem, b) -> bool:
     """Whether the first complete battle panel should pre-open the B menu.
 
@@ -2357,6 +2397,8 @@ def battle_step(screen: Screen, mem):
     # melee/resource policy. HP1 conservation and one-hit finish still close
     # the fully opened menu unused; letting those melee branches run first
     # only starves the pending clock without recording why (#6974).
+    if _speech_swallowed_open(mem, cur, screen):
+        return [pad('b')]
     opening_wait = _command_open_wait(mem, cur, screen.kind)
     if opening_wait is not None:
         if opening_wait == COMMAND_OPEN_RETRY:

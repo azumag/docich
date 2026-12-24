@@ -806,6 +806,7 @@ class Screen:
     # (味方, 敵) の兵士数。読めない側は None、フィールド計測なしは全体で None。
     field_soldiers: tuple[int | None, int | None] | None = None
     melee_fronts: tuple[int, int] | None = None   # sprite X of the enemy's and our front rank
+    battle_speech: bool = False         # a general's speech bubble covers the wall
     enemy_skull_army: bool = False      # field_soldiers[1] counts skulls only, no general
     # ぶつかり合いの連打ゲージ実測 (敵側・味方側)。パネルが無い時は空。
     clash_gauges: list[ClashGauge] = field(default_factory=list)
@@ -1214,6 +1215,13 @@ def _melee_fronts(frame: Frame) -> tuple[int, int] | None:
         return None
     # Quantiles: a soldier knocked out of the ranks flies across the field.
     return theirs[len(theirs) * 9 // 10] - 13, ours[len(ours) // 10] - 2
+
+
+def _battle_speech(frame: Frame) -> bool:
+    """The white bubble at the top; its text is not read on a battle screen."""
+    points = [(x, y) for y in range(24, 42, 3) for x in range(64, 192, 4)]
+    white = sum(min(frame.pixel(x, y)) >= 225 for x, y in points)
+    return white * 10 >= len(points) * 7
 
 
 def _enemy_field_soldiers(frame: Frame, skulls_seen: list | None = None) -> int | None:
@@ -2002,6 +2010,7 @@ def parse(frame: Frame, *, phase: str | None = None) -> Screen:
         # 召喚メニューのフレームでは _battle() は None (敵側は兵士ではなく
         # 召喚獣なので上書きしない)。読み取りは直近の通常戦闘フレームのもの。
         screen.melee_fronts = _melee_fronts(frame)
+        screen.battle_speech = _battle_speech(frame)
         screen.field_soldiers = _field_soldiers(frame)
         screen.clash_gauges = [g for g in (_clash_gauge(frame, side)
                                            for side in ('enemy', 'ally')) if g]
