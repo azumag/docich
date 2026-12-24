@@ -196,8 +196,8 @@ def test_off_chart_uses_measured_idle_generals_not_the_marching_chart_general():
     targets = {c['target'] for c in policy.interim_candidates(mem).values()}
     assert 'ジョンリギ' in targets
     assert 'ゴーメン' in targets      # one in flight still offers the next wave
-    # At RETAKE_WAVE_CONCURRENT_LIMIT in flight the target is held again.
-    for i in range(2):
+    # At WAVE_CONCURRENT_MAX in flight the target is held again.
+    for i in range(5):
         _world(mem)['sorties'][f'1-A2w{i}'] = {'general': f'W{i}', 'target': 'ゴーメン',
                                                'status': 'en_route', 'tick': 5}
     targets = {c['target'] for c in policy.interim_candidates(mem).values()}
