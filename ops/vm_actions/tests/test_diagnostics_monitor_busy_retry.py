@@ -1,5 +1,6 @@
 """Passive diagnostics monitors must survive deploy-time gateway contention."""
 from pathlib import Path
+import re
 import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -36,6 +37,22 @@ class DiagnosticsMonitorBusyRetryContractTest(unittest.TestCase):
         for text in (self.corner, self.storage):
             self.assertIn(f"ref: {expr}", text)
             self.assertIn('github.event.workflow_run.conclusion == \'success\'', text)
+
+    def test_corner_push_probe_falls_back_only_to_protected_before_sha(self):
+        text = self.corner
+
+        self.assertIn("PUSH_BEFORE_SHA: ${{ github.event_name == 'push' && github.event.before || '' }}", text)
+        self.assertIn('probe_shas=("$requested_sha")', text)
+        self.assertIn("[[ \"$EVENT_NAME\" == 'push' && \"$PUSH_BEFORE_SHA\" =~ ^[0-9a-f]{40}$", text)
+        self.assertIn('probe_shas+=("$PUSH_BEFORE_SHA")', text)
+        self.assertIn('diagnostics docich production $probe_sha', text)
+        self.assertIn("grep -Fxq 'VM operation rejected: checkout_source_unavailable'", text)
+        self.assertIn("echo 'sha_mode=requested'", text)
+        self.assertIn("echo 'sha_mode=push_before'", text)
+        # The fallback is only the protected push event's parent-shaped commit
+        # id, never a branch/tag/operator-supplied symbolic ref.
+        commands = re.findall(r"diagnostics docich production ([^\s\"]+)", text)
+        self.assertEqual(set(commands), {"$probe_sha"})
 
     def test_deploy_race_storage_probe_leaves_runtime_alert_state_unchanged(self):
         self.assertIn("diagnostics_reason=$reason", self.storage)

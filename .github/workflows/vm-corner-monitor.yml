@@ -77,21 +77,47 @@ jobs:
         env:
           VM_SSH_HOST: ${{ secrets.VM_SSH_HOST }}
           VM_SSH_USER: ${{ secrets.VM_SSH_USER }}
+          EVENT_NAME: ${{ github.event_name }}
+          PUSH_BEFORE_SHA: ${{ github.event_name == 'push' && github.event.before || '' }}
         run: |
           set -euo pipefail
-          sha="$(git rev-parse HEAD)"
+          requested_sha="$(git rev-parse HEAD)"
+          # A push probe starts while that same push is still deploying. The
+          # protected push-before commit is already a reviewed main commit and
+          # is used only as a fallback after checkout_source_unavailable; no
+          # attacker-controlled ref or arbitrary symbolic name is accepted.
+          probe_shas=("$requested_sha")
+          if [[ "$EVENT_NAME" == 'push' && "$PUSH_BEFORE_SHA" =~ ^[0-9a-f]{40}$ && "$PUSH_BEFORE_SHA" != "$requested_sha" ]]; then
+            probe_shas+=("$PUSH_BEFORE_SHA")
+          fi
           ssh_args=(-F /dev/null -T -p "$port" -i "$RUNNER_TEMP/vm-ssh/key" -o BatchMode=yes -o IdentitiesOnly=yes -o IdentityAgent=none -o ForwardAgent=no -o ClearAllForwardings=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/vm-ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o ConnectTimeout=20)
           err="$RUNNER_TEMP/corner-diagnostics.err"
           diagnostics_ok=0
-          for attempt in 1 2 3 4; do
-            if diagnostics_json="$(ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "diagnostics docich production $sha" 2>"$err")"; then
-              diagnostics_ok=1
+          probe_index=0
+          for probe_sha in "${probe_shas[@]}"; do
+            (( probe_index += 1 ))
+            for attempt in 1 2 3 4; do
+              if diagnostics_json="$(ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "diagnostics docich production $probe_sha" 2>"$err")"; then
+                diagnostics_ok=1
+                if (( probe_index == 1 )); then
+                  echo 'sha_mode=requested' >> "$GITHUB_OUTPUT"
+                else
+                  echo 'sha_mode=push_before' >> "$GITHUB_OUTPUT"
+                  echo '::notice::Production diagnostics probe used the protected push-before commit during the deploy race.'
+                fi
+                break
+              fi
+              if ! grep -Fxq 'VM operation rejected: gateway_busy' "$err" || (( attempt == 4 )); then
+                break
+              fi
+              sleep $(( attempt * 5 ))
+            done
+            if (( diagnostics_ok == 1 )); then
               break
             fi
-            if ! grep -Fxq 'VM operation rejected: gateway_busy' "$err" || (( attempt == 4 )); then
+            if ! grep -Fxq 'VM operation rejected: checkout_source_unavailable' "$err"; then
               break
             fi
-            sleep $(( attempt * 5 ))
           done
           if (( diagnostics_ok != 1 )); then
             reason='unknown'
