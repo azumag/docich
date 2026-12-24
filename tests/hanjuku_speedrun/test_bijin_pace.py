@@ -1,0 +1,57 @@
+"""美女の会話は文字が止まるまでAを送らない（g1841 2026-12-24 09:02）。"""
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from docich.hanjuku_speedrun.hanjuku import orchestrator
+from docich.hanjuku_speedrun.hanjuku.flows import prompts
+from docich.hanjuku_speedrun.hanjuku_pixels import read_png
+
+FIXTURES = Path(__file__).resolve().parents[1] / 'fixtures' / 'hanjuku'
+A = [prompts.pad('a')]
+
+
+def frame(name):
+    return read_png(FIXTURES / f'monthly_visitor_{name}_g1841.png').resized()
+
+
+@pytest.mark.parametrize('name,seen', [('bijin', True), ('bijin_wink', True),
+                                       ('sugiyama', False), ('recruits', False)])
+def test_only_the_beauty_is_recognised(name, seen):
+    assert prompts.bijin_on_stage(frame(name)) is seen
+
+
+def page(text, hand=None):
+    return SimpleNamespace(kind='text', hand=hand, lines=[SimpleNamespace(y=135, text=text)])
+
+
+def test_a_growing_line_gets_no_a():
+    mem = {'_records': []}
+    for text in ('「ど', '「どうし', '「どうしさま', '「どうしさま きょうは'):
+        assert prompts.bijin_pace_step(page(text), mem, visitor=True) == []
+    assert [r['decision'] for r in mem['_records']] == ['bijin_on_stage']
+
+
+def test_a_settled_page_is_turned_once():
+    mem = {'_records': []}
+    got = [prompts.bijin_pace_step(page('「どうしさま'), mem, visitor=True) for _ in range(5)]
+    assert got == [[], [], A, [], []]
+
+
+def test_a_blank_page_is_bounded():
+    mem = {'_records': []}
+    got = [prompts.bijin_pace_step(page(''), mem, visitor=True) for _ in range(prompts.BIJIN_PACE_MAX)]
+    assert got[-1] == A and not any(got[:-1])
+
+
+def test_other_visitors_are_not_slowed():
+    mem = {'_records': [], 'bijin_pace': {'page': 'x', 'same': 1, 'waits': 1}}
+    assert prompts.bijin_pace_step(page('「どーも'), mem, visitor=False) is None
+    assert 'bijin_pace' not in mem
+
+
+def test_the_measured_frame_sends_no_a():
+    state = {'policy': {'chapter': 2, 'month': '2-3', 'tick': 1000}}
+    actions, _ = orchestrator.decide(frame('bijin'), state)[:2]
+    assert not any(a.get('type') == 'pad' for a in actions)

@@ -62,7 +62,8 @@ def step(screen, mem, phase, kind, actions, *, guarded=False):
     if not rta_chart.enabled():
         return None
     if (note(mem, phase, kind) not in ('opening', 'boss') or guarded
-            or mem.get('bijin_gift_hold') is True or mem.get('bijin_guard')):
+            or mem.get('bijin_gift_hold') is True or mem.get('bijin_guard')
+            or mem.get('bijin_pace')):
         return None
     party = mem.get('starter_party')
     if (phase not in PHASES or kind not in ('text', 'unknown') or screen.hand is not None
