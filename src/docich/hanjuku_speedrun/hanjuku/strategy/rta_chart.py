@@ -187,6 +187,12 @@ def observe(mem, records):
 FULL_ARMY = 4
 
 
+# With this many the boss takes a wave: the limit on boss marches, and the wait
+# for the cards, are for the small army of a planned run (g1841 third chapter,
+# 2026-12-24: 28 generals, 16 idle at home, one weak general at a time died).
+WAVE_ARMY = 8
+
+
 def known_generals(mem) -> int:
     """Generals known to serve: this month's exact total, else everyone in sight."""
     from docich.hanjuku_speedrun.hanjuku.strategy.economy import _recruit_headcount
@@ -334,6 +340,36 @@ def _pick(mem, wish, names, used):
     return next(iter(_strongest_first(mem, free)), None)
 
 
+def _wave_guarded(orders, garrison):
+    """The boss wave without the generals who hold a castle.
+
+    A lost castle closes the boss again (g1841 11:26: パタゴーヌ fell, fifteen
+    minutes to retake), so one stays everywhere and two stay beside the hero.
+    The candidates come weakest first, so the strongest stay. When nobody else
+    is left to send, the guards go as before. Cards planned for a guard pass to
+    the first of the wave who has none and may carry them.
+    """
+    from docich.hanjuku_speedrun import hanjuku_reference as reference
+    kept, sent, spare = [], {}, []
+    for order in orders:
+        source = order.get('source')
+        if (order.get('purpose') != 'move' and chart.is_boss_castle(order.get('target'))
+                and order.get('source_probe') is not True):
+            names = garrison.get(source) or ()
+            if sent.get(source, 0) >= len(names) - (3 if chart.HERO in names else 1):
+                if order.get('cards'):
+                    spare.append(order['cards'])
+                continue
+            sent[source] = sent.get(source, 0) + 1
+            cards = next((c for c in spare if not order.get('cards')
+                          and all(reference.card_carry_allowed(card, order.get('general')) for card in c)), None)
+            if cards is not None:
+                spare.remove(cards)
+                order = {**order, 'cards': cards}
+        kept.append(order)
+    return kept if sent else orders
+
+
 def _arrival_probe(mem, owned):
     """Read the list of a castle an army marched on before it became ours.
 
@@ -368,6 +404,9 @@ def arrange(mem, candidates, request) -> dict:
     garrison = request.get('garrison') or {}
     heading = [row['target'] for row in marches(mem).values()]
     boss_limit, boss_only = param(mem, 'boss_marches'), param(mem, 'boss_only', False)
+    wave = boss_limit is not None and known_generals(mem) >= WAVE_ARMY
+    if wave:
+        boss_limit = None
     stay = set(param(mem, 'stay', ()))
     used, aimed, sends = set(), set(), []
 
@@ -424,6 +463,8 @@ def arrange(mem, candidates, request) -> dict:
             and (o.get('purpose') == 'move' or not boss_only or chart.is_boss_castle(o.get('target')))
             and not (o.get('purpose') != 'move' and chart.is_boss_castle(o.get('target'))
                      and not room(o.get('target')))]
+    if wave:
+        rest = _wave_guarded(rest, garrison)
     if param(mem, 'chart_only', False):
         rest = [o for o in rest if o.get('purpose') == 'move']
     if param(mem, 'bare', False):

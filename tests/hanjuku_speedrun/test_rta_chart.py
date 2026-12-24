@@ -237,6 +237,40 @@ def test_no_army_goes_to_the_boss_before_the_kit_is_bought(monkeypatch):
     assert rta_chart.arrange(mem, boss, request({c: ['ゼウス'] for c in NORMAL_1})) == {}
 
 
+def _wave(garrison, cards=()):
+    boss = next(c for c in chart.castles(3) if chart.is_boss_castle(c))
+    rows = [(g, c) for c, names in garrison.items() for g in names if g != chart.HERO]
+    return {f'attack_{n}': {'general': g, 'source': c, 'target': boss, 'purpose': 'attack',
+                            'cards': list(cards) if n == 0 else []} for n, (g, c) in enumerate(rows)}
+
+
+def _chapter_three(count):
+    normal = [c for c in chart.castles(3) if not chart.is_boss_castle(c)]
+    mem = memory(chapter=3, captured=normal, month='3-1', country_general_count={'count': count})
+    rta_chart.note_boss_open(mem)
+    return mem
+
+
+def test_a_large_army_attacks_the_boss_as_a_wave(monkeypatch):
+    # g1841 2026-12-24: 28 generals, 16 idle at home, no boss card in stock.
+    monkeypatch.setattr(rta_chart, 'known_generals', lambda mem: mem['country_general_count']['count'])
+    home = [chart.HERO, 'マカデミア', 'キャラウェイ', 'セルリアク', 'セミヨン', 'ヴィーナス']
+    garrison = {'パタゴーヌ': ['ソーピニヨン'], chart.home_castle(3): home}
+    out = list(rta_chart.arrange(_chapter_three(28), _wave(garrison, ['ミックミー']), request(garrison)).values())
+    # The castle's only general and the two strongest beside the hero stay.
+    assert [o['general'] for o in out] == ['マカデミア', 'キャラウェイ', 'セルリアク']
+    assert [o['cards'] for o in out] == [['ミックミー'], [], []]
+    # A planned small army still waits for the boss cards.
+    assert rta_chart.arrange(_chapter_three(4), _wave(garrison), request(garrison)) == {}
+
+
+def test_the_guards_attack_when_nobody_else_is_left(monkeypatch):
+    monkeypatch.setattr(rta_chart, 'known_generals', lambda mem: 9)
+    garrison = {'パタゴーヌ': ['ソーピニヨン'], 'リグア': ['ゼウス']}
+    out = rta_chart.arrange(_chapter_three(9), _wave(garrison), request(garrison))
+    assert len(out) == 2
+
+
 def test_the_boss_kit_is_what_the_army_carries(monkeypatch):
     # The picker's own priority list replaced ブラッキー by a second ゼンマイン
     # and クイーン was left at HP 2 with her egg (2026-12-23).
