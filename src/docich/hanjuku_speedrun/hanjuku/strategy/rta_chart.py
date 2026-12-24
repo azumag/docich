@@ -340,13 +340,13 @@ def _pick(mem, wish, names, used):
     return next(iter(_strongest_first(mem, free)), None)
 
 
-def _wave_guarded(orders, garrison):
+def _wave_guarded(mem, orders, garrison):
     """The boss wave without the generals who hold a castle.
 
     A lost castle closes the boss again (g1841 11:26: パタゴーヌ fell, fifteen
     minutes to retake), so one stays everywhere and two stay beside the hero.
     The candidates come weakest first, so the strongest stay. When nobody else
-    is left to send, the guards go as before. Cards planned for a guard pass to
+    is left to send or on the road, the guards go as before. Cards planned for a guard pass to
     the first of the wave who has none and may carry them.
     """
     from docich.hanjuku_speedrun import hanjuku_reference as reference
@@ -367,7 +367,10 @@ def _wave_guarded(orders, garrison):
                 spare.remove(cards)
                 order = {**order, 'cards': cards}
         kept.append(order)
-    return kept if sent else orders
+    from docich.hanjuku_speedrun.hanjuku.strategy.replan import _boss_wave_in_flight
+    if sent or _boss_wave_in_flight(mem, chart.boss_castle(mem.get('chapter') or 0)):
+        return kept
+    return orders
 
 
 def _arrival_probe(mem, owned):
@@ -464,7 +467,7 @@ def arrange(mem, candidates, request) -> dict:
             and not (o.get('purpose') != 'move' and chart.is_boss_castle(o.get('target'))
                      and not room(o.get('target')))]
     if wave:
-        rest = _wave_guarded(rest, garrison)
+        rest = _wave_guarded(mem, rest, garrison)
     if param(mem, 'chart_only', False):
         rest = [o for o in rest if o.get('purpose') == 'move']
     if param(mem, 'bare', False):

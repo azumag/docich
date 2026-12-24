@@ -269,6 +269,10 @@ def test_the_guards_attack_when_nobody_else_is_left(monkeypatch):
     garrison = {'パタゴーヌ': ['ソーピニヨン'], 'リグア': ['ゼウス']}
     out = rta_chart.arrange(_chapter_three(9), _wave(garrison), request(garrison))
     assert len(out) == 2
+    # While the wave is still marching they stay (g1841 12:18, タルタル).
+    mem = {**_chapter_three(9), 'tick': 100, 'world': {'sorties': {'x': {
+        'target': chart.boss_castle(3), 'status': 'en_route', 'tick': 90, 'general': 'キール'}}}}
+    assert rta_chart.arrange(mem, _wave(garrison), request(garrison)) == {}
 
 
 def test_the_boss_kit_is_what_the_army_carries(monkeypatch):
