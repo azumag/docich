@@ -10929,6 +10929,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2211-speedrun-observe-gap-attribution",
             "hanjuku-chart-v2212-speedrun-strong-general-keeps-egg",
             "hanjuku-chart-v2213-speedrun-eggless-enemy-only",
+            "hanjuku-chart-v2214-speedrun-hire-cap",
             "hanjuku-chart-v2176-recall-arrival-read",
             "hanjuku-chart-v2175-zero-power-skills",
             "hanjuku-chart-v2159-dark-eggman-melee",
