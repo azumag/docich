@@ -186,7 +186,7 @@ cleanup の成功・対象の不存在・すべての読み取りの成功を保
   （共有面は健全でも全自動cornerが止まる latch。#986）。
 - 単発の rate-limit だけで critical にしない。rate-limit は件数のみ報告する。
 - queue waiter 数は lock 形式から観測できないため報告しない（不明は不明と扱う）。
-- 診断は stale lock を削除しない。観測のみ。
+- 診断は stale lock を削除しない。観測のみ。WARNへ上げるのはowner生存が確認できる stale lock、またはowner不明で安全に self-heal すると証明できないものだけ。owner PIDの死亡が確認できる残骸は次回acquire時にqueueが回収するため、固定contextには出すが単独ではWARNにしない。
 - `hanjuku_tactical.last_house_deferral` は直近1件の修理処理の保留記録です。
   同じrun identity・章・月、400tick以内に限り、`age_ticks` と固定コードだけを出します。
   `position_unread` は現在の屋根配置から位置を確認できず、`alignment_limit` は位置合わせ上限、

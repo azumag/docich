@@ -16278,6 +16278,34 @@ def _opencode_retention_health_triggers(opencode_retention):
     return triggers
 
 
+def _actionable_stale_locks(queues):
+    """Count stale AI locks that cannot self-heal on the next acquisition.
+
+    A lock whose recorded owner PID is confirmed dead is residue from an
+    interrupted generation. Both queue implementations reap that shape before
+    the next claimant enters, so it is useful context but not a runtime-health
+    WARN by itself. A live owner past the stale TTL can wedge the queue (PID
+    reuse included), and an unknown owner cannot be proven safely reaped. If
+    the detailed lane projection is unavailable, keep the old fail-closed
+    total rather than hiding a lock.
+    """
+    if not isinstance(queues, dict):
+        return 0
+    lanes = queues.get("lanes")
+    if not isinstance(lanes, dict):
+        return queues.get("stale_locks") if _positive_count(
+            queues.get("stale_locks")) else 0
+    actionable = 0
+    for state in lanes.values():
+        if not isinstance(state, dict) or state.get("stale_suspected") is not True:
+            continue
+        owner_pid = state.get("owner_pid")
+        confirmed_dead = type(owner_pid) is int and state.get("owner_alive") is False
+        if not confirmed_dead:
+            actionable += 1
+    return actionable
+
+
 def _severity_report(workers, queues, ai, improvement, corners=None, hanjuku_resume=None, lifecycle_pause=None, opencode_retention=None, corner_bgm=None):
     """Evaluate every severity condition and name the branches that fired.
 
@@ -16330,7 +16358,7 @@ def _severity_report(workers, queues, ai, improvement, corners=None, hanjuku_res
     triggers["unregistered_workers_actionable"] = _unregistered_workers_actionable(workers)
     triggers["worker_duplicates"] = bool(workers.get("duplicates"))
     triggers["worker_zombies"] = bool(workers.get("zombies"))
-    triggers["stale_locks"] = _positive_count(queues.get("stale_locks"))
+    triggers["stale_locks"] = _actionable_stale_locks(queues) > 0
     # radio_prepass is an optional pre-pass: its all_failed / budget_exhausted
     # iterations are structural (8-candidate chain vs 60s/30s cap, docich#3657)
     # and only cost a skipped corner generation, so they must not raise WARN.

@@ -77,6 +77,37 @@ class SeverityTriggerTests(unittest.TestCase):
         self.assertFalse(any(report["triggers"].values()))
         self.assertEqual(set(report["triggers"]), set(self.collector.SEVERITY_TRIGGERS))
 
+    def test_confirmed_dead_stale_lock_is_context_not_warn(self):
+        queues = {
+            "stale_locks": 1,
+            "lanes": {
+                "radio": {
+                    "stale_suspected": True,
+                    "owner_alive": False,
+                    "owner_pid": 12345,
+                },
+            },
+        }
+        report = self.report(queues=queues)
+        self.assertEqual(report["status"], "ok")
+        self.assertFalse(report["triggers"]["stale_locks"])
+
+    def test_live_or_unknown_stale_lock_still_warns(self):
+        for state in (
+            {"stale_suspected": True, "owner_alive": True, "owner_pid": 12345},
+            {"stale_suspected": True, "owner_alive": False},
+            {"stale_suspected": True, "owner_pid": 12345},
+        ):
+            with self.subTest(state=state):
+                report = self.report(queues={"stale_locks": 1, "lanes": {"radio": state}})
+                self.assertEqual(report["status"], "warn")
+                self.assertTrue(report["triggers"]["stale_locks"])
+
+    def test_stale_lock_without_lane_detail_fails_closed(self):
+        report = self.report(queues={"stale_locks": 1})
+        self.assertEqual(report["status"], "warn")
+        self.assertTrue(report["triggers"]["stale_locks"])
+
     def test_corner_rotation_warn_names_trigger(self):
         report = self.report(corners={"corner_rotation": {"status": "recovery_required"}})
         self.assertEqual(report["status"], "warn")
