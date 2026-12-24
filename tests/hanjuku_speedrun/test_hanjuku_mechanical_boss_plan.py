@@ -474,7 +474,8 @@ def _ch1_boss_memory():
     return {
         'chapter': chapter, 'captured': normal, 'tick': 1000,
         '_records': [], 'plan': {'orders': {}},
-        'world': {'garrison': {home: ['どうし']}, 'garrison_tick': {}, 'sorties': {}},
+        # v2204: the hero alone never leaves his castle, so keep a companion here.
+        'world': {'garrison': {home: ['どうし', 'ゼウス']}, 'garrison_tick': {}, 'sorties': {}},
     }
 
 
