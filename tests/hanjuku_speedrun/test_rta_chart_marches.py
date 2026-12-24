@@ -56,7 +56,13 @@ def test_the_ninth_boss_phase_only_moves_generals_towards_its_gate():
             'b': {**move, 'step': 'b', 'target': 'イデ！', 'general': 'ヴィーナス'}}
     garrison = {'カラ': ['ゼウス', 'ヴィーナス', 'ココット'], 'イデ！': ['ヘラ', 'ブリー']}
     orders = rta_chart.arrange(mem, plan, request(garrison, chapter=9)).values()
-    assert {o['target'] for o in orders if o['purpose'] == 'move'} == {'イデ！'}
+    moves = [o for o in orders if o['purpose'] == 'move']
+    assert moves and {o['target'] for o in moves} <= {'イソ', 'イデ！'}
+    # Seven generals stood at シマウ to the end of another trial: all but one go on.
+    garrison = {'シマウ': ['ゼウス', 'ヴィーナス', 'ココット', 'ヘパイストス'], 'カラ': [], 'イデ！': ['ヘラ', 'ブリー']}
+    mem = {**mem, 'captured': ['シマウ', 'カラ', 'イソ', 'イデ！']}
+    orders = rta_chart.arrange(mem, {}, request(garrison, chapter=9)).values()
+    assert len([o for o in orders if (o['source'], o['target']) == ('シマウ', 'カラ')]) == 3
 
 
 def test_the_boss_is_marched_on_from_the_gates_and_the_others_move_up_to_them():

@@ -587,7 +587,7 @@ def _road(number, home, boss_kit, first, then, boss_from='*'):
         {'id': f'{number}-boss', 'when': {'boss_open': True},
          'send': (send('ボス', boss_from, cards=boss_kit),),
          'set': {'boss_marches': 1, 'boss_only': True, 'bare': True,
-                 **({'boss_gates': (boss_from,), 'gate_moves': True} if boss_from != '*' else {})}},
+                 **({'gate_moves': True} if boss_from != '*' else {})}},
         {'id': f'{number}-open', 'when': {'boss_open': False},
          'send': tuple(send(target, home) for target in first)},
         *({'id': f'{number}-next-{n}', 'when': {'captured': (taken,), 'not_captured': (target,),
@@ -637,6 +637,12 @@ BOSS_GATES = {
         (('カバルッサ', 'オケアナ'), ('アルマムーン', 'カバルッサ'), ('ダーラント', 'セレーネ'),
          ('ユージア', 'セレーネ'), ('イカリア', 'セレーネ'), ('バビラリー', 'セレーネ'),
          ('アブダレ', 'トウトウ'), ('アルブラーカ', 'トウトウ'), ('グルーポフ', 'バビラリー'))),
+    # One road: a march stops at the next castle of ours. Three armies left イデ！
+    # and seven generals stayed at シマウ to the end of a trial (2026-12-24).
+    9: (('イデ！',),
+        (('イソ', 'イデ！'), ('カラ', 'イソ'), ('シマウ', 'カラ'), ('ナッテ', 'シマウ'), ('オオキク', 'ナッテ'),
+         ('ドンドン', 'オオキク'), ('オシロガ', 'ドンドン'), ('サヌト', 'オシロガ'), ('タオ', 'サヌト'),
+         ('ハヤク', 'タオ'), ('アルマムーン', 'ハヤク'))),
 }
 
 # The boss of chapter 6 stood open for 800 observations before the first army
@@ -645,13 +651,15 @@ BOSS_GATES = {
 # had no such gap and gained nothing.
 STAGE_LEFT = {6: 2}
 
+RELAY_ALL = frozenset({9})      # every idle general at once, not one per plan
+
 
 def _with_gates(number, gates, relays):
     rows = [{**rule, 'set': {**rule['set'], 'boss_gates': gates}} if rule['id'] == f'{number}-boss' else rule
             for rule in RULES[number]]
     relay = {'id': f'{number}-relay', 'when': {'boss_open': True},
              'send': tuple({'general': '*', 'source': source, 'target': target, 'purpose': 'move',
-                            'relay': True, 'cards': ()} for source, target in relays)}
+                            'relay': True, 'cards': (), 'all': number in RELAY_ALL} for source, target in relays)}
     if number not in STAGE_LEFT:
         return (*rows[:-1], relay, rows[-1])
     stage = {**relay, 'id': f'{number}-stage', 'when': {'boss_open': False, 'castles_left_max': STAGE_LEFT[number]},
