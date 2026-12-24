@@ -405,6 +405,7 @@ KEY_OWNERSHIP = {
     'bijin_gift_hold': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 美女贈物プロンプト手順のホールド
     'gift_selection_pending': {'region': FLOW, 'lifetime': 'procedure', 'migrated': False},  # 通常贈物の未読カーソル選択所有権
     'bijin_gift_waits': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 同上の待機カウンタ
+    'bijin_pace': {'region': FLOW, 'lifetime': 'procedure', 'migrated': False},  # 美女の会話の文字送り待ち
     'bijin_guard': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 美女イベントのプロンプトガード
     'duel_guard': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 7話以降果たし合いのプロンプトガード
     'boss_camp_exempt': {'region': FLOW, 'lifetime': 'run', 'migrated': False},  # ラン同一性リセットリスト(orchestrator:586)で管理される月次免除

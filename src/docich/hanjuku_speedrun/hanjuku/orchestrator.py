@@ -2951,12 +2951,17 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
                             and (mem.get('trade_guard') or {}).get('held') is True)
     bijin_guard_hold = False
     if actions is None:
-        actions = prompts_flow.bijin_guard_step(screen, mem, phase=phase)
+        bijin_visitor = (phase in ('concert', 'event', 'dialogue')
+                         and kind in ('text', 'unknown', 'yes_no')
+                         and prompts_flow.bijin_on_stage(frame))
+        actions = prompts_flow.bijin_guard_step(screen, mem, phase=phase, visitor=bijin_visitor)
+        if actions is None:
+            actions = prompts_flow.bijin_pace_step(screen, mem, visitor=bijin_visitor)
         # The measured monthly-event scene is phase 'concert', so a held beauty
         # request must suppress the no-input fallback there too; the guard only
         # sets `held` on its own request frame.
         bijin_guard_hold = (actions == [] and (
-            mem.get('bijin_gift_hold') is True or
+            mem.get('bijin_gift_hold') is True or bool(mem.get('bijin_pace')) or
             (mem.get('bijin_guard') or {}).get('held') is True))
     duel_guard_hold = False
     if actions is None:

@@ -393,7 +393,54 @@ def _bijin_hold_fallback(screen: Screen, mem, guard, gold):
     return [pad(move)]
 
 
-def bijin_guard_step(screen: Screen, mem, *, phase=None):
+BIJIN_HAIR = ((255, 189, 82), (189, 113, 32))   # her blond hair, light and shade
+BIJIN_HAIR_MIN = (10, 20)                       # measured 27-44 / 62-78 pixels, every other frame 0
+BIJIN_PAGE_SETTLED = 2      # repeats of one page before A may turn it
+BIJIN_PACE_MAX = 12         # observations without an A before one is sent anyway
+
+
+def bijin_on_stage(frame) -> bool:
+    """Whether 美女 stands on the monthly-event stage (measured hair colours)."""
+    if frame is None or frame.width != 256 or frame.height < 118:
+        return False
+    counts = [0, 0]
+    for y in range(80, 118):
+        row = frame.rgb[(y * 256 + 64) * 3:(y * 256 + 192) * 3]
+        for i in range(0, len(row), 3):
+            for n, (r, g, b) in enumerate(BIJIN_HAIR):
+                if abs(row[i] - r) <= 8 and abs(row[i + 1] - g) <= 8 and abs(row[i + 2] - b) <= 8:
+                    counts[n] += 1
+    return all(count >= least for count, least in zip(counts, BIJIN_HAIR_MIN))
+
+
+def bijin_pace_step(screen: Screen, mem, *, visitor=False):
+    """Turn 美女's pages only once they stopped changing.
+
+    g1841 2026-12-24 09:02:18-09:02:25: an A went out on every observation
+    while her line was still being drawn. The choice opened between the
+    observation and the press, so the A took its default うんデヘヘ! and neither
+    the request nor the choice was ever read.
+    """
+    if (not visitor or _flow(mem).get('month_sub')
+            or screen.kind not in ('text', 'unknown', 'yes_no')):
+        mem.pop('bijin_pace', None)
+        return None
+    page = '\n'.join(line.text for line in screen.lines if line.y >= 128).strip()
+    pace = mem.get('bijin_pace')
+    if not isinstance(pace, dict):
+        pace = {'page': None, 'same': 0, 'waits': 0}
+        _record(mem, 'bijin_on_stage', screen=screen.kind, observed_metric={'text': page[-80:]},
+                reason='美女が舞台にいるため、文字が止まるまでAを送らず選択肢を待つ')
+    pace['same'] = int(pace['same']) + 1 if page == pace['page'] else 0
+    pace['page'], pace['waits'] = page, int(pace['waits']) + 1
+    mem['bijin_pace'] = pace
+    if (page and pace['same'] >= BIJIN_PAGE_SETTLED) or pace['waits'] >= BIJIN_PACE_MAX:
+        pace['same'] = pace['waits'] = 0
+        return [pad('a')]
+    return []
+
+
+def bijin_guard_step(screen: Screen, mem, *, phase=None, visitor=False):
     """1000G以上なら依頼を受けて家へ進み、それ以外・読取不明は断る。
 
     選択肢と現在行を確認できない間は決定せず、既存の画面所有境界を保つ。
@@ -423,7 +470,9 @@ def bijin_guard_step(screen: Screen, mem, *, phase=None):
     # purchase still owns its own dialogue first (the event fires before the
     # monthly command, so the two never share a frame in the measured flow).
     native = _bijin_native_choice(screen)
-    request_seen = native or _is_bijin_request(screen.text)
+    # A pointing hand while she is on stage is her choice, even half-read.
+    request_seen = (native or _is_bijin_request(screen.text)
+                    or (visitor and screen.hand is not None))
     if _flow(mem).get('month_sub') or (phase not in (None, 'dialogue') and not request_seen):
         mem.pop('bijin_guard', None)
         return None   # 月イチの購入額確定などの所有者を邪魔しない
