@@ -677,6 +677,19 @@ def _road_chapter(mem) -> bool:
     return routes.is_road(mem.get('chapter') or 0)
 
 
+def _staged_hero_due(mem, sortie) -> bool:
+    """Whether this is the hero's march to the staging castle, due to have arrived."""
+    from docich.hanjuku_speedrun.hanjuku.os_layer.world import NAME
+    from docich.hanjuku_speedrun.hanjuku.strategy import routes
+    chapter = mem.get('chapter') or 0
+    if (not active(mem) or routes.staging_phase(mem) != 'gathering' or sortie.get('general') != NAME
+            or sortie.get('target') != chart.boss_staging(chapter)['castle']
+            or sortie.get('source') not in chart.castles(chapter) or type(sortie.get('tick')) is not int):
+        return False
+    march = _cells(chapter, sortie['source'], sortie['target']) * OBSERVATIONS_PER_CELL + MARCH_MARGIN
+    return int(mem.get('tick') or 0) - sortie['tick'] >= march
+
+
 def _arrival_probe(mem, owned):
     """Read the list of a castle an army marched on before it became ours.
 
@@ -704,7 +717,11 @@ def _arrival_probe(mem, owned):
         if not param(mem, 'boss_only', False):
             open_sites = [c for c in chart.castles(mem.get('chapter') or 0)
                           if c not in owned and not chart.is_boss_castle(c) and routes.allowed(mem, castle, c)]
-            site = min(open_sites, key=lambda c: (_cells(mem.get('chapter') or 0, castle, c), c), default=None)
+            # With every castle ours only the boss is left to aim at. Chapter 12
+            # then minted no read at all: the hero stood at the hub for 500 to
+            # 700 observations while the boss waves waited to see him there.
+            site = min(open_sites, key=lambda c: (_cells(mem.get('chapter') or 0, castle, c), c),
+                       default=site if _staged_hero_due(mem, sortie) else None)
         if site is None:
             continue
         return {'general': chart_adjust.PROBE_GENERAL, 'source': castle,
