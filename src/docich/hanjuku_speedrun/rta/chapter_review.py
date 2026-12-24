@@ -31,7 +31,7 @@ QUICK_WIN_S = 30
 FIGHT_CAP_S = 1200
 ROW_GAP_MS = 30_000
 LOG_SLACK_MS = 240_000          # logs must start this soon after the chapter
-GENERATE_S = 40
+GENERATE_S = 90
 DELIVER_S = 150
 _NEEDLES = ('"battle_start"', '"battle_result"', '"castle_lost_observed"', '"order_launched"',
             '"recruit_join_announced"', '"semantic_stall_observed"')
@@ -246,7 +246,7 @@ def prompt(told):
         '- です・ます調の自然な話し言葉で、6〜9文、合わせて250〜420文字。',
         '- タイムの評価から入り、時間の使い方、よかったところ、わるかったところ、短縮できたところを、一つの話としてつなげる。',
         '- 記録が更新できていなくても、何が響いたのかと、次につながる点を話す。',
-        '- 数字の読み上げが続かないように、大事な数字だけを選ぶ。素材を全部使う必要はない。',
+        '- 数字の読み上げが続かないように、1文の数字は2つまで、全体で10個までに絞る。素材を全部使う必要はない。',
         '- 「よかった点」などの見出しをそのまま読まない。挨拶、前置き、煽りはいらない。',
         '## 守ること',
         '- 素材にない出来事、数字、理由、感想の根拠を作らない。素材にない比較をしない。',
