@@ -30,3 +30,25 @@ def test_the_won_melee_keeps_the_egg():
 ])
 def test_any_other_fight_is_judged_as_before(now):
     assert not battle._winning_trade(_fight(**now))
+
+
+def _level(**now):
+    return {'ally': 'ココット', 'enemy': 'ミルフィーユ', 'side': 'defense', 'start_ally_hp': 24, 'start_enemy_hp': 39,
+            'ally_hp': 24, 'enemy_hp': 39, **now}
+
+
+def test_a_level_defence_against_an_eggless_general_starts_with_melee():
+    # g1841 18:41: summoned two seconds in, before one exchange (v2238).
+    assert not battle._survival_needed(_level())
+    assert battle._hold_melee_egg({}, _level(), {'たまごをつかう'})
+
+
+@pytest.mark.parametrize('now', [
+    {'ally_hp': 16},                                # 30% lost
+    {'ally_hp': 12},
+    {'enemy': 'ポワソン', 'start_enemy_hp': 80, 'enemy_hp': 80},      # 0.27 of his strength
+    {'enemy': 'ピオーネ', 'start_enemy_hp': 46, 'enemy_hp': 46},      # holds an egg
+    {'last_ally_hp_drop': 12, 'max_ally_hp_drop': 12},
+])
+def test_the_egg_stays_available_otherwise(now):
+    assert not battle._even_eggless_melee(_level(**now))
