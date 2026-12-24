@@ -1916,9 +1916,14 @@ def _chikujou_scroll_count(mem, labels, rows, cur, names, action):
 
 
 def _chikujou_known_max(mem):
-    """Level-5 castles read in this chapter that we still hold."""
+    """Level-5 castles read from this month's list that we still hold.
+
+    Owner 2026-12-24: an earthquake or a lost defence lowers a castle's level,
+    so last month's reading never excuses a castle from this month's list.
+    """
     state = mem.get('chikujou_maxed')
-    if not _speedrun() or not isinstance(state, dict) or state.get('chapter') != mem.get('chapter'):
+    if (not _speedrun() or not isinstance(state, dict) or mem.get('month') is None
+            or (state.get('chapter'), state.get('month')) != (mem.get('chapter'), mem.get('month'))):
         return []
     members = set(_chikujou_list_members(mem))
     state['castles'] = [c for c in state.get('castles') or [] if c in members]
@@ -1929,7 +1934,7 @@ def _note_chikujou_max(mem, castles):
     if not _speedrun():
         return
     known = _chikujou_known_max(mem)
-    mem['chikujou_maxed'] = {'chapter': mem.get('chapter'),
+    mem['chikujou_maxed'] = {'chapter': mem.get('chapter'), 'month': mem.get('month'),
                              'castles': list(dict.fromkeys([*known, *castles]))}
 
 
@@ -2219,8 +2224,9 @@ def _month_chikujou(screen, mem, shop):
     # refusal text for 20+ months). Reopening cost ~6 s plus two
     # chikujou_leftover records. Retry when the candidates change and every
     # third month anyway, so a transient cause is rediscovered bounded-late.
+    # The speedrun reads the list every month: a level can drop meanwhile.
     refused = mem.get('chikujou_refused') or {}
-    if (refused.get('castles') == sorted(_chikujou_candidates(mem))
+    if (not _speedrun() and refused.get('castles') == sorted(_chikujou_candidates(mem))
             and int(refused.get('skips') or 0) < 2):
         refused['skips'] = int(refused.get('skips') or 0) + 1
         shop['chikujou'] = 'skipped'

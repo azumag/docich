@@ -47,6 +47,31 @@ def test_a_neighbours_quote_is_accepted_as_that_castle():
     assert _flow(mem)['month_sub']['chosen'] == OTHER
 
 
+def test_a_level_lost_since_last_month_is_read_again():
+    mem = opened()
+    m._note_chikujou_max(mem, [HOME, OTHER])
+    assert m._chikujou_known_max(mem) == [HOME, OTHER]
+    mem['month'] = '1-8'            # an earthquake or a lost defence came between
+    assert m._chikujou_known_max(mem) == []
+    mem['chikujou_maxed'] = {'chapter': mem.get('chapter'), 'castles': [HOME]}   # v2243 state
+    assert m._chikujou_known_max(mem) == []
+
+
+def test_last_months_refusal_does_not_skip_this_months_list(monkeypatch):
+    screen = castle_list(150)
+
+    def skipped():
+        mem = memory(); mem.update(month='1-8', _run_identity=dict(ID))
+        shop = {'chikujou': 'check'}
+        mem['chikujou_refused'] = {'castles': sorted(m._chikujou_candidates(mem)), 'skips': 0}
+        m._month_chikujou(screen, mem, shop)
+        return shop['chikujou'] == 'skipped' and mem['chikujou_refused']['skips'] == 1
+
+    assert not skipped()
+    monkeypatch.setenv('DOCICH_HANJUKU_RTA_CHART', '0')
+    assert skipped()
+
+
 def test_maxed_castles_are_remembered_only_while_held():
     mem = opened()
     m._note_chikujou_max(mem, [HOME, 'よその城'])
