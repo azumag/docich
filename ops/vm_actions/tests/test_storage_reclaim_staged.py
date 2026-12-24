@@ -109,6 +109,8 @@ class StagedTests(unittest.TestCase):
         evaluate_old = p / 'evaluate-deadline-ok-a1B2c3'
         lifecycle_old = p / 'game-lifecycle-node-invalid-a1B2c3'
         report_old = p / 's91-report-a1B2c3'
+        legacy_old = p / 'legacy-soviet-now-abc123_x'
+        shadow_old = p / 'golden-docich-shadow-abc123_x'
         malformed = p / 'broadcast-yield-test-a1B2c3x'
         pytest_parent = p / 'pytest-of-user'
         other = p / 'vmops-other-oldtest'
@@ -116,6 +118,7 @@ class StagedTests(unittest.TestCase):
                                (critical_old, 3), (stage_old, 3),
                                (history_old, 3), (evaluate_old, 3),
                                (lifecycle_old, 3), (report_old, 3),
+                               (legacy_old, 3), (shadow_old, 3),
                                (malformed, 3), (pytest_parent, 3), (other, 3)):
             path.mkdir()
             data = path / 'data.bin'
@@ -138,6 +141,8 @@ class StagedTests(unittest.TestCase):
         self.assertFalse(evaluate_old.exists(), applied.stdout + applied.stderr)
         self.assertFalse(lifecycle_old.exists(), applied.stdout + applied.stderr)
         self.assertFalse(report_old.exists(), applied.stdout + applied.stderr)
+        self.assertFalse(legacy_old.exists(), applied.stdout + applied.stderr)
+        self.assertFalse(shadow_old.exists(), applied.stdout + applied.stderr)
         self.assertTrue(malformed.exists())
         self.assertTrue(recent.exists())
         self.assertTrue(pytest_parent.exists())
