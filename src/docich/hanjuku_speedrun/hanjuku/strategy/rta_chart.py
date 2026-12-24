@@ -462,6 +462,7 @@ def _kings_open(mem) -> list:
             and _boss_target_unlocked({'target': site, 'purpose': 'attack'}, mem)]
 
 
+PROBE_RETRY = 120       # a list read that a battle broke off is asked again after this
 UNPLACED_MIN = 3        # one or two missing names are ordinary bookkeeping lag
 
 
@@ -489,9 +490,20 @@ def hidden_army(mem):
         return None
     castle = orders._hero_station(mem, owned)
     now = int(mem.get('tick') or 0)
-    ticks = ((world.get('garrison_tick') or {}).get(castle), (mem.get('arrival_probe_tick') or {}).get(castle))
-    if (castle not in owned or orders.roster_probe_blocked(mem, castle)
-            or any(type(t) is int and 0 <= now - t < replan.STALE_ROSTER_PROBE_INTERVAL for t in ticks)):
+    if castle not in owned or orders.roster_probe_blocked(mem, castle):
+        return None
+    # The read under way stays in the plan: its own start used to count as a
+    # finished read, so the next replan dropped it (chapter 5 seed 1
+    # 2026-12-24: started five times in 1300 observations, never read).
+    active_step = (mem.get('plan') or {}).get('active')
+    reading = orders._order_for_step(mem, active_step) if active_step else None
+    if (isinstance(reading, dict) and reading.get('roster_probe') is True
+            and reading.get('source') == castle):
+        return castle
+    read = (world.get('garrison_tick') or {}).get(castle)
+    asked = (mem.get('arrival_probe_tick') or {}).get(castle)
+    if (type(read) is int and 0 <= now - read < replan.STALE_ROSTER_PROBE_INTERVAL
+            or type(asked) is int and 0 <= now - asked < PROBE_RETRY):
         return None
     return castle
 
@@ -550,6 +562,10 @@ def arrange(mem, candidates, request) -> dict:
     from docich.hanjuku_speedrun.hanjuku.state.regions import world as _world
     from docich.hanjuku_speedrun.hanjuku.strategy import routes
     owned = set(request.get('owned') or ())
+    # One order from a castle missing in the game's own list drops the whole
+    # plan (chapter 6 seed 3 2026-12-24: the same send came back every time, no
+    # sortie for 2000 observations with eight generals idle at home).
+    listed = {castle for castle in owned if not routes.source_unlisted(mem, castle)}
     garrison = request.get('garrison') or {}
     heading = [row['target'] for row in marches(mem).values()]
     boss_limit, boss_only = param(mem, 'boss_marches'), param(mem, 'boss_only', False)
@@ -573,8 +589,8 @@ def arrange(mem, candidates, request) -> dict:
 
     def sources(wish):
         if wish['source'] != ANY:
-            return [wish['source']] if wish['source'] in owned else []
-        return sorted(owned & set(cells), key=lambda c: (_cells(chapter, c, wish['target']), c))
+            return [wish['source']] if wish['source'] in listed else []
+        return sorted(listed & set(cells), key=lambda c: (_cells(chapter, c, wish['target']), c))
 
     chapter = mem.get('chapter') or 0
     cells = chart.castles(chapter)

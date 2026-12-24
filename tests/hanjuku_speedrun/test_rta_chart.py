@@ -206,6 +206,20 @@ def test_chart_only_drops_mechanical_attacks_but_keeps_moves(monkeypatch):
     assert any(o['general'] == 'チコリ' and o['purpose'] == 'move' for o in out)
 
 
+def test_a_castle_missing_in_the_games_list_sends_nobody(monkeypatch):
+    # Chapter 6 seed 3 (2026-12-24): one such send dropped the whole plan on
+    # every pass, no sortie for 2000 observations.
+    monkeypatch.setattr(rta_chart.chart_adjust, 'startable', lambda order, request: None)
+    from docich.hanjuku_speedrun.hanjuku.strategy import routes
+    monkeypatch.setattr(routes, 'order_allowed', lambda *a: True)
+    mem = memory(chapter=2, captured=['フーリック'])
+    req = {'owned': ['フーリック'], 'garrison': {'フーリック': ['ヴィーナス', 'ゼウス']},
+           'lost': [], 'chapter': 2}
+    assert any(o['source'] == 'フーリック' for o in rta_chart.arrange(mem, {}, req).values())
+    mem['castle_unlisted_sources'] = {'フーリック': 900}
+    assert not any(o['source'] == 'フーリック' for o in rta_chart.arrange(mem, {}, req).values())
+
+
 # -- marches -----------------------------------------------------------------
 
 def test_checks_wait_for_an_army_on_the_road_and_the_wait_ends():
@@ -525,6 +539,12 @@ def test_the_army_that_arrives_after_the_starting_party_is_read():
     assert (first['source'], first['roster_probe']) == (home, True)
     assert not chart.is_boss_castle(first['target'])
     assert rta_chart.hidden_army({**mem, 'arrival_probe_tick': {home: 4900}}) is None
+    # Its own start must not drop it from the next plan before the list is read.
+    under_way = {**mem, 'arrival_probe_tick': {home: 4999},
+                 'plan': {'active': 'probe', 'chart_plan': {'orders': [{**first, 'step': 'probe'}]}}}
+    assert rta_chart.hidden_army(under_way) == home
+    # A battle broke it off: asked again soon, not after the full interval.
+    assert rta_chart.hidden_army({**mem, 'arrival_probe_tick': {home: 4800}}) == home
     # Seed 1 the same day: planned, and refused for 1400 observations because
     # one march after another was on the road.
     first = {**first, 'step': 'probe', 'purpose': 'move'}
