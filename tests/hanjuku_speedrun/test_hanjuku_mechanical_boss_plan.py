@@ -480,6 +480,10 @@ def _ch1_boss_memory():
 
 def test_repeated_mechanical_boss_plan_reuses_pending_move_steps():
     mem = _ch1_boss_memory()
+    # A hero standing alone gets no move at all, so give him a companion.
+    for names in mem['world']['garrison'].values():
+        if names == [chart.HERO]:
+            names.append('ゼウス')
     assert replan._mechanical_boss_plan(mem, 'rid-one') is True
     first = [step for step in mem['plan']['orders'] if step.startswith('M:')]
     assert len(first) == 2
