@@ -2916,6 +2916,30 @@ def _strong_general_level_melee(cur):
     return ours is not None and theirs is not None and ours * 10 >= theirs * STRONG_MELEE_SCORE_TENTHS
 
 
+MELEE_FRONT_START = 131       # both armies at their starting places
+MELEE_FRONT_SHIFT = 25        # this far from the start one side is being pushed
+CLASH_REACH = 40              # dots one exchange may move the front to the left
+
+
+def _front_shift(cur):
+    """Dots we have pushed the enemy towards his wall; negative: towards ours."""
+    front = cur.get('melee_front')
+    return MELEE_FRONT_START - front if type(front) is int else None
+
+
+def _clash_egg_out_of_reach(mem, cur):
+    """The next clash cannot happen where the enemy's egg check looks.
+
+    gcgx: a clash triggers his egg only with the general at X <= chapter*4+32,
+    and he stands one rank behind the front. Standing still far from there
+    only let him push us back (g1841 ヘスティア 25 vs エシャロット 23).
+    """
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    chapter, front = (mem or {}).get('chapter'), cur.get('melee_front')
+    return (rta_chart.enabled() and type(chapter) is int and type(front) is int
+            and front - CLASH_REAR_OFFSET - CLASH_REACH > chapter * 4 + 32)
+
+
 def _winning_trade(cur):
     """This fight's own exchanges say the melee ends it: keep the egg.
 
@@ -2940,6 +2964,13 @@ def _winning_trade(cur):
         return False
     dealt, lost = enemy_start - enemy, max(1, start - hp)
     worst = max(int(cur.get('max_ally_hp_drop') or 0), int(cur.get('last_ally_hp_drop') or 0))
+    shift = _front_shift(cur)
+    if shift is not None and shift <= -MELEE_FRONT_SHIFT:
+        return False                    # we are the ones at the wall now
+    if (shift is not None and shift >= MELEE_FRONT_SHIFT and hp > GENERAL_CRITICAL_RETREAT_HP
+            and hp * 2 > worst * 3 and hp * 2 >= enemy * (
+                1 if enemy_egg_triggers(cur.get('enemy')).has_egg is False else 2)):
+        return True                     # he is at his wall and pays for every exchange
     return (dealt > 0 and hp > GENERAL_CRITICAL_RETREAT_HP and hp * 2 >= enemy * 3
             and hp * 2 > worst * 3 and enemy * lost * 10 <= hp * dealt * 6)
 
@@ -2963,7 +2994,8 @@ def _even_eggless_melee(cur):
             or cur.get('card_hp_unread') or cur.get('card_context_unclassified') or cur.get('event_duel')
             or cur.get('egg_battle') or cur.get('card_summon_observed') or cur.get('enemy_transform_observed')
             or cur.get('enemy') in chart.BOSSES.values() or cur.get('enemy') in reference.BOSS_GENERALS
-            or _summon_class_enemy(cur) or _ally_burst_danger(cur, hp)):
+            or _summon_class_enemy(cur) or _ally_burst_danger(cur, hp)
+            or (_front_shift(cur) or 0) <= -MELEE_FRONT_SHIFT):
         return False
     balance = _melee_balance(cur)
     ours, theirs = balance['ally_melee_score'], balance['enemy_melee_score']
