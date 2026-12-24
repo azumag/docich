@@ -4539,3 +4539,30 @@ def test_occupancy_log_failure_does_not_block_observe(setup, monkeypatch, capsys
     monkeypatch.setattr(rotation_module, "append_terminal_observation", fail_append)
     assert manager._observe(state, clock[0]) is False
     assert "occupancy log failed: OSError" in capsys.readouterr().err
+
+
+def test_running_slot_restores_a_vanished_broadcast_yield(setup, monkeypatch):
+    """2026-12-24: the yield was cleared mid-corner and stayed off."""
+    import threading
+    from docich import corner_rotation as rotation_module
+
+    manager = setup[4]()
+    pending = {'corner': 'hanjuku-speedrun', 'request_id': 'r1'}
+    seen, called = [], threading.Event()
+
+    def reconcile(state, **_kwargs):
+        seen.append(state)
+        called.set()
+
+    monkeypatch.setattr(rotation_module, 'HEARTBEAT_INTERVAL_S', 0.01)
+    monkeypatch.setattr(manager, '_reconcile_broadcast_yield', reconcile)
+    with manager._slot_heartbeat(pending):
+        assert called.wait(5)
+    assert seen[0] == {'pending': pending}
+
+
+def test_suite_never_points_at_the_production_yield_control():
+    from docich import yield_driver
+
+    assert yield_driver.DEFAULT_CONTROL_SCRIPT.startswith('/nonexistent/')
+    assert yield_driver.deactivate_yield().ok is False
