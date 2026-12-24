@@ -2684,6 +2684,25 @@ def _clear_summon_card_open_count(cur, card):
         cur.pop('summon_card_open_counts', None)
 
 
+def _boss_finishing_cards(mem, cur):
+    """Carried cards that each take at least the boss's last displayed HP (speedrun).
+
+    Owner 2026-12-25: g1841 04:13 チコリ met ノブナーガ at 96 HP with a
+    ハリケーン (always 100 on a boss) and played the longer egg fight instead.
+    A boss's HP never rises, so an earlier army's reading is an upper bound.
+    """
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    seen = mem.get('boss_hp_seen')
+    if (not rta_chart.enabled() or not isinstance(seen, dict) or type(seen.get('hp')) is not int
+            or not _boss_battle(cur) or not _card_usable_here(cur)
+            or cur.get('summon_card_reveal_failed') or cur.get('summon_card_row_unread')
+            or (seen.get('castle') and cur.get('castle') and seen['castle'] != cur['castle'])
+            or (cur.get('boss_monster') and seen.get('monster') != cur['boss_monster'])):
+        return []
+    return [card for card in _summon_card_open_candidates(cur, _carried_cards_with_reconcile(mem, cur))
+            if reference.boss_damage_card(card) >= seen['hp']]
+
+
 def _boss_egg_priority_pending(mem, cur):
     """True while a boss fight must spend its usable egg before the cards.
 
@@ -2697,7 +2716,7 @@ def _boss_egg_priority_pending(mem, cur):
         return False
     if cur.get('ally_egg_summoned'):
         return True
-    if _own_egg_empty(mem, cur):
+    if _own_egg_empty(mem, cur) or _boss_finishing_cards(mem, cur):
         return False
     return bool(cur.get('egg_white_seen') or _own_egg_positive(mem, cur))
 
@@ -5827,6 +5846,11 @@ def egg_battle_step(screen: Screen, mem):
             mem['egg_action'] = 'attack'
             if isinstance(battle.get('independent'), dict):
                 battle['independent']['action'] = 'attack'
+    if isinstance(battle, dict) and _boss_battle(battle) and len(enemy_monsters) == 1:
+        from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+        battle['boss_monster'] = enemy_monsters[0].name
+        if rta_chart.enabled():
+            note_boss_monster_hp(mem, battle, enemy_monsters)
     boss_cards_pending = _boss_card_priority_cards(mem, battle)
     if action != 'attack' and boss_cards_pending:
         if not battle.get('boss_card_before_egg_noted'):
@@ -5835,7 +5859,9 @@ def egg_battle_step(screen: Screen, mem):
                     observed_metric={'cards_left': list(boss_cards_pending),
                                      'previous_action': action,
                                      'castle': battle.get('castle')},
-                    reason='ボス戦の味方卵段階が終了し携行切り札が未使用のため、切り札行を開く')
+                    reason=('ボスの残りHPを1枚で削り切れる切り札があるため、卵より先に切り札行を開く'
+                            if _boss_finishing_cards(mem, battle) else
+                            'ボス戦の味方卵段階が終了し携行切り札が未使用のため、切り札行を開く'))
         action = 'attack'
     if action == 'attack':
         battle = (mem.get('battle') if isinstance(mem.get('battle'), dict)
@@ -5949,6 +5975,8 @@ def egg_battle_step(screen: Screen, mem):
                         reason='退却禁止のため切り札一覧の再オープンが空転する。札は使えないものとして攻撃へ切り替える')
         cards_left = _summon_card_open_candidates(
             battle, _carried_cards_with_reconcile(mem, battle))
+        finishing = _boss_finishing_cards(mem, battle)
+        cards_left = [*finishing, *(card for card in cards_left if card not in finishing)]
         # D1/D2: 台帳回復と有界プローブはスクロールゲートの前に行う。
         _probe_pads, cards_left = _boss_kit_unknown_probe(
             screen, mem, battle, cards_left=cards_left, empty_egg=empty_egg,
