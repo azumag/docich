@@ -254,6 +254,7 @@ KEY_OWNERSHIP = {
     'rta_marches': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 到着待ちの行軍(メニュー操作を控える)
     'rta_boss_open': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # ボス城の封印が解けた章
     'rta_shopped': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # 月一を終えた章
+    'rta_month_done_tick': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # 月一を終えた観測番号(増援の名簿を読む時機)
     'rta_stood_down': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # 要の将軍を欠きチャートを止めている
     'rta_chart_seen': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # 直前に記録したチャート規則
     'sortie_history': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # 出撃結果履歴(章の戦績)

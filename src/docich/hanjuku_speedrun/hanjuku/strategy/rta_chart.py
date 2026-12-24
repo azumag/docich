@@ -226,6 +226,7 @@ def observe(mem, records):
         kind = row.get('decision')
         if kind == 'month_done':
             note_shopped(mem)
+            mem['rta_month_done_tick'] = int(mem.get('tick') or 0)
         elif kind == 'battle_result' and row.get('side') == 'defense' and row.get('outcome') == 'win':
             settle_defender(mem, row.get('ally'), row.get('castle'))
         if kind in ('attack_observed', 'field_encounter_observed', 'sortie_outcome') and row.get('general') in marches(mem):
@@ -462,6 +463,7 @@ def _kings_open(mem) -> list:
             and _boss_target_unlocked({'target': site, 'purpose': 'attack'}, mem)]
 
 
+MONTH_FRESH = 1000      # longer than any month: a read after the month's end holds until the next
 PROBE_RETRY = 120       # a list read that a battle broke off is asked again after this
 UNPLACED_MIN = 3        # one or two missing names are ordinary bookkeeping lag
 
@@ -502,7 +504,14 @@ def hidden_army(mem):
         return castle
     read = (world.get('garrison_tick') or {}).get(castle)
     asked = (mem.get('arrival_probe_tick') or {}).get(castle)
-    if (type(read) is int and 0 <= now - read < replan.STALE_ROSTER_PROBE_INTERVAL
+    # Three generals reach the castle with each month and none in between: every
+    # read right after a month showed the hero and three new names, every other
+    # one the hero alone (six runs of chapters 5 and 6, 2026-12-24).
+    month = mem.get('rta_month_done_tick')
+    fresh = replan.STALE_ROSTER_PROBE_INTERVAL
+    if type(month) is int and type(read) is int and month <= now:
+        fresh = MONTH_FRESH if read > month else 0
+    if (type(read) is int and 0 <= now - read < fresh
             or type(asked) is int and 0 <= now - asked < PROBE_RETRY):
         return None
     return castle

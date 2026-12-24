@@ -545,6 +545,11 @@ def test_the_army_that_arrives_after_the_starting_party_is_read():
     assert rta_chart.hidden_army(under_way) == home
     # A battle broke it off: asked again soon, not after the full interval.
     assert rta_chart.hidden_army({**mem, 'arrival_probe_tick': {home: 4800}}) == home
+    # The month brings three more: read at once after it, then not until the next.
+    seen = {**mem, 'garrison_tick': {home: 4950}}
+    assert rta_chart.hidden_army(seen) is None
+    assert rta_chart.hidden_army({**seen, 'rta_month_done_tick': 4990}) == home
+    assert rta_chart.hidden_army({**mem, 'garrison_tick': {home: 4600}, 'rta_month_done_tick': 4590}) is None
     # Seed 1 the same day: planned, and refused for 1400 observations because
     # one march after another was on the road.
     first = {**first, 'step': 'probe', 'purpose': 'move'}
