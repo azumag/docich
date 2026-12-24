@@ -536,8 +536,7 @@ def test_the_army_that_arrives_after_the_starting_party_is_read():
            'garrison': dict(garrison), 'country_general_count': {'count': 18}, 'garrison_tick': {home: 4000}}
 
     def read_at(tick, **extra):
-        # a fresh memory: the first use moves these keys into their region
-        return {**copy.deepcopy(fresh), 'garrison_tick': {home: tick}, **extra}
+        return {**copy.deepcopy(fresh), 'world': {'garrison_tick': {home: tick}}, **extra}
 
     fresh = copy.deepcopy(mem)
     assert rta_chart.hidden_army(mem) == home
