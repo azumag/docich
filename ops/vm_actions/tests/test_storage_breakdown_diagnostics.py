@@ -690,9 +690,13 @@ class StorageBreakdownTests(unittest.TestCase):
         self.write(home_layout / ".local/share/opencode/storage/session_diff/blob.bin", 256)
         xdg_layout = sys_tmp / "probe-two-def45678"
         self.write(xdg_layout / "opencode/storage/session_diff/session-two.json", 512)
+        nested_layout = sys_tmp / "probe-three-jkl23456"
+        self.write(nested_layout / "home/.local/share/opencode/storage/session_diff/session-three.json", 768)
+        nested_xdg_layout = sys_tmp / "probe-four-mno34567"
+        self.write(nested_xdg_layout / "home/opencode/storage/session_diff/session-four.json", 896)
         outside = self.base / "outside-opencode"
         self.write(outside / "secret.json", 1024)
-        symlink_layout = sys_tmp / "probe-three-ghi90123"
+        symlink_layout = sys_tmp / "probe-five-ghi90123"
         symlink_layout.mkdir(parents=True)
         (symlink_layout / ".local").symlink_to(outside, target_is_directory=True)
 
@@ -704,10 +708,15 @@ class StorageBreakdownTests(unittest.TestCase):
         self.assertGreater(rows["home_xdg"]["allocated_bytes"], rows["home_xdg"]["json_allocated_bytes"])
         self.assertEqual(rows["xdg_root"]["trees"], 1)
         self.assertEqual(rows["xdg_root"]["json_files"], 1)
+        self.assertEqual(rows["nested_home_xdg"]["trees"], 1)
+        self.assertEqual(rows["nested_home_xdg"]["json_files"], 1)
+        self.assertEqual(rows["nested_xdg_root"]["trees"], 1)
+        self.assertEqual(rows["nested_xdg_root"]["json_files"], 1)
         self.assertEqual(rows["home_xdg"]["incomplete_trees"], 0)
-        self.assertNotIn("probe-three-ghi90123", json.dumps(census))
+        self.assertNotIn("probe-five-ghi90123", json.dumps(census))
         encoded = json.dumps(census)
-        for identity in ("session-one.json", "session-two.json", "secret.json"):
+        for identity in ("session-one.json", "session-two.json", "session-three.json",
+                         "session-four.json", "secret.json"):
             self.assertNotIn(identity, encoded)
 
     def test_sys_tmp_tree_content_from_an_incomplete_tree_is_a_lower_bound(self):
@@ -1860,6 +1869,11 @@ class StorageSummaryTests(unittest.TestCase):
                         "incomplete_trees": 0, "json_files": 4,
                         "json_allocated_bytes": 280000,
                     },
+                    "nested_home_xdg": {
+                        "trees": 3, "allocated_bytes": 500000,
+                        "incomplete_trees": 0, "json_files": 6,
+                        "json_allocated_bytes": 490000,
+                    },
                     "not-a-layout": {
                         "trees": 99, "allocated_bytes": 999999999,
                         "json_files": 99, "json_allocated_bytes": 999999999,
@@ -1949,14 +1963,16 @@ class StorageSummaryTests(unittest.TestCase):
         self.assertIn("sys_tmp_tail_feature_ranked=2", context)
         self.assertIn("sys_tmp_tail_feature_omitted=0", context)
         self.assertIn("sys_tmp_opencode_layout1=home_xdg", context)
+        self.assertIn("sys_tmp_opencode_layout2=nested_home_xdg", context)
+        self.assertIn("sys_tmp_opencode_layout3=xdg_root", context)
         self.assertIn("sys_tmp_opencode_layout1_trees=5", context)
         self.assertIn("sys_tmp_opencode_layout1_bytes=700000", context)
         self.assertIn("sys_tmp_opencode_layout1_json_files=9", context)
         self.assertIn("sys_tmp_opencode_layout1_json_bytes=650000", context)
         self.assertIn("sys_tmp_opencode_layout1_incomplete=1", context)
-        self.assertIn("sys_tmp_opencode_layout2=xdg_root", context)
-        self.assertIn("sys_tmp_opencode_layout2_json_bytes=280000", context)
-        self.assertIn("sys_tmp_opencode_layout_ranked=2", context)
+        self.assertIn("sys_tmp_opencode_layout2_json_bytes=490000", context)
+        self.assertIn("sys_tmp_opencode_layout3_json_bytes=280000", context)
+        self.assertIn("sys_tmp_opencode_layout_ranked=3", context)
         self.assertIn("sys_tmp_opencode_layout_omitted=0", context)
         self.assertNotIn("not-a-fixed-feature", context)
         self.assertNotIn("not-a-content-category", context)
