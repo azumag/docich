@@ -1806,6 +1806,11 @@ closed vocabulary の shape 名と count/allocated bytes だけで残り、`brea
 として投影し、投影されなかった nonempty shape 数を `sys_tmp_other_shape_omitted` に入れます。
 compaction 前の診断でも、top 5 に入らなかった nonempty fixed shape を同じ上限で投影します。
 
+unknown tree の `feature|tree容量bucket|tree年代bucket` histogram では、tree年代だけを
+`1d_7d` へ粗く畳まず `1d_2d` / `2d_3d` / … / `6d_7d` へ分解します。これは特定日の
+batch生成と継続生成を切り分けるための固定bucketであり、exact timestamp・path・名前は出しません。
+1時間未満・1日未満・7日以降の外側は従来どおりの粗いbucketです。
+
 `root_census` は recursive scan が上限に達しても root child を別途 bounded に数え、
 `other_dir` / `other_file` だけを固定の structural feature（文字種・suffix形状・拡張子族）へ
 分けます。`other_dir` では feature ごとの count に加え、同じ bounded tree scan で得た

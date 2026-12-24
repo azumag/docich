@@ -334,6 +334,19 @@ SYS_TMP_ROOT_AGE_BUCKETS = (
     "7d_30d",
     "gte_30d",
 )
+SYS_TMP_ROOT_TREE_AGE_BUCKETS = (
+    "future",
+    "lt_1h",
+    "1h_1d",
+    "1d_2d",
+    "2d_3d",
+    "3d_4d",
+    "4d_5d",
+    "5d_6d",
+    "6d_7d",
+    "7d_30d",
+    "gte_30d",
+)
 SYS_TMP_ROOT_FILE_ALLOCATED_BUCKETS = (
     "zero",
     "lt_4k",
@@ -623,7 +636,7 @@ def render(data):
             feature, size_bucket, age_bucket = fields
             if (feature not in fixed_features
                     or size_bucket not in SYS_TMP_ROOT_DIR_TREE_ALLOCATED_BUCKETS
-                    or age_bucket not in SYS_TMP_ROOT_AGE_BUCKETS):
+                    or age_bucket not in SYS_TMP_ROOT_TREE_AGE_BUCKETS):
                 continue
             count = _uint(item, "count")
             allocated = _uint(item, "allocated_bytes")
