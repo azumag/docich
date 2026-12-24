@@ -3,6 +3,8 @@ import pytest
 
 from docich.hanjuku_speedrun.hanjuku import orchestrator
 from docich.hanjuku_speedrun.hanjuku.flows import map as map_flow
+from docich.hanjuku_speedrun.hanjuku.flows import recall as recall_flow
+from docich.hanjuku_speedrun.hanjuku.os_layer import navigation as nav
 from docich.hanjuku_speedrun.hanjuku.state.recall_phases import RecallStage
 from docich.hanjuku_speedrun.hanjuku_screen import Screen
 
@@ -68,3 +70,28 @@ def test_a_hand_left_on_greyed_rows_is_lifted_after_b_and_a_both_fail():
 def test_a_general_with_an_egg_goes_first():
     mem = memory(a=march('ライム', 200), b=march('ピオーネ', 300))
     assert map_flow.boss_door_candidate(mem) == ('b', 'ピオーネ')
+
+
+def camp_recall(monkeypatch, cell, status='en_route'):
+    mem = memory(b=march('タピオカ', 200, status))
+    mem.update(chapter=8, captured=['おかざき'],
+               y_jump={'goal': 'おかざき', 'mode': 'target', 'step': 'RECALL', 'moves': 0, 'wait': 0,
+                       'tick': 1000}, y_jumps={'RECALL:target': 1})
+    mem['flow'] = {'recall': {'stage': 'dest', 'steps': 1, 'target': [112, 100], 'goal': 'おかざき'}}
+    ox, oy = nav.Y_JUMP_OFFSET[8]
+    monkeypatch.setattr(nav, 'world_cursor', lambda *_a, **_k: (cell[0] / 8 + ox, cell[1] / 8 + oy))
+    monkeypatch.setattr(nav, 'world_flags', lambda *_a, **_k: {})
+    recall_flow.rebind_recall_goal_from_view(mem, object())
+    return mem['y_jump']['goal'], mem['flow']['recall'].get('boss_move')
+
+
+def test_a_camp_at_the_boss_door_goes_in_instead_of_home(monkeypatch):
+    """g1841 2026-12-25 04:04: [612, 552], next to the boss, was sent to おかざき."""
+    assert camp_recall(monkeypatch, (612, 552)) == ('ボス', True)
+    assert camp_recall(monkeypatch, (392, 600)) == ('おかざき', None)
+    assert camp_recall(monkeypatch, (612, 552), 'arrived')[1] is None
+
+
+def test_the_normal_chart_still_recalls_it(monkeypatch):
+    monkeypatch.setenv('DOCICH_HANJUKU_RTA_CHART', '0')
+    assert camp_recall(monkeypatch, (612, 552))[1] is None

@@ -1300,6 +1300,28 @@ VIEW_CAMP_EXCLUDED = ('hero', 'boss', 'boss_move', 'gather', 'relay',
 VIEW_CAMP_WORLD_MAX = 1100   # world px: a reading beyond any chapter map is a misread
 
 
+BOSS_DOOR_CAMP_PX = 128      # a camp this near a standing boss is a march that stopped short
+
+
+def _boss_beside_camp(mem, cell):
+    """The boss castle a camp at ``cell`` was marching on, or None (speedrun).
+
+    g1841 2026-12-25 04:04: with three marches out at chapter 8's boss, the
+    camp at [612, 552] beside its door [632, 544] was sent home to おかざき.
+    """
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    chapter = mem.get('chapter') or 0
+    boss = chart.boss_castle(chapter)
+    door = (chart.castles(chapter) or {}).get(boss) if boss else None
+    if (not rta_chart.enabled() or chapter == chart.MOVING_BOSS_CHAPTER or not door
+            or max(abs(cell[0] - door[0]), abs(cell[1] - door[1])) > BOSS_DOOR_CAMP_PX):
+        return None
+    marching = any(isinstance(row, dict) and boss in (row.get('target'), row.get('planned_target'))
+                   and row.get('status') in ('en_route', 'launched_unconfirmed', 'overdue')
+                   for row in _sorties(mem).values())
+    return boss if marching else None
+
+
 def rebind_recall_goal_from_view(mem, frame):
     """Aim a camp recall's first Y view at the own castle nearest the camp.
 
@@ -1355,6 +1377,14 @@ def rebind_recall_goal_from_view(mem, frame):
     state['camp_world'] = cell
     state['camp_world_source'] = 'y_view'
     previous = jump.get('goal')
+    boss = _boss_beside_camp(mem, cell)
+    if boss:
+        jump['goal'] = boss
+        state.update(goal=boss, picker_goal=boss, boss_move=True, destination_selected=True)
+        _record(mem, 'camp_boss_door_redirect',
+                observed_metric={'camp_world': list(cell), 'from': previous, 'goal': boss},
+                reason='ボス城の目前の野営はボスへ向かう途中で止まった隊のため、自城へ帰さずボス城へ入れる')
+        return boss
     # A chapter-11 back-half camp with no own back-half castle has every own
     # castle across the chasm: its route is the relay leg, chosen before
     # いどう. This view cannot walk that leg, so it keeps the opened goal.
