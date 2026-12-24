@@ -5222,7 +5222,9 @@ def _mechanical_chart(mem, state, rid, digest, *, force_boss_replan=False):
     # ``local_step`` — the execution id is derived from the request and never
     # equals the local id the rebuild produces (#3729).
     previous_local = [o.get('local_step') for o in stored.get('orders') or ()]
-    if _boss_sole_recovery_due(mem) and _mechanical_boss_plan(mem, rid):
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    if (_boss_sole_recovery_due(mem) and rta_chart.hidden_army(mem) is None
+            and _mechanical_boss_plan(mem, rid)):
         return   # boss progress outranks rear-castle shuffles once the exception is due
     candidates = interim_candidates(mem, allow_sole=allow_sole)
     _note_boss_candidate_gap(mem, candidates)

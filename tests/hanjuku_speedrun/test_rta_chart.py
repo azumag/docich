@@ -410,3 +410,39 @@ def test_a_confirmed_loss_is_not_healed_by_a_stale_listing():
         'garrison': {'ハドリバーグ': [venus]},
         'sorties': {'a': {'general': venus, 'status': 'en_route'}}})
     assert rta_chart.missing(mem, venus)
+
+
+def _chapter_four(garrison, count):
+    normal = [c for c in chart.castles(4) if not chart.is_boss_castle(c)]
+    return memory(chapter=4, month='4-8', tick=5000, captured=normal, card_stock={'ミックミー': 4},
+                  country_general_count={'count': count},
+                  world={'garrison': garrison, 'garrison_tick': {'ビクトリア': 100}, 'sorties': {},
+                         'garrison_partial': {'ビクトリア': [chart.HERO]}})
+
+
+KINGS_ARMY = ['キャラウェイ', 'ビーツ', 'クミン', 'ポワソン', 'ヘーゼル', 'ガルバンゾー', 'ヘスティア', 'シャルドネ']
+
+
+def test_the_spare_army_marches_on_the_nearest_kings():
+    garrison = {'ビクトリア': [chart.HERO, *KINGS_ARMY], 'アルカ': ['デュオニソス']}
+    wave = rta_chart._king_wave(_chapter_four(garrison, 10), garrison)
+    # Two stay beside the hero, the sole defender of アルカ stays, three a king.
+    assert len(wave) == 6 and {o['source'] for o in wave} == {'ビクトリア'}
+    assert len({o['general'] for o in wave}) == 6
+    targets = [o['target'] for o in wave]
+    assert targets[0].startswith('四季王城(南')
+    assert [targets.count(t) for t in dict.fromkeys(targets)] == [3, 3]
+    assert sum(o['cards'].count('ミックミー') for o in wave) <= 4
+
+
+def test_the_heros_castle_is_read_when_the_army_is_missing(monkeypatch):
+    # g1841 2026-12-24 15:53-16:24: 17 generals, five located, no sortie.
+    monkeypatch.setattr(orders, '_hero_station', lambda mem, owned: 'ビクトリア')
+    garrison = {'アルカ': ['デュオニソス'], 'フヌイヌム': ['ヴィーナス']}
+    mem = _chapter_four(garrison, 17)
+    assert rta_chart.hidden_army(mem) == 'ビクトリア'
+    first = next(iter(rta_chart.arrange(mem, {}, request(garrison)).values()))
+    assert (first['source'], first['roster_probe']) == ('ビクトリア', True)
+    assert rta_chart.hidden_army({**mem, 'arrival_probe_tick': {'ビクトリア': 4900}}) is None
+    assert rta_chart.hidden_army(_chapter_four(garrison, 4)) is None
+    assert rta_chart.hidden_army({**mem, 'chapter': 3}) is None
