@@ -10925,6 +10925,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2206-speedrun-bijin-pace-release",
             "hanjuku-chart-v2207-speedrun-no-loss-issue",
             "hanjuku-chart-v2209-speedrun-bijin-no-quick-resend",
+            "hanjuku-chart-v2210-speedrun-even-melee-keeps-egg",
             "hanjuku-chart-v2176-recall-arrival-read",
             "hanjuku-chart-v2175-zero-power-skills",
             "hanjuku-chart-v2159-dark-eggman-melee",
