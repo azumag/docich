@@ -1998,9 +1998,14 @@ def _scan_sys_tmp_root_census(path, *, now=None):
                     tail_item = result["other_dir_tail_features"].setdefault(
                         tail_feature, {"trees": 0, "allocated_bytes": 0,
                                        "incomplete_trees": 0, "json_files": 0,
-                                       "json_allocated_bytes": 0})
+                                       "json_allocated_bytes": 0,
+                                       "age_buckets": {}})
                     tail_item["trees"] += 1
                     tail_item["allocated_bytes"] += tree_allocated
+                    tail_age_item = tail_item["age_buckets"].setdefault(
+                        tree_age_bucket, {"trees": 0, "allocated_bytes": 0})
+                    tail_age_item["trees"] += 1
+                    tail_age_item["allocated_bytes"] += tree_allocated
                     if not tree_complete:
                         tail_item["incomplete_trees"] += 1
                     json_content = tree_content.get("json_like")

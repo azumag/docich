@@ -697,7 +697,9 @@ class StorageBreakdownTests(unittest.TestCase):
 
         self.assertEqual(rows["node_mkdtemp_6"]["trees"], 3)
         self.assertEqual(rows["node_mkdtemp_6"]["json_files"], 3)
+        self.assertEqual(rows["node_mkdtemp_6"]["age_buckets"]["lt_1h"]["trees"], 3)
         self.assertEqual(rows["python_tempfile_8"]["trees"], 1)
+        self.assertEqual(rows["python_tempfile_8"]["age_buckets"]["lt_1h"]["trees"], 1)
         self.assertEqual(rows["python_tempfile_8"]["json_files"], 4)
         self.assertEqual(rows["python_tempfile_8"]["exact_json_root_files"], 1)
         self.assertEqual(rows["python_tempfile_8"]["exact_json_depth1_files"], 1)
@@ -1994,6 +1996,11 @@ class StorageSummaryTests(unittest.TestCase):
                         "exact_json_depth1_allocated_bytes": 100000,
                         "exact_json_deeper_files": 0,
                         "exact_json_deeper_allocated_bytes": 0,
+                        "age_buckets": {
+                            "lt_1h": {"trees": 3, "allocated_bytes": 500000},
+                            "1d_2d": {"trees": 1, "allocated_bytes": 200000},
+                            "not-an-age": {"trees": 99, "allocated_bytes": 999999999},
+                        },
                     },
                     "python_tempfile_8": {
                         "trees": 2, "allocated_bytes": 500000,
@@ -2148,6 +2155,13 @@ class StorageSummaryTests(unittest.TestCase):
         self.assertIn("sys_tmp_tail_feature1_exact_json_depth1_bytes=100000", context)
         self.assertIn("sys_tmp_tail_feature1_exact_json_deeper_files=0", context)
         self.assertIn("sys_tmp_tail_feature1_exact_json_deeper_bytes=0", context)
+        self.assertIn("sys_tmp_tail_feature1_age_lt_1h_trees=3", context)
+        self.assertIn("sys_tmp_tail_feature1_age_lt_1h_bytes=500000", context)
+        self.assertIn("sys_tmp_tail_feature1_age_1d_2d_trees=1", context)
+        self.assertIn("sys_tmp_tail_feature1_age_1d_2d_bytes=200000", context)
+        self.assertIn("sys_tmp_tail_feature1_age_gte_30d_trees=0", context)
+        self.assertNotIn("sys_tmp_tail_feature1_age_not-an-age", context)
+        self.assertNotIn("sys_tmp_tail_feature2_age_lt_1h", context)
         self.assertIn("sys_tmp_tail_feature2=python_tempfile_8", context)
         self.assertIn("sys_tmp_root_json_name1=python_tempfile_8|snake_words", context)
         self.assertIn("sys_tmp_root_json_name1_files=5", context)
