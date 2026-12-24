@@ -47,6 +47,10 @@ PARAMS = {
     # Only the chart's own sorties attack: the mechanical planner may still
     # move armies between our castles, but never starts an attack itself.
     'chart_only': bool,
+    # Recruit at the month visit while fewer than this many generals serve:
+    # FULL_ARMY(4) is sized for the opening chapters; a ten-castle chapter
+    # starves on two-per-source sorties long before the roster hits four.
+    'full_army': int,
 }
 
 # クイーン and her six soldiers are a pool of 130; the soldiers absorb first.
@@ -353,5 +357,84 @@ RULES = {
         {'id': '4-hands-off', 'when': {},
          'set': {'hold_checks': True, 'hold_moves': True,
                  'month_scan': False, 'house_scan': False}},
+    ),
+    5: (
+        # 第5話: measured_orders(5)。ホームのアルマムーンから4城へ同時出撃し、
+        # 取れた城から順に奥へ伸ばす一本道構成。ボスは完熟大魔城の1体だけで、
+        # 全通常城制圧後に開く。主人公の攻撃出撃は禁止章なので '*' に任せる。
+        {'id': '5-boss-wait', 'when': {'boss_open': True, 'shopped': False,
+                                      'stock_short': ('マグネガキン', 'マグネガキン', 'ファバード')},
+         'set': {'boss_marches': 0, 'boss_only': True}},
+        {'id': '5-boss', 'when': {'boss_open': True},
+         'send': (
+             {'general': '*', 'source': '*', 'target': 'ボス',
+              'cards': ('マグネガキン', 'マグネガキン', 'ファバード')},
+         ),
+         'set': {'boss_marches': 1, 'boss_only': True}},
+        {'id': '5-open', 'when': {'boss_open': False},
+         'send': (
+             {'general': '*', 'source': 'アルマムーン', 'target': 'テラビル',
+              'cards': ('グリンボー', 'グリンボー', 'ファバード')},
+             {'general': '*', 'source': 'アルマムーン', 'target': 'ヒュペルボレア',
+              'cards': ('グリンボー', 'グリンボー', 'ファバード')},
+             {'general': '*', 'source': 'アルマムーン', 'target': 'オトラント',
+              'cards': ('ファバード',)},
+             {'general': '*', 'source': 'アルマムーン', 'target': 'カルーン',
+              'cards': ('ブラッキー', 'クースカン', 'ファバード')},
+         )},
+        {'id': '5-k2', 'when': {'captured': ('ヒュペルボレア',), 'not_captured': ('ボッサール',),
+                                'boss_open': False},
+         'send': (
+             {'general': '*', 'source': '*', 'target': 'ボッサール',
+              'cards': ('ブラッキー', 'クースカン', 'ファバード')},
+         )},
+        {'id': '5-z2', 'when': {'captured': ('オトラント',), 'not_captured': ('クロチェット',),
+                                'boss_open': False},
+         'send': (
+             {'general': '*', 'source': '*', 'target': 'クロチェット',
+              'cards': ('ブラッキー', 'クースカン', 'ファバード')},
+         )},
+        {'id': '5-c2', 'when': {'captured': ('テラビル',), 'not_captured': ('アイアイエー',),
+                                'boss_open': False},
+         'send': (
+             {'general': '*', 'source': '*', 'target': 'アイアイエー',
+              'cards': ('ブラッキー', 'クースカン', 'ファバード')},
+         )},
+        {'id': '5-a2', 'when': {'captured': ('カルーン',), 'not_captured': ('ジュメルズ',),
+                                'boss_open': False},
+         'send': (
+             {'general': '*', 'source': '*', 'target': 'ジュメルズ',
+              'cards': ('ブラッキー', 'クースカン', 'ファバード')},
+         )},
+        {'id': '5-c3', 'when': {'captured': ('アイアイエー',), 'not_captured': ('バスカビル',),
+                                'boss_open': False},
+         'send': (
+             {'general': '*', 'source': '*', 'target': 'バスカビル',
+              'cards': ('ブラッキー', 'クースカン', 'ファバード')},
+         )},
+        {'id': '5-c4', 'when': {'captured': ('バスカビル',), 'not_captured': ('プトレマイス',),
+                                'boss_open': False},
+         'send': (
+             {'general': '*', 'source': '*', 'target': 'プトレマイス',
+              'cards': ('ブラッキー', 'クースカン', 'ファバード')},
+         )},
+        *(
+            {'id': f'5-retake-{number}', 'when': {'lost': (castle,)},
+             'send': (
+                 {'general': '*', 'source': '*', 'target': castle,
+                  'cards': ('ブラッキー', 'クースカン', 'ファバード')},
+             )}
+            for number, castle in enumerate(('テラビル', 'ヒュペルボレア', 'オトラント', 'カルーン',
+                                             'ボッサール', 'クロチェット', 'アイアイエー', 'ジュメルズ',
+                                             'バスカビル', 'プトレマイス'), 1)
+        ),
+        {'id': '5-hands-off', 'when': {},
+         'set': {'hold_checks': True, 'hold_moves': True,
+                 'month_scan': False, 'house_scan': False,
+                 # 10城+ボスを2人ずつ動かすには4人では足りない。消耗が
+                 # 進んだ終盤でも出撃元を確保できるよう月イチで補充する。
+                 # month の資金計画は卵回復・値引きを止めて消耗を悪化させる
+                 # ため使わない（v6oL 0/3 vs v6pL 3/3 で第6話到達、2026-12-24）。
+                 'full_army': 14}},
     ),
 }
