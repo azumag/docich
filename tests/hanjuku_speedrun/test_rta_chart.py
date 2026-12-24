@@ -728,3 +728,37 @@ def test_a_castle_army_replaces_a_sold_out_card():
     assert rta_chart._castle_kit(mem, (), 'アルテミス') == []
     mem = memory(card_stock={**stock, 'ファバード': 1})
     assert rta_chart._castle_kit(mem, ('ファバード',), 'アルテミス') == ['ファバード']
+
+
+def test_a_known_egg_holder_meets_a_general_who_can_drop_it():
+    # g1841 2026-12-24 20:35:19: ヴィーナス (82+27, remainder 13) could not.
+    stock = {'イッテツーン': 5, 'ブラッキー': 86, 'クースカン': 77, 'グリンボー': 90, 'フットバース': 27}
+    mem = memory(chapter=6, card_stock=stock,
+                 castle_defenders={'オケアナ': {'chapter': 6, 'general': 'ランプータン'}})
+    assert rta_chart._egg_defender(mem, 'オケアナ') == 'ランプータン'
+    assert rta_chart._egg_defender(mem, 'トウトウ') is None
+    assert rta_chart._drop_card(mem, 'ヴィーナス', 'ランプータン') is None
+    names = ['ヴィーナス', 'ロックフォール', 'ナストリーニ', 'アルテミス', 'ガスパチョ', 'デュオニソス', 'ゼウス']
+    able = rta_chart._egg_drop_senders(mem, names, 'ランプータン')
+    assert able and 'ヴィーナス' not in able
+    from docich.hanjuku_speedrun import hanjuku_reference as reference
+    for name in able:
+        kit = rta_chart._with_drop_card(mem, ['ブラッキー', 'クースカン', 'グリンボー'], name, 'ランプータン')
+        total = reference.egg_drop_prediction('ランプータン', name)['max_hp_sum']
+        assert reference.can_drop_egg(kit[0], total) and len(kit) <= 3
+    assert rta_chart._with_drop_card(mem, ['ブラッキー'], 'ヴィーナス', 'ランプータン') == ['ブラッキー']
+
+
+def test_the_order_against_a_known_egg_holder_carries_the_dropper(monkeypatch):
+    from docich.hanjuku_speedrun.hanjuku.strategy import routes
+    monkeypatch.setattr(rta_chart.chart_adjust, 'startable', lambda order, request: None)
+    monkeypatch.setattr(routes, 'order_allowed', lambda *a: True)
+    owned = ['アルマムーン', 'カバルッサ']
+    garrison = {'アルマムーン': ['どうし', 'アルテミス', 'ゼウス'], 'カバルッサ': ['ヴィーナス', 'ロックフォール']}
+    mem = {**memory(chapter=6, captured=['カバルッサ'],
+                    card_stock={'グリンボー': 90, 'ブラッキー': 86, 'クースカン': 77, 'フットバース': 27, 'イッテツーン': 5}),
+           'garrison': garrison, 'castle_defenders': {'オケアナ': {'chapter': 6, 'general': 'ランプータン'}}}
+    req = {'owned': owned, 'garrison': garrison, 'lost': [], 'chapter': 6}
+    orders = [o for o in rta_chart.arrange(mem, {}, req).values() if o['target'] == 'オケアナ']
+    assert orders and orders[0]['general'] == 'ロックフォール'
+    assert orders[0]['cards'][0] in ('フットバース', 'イッテツーン')
