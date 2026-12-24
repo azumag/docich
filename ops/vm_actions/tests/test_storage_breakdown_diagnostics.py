@@ -623,6 +623,29 @@ class StorageBreakdownTests(unittest.TestCase):
         for identity in names:
             self.assertNotIn(identity, encoded)
 
+    def test_sys_tmp_tree_crosstab_splits_one_to_seven_day_age_by_day(self):
+        sys_tmp = self.base / "tmp"
+        now = 1700000000
+        cases = (
+            ("alpha-one-Ab12cd", 1 * 86400, "1d_2d"),
+            ("beta-two-Zy98xw", 3 * 86400, "3d_4d"),
+            ("gamma-three-Qw12er", 6 * 86400, "6d_7d"),
+        )
+        for name, age, _bucket in cases:
+            directory = sys_tmp / name
+            self.write(directory / "payload.bin", 128)
+            stamp = now - age
+            for path in (directory / "payload.bin", directory):
+                os.utime(path, (stamp, stamp))
+
+        with patch.object(collector.time, "time", return_value=now):
+            census = collector._scan_sys_tmp_root_census(sys_tmp)
+
+        keys = set(census["other_dir_tree_crosstab"])
+        self.assertEqual(
+            keys,
+            {f"kebab_alnum_tail|lt_64k|{bucket}" for _name, _age, bucket in cases})
+
     def test_sys_tmp_tree_content_categories_dedupe_hardlinks_without_identity(self):
         sys_tmp = self.base / "tmp"
         first = sys_tmp / "alpha-one-Ab12cd"
@@ -847,6 +870,19 @@ class StorageBreakdownTests(unittest.TestCase):
         self.assertEqual(collector._sys_tmp_root_age_bucket(now - 86400, now), "1d_7d")
         self.assertEqual(collector._sys_tmp_root_age_bucket(now - 7 * 86400, now), "7d_30d")
         self.assertEqual(collector._sys_tmp_root_age_bucket(now - 30 * 86400, now), "gte_30d")
+
+        self.assertEqual(collector._sys_tmp_root_tree_age_bucket(now + 1, now), "future")
+        self.assertEqual(collector._sys_tmp_root_tree_age_bucket(now - 3599, now), "lt_1h")
+        self.assertEqual(collector._sys_tmp_root_tree_age_bucket(now - 3600, now), "1h_1d")
+        for day in range(1, 7):
+            self.assertEqual(
+                collector._sys_tmp_root_tree_age_bucket(now - day * 86400, now),
+                f"{day}d_{day + 1}d")
+            self.assertEqual(
+                collector._sys_tmp_root_tree_age_bucket(now - ((day + 1) * 86400 - 1), now),
+                f"{day}d_{day + 1}d")
+        self.assertEqual(collector._sys_tmp_root_tree_age_bucket(now - 7 * 86400, now), "7d_30d")
+        self.assertEqual(collector._sys_tmp_root_tree_age_bucket(now - 30 * 86400, now), "gte_30d")
 
         self.assertEqual(collector._sys_tmp_root_file_allocated_bucket(0), "zero")
         self.assertEqual(collector._sys_tmp_root_file_allocated_bucket(4095), "lt_4k")
@@ -1770,6 +1806,8 @@ class StorageSummaryTests(unittest.TestCase):
                          summary.SYS_TMP_ROOT_OTHER_FILE_FEATURES)
         self.assertEqual(frozenset(collector.SYS_TMP_ROOT_AGE_BUCKETS),
                          frozenset(summary.SYS_TMP_ROOT_AGE_BUCKETS))
+        self.assertEqual(frozenset(collector.SYS_TMP_ROOT_TREE_AGE_BUCKETS),
+                         frozenset(summary.SYS_TMP_ROOT_TREE_AGE_BUCKETS))
         self.assertEqual(frozenset(collector.SYS_TMP_ROOT_FILE_ALLOCATED_BUCKETS),
                          frozenset(summary.SYS_TMP_ROOT_FILE_ALLOCATED_BUCKETS))
         self.assertEqual(frozenset(collector.SYS_TMP_ROOT_DIR_ENTRY_BUCKETS),

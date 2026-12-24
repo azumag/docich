@@ -1337,6 +1337,19 @@ SYS_TMP_ROOT_AGE_BUCKETS = (
     "7d_30d",
     "gte_30d",
 )
+SYS_TMP_ROOT_TREE_AGE_BUCKETS = (
+    "future",
+    "lt_1h",
+    "1h_1d",
+    "1d_2d",
+    "2d_3d",
+    "3d_4d",
+    "4d_5d",
+    "5d_6d",
+    "6d_7d",
+    "7d_30d",
+    "gte_30d",
+)
 SYS_TMP_ROOT_FILE_ALLOCATED_BUCKETS = (
     "zero",
     "lt_4k",
@@ -1681,6 +1694,22 @@ def _sys_tmp_root_age_bucket(mtime, now):
     return "gte_30d"
 
 
+def _sys_tmp_root_tree_age_bucket(mtime, now):
+    age = now - mtime
+    if age < 0:
+        return "future"
+    if age < 3600:
+        return "lt_1h"
+    if age < 86400:
+        return "1h_1d"
+    for day in range(1, 7):
+        if age < (day + 1) * 86400:
+            return f"{day}d_{day + 1}d"
+    if age < 30 * 86400:
+        return "7d_30d"
+    return "gte_30d"
+
+
 def _sys_tmp_root_file_allocated_bucket(allocated_bytes):
     if allocated_bytes == 0:
         return "zero"
@@ -1957,7 +1986,8 @@ def _scan_sys_tmp_root_census(path, *, now=None):
                                    if tree_complete else "incomplete")
                     buckets = result["other_dir_tree_allocated_buckets"]
                     buckets[tree_bucket] = buckets.get(tree_bucket, 0) + 1
-                    tuple_key = f"{feature}|{tree_bucket}|{age_bucket}"
+                    tree_age_bucket = _sys_tmp_root_tree_age_bucket(st.st_mtime, now)
+                    tuple_key = f"{feature}|{tree_bucket}|{tree_age_bucket}"
                     crosstab = result["other_dir_tree_crosstab"]
                     item = crosstab.setdefault(
                         tuple_key, {"count": 0, "allocated_bytes": 0})
