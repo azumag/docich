@@ -1018,15 +1018,31 @@ def _chapter_start_count(count):
     return 6 if count is None else count
 
 
-# Owner 2026-12-24: spare cash is no reason to hire in the speedrun. One hire
-# takes 37 s; g1841 2-9 hired 16+ generals in one visit (10 minutes) toward 32
-# while chapter 3 had fought with ten. Chapter 12 keeps its gather-all plan.
+# Owner 2026-12-24: one hire takes 37 s, and g1841 2-9 hired 20 generals in one
+# visit toward 32 while chapter 3 had fought with ten. Hiring still pays: a
+# strong general we hold cannot serve the enemy (6 of 26 hires were strong) and
+# spare hands cover a stalled plan. So 12 are enough, spare cash grows the
+# roster to 20, and only a few of those extras are hired in one visit.
+# Chapter 12 keeps its gather-all plan.
 SPEEDRUN_GENERALS = 12
+SPEEDRUN_GENERALS_WITH_CASH = 20
+SPEEDRUN_EXTRA_HIRES = 5
 
 
 def _speedrun_general_cap(mem):
     from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
-    return SPEEDRUN_GENERALS if rta_chart.enabled() and mem.get('chapter') != 12 else None
+    if not rta_chart.enabled() or mem.get('chapter') == 12:
+        return None
+    gold = mem.get('gold')
+    return (SPEEDRUN_GENERALS_WITH_CASH if type(gold) is int and gold >= RECRUIT_BATCH_GOLD
+            else SPEEDRUN_GENERALS)
+
+
+def _speedrun_visit_hires(mem, count, need):
+    """Hires for one visit: up to the needed 12, or a few beyond them."""
+    if _speedrun_general_cap(mem) is None:
+        return need
+    return min(need, max(SPEEDRUN_GENERALS - count, SPEEDRUN_EXTRA_HIRES))
 
 
 def _recruit_target(mem):
@@ -1453,7 +1469,8 @@ def _prioritise_recruit(mem, shop, gold):
         return
     shop['recruit_budget_version'] = 2
     shop['recruit_priority'] = True
-    need = shortage['target'] - shortage['count_lower_bound']
+    need = _speedrun_visit_hires(mem, shortage['count_lower_bound'],
+                                 shortage['target'] - shortage['count_lower_bound'])
     chapter_start_boost = _is_chapter_start_recruit_boost(mem, gold)
     from docich.hanjuku_speedrun.hanjuku.os_layer.roster import MAX_GENERALS
     if shortage['target'] >= MAX_GENERALS:

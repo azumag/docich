@@ -14,8 +14,21 @@ def test_the_speedrun_hires_no_more_than_it_fights_with(monkeypatch, chapter, wa
 def test_a_full_speedrun_roster_does_not_hire_for_soldiers(monkeypatch):
     monkeypatch.setenv(rta_chart.ENV, '1')
     monkeypatch.setattr(economy, '_uncapped_recruit_target', lambda mem: 32)
-    monkeypatch.setattr(economy, '_recruit_headcount', lambda mem: (12, True, []))
+    monkeypatch.setattr(economy, '_recruit_headcount', lambda mem: (20, True, []))
     mem = {'chapter': 3, 'gold': 2000, 'soldiers_seen': 10, '_records': []}
     shop = {'key': '2-9', 'recruit': 'check'}
     assert economy._stop_unneeded_recruit(mem, shop)
     assert shop['recruit'] == 'not_needed'
+
+
+@pytest.mark.parametrize('count,gold,hires', [
+    (4, 1500, 8),       # the needed twelve come in one visit
+    (10, 1500, 5), (17, 1500, 3), (20, 1500, None), (12, 900, None)])
+def test_spare_cash_adds_a_few_generals_a_month(monkeypatch, count, gold, hires):
+    monkeypatch.setenv(rta_chart.ENV, '1')
+    monkeypatch.setattr(economy, '_uncapped_recruit_target', lambda mem: 32)
+    monkeypatch.setattr(economy, '_recruit_headcount', lambda mem: (count, True, []))
+    mem = {'chapter': 3, 'gold': gold, 'soldiers_seen': 100, 'month': '2-9', '_records': []}
+    shop = {'key': '2-9', 'recruit': 'pending', 'soldiers': 0, 'merchant_done': True, 'items': []}
+    economy._prioritise_recruit(mem, shop, gold)
+    assert (shop.get('recruit_batch') or {}).get('initial') == hires
