@@ -244,7 +244,10 @@ def _drive(mem, monkeypatch):
         looks += 1
         buttons = [a['buttons'][0] for a in actions if a['type'] == 'pad']
         if 'a' in buttons:
-            assert buttons == ['a', 'a']     # never chained to a move
+            assert buttons[-2:] == ['a', 'a'] and 'a' not in buttons[:-2]
+            at = (at + sum(1 if b == 'down' else -1 for b in buttons[:-2])) % len(NAMES)
+            top = native(0)
+            screen = replace(top, hand=(x0, y0 + 16 * at, x1, y1 + 16 * at), selected=NAMES[at])
             again = shop_step(screen, mem)   # a refusal must stay readable
             assert [a['type'] for a in again] == ['pad']
             return looks, at

@@ -382,6 +382,16 @@ def bargain_spendable(mem, shop, header, *, rich=False):
     return max(0, min(_caps(shop, header)[0] - spent, funds))
 
 
+# The speedrun leaves a kind alone once it holds this many, so the monthly cash
+# buys a lot of one or two short kinds instead of one copy each of four.
+SPEEDRUN_STOCK = 20
+
+
+def _speedrun():
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    return rta_chart.enabled()
+
+
 def merchant_card_spendable(mem, shop, header, name, price):
     """Chart purchases keep their old gate; extras recheck the stricter one."""
     extras = shop.get('bargain_cards', [])
@@ -421,7 +431,7 @@ def merchant_card_spendable(mem, shop, header, name, price):
                   if name in (shop.get('rich_random_cards') or []) else room)
     elif _cheap_unbounded(shop, header) and held(mem, name) is not None:
         copies = max(0, min(copy_cap - used, room))
-    elif cheap_vendor and (held(mem, name) or 0) >= BARGAIN_TARGETS[name] * factor:
+    elif (cheap_vendor or _speedrun()) and (held(mem, name) or 0) >= BARGAIN_TARGETS[name] * factor:
         # The plan buys surplus past the stock target up to the monthly cap;
         # clamping it to the target here split one half-price lot of 8 into 2s.
         copies = max(0, min(copy_cap - used, room))
@@ -702,6 +712,8 @@ def plan_bargains(mem, shop, header, *, listed=None):
             if name in queued or (name in bought and not cheap_pass):
                 continue  # chart quantities and already-attempted purchases stay untouched
             count = held(mem, name)
+            if count is not None and count >= SPEEDRUN_STOCK and _speedrun():
+                continue
             unknown_stock = count is None
             if unknown_stock:
                 if listed is None:
