@@ -160,6 +160,7 @@ SYS_TMP_ROOT_OTHER_FILE_FEATURES = frozenset({
     "other_extension",
 })
 SYS_TMP_ROOT_FEATURE_RANK_LIMIT = 3
+SYS_TMP_ROOT_CROSSTAB_RANK_LIMIT = 3
 SYS_TMP_ROOT_AGE_BUCKETS = (
     "future",
     "lt_1h",
@@ -444,6 +445,37 @@ def render(data):
         for bucket in SYS_TMP_ROOT_DIR_TREE_ALLOCATED_BUCKETS:
             parts.append(
                 f"sys_tmp_root_other_dir_tree_alloc_{bucket}={_uint_value(tree_sizes.get(bucket))}")
+        crosstab = root_census.get("other_dir_tree_crosstab")
+        crosstab = crosstab if isinstance(crosstab, dict) else {}
+        tuples = []
+        fixed_features = SYS_TMP_ROOT_OTHER_DIR_FEATURES
+        for key, item in crosstab.items():
+            if not isinstance(key, str) or not isinstance(item, dict):
+                continue
+            fields = key.split("|")
+            if len(fields) != 3:
+                continue
+            feature, size_bucket, age_bucket = fields
+            if (feature not in fixed_features
+                    or size_bucket not in SYS_TMP_ROOT_DIR_TREE_ALLOCATED_BUCKETS
+                    or age_bucket not in SYS_TMP_ROOT_AGE_BUCKETS):
+                continue
+            count = _uint(item, "count")
+            allocated = _uint(item, "allocated_bytes")
+            if count:
+                tuples.append((key, count, allocated))
+        tuples.sort(key=lambda item: (-item[2], -item[1], item[0]))
+        distinct = _uint(root_census, "other_dir_tree_crosstab_distinct")
+        parts.append(f"sys_tmp_root_other_dir_tree_tuple_distinct={distinct}")
+        rank = 0
+        for key, count, allocated in tuples[:SYS_TMP_ROOT_CROSSTAB_RANK_LIMIT]:
+            rank += 1
+            parts.append(f"sys_tmp_root_other_dir_tree_tuple{rank}={key}")
+            parts.append(f"sys_tmp_root_other_dir_tree_tuple{rank}_count={count}")
+            parts.append(f"sys_tmp_root_other_dir_tree_tuple{rank}_bytes={allocated}")
+        parts.append(f"sys_tmp_root_other_dir_tree_tuple_ranked={rank}")
+        parts.append(
+            f"sys_tmp_root_other_dir_tree_tuple_omitted={max(0, distinct - rank)}")
         parts.append(
             f"sys_tmp_root_other_dir_tree_scan_entries={_uint(root_census, 'tree_scan_entries')}")
 

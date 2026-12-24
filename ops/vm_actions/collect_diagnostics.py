@@ -1363,6 +1363,7 @@ SYS_TMP_ROOT_DIR_TREE_ALLOCATED_BUCKETS = (
 )
 SYS_TMP_ROOT_DIR_TREE_SCAN_TOTAL_ENTRIES = 50000
 SYS_TMP_ROOT_DIR_TREE_SCAN_PER_DIR_ENTRIES = 5000
+SYS_TMP_ROOT_DIR_CROSSTAB_KEEP = 12
 _SYS_TMP_UUID_LIKE_RE = re.compile(
     r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-"
     r"[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\Z")
@@ -1557,6 +1558,9 @@ def _scan_sys_tmp_root_census(path, *, now=None):
     explicitly the root entry mtime, not a recursive newest-file scan.
     ``scan_complete`` describes the root enumeration; truncated or unreadable
     per-tree measurements land in the fixed ``incomplete`` bucket instead.
+    The feature/size/age cross-tab is an aggregate fixed-vocabulary histogram,
+    not a per-root row. Only the byte-heaviest combinations are retained, while
+    ``other_dir_tree_crosstab_distinct`` remains the exact distinct count.
     """
     result = {"scan_complete": True,
               "total_count": 0,
@@ -1570,6 +1574,8 @@ def _scan_sys_tmp_root_census(path, *, now=None):
               "other_file_allocated_buckets": {},
               "other_dir_entry_buckets": {},
               "other_dir_tree_allocated_buckets": {},
+              "other_dir_tree_crosstab": {},
+              "other_dir_tree_crosstab_distinct": 0,
               "tree_scan_entries": 0}
     now = time.time() if now is None else now
     remaining_tree_entries = SYS_TMP_ROOT_DIR_TREE_SCAN_TOTAL_ENTRIES
@@ -1601,9 +1607,9 @@ def _scan_sys_tmp_root_census(path, *, now=None):
                     feature = _sys_tmp_root_other_dir_feature(entry.name)
                     features = result["other_dir_features"]
                     features[feature] = features.get(feature, 0) + 1
-                    bucket = _sys_tmp_root_age_bucket(st.st_mtime, now)
+                    age_bucket = _sys_tmp_root_age_bucket(st.st_mtime, now)
                     buckets = result["other_dir_mtime_age_buckets"]
-                    buckets[bucket] = buckets.get(bucket, 0) + 1
+                    buckets[age_bucket] = buckets.get(age_bucket, 0) + 1
                     bucket = _sys_tmp_root_dir_entry_bucket(entry.path)
                     buckets = result["other_dir_entry_buckets"]
                     buckets[bucket] = buckets.get(bucket, 0) + 1
@@ -1620,10 +1626,16 @@ def _scan_sys_tmp_root_census(path, *, now=None):
                     if not tree_complete:
                         incomplete = result["other_dir_feature_tree_incomplete"]
                         incomplete[feature] = incomplete.get(feature, 0) + 1
-                    bucket = (_sys_tmp_root_dir_tree_allocated_bucket(tree_allocated)
-                              if tree_complete else "incomplete")
+                    tree_bucket = (_sys_tmp_root_dir_tree_allocated_bucket(tree_allocated)
+                                   if tree_complete else "incomplete")
                     buckets = result["other_dir_tree_allocated_buckets"]
-                    buckets[bucket] = buckets.get(bucket, 0) + 1
+                    buckets[tree_bucket] = buckets.get(tree_bucket, 0) + 1
+                    tuple_key = f"{feature}|{tree_bucket}|{age_bucket}"
+                    crosstab = result["other_dir_tree_crosstab"]
+                    item = crosstab.setdefault(
+                        tuple_key, {"count": 0, "allocated_bytes": 0})
+                    item["count"] += 1
+                    item["allocated_bytes"] += tree_allocated
                 elif shape == "other_file":
                     feature = _sys_tmp_root_other_file_feature(entry.name)
                     features = result["other_file_features"]
@@ -1636,6 +1648,13 @@ def _scan_sys_tmp_root_census(path, *, now=None):
                     buckets[bucket] = buckets.get(bucket, 0) + 1
     except OSError:
         result["scan_complete"] = False
+    crosstab = result["other_dir_tree_crosstab"]
+    ranked = sorted(
+        crosstab.items(),
+        key=lambda item: (-item[1]["allocated_bytes"], -item[1]["count"], item[0]))
+    result["other_dir_tree_crosstab_distinct"] = len(ranked)
+    result["other_dir_tree_crosstab"] = dict(
+        ranked[:SYS_TMP_ROOT_DIR_CROSSTAB_KEEP])
     return result
 
 
