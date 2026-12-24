@@ -97,7 +97,7 @@ def test_poll_asks_once_and_waits_for_votes(tmp_path):
     assert result == {'action': 'poll_created', 'poll_id': 'poll-1'}
     assert client.created == [(stalemate_poll.QUESTION,
                                stalemate_poll.CHOICES, stalemate_poll.DURATION_S)]
-    assert [text for text, _ in chats] == [stalemate_poll.QUESTION]
+    assert [text for text, _ in chats] == [stalemate_poll.QUESTION + '（投票は10分間）']
     state = json.loads((tmp_path / stalemate_poll.FILE).read_text())
     assert (state['mode'], state['status'], state['poll_id']) == (
         'poll', 'active', 'poll-1')
@@ -219,8 +219,8 @@ def test_unreadable_active_poll_falls_back_after_grace(tmp_path):
     client.list_error = APIError('transport')
     assert tick(tmp_path, run_state(), client, now=1010) == {
         'action': 'waiting', 'error': 'transport'}
-    # deadline = 1000 + 120 + 15 = 1135; read give-up adds 120 seconds.
-    assert tick(tmp_path, run_state(), client, now=1256) == {
+    # deadline = 1000 + 600 + 15 = 1615; read give-up adds 120 seconds.
+    assert tick(tmp_path, run_state(), client, now=1736) == {
         'action': 'cutoff', 'fallback': True, 'reason': 'poll_unreadable'}
 
 
