@@ -63,6 +63,8 @@ def advance(data, mem, records) -> list:
     """Record the stages this observation reached first; return their kinds."""
     from docich.hanjuku_speedrun import hanjuku_chart as chart
     from docich.hanjuku_speedrun import hanjuku_reference as reference
+    from docich.hanjuku_speedrun.hanjuku.strategy.orders import _site_king_down
+    from docich.hanjuku_speedrun.hanjuku_map_sources import SEASON_KINGS
     chapter = mem.get('chapter')
     if type(chapter) is not int or chapter not in chart.BOSSES:
         return []
@@ -96,12 +98,21 @@ def advance(data, mem, records) -> list:
         row['open'] = True
         reached.append('barrier')
 
+    readings = []
     if seen and seen.get('tick') != row['boss_tick']:
-        name, hp = seen.get('monster'), seen.get('hp')
-        boss = name in chart.BOSSES.values() or reference.is_boss_target(name)
+        readings.append((seen.get('monster'), seen.get('hp'), seen.get('castle')))
+    battle = mem.get('battle')
+    if chapter == 4 and isinstance(battle, dict) and battle.get('panel') == 'season_king_stack':
+        # The fight itself: boss_hp_seen only holds what a king opened with.
+        readings.append((battle.get('enemy'), battle.get('enemy_hp'), battle.get('castle')))
+    for name, hp, castle in readings:
+        # A season king is a boss whose damage stays, like any other (g1841
+        # 2026-12-24: two kings beaten and two worn down counted as nothing).
+        boss = name in chart.BOSSES.values() or reference.is_boss_target(name) or (
+            chapter == 4 and name in SEASON_KINGS)
         # Anyone met inside the boss castle proves the entry; only the boss's
         # own HP is known to stay lost.
-        key = name if boss else 'entry' if chart.is_boss_castle(seen.get('castle')) else None
+        key = name if boss else 'entry' if chart.is_boss_castle(castle) else None
         if key is not None and type(hp) is int and hp > 0:
             top, step = row['bosses'].get(key, (hp, -1))
             top = max(top, hp)
@@ -110,7 +121,10 @@ def advance(data, mem, records) -> list:
                 reached.append('boss' if step < 0 else 'boss_hp')
             row['bosses'][key] = [top, max(step, now)]
 
-    kings = len(mem.get('boss_victories') or {})
+    # A king's fall is mostly known from its site's marker, not from a battle
+    # result: count what the bot itself treats as beaten.
+    kings = max(len(mem.get('boss_victories') or {}),
+                sum(_site_king_down(mem, site) for site in chart.boss_sites(4)) if chapter == 4 else 0)
     if kings > row['kings']:
         row['kings'] = kings
         reached.append('season_king')
