@@ -1380,6 +1380,8 @@ SYS_TMP_RANDOM_TAIL_RANK_LIMIT = 3
 SYS_TMP_OPENCODE_LAYOUTS = {
     "home_xdg": (".local", "share", "opencode"),
     "xdg_root": ("opencode",),
+    "nested_home_xdg": ("home", ".local", "share", "opencode"),
+    "nested_xdg_root": ("home", "opencode"),
 }
 _SYS_TMP_UUID_LIKE_RE = re.compile(
     r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-"

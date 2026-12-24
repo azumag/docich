@@ -1840,11 +1840,12 @@ tree数・allocated bytes・`json_like` file数/bytes・incomplete tree数も ag
 
 さらに unknown tree が temporary HOME または XDG data root として使われた場合に現れる固定 OpenCode layout
 （`<tree>/.local/share/opencode/storage/session_diff` は `home_xdg`、`<tree>/opencode/storage/session_diff` は
-`xdg_root`）だけを structural fingerprint として数えます。symlinked layout component はたどらず、
+`xdg_root`、`<tree>/home/.local/share/opencode/storage/session_diff` は `nested_home_xdg`、
+`<tree>/home/opencode/storage/session_diff` は `nested_xdg_root`）だけを structural fingerprint として数えます。symlinked layout component はたどらず、
 session filenameやfile bodyは読みません。direct regular fileの allocated bytesと、そのうち exact `.json` の
 file数/bytesだけを fixed layout ごとに aggregate し、alert context ではbyte順の2件だけを
 `sys_tmp_opencode_layout<N>` / `_trees` / `_bytes` / `_json_files` / `_json_bytes` / `_incomplete`
-として投影します。これは OpenCode 系一時homeの存在証拠であって、呼び出し元cornerやmodelの証明ではありません。
+として投影します（最大4件）。これは OpenCode 系一時homeの存在証拠であって、呼び出し元cornerやmodelの証明ではありません。
 
 ### `/tmp` reviewed artifact pre-candidates（#7108）
 

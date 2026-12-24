@@ -168,8 +168,8 @@ SYS_TMP_RANDOM_TAIL_FEATURES = frozenset({
     "no_random_tail",
 })
 SYS_TMP_RANDOM_TAIL_RANK_LIMIT = 3
-SYS_TMP_OPENCODE_LAYOUTS = frozenset({"home_xdg", "xdg_root"})
-SYS_TMP_OPENCODE_LAYOUT_RANK_LIMIT = 2
+SYS_TMP_OPENCODE_LAYOUTS = frozenset({"home_xdg", "xdg_root", "nested_home_xdg", "nested_xdg_root"})
+SYS_TMP_OPENCODE_LAYOUT_RANK_LIMIT = 4
 SYS_TMP_ROOT_JSON_EXTENSIONS = ("json", "jsonl", "ndjson")
 SYS_TMP_ROOT_AGE_BUCKETS = (
     "future",
