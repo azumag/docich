@@ -10949,6 +10949,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2231-speedrun-king-progress",
             "hanjuku-chart-v2232-speedrun-fight-stall",
             "hanjuku-chart-v2233-speedrun-stuck-text-advance",
+            "hanjuku-chart-v2234-speedrun-chapter-review",
             "hanjuku-chart-v2176-recall-arrival-read",
             "hanjuku-chart-v2175-zero-power-skills",
             "hanjuku-chart-v2159-dark-eggman-melee",

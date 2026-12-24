@@ -438,7 +438,8 @@ def confirm_split(timer, records, now_ms, end_index, source):
             and _text(prior.get('attempt_id')) == attempt_id
             and prior_ms == segment_ms
         )
-        if prior_ms is None or segment_ms < prior_ms or already_applied:
+        first = prior_ms is None
+        if first or segment_ms < prior_ms or already_applied:
             verdict = 'gold'
         elif pb_ms is None:
             verdict = 'white'
@@ -461,6 +462,8 @@ def confirm_split(timer, records, now_ms, end_index, source):
         'source': source,
         'merged': merged,
     }
+    if not merged and first:
+        split['first'] = True        # a first time is not a record that was beaten
     timer.setdefault('splits', []).append(split)
     timer['current_index'] = end + 1
     timer['heartbeat_at_ms'] = now

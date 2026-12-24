@@ -148,7 +148,7 @@ def compose_split(split) -> str | None:
     tail = ''
     # A merged range has no individual times, so it can never be a best.
     if not merged and split.get('verdict') == 'gold':
-        tail += '区間ベスト更新です。'
+        tail += 'この章の初めての記録です。' if split.get('first') is True else '区間ベスト更新です。'
     phrase = _pb_phrase(split.get('delta_ms'))
     if phrase:
         tail += phrase
