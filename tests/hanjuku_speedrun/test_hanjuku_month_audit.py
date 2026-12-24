@@ -5965,3 +5965,49 @@ def test_the_render_names_the_previous_month_when_present(runtime_dir):
     previous_line = body.index('- 前月: ')
     assert previous_line > month_line
     assert '12-4' in body and '観測 900回' in body
+
+
+def _battle_row(decision, general, *, step='A:1:boss', at=1100.0, metric=None):
+    return {'decision': decision, 'general': general, 'chart_step': step, 'at': at,
+            'observed_metric': metric or {'ally_hp': 12, 'enemy_hp': 30},
+            'reason': 'test'}
+
+
+def test_boss_entry_mismatched_battle_rows_are_counted(runtime_dir):
+    # docich#7897: 窓内に将軍の合わない戦闘行だけがあるとき、battle_rows は0のまま
+    # でも mismatched に数えられ、起票本文で「戦闘なし」と「帰属ミスマッチ」を分けられる。
+    value = state(5, '3-4', 10)
+    value['policy']['egg_uses'] = {'アテナ': 4}
+    audit.observe(runtime_dir, audit.capture(value), value, [_boss_entry('アテナ')],
+                  now=1000)
+    audit.observe(runtime_dir, audit.capture(value), value,
+                  [_battle_row('battle_start', 'ミルフィーユ', step='4-B4', at=1100.0)],
+                  now=1100)
+    audit.observe(runtime_dir, audit.capture(value), value, [],
+                  now=1000 + audit.BOSS_ENTRY_EGG_WINDOW_SECONDS + 1)
+    record = [r for r in audit.load_incidents(runtime_dir)
+              if r.get('kind') == 'boss_entry_eggs_unused'][0]
+    event = record['battle_event']
+    assert event['battle_rows'] == 0
+    assert event['battle_rows_mismatched'] == 1
+    assert event['battle_rows_mismatched_samples'][0]['general'] == 'ミルフィーユ'
+    rendered = audit.render(record)
+    assert '帰属の合わない窓内の戦闘行: 1件' in rendered
+    assert 'ミルフィーユ' in rendered
+
+
+def test_boss_entry_matching_battle_row_is_not_mismatched(runtime_dir):
+    value = state(5, '3-4', 10)
+    value['policy']['egg_uses'] = {'アテナ': 4}
+    audit.observe(runtime_dir, audit.capture(value), value, [_boss_entry('アテナ')],
+                  now=1000)
+    audit.observe(runtime_dir, audit.capture(value), value,
+                  [_battle_row('battle_start', 'アテナ', at=1100.0)], now=1100)
+    audit.observe(runtime_dir, audit.capture(value), value, [],
+                  now=1000 + audit.BOSS_ENTRY_EGG_WINDOW_SECONDS + 1)
+    record = [r for r in audit.load_incidents(runtime_dir)
+              if r.get('kind') in ('boss_entry_eggs_unused', 'boss_entry_panel_unread')][0]
+    event = record['battle_event']
+    assert event['battle_rows'] == 1
+    assert event['battle_rows_mismatched'] == 0
+    assert '帰属の合わない窓内の戦闘行: 0件' in audit.render(record)
