@@ -100,6 +100,8 @@ cleanup の成功・対象の不存在・すべての読み取りの成功を保
               "duplicates": [], "zombies": [], "stale_pid_files": [],
               "unregistered": [], "required_down": [], "required_stale": [], "details": {},
               "chat_worker": {"pid": 1234, "alive": true, "stale_pid_file": false}},
+  "worker_severity_summary": {"required_down_categories": {"radio": 0},
+                              "required_stale_categories": {"radio": 0}},
   "semantic_decision": {"present": true, "readable": true,
                         "comment_classifier_backend": "jev", "backend": "jev",
                         "route": "direct", "requested_model": "jev-1.13.0",
@@ -915,6 +917,9 @@ cooldown付き guard（`ops/vm_actions/shared_overlay_memory_guard.py`）が担�
   `details` の外側**（`workers.chat_worker` の `pid`/`alive`/`stale_pid_file`）にも出す。
   分類器のproviderを切り替えるowner（#2301）が置換前後を比較するために必要で、
   PID・生存・pid fileのstaleはsecretではなく、`webui.main_pid` と同じ扱い。
+  `workers` 全体が hard ceiling で落ちても severity trigger の意味が失われないよう、
+  required down/stale だけは worker 名を含まない固定category countとして
+  top-level `worker_severity_summary` にも複写し、hard ceiling fallbackから保護する。
 - webui: `docich-webui.service` の固定 projection と「配信 UI がデプロイ済み UI と一致するか」の観測。
   `unit_file`（unit ファイル有無）、`unit_active` / `unit_enabled`（`systemctl --user is-active /
   is-enabled`）、`main_pid` / `n_restarts`（`systemctl --user show`、再起動ループの検出用）、

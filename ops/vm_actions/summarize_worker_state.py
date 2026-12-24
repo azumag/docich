@@ -83,6 +83,20 @@ def summarize_worker_state(data):
         bucket = category if category in required_down else "other"
         required_down[bucket] += 1
 
+    # ``workers`` can be hard-ceiling dropped while severity triggers are
+    # deliberately preserved. The collector duplicates this tiny fixed-category
+    # aggregate outside that section, so the public alert can still name which
+    # worker family was down instead of showing a trigger next to zeroes.
+    severity_summary = data.get("worker_severity_summary")
+    required_down_categories = (
+        severity_summary.get("required_down_categories")
+        if isinstance(severity_summary, dict) else None
+    )
+    if isinstance(required_down_categories, dict):
+        values = {category: _count(required_down_categories, category)
+                  for category in WORKER_CATEGORIES}
+        required_down.update(values)
+
     paused = {category: 0 for category in WORKER_CATEGORIES}
     stale = {category: 0 for category in WORKER_CATEGORIES}
     for worker_name, category in CATEGORY_BY_NAME.items():

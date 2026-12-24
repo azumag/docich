@@ -252,7 +252,7 @@ _HARD_DROP_ORDER = ("corners", "ai", "workers", "nethack_history",
 # the production envelope stays above the ceiling the 予想王 ledger can only be
 # observed from a run that happened to fit. ``prediction`` duplicates the same
 # already-bounded dicts under a key the whole-section drops never take away.
-_HARD_KEEP = ("meta", "prediction", "lawsim", "severity_triggers")
+_HARD_KEEP = ("meta", "prediction", "lawsim", "severity_triggers", "worker_severity_summary")
 # Fixed tokens that let a reduced ``hanjuku_tactical`` section still say why
 # its detail is missing (live status otherwise collapses every cause into
 # ``output_omitted``: g1163 2026-11-14 13:38 could not tell a stopped game
@@ -5706,6 +5706,8 @@ def _collect_workers(soren, now):
     stale_pid_files = []
     unregistered = []
     pause_ownership = {key: 0 for key in PAUSE_OWNERS}
+    required_down_categories = {}
+    required_stale_categories = {}
     paused_categories = {}
     stale_categories = {}
     unregistered_health = {key: 0 for key in UNREGISTERED_HEALTH}
@@ -5713,6 +5715,9 @@ def _collect_workers(soren, now):
     details = {}
     seen_pids = {}
     for name, is_required, category, pid_rel, _kind in WORKERS:
+        if is_required:
+            required_down_categories[category] = 0
+            required_stale_categories[category] = 0
         paused_categories[category] = 0
         stale_categories[category] = 0
     for name, is_required, category, pid_rel, _kind in WORKERS:
@@ -5729,12 +5734,16 @@ def _collect_workers(soren, now):
         if stale:
             stale_pid_files.append(name)
             stale_categories[category] += 1
+            if is_required:
+                required_stale_categories[category] += 1
         if is_paused:
             paused.append(name)
             pause_ownership[pause_owner] += 1
             paused_categories[category] += 1
         elif not alive:
             stopped.append(name)
+            if is_required:
+                required_down_categories[category] += 1
         if alive:
             seen_pids.setdefault(pid, []).append(name)
         details[name] = {
@@ -5807,6 +5816,8 @@ def _collect_workers(soren, now):
         "stopped": sorted(stopped),
         "paused": sorted(paused),
         "pause_ownership": pause_ownership,
+        "required_down_categories": required_down_categories,
+        "required_stale_categories": required_stale_categories,
         "paused_categories": paused_categories,
         "stale_categories": stale_categories,
         "duplicates": sorted(duplicates),
@@ -23525,6 +23536,13 @@ def main(argv):
         # and not a config/state_dir value (#2578: reboot-persistent evidence).
         "host_metrics": _collect_host_metrics(_host_metrics_home(), now),
         "workers": workers,
+        # Tiny fixed-category severity evidence, duplicated outside ``workers``
+        # because that larger section can be hard-ceiling dropped while the
+        # severity trigger intentionally survives. Names never appear here.
+        "worker_severity_summary": {
+            "required_down_categories": dict(workers.get("required_down_categories") or {}),
+            "required_stale_categories": dict(workers.get("required_stale_categories") or {}),
+        },
         "lifecycle_pause": lifecycle_pause,
         "supervisor_identity": _collect_supervisor_identity(soren, meta.get("soren_gitlink_sha")),
         "semantic_decision": _collect_semantic_decision(workers),

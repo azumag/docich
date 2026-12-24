@@ -167,6 +167,23 @@ class HardCeilingTests(unittest.TestCase):
         self.assertEqual(stub["budget_exhausted_components"]["radio_prepass"], 3)
         self.assertNotIn("unreduced_detail", stub)
 
+    def test_worker_severity_summary_survives_workers_hard_ceiling_drop(self):
+        workers = {
+            "details": {},
+            "required_down": ["radio_worker"],
+            "unreduced_detail": "x" * 60000,
+        }
+        summary = {
+            "required_down_categories": {"radio": 1},
+            "required_stale_categories": {},
+        }
+        payload = self._assert_bounded(production_scale_payload(
+            workers=workers,
+            worker_severity_summary=summary,
+        ))
+        self.assertEqual(payload["workers"]["status"], "output_omitted")
+        self.assertEqual(payload["worker_severity_summary"], summary)
+
     def test_a_normal_envelope_is_left_alone(self):
         # The guarantee must not fire on the production envelope: measured
         # 50,280 B, it sits under the 56 KiB ceiling and every corner
