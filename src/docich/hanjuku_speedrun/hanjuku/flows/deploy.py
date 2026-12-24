@@ -2686,6 +2686,9 @@ def _observe_garrison(screen, mem, order, *, complete=True):
             from docich.hanjuku_speedrun.hanjuku.strategy import routes
             routes.observed_roster(mem, castle, present)
         settle_launch_probes_from_roster(mem, castle, present, complete=False)
+        from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+        if present and rta_chart.reads_stops(mem) and castle in _owned(mem):
+            _continue_transit_sorties(mem, castle, present)     # a name on the page is there
         return
     # Display-only evidence: decisions never consult this wall-clock field.
     _world(mem).setdefault('garrison_observed_at', {})[castle] = time.time()

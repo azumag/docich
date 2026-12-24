@@ -355,7 +355,8 @@ def hands_off(mem, order) -> bool:
         # after another on the road and nobody known to follow them.
         return (param(mem, 'hold_checks', False)
                 and not (order.get('roster_probe') is True and order.get('source') is not None
-                         and order.get('source') == hidden_army(mem)))
+                         and (order.get('source') == hidden_army(mem)
+                              or reads_stops(mem) and str(order.get('note') or '').endswith(ARRIVAL_NOTE))))
     return (order.get('purpose') == 'move' and param(mem, 'hold_moves', False)
             and not ((mem.get('chapter') or 0) >= FOLLOW_FROM
                      and str(order.get('note') or '').startswith('チャート')))
@@ -476,8 +477,26 @@ def _wave_guarded(mem, orders, garrison):
     return orders
 
 
+ARRIVAL_NOTE = 'の将軍一覧を読んで到着を確認する'
+
+
+def reads_stops(mem) -> bool:
+    """Whether castles where a march may have stopped are read while others march."""
+    return active(mem) and (mem.get('chapter') or 0) >= FOLLOW_FROM and not _road_chapter(mem)
+
+
+def _road_chapter(mem) -> bool:
+    from docich.hanjuku_speedrun.hanjuku.strategy import routes
+    return routes.is_road(mem.get('chapter') or 0)
+
+
 def _arrival_probe(mem, owned):
     """Read the list of a castle an army marched on before it became ours.
+
+    A march also ends without a word at our own castle on its way. Chapter 5
+    seed 1 (2026-12-24) sent twelve armies through カルーン and バスカビル; no
+    list but the one at home was read after observation 600, and the next
+    attack battle was 3200 observations away.
 
     Nothing announces that arrival, and the stale-list rereads try every other
     castle first (g1841: six lists before スペンソニア, where ゼウス stood).
@@ -487,15 +506,24 @@ def _arrival_probe(mem, owned):
     asked, now = mem.get('arrival_probe_tick') or {}, int(mem.get('tick') or 0)
     for sortie in _sorties(mem).values():
         castle = sortie.get('target') if isinstance(sortie, dict) else None
+        if castle is not None and castle not in owned and reads_stops(mem):
+            castle = chart.march_blocker(mem.get('chapter'), sortie.get('source'), castle, owned)
         if (castle not in owned or sortie.get('status') != 'en_route'
                 or sortie.get('purpose') == 'house'
                 or sortie.get('general') in marches(mem)
                 or type(asked.get(castle)) is int and 0 <= now - asked[castle] < routes.PROBE_INTERVAL):
             continue
+        site = chart.boss_castle(mem.get('chapter') or 0)
+        if not param(mem, 'boss_only', False):
+            open_sites = [c for c in chart.castles(mem.get('chapter') or 0)
+                          if c not in owned and not chart.is_boss_castle(c) and routes.allowed(mem, castle, c)]
+            site = min(open_sites, key=lambda c: (_cells(mem.get('chapter') or 0, castle, c), c), default=None)
+        if site is None:
+            continue
         return {'general': chart_adjust.PROBE_GENERAL, 'source': castle,
-                'target': chart.boss_castle(mem.get('chapter') or 0), 'cards': [], 'after': None,
+                'target': site, 'cards': [], 'after': None,
                 'purpose': 'attack', 'source_probe': True, 'roster_probe': True,
-                'note': f'暫定: {castle}の将軍一覧を読んで到着を確認する'}
+                'note': f'暫定: {castle}{ARRIVAL_NOTE}'}
     return None
 
 
@@ -758,7 +786,7 @@ def arrange(mem, candidates, request) -> dict:
                     *(o for o in rest if o.get('roster_probe') is not True)]
             if probe_first:
                 hidden_probe, rest = rest[0], rest[1:]
-    if boss_only and not sends:
+    if boss_only and not sends or reads_stops(mem):
         probe = _arrival_probe(mem, owned)
         if probe is not None:
             rest = [probe, *(o for o in rest if o.get('source') != probe['source']
