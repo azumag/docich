@@ -166,3 +166,18 @@ def test_the_hero_is_not_left_alone_at_home_in_the_last_chapters():
     home = {'アルマムーン': [NAME, 'チキータ', 'サフラン', 'ローズマリー', 'ビーツ']}
     orders = rta_chart.arrange(memory(chapter=10), {}, request(home, chapter=10)).values()
     assert len([o for o in orders if o['source'] == 'アルマムーン' and o.get('roster_probe') is not True]) == 2
+
+
+def test_one_general_at_the_gate_of_chapter_nine_marches_on_the_boss(monkeypatch):
+    # He stood there for 1000 observations while the others walked up ten castles
+    # (trial 2026-12-24); from the same save he left at once and got through.
+    from docich.hanjuku_speedrun.hanjuku.strategy import orders
+    monkeypatch.setattr(orders, '_boss_target_unlocked', lambda order, mem: True)
+    monkeypatch.setattr(orders, '_boss_companion_source_wait_expired', lambda mem, order: True)
+    owned = [c for c in chart.castles(9) if not chart.is_boss_castle(c)]
+    mem = memory(chapter=9, captured=owned, rta_boss_open=9, world={'garrison': {'イデ！': ['バタール']}})
+    order = {'step': 'b', 'general': 'バタール', 'source': 'イデ！', 'target': 'ボス', 'purpose': 'attack',
+             'cards': [], 'after': None, 'note': 'チャート9-boss: '}
+    assert orders._ready(order, mem)
+    monkeypatch.setattr(rta_chart, 'active', lambda mem: False)
+    assert not orders._ready(order, mem)

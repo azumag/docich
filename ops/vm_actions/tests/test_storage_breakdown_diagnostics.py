@@ -15,6 +15,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 COLLECTOR = ROOT / "ops" / "vm_actions" / "collect_diagnostics.py"
 SUMMARIZER = ROOT / "ops" / "vm_actions" / "summarize_storage.py"
+ARTIFACT_SCANNER = ROOT / "ops" / "vm_actions" / "scan_sys_tmp_test_artifacts.py"
 
 
 def load_module(name, path):
@@ -26,6 +27,7 @@ def load_module(name, path):
 
 collector = load_module("storage_breakdown_tested", COLLECTOR)
 summary = load_module("summarize_storage_tested", SUMMARIZER)
+artifact_scanner = load_module("sys_tmp_artifact_scanner_tested", ARTIFACT_SCANNER)
 
 
 
@@ -562,6 +564,12 @@ class StorageBreakdownTests(unittest.TestCase):
         self.assertEqual(census["other_file_age_buckets"], {"lt_1h": 9})
         self.assertEqual(census["other_dir_entry_buckets"], {"one": 8})
         self.assertEqual(census["other_dir_tree_allocated_buckets"], {"lt_64k": 8})
+        self.assertEqual(
+            set(census["other_dir_feature_tree_bytes"]),
+            set(census["other_dir_features"]),
+        )
+        self.assertTrue(all(total > 0 for total in census["other_dir_feature_tree_bytes"].values()))
+        self.assertEqual(census["other_dir_feature_tree_incomplete"], {})
         self.assertEqual(census["tree_scan_entries"], 16)
         self.assertEqual(sum(census["other_file_allocated_buckets"].values()), 9)
         encoded = json.dumps(result)
@@ -639,6 +647,8 @@ class StorageBreakdownTests(unittest.TestCase):
 
         self.assertTrue(census["scan_complete"])
         self.assertEqual(census["other_dir_tree_allocated_buckets"], {"incomplete": 1})
+        self.assertEqual(census["other_dir_feature_tree_incomplete"], {"separated_simple": 1})
+        self.assertGreater(census["other_dir_feature_tree_bytes"]["separated_simple"], 0)
         self.assertEqual(census["tree_scan_entries"], 1)
 
     def test_sys_tmp_root_census_stays_complete_when_recursive_scan_caps(self):
@@ -1475,6 +1485,18 @@ class StorageSummaryTests(unittest.TestCase):
         for metric in summary.OPENCODE_ATTRIBUTION_METRICS:
             self.assertIn(f"opencode_attr_corner_{metric}=0", context)
 
+    def test_sys_tmp_test_artifact_regex_matches_reclaim_scanner(self):
+        self.assertEqual(collector.SYS_TMP_TEST_ARTIFACT_RE.pattern,
+                         artifact_scanner.DIRECT_RE.pattern)
+
+        pattern = artifact_scanner.DIRECT_RE.pattern
+        start = pattern.index("(broadcast-yield-test")
+        suffix = "-[A-Za-z0-9]{6}"
+        end = pattern.index(suffix, start) + len(suffix)
+        ephemeral = pattern[start:end]
+        helper = (ROOT / "ops" / "vm_actions" / "storage_reclaim_staged.sh").read_text()
+        self.assertIn(ephemeral, helper)
+
     def test_sys_tmp_shape_vocabulary_matches_between_collector_and_summarizer(self):
         self.assertEqual(frozenset(collector.SYS_TMP_FIXED_SHAPES),
                          summary.SYS_TMP_FIXED_SHAPES)
@@ -1595,6 +1617,16 @@ class StorageSummaryTests(unittest.TestCase):
                     "alnum_9_16": 1,
                     "not-a-fixed-feature": 99,
                 },
+                "other_dir_feature_tree_bytes": {
+                    "hidden": 900000,
+                    "kebab_alnum_tail": 700000,
+                    "alnum_9_16": 100000,
+                    "not-a-fixed-feature": 999999999,
+                },
+                "other_dir_feature_tree_incomplete": {
+                    "hidden": 1,
+                    "not-a-fixed-feature": 99,
+                },
                 "other_file_features": {
                     "log_like": 5,
                     "json_like": 3,
@@ -1628,6 +1660,16 @@ class StorageSummaryTests(unittest.TestCase):
         self.assertIn("sys_tmp_root_other_dir_feature2=hidden", context)
         self.assertIn("sys_tmp_root_other_dir_feature_ranked=3", context)
         self.assertIn("sys_tmp_root_other_dir_feature_omitted=0", context)
+        self.assertIn("sys_tmp_root_other_dir_feature_bytes1=hidden", context)
+        self.assertIn("sys_tmp_root_other_dir_feature_bytes1_bytes=900000", context)
+        self.assertIn("sys_tmp_root_other_dir_feature_bytes1_count=2", context)
+        self.assertIn("sys_tmp_root_other_dir_feature_bytes1_incomplete=1", context)
+        self.assertIn("sys_tmp_root_other_dir_feature_bytes2=kebab_alnum_tail", context)
+        self.assertIn("sys_tmp_root_other_dir_feature_bytes2_bytes=700000", context)
+        self.assertIn("sys_tmp_root_other_dir_feature_bytes2_count=4", context)
+        self.assertIn("sys_tmp_root_other_dir_feature_bytes2_incomplete=0", context)
+        self.assertIn("sys_tmp_root_other_dir_feature_bytes_ranked=3", context)
+        self.assertIn("sys_tmp_root_other_dir_feature_bytes_omitted=0", context)
         self.assertIn("sys_tmp_root_other_file_feature1=log_like", context)
         self.assertIn("sys_tmp_root_other_file_feature1_count=5", context)
         self.assertIn("sys_tmp_root_other_file_feature_ranked=3", context)
@@ -2074,6 +2116,7 @@ class SysTmpReclaimPrecandidateTests(unittest.TestCase):
         self.write("vmops-gw-abc/data.bin", 1000)
         self.write("broadcast-yield-test-a1B2c3/data.bin", 1000)
         self.write("docich-shared-overlay-Z9y8x7/data.bin", 1000)
+        self.write("soren91-session-shots-a1B2c3/data.bin", 1000)
         self.write("docich-radio-abc123_x/data.bin", 1000)
         self.write("sudachi-venv/data.bin", 1000)
         self.write("pytest-abc-venv/data.bin", 1000)
@@ -2092,15 +2135,15 @@ class SysTmpReclaimPrecandidateTests(unittest.TestCase):
 
         self.assertTrue(result["scan_complete"])
         self.assertEqual(result["reference_gate"], "required")
-        self.assertEqual(result["count"], 12)
-        self.assertEqual(result["delete_count"], 9)
+        self.assertEqual(result["count"], 13)
+        self.assertEqual(result["delete_count"], 10)
         self.assertEqual(result["compress_count"], 3)
         self.assertGreater(result["allocated_bytes"], 0)
         families = result["families"]
         self.assertEqual(families["devin_overflow"]["count"], 1)
         self.assertEqual(families["evaluation_artifact"]["count"], 1)
         self.assertEqual(families["tsuitate_work"]["count"], 1)
-        self.assertEqual(families["test_artifact"]["count"], 3)
+        self.assertEqual(families["test_artifact"]["count"], 4)
         self.assertEqual(families["reproducible_env"]["count"], 1)
         self.assertEqual(families["pytest_run"]["count"], 1)
         self.assertEqual(families["cache_file"]["count"], 1)
@@ -2110,6 +2153,7 @@ class SysTmpReclaimPrecandidateTests(unittest.TestCase):
         encoded = json.dumps(result)
         for identity in (
             "vmops-gw-abc", "broadcast-yield-test", "docich-shared-overlay",
+            "soren91-session-shots",
             "docich-radio-abc123_x", "sudachi-venv", "exp-loose.json",
             "decisions-123r.jsonl", "devin-overflows-abc", "content.txt",
             "tsuitate-exp", "foo.json", str(self.sys_tmp),

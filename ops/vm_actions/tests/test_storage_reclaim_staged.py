@@ -103,10 +103,19 @@ class StagedTests(unittest.TestCase):
         recent = p / 'vmops-gw-recenttest'
         yield_old = p / 'broadcast-yield-test-a1B2c3'
         overlay_old = p / 'docich-shared-overlay-Z9y8x7'
+        critical_old = p / 'soren91-critical-shots-reset-a1B2c3'
+        stage_old = p / 'docich-stage-owner-a1B2c3'
+        history_old = p / 'soren91-history-session-evidence-a1B2c3'
+        evaluate_old = p / 'evaluate-deadline-ok-a1B2c3'
+        lifecycle_old = p / 'game-lifecycle-node-invalid-a1B2c3'
+        report_old = p / 's91-report-a1B2c3'
         malformed = p / 'broadcast-yield-test-a1B2c3x'
         pytest_parent = p / 'pytest-of-user'
         other = p / 'vmops-other-oldtest'
         for path, age_days in ((old, 3), (recent, 0), (yield_old, 3), (overlay_old, 3),
+                               (critical_old, 3), (stage_old, 3),
+                               (history_old, 3), (evaluate_old, 3),
+                               (lifecycle_old, 3), (report_old, 3),
                                (malformed, 3), (pytest_parent, 3), (other, 3)):
             path.mkdir()
             data = path / 'data.bin'
@@ -123,6 +132,12 @@ class StagedTests(unittest.TestCase):
         self.assertFalse(old.exists(), applied.stdout + applied.stderr)
         self.assertFalse(yield_old.exists(), applied.stdout + applied.stderr)
         self.assertFalse(overlay_old.exists(), applied.stdout + applied.stderr)
+        self.assertFalse(critical_old.exists(), applied.stdout + applied.stderr)
+        self.assertFalse(stage_old.exists(), applied.stdout + applied.stderr)
+        self.assertFalse(history_old.exists(), applied.stdout + applied.stderr)
+        self.assertFalse(evaluate_old.exists(), applied.stdout + applied.stderr)
+        self.assertFalse(lifecycle_old.exists(), applied.stdout + applied.stderr)
+        self.assertFalse(report_old.exists(), applied.stdout + applied.stderr)
         self.assertTrue(malformed.exists())
         self.assertTrue(recent.exists())
         self.assertTrue(pytest_parent.exists())
