@@ -19,7 +19,7 @@ from docich.hanjuku_speedrun.hanjuku.os_layer.world import NAME, SORTIE_BUSY_TIC
 from docich.hanjuku_speedrun.hanjuku.strategy import final_boss
 from docich.hanjuku_speedrun.hanjuku.strategy import routes
 from docich.hanjuku_speedrun.hanjuku.strategy import unreadable_card_block
-from docich.hanjuku_speedrun.hanjuku.strategy.orders import RETIRED_ORDER_STATES, BOSS_SOLE_CONSOLIDATION_LIMIT, HERO_ATTACK_ALLOWED_CHAPTERS, ORDER_DISPATCH_STARVE_TICKS, _arrival_castle, _boss_companion_source, _boss_consolidation_book, _boss_egg_depleted, boss_only_phase, boss_sole_consolidation_used, note_boss_sole_starved, order_start_blocker, _order_hero_alternatives, _strength, _boss_companion_unfit, _sortie_key, _sortie_ordered, _spawned_boss_open, drop_retired_step_context, _distance, _enemy_distance, _hero_egg_broken, _hero_station, _holds_egg, _hero_source_alternative, _orders, _plan_pending, _ready, _reserved_targets, _reserved_target_counts, _sortie_reserved_target, RETAKE_WAVE_CONCURRENT_LIMIT, _site_king_down, _source, site_companion_reserve, _defense_move_pick, _defense_priority_castles, _defense_score, GARRISON_FRONT_TARGET, _garrison_plan, _post_conquest_wait, _source_list_open, _source_location_recheck, _source_location_recheck_due, _unplaced_castle_generals, _staffed_sortie_sources, roster_probe_blocked
+from docich.hanjuku_speedrun.hanjuku.strategy.orders import RETIRED_ORDER_STATES, BOSS_SOLE_CONSOLIDATION_LIMIT, HERO_ATTACK_ALLOWED_CHAPTERS, ORDER_DISPATCH_STARVE_TICKS, _arrival_castle, _boss_companion_source, _boss_consolidation_book, _boss_egg_depleted, boss_only_phase, boss_sole_consolidation_used, note_boss_sole_starved, order_start_blocker, _order_hero_alternatives, _strength, _boss_companion_unfit, _sortie_key, _sortie_ordered, _spawned_boss_open, drop_retired_step_context, _distance, _enemy_distance, _hero_egg_broken, _hero_station, _holds_egg, _hero_source_alternative, _orders, _plan_pending, _ready, _reserved_targets, _reserved_target_counts, _sortie_reserved_target, RETAKE_WAVE_CONCURRENT_LIMIT, WAVE_CONCURRENT_MAX, _site_king_down, _source, site_companion_reserve, _defense_move_pick, _defense_priority_castles, _defense_score, GARRISON_FRONT_TARGET, _garrison_plan, _post_conquest_wait, _source_list_open, _source_location_recheck, _source_location_recheck_due, _unplaced_castle_generals, _staffed_sortie_sources, roster_probe_blocked
 
 
 def _note_chart_plan_adoption(mem):
@@ -457,6 +457,7 @@ MOVE_ANY_GENERAL = chart_adjust.PROBE_GENERAL   # move from an unread list: the 
 # defenders needs more than four (g1163 2026-11-10 08:00-10:00: しまばら kept
 # producing successor defenders while ながはま held eight spares).
 INTERIM_WAVE_LIMIT = 6
+SEND_ALL_LIMIT = 12          # wave sorties per plan outside chapter 12 (a plan holds 16 orders)
 # Owner 2026-12-14: 第12話の本城滞留（10名以上）対策。実測で在城が確認できる
 # 中継宛先へは、見込み人数（実測+未確認転送+今計画の予約）が上限未満の間だけ
 # 複数名まとめて押し出す。1計画の押し出し件数にも上限を置き、攻撃・波状を
@@ -2617,15 +2618,20 @@ def interim_candidates(mem, allow_sole=False) -> dict:
     # RETAKE_WAVE_CONCURRENT_LIMIT in flight — the same cap orders.py's
     # ``_retake_reserved`` enforces, so the planner and the gate agree and a
     # minted wave is never held by the gate it just passed (#3944 pattern).
+    # Outside chapter 12 a full target still takes more, after the others.
+    target_cap = RETAKE_WAVE_CONCURRENT_LIMIT if mem.get('chapter') == 12 else WAVE_CONCURRENT_MAX
     targets = [c for c in targets
-               if inflight.get(c, 0) < RETAKE_WAVE_CONCURRENT_LIMIT
+               if inflight.get(c, 0) < target_cap
                or _boss_wave_open(mem, c) or _corridor_wave_open(mem, c)]
     # One recent expedition per target. Unobserved old arrivals stop reserving
     # after SORTIE_BUSY_TICKS; they must not empty every castle in the meantime.
     heading_counts = _reserved_target_counts(mem)
     targets = [c for c in targets
-               if heading_counts.get(c, 0) < RETAKE_WAVE_CONCURRENT_LIMIT
+               if heading_counts.get(c, 0) < target_cap
                or _boss_wave_open(mem, c) or _corridor_wave_open(mem, c)]
+    if mem.get('chapter') != 12:
+        targets.sort(key=lambda c: not chart.is_boss_castle(c)
+                     and max(inflight.get(c, 0), heading_counts.get(c, 0)) >= RETAKE_WAVE_CONCURRENT_LIMIT)
     sorties = {'retake': [], 'attack': []}
     # #3266: a concrete general chosen for one target is already unavailable
     # to later targets in the same plan; otherwise every retake names the first spare.
@@ -3558,18 +3564,25 @@ def interim_candidates(mem, allow_sole=False) -> dict:
                 if not progressed:
                     break
         else:
-            wave_target = wave_targets[0]
-            extra = 0
-            while extra < INTERIM_WAVE_LIMIT:
-                more = _wave_pick(mem, wave_target, owned, wave_busy, allow_sole,
-                                   sequence_reserved=hero_sequence_reserved)
-                if more is None:
-                    break
-                source2, general2 = more
-                committed.add(general2)
-                wave_busy = wave_busy | {general2}
-                wave_orders.append(_wave_order(wave_target, source2, general2))
-                extra += 1
+            # Owner 2026-12-24: everyone who can leave leaves before the wait.
+            # The first target fills up first, then the next ones; only then
+            # does a target take more than the usual wave.
+            planned_count = {
+                t: max(inflight.get(t, 0), heading_counts.get(t, 0))
+                + sum(o.get('target') == t for o in (*sorties['retake'], *sorties['attack']))
+                for t in wave_targets}
+            for cap in (RETAKE_WAVE_CONCURRENT_LIMIT, WAVE_CONCURRENT_MAX):
+                for wave_target in wave_targets:
+                    while planned_count[wave_target] < cap and len(wave_orders) < SEND_ALL_LIMIT:
+                        more = _wave_pick(mem, wave_target, owned, wave_busy, allow_sole,
+                                           sequence_reserved=hero_sequence_reserved)
+                        if more is None:
+                            break
+                        source2, general2 = more
+                        committed.add(general2)
+                        wave_busy = wave_busy | {general2}
+                        wave_orders.append(_wave_order(wave_target, source2, general2))
+                        planned_count[wave_target] += 1
     # Owner 2026-11-04: 人数の少ない城は陥落しやすいので、敵城に近い城ほど
     # 厚くし、遠い城からは積極的に将軍を回す（遠い城は1人か0人でよい）。
     # 攻撃・奪還・空城の移動・波状を先に確保した余剰だけを使い、候補の
@@ -5444,8 +5457,10 @@ def _mechanical_step(order, used, mem=None):
         # launchedのまま再発行されない。2隊目以降だけ将軍まで含めて別の指示に
         # する（1隊目は従来どおり位置に依存しないidを保つ）。
         key += ':' + str(order.get('general') or '')
-    elif (mem is not None and mem.get('chapter') == 12
-            and order.get('roster_probe') is not True):
+    elif (mem is not None and order.get('roster_probe') is not True
+            and (mem.get('chapter') == 12 or order.get('purpose') != 'move')):
+        # 攻撃と奪還は全話で同じ（g1841 第5話: 先発のヘスティアと同じidになった
+        # シェーブルの注文が「出撃済み」と扱われ、5人が城に残ったまま待った）。
         # 第12話は同じ区間へ複数名を連続で押し出すため、行軍中の同区間移動が
         # ある間は将軍名で step を分ける（MOVE_ANY_GENERAL には付けない）。判定窓は
         # _release_stale_steps と同じ _arrival_limit に揃える（従来の800tick固定では

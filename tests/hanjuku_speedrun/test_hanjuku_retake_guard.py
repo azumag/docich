@@ -39,11 +39,11 @@ def generals(names):
 @pytest.mark.parametrize('status', ['en_route', 'launched_unconfirmed'])
 def test_recent_retake_reserves_target_in_candidates_and_current_order(status):
     m=memory()
-    # The wave cap is RETAKE_WAVE_CONCURRENT_LIMIT: the target stays reserved
+    # The wave cap is WAVE_CONCURRENT_MAX: the target stays reserved
     # only once that many sorties are already marching for it.
     _world(m)['sorties']={f'earlier{i}': {'general':f'ヴィーナス{i}','target':'ジョンリギ',
                                        'status':status,'tick':99}
-                          for i in range(p.RETAKE_WAVE_CONCURRENT_LIMIT)}
+                          for i in range(p.WAVE_CONCURRENT_MAX)}
     assert not any(o['target']=='ジョンリギ' for o in p.interim_candidates(m).values())
     o=p._order(m);assert p._retake_reserved(o,m)
     assert p.deploy_step(Screen(kind='sortie_confirm',lines=[],hand=None,text=''),m)==[p.pad('b'),p.pad('b')]
@@ -55,8 +55,8 @@ def test_interrupted_unknown_target_reserves_only_saved_intent_without_editing_s
     m=memory()
     _world(m)['sorties']={f'earlier{i}':{'general':f'ヴィーナス{i}','target':None,
                                      'status':'launched_unconfirmed','tick':99}
-                          for i in range(p.RETAKE_WAVE_CONCURRENT_LIMIT)}
-    for i in range(p.RETAKE_WAVE_CONCURRENT_LIMIT):
+                          for i in range(p.WAVE_CONCURRENT_MAX)}
+    for i in range(p.WAVE_CONCURRENT_MAX):
         _world(m)['launched_orders'][f'earlier{i}']={'target':'ジョンリギ'}
     before=deepcopy(_world(m)['sorties']);assert p._retake_reserved(p._order(m),m)
     assert not any(o['target']=='ジョンリギ' for o in p.interim_candidates(m).values())
@@ -64,8 +64,8 @@ def test_interrupted_unknown_target_reserves_only_saved_intent_without_editing_s
 
 
 @pytest.mark.parametrize('marching,expected', [(1, False), (2, False),
-                                               (p.RETAKE_WAVE_CONCURRENT_LIMIT, True),
-                                               (p.RETAKE_WAVE_CONCURRENT_LIMIT + 1, True)])
+                                               (p.WAVE_CONCURRENT_MAX, True),
+                                               (p.WAVE_CONCURRENT_MAX + 1, True)])
 def test_a_retake_target_takes_up_to_the_wave_limit(marching, expected):
     """Owner 2026-11-28: 波状奪還 — fewer than the cap in flight leaves the
     next wave startable; at the cap the next retake is held."""

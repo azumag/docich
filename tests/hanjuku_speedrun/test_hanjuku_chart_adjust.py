@@ -1421,7 +1421,7 @@ def test_g514_live_plan_and_capped_target_reservations_still_suppress_retake():
     assert not mem['chart_adjust'].get('interim_order')
     _, mem = g514_locked_plan()
     sorties = _world(mem).setdefault('sorties', {})
-    for index in range(policy.RETAKE_WAVE_CONCURRENT_LIMIT):
+    for index in range(policy.WAVE_CONCURRENT_MAX):
         sorties[f'recent-{index}'] = {'general': f'ヴィーナス{index}', 'target': 'ナキューメラ',
                                       'status': 'en_route', 'tick': mem['tick'] - 1}
     assert not any(o['target'] == 'ナキューメラ' for o in policy.interim_candidates(mem).values())

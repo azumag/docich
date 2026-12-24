@@ -265,6 +265,7 @@ def _chapter_three(count):
 
 
 def test_a_large_army_attacks_the_boss_as_a_wave(monkeypatch):
+    monkeypatch.setattr(rta_chart, 'hidden_army', lambda mem: None)
     # g1841 2026-12-24: 28 generals, 16 idle at home, no boss card in stock.
     monkeypatch.setattr(rta_chart, 'known_generals', lambda mem: mem['country_general_count']['count'])
     home = [chart.HERO, 'マカデミア', 'キャラウェイ', 'セルリアク', 'セミヨン', 'ヴィーナス']
@@ -278,6 +279,7 @@ def test_a_large_army_attacks_the_boss_as_a_wave(monkeypatch):
 
 
 def test_the_guards_attack_when_nobody_else_is_left(monkeypatch):
+    monkeypatch.setattr(rta_chart, 'hidden_army', lambda mem: None)
     monkeypatch.setattr(rta_chart, 'known_generals', lambda mem: 9)
     garrison = {'パタゴーヌ': ['ソーピニヨン'], 'リグア': ['ゼウス']}
     out = rta_chart.arrange(_chapter_three(9), _wave(garrison), request(garrison))

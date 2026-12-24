@@ -1258,6 +1258,8 @@ LAUNCH_PRIORITY_TERMINAL = frozenset({'done', 'failed', 'launched', 'launched_un
 # waves, a retake target takes at most this many sorties at once; further
 # planned waves wait for an arrival instead of being held forever.
 RETAKE_WAVE_CONCURRENT_LIMIT = 3
+# Owner 2026-12-24: every general who can leave goes out before the bot waits.
+WAVE_CONCURRENT_MAX = 6
 
 # docich#6053: the launch latch only outranks housekeeping while the run is
 # still on a screen the launch can advance. g1373 sat on month_menu for the
@@ -3827,7 +3829,7 @@ def _retake_reserved(order, mem):
         and s.get('status') in ('en_route', 'launched_unconfirmed')
         and s.get('tick') is not None
         and 0 <= now - int(s['tick']) < max(SORTIE_BUSY_TICKS, _arrival_limit(mem, s)))
-    return in_flight >= RETAKE_WAVE_CONCURRENT_LIMIT
+    return in_flight >= (RETAKE_WAVE_CONCURRENT_LIMIT if mem.get('chapter') == 12 else WAVE_CONCURRENT_MAX)
 
 
 def _unplaced_castle_generals(mem):

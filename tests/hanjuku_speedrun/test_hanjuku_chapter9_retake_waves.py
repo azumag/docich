@@ -72,7 +72,7 @@ def test_the_wave_cap_still_holds_further_retakes():
 
 def test_other_chapters_wave_up_to_the_concurrent_limit():
     # Owner 2026-11-28: outside chapter 9 a retake target takes up to
-    # RETAKE_WAVE_CONCURRENT_LIMIT sorties at once; the next one is held.
+    # WAVE_CONCURRENT_MAX sorties at once; the next one is held.
     mem = _mem(chapter=8)
     mem['captured'] = ['しらかわ']
     mem['lost'] = ['ながはま']
@@ -80,7 +80,7 @@ def test_other_chapters_wave_up_to_the_concurrent_limit():
     extra = {f'I:r{i}': {'general': f'G{i}', 'source': 'しらかわ',
                         'target': 'ながはま', 'purpose': 'retake',
                         'status': 'en_route', 'tick': 1000 + i}
-             for i in (1, 2)}
+             for i in range(1, 6)}
     order = {**_order(corridor=False), 'source': 'しらかわ', 'target': 'ながはま'}
     with chart.map_context(mem):
         sorties = _world(mem)['sorties']

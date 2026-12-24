@@ -194,6 +194,31 @@ def note_shopped(mem):
         mem['rta_shopped'] = mem.get('chapter')
 
 
+def settle_defender(mem, general, castle):
+    """A general who just held one of our castles stands there, not on the road.
+
+    g1841 2026-12-24: ヘルメス stopped at オトラント on the way to クロチェット and
+    won its defence, yet stayed "marching" for 25 minutes: neither he nor ゼウス
+    beside him could be sent.
+    """
+    from docich.hanjuku_speedrun.hanjuku.state.regions import plan as _plan, world as _world
+    from docich.hanjuku_speedrun.hanjuku.strategy import orders
+    if not active(mem) or not isinstance(general, str) or castle not in orders._owned(mem):
+        return
+    for step, sortie in list((_world(mem).get('sorties') or {}).items()):
+        if (not isinstance(sortie, dict) or sortie.get('general') != general
+                or sortie.get('status') not in ('en_route', 'launched_unconfirmed')
+                or sortie.get('purpose') == 'house'):
+            continue
+        _world(mem)['sorties'].pop(step)
+        (_world(mem).get('launched_orders') or {}).pop(step, None)
+        (_plan(mem).get('orders') or {}).pop(step, None)
+        mem['rta_marches'] = {g: march for g, march in marches(mem).items() if g != general}
+        _record(mem, 'sortie_defender_settled', chart_step=step, general=general, castle=castle,
+                observed_metric={'target': sortie.get('target'), 'source': sortie.get('source')},
+                reason='自城の防衛に勝った将軍はその城にいるため、行軍中の記録を終えて次の出撃に使う')
+
+
 def observe(mem, records):
     """Follow this observation's records: the month's end and arrivals."""
     _note_boss_appeared(mem)
@@ -201,7 +226,9 @@ def observe(mem, records):
         kind = row.get('decision')
         if kind == 'month_done':
             note_shopped(mem)
-        elif kind in ('attack_observed', 'field_encounter_observed', 'sortie_outcome') and row.get('general') in marches(mem):
+        elif kind == 'battle_result' and row.get('side') == 'defense' and row.get('outcome') == 'win':
+            settle_defender(mem, row.get('ally'), row.get('castle'))
+        if kind in ('attack_observed', 'field_encounter_observed', 'sortie_outcome') and row.get('general') in marches(mem):
             mem['rta_marches'] = {g: march for g, march in marches(mem).items() if g != row['general']}
 
 
@@ -439,12 +466,11 @@ def hidden_army(mem):
     Recruits join there and drop its list; what is left is the hero alone, and
     four sole defenders elsewhere read as "nobody to send" (g1841 2026-12-24
     15:53-16:24: seventeen generals, five located, no sortie for 30 minutes).
-    From chapter 4 on the army also arrives there after the starting party:
-    chapter 5 kept thirteen generals at home unread for 2600 observations
-    while single defenders held every other castle (seed 2, 2026-12-24).
+    A new chapter does the same: the army of the last one walks home in groups
+    after the first list was read (chapter 5: eight stood unread for 25 minutes).
     """
     chapter = mem.get('chapter') or 0
-    if chapter < 4 or not active(mem):
+    if not active(mem) or chapter == 4 and not _kings_open(mem):
         return None
     from docich.hanjuku_speedrun.hanjuku.state.regions import world as _world
     from docich.hanjuku_speedrun.hanjuku.strategy import orders, replan, routes
@@ -505,6 +531,12 @@ def _king_wave(mem, garrison) -> list:
     return wave
 
 
+def _away(mem) -> set:
+    from docich.hanjuku_speedrun.hanjuku.state.regions import world as _world
+    from docich.hanjuku_speedrun.hanjuku.strategy import orders
+    return set(orders._en_route(mem)[0]) | set(_world(mem).get('general_location_unknown') or ())
+
+
 def arrange(mem, candidates, request) -> dict:
     """The mechanical candidates with the matching rules' sorties in front."""
     found = matched(mem)
@@ -520,7 +552,13 @@ def arrange(mem, candidates, request) -> dict:
     if wave:
         boss_limit = None
     stay = set(param(mem, 'stay', ()))
-    used, aimed, sends = set(), set(), []
+    used, aimed, sends, leaving = set(), set(), [], {}
+    away = _away(mem)
+
+    def can_leave(source):
+        """One general stays; an army still counted as marching is not there."""
+        here = len(set(garrison.get(source) or ()) - away) - leaving.get(source, 0)
+        return here >= chart.sender_min(chapter)
 
     def room(target):
         if not chart.is_boss_castle(target):
@@ -564,14 +602,19 @@ def arrange(mem, candidates, request) -> dict:
         if (refusal is not None and not (blind and refusal == 'general_unconfirmed_at_source')
                 or not routes.order_allowed(mem, order, source)):
             continue
+        if not blind and not can_leave(source):
+            continue
         used.add(general)
         aimed.add(target)
+        leaving[source] = leaving.get(source, 0) + 1
         sends.append(order)
     rest = [o for o in candidates.values()
             if o.get('general') not in used
+            # The first chapter's chart is measured as a whole; elsewhere the
+            # generals it leaves over follow to the same castle.
+            and (chapter != 1 or o.get('purpose') == 'move' or o.get('target') not in aimed)
             and not (o.get('general') in stay
                      and not chart.is_boss_castle(o.get('target')))
-            and (o.get('purpose') == 'move' or o.get('target') not in aimed)
             and (o.get('purpose') == 'move' or not boss_only or chart.is_boss_castle(o.get('target')))
             and not (o.get('purpose') != 'move' and chart.is_boss_castle(o.get('target'))
                      and not room(o.get('target')))]

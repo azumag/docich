@@ -2916,6 +2916,34 @@ def _strong_general_level_melee(cur):
     return ours is not None and theirs is not None and ours * 10 >= theirs * STRONG_MELEE_SCORE_TENTHS
 
 
+def _winning_trade(cur):
+    """This fight's own exchanges say the melee ends it: keep the egg.
+
+    Owner 2026-12-24: g1841 ジェラート (49 -> 24) had コリアンダー (38 -> 12)
+    beaten and still summoned; the egg took 25 s and one use. At the measured
+    pace the enemy's rest costs at most 60% of what we have left, and no hit so
+    far would bring us near zero. Asked again on every panel, so a turn for the
+    worse opens the menu as before.
+    """
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    if not rta_chart.enabled():
+        return False
+    hp, enemy, start, enemy_start = (cur.get(k) for k in
+                                     ('ally_hp', 'enemy_hp', 'start_ally_hp', 'start_enemy_hp'))
+    if any(type(n) is not int or n <= 0 for n in (hp, enemy, start, enemy_start)):
+        return False
+    if (cur.get('ally') in (NAME, 'しゅじんこう', 'しじんこう') or cur.get('card_hp_unread')
+            or cur.get('card_context_unclassified') or cur.get('event_duel') or cur.get('egg_battle')
+            or cur.get('card_summon_observed') or cur.get('enemy_transform_observed')
+            or cur.get('enemy') in chart.BOSSES.values() or cur.get('enemy') in reference.BOSS_GENERALS
+            or _summon_class_enemy(cur)):
+        return False
+    dealt, lost = enemy_start - enemy, max(1, start - hp)
+    worst = max(int(cur.get('max_ally_hp_drop') or 0), int(cur.get('last_ally_hp_drop') or 0))
+    return (dealt > 0 and hp > GENERAL_CRITICAL_RETREAT_HP and hp * 2 >= enemy * 3
+            and hp * 2 > worst * 3 and enemy * lost * 10 <= hp * dealt * 6)
+
+
 def _survival_needed(cur):
     hp, enemy, start = (cur.get(k) for k in ('ally_hp', 'enemy_hp', 'start_ally_hp'))
     if any(type(n) is not int or n <= 0 for n in (hp, enemy)):
@@ -2926,6 +2954,8 @@ def _survival_needed(cur):
         return False
     if (cur.get('enemy'), cur.get('ally'), start, cur.get('start_enemy_hp'), cur.get('step')) == (
             'だいじん', 'どうし', 90, 90, None):
+        return False
+    if _winning_trade(cur):
         return False
     if _critical_survival_needed(cur):
         cur['survival_needed_observed'] = True
@@ -4180,6 +4210,8 @@ def _hold_melee_egg(mem, cur, labels):
             or cur.get('enemy') in chart.BOSSES.values()
             or cur.get('enemy') in reference.BOSS_GENERALS):
         return False
+    if _winning_trade(cur):
+        return True
     thought_zero = _thought_zero_egg_conservation(mem, cur)
     if (thought_zero is not None
             and (thought_zero['rule'] == 'enemy_copycat_egg'
