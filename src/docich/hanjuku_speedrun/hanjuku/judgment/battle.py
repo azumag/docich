@@ -4746,6 +4746,8 @@ def _egg_before_retreat(mem, cur, *, menu=False):
     if (rescue.get('conserving_melee') is True
             and _conserved_army_recheck_available(mem, cur)):
         return False  # unread troops get their bounded reobservation before reopening the egg
+    if _unhurt_with_cards(mem, cur):
+        return False
     hp = cur.get('ally_hp')
     spent = _egg_attempt_spent(rescue, hp)
     return (not cur.get('egg_battle') and not cur.get('event_duel')
@@ -5796,6 +5798,32 @@ def _own_egg_positive(mem, battle):
     return uses is not None and uses > 0
 
 
+def _unhurt_with_cards(mem, battle):
+    """Whether an attacker still at his starting HP has cards left to spend.
+
+    Nothing has hit him yet, so the cards come first and the egg is kept for
+    the first loss (owner 2026-12-25: ココット 24 against シュガー 49 opened the
+    egg with ゼンマイン and ハリケーン unused). The hero keeps the egg first:
+    his defeat ends the game.
+    """
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    if (not rta_chart.enabled() or not isinstance(battle, dict) or battle.get('side') == 'defense'
+            or _boss_battle(battle) or _is_hero_general(battle.get('ally'))
+            or battle.get('egg_battle') or battle.get('ally_egg_lost')
+            or battle.get('cards_empty_observed') or not _card_usable_here(battle)):
+        return False
+    hp, start = battle.get('ally_hp'), battle.get('start_ally_hp')
+    if type(hp) is not int or type(start) is not int or hp < start or battle.get('card_hp_unread'):
+        return False
+    rescue = battle.get('survival') or {}
+    if rescue.get('cards_exhausted') or int(rescue.get('cards_checked') or 0) >= 3:
+        return False
+    kit = _confirmed_carried_kit(mem, battle) or []
+    pending = [*(battle.get('cards_selected') or ()), *(battle.get('cards_missing') or ())]
+    return any(kit.count(card) > pending.count(card)
+               and _card_damage_gate(mem, battle, card, listed_cards=kit)['allowed'] for card in set(kit))
+
+
 def _dying_with_egg(mem, battle):
     """この将軍が次の1〜2撃で倒れる見込みで、確定した卵が残っているか。
 
@@ -5805,7 +5833,8 @@ def _dying_with_egg(mem, battle):
     切り札を消費して卵を使わず敗北)。確定回数の無い卵は fail-closed で
     扱わず、未読なら従来の切り札優先のまま残す。
     """
-    if not isinstance(battle, dict) or _copycat_egg_hold(mem, battle) is not None:
+    if (not isinstance(battle, dict) or _copycat_egg_hold(mem, battle) is not None
+            or _unhurt_with_cards(mem, battle)):
         return False
     hp, enemy = battle.get('ally_hp'), battle.get('enemy_hp')
     if not (type(hp) is int and type(enemy) is int and hp > 0 and enemy > 0):
