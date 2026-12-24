@@ -841,3 +841,15 @@ def test_chapter_three_surplus_order_remains_the_full_priority_list(ready):
                     listed=dict(rows))
     planned = dict(ready['shop']['items'])
     assert 'ファバード' in planned and 'ミックミー' in planned
+
+
+def test_a_half_price_cart_sells_the_planned_surplus_at_once(ready):
+    # g1841 5-10: the plan asked 8, the payment gate cut each ask to 2 (v2242).
+    ready['card_stock']['ミックミー'] = 46
+    shop = ready['shop']
+    shop.update(cheap_vendor=True, cheap_vendor_bought_start=0, soldiers=0,
+                items=[['ミックミー', 8]], bargain_cards=['ミックミー'])
+    header = listing(577).header
+    for bought, copies in ([], 8), ([['ミックミー', 6, 20]], 2), ([['ミックミー', 8, 20]], 0):
+        shop['bought'] = bought
+        assert b.merchant_card_spendable(ready, shop, header, 'ミックミー', 20) == copies * 20

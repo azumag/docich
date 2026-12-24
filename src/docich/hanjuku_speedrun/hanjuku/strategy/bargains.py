@@ -421,6 +421,10 @@ def merchant_card_spendable(mem, shop, header, name, price):
                   if name in (shop.get('rich_random_cards') or []) else room)
     elif _cheap_unbounded(shop, header) and held(mem, name) is not None:
         copies = max(0, min(copy_cap - used, room))
+    elif cheap_vendor and (held(mem, name) or 0) >= BARGAIN_TARGETS[name] * factor:
+        # The plan buys surplus past the stock target up to the monthly cap;
+        # clamping it to the target here split one half-price lot of 8 into 2s.
+        copies = max(0, min(copy_cap - used, room))
     else:
         copies = max(0, min(copy_cap - used, BARGAIN_TARGETS[name] * factor, room))
     return min(cash, copies * price)

@@ -487,3 +487,23 @@ def test_pending_soldier_receipt_defers_without_closing_the_merchant():
     assert shop['merchant_done'] is False
     assert not shop.get('bargain_deferred')
     assert 'month_merchant_skipped' not in decisions(state)
+
+
+def test_a_cart_after_the_months_own_merchant_records_its_purchase():
+    # g1841 5-10: merchant_done was still set from the month's own merchant,
+    # so the generic A paid and the same row was bought 14 times.
+    mem = buy_memory()
+    mem['shop'].update(merchant_done=True, listing_scan_visit_reset=True)
+    actions, state = decide(merchant_confirm(), {'policy': mem},
+                            run_identity=dict(IDENTITY))
+    assert actions == [policy.pad('a')]
+    assert_buy_recorded(state)
+
+
+def test_the_quantity_digit_moves_in_batches(monkeypatch):
+    from types import SimpleNamespace
+    from docich.hanjuku_speedrun.hanjuku.flows.shop import quantity_step
+    monkeypatch.setenv('DOCICH_HANJUKU_RTA_CHART', '1')
+    screen = SimpleNamespace(text='1こで20Gになりまんな!', hand=(202, 197, 222, 210), header={})
+    actions = quantity_step(screen, {'shop': {'want': ['ミックミー', 8, 20]}})
+    assert [a['buttons'] for a in actions if a['type'] == 'pad'] == [['down']] * 3

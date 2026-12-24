@@ -1028,7 +1028,11 @@ def quantity_step(screen: Screen, mem, soldiers=False):
     if ones != want_ones:
         if not ones_selected:
             return [pad('right')]
-        return [pad('up' if (want_ones - ones) % 10 <= 5 else 'down')]
+        up = (want_ones - ones) % 10
+        if not soldiers and _merchant_batch() > 1:
+            # The digits are read again before A, so a dropped step is harmless.
+            return _merchant_steps('up' if up <= 5 else 'down', min(up, 10 - up))
+        return [pad('up' if up <= 5 else 'down')]
     if soldiers:
         shop['soldiers_done'] = True
         if not shop.get('soldier_receipt'):
