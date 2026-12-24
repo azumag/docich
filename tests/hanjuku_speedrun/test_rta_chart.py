@@ -45,7 +45,9 @@ def test_every_rule_names_things_that_exist(chapter):
             assert wish['target'] in cells or (chapter == 9 and wish['target'] == chart.boss_castle(9))
             assert wish['source'] == '*' or wish['source'] in cells
             assert wish['general'] != chart.HERO or rule['id'] in HERO_RULES
-            assert flat(wish['cards']) <= set(economy.KNOWN_PRICES)
+            # バルムンク comes from events only; no merchant sells it.
+            assert flat(wish['cards']) <= set(economy.KNOWN_PRICES) | (
+                {'バルムンク'} if chart.is_boss_castle(wish['target']) else set())
 
 
 # -- matching ---------------------------------------------------------------
