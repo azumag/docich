@@ -345,6 +345,11 @@ def _moved(mem, wave, hop, source=None):
 
 
 def _hero_moved(mem, wave) -> bool:
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    if (mem.get('chapter') == 9 and rta_chart.enabled() and wave.get('hero_absent') is not True):
+        # One hop per capture never closes a gap of two castles. He may walk on
+        # as soon as the last hop is over.
+        return NAME in _en_route(mem)[0]
     return wave.get('hero_absent') is True or any(
         sortie['tick'] >= wave['tick'] and sortie.get('general') == NAME for _, sortie, _, _ in _march(mem))
 
@@ -678,7 +683,16 @@ def orders(mem) -> list[dict]:
     # front castle is where a recruit arrives under the enemy, and the owner
     # 2026-11-15 saw him stay there while the wave kept re-issuing moves
     # (g1190 ch9: the front stayed サヌト and the post タオ never received him).
-    out = [order for _, order in (*attacks, *hero, *moves)]
+    # The speedrun sends him before the next wave as well: the wave is six
+    # sorties of half a minute each, and the front moved twice past him
+    # (owner 2026-12-25: 主人公の前線城送り).
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    if chapter == 9 and rta_chart.enabled():
+        out = [order for _, order in (*hero, *attacks, *moves)]
+        lead = len(hero) + len(attacks)
+    else:
+        lead = len(attacks)
+        out = [order for _, order in (*attacks, *hero, *moves)]
     # A capture moves the front one castle; the hero's castle has to follow on
     # that same capture. When no roster or departure names him, read one
     # castle list before the rear marches, so the next observation can move
@@ -686,7 +700,7 @@ def orders(mem) -> list[dict]:
     locate = _hero_locate_order(mem, routes_by, target, lost,
                                 {order['source'] for order in out})
     if locate is not None:
-        out.insert(len(attacks), locate)
+        out.insert(lead, locate)
     # The budget bounds only the preemption: a probe may precede reinforcement
     # moves while they wait, not forever, and never a ready front attack. With
     # nothing else to do the tour is the only thing that can find anybody, and
@@ -715,7 +729,7 @@ def orders(mem) -> list[dict]:
         # nothing to execute (g1163 2026-11-13 10:24:30: probe counts 1-6 in
         # one tick). Returning the order already minted at this tick keeps the
         # step the executor sees and spends one visit per observation.
-        out.insert(len(attacks), minted)
+        out.insert(lead, minted)
         return out
     front_refill_ready = bool(
         front and _front_thin(mem, front, target=target, lost=lost)
@@ -730,7 +744,7 @@ def orders(mem) -> list[dict]:
         # budget was spent and the list was never opened).
         _probe_spend(mem, 'roster_probe_due', budgeted=False)
         _remember_probe(mem, due)
-        out.insert(len(attacks), due)
+        out.insert(lead, due)
         return out
     if out and not _probe_budget_left(mem):
         return out
@@ -768,7 +782,7 @@ def orders(mem) -> list[dict]:
         mem[PROBE]['idle_step'] = probe['step']
     _remember_probe(mem, probe)
     # Ready attacks go first; the re-read still precedes reinforcement moves.
-    out.insert(len(attacks), probe)
+    out.insert(lead, probe)
     return out
 
 
