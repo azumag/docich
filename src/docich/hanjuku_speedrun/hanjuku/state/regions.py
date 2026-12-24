@@ -613,6 +613,7 @@ KEY_OWNERSHIP = {
     'trade_guard': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 交易ガード(phase!=dialogueで毎回解放)
     'unanchored': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 未アンカーナビ状態
     'uncertain': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 不確実ナビフラグ
+    'stuck_text': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 選択肢のない文面がAなしで続いた観測数
     'unknown_hold_watch': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 不明画面停滞監視の自己消去型
     'unscoped_refill_hold': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 章未確認の兵士補充エディタ保留回数(打ち切り用)
     'unverified': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 未検証ナビ状態
