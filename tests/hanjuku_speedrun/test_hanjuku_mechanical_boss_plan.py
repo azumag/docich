@@ -126,6 +126,31 @@ def test_ch4_mechanical_boss_plan_settles_launched_move_only_on_roster_arrival()
         assert replan._mechanical_boss_plan(mem5, 'rid') is True
 
 
+def _ch2_boss_phase(hero_castle):
+    # g1841 2026-12-24 09:20: every normal castle is ours and all but one stand empty.
+    normal = [c for c in chart.castles(2) if not chart.is_boss_castle(c)]
+    return {'chapter': 2, 'captured': normal, 'tick': 7138, '_records': [],
+            'plan': {'orders': {}},
+            'world': {'garrison': {**{c: [] for c in normal}, 'ドミノーラ': hero_castle},
+                      'garrison_tick': {}, 'sorties': {}}}
+
+
+def test_boss_plan_does_not_queue_a_move_for_a_hero_standing_alone():
+    mem = _ch2_boss_phase([chart.HERO])
+    for rid in ('rid1', 'rid2'):
+        assert replan._mechanical_boss_plan(mem, rid) is True
+        assert [o['step'] for o in mem['plan']['chart_plan']['orders']] == ['2-B1']
+
+
+def test_boss_plan_moves_the_hero_again_once_somebody_joins_him():
+    mem = _ch2_boss_phase([chart.HERO])
+    assert replan._mechanical_boss_plan(mem, 'rid1') is True
+    mem['world']['garrison']['ドミノーラ'] = [chart.HERO, 'ゼウス']
+    assert replan._mechanical_boss_plan(mem, 'rid2') is True
+    moves = [o for o in mem['plan']['chart_plan']['orders'] if o.get('purpose') == 'move']
+    assert [(o['source'], o['target']) for o in moves] == [('ドミノーラ', 'スペランザ')]
+
+
 def test_field_map_activates_only_ready_mechanical_plan_steps():
     # Unready 4-B1 (known-empty castles, no companions) must NOT be forced active.
     unready_mem = _memory()
