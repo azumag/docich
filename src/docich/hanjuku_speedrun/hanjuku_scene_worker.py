@@ -211,14 +211,16 @@ def parse_output(output, snapshot):
         raise SceneError('invalid_output') from None
     request = checked_request(snapshot)
     facts, points = request['facts'], request.get('points') or []
+    if flow.is_request(request):
+        # The points carry no ids; models number them as they like.
+        text = value.get('text') if isinstance(value, dict) else None
+        if not isinstance(text, str) or not flow.text_valid(text.strip(), request):
+            raise SceneError('invalid_output')
+        return text.strip()
     if not isinstance(value, dict) or set(value) != {'text', 'fact_ids'}:
         raise SceneError('invalid_output')
     text = value['text']
     ids = value['fact_ids']
-    if flow.is_request(request):
-        if not isinstance(text, str) or ids != ['f1'] or not flow.text_valid(text.strip(), request):
-            raise SceneError('invalid_output')
-        return text.strip()
     if (not isinstance(text, str) or not text.strip() or len(text.strip()) > scene.MAX_TEXT
             or not isinstance(ids, list) or not 1 <= len(ids) <= len(facts)
             or any(not isinstance(item, str) for item in ids) or len(set(ids)) != len(ids)
