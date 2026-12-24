@@ -344,7 +344,12 @@ def hands_off(mem, order) -> bool:
     check = (order.get('roster_probe') is True or status == 'launched_unconfirmed'
              or (order.get('source_probe') is True and order.get('purpose') == 'move'))
     if check:
-        return param(mem, 'hold_checks', False)
+        # The one list that shows who can march next never waits: chapter 5 had
+        # the read planned and refused for 1400 observations, with one march
+        # after another on the road and nobody known to follow them.
+        return (param(mem, 'hold_checks', False)
+                and not (order.get('roster_probe') is True and order.get('source') is not None
+                         and order.get('source') == hidden_army(mem)))
     return order.get('purpose') == 'move' and param(mem, 'hold_moves', False)
 
 
