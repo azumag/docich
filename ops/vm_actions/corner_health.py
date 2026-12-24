@@ -529,6 +529,21 @@ def _snapshot(corners, rotation, audio_priority=None, now=None,
             if type(fps) in (int, float) and math.isfinite(fps) and 0 <= fps <= 240
             else -1
         )
+        result["encoder_output_bytes"] = _bounded_int(encoder.get("output_bytes"), 2 ** 53 - 1)
+        result["encoder_dup_frames"] = _bounded_int(encoder.get("dup_frames"), 2 ** 53 - 1)
+        result["encoder_drop_frames"] = _bounded_int(encoder.get("drop_frames"), 2 ** 53 - 1)
+        bitrate = encoder.get("bitrate_kbps")
+        result["encoder_bitrate_kbps"] = (
+            round(float(bitrate), 1)
+            if type(bitrate) in (int, float) and math.isfinite(bitrate) and 0 <= bitrate <= 1000000
+            else -1
+        )
+        speed = encoder.get("speed")
+        result["encoder_speed"] = (
+            round(float(speed), 2)
+            if type(speed) in (int, float) and math.isfinite(speed) and 0 <= speed <= 1000
+            else -1
+        )
     if isinstance(soren_bridge_log, dict):
         anomaly = soren_bridge_log.get("anomaly")
         result["soren_bridge_anomaly"] = (
@@ -1271,6 +1286,11 @@ def run(
                 f" encoder={snapshot['encoder_state']}"
                 f" progress_age_sec={snapshot['encoder_progress_age_sec']}"
                 f" fps={snapshot['encoder_fps']}"
+                f" out_bytes={snapshot['encoder_output_bytes']}"
+                f" bitrate_kbps={snapshot['encoder_bitrate_kbps']}"
+                f" dup={snapshot['encoder_dup_frames']}"
+                f" drop={snapshot['encoder_drop_frames']}"
+                f" speed={snapshot['encoder_speed']}"
             )
         if "soren_bridge_anomaly" in snapshot:
             line += f" bridge_anomaly={snapshot['soren_bridge_anomaly']}"

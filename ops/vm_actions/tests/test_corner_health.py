@@ -235,6 +235,8 @@ class AssessTests(unittest.TestCase):
         })
         document["diagnostics"]["encoder"] = {
             "state": "running", "progress_age_sec": 12, "fps": 29.97,
+            "output_bytes": 123456789, "bitrate_kbps": 2500.5,
+            "dup_frames": 2, "drop_frames": 3, "speed": 0.98,
         }
         document["diagnostics"]["soren_bridge_log"] = {
             "anomaly": "move_frozen_bridge_alive",
@@ -247,13 +249,20 @@ class AssessTests(unittest.TestCase):
         self.assertEqual(snapshot["encoder_state"], "running")
         self.assertEqual(snapshot["encoder_progress_age_sec"], 12)
         self.assertEqual(snapshot["encoder_fps"], 29.97)
+        self.assertEqual(snapshot["encoder_output_bytes"], 123456789)
+        self.assertEqual(snapshot["encoder_bitrate_kbps"], 2500.5)
+        self.assertEqual(snapshot["encoder_dup_frames"], 2)
+        self.assertEqual(snapshot["encoder_drop_frames"], 3)
+        self.assertEqual(snapshot["encoder_speed"], 0.98)
         self.assertEqual(snapshot["soren_bridge_anomaly"], "move_frozen_bridge_alive")
         self.assertNotIn("PRIVATE-LOG-TEXT", json.dumps(snapshot))
 
         document["diagnostics"]["corners"]["soren_game"].update(
             state="PRIVATE/free text", age_sec=99999999, runner_alive="yes")
         document["diagnostics"]["encoder"].update(
-            state="PRIVATE/free text", progress_age_sec=999999, fps=999)
+            state="PRIVATE/free text", progress_age_sec=999999, fps=999,
+            output_bytes=2**60, bitrate_kbps=2000000, dup_frames=-1,
+            drop_frames="PRIVATE", speed=1001)
         document["diagnostics"]["soren_bridge_log"]["anomaly"] = {"unsafe": []}
         snapshot = health.assess(document)["snapshot"]
         self.assertEqual(snapshot["soren_state"], "unknown")
@@ -262,6 +271,11 @@ class AssessTests(unittest.TestCase):
         self.assertEqual(snapshot["encoder_state"], "unknown")
         self.assertEqual(snapshot["encoder_progress_age_sec"], -1)
         self.assertEqual(snapshot["encoder_fps"], -1)
+        self.assertEqual(snapshot["encoder_output_bytes"], -1)
+        self.assertEqual(snapshot["encoder_bitrate_kbps"], -1)
+        self.assertEqual(snapshot["encoder_dup_frames"], -1)
+        self.assertEqual(snapshot["encoder_drop_frames"], -1)
+        self.assertEqual(snapshot["encoder_speed"], -1)
         self.assertEqual(snapshot["soren_bridge_anomaly"], "unknown")
         self.assertNotIn("PRIVATE", json.dumps(snapshot))
 
