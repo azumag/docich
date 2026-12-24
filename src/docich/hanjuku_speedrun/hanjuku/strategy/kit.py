@@ -275,6 +275,14 @@ def _auto_carry_safe_cards(mem, order, limit=None):
         return []
     from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
     if rta_chart.fixed_kit(mem, order):
+        # docich#7893: チャート規則の注文は書かれた札だけを持つ（fixed_kit）ため
+        # 自動携行の評価自体が走らない。監査は「計画が空＝自動携行の対象」と型付けするが、
+        # 評価未実行なら cards_autocarry_empty は永久に出ず、誤起票と経路未到達の
+        # 切り分けがつかない。短絡した事実を 1 step 1 回記録し、起票の型を正せるようにする。
+        _note_autocarry_empty(mem, order, {
+            'path': 'fixed_kit',
+            'stock': dict(sorted(_positive_stock_entries(mem).items())),
+        })
         return []
     if limit is None:
         limit = CARRY_SLOTS

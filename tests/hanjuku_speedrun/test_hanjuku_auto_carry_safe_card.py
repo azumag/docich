@@ -118,3 +118,8 @@ def test_a_chart_order_keeps_its_written_kit_and_never_auto_carries(monkeypatch)
     order = {'step': 's1', 'target': 'ハドリバーグ',
              'note': 'チャート2-east: ヴィーナスでハドリバーグへ', 'cards': []}
     assert kit._auto_carry_safe_cards(mem, order) == []
+    # docich#7893: fixed_kit で短絡した事実は 1 step 1 回記録する。記録が無いと
+    # 監査は「自動携行の対象なのに評価が無い」多義な状態と区別できない。
+    record = next(r for r in mem['_records'] if r.get('decision') == 'cards_autocarry_empty')
+    assert record['observed_metric']['path'] == 'fixed_kit'
+    assert record['observed_metric']['stock'] == {'クースカン': 1, 'ノリウツール': 1}
