@@ -3185,6 +3185,10 @@ def map_step(screen: Screen, mem, frame):
             _off_chart(mem)
             order = next_order(mem) or order
         if rta_chart.hands_off(mem, order):
+            # Only that one check waits. It used to end the choice as well, and
+            # L+R ran for 9 minutes over orders that could start (g1841 19:40).
+            order = next_order(mem)
+        if rta_chart.hands_off(mem, order):
             order = None        # the army is still walking and menus stop its clock
         if order is None:
             # docich#5077: nothing startable ends the dispatch wait; a pending

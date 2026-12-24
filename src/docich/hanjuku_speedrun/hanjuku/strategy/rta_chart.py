@@ -345,6 +345,11 @@ def hands_off(mem, order) -> bool:
     check = (order.get('roster_probe') is True or status == 'launched_unconfirmed'
              or (order.get('source_probe') is True and order.get('purpose') == 'move'))
     if check:
+        # Once the boss castle stands, everyone who can march does so before the
+        # wait: a list that names who is left is part of that (g1841 19:40-19:49
+        # 2026-12-24: five recruits stood unread at home behind one march).
+        if status != 'launched_unconfirmed' and mem.get('rta_boss_open') == mem.get('chapter'):
+            return False
         # The one list that shows who can march next never waits: chapter 5 had
         # the read planned and refused for 1400 observations, with one march
         # after another on the road and nobody known to follow them.
