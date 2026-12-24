@@ -3032,6 +3032,9 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
             and strategy_orders.active_sortie_floor_dispatch(mem)):
         actions = map_flow.map_step(screen, mem, frame)
     if actions is None:
+        from docich.hanjuku_speedrun.hanjuku.flows import site_camps
+        actions = site_camps.step(screen, mem, frame)
+    if actions is None:
         # S3: the month's menu work is over and the floor dispatch yielded --
         # this is the fixed frame for the full inventory read. It runs before
         # boss pursuit / map registration / house so a due census completes
