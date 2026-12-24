@@ -10922,6 +10922,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2204-speedrun-lone-hero-boss-move",
             "hanjuku-chart-v2203-speedrun-bijin-one-a-per-page",
             "hanjuku-chart-v2205-speedrun-bijin-monthly-only",
+            "hanjuku-chart-v2206-speedrun-bijin-pace-release",
             "hanjuku-chart-v2176-recall-arrival-read",
             "hanjuku-chart-v2175-zero-power-skills",
             "hanjuku-chart-v2159-dark-eggman-melee",

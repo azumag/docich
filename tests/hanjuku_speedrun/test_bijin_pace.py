@@ -68,6 +68,9 @@ def test_the_measured_frame_sends_no_a():
 
 
 def test_the_blond_hero_in_a_story_scene_is_not_her():
-    state = {'policy': {'chapter': 2, 'month': '2-7', 'tick': 1000}}
+    # A mark left by an earlier frame must not hold the story either (09:26-09:39).
+    state = {'policy': {'chapter': 2, 'month': '2-7', 'tick': 1000,
+                        'bijin_pace': {'page': 'x', 'same': 0, 'waits': 0}}}
     _, state = orchestrator.decide(frame('hero_story'), state)[:2]
     assert not any(r['decision'] == 'bijin_on_stage' for r in state['_records'])
+    assert 'bijin_pace' not in (state['policy'].get('flow') or {}) and 'bijin_pace' not in state['policy']
