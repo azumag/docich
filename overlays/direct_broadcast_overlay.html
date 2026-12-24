@@ -403,7 +403,7 @@ html[data-speedrun-timer="1"] #top-rail > #gen-top { display: none; }
   display: flex;
   flex-direction: column;
   justify-content: center;
-  padding: 0 5px;
+  padding: 1px 5px;
   border: 1px solid rgba(148, 163, 184, .22);
   border-radius: 4px;
   background: rgba(12, 28, 48, .55);
@@ -421,27 +421,36 @@ html[data-speedrun-timer="1"] #top-rail > #gen-top { display: none; }
   min-width: 0;
   overflow: hidden;
   font-size: 11px;
-  line-height: 12px;
+  line-height: 14px;
   font-weight: 800;
   white-space: nowrap;
 }
 .srt-cell-name { color: #cbd5e1; }
 .srt-cell-time { color: var(--srt-white); }
-.srt-cell-delta {
+.srt-cell-compare {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px;
+  min-width: 0;
   color: #94a3b8;
   font-size: 9.5px;
-  line-height: 10px;
+  line-height: 12px;
   font-weight: 800;
   white-space: nowrap;
   overflow: hidden;
+}
+.srt-cell-ref {
+  min-width: 0;
+  overflow: hidden;
   text-overflow: ellipsis;
 }
-.srt-cell-best {
+.srt-cell-ref.is-best {
   color: var(--srt-gold);
-  font-size: 8.5px;
-  line-height: 9px;
-  font-weight: 800;
-  white-space: nowrap;
+}
+.srt-cell-delta {
+  min-width: 0;
+  margin-left: auto;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -3715,9 +3724,6 @@ html[data-soren-pip="1"] .ops-dashboard.micro .dash-kpi-value { font-size: 12px;
       ? comparison.pb_segments_ms : [];
     const goldSegments = Array.isArray(comparison.gold_segments_ms)
       ? comparison.gold_segments_ms : [];
-    const bestMs = goldSegments[index];
-    const best = Number.isSafeInteger(bestMs)
-      ? srtSplit(bestMs) : '';
     const current = Number.isSafeInteger(timer.current_index) ? timer.current_index : 0;
     let split = null;
     let continuation = false;
@@ -3732,25 +3738,47 @@ html[data-soren-pip="1"] .ops-dashboard.micro .dash-kpi-value { font-size: 12px;
         continuation = true;
       }
     }
+    // 2行目の左側はPB時の区間タイム。PBのその区間が無い（PBなし・
+    // 結合区間）ときだけ区間ベストを金色で出す。
+    const refEnd = split && Number.isSafeInteger(split.end_index)
+      && split.end_index > index ? split.end_index : index;
+    let ref = '';
+    let refIsBest = false;
+    if (refEnd > index) {
+      let total = 0;
+      let known = true;
+      for (let cursor = index; cursor <= refEnd; cursor += 1) {
+        const value = pbSegments[cursor];
+        if (!Number.isSafeInteger(value)) {
+          known = false;
+          break;
+        }
+        total += value;
+      }
+      if (known) ref = srtHms(total);
+    } else if (Number.isSafeInteger(pbSegments[index])) {
+      ref = srtHms(pbSegments[index]);
+    } else if (Number.isSafeInteger(goldSegments[index])) {
+      ref = srtHms(goldSegments[index]);
+      refIsBest = true;
+    }
     if (split) {
       const verdict = ['gold', 'blue', 'red', 'white'].includes(split.verdict)
         ? split.verdict : 'white';
-      return {time: srtSplit(split.segment_ms), delta: srtDelta(split.delta_ms), best,
-        classes: [`is-${verdict}`]};
+      return {time: srtSplit(split.segment_ms), delta: srtDelta(split.delta_ms),
+        ref, refIsBest, classes: [`is-${verdict}`]};
     }
-    if (continuation) return {time: '', delta: '結合', best, classes: ['is-gray']};
+    if (continuation) {
+      return {time: '', delta: '結合', ref, refIsBest, classes: ['is-gray']};
+    }
     if (timer.status === 'running' && index === current) {
       const runningMs = Math.max(0, elapsed - srtRunningBase(timer));
       const pbSegment = pbSegments[index];
-      return {time: srtSplit(runningMs), delta: '', best,
+      return {time: srtSplit(runningMs), delta: '', ref, refIsBest,
         classes: ['is-running',
           Number.isSafeInteger(pbSegment) && runningMs > pbSegment ? 'is-red' : 'is-white']};
     }
-    const pbSegment = pbSegments[index];
-    // Unreached cells only carry the PB segment time; milliseconds are noise
-    // there and made hour-long PBs clip before LOW-1.
-    return {time: Number.isSafeInteger(pbSegment) ? `PB ${srtHms(pbSegment)}` : '',
-      delta: '', best, classes: ['is-unreached']};
+    return {time: '', delta: '', ref, refIsBest, classes: ['is-unreached']};
   }
   /* speedrun-timer-pure:end */
   function buildSpeedrunTimer() {
@@ -3798,14 +3826,17 @@ html[data-soren-pip="1"] .ops-dashboard.micro .dash-kpi-value { font-size: 12px;
       name.textContent = `${index + 1}話`;
       const time = document.createElement('span');
       time.className = 'srt-cell-time';
-      const delta = document.createElement('div');
+      const compare = document.createElement('div');
+      compare.className = 'srt-cell-compare';
+      const ref = document.createElement('span');
+      ref.className = 'srt-cell-ref';
+      const delta = document.createElement('span');
       delta.className = 'srt-cell-delta';
-      const best = document.createElement('div');
-      best.className = 'srt-cell-best';
       label.append(name, time);
-      cell.append(label, delta, best);
+      compare.append(ref, delta);
+      cell.append(label, compare);
       grid.appendChild(cell);
-      speedrunView.cells.push({ cell, name, time, delta, best });
+      speedrunView.cells.push({ cell, name, time, ref, delta });
     }
     document.getElementById('speedrun-timer').append(left, grid);
     speedrunView.total = total;
@@ -3869,8 +3900,9 @@ html[data-soren-pip="1"] .ops-dashboard.micro .dash-kpi-value { font-size: 12px;
       view.cell.className = ['srt-cell', ...model.classes].join(' ');
       view.name.textContent = `${index + 1}話`;
       view.time.textContent = model.time;
+      view.ref.textContent = model.ref;
+      view.ref.classList.toggle('is-best', model.refIsBest);
       view.delta.textContent = model.delta;
-      view.best.textContent = model.best;
       if (model.classes.includes('is-running')) speedrunView.runningCell = view;
     }
   }
