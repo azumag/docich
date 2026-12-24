@@ -40,6 +40,36 @@ def test_a_settled_page_is_turned_once():
     assert got == [[], [], A, [], []]
 
 
+def test_a_settled_page_is_not_pressed_twice_in_a_row():
+    # g1841: if the choice opens between the observation and the press, the
+    # press accepts its default. A page that stays on screen after the first
+    # A must not be pressed again within a few observations, or the race is
+    # re-opened; the slow exhaustion path is the only retry.
+    mem = {'_records': []}
+    got = [prompts.bijin_pace_step(page('「どうしさま'), mem, visitor=True) for _ in range(11)]
+    assert sum(bool(actions) for actions in got) == 1
+
+
+def test_a_dropped_page_turn_is_retried_by_exhaustion_only():
+    mem = {'_records': []}
+    got = [prompts.bijin_pace_step(page('「どうしさま'), mem, visitor=True)
+           for _ in range(prompts.BIJIN_PACE_MAX + 3)]
+    assert sum(bool(actions) for actions in got) == 2
+
+
+def test_a_page_change_rearms_the_settle_press():
+    mem = {'_records': []}
+    for _ in range(3):
+        prompts.bijin_pace_step(page('「どうしさま'), mem, visitor=True)
+    got = [prompts.bijin_pace_step(page('おねがいがあるの'), mem, visitor=True) for _ in range(3)]
+    assert got == [[], [], A]
+
+
+def test_a_frame_without_pixels_is_not_the_beauty():
+    assert prompts.bijin_on_stage(SimpleNamespace()) is False
+    assert prompts.bijin_on_stage(SimpleNamespace(width=256, height=224)) is False
+
+
 def test_a_blank_page_is_bounded():
     mem = {'_records': []}
     got = [prompts.bijin_pace_step(page(''), mem, visitor=True) for _ in range(prompts.BIJIN_PACE_MAX)]
