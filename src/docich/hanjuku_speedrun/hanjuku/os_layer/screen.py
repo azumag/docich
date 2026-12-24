@@ -2369,6 +2369,9 @@ def _active_castle_menu_rows(s: Screen) -> bool:
     return first.startswith('しゅつ') and second.startswith('ステータ')
 
 
+PASSWORD_PROMPT = 'パスワードヲジュンバンニイレテクダサイ'
+
+
 def classify_text(s: Screen) -> str:
     t = s.text
     from docich.hanjuku_speedrun.hanjuku.os_layer.starter_view import kind as starter_kind
@@ -2387,6 +2390,12 @@ def classify_text(s: Screen) -> str:
     if 'パスワードヲ' in t and 'イレテクダサイ' in t:
         # Chapter clear: the word list on the right is entered in the story's
         # order (g1190 2026-11-18 62-2: the bot pressed B there for 20 minutes).
+        return 'password_entry'
+    compact = t.replace(UNKNOWN, '').replace(' ', '')
+    if len(compact) >= 2 and PASSWORD_PROMPT.startswith(compact):
+        # The door's prompt is still being written. As plain text it drew a
+        # burst of A, and the presses left over once the list opened entered
+        # its first row (chapter 11 boss, two runs, 2026-12-25).
         return 'password_entry'
     if 'きりふだセレクト' in t or card_select_header(s.lines):
         return 'card_select'

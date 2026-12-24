@@ -402,12 +402,12 @@ def test_timeout_kills_descendant_process_group(tmp_path, monkeypatch, diagnosti
         except ProcessLookupError:
             return
         proc_stat = Path(f"/proc/{child_pid}/stat")
-        if proc_stat.is_file():
-            try:
-                raw = proc_stat.read_text()
-            except (FileNotFoundError, ProcessLookupError):
-                # The child can exit between the existence check and open.
-                return
+        try:
+            # A child exiting here fails the stat as well as the read (ESRCH).
+            raw = proc_stat.read_text() if proc_stat.is_file() else None
+        except (FileNotFoundError, ProcessLookupError):
+            return
+        if raw is not None:
             state = raw.rsplit(")", 1)[1].split()[0]
         elif shutil.which("ps"):
             state = subprocess.run(["ps", "-o", "stat=", "-p", str(child_pid)],

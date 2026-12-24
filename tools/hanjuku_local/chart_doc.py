@@ -52,6 +52,8 @@ SET = {
     'chart_only': lambda v: '規則に無い出撃はせず、城の間の移動だけする' if v else '規則に無い出撃も機械計画に任せる',
     'gate_moves': lambda v: 'ボスへ出す城へ集める以外の移動はしない' if v else 'ほかの城への移動もする',
     'home_keep': lambda v: f'主人公のそばに{v}人残す' if v else '主人公のそばに残す人数は決めない',
+    'focus': lambda v: f"{'→'.join(v)}の順に1城ずつ、全員で攻める",
+    'hero_home': lambda v: '主人公を拠点の城へ移さない' if v else '主人公を拠点の城へ移す',
     'armies': lambda v: f'1つの城へ同時に{v}隊まで送る',
     'boss_gates': lambda v: f"ボスへは{'・'.join(v)}からだけ出す（ほかの城からは着きにくい）",
     'full_army': lambda v: f'将軍が{v}人未満なら月一で募集する',

@@ -36,6 +36,10 @@ PARAMS = {
     'gate_moves': bool,
     # Generals who stay beside the hero: his defeat ends the game.
     'home_keep': int,
+    # Castles attacked one at a time, in this order.
+    'focus': tuple,
+    # The hero does not move to the chapter's hub.
+    'hero_home': bool,
     # Armies under way to one castle at the same time (2 from chapter 5 on).
     'armies': int,
     # The castles a boss march arrives from; nobody marches on the boss from another.
@@ -687,3 +691,23 @@ RULES[10] = _road(10, 'アルマムーン', ('エンジェリン', 'マグネガ
                   ('マカリア', 'ピランドリア', 'トルストリア', 'ファルゲ'),
                   (('マカリア', 'コッカーニュ'), ('ピランドリア', 'カルカル'), ('トルストリア', 'カロナック'),
                    ('ファルゲ', 'ケントルム'), ('ケントルム', 'ジュアム')), boss_from='アルマムーン', keep=2)
+
+# 第11話: 敵城は最初から3人ずつ。奥の4城へはタタールからしか行けない。
+# It was held by one man at a time - 40 sorties and twelve lost defences in 14000
+# observations while seven generals waited at home for the hero's move there. So
+# everybody spare walks to タタール, and the hero stays. Three castles attacked at
+# once got one general each, who beat two or three and fell (no new castle in 7000
+# observations), so the back half falls one castle at a time.
+RULES[11] = _road(11, 'アルマムーン', ('エンジェリン', 'マグネガキン', 'ファバード'),
+                  ('チリベット', 'ゴンダル', 'タプロベイン'),
+                  (('タプロベイン', 'タタール'), ('チリベット', 'マランマ'), ('ゴンダル', 'ジャンセニア'),
+                   ('タタール', 'クラボニア'), ('クラボニア', 'アエンタール'), ('アエンタール', 'トリフェ'),
+                   ('トリフェ', 'ネペンテ')), keep=2)
+RULES[11] = (*RULES[11][:-1],
+             {'id': '11-supply', 'when': {'captured': ('タタール',), 'boss_open': False},
+              'send': tuple({'general': '*', 'source': source, 'target': 'タタール', 'purpose': 'move',
+                             'relay': True, 'cards': ()}
+                            for source in ('アルマムーン', 'タプロベイン', 'チリベット', 'ゴンダル', 'マランマ',
+                                           'ジャンセニア')),
+              'set': {'boss_gates': ('タタール',), 'focus': ('クラボニア', 'アエンタール', 'トリフェ', 'ネペンテ')}},
+             {**RULES[11][-1], 'set': {**RULES[11][-1]['set'], 'armies': 5, 'hero_home': True}})
