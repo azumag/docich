@@ -29,15 +29,19 @@ Contract (``ops/vm_actions/host_metrics_contract.md`` is authoritative):
     newest ``COMPACT_KEEP`` lines through a temp file in the same directory plus
     ``os.replace`` (temp file and directory both fsynced); an over-long line is
     skipped, never truncated.
-  - Only fixed counters are read: ``/proc/{loadavg,stat,meminfo,uptime,
+  - Only fixed counters/enums are read: ``/proc/{loadavg,stat,meminfo,uptime,
     diskstats,pressure/*,self/mountinfo,sys/kernel/random/boot_id,
-    partitions}`` (with ``/sys/kernel/random/boot_id`` and
-    ``/sys/dev/block`` readlink as fallbacks), and
+    partitions,net/tcp,net/tcp6}`` (with ``/sys/kernel/random/boot_id`` and
+    ``/sys/dev/block`` readlink as fallbacks), the fixed direct-stream progress
+    JSON under the deployed sibling ``soren`` projection, and
     ``systemctl is-active`` for the six units in ``UNIT_ORDER`` (fixed argv,
-    short timeout). No file content, environment, argv, path, log body or free
-    text is ever recorded, and nothing outside the resolved state directory is
-    written. Any missing or unreadable source becomes ``null`` (or the
-    documented fallback) instead of failing the sample.
+    short timeout). The progress JSON can carry stream configuration; only its
+    fixed encoder enum/numeric fields survive. Relay TCP rows are aggregated in
+    memory and addresses, ports and socket identifiers are never retained. No
+    environment, argv, path, log body, raw JSON or free text is ever recorded,
+    and nothing outside the resolved state directory is written. Any missing
+    or unreadable source becomes ``null`` (or the documented fallback) instead
+    of failing the sample.
   - The ring file is opened with ``O_NOFOLLOW`` and every ring operation is
     relative to an already-open directory descriptor, so a symlink cannot be
     followed and a check cannot be invalidated before the write.
@@ -47,6 +51,7 @@ The module is importable without side effects: nothing runs at import time, and
 """
 
 import fcntl
+import ipaddress
 import json
 import math
 import os
@@ -274,6 +279,31 @@ MAX_COUNTER_DIGITS = 24
 MAX_COUNTER = 10 ** 18
 MAX_UPTIME_SEC = 10 ** 10
 MAX_LOAD = 10 ** 6
+
+# Stream-health ceilings mirror the diagnostics collector's fixed projection.
+# The small relay parser is deliberately duplicated rather than imported from
+# collect_diagnostics.py: this sampler has a 32 MiB systemd MemoryMax and must
+# stay dependency-free even if the large collector or optional runtime imports
+# break. Both sides are fixed-shape contract tested.
+# Ceilings are deliberately lower than JSON's integer range so one corrupt
+# source cannot make the ring line unbounded.
+MAX_STREAM_COUNTER = 2 ** 53 - 1
+MAX_STREAM_AGE_SEC = 10 ** 7
+MAX_STREAM_BITRATE_KBPS = 1_000_000
+MAX_STREAM_SPEED = 1000
+MAX_RELAY_COUNT = 4096
+MAX_RELAY_QUEUE_BYTES = 2 ** 40
+MAX_RELAY_RETRANSMITS = 2 ** 31 - 1
+DIRECT_STREAM_STATUS_SUBPATH = Path("tmp/state/direct_stream/status.json")
+DIRECT_STREAM_STALE_SEC = 15
+_ENCODER_STATES = frozenset({"running", "stopped", "failed"})
+_ENCODER_BITRATE_RE = re.compile(r"^([0-9]+(?:\.[0-9]+)?)kbits/s\Z")
+_RELAY_EGRESS_USER = "soren-relay"
+_RELAY_EGRESS_MAX_ROWS = 10000
+_RELAY_TCP_CONNECTING_STATES = frozenset({"02", "03"})
+_RELAY_TCP_CLOSING_STATES = frozenset({"04", "05", "06", "08", "09", "0B"})
+_RELAY_TCP_ESTABLISHED_STATE = "01"
+_RELAY_TCP_LISTEN_STATE = "0A"
 
 
 def _parse_count(text):
@@ -541,22 +571,235 @@ def _probe_units(probe):
     return encode_units(states)
 
 
+def _bounded_stream_count(value, maximum=MAX_STREAM_COUNTER):
+    if type(value) is not int or not 0 <= value <= maximum:
+        return None
+    return value
+
+
+def _bounded_stream_float(value, maximum):
+    if type(value) not in (int, float):
+        return None
+    value = float(value)
+    if not math.isfinite(value) or not 0 <= value <= maximum:
+        return None
+    return round(value, 2)
+
+
+def _encoder_result(status):
+    return {
+        "status": status,
+        "state": None,
+        "progress_age_sec": None,
+        "fps": None,
+        "output_bytes": None,
+        "bitrate_kbps": None,
+        "dup_frames": None,
+        "drop_frames": None,
+        "speed": None,
+    }
+
+
+def _default_soren_root():
+    """The fixed sibling projection of the deployed docich checkout."""
+    try:
+        return Path(__file__).resolve().parents[2].parent / "soren"
+    except (IndexError, OSError, RuntimeError):
+        return Path("/nonexistent-docich-soren")
+
+
+def _read_encoder_status(path, now):
+    """Read fixed numeric fields from the direct-stream ffmpeg progress JSON.
+
+    The source record can carry stream configuration and a reconnect channel
+    name. Only the same fixed enum/numeric fields as the diagnostics encoder
+    projection are copied; no raw JSON, path or free text is retained.
+    """
+    result = _encoder_result("absent")
+    try:
+        info = os.stat(path, follow_symlinks=False)
+    except FileNotFoundError:
+        return result
+    except OSError:
+        return _encoder_result("unreadable")
+    if not stat.S_ISREG(info.st_mode) or info.st_size > 1024 * 1024:
+        return _encoder_result("invalid")
+    try:
+        with open(path, "rb") as handle:
+            raw = handle.read(1024 * 1024 + 1)
+    except OSError:
+        return _encoder_result("unreadable")
+    if len(raw) > 1024 * 1024:
+        return _encoder_result("invalid")
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError, RecursionError, MemoryError):
+        return _encoder_result("invalid")
+    if not isinstance(data, dict):
+        return _encoder_result("invalid")
+    state = data.get("state")
+    if isinstance(state, str) and state in _ENCODER_STATES:
+        result["state"] = state
+    elif data.get("running") is True:
+        result["state"] = "running"
+    elif data.get("running") is False:
+        result["state"] = "stopped"
+    raw_age = now - info.st_mtime
+    if raw_age >= -300:
+        result["progress_age_sec"] = min(MAX_STREAM_AGE_SEC, max(0, int(raw_age)))
+    result["fps"] = _bounded_stream_float(data.get("fps"), 240)
+    result["output_bytes"] = _bounded_stream_count(data.get("total_size"))
+    result["dup_frames"] = _bounded_stream_count(data.get("dup_frames"))
+    result["drop_frames"] = _bounded_stream_count(data.get("drop_frames"))
+    bitrate = data.get("bitrate")
+    if isinstance(bitrate, str) and len(bitrate) <= 32:
+        match = _ENCODER_BITRATE_RE.fullmatch(bitrate)
+        if match:
+            result["bitrate_kbps"] = _bounded_stream_float(
+                float(match.group(1)), MAX_STREAM_BITRATE_KBPS)
+    result["speed"] = _bounded_stream_float(data.get("speed"), MAX_STREAM_SPEED)
+    age = result["progress_age_sec"]
+    result["status"] = "stale" if age is None or age > DIRECT_STREAM_STALE_SEC else "ok"
+    return result
+
+
+def _relay_result(status, scan_complete=False):
+    return {
+        "status": status,
+        "scan_complete": scan_complete,
+        "connections": 0,
+        "established": 0,
+        "connecting": 0,
+        "closing": 0,
+        "other_state": 0,
+        "tx_queue_bytes_total": 0,
+        "tx_queue_bytes_max": 0,
+        "rx_queue_bytes_total": 0,
+        "rx_queue_bytes_max": 0,
+        "retransmissions_total": 0,
+        "retransmissions_max": 0,
+    }
+
+
+def _relay_remote_is_loopback(hex_address):
+    try:
+        raw = bytes.fromhex(hex_address)
+        if len(raw) == 4:
+            return ipaddress.IPv4Address(raw[::-1]).is_loopback
+        if len(raw) == 16:
+            network_order = b"".join(raw[index:index + 4][::-1] for index in range(0, 16, 4))
+            address = ipaddress.IPv6Address(network_order)
+            if address.is_loopback:
+                return True
+            mapped = address.ipv4_mapped
+            return mapped is not None and mapped.is_loopback
+    except (ValueError, ipaddress.AddressValueError):
+        pass
+    return False
+
+
+def _relay_bounded_total(current, value, maximum):
+    return min(maximum, current + value)
+
+
+def _merge_relay_tcp_text(result, text, uid):
+    lines = text.splitlines()
+    if len(lines) > _RELAY_EGRESS_MAX_ROWS + 1:
+        result["scan_complete"] = False
+        lines = lines[:_RELAY_EGRESS_MAX_ROWS + 1]
+    for line in lines[1:]:
+        parts = line.split()
+        if len(parts) < 10:
+            if line.strip():
+                result["scan_complete"] = False
+            continue
+        try:
+            remote_address, remote_port_hex = parts[2].rsplit(":", 1)
+            state = parts[3].upper()
+            tx_hex, rx_hex = parts[4].split(":", 1)
+            tx_queue = int(tx_hex, 16)
+            rx_queue = int(rx_hex, 16)
+            retransmissions = int(parts[6], 16)
+            row_uid = int(parts[7], 10)
+            remote_port = int(remote_port_hex, 16)
+        except (IndexError, ValueError):
+            result["scan_complete"] = False
+            continue
+        if row_uid != uid or state == _RELAY_TCP_LISTEN_STATE or remote_port == 0:
+            continue
+        if _relay_remote_is_loopback(remote_address):
+            continue
+        result["connections"] = min(MAX_RELAY_COUNT, result["connections"] + 1)
+        if state == _RELAY_TCP_ESTABLISHED_STATE:
+            result["established"] = min(MAX_RELAY_COUNT, result["established"] + 1)
+        elif state in _RELAY_TCP_CONNECTING_STATES:
+            result["connecting"] = min(MAX_RELAY_COUNT, result["connecting"] + 1)
+        elif state in _RELAY_TCP_CLOSING_STATES:
+            result["closing"] = min(MAX_RELAY_COUNT, result["closing"] + 1)
+        else:
+            result["other_state"] = min(MAX_RELAY_COUNT, result["other_state"] + 1)
+        tx_queue = min(tx_queue, MAX_RELAY_QUEUE_BYTES)
+        rx_queue = min(rx_queue, MAX_RELAY_QUEUE_BYTES)
+        retransmissions = min(retransmissions, MAX_RELAY_RETRANSMITS)
+        result["tx_queue_bytes_total"] = _relay_bounded_total(
+            result["tx_queue_bytes_total"], tx_queue, MAX_RELAY_QUEUE_BYTES)
+        result["tx_queue_bytes_max"] = max(result["tx_queue_bytes_max"], tx_queue)
+        result["rx_queue_bytes_total"] = _relay_bounded_total(
+            result["rx_queue_bytes_total"], rx_queue, MAX_RELAY_QUEUE_BYTES)
+        result["rx_queue_bytes_max"] = max(result["rx_queue_bytes_max"], rx_queue)
+        result["retransmissions_total"] = _relay_bounded_total(
+            result["retransmissions_total"], retransmissions, MAX_RELAY_RETRANSMITS)
+        result["retransmissions_max"] = max(result["retransmissions_max"], retransmissions)
+
+
+def _read_relay_egress(proc_root, relay_uid=None):
+    """Fixed aggregate of external relay TCP health; addresses never persist."""
+    uid = relay_uid
+    if uid is None:
+        try:
+            uid = pwd.getpwnam(_RELAY_EGRESS_USER).pw_uid
+        except KeyError:
+            return _relay_result("user_missing")
+    result = _relay_result("ok", scan_complete=True)
+    found = False
+    for name in ("tcp", "tcp6"):
+        path = Path(proc_root) / "net" / name
+        if not path.exists():
+            continue
+        found = True
+        try:
+            with open(path, "rb") as handle:
+                raw = handle.read(1024 * 1024 + 1)
+        except OSError:
+            result["scan_complete"] = False
+            continue
+        if len(raw) > 1024 * 1024:
+            raw = raw[:1024 * 1024]
+            result["scan_complete"] = False
+        _merge_relay_tcp_text(result, raw.decode("ascii", errors="replace"), uid)
+    if not found:
+        return _relay_result("proc_unavailable")
+    return result
+
+
 def sample(now=None, proc_root=Path("/proc"), sys_root=Path("/sys"),
-           disk_device=None, unit_probe=None):
+           disk_device=None, unit_probe=None, soren_root=None, relay_uid=None):
     """Take one contract-shaped sample and return it as a plain dict.
 
-    ``disk_device`` and ``unit_probe`` exist for tests; production passes
-    neither, so the device is resolved from mountinfo/sysfs and the six units
-    are probed with the fixed ``systemctl`` argv.
+    ``disk_device``, ``unit_probe``, ``soren_root`` and ``relay_uid`` exist for
+    tests; production passes none of them. The encoder path is resolved only
+    from the fixed sibling ``soren`` projection of this deployed checkout.
     """
     proc = Path(proc_root)
     sysfs = Path(sys_root)
     device = disk_device if disk_device is not None else _root_block_device(
         proc, sysfs)
     disk_sectors, disk_ms = _read_disk(proc, device)
+    timestamp = int(time.time() if now is None else now)
+    soren = Path(soren_root) if soren_root is not None else _default_soren_root()
     return {
         "v": SCHEMA_VERSION,
-        "t": int(time.time() if now is None else now),
+        "t": timestamp,
         "boot": _read_boot_id(proc, sysfs),
         "uptime_s": _read_uptime(proc),
         "load": _read_load(proc),
@@ -567,6 +810,9 @@ def sample(now=None, proc_root=Path("/proc"), sys_root=Path("/sys"),
         "disk_ms": disk_ms,
         "units": _probe_units(_systemctl_state if unit_probe is None
                               else unit_probe),
+        "encoder": _read_encoder_status(
+            soren / DIRECT_STREAM_STATUS_SUBPATH, timestamp),
+        "relay": _read_relay_egress(proc, relay_uid=relay_uid),
     }
 
 

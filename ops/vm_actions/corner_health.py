@@ -430,8 +430,49 @@ def _timetable_skip_summary(rotation, now):
     return ",".join(parts) if parts else None
 
 
+def _history_number(value):
+    if type(value) is bool or type(value) not in (int, float) or not math.isfinite(float(value)):
+        return "-"
+    if float(value).is_integer():
+        return str(int(value))
+    return f"{float(value):.2f}".rstrip("0").rstrip(".")
+
+
+def _stream_history(host_metrics):
+    """Compact newest-first encoder/relay history from the fixed ring projection."""
+    if not isinstance(host_metrics, dict):
+        return ""
+    samples = host_metrics.get("samples")
+    if not isinstance(samples, list):
+        return ""
+    parts = []
+    for sample in reversed(samples[-6:]):
+        if not isinstance(sample, dict):
+            continue
+        age = sample.get("age_sec")
+        if type(age) is not int or not 0 <= age <= 86400:
+            continue
+        stream = sample.get("stream")
+        if not isinstance(stream, list) or len(stream) != 9:
+            continue
+        parts.append(
+            f"{age}s"
+            f"/e{stream[0] if isinstance(stream[0], str) and len(stream[0]) == 1 else '-'}"
+            f"/r{stream[6] if isinstance(stream[6], str) and len(stream[6]) == 1 else '-'}"
+            f"/br{_history_number(stream[2])}"
+            f"/fps{_history_number(stream[1])}"
+            f"/sp{_history_number(stream[5])}"
+            f"/dup{_history_number(stream[3])}"
+            f"/drop{_history_number(stream[4])}"
+            f"/txq{_history_number(stream[7])}"
+            f"/retr{_history_number(stream[8])}"
+        )
+    return ",".join(parts)
+
+
 def _snapshot(corners, rotation, audio_priority=None, now=None,
-              encoder=None, relay_egress=None, soren_game=None, soren_bridge_log=None):
+              encoder=None, relay_egress=None, soren_game=None, soren_bridge_log=None,
+              host_metrics=None):
     """Small positive observability line using only safe ids/fixed-ish states."""
     switch = corners.get("game_switch")
     if not isinstance(switch, dict):
@@ -590,6 +631,9 @@ def _snapshot(corners, rotation, audio_priority=None, now=None,
         result["hanjuku_mirror_framerate"] = (
             framerate if type(framerate) is int and 0 <= framerate <= 240 else -1
         )
+    stream_history = _stream_history(host_metrics)
+    if stream_history:
+        result["stream_history"] = stream_history
     return result
 
 
@@ -631,6 +675,7 @@ def assess(document, *, now=None):
             relay_egress=diagnostics.get("relay_egress"),
             soren_game=corners.get("soren_game"),
             soren_bridge_log=diagnostics.get("soren_bridge_log"),
+            host_metrics=diagnostics.get("host_metrics"),
         ),
         "now": now,
     }
@@ -1332,6 +1377,8 @@ def run(
                 f" mirror_fps={snapshot['hanjuku_mirror_framerate']}"
             )
         log(line)
+        if "stream_history" in snapshot:
+            log(f"stream history snapshot: {snapshot['stream_history']}")
     try:
         sync_issues(
             runner,

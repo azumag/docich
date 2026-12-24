@@ -20,8 +20,8 @@ ROOT = Path(__file__).resolve().parents[3]
 MODULE_PATH = ROOT / "ops" / "vm_actions" / "host_metrics.py"
 
 EXPECTED_KEYS = {
-    "boot", "cpu", "disk_ms", "disk_sectors", "load", "mem_kb", "psi",
-    "t", "units", "uptime_s", "v",
+    "boot", "cpu", "disk_ms", "disk_sectors", "encoder", "load", "mem_kb",
+    "psi", "relay", "t", "units", "uptime_s", "v",
 }
 MEM_KEYS = {"available", "dirty", "swap_free", "swap_total", "total",
             "writeback"}
@@ -88,6 +88,8 @@ def make_record(t, boot="a1b2c3d4e5f6"):
         "disk_sectors": [1111, 2222],
         "disk_ms": [123456, 78901],
         "units": 63,
+        "encoder": None,
+        "relay": None,
     }
 
 
@@ -146,6 +148,8 @@ class SampleContractTests(unittest.TestCase):
         self.probe = RecordingProbe()
 
     def take_sample(self, proc=None, sysfs=None, probe=None, **kwargs):
+        kwargs.setdefault("soren_root", self.root / "soren-missing")
+        kwargs.setdefault("relay_uid", 424242)
         return hm.sample(
             now=1761000000,
             proc_root=self.proc if proc is None else proc,
@@ -168,6 +172,19 @@ class SampleContractTests(unittest.TestCase):
             "disk_sectors": [1111, 2222],
             "disk_ms": [123456, 78901],
             "units": hm.encode_units(UNIT_STATES),
+            "encoder": {
+                "status": "absent", "state": None, "progress_age_sec": None,
+                "fps": None, "output_bytes": None, "bitrate_kbps": None,
+                "dup_frames": None, "drop_frames": None, "speed": None,
+            },
+            "relay": {
+                "status": "proc_unavailable", "scan_complete": False,
+                "connections": 0, "established": 0, "connecting": 0,
+                "closing": 0, "other_state": 0, "tx_queue_bytes_total": 0,
+                "tx_queue_bytes_max": 0, "rx_queue_bytes_total": 0,
+                "rx_queue_bytes_max": 0, "retransmissions_total": 0,
+                "retransmissions_max": 0,
+            },
         })
 
     def test_record_keys_are_exactly_the_contract_keys(self):
@@ -240,6 +257,52 @@ class SampleContractTests(unittest.TestCase):
         self.assertEqual(record["units"],
                          sum(hm.UNIT_STATE_UNKNOWN << (2 * index)
                              for index in range(len(hm.UNIT_ORDER))))
+
+    def test_encoder_status_projects_only_fixed_numeric_fields(self):
+        soren = self.root / "soren"
+        status = soren / "tmp" / "state" / "direct_stream" / "status.json"
+        status.parent.mkdir(parents=True)
+        status.write_text(json.dumps({
+            "state": "running",
+            "frame": 12345,
+            "fps": 20.0,
+            "total_size": 64868060683,
+            "bitrate": "3644.5kbits/s",
+            "dup_frames": 16,
+            "drop_frames": 14,
+            "speed": 1.0,
+            "stream_key": "secret",
+            "channel": "secret-channel",
+        }), encoding="utf-8")
+        os.utime(status, (1761000000, 1761000000))
+        record = self.take_sample(soren_root=soren)
+        self.assertEqual(record["encoder"], {
+            "status": "ok", "state": "running", "progress_age_sec": 0,
+            "fps": 20.0, "output_bytes": 64868060683,
+            "bitrate_kbps": 3644.5, "dup_frames": 16, "drop_frames": 14,
+            "speed": 1.0,
+        })
+        encoded = json.dumps(record["encoder"], sort_keys=True)
+        self.assertNotIn("secret", encoded)
+        self.assertNotIn("/", encoded)
+
+    def test_relay_egress_aggregates_only_matching_external_sockets(self):
+        net = self.proc / "net"
+        net.mkdir(parents=True)
+        (net / "tcp").write_text(
+            "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n"
+            "   0: 0100007F:1F90 0100007F:0050 01 00001000:00000000 00:00000000 00000000 424242 0 111\n"
+            "   1: 0100007F:1F90 01010101:0050 01 00000100:000000C8 00:00000000 00000003 424242 0 222\n"
+            "   2: 0100007F:1F90 01010101:0051 01 0000FFFF:00000000 00:00000000 00000000 999999 0 333\n",
+            encoding="ascii")
+        record = self.take_sample()
+        self.assertEqual(record["relay"]["status"], "ok")
+        self.assertEqual(record["relay"]["connections"], 1)
+        self.assertEqual(record["relay"]["established"], 1)
+        self.assertEqual(record["relay"]["tx_queue_bytes_total"], 256)
+        self.assertEqual(record["relay"]["rx_queue_bytes_total"], 200)
+        self.assertEqual(record["relay"]["retransmissions_total"], 3)
+        self.assertNotIn("01010101", json.dumps(record["relay"]))
 
     def test_kernel_without_psi_yields_null_pairs(self):
         proc, _ = build_fixture(self.root / "nopsi", skip={"pressure"})
@@ -406,6 +469,29 @@ class ImplausibleCounterTests(unittest.TestCase):
             "disk_sectors": [hm.MAX_COUNTER, hm.MAX_COUNTER],
             "disk_ms": [hm.MAX_COUNTER, hm.MAX_COUNTER],
             "units": 4095,
+            "encoder": {
+                "status": "ok", "state": "running",
+                "progress_age_sec": hm.MAX_STREAM_AGE_SEC, "fps": 240.0,
+                "output_bytes": hm.MAX_STREAM_COUNTER,
+                "bitrate_kbps": float(hm.MAX_STREAM_BITRATE_KBPS),
+                "dup_frames": hm.MAX_STREAM_COUNTER,
+                "drop_frames": hm.MAX_STREAM_COUNTER,
+                "speed": float(hm.MAX_STREAM_SPEED),
+            },
+            "relay": {
+                "status": "ok", "scan_complete": True,
+                "connections": hm.MAX_RELAY_COUNT,
+                "established": hm.MAX_RELAY_COUNT,
+                "connecting": hm.MAX_RELAY_COUNT,
+                "closing": hm.MAX_RELAY_COUNT,
+                "other_state": hm.MAX_RELAY_COUNT,
+                "tx_queue_bytes_total": hm.MAX_RELAY_QUEUE_BYTES,
+                "tx_queue_bytes_max": hm.MAX_RELAY_QUEUE_BYTES,
+                "rx_queue_bytes_total": hm.MAX_RELAY_QUEUE_BYTES,
+                "rx_queue_bytes_max": hm.MAX_RELAY_QUEUE_BYTES,
+                "retransmissions_total": hm.MAX_RELAY_RETRANSMITS,
+                "retransmissions_max": hm.MAX_RELAY_RETRANSMITS,
+            },
         }
         self.assertLessEqual(len(hm._encode_record(capped)), hm.MAX_LINE_BYTES)
 
