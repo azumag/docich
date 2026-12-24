@@ -11005,6 +11005,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2267-speedrun-cards-before-egg",
             "hanjuku-chart-v2268-speedrun-fill-card-slots",
             "hanjuku-chart-v2269-speedrun-bijin-talk-speed",
+            "hanjuku-chart-v2270-speedrun-chart-card-goals",
             "hanjuku-chart-v2176-recall-arrival-read",
             "hanjuku-chart-v2175-zero-power-skills",
             "hanjuku-chart-v2159-dark-eggman-melee",

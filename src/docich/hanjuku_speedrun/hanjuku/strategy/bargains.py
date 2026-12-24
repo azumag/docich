@@ -340,6 +340,12 @@ def _chart_goals(mem):
     return rta_chart.card_goals(mem)
 
 
+def _owned_or_bought(mem, name):
+    """Copies toward a chart goal: a kind bought but not listed yet counts too."""
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    return rta_chart._stock(mem).get(name, 0)
+
+
 def bargain_spendable(mem, shop, header, *, rich=False, uncapped=False):
     """Recheck actual cash, pending essentials and this month's extra cap."""
     cash = _merchant_spendable(mem, shop, header)
@@ -424,7 +430,7 @@ def merchant_card_spendable(mem, shop, header, name, price):
     if goal is not None:
         cash = bargain_spendable(mem, shop, header, uncapped=True)
         room = hold_room(mem, name)
-        copies = max(0, goal - (held(mem, name) or 0))
+        copies = max(0, goal - _owned_or_bought(mem, name))
         return None if cash is None else min(cash, price * (copies if room is None else min(copies, room)))
     rich = _rich_card(shop, name)
     cash = bargain_spendable(mem, shop, header, rich=rich)
@@ -642,7 +648,7 @@ def plan_bargains(mem, shop, header, *, listed=None):
                     or listed is None and (name in UNPRICED_CARDS or wanted)):
                 continue
             room = hold_room(mem, name)
-            need = goal - (held(mem, name) or 0) - wanted.get(name, 0)
+            need = goal - _owned_or_bought(mem, name) - wanted.get(name, 0)
             qty = min(need if room is None else min(need, room - wanted.get(name, 0)), budget // price)
             if qty > 0:
                 qty = 1 if listed is None else qty

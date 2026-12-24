@@ -611,7 +611,8 @@ SLOT_FILLERS = ('ミックミー', 'クースカン', 'グリンボー', 'ブラ
 # sheet it wipes a general of up to 69 HP together with his soldiers.
 STRONG_CASTLE_KIT = ('クースカン', 'ミックミー', 'ミックミー')
 # Against a castle without an egg holder: the cards that fell a general at once,
-# one of the dear ones. IDs 31+17+17 = 65.
+# one of the dear ones. IDs 31+17+17 = 65. The fourth replaces a missing ファバード:
+# only CARRY_SLOTS of them go.
 EGGLESS_KIT = ('ファバード', 'ミックミー', 'ミックミー', 'ミックミー')
 # One of each, the cards the charts themselves give castle armies first; the
 # boss's better cards (ミックミー and up) are left for the boss.

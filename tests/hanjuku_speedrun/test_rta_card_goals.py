@@ -42,6 +42,15 @@ def test_an_unread_stock_does_not_shrink_the_boss_purchase():
     assert shop['items'] == [['ハリケーン', 4]]
 
 
+@pytest.mark.parametrize('unseen, buys', [(0, 18), (4, 14), (12, 6)])
+def test_copies_bought_but_not_listed_yet_count_toward_the_goal(unseen, buys):
+    stock = {card: count for card, count in STOCK.items() if card != 'ハリケーン'}
+    mem = memory(card_stock=stock, card_bought_unseen={'ハリケーン': unseen})
+    shop, header = plan(mem, 9000, {'ハリケーン': 92})
+    assert shop['items'] == [['ハリケーン', buys]]
+    assert bargains.merchant_card_spendable(mem, shop, header, 'ハリケーン', 92) == buys * 92
+
+
 def test_a_rich_month_stops_at_the_goals():
     mem = memory(chapter=10)
     shop, _ = plan(mem, 9000, {'クースカン': 24, 'ファバード': 96, 'フットバース': 4, 'ノリウツール': 18})
