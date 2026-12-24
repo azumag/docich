@@ -271,8 +271,19 @@ def cheap_listing(listed):
             and type(listed.get(name)) is int and 0 < listed[name] <= KNOWN_PRICES[name] * CHEAP_VENDOR_RATIO]
 
 
+def _month_over(shop):
+    """The month menu is closed: a cart met now takes nothing from its rows.
+
+    g1841 2026-12-25 03:55 left a half-price cart with 812G and no purchase,
+    because an egg the finished month had not recovered still counted.
+    """
+    return _speedrun() and shop.get('month_done_recorded') is True
+
+
 def _egg_necessity_pending(mem, shop):
     """Egg recovery still owns the menu and its reserved cash."""
+    if _month_over(shop):
+        return False
     return bool(shop.get('egg') not in ('done', 'not_needed')
                 and (shop.get('egg_priority') or shop.get('egg_before_recruit')
                      or _egg_recovery_targets(mem)))
@@ -284,7 +295,8 @@ def _necessities_pending(mem, shop):
     # an extra already planned before the recruit step may still be bought
     # when _merchant_spendable() keeps the fee (see merchant_card_spendable).
     recruit = (shop.get('recruit_priority')
-               and shop.get('recruit') in ('check', 'pending', 'opened'))
+               and shop.get('recruit') in ('check', 'pending', 'opened')
+               and not _month_over(shop))
     return bool(_egg_necessity_pending(mem, shop) or recruit)
 
 
@@ -406,6 +418,9 @@ def bargain_spendable(mem, shop, header, *, rich=False, uncapped=False):
 # The speedrun leaves a kind alone once it holds this many, so the monthly cash
 # buys a lot of one or two short kinds instead of one copy each of four.
 SPEEDRUN_STOCK = 20
+# Bought past the chart's own goals from a half-price cart (owner 2026-12-25).
+CHEAP_STRONG_CARDS = ('ビッグウェイブ', 'リューキーシ', 'マグネガキン', 'ドデカヘー', 'ミックミー', 'ゼンマイン')
+CHEAP_STRONG_STOCK = 20
 
 
 def _speedrun():
@@ -427,6 +442,8 @@ def merchant_card_spendable(mem, shop, header, name, price):
             or price > ceiling or _egg_necessity_pending(mem, shop)):
         return None
     goal = max((count for card, count in _chart_goals(mem) if card == name), default=None)
+    if goal is not None and shop.get('cheap_vendor') is True:
+        goal = max(goal, (shop.get('cheap_goals') or {}).get(name, 0))
     if goal is not None:
         cash = bargain_spendable(mem, shop, header, uncapped=True)
         room = hold_room(mem, name)
@@ -545,7 +562,7 @@ def plan_bargains(mem, shop, header, *, listed=None):
             return shop
         if status != 'paid' and shop.get('soldiers_done') is not True:
             return shop
-    low_army = low_army_first(shop)
+    low_army = low_army_first(shop) and not _month_over(shop)
     egg_necessity = _egg_necessity_pending(mem, shop)
     necessities = _necessities_pending(mem, shop)
     if low_army or necessities:
@@ -655,6 +672,23 @@ def plan_bargains(mem, shop, header, *, listed=None):
                 wanted[name] = wanted.get(name, 0) + qty
                 budget -= qty * price
                 seen_basis[name] = held(mem, name)
+        if cheap_pass:
+            # Half price is rare: half of what is left goes into the strong
+            # kinds, one of each in turn, up to CHEAP_STRONG_STOCK.
+            purse, turn = budget // 2, True
+            strong = [name for name in CHEAP_STRONG_CARDS
+                      if name in cheap_listing(listed) and name not in queued]
+            shop['cheap_goals'] = {}
+            while turn:
+                turn = False
+                for name in strong:
+                    count = _owned_or_bought(mem, name) + wanted.get(name, 0)
+                    if count < CHEAP_STRONG_STOCK and listed[name] <= purse:
+                        wanted[name] = wanted.get(name, 0) + 1
+                        purse -= listed[name]
+                        shop['cheap_goals'][name] = count + 1
+                        seen_basis[name] = held(mem, name)
+                        turn = True
         added.extend([name, qty] for name, qty in wanted.items())
         queued.update(wanted)
     if rich and listed is None:
