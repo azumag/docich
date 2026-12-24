@@ -157,7 +157,7 @@ if ansi_count + ctrl_count > 10:
 def _normalize(s: str) -> str:
     return re.sub(r'[\s\u3000]+', '', unicodedata.normalize('NFKC', s or ''))
 
-if corner == "news" and source_material.strip():
+if corner in {"news", "jiji"} and source_material.strip():
     try:
         min_verbatim = max(12, int(os.environ.get("RADIO_QUALITY_VERBATIM_MIN_CHARS", "40")))
     except ValueError:

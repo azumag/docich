@@ -1464,6 +1464,8 @@ _radio_build_overlay_detail() {
 		parts="テーマ:${_t}"
 	fi
 	if [ -n "$_n" ]; then
+		# 配信画面には見出し末尾の媒体名を出さない。
+		_n=$(python3 "${_RADIO_ENGINE_DOCICH_ROOT}/scripts/radio/news_material.py" headline --headline "$_n" 2>/dev/null || printf '%s' "$_n")
 		[ "${#_n}" -gt 70 ] && _n="${_n:0:70}…"
 		parts="${parts:+${parts} / }見出し:${_n}"
 	fi
@@ -2147,6 +2149,20 @@ PREPASS_APPEND
 
 	# fact-check/コーナーアナウンス後に再度トーン正規化（「ございます」等の再混入防止）
 	talk_body=$(printf '%s' "$talk_body" | _normalize_radio_tone)
+
+	# ニュース系は、指示に反して残った媒体名の帰属表現を音声・字幕・アーカイブの手前で外す。
+	case "$corner_name" in
+	news | jiji)
+		local _unattributed
+		if _unattributed=$(printf '%s' "$talk_body" | python3 "${_RADIO_ENGINE_DOCICH_ROOT}/scripts/radio/news_material.py" \
+			strip-attribution --headline "${RADIO_NEWS_ORIGINAL_HEADLINE:-$selected_news}") && [ -n "$_unattributed" ]; then
+			[ "$_unattributed" = "$talk_body" ] || log "[RADIO:${corner_name}] 原稿から媒体名の帰属表現を除去"
+			talk_body="$_unattributed"
+		else
+			log "[RADIO:${corner_name}] 媒体名の帰属表現の除去に失敗（元の原稿で継続）"
+		fi
+		;;
+	esac
 
 	# say待ちは say_enqueue.sh 内で行われるため、ここでは不要
 
