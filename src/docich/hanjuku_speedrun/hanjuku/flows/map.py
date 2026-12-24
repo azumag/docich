@@ -2683,6 +2683,77 @@ def general_jump_candidate(mem):
     return None
 
 
+BOSS_DOOR_AFTER = 400        # observations: longer than any march at the boss takes
+BOSS_DOOR_GAP = 40           # between two of these trips
+BOSS_DOOR_RETRY = 300        # before the same general is looked at again
+
+
+def boss_door_candidate(mem):
+    """The boss march that must have stopped short: ``(step, general)`` or None.
+
+    g1841 2026-12-24 23:00: six generals sent at chapter 6's boss stood in one
+    camp on its doorstep for up to an hour, because nothing in the speedrun
+    looks at a march again before it is overdue. The roster's SELECT finds him
+    wherever he stopped, and the recall's boss move sends him in from there.
+    """
+    from docich.hanjuku_speedrun.hanjuku.flows import recall
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    chapter = mem.get('chapter') or 0
+    boss = chart.boss_castle(chapter)
+    if (not rta_chart.enabled() or boss is None or chapter == chart.MOVING_BOSS_CHAPTER
+            or not chart.castles(chapter).get(boss)
+            or isinstance(mem.get('general_jump'), dict) or mem.get('y_jump')
+            or mem.get('castle_jump') or _flow(mem).get('recall')
+            or _plan_region(mem).get('active') is not None
+            or recall._month_end_soon(mem)):
+        return None
+    tick = int(mem.get('tick') or 0)
+    tries = mem.get('boss_door_tries')
+    tries = tries if isinstance(tries, dict) else {}
+    if any(0 <= tick - at < BOSS_DOOR_GAP for at in tries.values()):
+        return None
+    late = []
+    for step, sortie in _sorties(mem).items():
+        if (not isinstance(sortie, dict) or not sortie.get('general')
+                or boss not in (sortie.get('target'), sortie.get('planned_target'))
+                or sortie.get('status') not in ('en_route', 'launched_unconfirmed', 'overdue')
+                or type(sortie.get('tick')) is not int
+                or tick - sortie['tick'] < BOSS_DOOR_AFTER):
+            continue
+        general = _canonical_general(sortie['general'])
+        if (0 <= tick - tries.get(general, -BOSS_DOOR_RETRY) < BOSS_DOOR_RETRY
+                or _general_jump_skip_active(mem, general, tick)):
+            continue
+        late.append((general in tries, sortie['tick'], str(step), general))
+    if not late:
+        return None
+    _seen, _sent, step, general = min(late)
+    live = {_canonical_general(s.get('general')) for s in _sorties(mem).values()
+            if isinstance(s, dict) and s.get('general')}
+    mem['boss_door_tries'] = {**{k: v for k, v in tries.items() if k in live}, general: tick}
+    return step, general
+
+
+def _enter_boss_from_camp(screen, mem, general):
+    """Open the camp under the cursor and hand it to the recall's boss move."""
+    from docich.hanjuku_speedrun.hanjuku.flows import camp_recheck, recall
+    from docich.hanjuku_speedrun.hanjuku.state.recall_phases import RecallStage
+    cursor = _cursor(screen)
+    if not cursor:
+        return None
+    camp_recheck.release_for_task(mem, general)
+    recall._reset_boss_jump(mem)
+    _flow(mem)['recall'] = {
+        'stage': RecallStage.MENU, 'target': list(cursor), 'last_seen': list(cursor),
+        'steps': 0, 'general': general, 'fort_actor': general, 'camp_kind': 'dome',
+        'task_recall': True, 'tent_seen': True, 'boss_move': True,
+        'goal': chart.boss_castle(mem.get('chapter') or 0)}
+    _record(mem, 'boss_door_camp_open', general=general,
+            observed_metric={'cursor': list(cursor)},
+            reason='ボス城へ入らず途中で止まった将軍の野営を開き、その場からボス城へ出し直す')
+    return [pad('a')]
+
+
 def general_jump_step(screen, mem, frame):
     """Drive X -> しょうぐん -> general name -> SELECT onto that general.
 
@@ -2704,13 +2775,15 @@ def general_jump_step(screen, mem, frame):
         # 'unexpected_menu' and retries every observation.
         if screen.kind != 'map' or isinstance(_flow(mem).get('boss_pursuit'), dict):
             return None
-        candidate = general_jump_candidate(mem)
+        door = boss_door_candidate(mem)
+        candidate = door or general_jump_candidate(mem)
         if candidate is None:
             return None
         step, general = candidate
         mem['general_jump'] = jump = {'general': general, 'phase': 'menu',
                                       'age': 0, 'total': 0, 'scrolls': 0,
-                                      'menu_presses': 0, 'step': step}
+                                      'menu_presses': 0, 'step': step,
+                                      **({'door': True} if door else {})}
         _record(mem, 'general_jump_open', target=general,
                 observed_metric={'cursor': mem.get('cursor')},
                 reason='期限切れボス行軍の将軍がカーソル圏外に野営したため、しょうぐん一覧からSELECTでその野営へ飛ぶ')
@@ -2847,6 +2920,9 @@ def general_jump_step(screen, mem, frame):
             _record(mem, 'general_jump_confirm', target=target,
                     observed_metric={'cursor': list(_cursor(screen) or ())},
                     reason='しょうぐん一覧のSELECTで将軍へ飛んだため、その野営を野営→ボス追撃へ回す')
+            if jump.get('door') and target:
+                (mem.get('general_jump_skip') or {}).pop(target, None)
+                return _enter_boss_from_camp(screen, mem, target)
             return None
         if screen.kind in ('general_list', 'castle_menu'):
             return _end_general_jump(screen, mem, 'select_opens_status')
