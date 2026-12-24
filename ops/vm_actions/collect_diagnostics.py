@@ -10932,6 +10932,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2214-speedrun-hire-cap",
             "hanjuku-chart-v2215-speedrun-hire-reserve",
             "hanjuku-chart-v2216-speedrun-autocarry-empty-stock",
+            "hanjuku-chart-v2217-speedrun-bijin-last-refusal",
             "hanjuku-chart-v2176-recall-arrival-read",
             "hanjuku-chart-v2175-zero-power-skills",
             "hanjuku-chart-v2159-dark-eggman-melee",

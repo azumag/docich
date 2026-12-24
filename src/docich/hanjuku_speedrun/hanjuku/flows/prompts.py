@@ -77,6 +77,7 @@ BIJIN_GUARD_OBSERVATIONS = 40   # ~60 s: her speech and its choice
 # refuse). The purchase menu has no refusal row, so its own bound ends the event
 # with the cheapest non-house item (at most 100G) instead of stalling the run.
 BIJIN_GUARD_HOLD_MAX = 40
+BIJIN_UNKNOWN_LABEL_HOLD = 5
 BIJIN_GIFT_HOLD_MAX = 40
 # docich#4632: a readable yes/no (うむッ!/いかんッ!) whose hand or row position
 # stays unreadable must not hold the corner: the g1190 concert invitation sat
@@ -109,7 +110,9 @@ DUEL_DECLINE_VARIANTS = frozenset({
 })
 # 実機の断り行は標準の いかんッ! とは限らない（倒転王国 monthlyevent.html の
 # うんデヘヘ！/けえんな！）。かな書きの揺れ（けーんな）も候補に含める。
-BIJIN_DECLINE_TOKENS = ('いかんッ', 'けえんな', 'けーんな')
+# 値切りを断り続けた最後の「そんなに いや?」は うむッ!/たりめーだ! で、どちらも断り
+# (g1841 2026-12-24 11:28、この行を知らずに135秒止まった)。
+BIJIN_DECLINE_TOKENS = ('いかんッ', 'けえんな', 'けーんな', 'たりめーだ')
 # このイベントだけが使う固有の選択表記。依頼文の読み取りが欠けても、この選択行が
 # 選択肢帯に読めれば美女の依頼だと確定できる（月イチ画面の所有判定に使う）。
 BIJIN_NATIVE_ACCEPT_TOKENS = ('うんデヘヘ',)
@@ -333,6 +336,11 @@ def _bijin_native_choice(screen: Screen) -> bool:
                for _, y, word in _options(screen) for token in BIJIN_NATIVE_TOKENS)
 
 
+def _bijin_readable_rows(screen: Screen):
+    rows = sorted({y for x, y, word in _options(screen) if x >= 176 and 176 <= y <= 208 and re.search(r'[ぁ-ヺ]', word)})
+    return rows if len(rows) == 2 else None
+
+
 def _bijin_choice_rows(screen: Screen):
     """The two measured choice rows, readable or not (upper accept / lower refuse).
 
@@ -340,6 +348,11 @@ def _bijin_choice_rows(screen: Screen):
     raw cells still give the two y positions. Anything other than exactly two
     rows is not the measured request (e.g. the three-row purchase menu).
     """
+    # The hand and the frame leave unreadable cells on neighbouring rows of a
+    # real screen, so two readable labels win over the raw count.
+    labels = _bijin_readable_rows(screen)
+    if labels is not None:
+        return labels
     rows = sorted({line.y for line in screen.lines
                    if 176 <= line.y <= 208 and line.cells})
     return rows if len(rows) == 2 else None
@@ -373,7 +386,8 @@ def _bijin_hold_fallback(screen: Screen, mem, guard, gold):
     """
     held = int(guard.get('held_ticks') or 0) + 1
     guard['held_ticks'] = held
-    if held <= BIJIN_GUARD_HOLD_MAX:
+    # Two readable labels the bot does not know will not become known by waiting.
+    if held <= (BIJIN_UNKNOWN_LABEL_HOLD if _bijin_readable_rows(screen) else BIJIN_GUARD_HOLD_MAX):
         return None
     move = _bijin_decline_by_position(screen)
     if move is None:
