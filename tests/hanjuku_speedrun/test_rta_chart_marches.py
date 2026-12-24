@@ -106,3 +106,13 @@ def test_generals_walk_to_the_gates_while_the_last_castles_fall():
         return {(o['source'], o['target']) for o in orders if o['purpose'] == 'move'}
     assert ('カバルッサ', 'オケアナ') in moves([c for c in held if c not in ('トウトウ', 'アブダレ')])
     assert not moves([c for c in held if c not in ('トウトウ', 'アブダレ', 'セレーネ')])
+
+
+def test_three_armies_go_to_one_castle_in_chapter_eight():
+    home = chart.home_castle(8)
+    names = ['ゼウス', 'ココット', 'マサラ', 'ディアナ', 'ヘルメス', 'アポロン', 'シェーブル', 'クレソン']
+    everywhere = [c for c in chart.castles(8) if not chart.is_boss_castle(c) and c != home]
+    left = 'ながはま'
+    mem = memory(chapter=8, captured=[c for c in everywhere if c != left], country_general_count={'count': 14})
+    orders = rta_chart.arrange(mem, {}, request({home: names}, chapter=8)).values()
+    assert len([o for o in orders if o['target'] == left]) == 3

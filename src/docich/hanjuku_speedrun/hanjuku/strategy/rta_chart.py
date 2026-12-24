@@ -769,7 +769,7 @@ def arrange(mem, candidates, request) -> dict:
     def room(target):
         if not chart.is_boss_castle(target):
             if follow:      # a second army only behind a first one
-                return heading.count(target) + aimed.count(target) == 1
+                return 0 < heading.count(target) + aimed.count(target) < armies
             return target not in heading and target not in aimed
         planned = heading.count(target) + sum(o['target'] == target for o in sends)
         return boss_limit is None or planned < boss_limit
@@ -788,7 +788,8 @@ def arrange(mem, candidates, request) -> dict:
     # 2026-12-24), and its castle then waited 2200 observations with seven
     # generals idle at home. Once every target has an army, idle ones follow.
     follow = False
-    passes = (False, True) if chapter >= FOLLOW_FROM else (False,)
+    armies = param(mem, 'armies', 2 if chapter >= FOLLOW_FROM else 1)
+    passes = (False, *(True,) * (armies - 1))
     for follow, wish, rule, source in ((f, w, r, s) for f in passes for r in found
                                        for w in r.get('send', ())
                                        # One name per pass: a relay moves everybody spare on.
