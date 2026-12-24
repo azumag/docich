@@ -2,8 +2,8 @@
 # broadcast/radio_news_context.sh - keep news provenance as non-spoken model context
 #
 # radio_news.sh intentionally strips spoken attribution from viewer-facing output.
-# The model still needs bounded provenance/freshness metadata to judge recency and
-# source context.  Wrap the existing block preparation instead of duplicating its
+# The model still needs the publication time to judge recency.  The outlet name is
+# deliberately not passed: anything the model sees it may cite on air.  Wrap the existing block preparation instead of duplicating its
 # filtering/sorting policy, then append a clearly non-spoken metadata line.
 
 if declare -F _prepare_news_prompt_blocks >/dev/null && \
@@ -76,11 +76,10 @@ for block in blocks:
     item = meta.get(title, {})
     if not isinstance(item, dict):
         item = {}
-    source = one_line(item.get("source"), 120) or "不明"
     published = published_at(item) or "不明"
     block = list(block)
     block.append(
-        f"【内部メタ情報・読み上げ禁止】媒体={source} / 公開日時={published}"
+        f"【内部メタ情報・読み上げ禁止】公開日時={published}"
     )
     out.append("\n".join(block).rstrip())
 

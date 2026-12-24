@@ -46,6 +46,33 @@ start_radio_corner_theme() {
 	_radio_generate_and_play "$prompt_file" "$game_num" "$score" "$corner_name" --topic "$theme"
 }
 
+# ニュース／時事の原稿で共通の「出典を語らず、検索結果から組み立てる」規則。
+_news_sourcing_rules() {
+	cat <<'RULES'
+【素材の扱い（必須）】
+- 見出しは話題を選ぶための手がかりです。検索で得られた複数の資料を突き合わせ、一致する事実を軸に、自分の構成と言葉で原稿を組み立てること。1つの記事の要約や言い換えにしないこと
+- 資料どうしで数字や説明が食い違うときは、一致する範囲だけを述べるか、集計の範囲が違う可能性を示すこと
+- 新聞社・テレビ局・通信社・ニュースサイトなどの媒体名、記事の出典、URLは、本文にも要約にも一切書かないこと。「（媒体名）によると」「（媒体名）が報じています」「（媒体名）の見出しでは」「報道によると」という言い方も使わないこと
+- 日付が古い資料は過去の経緯としてだけ使い、今の出来事のように話さないこと。資料番号や「検索資料」という言葉も出さないこと
+- 政府・企業・研究機関・当事者など、発表や調査をした主体は事実の一部なので、必要なら書いてよい
+- 資料にも一般的な知識にもない数字・発言・経緯を作らないこと
+RULES
+}
+
+# _news_collect_material <headline> <urls_file>
+#   見出しで実際の記事と関連見出しを検索し、媒体名とURLを除いた素材を出力する。無ければ非0。
+_news_collect_material() {
+	[ "${NEWS_WEB_MATERIAL_ENABLED:-1}" = "1" ] || return 1
+	timeout --kill-after=2 60 python3 "$_RADIO_DOCICH_ROOT/scripts/radio/news_material.py" \
+		collect --headline "$1" --urls-file "$2" 2>/dev/null
+}
+
+# 見出し末尾の「 - 媒体名」を外す（既読台帳・URL照合には元の見出しを使うこと）。
+_news_headline_without_outlet() {
+	python3 "$_RADIO_DOCICH_ROOT/scripts/radio/news_material.py" headline --headline "$1" 2>/dev/null ||
+		printf '%s' "$1"
+}
+
 _news_self_search_fallback() {
 	local game_num="$1" score="$2" reason="$3"
 	if [ "${NEWS_SELF_SEARCH_FALLBACK:-0}" != "1" ]; then
@@ -123,6 +150,8 @@ ${past_news_corner_topics:-  （記録なし）}
 - 出典名・媒体名・配信元・URL・公開日時は一切読み上げないこと（Global Voicesの記事も含む）。帰属表示は字幕・チャット側だけで行う
 - 賛否や立場の違いがある話題では、少なくとも別の見え方があることを示すこと
 - 感情的な煽りや、特定の集団を嘲笑・敵視するトーンは使わないこと
+
+$(_news_sourcing_rules)
 
 $(_radio_output_rules 1000 2000)
 
@@ -219,6 +248,24 @@ start_radio_corner_news() {
 		log "[NEWS] 既読記録: ${selected_news}"
 	fi
 
+	# 見出しから記事を検索して素材を作る。複数資料がそろえば配信元のRSS要約は渡さない。
+	local news_material="" news_urls_file news_prompt_block="$selected_block"
+	news_urls_file=$(mktemp /tmp/eloop_news_urls_XXXXXXXX)
+	if news_material=$(_news_collect_material "$selected_news" "$news_urls_file") && [ -n "$news_material" ]; then
+		if [ "$(wc -l <"$news_urls_file")" -ge 2 ]; then
+			news_prompt_block="■ $(_news_headline_without_outlet "$selected_news")"
+			local news_published
+			news_published=$(printf '%s\n' "$selected_block" | grep -m1 '^【内部メタ情報' || true)
+			[ -n "$news_published" ] && news_prompt_block+=$'\n'"$news_published"
+		fi
+		news_prompt_block+=$'\n\n【見出しから検索した資料】\n'"$news_material"
+		log "[NEWS] 見出し検索: 記事$(wc -l <"$news_urls_file" | tr -d ' ')件 (${#news_material}字) urls=$(tr '\n' ' ' <"$news_urls_file")"
+	else
+		news_material=""
+		log "[NEWS] 見出し検索: 資料なし → RSS要約から構成"
+	fi
+	rm -f "$news_urls_file"
+
 	local prompt_file
 	prompt_file=$(mktemp /tmp/eloop_radio_prompt_XXXXXXXX)
 	cat >"$prompt_file" <<PROMPT
@@ -233,7 +280,7 @@ $(_radio_persona_block)
 - 本文・要約が不足して公益的文脈を確認できない悲劇は無理に採用しない。別の適格な記事を選び、なければこのニュースの生成を見送る。一般的な政治報道は支持政党・政治的立場で差別しない。
 
 【本日のニュース素材（朗読原稿ではなく再構成の参考資料）】
-以下は今回扱う記事の見出しとRSS要約です。そのまま読み上げる原稿ではなく、内容を自分の言葉で再構成して語るための参考素材です。
+以下は今回扱う話題の見出しと、検索資料またはRSS要約です。そのまま読み上げる原稿ではなく、内容を自分の言葉で再構成して語るための参考素材です。
 本文が短い・見出しだけ・未取得の場合は、事前調査メモや検索結果から内容を再構成して語ること。その場合も「本文が確認できない」等のメタ説明はしないこと。
 - 素材の見出し・本文・要約をそのまま読み上げないこと。原文の文や言い回しをコピー・引用しないこと
 - 素材に並んだ行（見出し行・要約・メタ情報）を順番に復唱しないこと。事実関係は正確に保ち、語順・表現・言い回しは自分の言葉に置き換えること
@@ -241,7 +288,7 @@ $(_radio_persona_block)
 外国語のニュースの場合は、内容を日本語に翻訳した上で自分の言葉で語ること。見出しも意味が伝わる自然な日本語に訳し、原題や直訳調の表現をそのまま読み上げないこと。読み上げは必ず日本語で行うこと。
 - 読み上げ本文は日本語のみとし、英語の単語やフレーズを日本語文へ混ぜないこと。固有名詞・略称は必要な場合だけ日本語表記または一般的な略称で扱い、英語の動詞・形容詞・普通名詞を原綴りのまま残さないこと。
 ---
-${selected_block}
+${news_prompt_block}
 ---
 
 【重複回避メモ: 直近の話題とかぶる切り口は避けること。政治・戦争・歴史・人名そのものは扱ってよい】
@@ -270,11 +317,14 @@ ${past_topics}
 - 賛否や立場の違いがある話題では、少なくとも別の見え方があることを示すこと
 - 感情的な煽りや、特定の集団を嘲笑・敵視するトーンは使わないこと
 
+$(_news_sourcing_rules)
+
 $(_radio_output_rules 1000 2000)
 PROMPT
 	# 品質チェックで素材の丸読み（本文・要約のコピー）を検出できるよう、
 	# 選定ブロックをこの関数スコープの変数として渡す（bashの動的スコープ）。
-	local RADIO_QUALITY_SOURCE_MATERIAL="$selected_block"
+	local RADIO_QUALITY_SOURCE_MATERIAL="${selected_block}
+${news_material}"
 	_radio_generate_and_play "$prompt_file" "$game_num" "$score" "news" --selected-news "$selected_news"
 }
 
@@ -1861,12 +1911,37 @@ start_radio_corner_jiji() {
 
 	# 2. 見出しから1件選択（取得失敗/未読なし時はAI自主探索）
 	local headlines="" unread_headlines="" headline="" jiji_self_search=false
+	local grounding_context="" jiji_material="" jiji_urls="" jiji_urls_file jiji_candidate
 	if [ -f "tmp/google_headlines.txt" ] && [ -s "tmp/google_headlines.txt" ]; then
 		headlines=$(cat "tmp/google_headlines.txt")
 		unread_headlines=$(printf '%s\n' "$headlines" | _filter_unread_jiji_blocks)
 		if [ -n "$unread_headlines" ]; then
 			# 先頭の見出しを選択（■ プレフィックスを除去）
 			headline=$(printf '%s\n' "$unread_headlines" | head -1 | sed 's/^■ //')
+			# 見出しで実際に検索し、2社以上の記事がそろった最初の話題を扱う（上位5件・合計約150秒まで）。
+			# そろわなければ、資料が1つでも取れた最初の話題を使う。
+			local jiji_found jiji_found_urls jiji_search_started=$SECONDS
+			jiji_urls_file=$(mktemp /tmp/eloop_jiji_urls_XXXXXXXX)
+			while IFS= read -r jiji_candidate; do
+				[ $((SECONDS - jiji_search_started)) -lt 100 ] || break
+				jiji_candidate="${jiji_candidate#■ }"
+				: >"$jiji_urls_file"
+				if ! jiji_found=$(_news_collect_material "$jiji_candidate" "$jiji_urls_file" </dev/null) ||
+					[ -z "$jiji_found" ]; then
+					log "[JIJI] 見出し検索: 資料なし: $jiji_candidate"
+					continue
+				fi
+				jiji_found_urls=$(cat "$jiji_urls_file")
+				log "[JIJI] 見出し検索: 記事$(wc -l <"$jiji_urls_file" | tr -d ' ')件 (${#jiji_found}字): $jiji_candidate"
+				if [ -z "$jiji_material" ] || [ "$(wc -l <"$jiji_urls_file")" -ge 2 ]; then
+					headline="$jiji_candidate"
+					jiji_material="$jiji_found"
+					jiji_urls="$jiji_found_urls"
+				fi
+				[ "$(wc -l <"$jiji_urls_file")" -lt 2 ] || break
+			done < <(printf '%s\n' "$unread_headlines" | grep '^■ ' | head -5)
+			grounding_context="$jiji_material"
+			rm -f "$jiji_urls_file"
 		else
 			log "[JIJI] 未読見出しなし → AIによる自主探索モード"
 			jiji_self_search=true
@@ -1896,26 +1971,33 @@ ${jiji_recent_topics}"
 【除外ジャンル: 野球・サッカー・相撲・ゴルフ・テニス・バスケ・オリンピック等のスポーツニュースは選ばないこと】"
 	fi
 
-	# 3. AIにWeb検索で調査させる（bash許可）
-	log "[JIJI] AI調査中: $headline"
-	local research_prompt_file grounding_context=""
-	research_prompt_file=$(mktemp /tmp/eloop_jiji_research_prompt_XXXXXXXX)
-	export headline
-	envsubst <"$ELOOP_LIB_DIR/prompts/radio_jiji_research.md" >"$research_prompt_file"
-	# headline は後段の本番プロンプトと既読記録でも使うので保持する
+	# 既読台帳・URL照合は媒体名つきの元見出し、検索・生成・表示は媒体名なしの見出しを使う。
+	local headline_raw="$headline"
+	headline=$(_news_headline_without_outlet "$headline_raw")
 
-	local research_agents=("${RADIO_MAIN_PREPASS_AGENT}" "${RADIO_MAIN_FALLBACK}") research_agent
-	local seen_research_agents=" "
-	for research_agent in "${research_agents[@]}"; do
-		[ -n "$research_agent" ] || continue
-		case "$seen_research_agents" in
-		*" $research_agent "*) continue ;;
-		esac
-		seen_research_agents="${seen_research_agents}${research_agent} "
-		grounding_context=$(_run_opencode_jiji_research "$research_agent" "$research_prompt_file")
-		[ -z "$grounding_context" ] || break
-	done
-	rm -f "$research_prompt_file"
+	# 3. 見出し検索で資料が無かったときだけ、AIに調査させる（bash許可）
+	if [ -z "$grounding_context" ]; then
+		log "[JIJI] AI調査中: $headline"
+		local research_prompt_file
+		research_prompt_file=$(mktemp /tmp/eloop_jiji_research_prompt_XXXXXXXX)
+		export headline
+		envsubst <"$ELOOP_LIB_DIR/prompts/radio_jiji_research.md" >"$research_prompt_file"
+		printf '\n%s\n' "調査結果には新聞社・テレビ局・通信社・ニュースサイトの名前と出典を書かず、確認できた事実だけを書くこと。" >>"$research_prompt_file"
+		# headline は後段の本番プロンプトと既読記録でも使うので保持する
+
+		local research_agents=("${RADIO_MAIN_PREPASS_AGENT}" "${RADIO_MAIN_FALLBACK}") research_agent
+		local seen_research_agents=" "
+		for research_agent in "${research_agents[@]}"; do
+			[ -n "$research_agent" ] || continue
+			case "$seen_research_agents" in
+			*" $research_agent "*) continue ;;
+			esac
+			seen_research_agents="${seen_research_agents}${research_agent} "
+			grounding_context=$(_run_opencode_jiji_research "$research_agent" "$research_prompt_file")
+			[ -z "$grounding_context" ] || break
+		done
+		rm -f "$research_prompt_file"
+	fi
 
 	# AI調査失敗時はプログラム的検索にフォールバック
 	if [ -z "$grounding_context" ]; then
@@ -1928,9 +2010,9 @@ ${jiji_recent_topics}"
 
 	# 4. 既読記録（選択時点で記録、自主探索モード時はスキップ）
 	local headline_key
-	headline_key=$(_news_title_key "$headline")
+	headline_key=$(_news_title_key "$headline_raw")
 	if [ "$jiji_self_search" != true ] && [ -n "$headline_key" ]; then
-		echo "$headline" >>"$TMP_HISTORY_DIR/.past_jiji_titles.txt"
+		echo "$headline_raw" >>"$TMP_HISTORY_DIR/.past_jiji_titles.txt"
 		echo "$headline_key" >>"$TMP_HISTORY_DIR/.past_jiji_keys.txt"
 		tail -100 "$TMP_HISTORY_DIR/.past_jiji_titles.txt" >"$TMP_HISTORY_DIR/.past_jiji_titles.txt.tmp" &&
 			mv "$TMP_HISTORY_DIR/.past_jiji_titles.txt.tmp" "$TMP_HISTORY_DIR/.past_jiji_titles.txt"
@@ -1939,7 +2021,7 @@ ${jiji_recent_topics}"
 		# URL hash で重複排除（同じ記事が別タイトルで出現するケースに対応）
 		local jiji_url_hash=""
 		if [ -f "tmp/google_headlines_meta.json" ]; then
-			jiji_url_hash=$(_news_url_hash_for_title_meta "$headline" "tmp/google_headlines_meta.json")
+			jiji_url_hash=$(_news_url_hash_for_title_meta "$headline_raw" "tmp/google_headlines_meta.json")
 		fi
 		if [ -n "$jiji_url_hash" ]; then
 			echo "$jiji_url_hash" >>"$PAST_JIJI_URL_HASHES"
@@ -1954,7 +2036,9 @@ ${jiji_recent_topics}"
 	export persona_block
 	persona_block=$(_radio_persona_block)
 	export output_rules
-	output_rules=$(_radio_output_rules 1000 2000)
+	output_rules="$(_news_sourcing_rules)
+
+$(_radio_output_rules 1000 2000)"
 	export _rc_time past_topics game_num score headline grounding_context
 	envsubst <"$ELOOP_LIB_DIR/prompts/radio_jiji.md" >"$prompt_file"
 	unset persona_block output_rules _rc_time past_topics
@@ -1962,6 +2046,7 @@ ${jiji_recent_topics}"
 	local jiji_result_dir="" jiji_rc=0
 	jiji_result_dir=$(mktemp -d /tmp/eloop_jiji_result_XXXXXXXX)
 	export RADIO_GEN_RESULT_DIR="$jiji_result_dir"
+	local RADIO_QUALITY_SOURCE_MATERIAL="$jiji_material" RADIO_NEWS_ORIGINAL_HEADLINE="$headline_raw"
 	_radio_generate_and_play "$prompt_file" "$game_num" "$score" "jiji" --selected-news "$headline" || jiji_rc=$?
 	unset RADIO_GEN_RESULT_DIR
 
@@ -1986,7 +2071,8 @@ ${jiji_recent_topics}"
 			local jiji_archive_file jiji_grounding_file
 			jiji_archive_file="${TMP_HISTORY_DIR:-tmp/history}/jiji_breaking_archive.jsonl"
 			jiji_grounding_file=$(mktemp /tmp/eloop_jiji_grounding_XXXXXXXX)
-			printf '%s' "$grounding_context" >"$jiji_grounding_file"
+			# 参照URLは内部の確認用として記録にだけ残す（読み上げ・画面には出さない）。
+			printf '%s\n%s\n' "$grounding_context" "$jiji_urls" >"$jiji_grounding_file"
 			# 読み上げ本文(body.txt)も記録して、時事ニュースコーナーのスライドの中身にする。
 			# 書き込み側が --body-file 未対応の版でも記録自体は止めない（付けずに再実行する）。
 			if { [ -s "$jiji_result_dir/body.txt" ] && python3 "$ELOOP_LIB_DIR/lib/jiji_breaking_archive.py" \

@@ -362,8 +362,8 @@ def test_target_call_sites_use_direct_http_bridge() -> None:
     assert '_run_opencode_radio "$model" "$prompt_file"' in factcheck
 
     rollback = (ROOT / "scripts/radio/radio_corners.sh").read_text(encoding="utf-8")
-    rollback_lines = rollback.splitlines()
-    assert any("_run_claude_radio" in line for line in rollback_lines[330:365])
+    rollback_body = rollback.split("\nstart_radio_corner_rollback() {", 1)[1].split("\n}\n", 1)[0]
+    assert "_run_claude_radio" in rollback_body
     assert "docich-direct-generate" not in rollback
 
 

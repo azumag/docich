@@ -30,6 +30,7 @@ RADIO_FILE_NAMES = [
     "radio_state.sh",
     "radio_themes.sh",
     "fetch_radio_grounding.py",
+    "news_material.py",
 ]
 RADIO_SHELL_NAMES = [name for name in RADIO_FILE_NAMES if name.endswith(".sh")]
 
