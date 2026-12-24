@@ -829,6 +829,53 @@ def _note_card_used(cur, card):
     cur.setdefault('cards_used', []).append(card)
 
 
+def _angel_restores_egg(mem, cur):
+    """Whether エンジェリン would give this boss-fight general a usable egg again.
+
+    Owner 2026-12-24: the card works every time the egg has become unusable.
+    Speedrun boss fights only; a general without any egg has nothing to restore.
+    """
+    if (reference.boss_carry_order() is not reference.BOSS_CARRY_PRIORITY
+            or not isinstance(cur, dict) or not _boss_battle(cur)):
+        return False
+    ally = cur.get('ally')
+    rec = egg_memory.record(mem, ally) if ally else None
+    if rec is not None:
+        if rec.get('unrepairable') is True:
+            return False
+        if rec.get('present') or rec.get('broken'):
+            return True
+        return False
+    return bool(ally) and not reference.is_eggless_general(ally)
+
+
+def _note_angel_used(mem, cur, card):
+    """Start a fresh egg stage after a confirmed エンジェリン in a boss fight.
+
+    Without this the finished egg keeps ``ally_egg_lost`` latched, so the next
+    copy would be spent at once and the restored egg never summoned. A menu
+    that still shows no usable egg re-latches its own unavailable receipt.
+    """
+    if card != 'エンジェリン' or not _angel_restores_egg(mem, cur):
+        return
+    ally = cur['ally']
+    rec = egg_memory.record(mem, ally) or {}
+    egg_memory.observe(mem, ally, egg=rec.get('egg'), uses=5, present=True, source='angel_card')
+    mem.setdefault('egg_uses', {})[ally] = 5
+    if ally in (mem.get('egg_zero_owners') or []):
+        mem['egg_zero_owners'] = [n for n in mem['egg_zero_owners'] if n != ally]
+    if ally in (mem.get('egg_recheck') or []):
+        mem['egg_recheck'] = [n for n in mem['egg_recheck'] if n != ally]
+    (mem.get('egg_selection_upper_bounds') or {}).pop(ally, None)
+    cur.update(ally_egg_lost=False, ally_egg_summoned=False, own_egg_zero_observed=False)
+    for key in ('ally_egg_lost_tick', 'resource_menu_after_egg', 'egg_menu_unavailable_seen',
+                'summon_egg_unavailable', 'survival'):
+        cur.pop(key, None)
+    _record(mem, 'battle_angel_egg_restored', **_card_actor_labels(cur), card=card,
+            observed_metric={'ally_hp': cur.get('ally_hp'), 'egg': rec.get('egg'), 'uses': 5},
+            reason='エンジェリンで卵の残り回数が5回に戻るため、次の切り札より先に卵をもう一度使う')
+
+
 def _confirm_card_effect(mem, cur, flow, *, observed, expected, reason):
     """Book a selected card as used from measured post-selection effects."""
     flow = flow if isinstance(flow, dict) else {}
@@ -846,6 +893,7 @@ def _confirm_card_effect(mem, cur, flow, *, observed, expected, reason):
                           ally_hp=cur.get('ally_hp'), enemy_hp=cur.get('enemy_hp'))
     cur['card_flow'] = None
     cur.pop('card_pending_confirm', None)
+    _note_angel_used(mem, cur, card)
     return True
 
 
@@ -1610,6 +1658,8 @@ def _card_healing_needed(mem, cur):
     egg_spent = (_own_egg_empty(mem, cur)
                  or bool(cur.get('ally_egg_lost'))
                  or bool(cur.get('own_egg_zero_observed')))
+    if egg_spent and _angel_restores_egg(mem, cur):
+        return True         # the egg itself is worth the card, even at full HP
     return bool(egg_spent and type(full) is int and full > 0 and hp < full)
 
 

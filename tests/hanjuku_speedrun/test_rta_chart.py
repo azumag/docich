@@ -457,10 +457,41 @@ def test_a_boss_army_carries_the_cards_that_hurt_the_boss(monkeypatch):
     damage = [reference.boss_damage_card(c) for c in strong]
     assert damage == sorted(damage, reverse=True)
     assert pick({'ミックミー': 9, 'ゼンマイン': 1, 'マグネガキン': 1, 'エンジェリン': 5}, 'ココット') == [
-        'マグネガキン', 'ゼンマイン', 'エンジェリン']
+        'エンジェリン', 'エンジェリン', 'エンジェリン']
+    assert pick({'ミックミー': 9, 'マグネガキン': 1, 'エンジェリン': 1}, 'ココット') == [
+        'エンジェリン', 'マグネガキン', 'ミックミー']
+    eggless = next(n for n in reference.GENERAL_STATS if reference.is_eggless_general(n))
+    assert pick({'マグネガキン': 1, 'エンジェリン': 5}, eggless) == [
+        'マグネガキン', 'エンジェリン', 'エンジェリン']
     assert pick({'ミックミー': 17, 'フットバース': 27, 'ブラッキー': 99, 'クースカン': 71}, 'ココット') == [
         'フットバース', 'ミックミー', 'ミックミー']
     assert pick({'ブラッキー': 99, 'クースカン': 71, 'グリンボー': 98}, 'ココット') == [
         'クースカン', 'ブラッキー', 'ブラッキー']
     monkeypatch.setenv('DOCICH_HANJUKU_RTA_CHART', '0')
     assert reference.boss_carry_order() is reference.CARRY_PRIORITY_CARDS
+
+
+def test_angel_restores_the_boss_fight_egg_once_per_spent_egg(monkeypatch):
+    # Owner 2026-12-24: usable every time the egg has become unusable.
+    from docich.hanjuku_speedrun.hanjuku.flows.battle_menus import _boss_card_priority_cards
+    from docich.hanjuku_speedrun.hanjuku.judgment import battle as rules
+    monkeypatch.setenv('DOCICH_HANJUKU_RTA_CHART', '1')
+    full = rules.general_max_hp('ココット')
+    cur = {'ally': 'ココット', 'enemy': 'キカンドン', 'ally_hp': full, 'start_ally_hp': full,
+           'enemy_hp': 200, 'entry_evidence': 'measured_boss_entry', 'step': '3-B1',
+           'planned_cards': ['エンジェリン', 'エンジェリン', 'マグネガキン'],
+           'ally_egg_summoned': True, 'ally_egg_lost': False}
+    mem = {'chapter': 3, 'battle': cur, 'egg_uses': {'ココット': 1}, 'tick': 5}
+    assert rules._card_healing_needed(mem, cur) is False       # the egg still works
+    cur['ally_egg_lost'] = True
+    mem['egg_uses']['ココット'] = 0
+    assert rules._card_healing_needed(mem, cur) is True        # spent, although HP is full
+    assert _boss_card_priority_cards(mem, cur)[0] == 'エンジェリン'
+    cur['cards_selected'] = ['エンジェリン']
+    rules._confirm_card_effect(mem, cur, {'card': 'エンジェリン'}, observed={}, expected='', reason='')
+    assert rules._card_healing_needed(mem, cur) is False       # the second copy waits
+    assert rules._own_egg_positive(mem, cur) is True
+    assert _boss_card_priority_cards(mem, cur) == []           # the egg comes first again
+    cur.update(ally_egg_summoned=True, ally_egg_lost=True)
+    assert rules._card_healing_needed(mem, cur) is True
+    assert _boss_card_priority_cards(mem, cur)[0] == 'エンジェリン'
