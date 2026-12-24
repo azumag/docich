@@ -35,6 +35,8 @@ RUNTIME_SCRATCH_DIR_RE = re.compile(
     r"docich-overlay|soren-repair-model|vm-repair-broker|soren91-launcher|"
     r"docich-comment-canary|docich-web-material|docich-web-batch|"
     r"docich-bot-weights|docich-paper-primary|docich-ninvaders-cand|"
+    r"docich-web-direct|docich-research|docich-paper-ai-canary|hanjuku-preview|"
+    r"hanjuku-recipient|n04b-repro|"
     r"docich-say-text)-[a-z0-9_]{8})\Z")
 PYTEST_VENV_DIR_RE = re.compile(r"pytest-[A-Za-z0-9_.=-]*venv[A-Za-z0-9_.=-]*\Z")
 REPRODUCIBLE_DIR_RE = re.compile(

@@ -1169,6 +1169,8 @@ SYS_TMP_RUNTIME_SCRATCH_DIR_RE = re.compile(
     r"docich-overlay|soren-repair-model|vm-repair-broker|soren91-launcher|"
     r"docich-comment-canary|docich-web-material|docich-web-batch|"
     r"docich-bot-weights|docich-paper-primary|docich-ninvaders-cand|"
+    r"docich-web-direct|docich-research|docich-paper-ai-canary|hanjuku-preview|"
+    r"hanjuku-recipient|n04b-repro|"
     r"docich-say-text)-[a-z0-9_]{8})\Z")
 SYS_TMP_REPRODUCIBLE_RE = re.compile(
     r"(?:sudachi-venv|pytest-[A-Za-z0-9_.=-]*venv[A-Za-z0-9_.=-]*|docich-pr[0-9]+-inspect)\Z")

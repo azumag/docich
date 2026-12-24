@@ -323,7 +323,7 @@ if should_run sys_tmp_test_artifacts; then
         valid=1
       elif [[ "$parent_path" == "$sys_tmp" && "$base" =~ ^(broadcast-yield-test|docich-shared-overlay)-[A-Za-z0-9]{6}$ && "$path" == "$sys_tmp/$base" ]]; then
         valid=1
-      elif [[ "$parent_path" == "$sys_tmp" && "$path" == "$sys_tmp/$base" && "$base" =~ ^(soren-(english|bilingual)-tts\.[A-Za-z0-9]{6}|eloop_(radio_factcheck|news_self|jiji_result|radio_mixed_repair|radio_candidate|radio_parse)_[A-Za-z0-9]{8}|(docich-(free-strategy-smoke|tts|chat|radio|overlay|comment-canary|web-material|web-batch|bot-weights|paper-primary|ninvaders-cand|say-text)|soren-repair-model|vm-repair-broker|soren91-launcher)-[a-z0-9_]{8})$ ]]; then
+      elif [[ "$parent_path" == "$sys_tmp" && "$path" == "$sys_tmp/$base" && "$base" =~ ^(soren-(english|bilingual)-tts\.[A-Za-z0-9]{6}|eloop_(radio_factcheck|news_self|jiji_result|radio_mixed_repair|radio_candidate|radio_parse)_[A-Za-z0-9]{8}|(docich-(free-strategy-smoke|tts|chat|radio|overlay|comment-canary|web-(material|batch|direct)|bot-weights|paper-(primary|ai-canary)|ninvaders-cand|research|say-text)|soren(91-launcher|-repair-model)|vm-repair-broker|hanjuku-(preview|recipient)|n04b-repro)-[a-z0-9_]{8})$ ]]; then
         valid=1
       elif [[ "$parent_path" == "$sys_tmp" && "$base" =~ ^(tsuitate[A-Za-z0-9_.=-]*|sudachi-venv|pytest-[A-Za-z0-9_.=-]*venv[A-Za-z0-9_.=-]*|docich-pr[0-9]+-inspect)$ ]]; then
         valid=1

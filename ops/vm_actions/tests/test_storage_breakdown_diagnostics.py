@@ -450,6 +450,12 @@ class StorageBreakdownTests(unittest.TestCase):
             "docich-bot-weights-z9y8x7w6",
             "docich-paper-primary-abc123_x",
             "docich-ninvaders-cand-z9y8x7w6",
+            "docich-web-direct-z9y8x7w6",
+            "docich-research-abc123_x",
+            "docich-paper-ai-canary-z9y8x7w6",
+            "hanjuku-preview-abc123_x",
+            "hanjuku-recipient-z9y8x7w6",
+            "n04b-repro-abc123_x",
             "docich-say-text-abc123_x",
         ):
             (sys_tmp / name).mkdir(parents=True)
@@ -457,7 +463,7 @@ class StorageBreakdownTests(unittest.TestCase):
         result = self.collect()
         shapes = result["sys_tmp_top_level"]["fixed_shapes"]
 
-        self.assertEqual(shapes["runtime_scratch_dir"]["count"], 10)
+        self.assertEqual(shapes["runtime_scratch_dir"]["count"], 16)
         self.assertEqual(shapes["other_dir"]["count"], 0)
         encoded = json.dumps(result)
         for identity in ("soren-repair-model-abc123_x", "docich-web-batch-abc123_x"):
@@ -512,7 +518,7 @@ class StorageBreakdownTests(unittest.TestCase):
             "a" * 32,
             "abcdef",
             "abcdefghi",
-            "docich-research-ab12cd34",
+            "alpha-beta-Ab12cd",
             "foo_bar_Abc123",
             "org.chromium.Ab12cd",
             ".hiddendir",
@@ -559,7 +565,7 @@ class StorageBreakdownTests(unittest.TestCase):
         self.assertEqual(census["tree_scan_entries"], 16)
         self.assertEqual(sum(census["other_file_allocated_buckets"].values()), 9)
         encoded = json.dumps(result)
-        for identity in ("docich-research-ab12cd34", "org.chromium.Ab12cd",
+        for identity in ("alpha-beta-Ab12cd", "org.chromium.Ab12cd",
                          "plainnotes", "worker.out", "odd.weird"):
             self.assertNotIn(identity, encoded)
 
