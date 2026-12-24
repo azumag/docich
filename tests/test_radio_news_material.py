@@ -70,7 +70,8 @@ def test_collect_searches_by_headline_and_hides_outlets_and_urls():
 
     def web(queries, _timeout):
         calls.append(queries)
-        return [{"url": f"https://example{len(calls)}.com/a", "excerpt": ARTICLE + f"官民投資の半導体枠は第{len(calls)}案として会議で示されました。"}]
+        second = "17分野の官民投資をめぐり、首相は会議で半導体の重要性を強調しました。民間の投資をどう促すかが課題です。"
+        return [{"url": f"https://example{len(calls)}.com/a", "excerpt": ARTICLE if len(calls) == 1 else second}]
 
     material, urls = news_material.collect(
         HEADLINE, web=web, related=lambda _t: [{"title": "官民投資に160兆円 半導体が柱 - 時事ドットコム"}])
@@ -210,8 +211,8 @@ def test_jiji_falls_back_to_research_when_search_finds_nothing(tmp_path):
 def _run_news(tmp_path: Path, collector_body: str) -> tuple[str, str]:
     (tmp_path / "tmp").mkdir()
     (tmp_path / "tmp" / "news.txt").write_text(
-        "■ 一番目 - 朝日新聞\n一番目のRSS要約\n\n■ 二番目 - 毎日新聞\n二番目のRSS要約\n\n"
-        "■ 三番目 - 日本経済新聞\n三番目のRSS要約\n【内部メタ情報・読み上げ禁止】公開日時=now\n", encoding="utf-8")
+        "■ 一番目の話題です - 朝日新聞\n一番目のRSS要約\n\n■ 二番目の話題です - 毎日新聞\n二番目のRSS要約\n\n"
+        "■ 三番目の話題です - 日本経済新聞\n三番目のRSS要約\n【内部メタ情報・読み上げ禁止】公開日時=now\n", encoding="utf-8")
     script = r'''
 source "$1"
 log() { printf '%s\n' "$*" >>run.log; }
@@ -244,18 +245,18 @@ _news_collect_material() {
 	三番目*) printf 'https://b.example/1\nhttps://c.example/2\n' >"$2"; echo "資料が二つ" ;;
 	esac
 }''')
-    assert "■ 三番目\n【内部メタ情報・読み上げ禁止】公開日時=now\n" in prompt
+    assert "■ 三番目の話題です\n【内部メタ情報・読み上げ禁止】公開日時=now\n" in prompt
     assert "資料が二つ" in prompt
     for absent in ("RSS要約\n【", "三番目のRSS要約", "資料が一つ", "日本経済新聞", "https://"):
         assert absent not in prompt
     # 使わなかった候補は既読にしない。
-    assert read == "三番目 - 日本経済新聞"
+    assert read == "三番目の話題です - 日本経済新聞"
 
 
 def test_news_keeps_the_first_pick_when_no_headline_has_material(tmp_path):
     prompt, read = _run_news(tmp_path, "_news_collect_material() { return 3; }")
     assert "一番目のRSS要約" in prompt and "二番目" not in prompt
-    assert read == "一番目 - 朝日新聞"
+    assert read == "一番目の話題です - 朝日新聞"
 
 
 def test_news_corner_uses_search_material_and_model_never_sees_outlet_metadata():
