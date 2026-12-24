@@ -52,7 +52,7 @@ const evidencedRay = {
 };
 
 test("v41 prefers the response that does not uncover a fresh evidence ray", () => {
-  assert.equal(BRAIN_VERSION, "tsuitate-brain-v44");
+  assert.equal(BRAIN_VERSION, "tsuitate-brain-v45");
   const choice = chooseMove(evidencedRay, { profile, seed: "fixture:v41-evidence-ray" });
   assert.equal(choice.usi, "5b6b");
   assert.notEqual(choice.usi, "5a6b");

@@ -402,7 +402,7 @@ const neighborDropTwoPast = [
 ];
 
 test("v38 uses bounded stale evidence when ordering king escapes", () => {
-  assert.equal(BRAIN_VERSION, "tsuitate-brain-v44");
+  assert.equal(BRAIN_VERSION, "tsuitate-brain-v45");
   const choice = chooseMove(staleEscapeState, {
     profile, seed: "fixture:v38-stale-escape", recentMoves: staleEscapeRecent,
   });
