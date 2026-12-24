@@ -10982,6 +10982,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2262-speedrun-boss-commands",
             "hanjuku-chart-v2263-speedrun-boss-door-camps",
             "hanjuku-chart-v2264-speedrun-relay-everyone",
+            "hanjuku-chart-v2265-speedrun-relay-step-ids",
             "hanjuku-chart-v2176-recall-arrival-read",
             "hanjuku-chart-v2175-zero-power-skills",
             "hanjuku-chart-v2159-dark-eggman-melee",
