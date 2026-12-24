@@ -13,7 +13,7 @@ import re
 from docich.hanjuku_speedrun import hanjuku_chart as chart
 from docich.hanjuku_speedrun import hanjuku_chart_adjust as chart_adjust
 from docich.hanjuku_speedrun.hanjuku.decision_log import _record
-from docich.hanjuku_speedrun.hanjuku.strategy.rta_charts import CORE, PARAMS, RULES
+from docich.hanjuku_speedrun.hanjuku.strategy.rta_charts import CORE, FIRST_DEFENDERS, PARAMS, RULES
 
 ENV = 'DOCICH_HANJUKU_RTA_CHART'
 ANY = '*'
@@ -427,13 +427,20 @@ def _castle_kit(mem, cards, general):
 
 
 def _egg_defender(mem, target):
-    """The defender last met at this castle, when he still has an egg."""
+    """The egg holder last met at this castle, or the one who opens the chapter there."""
+    from docich.hanjuku_speedrun.hanjuku.state.regions import world as _world
     from docich.hanjuku_speedrun.hanjuku_egg_reference import enemy_egg_triggers
-    row = (mem.get('castle_defenders') or {}).get(target)
-    if not isinstance(row, dict) or row.get('chapter') != mem.get('chapter') or chart.is_boss_castle(target):
+    if chart.is_boss_castle(target):
         return None
-    name = row.get('general')
-    return name if name and enemy_egg_triggers(name).has_egg is True else None
+    row = (mem.get('castle_defenders') or {}).get(target)
+    if isinstance(row, dict) and row.get('chapter') == mem.get('chapter'):
+        names = (row.get('general'),)
+    elif target in (*(mem.get('captured') or ()), *(mem.get('lost') or ())):
+        return None             # those who stood there at first were beaten
+    else:
+        ours = {name for names in (_world(mem).get('garrison') or {}).values() for name in names or ()}
+        names = [name for name in FIRST_DEFENDERS.get(mem.get('chapter'), {}).get(target, ()) if name not in ours]
+    return next((name for name in names if name and enemy_egg_triggers(name).has_egg is True), None)
 
 
 def _drop_card(mem, general, defender):
