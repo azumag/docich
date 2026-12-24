@@ -356,7 +356,9 @@ def hands_off(mem, order) -> bool:
         return (param(mem, 'hold_checks', False)
                 and not (order.get('roster_probe') is True and order.get('source') is not None
                          and order.get('source') == hidden_army(mem)))
-    return order.get('purpose') == 'move' and param(mem, 'hold_moves', False)
+    return (order.get('purpose') == 'move' and param(mem, 'hold_moves', False)
+            and not ((mem.get('chapter') or 0) >= FOLLOW_FROM
+                     and str(order.get('note') or '').startswith('チャート')))
 
 
 # -- orders ----------------------------------------------------------------
@@ -576,6 +578,10 @@ def _away(mem) -> set:
     return set(orders._en_route(mem)[0]) | set(_world(mem).get('general_location_unknown') or ())
 
 
+FOLLOW_FROM = 5         # the first chapter with an army to spare
+FOLLOW_SPARE = 3        # idle generals at the source before one follows
+
+
 def arrange(mem, candidates, request) -> dict:
     """The mechanical candidates with the matching rules' sorties in front."""
     found = matched(mem)
@@ -595,7 +601,7 @@ def arrange(mem, candidates, request) -> dict:
     if wave:
         boss_limit = None
     stay = set(param(mem, 'stay', ()))
-    used, aimed, sends, leaving = set(), set(), [], {}
+    used, aimed, sends, leaving = set(), [], [], {}
     away = _away(mem)
 
     def can_leave(source):
@@ -603,8 +609,14 @@ def arrange(mem, candidates, request) -> dict:
         here = len(set(garrison.get(source) or ()) - away) - leaving.get(source, 0)
         return here >= chart.sender_min(chapter)
 
+    def spare(source):
+        """Generals who could still leave this castle, one staying behind."""
+        return len(set(garrison.get(source) or ()) - away) - leaving.get(source, 0) - 1
+
     def room(target):
         if not chart.is_boss_castle(target):
+            if follow:      # a second army only behind a first one
+                return heading.count(target) + aimed.count(target) == 1
             return target not in heading and target not in aimed
         planned = heading.count(target) + sum(o['target'] == target for o in sends)
         return boss_limit is None or planned < boss_limit
@@ -618,8 +630,17 @@ def arrange(mem, candidates, request) -> dict:
     cells = chart.castles(chapter)
     unread = {c for c in owned if garrison.get(c) in (None, [], ()) and (_world(mem).get('garrison') or {}).get(c) is None}
     now_guarded = situation(mem).get('guarded') or set()
-    for wish, rule, source in ((w, r, s) for r in found for w in r.get('send', ()) for s in sources(w)):
+    # One march in four never arrives (five runs of chapters 5 and 6,
+    # 2026-12-24), and its castle then waited 2200 observations with seven
+    # generals idle at home. Once every target has an army, idle ones follow.
+    follow = False
+    passes = (False, True) if chapter >= FOLLOW_FROM else (False,)
+    for follow, wish, rule, source in ((f, w, r, s) for f in passes for r in found
+                                       for w in r.get('send', ()) for s in sources(w)):
         target = wish['target']
+        if follow and (chart.is_boss_castle(target) or wish.get('purpose') == 'move'
+                       or spare(source) < FOLLOW_SPARE):
+            continue
         purpose = wish.get('purpose') or ('retake' if target in (request.get('lost') or ()) else 'attack')
         if purpose != 'move' and target in owned:
             continue
@@ -636,8 +657,19 @@ def arrange(mem, candidates, request) -> dict:
         general = _pick(mem, wish['general'], names, used)
         if general is None:
             continue
+        cards = wish['cards']
+        stop = (chart.march_blocker(chapter, source, target, owned)
+                if chapter >= FOLLOW_FROM and purpose != 'move' and not chart.is_boss_castle(target)
+                and not routes.is_road(chapter) else None)
+        if stop is not None and stop != source:
+            # A march stops at our own castle on its way; the order was handed
+            # to that castle's only general, who may not leave. Reinforce it:
+            # from there the second one can go on.
+            if spare(source) < 1 or spare(stop) > 0 or not room(stop) or follow:
+                continue
+            target, purpose, cards = stop, 'move', ()
         order = {'general': general, 'source': source, 'target': target,
-                 'cards': _kit(mem, wish['cards'], general),
+                 'cards': _kit(mem, cards, general),
                  'after': None,
                  'purpose': purpose,
                  'note': f"チャート{rule['id']}: {general}で{target}へ"}
@@ -648,7 +680,7 @@ def arrange(mem, candidates, request) -> dict:
         if not blind and not can_leave(source):
             continue
         used.add(general)
-        aimed.add(target)
+        aimed.append(target)
         leaving[source] = leaving.get(source, 0) + 1
         sends.append(order)
     rest = [o for o in candidates.values()

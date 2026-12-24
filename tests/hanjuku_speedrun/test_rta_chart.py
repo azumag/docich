@@ -621,3 +621,42 @@ def test_a_check_that_waits_leaves_the_next_order_to_start(monkeypatch):
                              cursor=(120, 100), has=lambda word: False)
     flow.map_step(screen, mem, None)
     assert seen == ['b']
+
+
+def _endgame(home_names, captured, garrison=None):
+    """Chapter 5 with ``home_names`` beside the hero and one general in each other castle."""
+    home = chart.home_castle(5)
+    owned = [home, *captured]
+    rows = {home: [chart.HERO, *home_names], **{c: [f'守{n}'] for n, c in enumerate(captured)}, **(garrison or {})}
+    mem = {'chapter': 5, 'tick': 5000, 'captured': list(captured), 'lost': [], '_records': [], 'garrison': dict(rows)}
+    return mem, {'owned': owned, 'garrison': rows, 'lost': [], 'chapter': 5}
+
+
+def test_idle_generals_follow_the_first_army_to_a_castle():
+    # Chapter 5 seed 2 (2026-12-24): seven idle at home, one army lost on the
+    # road, and its castle waited 2300 observations for the next.
+    many = ['ポワソン', 'ヘルメス', 'ミント', 'バジル', 'タピオカ', 'マカデミア', 'ラビオリ']
+    home = chart.home_castle(5)
+    others = [c for c in chart.castles(5) if c not in (home, 'オトラント') and not chart.is_boss_castle(c)
+              and c not in ('クロチェット',)]
+    mem, ask = _endgame(many, others)
+    sends = [o for o in rta_chart.arrange(mem, {}, ask).values() if o['target'] == 'オトラント']
+    assert len(sends) == 2 and len({o['general'] for o in sends}) == 2
+    mem, ask = _endgame(many[:2], others)
+    assert len([o for o in rta_chart.arrange(mem, {}, ask).values() if o['target'] == 'オトラント']) == 1
+
+
+def test_a_castle_on_the_way_is_reinforced_first():
+    # アルマムーン→プトレマイス stops at our own バスカビル, whose only general may not leave.
+    home = chart.home_castle(5)
+    others = [c for c in chart.castles(5) if c not in (home, 'プトレマイス') and not chart.is_boss_castle(c)]
+    assert chart.march_blocker(5, home, 'プトレマイス', {home, *others}) == 'バスカビル'
+    mem, ask = _endgame(['ポワソン', 'ヘルメス', 'ミント'], others)
+    first = [o for o in rta_chart.arrange(mem, {}, ask).values() if o['note'].startswith('チャート')][0]
+    assert (first['source'], first['target'], first['purpose']) == (home, 'バスカビル', 'move')
+    rta_chart.note_departure(mem, '守0', 'オトラント', 'クロチェット')
+    assert not rta_chart.hands_off(mem, first)
+    # Two there: the attack leaves from it.
+    mem, ask = _endgame(['ミント'], others, {'バスカビル': ['ポワソン', 'ヘルメス']})
+    assert any((o['source'], o['target'], o['purpose']) == ('バスカビル', 'プトレマイス', 'attack')
+               for o in rta_chart.arrange(mem, {}, ask).values())
