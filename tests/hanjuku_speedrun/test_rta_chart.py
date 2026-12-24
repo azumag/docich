@@ -221,6 +221,23 @@ def test_a_castle_missing_in_the_games_list_sends_nobody(monkeypatch):
     assert not any(o['source'] == 'フーリック' for o in rta_chart.arrange(mem, {}, req).values())
 
 
+def test_our_flag_on_a_later_map_read_puts_the_castle_back_in_use():
+    # g1841 chapter 6 (2026-12-24): カバルッサ was ours again, its row back in
+    # the list, and still barred: every plan was dropped for two months.
+    from docich.hanjuku_speedrun.hanjuku.strategy import routes
+    mem = memory(chapter=6)
+    mem['castle_unlisted_sources'] = {'カバルッサ': 40829}
+
+    def flag(kind, tick, chapter=6):
+        mem['world_flags'] = {'カバルッサ': {'chapter': chapter, 'kind': kind, 'tick': tick}}
+        return routes.source_unlisted(mem, 'カバルッサ')
+
+    assert flag('own', 40800)
+    assert flag('enemy', 41974)
+    assert flag('own', 41974, chapter=5)
+    assert not flag('own', 41974)
+
+
 # -- marches -----------------------------------------------------------------
 
 def test_checks_wait_for_an_army_on_the_road_and_the_wait_ends():
