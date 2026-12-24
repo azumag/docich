@@ -106,6 +106,22 @@ def test_an_entry_whose_fight_left_no_result_is_sent_again():
     assert '3-B1' not in _world(mem)['launched_orders']
 
 
+def test_an_entered_fight_closed_on_the_map_is_sent_again_after_a_short_grace():
+    # g9001 2026-12-24 ch6: a lost ハードロボ fight held its order for 1600
+    # more observations because only the march limit could release it.
+    closed = LAUNCH + 500
+    mem = memory(closed + O.BOSS_ENTRY_CLOSED_GRACE - 1, status='arrived')
+    _sorties(mem)['3-B1']['entry_closed_tick'] = closed
+    O.next_order(mem)
+    assert _plan_region(mem)['orders']['3-B1'] == 'launched'
+    mem = memory(closed + O.BOSS_ENTRY_CLOSED_GRACE, status='arrived')
+    _sorties(mem)['3-B1']['entry_closed_tick'] = closed
+    O.next_order(mem)
+    assert _plan_region(mem)['orders']['3-B1'] == 'pending'
+    assert _sorties(mem)['3-B1']['status'] == 'overdue'
+    assert not mem['boss_relaunch'].get('3-B1')
+
+
 def test_an_entry_with_a_live_fight_is_not_sent_again():
     mem = memory(79599, status='arrived')
     mem['battle'] = {'step': '3-B1', 'ally': 'アポロン', 'enemy': 'プリンス'}
