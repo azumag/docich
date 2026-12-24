@@ -63,20 +63,24 @@ class SysTmpArtifactReclaimTests(unittest.TestCase):
         broadcast = self.sys_tmp / 'broadcast-yield-test-a1B2c3'
         overlay = self.sys_tmp / 'docich-shared-overlay-Z9y8x7'
         critical = self.sys_tmp / 'soren91-critical-shots-reset-a1B2c3'
+        legacy = self.sys_tmp / 'legacy-soviet-now-abc123_x'
         malformed = self.sys_tmp / 'broadcast-yield-test-a1B2c3x'
-        for path in (broadcast, overlay, critical, malformed):
+        malformed_python = self.sys_tmp / 'legacy-soviet-now-ABC123_x'
+        for path in (broadcast, overlay, critical, legacy, malformed, malformed_python):
             path.mkdir()
             (path / 'data.bin').write_bytes(b'x' * 100)
 
-        summary = self.run_helper([broadcast, overlay, critical], apply=True)
+        summary = self.run_helper([broadcast, overlay, critical, legacy], apply=True)
 
         self.assertFalse(broadcast.exists())
         self.assertFalse(overlay.exists())
         self.assertFalse(critical.exists())
+        self.assertFalse(legacy.exists())
         self.assertTrue(malformed.exists())
+        self.assertTrue(malformed_python.exists())
         self.assertEqual(summary['scan']['errors'], 0)
-        self.assertEqual(summary['delete']['entries'], 3)
-        self.assertEqual(summary['delete']['bytes'], 300)
+        self.assertEqual(summary['delete']['entries'], 4)
+        self.assertEqual(summary['delete']['bytes'], 400)
 
     def test_apply_deletes_exact_runtime_scratch_dirs(self):
         scratch = self.sys_tmp / 'docich-tts-abc123_x'

@@ -1160,12 +1160,13 @@ SYS_TMP_FIXED_SHAPES = (
     "symlink",
 )
 SYS_TMP_OVERFLOW_ROOT_RE = re.compile(r"devin-overflows-[A-Za-z0-9_.=-]+\Z")
-# Reviewed Node fs.mkdtempSync test prefixes use exactly six random suffix
-# characters. Keep the collector, scanner and transmitted staged-reclaim
-# validator copies in sync; underscore-shaped dynamic labels stay out.
+# Reviewed test-only tempdir prefixes use exact generator suffixes: Node
+# mkdtemp uses six random alphanumerics and Python tempfile uses eight lowercase
+# alphanumerics/underscores. Keep collector, scanner and staged-validator copies
+# in sync; underscore-separated dynamic labels stay out.
 SYS_TMP_TEST_ARTIFACT_RE = re.compile(
     r"(?:(?:vmops-gw|vmops-config|playwright_chromiumdev_profile)-[A-Za-z0-9_.=-]+"
-    r"|(broadcast-yield-test|burial-evidence(-cli)?|cdp-host-smoke|docich-(browser-owner|context|owned-broadcast|shared-overlay|speedrun-timer|stage-owner|visibility)|evaluate-deadline(-(jev|ok))?|game-(lifecycle-node(-(identity|invalid))?|observation)|paper-improve-overlay|s91-(profile|report)|soren-((no-)?ab-overlay|broadcast-(improve|nethack|overlay|system-metrics)|direct-overlay|docich-state|overlay-selection|vis)|soren91-(audio-admission|bootstrap|calibration|comment-variation|critical-shots(-(fallback|reset|skip|duplicate))?|history-(report|session(-evidence)?)|jev-(follow|queue|rename)|latency|mute|old-anchor|outside|reject-frames|retention(-outside)?|session-shots)|soviet-static-(build|external)|stage-docich|stale-mute-e2e|twica-(legacy|policy|roles|real)|yield-startup)-[A-Za-z0-9]{6})\Z")
+    r"|(broadcast-yield-test|burial-evidence(-cli)?|docich-((browser|stage)-owner|context|owned-broadcast|shared-overlay|speedrun-timer|visibility)|evaluate-deadline(-(jev|ok))?|game-(lifecycle-node(-(identity|invalid))?|observation)|paper-improve-overlay|s91-(profile|report)|soren-(((no-)?ab|direct)-overlay|broadcast-(improve|nethack|overlay|system-metrics)|docich-state|overlay-selection|vis)|soren91-(audio-admission|bootstrap|calibration|comment-variation|critical-shots(-(fallback|reset|skip|duplicate))?|history-(report|session(-evidence)?)|jev-(follow|queue|rename)|latency|mute|old-anchor|outside|reject-frames|retention(-outside)?|session-shots)|soviet-static-(build|external)|stage-docich|stale-mute-e2e|twica-(legacy|policy|roles|real)|yield-startup)-[A-Za-z0-9]{6}|(legacy-soviet-now|golden-docich-shadow)-[a-z0-9_]{8})\Z")
 # Exact private working directories created by reviewed runtime/helper code.
 # They are not long-term stores; an idle unreferenced copy has no production
 # consumer. The suffix widths mirror mktemp/tempfile exactly.
