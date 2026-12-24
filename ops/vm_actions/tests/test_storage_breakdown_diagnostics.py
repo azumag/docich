@@ -683,11 +683,38 @@ class StorageBreakdownTests(unittest.TestCase):
             self.assertNotIn(identity, encoded)
         self.assertEqual(collector._sys_tmp_random_tail_feature("static-alpha-report"), "other_tail")
 
+    def test_sys_tmp_opencode_session_diff_fingerprint_without_identity_or_symlink_escape(self):
+        sys_tmp = self.base / "tmp"
+        home_layout = sys_tmp / "probe-one-abc12345"
+        self.write(home_layout / ".local/share/opencode/storage/session_diff/session-one.json", 128)
+        self.write(home_layout / ".local/share/opencode/storage/session_diff/blob.bin", 256)
+        xdg_layout = sys_tmp / "probe-two-def45678"
+        self.write(xdg_layout / "opencode/storage/session_diff/session-two.json", 512)
+        outside = self.base / "outside-opencode"
+        self.write(outside / "secret.json", 1024)
+        symlink_layout = sys_tmp / "probe-three-ghi90123"
+        symlink_layout.mkdir(parents=True)
+        (symlink_layout / ".local").symlink_to(outside, target_is_directory=True)
+
+        census = collector._scan_sys_tmp_root_census(sys_tmp)
+        rows = census["other_dir_opencode_session_diff"]
+
+        self.assertEqual(rows["home_xdg"]["trees"], 1)
+        self.assertEqual(rows["home_xdg"]["json_files"], 1)
+        self.assertGreater(rows["home_xdg"]["allocated_bytes"], rows["home_xdg"]["json_allocated_bytes"])
+        self.assertEqual(rows["xdg_root"]["trees"], 1)
+        self.assertEqual(rows["xdg_root"]["json_files"], 1)
+        self.assertEqual(rows["home_xdg"]["incomplete_trees"], 0)
+        self.assertNotIn("probe-three-ghi90123", json.dumps(census))
+        encoded = json.dumps(census)
+        for identity in ("session-one.json", "session-two.json", "secret.json"):
+            self.assertNotIn(identity, encoded)
+
     def test_sys_tmp_tree_content_from_an_incomplete_tree_is_a_lower_bound(self):
         sys_tmp = self.base / "tmp"
         (sys_tmp / "unknown-deep").mkdir(parents=True)
 
-        def partial_scan(_path, *, max_entries, remaining_entries, content=None):
+        def partial_scan(_path, *, max_entries, remaining_entries, content=None, opencode=None):
             if content is not None:
                 content["media"] = {"files": 1, "allocated_bytes": 123}
             return 4096, False, 3
@@ -1822,6 +1849,22 @@ class StorageSummaryTests(unittest.TestCase):
                         "json_files": 99, "json_allocated_bytes": 999999999,
                     },
                 },
+                "other_dir_opencode_session_diff": {
+                    "home_xdg": {
+                        "trees": 5, "allocated_bytes": 700000,
+                        "incomplete_trees": 1, "json_files": 9,
+                        "json_allocated_bytes": 650000,
+                    },
+                    "xdg_root": {
+                        "trees": 2, "allocated_bytes": 300000,
+                        "incomplete_trees": 0, "json_files": 4,
+                        "json_allocated_bytes": 280000,
+                    },
+                    "not-a-layout": {
+                        "trees": 99, "allocated_bytes": 999999999,
+                        "json_files": 99, "json_allocated_bytes": 999999999,
+                    },
+                },
                 "tree_scan_entries": 1234,
             },
         }
@@ -1905,6 +1948,16 @@ class StorageSummaryTests(unittest.TestCase):
         self.assertIn("sys_tmp_tail_feature2_json_bytes=450000", context)
         self.assertIn("sys_tmp_tail_feature_ranked=2", context)
         self.assertIn("sys_tmp_tail_feature_omitted=0", context)
+        self.assertIn("sys_tmp_opencode_layout1=home_xdg", context)
+        self.assertIn("sys_tmp_opencode_layout1_trees=5", context)
+        self.assertIn("sys_tmp_opencode_layout1_bytes=700000", context)
+        self.assertIn("sys_tmp_opencode_layout1_json_files=9", context)
+        self.assertIn("sys_tmp_opencode_layout1_json_bytes=650000", context)
+        self.assertIn("sys_tmp_opencode_layout1_incomplete=1", context)
+        self.assertIn("sys_tmp_opencode_layout2=xdg_root", context)
+        self.assertIn("sys_tmp_opencode_layout2_json_bytes=280000", context)
+        self.assertIn("sys_tmp_opencode_layout_ranked=2", context)
+        self.assertIn("sys_tmp_opencode_layout_omitted=0", context)
         self.assertNotIn("not-a-fixed-feature", context)
         self.assertNotIn("not-a-content-category", context)
         self.assertNotIn("not-a-size", context)

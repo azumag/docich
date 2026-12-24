@@ -168,6 +168,8 @@ SYS_TMP_RANDOM_TAIL_FEATURES = frozenset({
     "no_random_tail",
 })
 SYS_TMP_RANDOM_TAIL_RANK_LIMIT = 3
+SYS_TMP_OPENCODE_LAYOUTS = frozenset({"home_xdg", "xdg_root"})
+SYS_TMP_OPENCODE_LAYOUT_RANK_LIMIT = 2
 SYS_TMP_ROOT_JSON_EXTENSIONS = ("json", "jsonl", "ndjson")
 SYS_TMP_ROOT_AGE_BUCKETS = (
     "future",
@@ -572,6 +574,31 @@ def render(data):
             parts.append(f"sys_tmp_tail_feature{rank}_incomplete={incomplete_trees}")
         parts.append(f"sys_tmp_tail_feature_ranked={rank}")
         parts.append(f"sys_tmp_tail_feature_omitted={max(0, len(tail_rows) - rank)}")
+        opencode_layouts = root_census.get("other_dir_opencode_session_diff")
+        opencode_layouts = opencode_layouts if isinstance(opencode_layouts, dict) else {}
+        layout_rows = []
+        for layout, item in opencode_layouts.items():
+            if layout not in SYS_TMP_OPENCODE_LAYOUTS or not isinstance(item, dict):
+                continue
+            trees = _uint(item, "trees")
+            allocated = _uint(item, "allocated_bytes")
+            json_files = _uint(item, "json_files")
+            json_allocated = _uint(item, "json_allocated_bytes")
+            incomplete_trees = _uint(item, "incomplete_trees")
+            if trees or allocated or json_files or json_allocated:
+                layout_rows.append((layout, trees, allocated, json_files, json_allocated, incomplete_trees))
+        layout_rows.sort(key=lambda item: (-item[2], -item[4], -item[1], item[0]))
+        rank = 0
+        for layout, trees, allocated, json_files, json_allocated, incomplete_trees in layout_rows[:SYS_TMP_OPENCODE_LAYOUT_RANK_LIMIT]:
+            rank += 1
+            parts.append(f"sys_tmp_opencode_layout{rank}={layout}")
+            parts.append(f"sys_tmp_opencode_layout{rank}_trees={trees}")
+            parts.append(f"sys_tmp_opencode_layout{rank}_bytes={allocated}")
+            parts.append(f"sys_tmp_opencode_layout{rank}_json_files={json_files}")
+            parts.append(f"sys_tmp_opencode_layout{rank}_json_bytes={json_allocated}")
+            parts.append(f"sys_tmp_opencode_layout{rank}_incomplete={incomplete_trees}")
+        parts.append(f"sys_tmp_opencode_layout_ranked={rank}")
+        parts.append(f"sys_tmp_opencode_layout_omitted={max(0, len(layout_rows) - rank)}")
 
     precandidates = breakdown.get("sys_tmp_reclaim_precandidates")
     if isinstance(precandidates, dict):
