@@ -696,13 +696,16 @@ class StorageBreakdownTests(unittest.TestCase):
         root = sys_tmp / "probe-json-abc12345"
         names = (
             "550e8400-e29b-41d4-a716-446655440000.json",
+            "tsuitate-v44-eval-20261224.json",
+            "checkpoint-n9-2.json",
+            "session-output.json",
             "2026-12-24-result.json",
             "12345678.json",
             "abcdef0123456789.json",
-            "report-ab12cd.json",
+            "misc-ab12cd.json",
             "runtime_result.json",
             "runtime-result.json",
-            "result.json",
+            "misc.json",
             "odd.name-part.json",
             "sp ace.json",
             "child/nested_result.json",
@@ -715,18 +718,27 @@ class StorageBreakdownTests(unittest.TestCase):
         census = collector._scan_sys_tmp_root_census(sys_tmp)
         rows = census["other_dir_root_json_name_crosstab"]
 
-        expected = {
-            "uuid_like", "timestamped", "decimal", "hex", "random_tail",
-            "snake_words", "kebab_words", "single_token", "separated_mixed", "other",
+        direct_expected = {
+            "550e8400-e29b-41d4-a716-446655440000.json": "uuid_like",
+            "tsuitate-v44-eval-20261224.json": "token_tsuitate",
+            "checkpoint-n9-2.json": "token_checkpoint",
+            "session-output.json": "token_session",
+            "2026-12-24-result.json": "timestamped",
+            "12345678.json": "decimal",
+            "abcdef0123456789.json": "hex",
+            "misc-ab12cd.json": "random_tail",
+            "runtime_result.json": "snake_words",
+            "runtime-result.json": "kebab_words",
+            "misc.json": "single_token",
+            "odd.name-part.json": "separated_mixed",
+            "sp ace.json": "other",
         }
-        seen = set()
-        for key, item in rows.items():
-            tail, shape = key.split("|")
-            self.assertEqual(tail, "python_tempfile_8")
-            seen.add(shape)
-            self.assertEqual(item["files"], 1)
-            self.assertEqual(item["trees"], 1)
-        self.assertEqual(seen, expected)
+        for filename, shape in direct_expected.items():
+            self.assertEqual(collector._sys_tmp_root_json_name_feature(filename), shape)
+        for shape in ("token_tsuitate", "token_checkpoint", "token_session"):
+            key = f"python_tempfile_8|{shape}"
+            self.assertEqual(rows[key]["files"], 1)
+            self.assertEqual(rows[key]["trees"], 1)
         self.assertNotIn("python_tempfile_8|nested_result", rows)
         encoded = json.dumps(census)
         for identity in names:

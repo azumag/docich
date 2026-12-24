@@ -1839,8 +1839,9 @@ tree数・allocated bytes・`json_like` file数/bytes・incomplete tree数も ag
 として投影し、prefix・suffix・pathは出しません。同じ row には exact `.json` regular fileだけを
 tree root直接 `root`、第一階層の直下 `depth1`、それより深い `deeper` の固定depthに分けた
 `_exact_json_<depth>_files` / `_exact_json_<depth>_bytes` も出します。file bodyやfile名は読まず、
-incomplete treeではこれらも観測できた範囲のlower boundです。root直下の exact `.json` については、file名そのものではなくstemの固定lexical shape
-（`uuid_like` / `timestamped` / `decimal` / `hex` / `random_tail` / `snake_words` / `kebab_words` /
+incomplete treeではこれらも観測できた範囲のlower boundです。root直下の exact `.json` については、file名そのものではなくstemの固定shape
+（reviewed artifact token由来の `token_tsuitate` / `token_eval` / `token_checkpoint` 等、または
+`uuid_like` / `timestamped` / `decimal` / `hex` / `random_tail` / `snake_words` / `kebab_words` /
 `single_token` / `separated_mixed` / `other`）だけをtail familyとクロス集計し、byte順上位最大5件を
 `sys_tmp_root_json_name<N>` / `_files` / `_bytes` / `_trees` / `_incomplete` として投影します。
 このshapeも生成元の証明ではなく、衝突しうる lexical 分類です。
