@@ -1056,8 +1056,8 @@ def _serving_headcount(mem):
     """
     count, complete, names = _recruit_headcount(mem)
     from docich.hanjuku_speedrun.hanjuku.os_layer.roster import MAX_GENERALS
-    if complete and type(count) is int and count < MAX_GENERALS and _speedrun_general_cap(mem) is not None:
-        from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    if complete and type(count) is int and count < MAX_GENERALS and rta_chart.enabled():
         if rta_chart.active(mem) and (mem.get('chapter') or 0) >= 5:
             placed = len(rta_chart.placed_generals(mem))
             if placed and count - placed >= rta_chart.UNPLACED_MIN:
@@ -1114,6 +1114,12 @@ def _uncapped_recruit_target(mem):
         return MAX_GENERALS
     castles = expected if comfortable or chapter_start_boost else owned
     target = spec['per_castle'] * len(castles) + spec['attack']
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    if chapter == 12 and rta_chart.active(mem):
+        # One or two castles asked for 5 to 7 generals while the castles hold
+        # five or six each (seeds 1 and 2 2026-12-25: 17 generals fell to 6 in
+        # five months without a hire).
+        target = max(target, SPEEDRUN_GENERALS)
     return min(target, MAX_GENERALS) if target > 0 else None
 
 
