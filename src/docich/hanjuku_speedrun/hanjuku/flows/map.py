@@ -2697,6 +2697,7 @@ def boss_door_candidate(mem):
     wherever he stopped, and the recall's boss move sends him in from there.
     """
     from docich.hanjuku_speedrun.hanjuku.flows import recall
+    from docich.hanjuku_speedrun.hanjuku.state import egg_memory
     from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
     chapter = mem.get('chapter') or 0
     boss = chart.boss_castle(chapter)
@@ -2724,10 +2725,11 @@ def boss_door_candidate(mem):
         if (0 <= tick - tries.get(general, -BOSS_DOOR_RETRY) < BOSS_DOOR_RETRY
                 or _general_jump_skip_active(mem, general, tick)):
             continue
-        late.append((general in tries, sortie['tick'], str(step), general))
+        late.append((general in tries, not egg_memory.holds_egg(mem, general),
+                     sortie['tick'], str(step), general))
     if not late:
         return None
-    _seen, _sent, step, general = min(late)
+    *_, step, general = min(late)
     live = {_canonical_general(s.get('general')) for s in _sorties(mem).values()
             if isinstance(s, dict) and s.get('general')}
     mem['boss_door_tries'] = {**{k: v for k, v in tries.items() if k in live}, general: tick}

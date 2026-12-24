@@ -671,6 +671,11 @@ def hidden_army(mem):
     fresh = replan.STALE_ROSTER_PROBE_INTERVAL
     if type(month) is int and type(read) is int and month <= now:
         fresh = MONTH_FRESH if read > month else 0
+    if castle in owned and (world.get('garrison') or {}).get(castle) is None:
+        # Newcomers and a defence drop the list; the read before them says
+        # nothing about who is there now (g1841 2026-12-24 23:04-23:15: eight
+        # generals at home, none of them known, one of them sent in 11 minutes).
+        fresh = 0
     if (type(read) is int and 0 <= now - read < fresh
             or type(asked) is int and 0 <= now - asked < PROBE_RETRY):
         return None
@@ -785,7 +790,9 @@ def arrange(mem, candidates, request) -> dict:
     follow = False
     passes = (False, True) if chapter >= FOLLOW_FROM else (False,)
     for follow, wish, rule, source in ((f, w, r, s) for f in passes for r in found
-                                       for w in r.get('send', ()) for s in sources(w)):
+                                       for w in r.get('send', ())
+                                       # One name per pass: a relay moves everybody spare on.
+                                       for s in sources(w) for _ in range(max(1, spare(s)) if w.get('relay') else 1)):
         target = wish['target']
         if follow and (chart.is_boss_castle(target) or wish.get('purpose') == 'move'
                        or spare(source) < FOLLOW_SPARE):

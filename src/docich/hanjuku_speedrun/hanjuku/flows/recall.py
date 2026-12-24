@@ -3093,6 +3093,13 @@ def _fort_step(screen, mem, state):
         wanted = state.get('fort_actor')
         if (not isinstance(wanted, str) or not wanted) and state.get('task_recall') is True:
             wanted = state.get('general')
+        from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+        if state.get('boss_move') and rta_chart.enabled() and wanted not in members:
+            # He has left; the list opens on whoever stands first. One with an
+            # egg fights the boss with it (g1841 2026-12-24 23:19: ラビオリ,
+            # who has none, went before two holders in the same fort).
+            from docich.hanjuku_speedrun.hanjuku.state import egg_memory
+            wanted = next((name for name in members if egg_memory.holds_egg(mem, name)), wanted)
         if wanted in members:
             move = menu_to(screen, wanted)
             if move is None:
