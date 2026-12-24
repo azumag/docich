@@ -3687,6 +3687,7 @@ def _collect_host_metrics(home_root=None, now=None):
         # or OOM-killed sampler must be visible through this same section
         # instead of silently reading as an absent ring (#2578 deploy evidence).
         "runtime": _collect_host_metrics_runtime(now),
+        "stream_recent": [],
         "samples": [],
     }
     fd = None
@@ -3839,6 +3840,28 @@ def _collect_host_metrics(home_root=None, now=None):
          if record["boot"] is not None),
         None,
     )
+    # Hard-ceiling ring trimming deliberately keeps only the newest full host
+    # sample plus boot boundaries. Keep a much smaller positional copy of the
+    # newest encoder/relay discriminators outside that trimming decision, so a
+    # post-deploy monitor can still inspect the minutes immediately before a
+    # gateway_busy/deploy diagnostics gap. This duplicates only fixed numbers
+    # and one-letter statuses, never paths or text.
+    stream_recent = []
+    for sample in samples[-6:]:
+        stream = sample.get("stream")
+        if isinstance(stream, list) and len(stream) == 9:
+            compact = list(stream)
+            # Counter exactness above 100 million has no incident meaning; cap
+            # only this compact copy so worst-case counters cannot consume the
+            # hard-ceiling budget they are meant to survive.
+            for index in (3, 4, 7, 8):
+                if type(compact[index]) is int:
+                    compact[index] = min(compact[index], 99999999)
+            for index, value in enumerate(compact):
+                if type(value) is float and value.is_integer():
+                    compact[index] = int(value)
+            stream_recent.append([sample["age_sec"], *compact])
+
     result.update({
         "status": "stale" if newest_age_sec > STALE_SEC else "ok",
         "points_available": len(records),
@@ -3848,6 +3871,7 @@ def _collect_host_metrics(home_root=None, now=None):
         "boots": len(boots),
         "current_boot": current_boot,
         "spans_reboot": len(boots) > 1,
+        "stream_recent": stream_recent,
         "samples": samples,
     })
     return result
@@ -22351,6 +22375,13 @@ def _section_omission_stub(key, value):
                     journal.get("refused_record_bytes"), maximum=10 * 1024 * 1024)
             runtime_floor["journal"] = journal_floor
             stub["runtime"] = runtime_floor
+        stream_recent = value.get("stream_recent")
+        if isinstance(stream_recent, list):
+            rows = [item for item in stream_recent[-6:]
+                    if isinstance(item, list) and len(item) == 10
+                    and type(item[0]) is int]
+            if rows:
+                stub["stream_recent"] = rows
         samples = value.get("samples")
         if isinstance(samples, list) and samples and isinstance(samples[-1], dict):
             newest = samples[-1]

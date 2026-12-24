@@ -39,7 +39,7 @@ PROJECTION_KEYS = {
     "status", "retention", "unit_order", "ring_bytes", "ring_path_kind",
     "points_available", "points", "samples_omitted", "oldest_age_sec",
     "newest_age_sec", "boots", "current_boot", "spans_reboot", "runtime",
-    "samples",
+    "stream_recent", "samples",
 }
 RUNTIME_KEYS = {
     "service_state", "service_enabled", "timer_state", "timer_enabled",
@@ -279,6 +279,9 @@ class FreshRingProjectionTests(HostMetricsFixture):
         self.assertEqual(output["samples"][-1]["stream"], [
             "o", 20.0, 3644.5, 16, 14, 1.0, "o", 8414, 0,
         ])
+        self.assertEqual(output["stream_recent"], [[
+            60, "o", 20.0, 3644.5, 16, 14, 1.0, "o", 8414, 0,
+        ]])
 
         malformed = dict(encoder)
         malformed.pop("speed")

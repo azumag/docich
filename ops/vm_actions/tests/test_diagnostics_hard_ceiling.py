@@ -184,6 +184,24 @@ class HardCeilingTests(unittest.TestCase):
         self.assertEqual(payload["workers"]["status"], "output_omitted")
         self.assertEqual(payload["worker_severity_summary"], summary)
 
+    def test_stream_recent_survives_host_metrics_whole_section_drop(self):
+        stream_recent = [
+            [120, "o", 20, 3600, 15, 13, 1, "o", 7000, 0],
+            [60, "o", 20, 3644, 16, 14, 1, "o", 8414, 0],
+        ]
+        host_metrics = {
+            "status": "ok",
+            "samples": [{"age_sec": 60, "stream": stream_recent[-1][1:]}],
+            "stream_recent": stream_recent,
+            "padding": "x" * 60000,
+        }
+        payload = self._assert_bounded(production_scale_payload(
+            host_metrics=host_metrics,
+        ))
+        stub = payload["host_metrics"]
+        self.assertEqual(stub["status"], "ok")
+        self.assertEqual(stub["stream_recent"], stream_recent)
+
     def test_a_normal_envelope_is_left_alone(self):
         # The guarantee must not fire on the production envelope: measured
         # 50,280 B, it sits under the 56 KiB ceiling and every corner

@@ -472,35 +472,53 @@ def _host_metrics_sampler_summary(host_metrics):
     )
 
 
+def _stream_history_entry(age, stream):
+    if type(age) is not int or not 0 <= age <= 86400:
+        return ""
+    if not isinstance(stream, list) or len(stream) != 9:
+        return ""
+    return (
+        f"{age}s"
+        f"/e{stream[0] if isinstance(stream[0], str) and len(stream[0]) == 1 else '-'}"
+        f"/r{stream[6] if isinstance(stream[6], str) and len(stream[6]) == 1 else '-'}"
+        f"/br{_history_number(stream[2])}"
+        f"/fps{_history_number(stream[1])}"
+        f"/sp{_history_number(stream[5])}"
+        f"/dup{_history_number(stream[3])}"
+        f"/drop{_history_number(stream[4])}"
+        f"/txq{_history_number(stream[7])}"
+        f"/retr{_history_number(stream[8])}"
+    )
+
+
 def _stream_history(host_metrics):
-    """Compact newest-first encoder/relay history from the fixed ring projection."""
+    """Compact newest-first encoder/relay history from fixed ring projections."""
     if not isinstance(host_metrics, dict):
         return ""
+    parts = []
+    # ``stream_recent`` is the hard-ceiling-resilient positional copy. Prefer
+    # it because the full ring samples are legitimately trimmed to the newest
+    # point on production envelopes.
+    recent = host_metrics.get("stream_recent")
+    if isinstance(recent, list):
+        for item in reversed(recent[-6:]):
+            if not isinstance(item, list) or len(item) != 10:
+                continue
+            rendered = _stream_history_entry(item[0], item[1:])
+            if rendered:
+                parts.append(rendered)
+    if parts:
+        return ",".join(parts)
+
     samples = host_metrics.get("samples")
     if not isinstance(samples, list):
         return ""
-    parts = []
     for sample in reversed(samples[-6:]):
         if not isinstance(sample, dict):
             continue
-        age = sample.get("age_sec")
-        if type(age) is not int or not 0 <= age <= 86400:
-            continue
-        stream = sample.get("stream")
-        if not isinstance(stream, list) or len(stream) != 9:
-            continue
-        parts.append(
-            f"{age}s"
-            f"/e{stream[0] if isinstance(stream[0], str) and len(stream[0]) == 1 else '-'}"
-            f"/r{stream[6] if isinstance(stream[6], str) and len(stream[6]) == 1 else '-'}"
-            f"/br{_history_number(stream[2])}"
-            f"/fps{_history_number(stream[1])}"
-            f"/sp{_history_number(stream[5])}"
-            f"/dup{_history_number(stream[3])}"
-            f"/drop{_history_number(stream[4])}"
-            f"/txq{_history_number(stream[7])}"
-            f"/retr{_history_number(stream[8])}"
-        )
+        rendered = _stream_history_entry(sample.get("age_sec"), sample.get("stream"))
+        if rendered:
+            parts.append(rendered)
     return ",".join(parts)
 
 
