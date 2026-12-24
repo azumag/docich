@@ -8,7 +8,8 @@ const profile = { ...LINEAR_PROFILE, exploration: 0 };
  * Own-view only: a gote king on 6a, a pawn on 3c and a gold in hand while in
  * check. The distant pawn response has no adjacent single-checker coverage, so
  * v30 first uses the final attempt on a king response. Once the king responses
- * are unavailable, the non-king move still precedes the drop.
+ * are unavailable, v45 orders the possible drop interposition before that
+ * coverageless non-king probe.
  */
 const state = {
   ruleset: "tsuitate-9x9",
@@ -23,8 +24,8 @@ const state = {
   knownEnemies: [],
 };
 
-test("uses king responses before a coverageless final move, but not before drops", () => {
-  assert.equal(BRAIN_VERSION, "tsuitate-brain-v44");
+test("uses king responses first, then a final drop when no king response remains", () => {
+  assert.equal(BRAIN_VERSION, "tsuitate-brain-v45");
   const choice = chooseMove(state, { profile, seed: "fixture:42" });
   assert.equal(choice.usi, "6a7a");
   assert.equal(choice.features.kingMove, 1);
@@ -35,14 +36,14 @@ test("uses king responses before a coverageless final move, but not before drops
     forbiddenMoves: kingEscapes,
     foulMoves: kingEscapes,
   });
-  assert.equal(blocked.usi, "3c3d");
-  assert.equal(blocked.features.kingMove, 0);
+  assert.equal(blocked.usi, "G*5a");
+  assert.equal(blocked.features.drop, 1);
   const fallback = chooseMove(state, {
     profile,
     seed: "fixture:42",
-    forbiddenMoves: [...kingEscapes, "3c3d"],
-    foulMoves: [...kingEscapes, "3c3d"],
+    forbiddenMoves: [...kingEscapes, "3c3d", "G*5a"],
+    foulMoves: [...kingEscapes, "3c3d", "G*5a"],
   });
-  assert.equal(fallback.usi, "G*5a");
+  assert.equal(fallback.usi, "G*5b");
   assert.equal(fallback.features.drop, 1);
 });

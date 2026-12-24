@@ -1,7 +1,7 @@
 /** Site-independent, visible-information-only Tsuitate move selection. */
 // Keep src/docich/tsuitate_brain_changelog.json contiguous: the broadcast
 // corner speaks only complete reviewed version-to-version strategy summaries.
-export const BRAIN_VERSION = "tsuitate-brain-v44";
+export const BRAIN_VERSION = "tsuitate-brain-v45";
 const ROLES = new Set(["P", "L", "N", "S", "G", "B", "R", "K", "+P", "+L", "+N", "+S", "+B", "+R"]);
 const HAND_ROLES = ["P", "L", "N", "S", "G", "B", "R"];
 const HAND_LIMITS = { P: 18, L: 4, N: 4, S: 4, G: 4, B: 2, R: 2 };
@@ -30,6 +30,7 @@ const DEEP_PATH_PENALTY = 1.5;
 // archive favored visible escapes over two-square speculative responses.
 const CLOSE_RESPONSE_DISTANCE = 1;
 const CLOSE_RESPONSE_PRIORITY = 2;
+const FINAL_NO_KING_DROP_RESPONSE_PRIORITY = 3;
 // While checked, a visible king escape is tried before a blind block/capture.
 // The 2026-11-24 50-game replay A/B found that probing even highly exposed
 // escapes first reduced fouls and foul-limit losses versus switching to blocks
@@ -999,6 +1000,18 @@ export function chooseMove(rawObservation, { profile = LINEAR_PROFILE, seed = ""
       : tiedDrops.filter((candidate) => forwardRank(candidate) === minimumForwardRank);
     return selectable[hash(seed) % selectable.length];
   };
+  // With no king candidate on the final check response, a drop may be the only
+  // remaining interposition. Keep fresh-evidence captures ahead, but order
+  // otherwise eligible drops before speculative move probes. Ordering only:
+  // this never claims that the drop square is empty or that the move is legal.
+  if (!legacy && observation.inCheck === true && observation.attemptBudget === 1
+      && !scored.some((candidate) => candidate.role === "K")) {
+    for (const candidate of scored) {
+      if (candidate.usi[1] === "*" && candidate.priority >= 0 && candidate.priority < 100) {
+        candidate.priority = FINAL_NO_KING_DROP_RESPONSE_PRIORITY;
+      }
+    }
+  }
   const topPriority = Math.max(...scored.map((candidate) => candidate.priority));
   const pool = scored.filter((candidate) => candidate.priority === topPriority);
   let selected = selectFrom(pool);

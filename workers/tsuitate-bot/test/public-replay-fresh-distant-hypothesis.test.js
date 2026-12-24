@@ -35,7 +35,7 @@ const state = {
 };
 
 test("v27 uses exact fresh evidence in a distant ray-check hypothesis", () => {
-  assert.equal(BRAIN_VERSION, "tsuitate-brain-v44");
+  assert.equal(BRAIN_VERSION, "tsuitate-brain-v45");
   const choice = chooseMove(state, { profile, seed: "fixture:30" });
   assert.equal(choice.usi, "8b5b");
   assert.equal(choice.features.kingMove, 0);
