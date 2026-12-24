@@ -2873,6 +2873,8 @@ def _finish_month_sub(screen, mem, shop) -> bool:
     if sub['kind'] == 'recruit':
         from docich.hanjuku_speedrun.hanjuku.os_layer.roster import invalidate
         invalidate(mem)  # payment/return never proves an extra general
+        if paid and _speedrun() and not sub.get('joined_names'):
+            _schedule_recruit_roster_read(mem)  # the notice was passed unread
         if shop and paid:
             shop['recruit_reserve'] = 0
         _continue_recruit_batch(mem, shop, sub, paid, gold)
@@ -3101,6 +3103,53 @@ def _worded_page(screen):
     """The message box holds words, not just the date and gold of the header."""
     body = re.sub(r'\s', '', screen.text or '')
     return bool(re.sub(r'\d*ねん\d*のつき\d*G?', '', body))
+
+
+# The dialogue around the dance, by what each page is known to say.
+RECRUIT_RAPID_PAGES = ('「', 'それではいって', 'ミュージック')
+RECRUIT_PICK_PAGES = ('だれか', 'ありがたきしあわせ', 'はいかに')
+RECRUIT_BLANK_RAPID_MAX = 2     # the empty pages around the introductions
+
+
+def _recruit_rapid_a(screen, sub, paid_advance):
+    """Speedrun: A in a row through the recruit scene (owner 2026-12-24).
+
+    One look per page cost 34-40 s a general (g1841 19:55:04-19:55:38). The
+    greeting takes A for itself, the 50G yes (default cursor) and the notice;
+    its cash check has already passed on this frame. After the fee every page up
+    to the choice is mashed. From the choice on the single presses stay: the
+    join notice must be read, and an A too many at the month menu would open
+    another paid recruitment.
+    """
+    if not _speedrun() or sub.get('kind') != 'recruit' or sub.get('aborted'):
+        return None
+    text = re.sub(r'\s', '', screen.text or '').replace('！', '!')
+    if not paid_advance:
+        if ('しょうぐんのぼしゅうでございますね' not in text or 'うむッ' in text
+                or sub.get('recruit_paid_gold') is not None):
+            return None
+        gap = {'type': 'wait', 'ms': RECRUIT_CONFIRM_GAP_MS}
+        return [pad('a'), gap, pad('a'), dict(gap), pad('a')]
+    if any(word in text for word in RECRUIT_PICK_PAGES):
+        sub['recruit_picked'] = True
+    if sub.get('recruit_picked') or sub.get('joined_names'):
+        return None
+    if _worded_page(screen):
+        if 'それではいって' in text or 'ミュージック' in text:
+            sub['recruit_dance'] = True
+        return [_a_taps(6)] if any(word in text for word in RECRUIT_RAPID_PAGES) else None
+    blanks = int(sub.get('recruit_blank_rapid') or 0)
+    if sub.get('recruit_dance') or blanks >= RECRUIT_BLANK_RAPID_MAX:
+        return None                 # a held A runs the dance itself faster
+    sub['recruit_blank_rapid'] = blanks + 1
+    return [_a_taps(8)]
+
+
+RECRUIT_CONFIRM_GAP_MS = 400
+
+
+def _a_taps(count):
+    return {'type': 'tap_seq', 'buttons': ['a'], 'hold_ms': 100, 'gap_ms': 50, 'count': count}
 
 
 def _paid_recruit_dance_frame(screen, sub):
@@ -3592,6 +3641,9 @@ def month_sub_step(screen: Screen, mem, *, boss_dispatch=False):
         and not (kind == 'yes_no' or (screen.has('うむッ') and screen.has('いかんッ')))
         and not screen.has('かいこに') and screen.kind not in RECRUIT_SHOP_KINDS
         and (kind == 'text' or _paid_recruit_dance_frame(screen, sub)))
+    rapid = _recruit_rapid_a(screen, sub, paid_recruit_advance)
+    if rapid is not None:
+        return rapid
     if paid_recruit_advance:
         return [hold_a(PAGE_TURN_HOLD_A_FRAMES if _worded_page(screen)
                        else FAST_FORWARD_HOLD_A_FRAMES)]
