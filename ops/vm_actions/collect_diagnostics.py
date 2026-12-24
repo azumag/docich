@@ -10962,7 +10962,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2244-speedrun-shop-fast",
             "hanjuku-chart-v2245-speedrun-defense-melee",
             "hanjuku-chart-v2246-speedrun-speech-menu",
-            "hanjuku-chart-v2247-speedrun-hire-serving",
+            "hanjuku-chart-v2247-speedrun-panel-egg-drop",
             "hanjuku-chart-v2176-recall-arrival-read",
             "hanjuku-chart-v2175-zero-power-skills",
             "hanjuku-chart-v2159-dark-eggman-melee",
