@@ -524,4 +524,4 @@ def test_the_army_that_arrives_after_the_starting_party_is_read():
     first = next(iter(rta_chart.arrange(mem, {}, ask).values()))
     assert (first['source'], first['roster_probe']) == (home, True)
     assert not chart.is_boss_castle(first['target'])
-    assert rta_chart.hidden_army({**mem, 'garrison_tick': {home: 4900}}) is None
+    assert rta_chart.hidden_army({**mem, 'arrival_probe_tick': {home: 4900}}) is None
