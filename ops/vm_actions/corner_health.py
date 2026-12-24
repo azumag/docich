@@ -79,7 +79,7 @@ ERROR_KINDS = frozenset({
     "invalid-state",
     "unexpected",
 })
-FAILED_CORNER_RESOLUTIONS = frozenset({"released-unverified", "recovery-required"})
+FAILED_CORNER_RESOLUTIONS = frozenset({"released", "released-unverified", "recovery-required"})
 FAILED_CORNER_REASONS = frozenset({
     "failed-corner-slot-released",
     "execution-or-state-unverified",
@@ -898,12 +898,12 @@ def _abnormal_rows(corners, rotation, now):
                 continue
             max_age = (
                 RECENT_RELEASED_FAILURE_SECONDS
-                if resolution == "released-unverified"
+                if resolution in {"released", "released-unverified"}
                 else FAILED_STATE_MAX_AGE_SECONDS
             )
             if age > max_age:
                 continue
-            if (resolution == "released-unverified"
+            if (resolution in {"released", "released-unverified"}
                     and _later_completed_corner_state(states, corner, at)):
                 continue
             current = _matching_row(rows, corner)
@@ -1076,6 +1076,8 @@ def _abnormal_label(row):
         if row.get("state_status") == "interrupted":
             return "状態ファイルが interrupted で開始前異常の end_reason"
         return "状態ファイルが failed"
+    if row.get("resolution") == "released":
+        return "解放確認済みの失敗を記録してローテーションを継続"
     if row.get("resolution") == "released-unverified":
         return "失敗を記録してローテーションを継続"
     if row.get("resolution") == "recovery-required":
