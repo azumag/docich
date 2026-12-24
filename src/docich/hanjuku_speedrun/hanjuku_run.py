@@ -384,6 +384,22 @@ def observe(runtime_dir: Path, identity: dict, frame: Frame, *,
     old=load(runtime_dir,identity)
     if old.get('terminal_reason') in TERMINAL_REASONS:
         return old
+    # Entry marker for stall attribution (2026-12-24, docich#7840 follow-up):
+    # the completion event at the end of this function only proves observe()
+    # finished. When a multi-minute observation gap closes, the month audit
+    # compares both streams: entries without completions mean the pipeline
+    # entered observe() and never returned (an in-observe hang), while a gap
+    # with no entries at all means nothing upstream even invoked it. The log
+    # rotates with the shared append_log budget, so only recent gaps are
+    # attributable -- which is sufficient because the audit attributes a gap
+    # at the moment it closes. Never let the marker stop the observation.
+    try:
+        append_log(runtime_dir,'hanjuku_observe_entries',{
+            'event':'observe_entry','at':wall,
+            'observations':int(old.get('observations',0)),
+            'generation':identity.get('generation')})
+    except Exception:
+        pass
     digest=frame.digest()
     phase=classify(frame)
     previous=old.get('observed_monotonic')
@@ -683,6 +699,7 @@ def observe(runtime_dir: Path, identity: dict, frame: Frame, *,
     # Durable evidence must precede a terminal latch or game teardown.
     event(runtime_dir, {
         'event': 'observation', 'at': wall, 'phase': phase,
+        'generation': identity.get('generation'),
         'frame_sha256': digest, 'unchanged_seconds': round(duration, 3),
         'playing': playing, 'terminal_reason': reason, 'bot_version': _bot_version(),
         'terminal_candidate': candidate, 'terminal_evidence': state['terminal_evidence'],

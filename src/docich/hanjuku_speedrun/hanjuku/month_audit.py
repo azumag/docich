@@ -5082,10 +5082,160 @@ def _open_month(before, after, now, *, started_clean):
     }
 
 
-def _touch_month(observed, after, now):
+def _read_observe_entries(runtime, since, until):
+    """Entry markers inside the closed window, from the bounded rotated log.
+
+    Same bounded-tail pattern as ``_read_decisions``: at most MAX_READ_BYTES
+    of each file, line-oriented, unparseable lines skipped. Only ``at`` and
+    ``generation`` are read back out.
+    """
+    runtime = Path(runtime)
+    entries = []
+    for name in ('hanjuku_observe_entries.previous.jsonl', 'hanjuku_observe_entries.jsonl'):
+        path = runtime / name
+        try:
+            if path.is_symlink() or not path.is_file():
+                continue
+            size = path.stat().st_size
+            offset = max(0, size - MAX_READ_BYTES)
+            with path.open('rb') as stream:
+                stream.seek(offset)
+                raw = stream.read(MAX_READ_BYTES + 1)
+            if offset:
+                raw = raw.partition(b'\n')[2]
+            lines = raw.decode('utf-8', errors='replace').splitlines()
+        except (OSError, ValueError):
+            continue
+        for line in lines:
+            if not line.strip():
+                continue
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(row, dict) or row.get('event') != 'observe_entry':
+                continue
+            at = row.get('at')
+            if type(at) in (int, float) and since <= float(at) <= until:
+                entries.append({'at': float(at), 'generation': row.get('generation')})
+    return entries
+
+
+def _read_observe_completions(runtime, since, until):
+    """Completion events inside the window, same bounded-tail pattern.
+
+    Rows come from ``hanjuku_events`` (event ``observation``), written at the
+    end of a successful observe(). Only ``at`` and ``generation`` are read;
+    rows written before generation was recorded simply carry ``None`` and are
+    treated as unfilterable, matching the decision-reader convention.
+    """
+    runtime = Path(runtime)
+    rows = []
+    for name in ('hanjuku_events.previous.jsonl', 'hanjuku_events.jsonl'):
+        path = runtime / name
+        try:
+            if path.is_symlink() or not path.is_file():
+                continue
+            size = path.stat().st_size
+            offset = max(0, size - MAX_READ_BYTES)
+            with path.open('rb') as stream:
+                stream.seek(offset)
+                raw = stream.read(MAX_READ_BYTES + 1)
+            if offset:
+                raw = raw.partition(b'\n')[2]
+            lines = raw.decode('utf-8', errors='replace').splitlines()
+        except (OSError, ValueError):
+            continue
+        for line in lines:
+            if not line.strip():
+                continue
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(row, dict) or row.get('event') != 'observation':
+                continue
+            at = row.get('at')
+            if type(at) in (int, float) and since <= float(at) <= until:
+                rows.append({'at': float(at), 'generation': row.get('generation')})
+    return rows
+
+
+def _attribute_gap(runtime, observed, gap_start, gap_end, now, generation=None):
+    """Classify one just-closed observation gap by its entry markers.
+
+    docich#7840 follow-up (2026-12-24): a multi-minute gap in completions
+    either means observe() was never invoked (upstream starvation: capture,
+    corner scheduling, CLI), that it was entered and never returned (an
+    in-observe hang), or that it returned but the downstream brain/audit
+    never ran. Entries are written before the heavy work, completions at the
+    end, so comparing the two streams inside the window discriminates all
+    three. The result is recorded on the month so incident evidence carries
+    it; the log itself rotates away and is never the lasting record.
+    """
+    try:
+        entries = _read_observe_entries(runtime, gap_start, gap_end)
+        completions = _read_observe_completions(runtime, gap_start, gap_end)
+    except Exception:
+        return None
+    gap_s = max(0.0, float(gap_end) - float(gap_start))
+    # Rows from an older runtime generation are evidence about a process that
+    # no longer exists, not about the current pipeline: restrict both streams
+    # to the closing generation when it is known. Rows that predate the
+    # generation field carry None and are kept, matching _read_decisions.
+    if generation is not None:
+        entries = [row for row in entries if row.get('generation') in (None, generation)]
+        completions = [row for row in completions if row.get('generation') in (None, generation)]
+    # The observation that closes the gap writes its own entry and completion
+    # before the audit runs, so the newest in-window row of each stream is
+    # never evidence of what happened inside the gap -- drop both and judge
+    # by the rest. (If a closing write itself failed, a mid-gap row is dropped
+    # instead, which can only soften the verdict toward upstream, never invent
+    # a stall.)
+    if entries:
+        closing_at = max(row['at'] for row in entries)
+        evidence = [row for row in entries if row['at'] < closing_at]
+    else:
+        evidence = []
+    if completions:
+        closing_c = max(row['at'] for row in completions)
+        done = [row for row in completions if row['at'] < closing_c]
+    else:
+        done = []
+    if not evidence:
+        attribution = 'upstream_no_invocation'
+    elif len(done) < len(evidence):
+        # observe() was entered more often than it returned: the hung
+        # invocation never came back, and the lock it held explains the rest.
+        attribution = 'entered_not_completed'
+    else:
+        # observe() returned but the month audit still did not run: the stall
+        # sits downstream of the adapter (brain, decide, persist).
+        attribution = 'post_observe_no_audit'
+    row = {'at': round(float(now), 3),
+           'gap_s': round(gap_s, 1),
+           'entries': len(evidence),
+           'completions': len(done),
+           'attribution': attribution}
+    rows = observed.get('gap_attributions')
+    if not isinstance(rows, list):
+        rows = []
+    rows = rows[-3:] + [row]
+    observed['gap_attributions'] = rows
+    return row
+
+
+def _touch_month(observed, after, now, runtime=None):
     mem = after.get('policy') or {}
     gap = max(0.0, float(now) - float(observed.get('last_at') or now))
     observed['max_gap_s'] = max(float(observed.get('max_gap_s') or 0.0), gap)
+    if runtime is not None and gap > MAX_GAP_SECONDS:
+        try:
+            identity = _identity(after, mem)
+            _attribute_gap(runtime, observed, float(observed.get('last_at') or now), float(now), now,
+                           generation=(identity or {}).get('generation'))
+        except Exception:
+            pass    # attribution is evidence enrichment; never stop the audit
     observed['last_at'] = float(now)
     tick = _bounded_int(mem.get('tick'), 0, 10 ** 9)
     if tick is not None:
@@ -5576,6 +5726,8 @@ def _month_summary(observed, close_at):
                            and last_tick >= first_tick else None),
         'observations': int(observed.get('observations') or 0),
         'max_gap_s': float(observed.get('max_gap_s') or 0.0),
+        'gap_attributions': (observed.get('gap_attributions')
+                             if isinstance(observed.get('gap_attributions'), list) else []),
         'started_clean': bool(observed.get('started_clean')),
     }
 
@@ -7388,7 +7540,7 @@ def observe(runtime, before, after, records=None, *, now=None, on_sealed=None, a
         state['observed'] = _open_month(before, after, now, started_clean=started)
         force = True
     else:
-        _touch_month(observed, after, now)
+        _touch_month(observed, after, now, runtime=runtime)
     # A broken tracker must not hide the other incidents or skip the state
     # write. Each tracker is isolated and the failure is named on stderr (the
     # bot's log captures it); the observation continues.
