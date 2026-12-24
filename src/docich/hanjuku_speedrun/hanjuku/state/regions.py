@@ -319,6 +319,7 @@ KEY_OWNERSHIP = {
     'transit_residue_rescued_v1822': {'region': PLAN, 'lifetime': 'run', 'migrated': False},  # 経由自城到着残骸でfailed化されたボス注文の一回限り修復フラグ
     'kit_spent': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # キット消費の戦略記録
     'autocarry_empty_recorded': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # 自動携行空の診断を1 step 1 回に限定する帳簿
+    'autocarry_fixedkit_recorded': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # fixed_kit 短絡の診断を1 step 1 回に限定する帳簿
     '_input_silence_count': {'region': FLOW, 'lifetime': 'procedure', 'migrated': False},  # 連続無入力観測の回数（再起動をまたいで数える）
     '_input_silence_reported': {'region': FLOW, 'lifetime': 'procedure', 'migrated': False},  # 無入力スナップショットの閾値済み一覧
     'last_card_assessment': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # 判定層のカード評価キャッシュ

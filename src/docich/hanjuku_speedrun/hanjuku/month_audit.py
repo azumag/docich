@@ -4384,6 +4384,21 @@ def _autocarry_empty_rows_for_step(mem, step):
         'limit': detail.get('limit'),
     }]
 
+def _autocarry_fixedkit_rows_for_step(mem, step):
+    """The fixed_kit short-circuit record persisted for this sortie step.
+
+    docich#7893: チャート規則の注文は自動携行の評価自体が走らない。帳簿は
+    chapter 寿命で、出撃時在庫フィルタには使わず起票の証拠表示にだけ使う。
+    """
+    recorded = mem.get('autocarry_fixedkit_recorded')
+    if not isinstance(recorded, dict) or step not in recorded:
+        return []
+    detail = recorded.get(step)
+    if not isinstance(detail, dict):
+        return [{'path': 'fixed_kit', 'stock': None}]
+    return [{'path': detail.get('path'), 'stock': detail.get('stock')}]
+
+
 def _sortie_cards_event(record, mem, records=None):
     if not isinstance(record, dict) or record.get('decision') not in LAUNCH_DECISIONS:
         return None
@@ -4506,6 +4521,7 @@ def _sortie_cards_event(record, mem, records=None):
         'reason': _bounded_text(record.get('reason'), 200),
         'at': record.get('at') if type(record.get('at')) in (int, float) else None,
         'autocarry_empty': _autocarry_empty_rows_for_step(mem, step),
+        'autocarry_fixedkit': _autocarry_fixedkit_rows_for_step(mem, step),
     }
 
 
@@ -8850,6 +8866,11 @@ def render(record):
                 f" 在庫 {entry.get('stock')} / 除外理由 {skip_text}"
                 f" / spent {entry.get('spent')} / dropped {entry.get('dropped')}"
                 + (f" / fixed {entry.get('fixed')}" if entry.get('fixed') else ''),
+            ]
+        for entry in (sortie_cards.get('autocarry_fixedkit') or [])[:2]:
+            body += [
+                f"- 出撃時の評価経路: fixed_kit（チャート規則の注文は書かれた札だけを持つ"
+                f"ため自動携行の評価をしない） / 評価時の在庫 {entry.get('stock')}",
             ]
         if not (sortie_cards.get('autocarry_empty') or []):
             body += [

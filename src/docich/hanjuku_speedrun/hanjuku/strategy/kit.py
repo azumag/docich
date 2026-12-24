@@ -230,6 +230,25 @@ def _positive_stock_entries(mem):
             if isinstance(name, str) and type(count) is int and count > 0}
 
 
+def _note_autocarry_fixedkit(mem, order, detail):
+    """Record once per step that auto-carry was short-circuited by ``fixed_kit``.
+
+    docich#7893: チャート規則の注文は自動携行の評価自体が走らない。その事実を
+    起票へ載せるための別系統の帳簿。``cards_autocarry_empty`` に混ぜると監査が
+    出撃時在庫の証拠と誤用して起票を消してしまうため、decision も帳簿も分ける。
+    """
+    step = order.get('step')
+    if not step:
+        return
+    recorded = mem.setdefault('autocarry_fixedkit_recorded', {})
+    if not isinstance(recorded, dict) or step in recorded:
+        return
+    recorded[step] = detail
+    _record(mem, 'cards_autocarry_fixed_kit', chart_step=step,
+            observed_metric=detail,
+            reason='チャート規則の注文は書かれた札だけを持つため自動携行の評価をせず、経路判別の証拠として記録する')
+
+
 def _note_autocarry_empty(mem, order, detail):
     """Record once per step the inputs of an empty auto-carry evaluation.
 
@@ -275,6 +294,16 @@ def _auto_carry_safe_cards(mem, order, limit=None):
         return []
     from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
     if rta_chart.fixed_kit(mem, order):
+        # docich#7893: チャート規則の注文は書かれた札だけを持つ（fixed_kit）ため
+        # 自動携行の評価自体が走らない。監査は「計画が空＝自動携行の対象」と型付けするが、
+        # 評価未実行なら記録は永久に出ず、誤起票と経路未到達の切り分けがつかない。
+        # 短絡した事実を別帳簿・別 decision で 1 step 1 回記録する。autocarry_empty
+        # の帳簿に混ぜると監査の出撃時在庫フィルタが起票自体を消してしまうため別系統とし、
+        # 起票は維持したまま経路の証拠だけを載せる（行動変更なし）。
+        _note_autocarry_fixedkit(mem, order, {
+            'path': 'fixed_kit',
+            'stock': dict(sorted(_positive_stock_entries(mem).items())),
+        })
         return []
     if limit is None:
         limit = CARRY_SLOTS

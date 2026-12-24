@@ -4425,6 +4425,21 @@ def test_empty_departure_stock_files_nothing(runtime_dir):
     assert audit.load_incidents(runtime_dir) == []
 
 
+def test_fixedkit_record_does_not_suppress_filing(runtime_dir):
+    # docich#7893: fixed_kit 短絡の記録は起票を消さず、経路の証拠として本文に載る。
+    # cards_autocarry_empty と混ぜると出撃時在庫フィルタが起票を消してしまう。
+    value = _cards_state(stock={'ノリウツール': 96})
+    _measured_empty_kit(value)
+    value['policy']['autocarry_fixedkit_recorded'] = {'A:1:M1': {
+        'path': 'fixed_kit', 'stock': {'ノリウツール': 96}}}
+    audit.observe(runtime_dir, audit.capture(value), value, [_launch_record()], now=1000)
+    records = audit.load_incidents(runtime_dir)
+    assert len(records) == 1
+    assert records[0]['sortie_event']['autocarry_fixedkit'][0]['path'] == 'fixed_kit'
+    rendered = audit.render(records[0])
+    assert 'fixed_kit' in rendered
+
+
 def test_card_in_departure_stock_still_files(runtime_dir):
     # 出撃時スナップショットにもある札は従来どおり起票される（時間整合）。
     value = _cards_state(stock={'ノリウツール': 96})
