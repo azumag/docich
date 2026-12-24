@@ -2353,7 +2353,8 @@ def _egg_plan(mem, cur):
         egg_state = 'dropped_confirmed'
     elif cur.get('enemy_egg_drop_expected') is True:
         egg_state = 'dropped_unconfirmed'
-    elif cur.get('egg_battle') or cur.get('card_summon_observed'):
+    elif (cur.get('egg_battle') or cur.get('card_summon_observed')
+          or _enemy_panel_egg_gone(cur)):
         egg_state = 'used'
     else:
         egg_state = 'available'
@@ -2651,6 +2652,44 @@ def _watch_egg_drop(cur, card, hp, evidence):
                                  'evidence_version': 2}
 
 
+def _enemy_panel_egg_gone(cur):
+    """The live panel draws no usable egg for the enemy: nothing left to drop."""
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    return rta_chart.enabled() and cur.get('enemy_panel_egg_seen') is False
+
+
+def _observe_panel_egg_drop(mem, cur):
+    """Confirm an egg drop by the enemy's panel icon going out after our card.
+
+    g1841 ラビオリ vs チキータ (2026-12-24): イッテツーン was followed by three
+    ミックミー picks for the same egg, because only a fixed line of dialogue
+    counted as a receipt. Two panels in a row without the icon that was there
+    before the card are one too, unless the enemy summoned from it.
+    """
+    if cur.get('enemy_panel_egg_seen') is True:
+        cur['enemy_panel_egg_had'] = True
+    if not _enemy_panel_egg_gone(cur):
+        cur.pop('enemy_panel_egg_gone_frames', None)
+        return
+    if (cur.get('enemy_egg_drop_confirmed') is True or cur.get('enemy_panel_egg_had') is not True
+            or cur.get('egg_battle') or cur.get('card_summon_observed')
+            or cur.get('enemy_summon_observed') or _enemy_transformed(mem, cur)):
+        return
+    card = next((name for name in reversed(cur.get('cards_selected') or [])
+                 if (_egg_drop_evidence(cur, name) or {}).get('drops') is True), None)
+    if card is None:
+        return
+    frames = cur['enemy_panel_egg_gone_frames'] = int(cur.get('enemy_panel_egg_gone_frames') or 0) + 1
+    if frames < 2:
+        return
+    cur['enemy_egg_drop_expected'] = cur['enemy_egg_drop_confirmed'] = True
+    cur.pop('egg_drop_watch', None)
+    _record(mem, 'battle_egg_drop_confirmed', **_battle_labels(cur), card=card, enemy=cur.get('enemy'),
+            observed_metric={'confirmation': 'panel_egg_gone', 'frames': frames,
+                             'enemy_hp': cur.get('enemy_hp')},
+            reason='卵落の札を使った後に敵パネルの卵アイコンが消えたため、卵落を確認し同じ目的の札を重ねない')
+
+
 def _observe_egg_drop_candidate(mem, cur):
     """Keep selection/damage evidence without declaring the enemy disarmed.
 
@@ -2658,6 +2697,7 @@ def _observe_egg_drop_candidate(mem, cur):
     Unlike a bounded chart follow-up, skipping all egg-risk checks requires
     an actual egg-loss receipt. No such screen signature is calibrated yet.
     """
+    _observe_panel_egg_drop(mem, cur)
     if cur.pop('enemy_egg_dropped', None) is True:
         cur['enemy_egg_drop_expected'] = True
         _record(mem, 'battle_egg_drop_invalidated', **_battle_labels(cur),
