@@ -1345,6 +1345,19 @@ SYS_TMP_ROOT_FILE_ALLOCATED_BUCKETS = (
     "gte_16m",
 )
 SYS_TMP_JSON_DEPTH_KEYS = ("root", "depth1", "deeper")
+SYS_TMP_ROOT_JSON_NAME_FEATURES = (
+    "uuid_like",
+    "timestamped",
+    "decimal",
+    "hex",
+    "random_tail",
+    "snake_words",
+    "kebab_words",
+    "single_token",
+    "separated_mixed",
+    "other",
+)
+SYS_TMP_ROOT_JSON_NAME_CROSSTAB_KEEP = 12
 SYS_TMP_ROOT_DIR_ENTRY_BUCKETS = (
     "empty",
     "one",
@@ -1410,6 +1423,11 @@ _SYS_TMP_DOTTED_ALNUM_TAIL_RE = re.compile(
     r"[a-z][a-z0-9]*(?:\.[a-z0-9]+)*\.[A-Za-z0-9]{6,10}\Z")
 _SYS_TMP_ALNUM_RE = re.compile(r"[A-Za-z0-9]+\Z")
 _SYS_TMP_SIMPLE_SEPARATOR_RE = re.compile(r"[A-Za-z0-9._-]+\Z")
+_SYS_TMP_JSON_TIMESTAMP_RE = re.compile(
+    r"20[0-9]{2}(?:[0-9]{4}|[-_][0-9]{2}[-_][0-9]{2})")
+_SYS_TMP_JSON_HEX_RE = re.compile(r"[0-9A-Fa-f]{8,64}\Z")
+_SYS_TMP_JSON_SNAKE_RE = re.compile(r"[a-z][a-z0-9]*(?:_[a-z][a-z0-9]*)+\Z")
+_SYS_TMP_JSON_KEBAB_RE = re.compile(r"[a-z][a-z0-9]*(?:-[a-z][a-z0-9]*)+\Z")
 
 
 def _sys_tmp_random_tail_feature(name):
@@ -1426,6 +1444,32 @@ def _sys_tmp_random_tail_feature(name):
     if not ambiguous and len(tail) == 8 and re.fullmatch(r"[a-z0-9_]{8}", tail):
         return "python_tempfile_8"
     return "other_tail"
+
+
+def _sys_tmp_root_json_name_feature(filename):
+    stem = filename.rsplit(".", 1)[0]
+    if not stem:
+        return "other"
+    if _SYS_TMP_UUID_LIKE_RE.fullmatch(stem):
+        return "uuid_like"
+    if _SYS_TMP_JSON_TIMESTAMP_RE.search(stem):
+        return "timestamped"
+    if re.fullmatch(r"[0-9]+", stem):
+        return "decimal"
+    if _SYS_TMP_JSON_HEX_RE.fullmatch(stem):
+        return "hex"
+    random_tail = _SYS_TMP_RANDOM_TAIL_RE.fullmatch(stem)
+    if random_tail is not None and re.fullmatch(r"[a-z]+", random_tail.group(1)) is None:
+        return "random_tail"
+    if _SYS_TMP_JSON_SNAKE_RE.fullmatch(stem):
+        return "snake_words"
+    if _SYS_TMP_JSON_KEBAB_RE.fullmatch(stem):
+        return "kebab_words"
+    if _SYS_TMP_ALNUM_RE.fullmatch(stem):
+        return "single_token"
+    if _SYS_TMP_SIMPLE_SEPARATOR_RE.fullmatch(stem):
+        return "separated_mixed"
+    return "other"
 
 
 def _sys_tmp_root_other_dir_feature(name):
@@ -1542,7 +1586,7 @@ def _sys_tmp_root_dir_tree_allocated_bucket(allocated_bytes):
 
 def _scan_sys_tmp_dir_tree_bounded(
         path, *, max_entries, remaining_entries, content=None, opencode=None,
-        signatures=None, json_depths=None):
+        signatures=None, json_depths=None, root_json_names=None):
     """Return (allocated bytes, complete, entries used) without following links.
 
     When ``content`` is a dict, regular files are also aggregated there by the
@@ -1554,7 +1598,9 @@ def _scan_sys_tmp_dir_tree_bounded(
     When ``signatures`` is a dict, fixed first-level structural signature names
     are marked there; arbitrary child names are not retained. When
     ``json_depths`` is a dict, exact JSON-extension regular files are split
-    only into fixed root/depth1/deeper buckets.
+    only into fixed root/depth1/deeper buckets. When ``root_json_names`` is a
+    dict, root-level exact JSON file stems are counted only by fixed lexical
+    shape; names themselves are never retained.
     """
     if max_entries < 1 or remaining_entries < 1:
         return 0, False, 0
@@ -1627,13 +1673,20 @@ def _scan_sys_tmp_dir_tree_bounded(
                                 extension, {"files": 0, "allocated_bytes": 0})
                             extensions["files"] += 1
                             extensions["allocated_bytes"] += charged
-                            if json_depths is not None and extension == "json":
-                                depth = len(current_relative)
-                                depth_key = "root" if depth == 0 else "depth1" if depth == 1 else "deeper"
-                                depth_item = json_depths.setdefault(
-                                    depth_key, {"files": 0, "allocated_bytes": 0})
-                                depth_item["files"] += 1
-                                depth_item["allocated_bytes"] += charged
+                            if extension == "json":
+                                if json_depths is not None:
+                                    depth = len(current_relative)
+                                    depth_key = "root" if depth == 0 else "depth1" if depth == 1 else "deeper"
+                                    depth_item = json_depths.setdefault(
+                                        depth_key, {"files": 0, "allocated_bytes": 0})
+                                    depth_item["files"] += 1
+                                    depth_item["allocated_bytes"] += charged
+                                if root_json_names is not None and not current_relative:
+                                    name_feature = _sys_tmp_root_json_name_feature(entry.name)
+                                    name_item = root_json_names.setdefault(
+                                        name_feature, {"files": 0, "allocated_bytes": 0})
+                                    name_item["files"] += 1
+                                    name_item["allocated_bytes"] += charged
                     if (charged is not None and opencode is not None
                             and stat.S_ISREG(st.st_mode)):
                         for layout, prefix in SYS_TMP_OPENCODE_LAYOUTS.items():
@@ -1694,6 +1747,8 @@ def _scan_sys_tmp_root_census(path, *, now=None):
               "other_dir_tree_content_crosstab": {},
               "other_dir_tree_content_crosstab_distinct": 0,
               "other_dir_tail_features": {},
+              "other_dir_root_json_name_crosstab": {},
+              "other_dir_root_json_name_crosstab_distinct": 0,
               "other_dir_opencode_session_diff": {},
               "other_dir_tree_signatures": {},
               "tree_scan_entries": 0}
@@ -1737,6 +1792,7 @@ def _scan_sys_tmp_root_census(path, *, now=None):
                     tree_opencode = {}
                     tree_signatures = {}
                     tree_json_depths = {}
+                    tree_root_json_names = {}
                     tree_allocated, tree_complete, tree_entries = _scan_sys_tmp_dir_tree_bounded(
                         entry.path,
                         max_entries=SYS_TMP_ROOT_DIR_TREE_SCAN_PER_DIR_ENTRIES,
@@ -1745,6 +1801,7 @@ def _scan_sys_tmp_root_census(path, *, now=None):
                         opencode=tree_opencode,
                         signatures=tree_signatures,
                         json_depths=tree_json_depths,
+                        root_json_names=tree_root_json_names,
                     )
                     remaining_tree_entries -= tree_entries
                     result["tree_scan_entries"] += tree_entries
@@ -1787,6 +1844,19 @@ def _scan_sys_tmp_root_census(path, *, now=None):
                             tail_item[f"exact_json_{depth}_allocated_bytes"] = (
                                 tail_item.get(f"exact_json_{depth}_allocated_bytes", 0)
                                 + depth_content.get("allocated_bytes", 0))
+                    for name_feature, name_content in tree_root_json_names.items():
+                        if name_feature not in SYS_TMP_ROOT_JSON_NAME_FEATURES or not isinstance(name_content, dict):
+                            continue
+                        key = f"{tail_feature}|{name_feature}"
+                        rows = result["other_dir_root_json_name_crosstab"]
+                        aggregate = rows.setdefault(
+                            key, {"files": 0, "allocated_bytes": 0,
+                                  "trees": 0, "incomplete_trees": 0})
+                        aggregate["files"] += name_content.get("files", 0)
+                        aggregate["allocated_bytes"] += name_content.get("allocated_bytes", 0)
+                        aggregate["trees"] += 1
+                        if not tree_complete:
+                            aggregate["incomplete_trees"] += 1
                     for signature in tree_signatures:
                         signature_rows = result["other_dir_tree_signatures"]
                         aggregate = signature_rows.setdefault(
@@ -1870,6 +1940,13 @@ def _scan_sys_tmp_root_census(path, *, now=None):
                     if field not in {"size_buckets", "json_extensions"}}
         kept_content.append((key, item))
     result["other_dir_tree_content_crosstab"] = dict(kept_content)
+    name_crosstab = result["other_dir_root_json_name_crosstab"]
+    name_ranked = sorted(
+        name_crosstab.items(),
+        key=lambda item: (-item[1]["allocated_bytes"], -item[1]["files"], item[0]))
+    result["other_dir_root_json_name_crosstab_distinct"] = len(name_ranked)
+    result["other_dir_root_json_name_crosstab"] = dict(
+        name_ranked[:SYS_TMP_ROOT_JSON_NAME_CROSSTAB_KEEP])
     return result
 
 

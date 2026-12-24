@@ -691,6 +691,47 @@ class StorageBreakdownTests(unittest.TestCase):
             self.assertNotIn(identity, encoded)
         self.assertEqual(collector._sys_tmp_random_tail_feature("static-alpha-report"), "other_tail")
 
+    def test_sys_tmp_root_json_name_features_are_fixed_shapes_without_identity(self):
+        sys_tmp = self.base / "tmp"
+        root = sys_tmp / "probe-json-abc12345"
+        names = (
+            "550e8400-e29b-41d4-a716-446655440000.json",
+            "2026-12-24-result.json",
+            "12345678.json",
+            "abcdef0123456789.json",
+            "report-ab12cd.json",
+            "runtime_result.json",
+            "runtime-result.json",
+            "result.json",
+            "odd.name-part.json",
+            "sp ace.json",
+            "child/nested_result.json",
+        )
+        for name in names:
+            self.write(root / name, 128)
+
+        self.assertEqual(summary.SYS_TMP_ROOT_JSON_NAME_FEATURES,
+                         collector.SYS_TMP_ROOT_JSON_NAME_FEATURES)
+        census = collector._scan_sys_tmp_root_census(sys_tmp)
+        rows = census["other_dir_root_json_name_crosstab"]
+
+        expected = {
+            "uuid_like", "timestamped", "decimal", "hex", "random_tail",
+            "snake_words", "kebab_words", "single_token", "separated_mixed", "other",
+        }
+        seen = set()
+        for key, item in rows.items():
+            tail, shape = key.split("|")
+            self.assertEqual(tail, "python_tempfile_8")
+            seen.add(shape)
+            self.assertEqual(item["files"], 1)
+            self.assertEqual(item["trees"], 1)
+        self.assertEqual(seen, expected)
+        self.assertNotIn("python_tempfile_8|nested_result", rows)
+        encoded = json.dumps(census)
+        for identity in names:
+            self.assertNotIn(identity, encoded)
+
     def test_sys_tmp_opencode_session_diff_fingerprint_without_identity_or_symlink_escape(self):
         sys_tmp = self.base / "tmp"
         home_layout = sys_tmp / "probe-one-abc12345"
@@ -769,7 +810,7 @@ class StorageBreakdownTests(unittest.TestCase):
         sys_tmp = self.base / "tmp"
         (sys_tmp / "unknown-deep").mkdir(parents=True)
 
-        def partial_scan(_path, *, max_entries, remaining_entries, content=None, opencode=None, signatures=None, json_depths=None):
+        def partial_scan(_path, *, max_entries, remaining_entries, content=None, opencode=None, signatures=None, json_depths=None, root_json_names=None):
             if content is not None:
                 content["media"] = {"files": 1, "allocated_bytes": 123}
             return 4096, False, 3
@@ -1916,6 +1957,21 @@ class StorageSummaryTests(unittest.TestCase):
                         "json_files": 99, "json_allocated_bytes": 999999999,
                     },
                 },
+                "other_dir_root_json_name_crosstab": {
+                    "python_tempfile_8|snake_words": {
+                        "files": 5, "allocated_bytes": 420000,
+                        "trees": 2, "incomplete_trees": 0,
+                    },
+                    "python_tempfile_8|random_tail": {
+                        "files": 3, "allocated_bytes": 380000,
+                        "trees": 1, "incomplete_trees": 0,
+                    },
+                    "python_tempfile_8|not-a-shape": {
+                        "files": 99, "allocated_bytes": 999999999,
+                        "trees": 99, "incomplete_trees": 99,
+                    },
+                },
+                "other_dir_root_json_name_crosstab_distinct": 3,
                 "other_dir_opencode_session_diff": {
                     "home_xdg": {
                         "trees": 5, "allocated_bytes": 700000,
@@ -2039,6 +2095,13 @@ class StorageSummaryTests(unittest.TestCase):
         self.assertIn("sys_tmp_tail_feature1_exact_json_deeper_files=0", context)
         self.assertIn("sys_tmp_tail_feature1_exact_json_deeper_bytes=0", context)
         self.assertIn("sys_tmp_tail_feature2=python_tempfile_8", context)
+        self.assertIn("sys_tmp_root_json_name1=python_tempfile_8|snake_words", context)
+        self.assertIn("sys_tmp_root_json_name1_files=5", context)
+        self.assertIn("sys_tmp_root_json_name1_bytes=420000", context)
+        self.assertIn("sys_tmp_root_json_name1_trees=2", context)
+        self.assertIn("sys_tmp_root_json_name1_incomplete=0", context)
+        self.assertIn("sys_tmp_root_json_name2=python_tempfile_8|random_tail", context)
+        self.assertNotIn("not-a-shape", context)
         self.assertIn("sys_tmp_tail_feature2_json_bytes=450000", context)
         self.assertIn("sys_tmp_tail_feature_ranked=2", context)
         self.assertIn("sys_tmp_tail_feature_omitted=0", context)

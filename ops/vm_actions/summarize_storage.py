@@ -176,6 +176,19 @@ SYS_TMP_TREE_SIGNATURES = frozenset({
 SYS_TMP_TREE_SIGNATURE_RANK_LIMIT = 5
 SYS_TMP_ROOT_JSON_EXTENSIONS = ("json", "jsonl", "ndjson")
 SYS_TMP_JSON_DEPTH_KEYS = ("root", "depth1", "deeper")
+SYS_TMP_ROOT_JSON_NAME_FEATURES = (
+    "uuid_like",
+    "timestamped",
+    "decimal",
+    "hex",
+    "random_tail",
+    "snake_words",
+    "kebab_words",
+    "single_token",
+    "separated_mixed",
+    "other",
+)
+SYS_TMP_ROOT_JSON_NAME_RANK_LIMIT = 5
 SYS_TMP_ROOT_AGE_BUCKETS = (
     "future",
     "lt_1h",
@@ -589,6 +602,38 @@ def render(data):
                 parts.append(f"sys_tmp_tail_feature{rank}_exact_json_{depth}_bytes={depth_allocated}")
         parts.append(f"sys_tmp_tail_feature_ranked={rank}")
         parts.append(f"sys_tmp_tail_feature_omitted={max(0, len(tail_rows) - rank)}")
+        name_crosstab = root_census.get("other_dir_root_json_name_crosstab")
+        name_crosstab = name_crosstab if isinstance(name_crosstab, dict) else {}
+        name_rows = []
+        for key, item in name_crosstab.items():
+            if not isinstance(key, str) or not isinstance(item, dict):
+                continue
+            fields = key.split("|")
+            if len(fields) != 2:
+                continue
+            tail_feature, name_feature = fields
+            if (tail_feature not in SYS_TMP_RANDOM_TAIL_FEATURES
+                    or name_feature not in SYS_TMP_ROOT_JSON_NAME_FEATURES):
+                continue
+            files = _uint(item, "files")
+            allocated = _uint(item, "allocated_bytes")
+            trees = _uint(item, "trees")
+            incomplete_trees = _uint(item, "incomplete_trees")
+            if files or allocated:
+                name_rows.append((key, files, allocated, trees, incomplete_trees))
+        name_rows.sort(key=lambda item: (-item[2], -item[1], item[0]))
+        name_distinct = _uint(root_census, "other_dir_root_json_name_crosstab_distinct")
+        parts.append(f"sys_tmp_root_json_name_distinct={name_distinct}")
+        rank = 0
+        for key, files, allocated, trees, incomplete_trees in name_rows[:SYS_TMP_ROOT_JSON_NAME_RANK_LIMIT]:
+            rank += 1
+            parts.append(f"sys_tmp_root_json_name{rank}={key}")
+            parts.append(f"sys_tmp_root_json_name{rank}_files={files}")
+            parts.append(f"sys_tmp_root_json_name{rank}_bytes={allocated}")
+            parts.append(f"sys_tmp_root_json_name{rank}_trees={trees}")
+            parts.append(f"sys_tmp_root_json_name{rank}_incomplete={incomplete_trees}")
+        parts.append(f"sys_tmp_root_json_name_ranked={rank}")
+        parts.append(f"sys_tmp_root_json_name_omitted={max(0, name_distinct - rank)}")
         opencode_layouts = root_census.get("other_dir_opencode_session_diff")
         opencode_layouts = opencode_layouts if isinstance(opencode_layouts, dict) else {}
         layout_rows = []
