@@ -2868,6 +2868,7 @@ HOST_METRICS_STREAM_KEYS = frozenset({
     "status", "state", "progress_age_sec", "fps", "output_bytes",
     "bitrate_kbps", "dup_frames", "drop_frames", "speed",
 })
+HOST_METRICS_RING_STATUSES = frozenset({"absent", "unreadable", "invalid", "stale", "ok"})
 HOST_METRICS_STREAM_STATUSES = frozenset({"absent", "unreadable", "invalid", "stale", "ok"})
 HOST_METRICS_STREAM_STATES = frozenset({"running", "stopped", "failed"})
 HOST_METRICS_RELAY_KEYS = frozenset({
@@ -21978,6 +21979,63 @@ def _section_omission_stub(key, value):
             entry = value.get(keep)
             if type(entry) is int:
                 stub[keep] = entry
+    elif key == "host_metrics" and isinstance(value, dict):
+        # #7924: the section can be the last whole-section casualty of a fat
+        # envelope exactly during deploy observation. Keep the fixed sampler
+        # health and the newest compact sample in the omission marker: without
+        # that floor a dropped section is indistinguishable from a dead sampler,
+        # and the deploy-independent encoder/relay ring loses the evidence it
+        # was added to preserve. Runtime fields are collector-generated fixed
+        # enums/counts; sample projections contain no paths or free text.
+        status = value.get("status")
+        if status in HOST_METRICS_RING_STATUSES:
+            stub["status"] = status
+        for scalar in ("ring_bytes", "points_available", "oldest_age_sec",
+                       "newest_age_sec", "boots"):
+            stub[scalar] = _host_metrics_count(value.get(scalar), maximum=10**10)
+        ring_kind = value.get("ring_path_kind")
+        if ring_kind in {kind for kind, _path in HOST_METRICS_RING_CANDIDATES}:
+            stub["ring_path_kind"] = ring_kind
+        spans = value.get("spans_reboot")
+        if isinstance(spans, bool):
+            stub["spans_reboot"] = spans
+        runtime = value.get("runtime")
+        if isinstance(runtime, dict):
+            runtime_floor = {}
+            for key in ("service_state", "timer_state"):
+                entry = runtime.get(key)
+                runtime_floor[key] = entry if entry in HOST_METRICS_UNIT_STATE_ENUMS else None
+            for key in ("service_enabled", "timer_enabled"):
+                entry = runtime.get(key)
+                runtime_floor[key] = entry if isinstance(entry, bool) else None
+            entry = runtime.get("service_result")
+            runtime_floor["service_result"] = entry if entry in HOST_METRICS_RESULT_ENUMS else None
+            for key in ("service_exec_code", "service_exec_status", "service_n_restarts"):
+                runtime_floor[key] = _host_metrics_count(runtime.get(key), maximum=10**10)
+            journal = runtime.get("journal")
+            journal_floor = {"readable": False, "lines": 0, "newest_age_sec": None,
+                             "signature": None, "refused_record_bytes": None}
+            if isinstance(journal, dict):
+                journal_floor["readable"] = journal.get("readable") is True
+                journal_floor["lines"] = _host_metrics_count(
+                    journal.get("lines"), maximum=HOST_METRICS_JOURNAL_LINES) or 0
+                journal_floor["newest_age_sec"] = _host_metrics_count(
+                    journal.get("newest_age_sec"), maximum=10**7)
+                signature = journal.get("signature")
+                journal_floor["signature"] = (
+                    signature if signature in HOST_METRICS_JOURNAL_SIGNATURES else None)
+                journal_floor["refused_record_bytes"] = _host_metrics_count(
+                    journal.get("refused_record_bytes"), maximum=10 * 1024 * 1024)
+            runtime_floor["journal"] = journal_floor
+            stub["runtime"] = runtime_floor
+        samples = value.get("samples")
+        if isinstance(samples, list) and samples and isinstance(samples[-1], dict):
+            newest = samples[-1]
+            stub["samples"] = [newest]
+            stub["points"] = 1
+            omitted = value.get("samples_omitted")
+            omitted = omitted if type(omitted) is int and omitted >= 0 else 0
+            stub["samples_omitted"] = omitted + max(0, len(samples) - 1)
     elif key == "ai" and isinstance(value, dict):
         for keep in _AI_HARD_KEEP_SCALARS:
             entry = value.get(keep)
