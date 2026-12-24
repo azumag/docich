@@ -2835,6 +2835,33 @@ def _even_melee_after_egg_drop(cur):
     return ours is not None and theirs is not None and ours * 10 >= theirs * EVEN_MELEE_RATIO_TENTHS
 
 
+# A strong general can still reach his egg after losing a few more HP.
+STRONG_MELEE_MIN_HP = 50
+STRONG_MELEE_REMAINING_TENTHS = 6
+STRONG_MELEE_SCORE_TENTHS = 6
+
+
+def _strong_general_level_melee(cur):
+    """A strong attacker level on HP: the egg waits until the melee really hurts.
+
+    g1841 2026-12-24 10:33: ゼウス 73/85 vs ポセイドン 73, an even 12-for-12
+    trade, spent his egg only because the enemy had two soldiers left. Burst
+    damage, an enemy summon or 40% lost still open the rescue.
+    """
+    hp, enemy, start = (cur.get(k) for k in ('ally_hp', 'enemy_hp', 'start_ally_hp'))
+    if (cur.get('side') == 'defense' or cur.get('ally') in (NAME, 'しゅじんこう')
+            or cur.get('enemy') in chart.BOSSES.values() or cur.get('enemy') in reference.BOSS_GENERALS
+            or cur.get('card_damage_rescue_needed') or cur.get('card_hp_unread')
+            or cur.get('card_summon_observed') or _summon_class_enemy(cur)
+            or any(type(n) is not int or n <= 0 for n in (hp, enemy, start))
+            or hp < STRONG_MELEE_MIN_HP or hp * 10 <= start * STRONG_MELEE_REMAINING_TENTHS
+            or hp * 10 < enemy * 9):
+        return False
+    balance = _melee_balance(cur)
+    ours, theirs = balance['ally_melee_score'], balance['enemy_melee_score']
+    return ours is not None and theirs is not None and ours * 10 >= theirs * STRONG_MELEE_SCORE_TENTHS
+
+
 def _survival_needed(cur):
     hp, enemy, start = (cur.get(k) for k in ('ally_hp', 'enemy_hp', 'start_ally_hp'))
     if any(type(n) is not int or n <= 0 for n in (hp, enemy)):
@@ -2858,7 +2885,7 @@ def _survival_needed(cur):
             and not _one_hit_lethal(cur) and not _hp1_resource_hold(cur)):
         cur['survival_needed_observed'] = True
         return True
-    if _even_melee_after_egg_drop(cur):
+    if _even_melee_after_egg_drop(cur) or _strong_general_level_melee(cur):
         return False
     if _fragile_low_max_hp_egg_risk(cur):
         cur['survival_needed_observed'] = True

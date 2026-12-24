@@ -295,6 +295,7 @@ def test_result_outcome_and_end_hp_stay_bound_to_the_observed_general(live):
 def test_refill_count_and_total_cannot_be_swapped(live):
     receipt = {'decision': 'soldier_refill_receipt', 'resulting_event': 'paid',
                'observed_metric': {'qty': 20, 'soldiers_after': 70, 'basis': 'screen_total'}}
+    live.clock[0] += 30     # a receipt never replaces a battle still being told
     snapshot = scene.publish(live.runtime, live.state, [receipt], {'hanjuku': IDENTITY}, live.cfg)
     good = '兵士を20人補充し、総数は70人でした。'
     assert worker.parse_output(json.dumps({'text': good, 'fact_ids': ['f1']}, ensure_ascii=False), snapshot) == good
@@ -306,6 +307,7 @@ def test_refill_count_and_total_cannot_be_swapped(live):
 
 def test_soldier_count_behind_egg_priority_cannot_be_assigned_to_the_enemy(live):
     event = {'decision': 'egg_priority_replan', 'observed_metric': {'soldiers': 70}}
+    live.clock[0] += 30     # a receipt never replaces a battle still being told
     snapshot = scene.publish(live.runtime, live.state, [event], {'hanjuku': IDENTITY}, live.cfg)
     good = '兵士数は70人で、卵回復を優先する方針に変えました。'
     assert worker.parse_output(json.dumps({'text': good, 'fact_ids': ['f1']}, ensure_ascii=False), snapshot) == good
@@ -328,6 +330,7 @@ def test_castle_ownership_observation_cannot_reverse_into_the_other_result(live,
 def test_verified_build_cost_can_be_spoken_without_inventing_a_level(live):
     event = {'decision': 'chikujou', 'observed_metric': {'castle': 'アルマムーン', 'quoted_cost': 5,
               'upgrade_verified': True, 'payment_verified': True}}
+    live.clock[0] += 30     # a receipt never replaces a battle still being told
     snapshot = scene.publish(live.runtime, live.state, [event], {'hanjuku': IDENTITY}, live.cfg)
     text = 'アルマムーンを増築しました。築城費は5Gでした。'
     # The numeric clause must name its castle, even when the same name occurred
@@ -347,6 +350,7 @@ def card_decision():
 
 
 def test_v132_damage_estimate_is_a_judgment_not_observed_damage(live):
+    live.clock[0] += 30
     snapshot = scene.publish(live.runtime, live.state, [card_decision()], {'hanjuku': IDENTITY}, live.cfg)
     assert snapshot['request']['scope'] == 'scene'
     prompt = worker.build_prompt(snapshot)
