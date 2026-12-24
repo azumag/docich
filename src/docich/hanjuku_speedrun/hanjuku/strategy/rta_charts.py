@@ -32,6 +32,8 @@ PARAMS = {
     'hold_moves': bool,
     # Sorties toward the boss that may be on the road at once.
     'boss_marches': int,
+    # No other move than one to those castles: a lost castle does not close the boss.
+    'gate_moves': bool,
     # The castles a boss march arrives from; nobody marches on the boss from another.
     'boss_gates': tuple,
     # Leave lost side castles alone: beating the boss ends the chapter.
@@ -584,7 +586,8 @@ def _road(number, home, boss_kit, first, then, boss_from='*'):
          'set': {'boss_marches': 0, 'boss_only': True}},
         {'id': f'{number}-boss', 'when': {'boss_open': True},
          'send': (send('ボス', boss_from, cards=boss_kit),),
-         'set': {'boss_marches': 1, 'boss_only': True, 'bare': True}},
+         'set': {'boss_marches': 1, 'boss_only': True, 'bare': True,
+                 **({'boss_gates': (boss_from,), 'gate_moves': True} if boss_from != '*' else {})}},
         {'id': f'{number}-open', 'when': {'boss_open': False},
          'send': tuple(send(target, home) for target in first)},
         *({'id': f'{number}-next-{n}', 'when': {'captured': (taken,), 'not_captured': (target,),

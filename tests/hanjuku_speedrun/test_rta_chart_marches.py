@@ -35,12 +35,28 @@ def test_an_army_at_the_corner_of_chapter_nine_goes_on_before_the_next_order():
     # Four armies stood at (564, 208) for 2100 observations (2026-12-24).
     from docich.hanjuku_speedrun.hanjuku.flows import boss_pursuit
     wave = {'キッシュ': {'step': 'a', 'launched': 100}}
-    mem = memory(chapter=9, tick=499, boss_wave_generals=wave)
+    mem = memory(chapter=9, tick=249, boss_wave_generals=wave)
     assert not boss_pursuit.waits_at_corner(mem)
-    assert boss_pursuit.waits_at_corner({**mem, 'tick': 500})
-    assert not boss_pursuit.waits_at_corner({**mem, 'tick': 500, 'chapter': 8})
+    assert boss_pursuit.waits_at_corner({**mem, 'tick': 250})
+    assert not boss_pursuit.waits_at_corner({**mem, 'tick': 250, 'chapter': 8})
     sent = {'キッシュ': {**wave['キッシュ'], 'pursuit_tick': 510}}
     assert not boss_pursuit.waits_at_corner({**mem, 'tick': 900, 'boss_wave_generals': sent})
+    # A probe that lost its screen does not keep the next armies waiting.
+    from docich.hanjuku_speedrun.hanjuku.state.regions import flow
+    stuck = {**mem, 'tick': 900}
+    flow(stuck).update(boss_pursuit={'general': 'オレガノ'}, boss_pursuit_start_tick=300)
+    assert boss_pursuit.waits_at_corner(stuck) and 'boss_pursuit' not in flow(stuck)
+
+
+def test_the_ninth_boss_phase_only_moves_generals_towards_its_gate():
+    # Twenty moves back to empty castles came first in the trial of 2026-12-24.
+    mem = memory(chapter=9, rta_boss_open=9, rta_shopped=9, captured=['カラ', 'イソ', 'イデ！', 'ハヤク'])
+    move = {'general': 'ゼウス', 'source': 'カラ', 'purpose': 'move', 'cards': [], 'after': None, 'note': ''}
+    plan = {'a': {**move, 'step': 'a', 'target': 'ハヤク'},
+            'b': {**move, 'step': 'b', 'target': 'イデ！', 'general': 'ヴィーナス'}}
+    garrison = {'カラ': ['ゼウス', 'ヴィーナス', 'ココット'], 'イデ！': ['ヘラ', 'ブリー']}
+    orders = rta_chart.arrange(mem, plan, request(garrison, chapter=9)).values()
+    assert {o['target'] for o in orders if o['purpose'] == 'move'} == {'イデ！'}
 
 
 def test_the_boss_is_marched_on_from_the_gates_and_the_others_move_up_to_them():

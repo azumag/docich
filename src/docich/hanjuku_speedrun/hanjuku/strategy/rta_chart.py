@@ -843,6 +843,8 @@ def arrange(mem, candidates, request) -> dict:
             # The first chapter's chart is measured as a whole; elsewhere the
             # generals it leaves over follow to the same castle.
             and (chapter != 1 or o.get('purpose') == 'move' or o.get('target') not in aimed)
+            and not (o.get('purpose') == 'move' and param(mem, 'gate_moves', False)
+                     and gates and o.get('target') not in gates and o.get('source_probe') is not True)
             and not (o.get('general') in stay
                      and not chart.is_boss_castle(o.get('target')))
             and (o.get('purpose') == 'move' or not boss_only or chart.is_boss_castle(o.get('target')))
