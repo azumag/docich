@@ -22,3 +22,10 @@ def test_the_castle_where_a_march_stopped_is_read_while_others_march():
     on_road = {**mem, 'rta_marches': {'ゼウス': {'target': 'ジュメルズ', 'due': 30}}}
     assert rta_chart._arrival_probe(on_road, {home, *owned}) is None
     assert rta_chart._arrival_probe({**mem, 'arrival_probe_tick': {'カルーン': 890}}, {home, *owned}) is None
+
+
+def test_the_road_to_the_ninth_boss_never_waits_for_a_pair():
+    from docich.hanjuku_speedrun.hanjuku.strategy import corridor
+    lost = {'sortie_history': [{'target': 'イデ！', 'outcome': 'lost', 'enemy_hp': 80}]}
+    assert corridor._repelled_alone(memory(chapter=9, **lost), 'イデ！') is False
+    assert corridor._repelled_alone(memory(chapter=12, **lost), 'イデ！') is True

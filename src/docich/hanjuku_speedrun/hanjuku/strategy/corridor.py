@@ -1443,7 +1443,15 @@ def _capture_guard_short(mem, castle) -> bool:
 
 
 def _repelled_alone(mem, target) -> bool:
-    """The last attack on this castle lost against a barely-damaged defender."""
+    """The last attack on this castle lost against a barely-damaged defender.
+
+    The speedrun road never waits for a pair: chapter 9 (2026-12-24, two runs)
+    held the last castle before the boss for 1300 observations while the enemy
+    sent one general after another at it.
+    """
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    if rta_chart.param(mem, 'solo_front', False):
+        return False
     history = [h for h in (mem.get('sortie_history') or [])
                if isinstance(h, dict) and h.get('target') == target]
     if not history:
