@@ -660,3 +660,24 @@ def test_a_castle_on_the_way_is_reinforced_first():
     mem, ask = _endgame(['ミント'], others, {'バスカビル': ['ポワソン', 'ヘルメス']})
     assert any((o['source'], o['target'], o['purpose']) == ('バスカビル', 'プトレマイス', 'attack')
                for o in rta_chart.arrange(mem, {}, ask).values())
+
+
+def test_a_card_list_with_counts_hidden_by_a_castle_is_still_used():
+    # Chapter 8 (2026-12-24): nobody left いちじょうだに for months.
+    from pathlib import Path
+    from docich.hanjuku_speedrun.hanjuku.os_layer.pixels import read_png
+    from docich.hanjuku_speedrun.hanjuku.os_layer.readers import _measured_card_select
+    from docich.hanjuku_speedrun.hanjuku.os_layer.screen import parse
+    from docich.hanjuku_speedrun.hanjuku.strategy.kit import _observe_card_stock
+    frame = read_png(Path(__file__).parent.parent
+                     / 'fixtures/hanjuku/speedrun-ch8-card-list-castle-behind.png')
+    inventory = _measured_card_select(parse(frame), frame)
+    assert [(row['card'], row['stock'], bool(row.get('stock_unread'))) for row in inventory['rows']] == [
+        ('ダイチスイム', 1, True), ('ブラッキー', 1, True),
+        ('フットバース', 99, False), ('ダンスライン', 26, False)]
+    # An unread count never replaces what the ledger already knows.
+    mem = {**memory(chapter=8), 'card_stock': {'ダイチスイム': 27}, '_records': []}
+    _observe_card_stock(mem, inventory)
+    assert mem['card_stock']['ダイチスイム'] == 27
+    assert mem['card_stock']['フットバース'] == 99
+    assert 'ブラッキー' not in mem['card_stock']

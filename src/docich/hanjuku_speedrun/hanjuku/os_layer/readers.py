@@ -1184,6 +1184,26 @@ def _card_scroll_arrow(frame, box):
     return None
 
 
+def _card_with_hidden_stock(row):
+    """The card of a list row whose count is hidden by a sprite behind the panel.
+
+    Chapter 8 (2026-12-24): the stone castle beside いちじょうだに shows through
+    the panel under the counts of the first two rows. The whole list was refused
+    and no sortie left that castle for months. The name is still whole there;
+    depleted cards are not listed, so the row proves one copy or more.
+    """
+    row = tuple(row)
+    while row and (row[-1][1] == UNKNOWN or (row[-1][0] >= 224 and row[-1][1].isdigit())):
+        row = row[:-1]
+    name = ''.join(ch for _, ch in row)
+    if name not in ALL_CARD_NAMES or tuple(x for x, _ in row) != tuple(
+            160 + 8 * i for i in range(len(name))):
+        return None
+    if any(other != name and other.startswith(name) for other in ALL_CARD_NAMES):
+        return None
+    return name
+
+
 def _measured_card_select(screen, frame=None):
     """Read contiguous rows in the measured g328 panel, never infer stock.
 
@@ -1229,6 +1249,13 @@ def _measured_card_select(screen, frame=None):
             return None
         digits = dict(row)
         ones = digits.get(232)
+        if ones == UNKNOWN:
+            hidden = _card_with_hidden_stock(row)
+            if hidden is None:
+                return None
+            # A listed row holds at least one card; the count itself is unread.
+            rows.append({'y': y, 'card': hidden, 'stock': 1, 'stock_unread': True})
+            continue
         if ones not in tuple('0123456789'):
             return None
         tens = digits.get(224)

@@ -726,10 +726,11 @@ def _observe_card_stock(mem, inventory):
     """
     stock = mem.setdefault('card_stock', {})
     shown = {row['card']: row['stock'] for row in inventory['rows']}
-    for card, read in shown.items():
+    counted = {row['card']: row['stock'] for row in inventory['rows'] if not row.get('stock_unread')}
+    for card, read in counted.items():
         _note_ledger_drift(mem, card, read, 'window')
-    stock.update(shown)
-    read_cards = set(shown)
+    stock.update(counted)
+    read_cards = set(counted)
     unseen = mem.get('card_bought_unseen')
     unseen = unseen if isinstance(unseen, dict) else {}
     ids = [CARD_IDS.get(row['card']) for row in inventory['rows']]
