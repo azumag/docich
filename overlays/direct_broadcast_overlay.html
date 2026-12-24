@@ -3765,7 +3765,12 @@ html[data-soren-pip="1"] .ops-dashboard.micro .dash-kpi-value { font-size: 12px;
     if (split) {
       const verdict = ['gold', 'blue', 'red', 'white'].includes(split.verdict)
         ? split.verdict : 'white';
-      return {time: srtSplit(split.segment_ms), delta: srtDelta(split.delta_ms),
+      let delta = srtDelta(split.delta_ms);
+      if (!Number.isSafeInteger(split.delta_ms) && refIsBest
+          && Number.isSafeInteger(goldSegments[index])) {
+        delta = srtDelta(split.segment_ms - goldSegments[index]);
+      }
+      return {time: srtSplit(split.segment_ms), delta,
         ref, refIsBest, classes: [`is-${verdict}`]};
     }
     if (continuation) {
