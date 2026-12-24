@@ -15,10 +15,10 @@ import hashlib
 import math
 import random
 import time
-from typing import Callable, Iterable, Mapping, Sequence
+from typing import Callable, Iterable, Mapping, MutableMapping, Sequence
 
 from .liquidity import MAX_ENTRY_SPREAD_BPS, MIN_ACTIVE_BAR_FRACTION, active_bar_fraction
-from .market_data import MarketFrame, MarketFrameError, frame_from_ohlcv
+from .market_data import MarketFrame, MarketFrameError
 from .models import MarketInfo
 from .ohlcv_store import BAR_MS, OhlcvStore, day_start_ms
 from .paper import MAKER_TTL_S
@@ -455,12 +455,19 @@ def replay_frame(symbol: str, bars: Sequence[NormalizedBar], end_index: int) -> 
     for previous, current in zip(window, window[1:]):
         if current.ts_ms - previous.ts_ms != BAR_MS:
             raise MarketFrameError(f"{symbol} history contains a non-contiguous gap")
-    rows = [bar.ohlcv_row() for bar in window]
-    # OHLCV timestamps are bucket starts.  The decision is made when the bar
-    # closes, so inject that close time as ``now``; this keeps frame freshness
-    # validation honest without admitting any future row.
-    now = window[-1].ts_ms / 1000.0 + BAR_SECONDS
-    return frame_from_ohlcv(symbol, rows, timeframe="5m", now=now, min_bars=min(HISTORY_LIMIT, len(rows)))
+    # ``NormalizedBar`` rows were already decimal-validated and ordered by
+    # ``normalize_bars``; the contiguous-window check above is the freshness/
+    # monotonicity invariant this replay depends on.  Construct the immutable
+    # frame directly instead of re-decimalizing the same 25 rows for every
+    # IS/OOS/stress pass.  OHLCV timestamps remain bucket-start seconds, exactly
+    # as ``frame_from_ohlcv`` exposed them.
+    return MarketFrame(
+        symbol=str(symbol),
+        timeframe_seconds=BAR_SECONDS,
+        timestamps=tuple(bar.ts_ms / 1000.0 for bar in window),
+        closes=tuple(bar.close for bar in window),
+        volumes=tuple(bar.volume for bar in window),
+    )
 
 
 def _date_for_ts_ms(ts_ms: int) -> str:
@@ -534,12 +541,15 @@ def simulate_symbol(
     cost_model: str = "v4",
     timeout_s: float | None = DEFAULT_TIMEOUT_S,
     clock: Callable[[], float] = time.monotonic,
+    entry_scan_cache: MutableMapping[int, str | None] | None = None,
 ) -> tuple[tuple[BacktestTrade, ...], int, int, bool]:
     """Replay one symbol inside ``window`` (or all bars when omitted).
 
     Returns ``(trades, low_touch_count, low_only_count, timed_out)``.  The
     timeout is cooperative and checked at deterministic bar boundaries; no
-    partial trade is fabricated after it fires.
+    partial trade is fabricated after it fires.  ``entry_scan_cache`` is a
+    per-symbol/per-spec memo of the first matching entry rule at each bar;
+    callers must not share it across different bars or experiments.
     """
     started = float(clock())
     bars = normalize_bars(bars_input)
@@ -656,11 +666,18 @@ def simulate_symbol(
                 continue
             if active_bar_fraction(frame) < MIN_ACTIVE_BAR_FRACTION:
                 continue
-            entries = scan_experiment_entries({str(symbol): frame}, spec, now=bar_close_at)
-            if not entries.opportunities:
+            if entry_scan_cache is not None and index in entry_scan_cache:
+                entry_rule_id = entry_scan_cache[index]
+            else:
+                entries = scan_experiment_entries({str(symbol): frame}, spec, now=bar_close_at)
+                entry_rule_id = (
+                    entries.opportunities[0].strategy_id.split(":")[-1]
+                    if entries.opportunities else None
+                )
+                if entry_scan_cache is not None:
+                    entry_scan_cache[index] = entry_rule_id
+            if entry_rule_id is None:
                 continue
-            chosen = entries.opportunities[0]
-            entry_rule_id = chosen.strategy_id.split(":")[-1]
             if model == "v3":
                 position = {
                     "entry_reference_price": bar.close,
@@ -945,6 +962,7 @@ def run_backtest(
     is_low_touch = is_low_only = oos_low_touch = oos_low_only = 0
     comparison_is_trades: list[BacktestTrade] = []
     comparison_low_touch = comparison_low_only = 0
+    entry_scan_caches: dict[str, dict[int, str | None]] = {symbol: {} for symbol in symbols}
 
     for symbol in symbols:
         if _deadline_exceeded(clock, started, timeout_s):
@@ -959,6 +977,7 @@ def run_backtest(
             cost_model=cost_model,
             timeout_s=None if timeout_s is None else max(0.0, float(timeout_s) - (float(clock()) - started)),
             clock=clock,
+            entry_scan_cache=entry_scan_caches[symbol],
         )
         if timed_out:
             return unavailable("backtest_timeout")
@@ -974,6 +993,7 @@ def run_backtest(
             cost_model=cost_model,
             timeout_s=None if timeout_s is None else max(0.0, float(timeout_s) - (float(clock()) - started)),
             clock=clock,
+            entry_scan_cache=entry_scan_caches[symbol],
         )
         if timed_out:
             return unavailable("backtest_timeout")
@@ -990,6 +1010,7 @@ def run_backtest(
                 cost_model="v3",
                 timeout_s=None if timeout_s is None else max(0.0, float(timeout_s) - (float(clock()) - started)),
                 clock=clock,
+                entry_scan_cache=entry_scan_caches[symbol],
             )
             if timed_out:
                 return unavailable("backtest_timeout")
@@ -1021,6 +1042,7 @@ def run_backtest(
             cost_model=cost_model,
             timeout_s=None if timeout_s is None else max(0.0, float(timeout_s) - (float(clock()) - started)),
             clock=clock,
+            entry_scan_cache=entry_scan_caches[symbol],
         )
         if timed_out:
             return unavailable("backtest_timeout")
