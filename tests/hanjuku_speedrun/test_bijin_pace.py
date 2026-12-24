@@ -104,3 +104,25 @@ def test_the_blond_hero_in_a_story_scene_is_not_her():
     _, state = orchestrator.decide(frame('hero_story'), state)[:2]
     assert not any(r['decision'] == 'bijin_on_stage' for r in state['_records'])
     assert 'bijin_pace' not in (state['policy'].get('flow') or {}) and 'bijin_pace' not in state['policy']
+
+
+def last_question():
+    from docich.hanjuku_speedrun.hanjuku.os_layer.screen import parse
+    return parse(frame('bijin_dislike'))
+
+
+def test_the_last_question_is_answered_at_once():
+    # 「そんなに いや?」 うむッ!/たりめーだ!: both refuse; the bot waited 135 s here.
+    screen = last_question()
+    assert 'たりめーだ!' in screen.text
+    actions = prompts.bijin_guard_step(screen, {'tick': 5, '_records': []}, phase='concert', visitor=True)
+    assert actions[0] == prompts.pad('down')
+
+
+def test_an_unknown_pair_of_answers_is_refused_by_position(monkeypatch):
+    monkeypatch.setattr(prompts, 'BIJIN_DECLINE_TOKENS', ('いかんッ',))
+    screen, mem = last_question(), {'tick': 5, '_records': []}
+    got = [prompts.bijin_guard_step(screen, mem, phase='concert', visitor=True)
+           for _ in range(prompts.BIJIN_UNKNOWN_LABEL_HOLD + 1)]
+    assert not any(got[:-1])
+    assert got[-1] == [prompts.pad('down')]
