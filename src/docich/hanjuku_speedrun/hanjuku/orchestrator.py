@@ -933,12 +933,15 @@ def _shop_owns_quantity_confirm(mem, kind, screen):
     later quote with the same wording (g1190 63-5) then belonged to nobody.
     Only the two kinds shop_step routes to quantity_step's confirmation branch
     can be the merchant's screen, the quote must actually be visible there,
-    and a finished visit (``merchant_done``) never owns another quote.
+    and a finished visit (``merchant_done``) never owns another quote, unless
+    a later cart's list is open: ``listing_scan_visit_reset`` lives from that
+    list to its exit confirmation (g1841 5-10: the cart after the month's own
+    merchant sold ミックミー 2 at a time 14 times, 577G -> 17G, unrecorded).
     """
     shop = mem.get('shop') if isinstance(mem, dict) else None
     if not isinstance(shop, dict) or not shop.get('want'):
         return False
-    if shop.get('merchant_done'):
+    if shop.get('merchant_done') and shop.get('listing_scan_visit_reset') is not True:
         return False
     if kind not in ('shop_quantity', 'shop_quantity_prompt'):
         return False

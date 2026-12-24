@@ -1,4 +1,5 @@
 """The speedrun chart: situation rules, their data and the switches they set."""
+import copy
 import pytest
 
 from docich.hanjuku_speedrun import hanjuku_chart as chart
@@ -533,6 +534,12 @@ def test_the_army_that_arrives_after_the_starting_party_is_read():
     garrison = {home: [chart.HERO], 'オトラント': ['キャンディー'], 'テラビル': ['ヴィーナス']}
     mem = {'chapter': 5, 'tick': 5000, 'captured': ['オトラント', 'テラビル'], 'lost': [], '_records': [],
            'garrison': dict(garrison), 'country_general_count': {'count': 18}, 'garrison_tick': {home: 4000}}
+
+    def read_at(tick, **extra):
+        # a fresh memory: the first use moves these keys into their region
+        return {**copy.deepcopy(fresh), 'garrison_tick': {home: tick}, **extra}
+
+    fresh = copy.deepcopy(mem)
     assert rta_chart.hidden_army(mem) == home
     ask = {**request(garrison), 'chapter': 5, 'owned': [home, 'オトラント', 'テラビル']}
     first = next(iter(rta_chart.arrange(mem, {}, ask).values()))
@@ -546,10 +553,9 @@ def test_the_army_that_arrives_after_the_starting_party_is_read():
     # A battle broke it off: asked again soon, not after the full interval.
     assert rta_chart.hidden_army({**mem, 'arrival_probe_tick': {home: 4800}}) == home
     # The month brings three more: read at once after it, then not until the next.
-    seen = {**mem, 'garrison_tick': {home: 4950}}
-    assert rta_chart.hidden_army(seen) is None
-    assert rta_chart.hidden_army({**seen, 'rta_month_done_tick': 4990}) == home
-    assert rta_chart.hidden_army({**mem, 'garrison_tick': {home: 4600}, 'rta_month_done_tick': 4590}) is None
+    assert rta_chart.hidden_army(read_at(4950)) is None
+    assert rta_chart.hidden_army(read_at(4950, rta_month_done_tick=4990)) == home
+    assert rta_chart.hidden_army(read_at(4600, rta_month_done_tick=4590)) is None
     # Seed 1 the same day: planned, and refused for 1400 observations because
     # one march after another was on the road.
     first = {**first, 'step': 'probe', 'purpose': 'move'}
