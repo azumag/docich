@@ -3419,6 +3419,8 @@ class CollectorContractTests(CollectorFixture):
         data = json.loads(proc.stdout)
         self.assertEqual(data["status"], "critical")
         self.assertIn("radio_worker", data["workers"]["required_down"])
+        self.assertEqual(
+            data["worker_severity_summary"]["required_down_categories"]["radio"], 1)
 
     def test_stale_pid_file_is_reported(self):
         self.write_required_alive(skip=("radio_worker",))
@@ -3428,6 +3430,8 @@ class CollectorContractTests(CollectorFixture):
         data = json.loads(proc.stdout)
         self.assertIn("radio_worker", data["workers"]["stale_pid_files"])
         self.assertIn("radio_worker", data["workers"]["required_stale"])
+        self.assertEqual(
+            data["worker_severity_summary"]["required_stale_categories"]["radio"], 1)
         self.assertEqual(data["status"], "critical")
 
     def test_duplicate_workers_are_reported(self):

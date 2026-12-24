@@ -40,6 +40,20 @@ class WorkerStateSummaryTests(unittest.TestCase):
         self.assertNotIn("radio_worker", summary)
         self.assertNotIn("youtube_worker", summary)
 
+    def test_required_down_categories_survive_workers_section_omission(self):
+        data = {
+            "workers": {"status": "output_omitted", "reason": "hard_ceiling"},
+            "worker_severity_summary": {
+                "required_down_categories": {"radio": 1, "stream": 2},
+                "required_stale_categories": {"radio": 1},
+            },
+        }
+        summary = self.mod.summarize_worker_state(data)
+        self.assertIn("required_down_radio=1", summary)
+        self.assertIn("required_down_stream=2", summary)
+        self.assertIn("required_down_chat=0", summary)
+        self.assertNotIn("radio_worker", summary)
+
     def test_required_down_ignores_optional_and_unknown_names(self):
         data = {
             "workers": {
