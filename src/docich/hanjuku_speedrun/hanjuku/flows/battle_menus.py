@@ -4317,6 +4317,15 @@ def card_list_step(screen: Screen, mem):
                     expected_metric='実画面とparserで校正済みの切り札使用証拠',
                     observed_metric={'confirmation': 'unclassified', 'screen_kind': screen.kind},
                     resulting_event='card_use_unclassified', reason='告知署名が未校正のため消費を確定せず画像収集')
+        from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+        if rta_chart.enabled():
+            # Owner 2026-12-24: a held A hurries the card's effect. The list
+            # stays on screen while it plays (g1841 21:01:42-51, 9 s without
+            # input). Had the selection been lost, the cursor is still on the
+            # same row and this A selects the same card.
+            _record(mem, 'battle_card_fast_forward', **_battle_labels(cur), card=flow['card'],
+                    reason='切り札の演出をA長押しで早送りする')
+            return [hold_a(BATTLE_TEXT_HOLD_A_FRAMES)]
     return []
 
 
