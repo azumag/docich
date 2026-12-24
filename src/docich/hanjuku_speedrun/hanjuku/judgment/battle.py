@@ -3029,6 +3029,42 @@ def _even_eggless_melee(cur):
     return ours is not None and theirs is not None and ours * 10 >= theirs * EVEN_MELEE_RATIO_TENTHS
 
 
+DEFENSE_TRIAL_REMAINING_TENTHS = 6   # of max HP; below it our egg is chosen as before
+DEFENSE_TRIAL_RATIO = 7              # his strength may be this many times ours
+
+
+def _defense_clash_only_melee(cur):
+    """Defending our castle against an egg holder: fight before summoning.
+
+    Owner 2026-12-24 (g1841 レモン 27 vs エシャロット 46): every attacker of our
+    castle uses thought 1, so he keeps his egg while he is not pushed into his
+    clash zone, and ``_egg_push_risk`` stops the mashing before that. The
+    opening menu spent our egg and 45-75 s in nearly every defence of chapter 5.
+    It opens again once 40% of the HP is gone, after a burst, at our wall, or
+    when his strength is out of reach.
+    """
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    hp, enemy = cur.get('ally_hp'), cur.get('enemy_hp')
+    maximum = general_max_hp(cur.get('ally'))
+    if (not rta_chart.enabled() or cur.get('side') != 'defense'
+            or cur.get('ally') in (None, NAME, 'しゅじんこう', 'しじんこう', 'だいじん')
+            or any(type(n) is not int or n <= 0 for n in (hp, enemy, maximum))
+            or hp <= GENERAL_CRITICAL_RETREAT_HP
+            or hp * 10 <= maximum * DEFENSE_TRIAL_REMAINING_TENTHS
+            or cur.get('card_hp_unread') or cur.get('card_context_unclassified') or cur.get('event_duel')
+            or cur.get('planned_cards') or cur.get('egg_battle') or cur.get('card_summon_observed')
+            or cur.get('enemy_summon_observed') or cur.get('enemy_transform_observed')
+            or cur.get('enemy') in chart.BOSSES.values() or cur.get('enemy') in reference.BOSS_GENERALS
+            or _summon_class_enemy(cur) or _ally_burst_danger(cur, hp)
+            or (_front_shift(cur) or 0) <= -MELEE_FRONT_SHIFT):
+        return False
+    if enemy_egg_triggers(cur.get('enemy'), player_castle_defense=True).has_egg is not True:
+        return False
+    balance = _melee_balance(cur)
+    ours, theirs = balance['ally_melee_score'], balance['enemy_melee_score']
+    return ours is not None and theirs is not None and ours * DEFENSE_TRIAL_RATIO >= theirs
+
+
 def _survival_needed(cur):
     hp, enemy, start = (cur.get(k) for k in ('ally_hp', 'enemy_hp', 'start_ally_hp'))
     if any(type(n) is not int or n <= 0 for n in (hp, enemy)):
@@ -3054,7 +3090,8 @@ def _survival_needed(cur):
             and not _one_hit_lethal(cur) and not _hp1_resource_hold(cur)):
         cur['survival_needed_observed'] = True
         return True
-    if _even_melee_after_egg_drop(cur) or _strong_general_level_melee(cur) or _even_eggless_melee(cur):
+    if (_even_melee_after_egg_drop(cur) or _strong_general_level_melee(cur) or _even_eggless_melee(cur)
+            or _defense_clash_only_melee(cur)):
         return False
     if _fragile_low_max_hp_egg_risk(cur):
         cur['survival_needed_observed'] = True
@@ -4295,7 +4332,7 @@ def _hold_melee_egg(mem, cur, labels):
             or cur.get('enemy') in chart.BOSSES.values()
             or cur.get('enemy') in reference.BOSS_GENERALS):
         return False
-    if _winning_trade(cur) or _even_eggless_melee(cur):
+    if _winning_trade(cur) or _even_eggless_melee(cur) or _defense_clash_only_melee(cur):
         return True
     thought_zero = _thought_zero_egg_conservation(mem, cur)
     if (thought_zero is not None
