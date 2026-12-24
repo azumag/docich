@@ -91,6 +91,7 @@ cleanup の成功・対象の不存在・すべての読み取りの成功を保
                    "unit_order": ["<fixed unit name>", "..."],
                    "retention": {"interval_sec": 60, "max_points": 240,
                                  "max_bytes": 262144},
+                   "stream_recent": [[18, "o", 20, 3644.5, 16, 14, 1, "o", 8414, 0]],
                    "samples": [{"age_sec": 18, "t": 0, "load1": 0.42,
                                 "mem_available_kb": 0, "swap_free_kb": 0,
                                 "cpu_busy_pct": 12.5, "psi_io_some10": 0.0,
@@ -948,6 +949,10 @@ cooldown付き guard（`ops/vm_actions/shared_overlay_memory_guard.py`）が担�
   「再起動後に直近の指標が取得できる」をこの 1 field で確認できる。
   投影は最新 8 点に加えて**直前 boot の最終点を最大 2 点まで必ず含める**。
   再起動後に sampler が窓を埋めても、障害直前の点が隠れないようにするため。
+  さらに `stream_recent` として、最新最大6点の encoder/relay 判別子だけを
+  positional compact copy で残す。full sampleがhard ceilingで畳まれても、
+  さらにsection全体が落ちたomission markerでも、deploy中やviewer報告直前の
+  bitrate/fps/speed/drop/txq/retr を読める。
   `down_units` は inactive/failed の固定 unit 名だけで、`unknown`
   （activating・未導入・probe 失敗）は含めない。
   契約・サイズ・導入手順は [host-metrics-ring.md](host-metrics-ring.md)。

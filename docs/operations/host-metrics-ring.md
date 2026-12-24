@@ -131,6 +131,7 @@ owner-only `diagnostics` に固定 field の投影を追加する。生ログ・
               "journal": {"readable": true, "lines": 4,
                           "newest_age_sec": 30,
                           "signature": "python_traceback"}},
+  "stream_recent": [[18,"o",20,3644.5,16,14,1,"o",8414,0]],
   "samples": [
     {"age_sec": 18, "boot": "a1b2c3d4e5f6", "t": 1761000000, "uptime_s": 123456,
      "load1": 0.42, "load5": 0.5, "load15": 0.6, "cpu_busy_pct": 12.5,
@@ -158,6 +159,11 @@ owner-only `diagnostics` に固定 field の投影を追加する。生ログ・
 - `points` は投影した点数（通常は最大 8 + boot 境界で最大 10）、`points_available` は
   保持している点数（最大 240）、`samples_omitted` は headroom compaction または
   hard ceiling 対応で落とした点数。
+- `stream_recent` は最新最大 6 点の encoder/relay 判別子だけを複写した positional
+  配列（`age_sec` + fixed 9 要素 `stream`）。full sample が hard ceiling で最新 1 点へ
+  畳まれても、deploy中やviewer報告直前の数分を corner monitor から読めるようにする。
+  counter は 99999999 で saturating capし、整数化できるfloatはintへ正規化する。
+  これは exact counter の代替ではなく、劣化判別用の compact copyである。
 - `down_units` は**inactive または failed** の固定 unit 名だけ。`unknown`（起動直後の
   activating・未導入・probe 失敗）は含めない。
 - `spans_reboot`: 保持点に複数の `boot` が含まれるとき true。受入条件
@@ -181,7 +187,7 @@ owner-only `diagnostics` に固定 field の投影を追加する。生ログ・
   分母が 0 の interval は `null`、disk の逆転（カウンタリセット）は 0 に clamp する。
 - 出力は**最新 8 点 + 直前 boot の最終点（最大 2 boot 分）**。再起動後に sampler が
   窓を埋めると「最新 N 点」だけでは障害直前の点が消えるため、boot 境界の最終点を
-  必ず残す（合計 10 点まで、9 KiB 未満）。
+  必ず残す。`stream_recent` を含む worst case でも合計 9 KiB 未満に抑える。
 - 縮小は 2 段ある。compact envelope が hard ceiling 手前の headroom 帯（43 KiB超）に
   入った時は、whole-section drop を避けるため最新 5 点 + boot 境界点へ一度だけ畳む。
   それでも **hard ceiling（56 KiB）** に触れた時は、従来どおり古い点から 1 点ずつ落とす。
@@ -191,7 +197,9 @@ owner-only `diagnostics` に固定 field の投影を追加する。生ログ・
   もともと soft target を超えており（#2533 実測 50,280 B）、soft で縮めても目標に
   届かないうえ、既存 section（`corners` は約 23 KB）を小さな超過で落としかねないため。
   hard ceiling でも縮小で収まらない場合に限り `_HARD_DROP_ORDER` の最後に落とす
-  （#2578 の事後調査証拠を他の detail より優先して残す）。
+  （#2578 の事後調査証拠を他の detail より優先して残す）。whole-section dropの
+  omission markerにも sampler runtime・最新点に加えて `stream_recent` を残し、
+  deploy中のencoder/relay履歴だけは失わない。
 - 既存キーの形・意味は変えない。`host_metrics` は追加キーであり、payload に
   `host_metrics` が無いときの collector 出力は従来と同一（回帰テストで固定）。
 
