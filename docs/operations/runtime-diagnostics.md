@@ -1766,6 +1766,11 @@ PID一致だけで公開映像・音声・ユーザー休止維持を証明し�
 symlink は追従せず、一部だけ取得できた場合は `scan_complete=false` を明示します。
 path・ファイル名・内容・権限情報は出力しません。
 
+hard ceiling の whole-section 縮退では、`storage_breakdown` を opaque な omission にせず、
+headroom compaction と同じ固定shape圧縮を適用した valid な versioned breakdown へ置き換えます。
+この縮退形には `detail_omitted=hard_ceiling` を付け、カテゴリ別の `scan_complete` / bytes / count と
+`/tmp` の固定shape集計を優先して残します。長い histogram は byte 上位3件へ絞り、scan 完了flagと上位行の年代・容量集計を落としません。host metrics は従来どおり drop order の最後です。
+
 - version 1（#868）: opencode の default/worker DB family と合計ツリー、`soren_logs`、`soren_tmp`、
   `say_queue`、`browser_profile`、`strategy_archive`（plain/compressed 形式別）、`docich_git`、
   `soren_live_git`、`soren_persist_git`、`voicevox_root`、`voicevox_archive`。
