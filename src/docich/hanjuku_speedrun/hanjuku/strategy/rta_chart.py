@@ -767,6 +767,7 @@ def arrange(mem, candidates, request) -> dict:
     if not found:
         return candidates
     from docich.hanjuku_speedrun.hanjuku.state.regions import world as _world
+    from docich.hanjuku_speedrun.hanjuku.os_layer.world import NAME
     from docich.hanjuku_speedrun.hanjuku.strategy import routes
     owned = set(request.get('owned') or ())
     # One order from a castle missing in the game's own list drops the whole
@@ -788,7 +789,11 @@ def arrange(mem, candidates, request) -> dict:
 
     def can_leave(source):
         """One general stays; an army still counted as marching is not there."""
-        here = len(set(garrison.get(source) or ()) - away) - leaving.get(source, 0)
+        there = set(garrison.get(source) or ()) - away
+        here = len(there) - leaving.get(source, 0)
+        heroes, keep = there & {chart.HERO, NAME}, param(mem, 'home_keep', 0)
+        if keep and heroes and here - len(heroes) <= keep:
+            return False
         return here >= chart.sender_min(chapter)
 
     def spare(source):
