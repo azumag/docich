@@ -103,7 +103,8 @@ def slow_cursor(masks, frame):
 
 def test_text_and_cursor_match_the_plain_loops_on_saved_screens():
     cursors = 0
-    for path in sorted(FIXTURES.glob('*.png'))[::25]:
+    # The stride moves with every added fixture; one known cursor stays in.
+    for path in [FIXTURES / 'chapter-2-boss-cursor.png', *sorted(FIXTURES.glob('*.png'))[::25]]:
         frame = pixels.read_png(path).resized()
         masks = font.row_masks(frame, font.light)
         lines = font.read_lines(frame, masks=masks)
