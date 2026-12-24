@@ -335,7 +335,12 @@ def _rearm_observation(mem, names):
     booking.demand(mem, 'unknown_priority_stock')
 
 
-def bargain_spendable(mem, shop, header, *, rich=False):
+def _chart_goals(mem):
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    return rta_chart.card_goals(mem)
+
+
+def bargain_spendable(mem, shop, header, *, rich=False, uncapped=False):
     """Recheck actual cash, pending essentials and this month's extra cap."""
     cash = _merchant_spendable(mem, shop, header)
     if cash is None:
@@ -382,6 +387,8 @@ def bargain_spendable(mem, shop, header, *, rich=False):
             spent += row[1] * row[2]
     funds = (cash - max(soldiers, before_recruit) - committed
              - BARGAIN_CASH_BUFFER)
+    if uncapped:
+        return max(0, funds)
     if rich:
         if shop.get('rich_merchant') is not True:
             return None
@@ -413,6 +420,12 @@ def merchant_card_spendable(mem, shop, header, name, price):
     if (type(price) is not int or price <= 0 or ceiling is None
             or price > ceiling or _egg_necessity_pending(mem, shop)):
         return None
+    goal = max((count for card, count in _chart_goals(mem) if card == name), default=None)
+    if goal is not None:
+        cash = bargain_spendable(mem, shop, header, uncapped=True)
+        room = hold_room(mem, name)
+        copies = max(0, goal - (held(mem, name) or 0))
+        return None if cash is None else min(cash, price * (copies if room is None else min(copies, room)))
     rich = _rich_card(shop, name)
     cash = bargain_spendable(mem, shop, header, rich=rich)
     if cash is None:
@@ -558,8 +571,9 @@ def plan_bargains(mem, shop, header, *, listed=None):
         prior_bought = shop.get('bought')
         budget_shop['cheap_vendor_bought_start'] = (len(prior_bought)
                                                      if isinstance(prior_bought, list) else 0)
-    budget = bargain_spendable(mem, budget_shop, header)
-    rich = (budget_shop.get('rich_merchant') is True
+    goals = _chart_goals(mem)
+    budget = bargain_spendable(mem, budget_shop, header, uncapped=bool(goals))
+    rich = (not goals and budget_shop.get('rich_merchant') is True
             and budget_shop.get('cheap_vendor') is not True)
     rich_budget = bargain_spendable(mem, budget_shop, header, rich=True) if rich else 0
     if budget is None or (rich and rich_budget is None):
@@ -617,6 +631,26 @@ def plan_bargains(mem, shop, header, *, listed=None):
     # kind not in it) sort last so the order stays deterministic for retries
     # and hotloads.
     rich_targets.sort(key=_purchase_rank)
+    if goals:
+        # Only what the chart will carry, in its order. Without a listing one
+        # copy of a short kind opens the merchant; the real prices size the rest.
+        wanted = {}
+        for name, goal in goals:
+            price = KNOWN_PRICES[name] if listed is None else listed.get(name)
+            ceiling = shop_price_ceiling(name)
+            if (name in queued or type(price) is not int or ceiling is None or not 0 < price <= ceiling
+                    or listed is None and (name in UNPRICED_CARDS or wanted)):
+                continue
+            room = hold_room(mem, name)
+            need = goal - (held(mem, name) or 0) - wanted.get(name, 0)
+            qty = min(need if room is None else min(need, room - wanted.get(name, 0)), budget // price)
+            if qty > 0:
+                qty = 1 if listed is None else qty
+                wanted[name] = wanted.get(name, 0) + qty
+                budget -= qty * price
+                seen_basis[name] = held(mem, name)
+        added.extend([name, qty] for name, qty in wanted.items())
+        queued.update(wanted)
     if rich and listed is None:
         # #4988 moved the ordinary-target pass behind ``not rich``. Without a
         # listing there is no real price, but an empty ``items`` list means the
@@ -713,7 +747,7 @@ def plan_bargains(mem, shop, header, *, listed=None):
                 random_names.append(name)
                 remaining -= qty * listed[name]
         shop['rich_random_cards'] = random_names
-    if not rich:
+    if not rich and not goals:
         cheap_unbounded = _cheap_unbounded(shop, header)
         for name in _surplus_bargain_order(mem):
             target = BARGAIN_TARGETS[name]
@@ -757,7 +791,7 @@ def plan_bargains(mem, shop, header, *, listed=None):
                 added.append([name, qty])
                 budget -= qty * price
                 copies += qty
-    if not rich and listed is None and not added:
+    if not rich and not goals and listed is None and not added:
         # All known targets are at their cap (or none is known) but a priority
         # kind is unobserved: put one tentative copy in the plan so the month
         # opens the merchant and its listing pass can plan the small lot
