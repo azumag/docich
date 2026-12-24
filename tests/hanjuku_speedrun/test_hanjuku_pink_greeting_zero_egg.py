@@ -20,10 +20,12 @@ def test_original_pink_greeting_does_not_consume_the_house_scan_budget():
     assert bot.classify(frame)=='concert'
     state={'policy': {'chapter':1,'month':'1-7',
         'house':{'phase':'leave_roster','chapter':1,'age':0,'total':0,'seen':[],'pending':[]}}}
-    # She is 美女: her page is turned once it settled (test_bijin_pace.py).
-    for turned in (False, False, True, False):
+    # She is 美女: v2269 turns her pages at once with Down+A twice, so a
+    # choice opening between frames still lands on the refusal (test_bijin_pace.py).
+    for _ in range(4):
         actions,state=bot.decide(frame,state)
-        assert actions==([p.pad('a')] if turned else [])
+        buttons=[a['buttons'][0] for a in actions if a.get('type')=='pad']
+        assert buttons==['down','a','down','a']
         assert _state_flow(state['policy'])['house']['age']==0 and _state_flow(state['policy'])['house']['total']==0
         assert not any(r['decision']=='house_deferred' for r in state['_records'])
 
