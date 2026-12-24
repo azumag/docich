@@ -1915,6 +1915,64 @@ def test_lawsim_counters_are_collected_and_survive_the_hard_ceiling(tmp_path):
     assert zero['present'] is True and zero['narration']['frames']==0
 
 
+def test_storage_breakdown_hard_ceiling_compacts_instead_of_disappearing():
+    # #8049: a fat envelope must not blank the storage monitor's only fixed
+    # attribution section. The hard-ceiling replacement stays a valid
+    # versioned breakdown while shedding redundant/default detail.
+    module = load_collector()
+    original = _headroom_storage_section()
+    census = original['sys_tmp_top_level']
+    for key in ('other_dir_tree_crosstab', 'other_dir_tree_content_crosstab',
+                'other_dir_root_json_name_crosstab', 'other_dir_tail_features',
+                'other_dir_tree_signatures', 'other_dir_opencode_session_diff'):
+        census[key] = {
+            'row%d' % index: {'allocated_bytes': index * 100,
+                              'files': index, 'trees': 1, 'count': 1}
+            for index in range(5)
+        }
+    before = _diagnostics_json_bytes(original)
+
+    compacted = module._section_omission_stub(
+        'storage_breakdown', copy.deepcopy(original))
+
+    assert compacted['version'] == 2
+    assert compacted['detail_omitted'] == 'hard_ceiling'
+    assert compacted['opencode_default']['scan_complete'] is True
+    assert compacted['sys_tmp']['scan_complete'] is True
+    assert compacted['sys_tmp_top_level']['scan_complete'] is True
+    for key in ('other_dir_tree_crosstab', 'other_dir_tree_content_crosstab',
+                'other_dir_root_json_name_crosstab', 'other_dir_tail_features',
+                'other_dir_tree_signatures', 'other_dir_opencode_session_diff'):
+        rows = compacted['sys_tmp_top_level'][key]
+        assert len(rows) == 3
+        assert list(rows) == ['row4', 'row3', 'row2']
+    assert _diagnostics_json_bytes(compacted) < before
+
+
+def test_storage_breakdown_survives_pathological_envelope_pressure():
+    module = load_collector()
+    payload = {
+        'meta': {'docich_head': '0' * 40},
+        'ai': {'recent_events': [], 'anomalous_components': {}},
+        'workers': {'details': {}},
+        'soren91_drop_profile': {'profileStatus': 'ok', 'groups': [], 'games': [],
+                                 'slowest': [], 'omittedComparisonGroups': 0,
+                                 'omittedGameGroups': 0},
+        'corners': {},
+        'prediction': {},
+        'storage_breakdown': _headroom_storage_section(),
+        'unrelated_evidence': {'filler': 'x' * (80 * 1024)},
+    }
+
+    decoded = json.loads(module._diagnostics_budget(payload))
+
+    storage = decoded['storage_breakdown']
+    assert storage['version'] == 2
+    assert storage['detail_omitted'] == 'hard_ceiling'
+    assert storage['sys_tmp']['scan_complete'] is True
+    assert len(json.dumps(decoded).encode('utf-8')) <= module.HARD_JSON_BYTES
+
+
 def test_corners_fat_entry_stubs_before_whole_section_drop():
     # #2884: one heavy corners entry must not take the whole section down
     # with it. The largest entry yields to a lifecycle skeleton first; the

@@ -246,7 +246,7 @@ HARD_JSON_BYTES = 56 * 1024
 # softer MAX_JSON_BYTES path already sheds half its sample list before any
 # whole-section drop, so it yields only after every other section is gone.
 _HARD_DROP_ORDER = ("corners", "ai", "workers", "nethack_history",
-                    "soren91_drop_profile", "host_metrics")
+                    "soren91_drop_profile", "storage_breakdown", "host_metrics")
 # Sections that survive every ceiling reduction (#2805). ``corners`` is the
 # first whole section dropped and every 予想王 input lives inside it, so while
 # the production envelope stays above the ceiling the 予想王 ledger can only be
@@ -22317,6 +22317,41 @@ _AI_HARD_KEEP_COMPONENTS = (
 )
 
 
+def _hard_compact_storage_breakdown(section):
+    """Aggressively bound storage detail while keeping the schema readable.
+
+    The ordinary headroom compaction keeps most investigation histograms. At
+    the hard ceiling the storage monitor needs the category totals and the
+    leading /tmp attribution rows more than their long tails, so keep only the
+    byte-heaviest three rows of each fixed histogram. The histogram keys and
+    values are already fixed vocabulary; this reduction never introduces root
+    names, paths, file names or content.
+    """
+    compact = _compact_storage_headroom(section)
+    if not isinstance(compact, dict):
+        return compact
+    top_level = compact.get("sys_tmp_top_level")
+    if isinstance(top_level, dict):
+        for key in ("other_dir_tree_crosstab",
+                    "other_dir_tree_content_crosstab",
+                    "other_dir_root_json_name_crosstab",
+                    "other_dir_tail_features",
+                    "other_dir_tree_signatures",
+                    "other_dir_opencode_session_diff"):
+            rows = top_level.get(key)
+            if not isinstance(rows, dict) or len(rows) <= 3:
+                continue
+            ranked = sorted(
+                ((name, row) for name, row in rows.items()
+                 if isinstance(row, dict)),
+                key=lambda item: (-int(item[1].get("allocated_bytes") or 0),
+                                  -int(item[1].get("files") or 0),
+                                  -int(item[1].get("trees") or item[1].get("count") or 0),
+                                  item[0]))
+            top_level[key] = dict(ranked[:3])
+    return compact
+
+
 def _section_omission_stub(key, value):
     """Marker that replaces a whole dropped section at the hard ceiling.
 
@@ -22359,6 +22394,19 @@ def _section_omission_stub(key, value):
             entry = value.get(keep)
             if type(entry) is int:
                 stub[keep] = entry
+    elif key == "storage_breakdown" and isinstance(value, dict):
+        # #8049: the storage section is bounded but detail-heavy, and the
+        # pathological fallback used to remove it wholesale exactly when the
+        # storage monitor needed the /tmp attribution. Replace it with the
+        # same fixed-shape headroom compaction instead of an opaque omission
+        # marker. The result remains a valid versioned breakdown: category
+        # scan-complete flags and byte totals survive, while verbose detail is
+        # shed before less replaceable host history. No paths or filenames are
+        # introduced here; the input projection is already identity-free.
+        compact = _hard_compact_storage_breakdown(value)
+        if isinstance(compact, dict) and compact.get("version") in (1, 2):
+            compact["detail_omitted"] = "hard_ceiling"
+            return compact
     elif key == "host_metrics" and isinstance(value, dict):
         # #7924: the section can be the last whole-section casualty of a fat
         # envelope exactly during deploy observation. Keep the fixed sampler

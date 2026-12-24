@@ -670,6 +670,12 @@ class HostMetricsBudgetTests(HostMetricsFixture):
     def test_hard_ceiling_drops_the_section_only_after_the_earlier_sections(self):
         self.assertEqual(collector._HARD_DROP_ORDER[-1], "host_metrics")
         payload = base_payload(host_metrics=self.projection())
+        payload["storage_breakdown"] = {
+            "version": 2,
+            "scan_complete": True,
+            "sys_tmp": {"scan_complete": True, "allocated_bytes": 1, "count": 1},
+            "sys_tmp_top_level": {"scan_complete": True},
+        }
         pad_section(payload, collector.HARD_JSON_BYTES + 50 * 1024)
 
         total = payload["host_metrics"]["points"]
@@ -679,6 +685,15 @@ class HostMetricsBudgetTests(HostMetricsFixture):
         self.assertLessEqual(len(text.encode("utf-8")),
                              collector.HARD_JSON_BYTES)
         for key in collector._HARD_DROP_ORDER[:-1]:
+            if key == "storage_breakdown":
+                # #8049: storage yields before host metrics, but as a valid
+                # compact breakdown instead of an opaque omission so the
+                # storage monitor keeps its fixed attribution.
+                storage = payload[key]
+                self.assertEqual(storage["version"], 2, key)
+                self.assertEqual(storage["detail_omitted"], "hard_ceiling", key)
+                self.assertTrue(storage["sys_tmp"]["scan_complete"], key)
+                continue
             expected = {"status": "output_omitted", "reason": "hard_ceiling"}
             if key == "ai":
                 expected["recent_events_omitted"] = True
@@ -694,8 +709,9 @@ class HostMetricsBudgetTests(HostMetricsFixture):
         self.assertLessEqual(set(host["samples"][0]), set(newest))
         self.assertEqual(host["samples_omitted"], total - 1)
         # The filler forced every reviewed section out; the pathological
-        # fallback then keeps only ``meta`` (the envelope still identifies the
-        # deployed SHA) instead of returning a document the gateway rejects.
+        # fallback then keeps ``meta`` (the envelope still identifies the
+        # deployed SHA) and the compact storage breakdown instead of returning
+        # a document the gateway rejects.
         self.assertIn("meta", payload)
 
     def test_host_metrics_omission_floor_keeps_only_fixed_runtime_fields(self):
