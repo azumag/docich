@@ -130,6 +130,26 @@ def test_a_king_drawn_at_zero_is_a_measured_season_win():
     assert mem['boss_victories']['スプリミョーネ']['evidence'] == 'measured_boss_entry_hp_win'
 
 
+def test_the_defeat_line_is_a_measured_season_win(monkeypatch):
+    # g1841 2026-12-24 17:05: the last drawn HP was 21 and the king was attacked again.
+    monkeypatch.setenv('DOCICH_HANJUKU_RTA_CHART', '1')
+    st = feed(state(), NW[0], *NW)
+    mem = st['policy']
+    other = Screen(lines=[], hand=None, text='しきおう サマカンテを たおした!')
+    other.kind = 'text'
+    battle_flow.observe_season_king_panel(other, mem)
+    assert mem['battle']['enemy_hp'] == 382
+    screen = Screen(lines=[], hand=None, text='しきおう スプリミョーネを たおした!\nこれでまた')
+    screen.kind = 'text'
+    battle_flow.observe_season_king_panel(screen, mem)
+    battle_flow.battle_end(mem, 'map')
+    battle_flow.battle_end(mem, 'map')
+    assert mem['boss_victories']['スプリミョーネ']['site'] == '四季王城(北西)'
+    from docich.hanjuku_speedrun.hanjuku.strategy import orders
+    assert orders._site_king_down(mem, '四季王城(北西)')
+    assert not orders._site_king_down(mem, '四季王城(北東)')
+
+
 @pytest.mark.parametrize('change', [
     {'chapter': 3},
     {'attack': None},

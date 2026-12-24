@@ -436,6 +436,19 @@ def observe_season_king_panel(screen, mem):
                         observed_metric={'text': screen.text, 'ally_hp': cur.get('ally_hp'),
                                          'enemy_hp': cur.get('enemy_hp')},
                         reason='四季王戦の台詞を勝敗の実測証拠として記録')
+            line = re.sub(r'\s+', '', screen.text)
+            if (reference.boss_carry_order() is reference.BOSS_CARRY_PRIORITY
+                    and cur.get('enemy_hp') != 0 and f"しきおう{cur['enemy']}をたおした" in line):
+                # 「しきおう フォーリシアを たおした!」 is the only defeat evidence
+                # such a fight leaves: g1841 2026-12-24 17:05 kept 21 HP on
+                # record, reopened the step and marched at the dead king again.
+                _record(mem, 'season_king_defeat_text', **_battle_labels(cur), enemy=cur['enemy'],
+                        castle=cur.get('castle'), observed_metric={'enemy_hp_before': cur.get('enemy_hp')},
+                        reason='四季王をたおした表示を読んだため、この四季王は撃破済みとして再出撃しない')
+                cur['enemy_hp'] = 0
+                mem['world_map_due'] = True
+            if cur.get('enemy_hp') == 0:
+                return
         rows = _season_king_rows(screen)
         if rows:
             ally, king = rows
