@@ -26,18 +26,18 @@ from docich.hanjuku.state.regions import plan as _plan_region
 def mechanical_path(monkeypatch):
     """Run the path production uses: no speedrun chart (conftest enables it)."""
     monkeypatch.delenv('DOCICH_HANJUKU_SPEEDRUN_CHART', raising=False)
-    assert not chart.speedrun_enabled(5)
+    assert not chart.speedrun_enabled(7)
 
 
-HOME5 = chart.home_castle(5)
-BOSS5 = chart.boss_castle(5)
-ORDINARY5 = [c for c in chart.castles(5) if c != BOSS5]
-STAFFED5 = 'カルーン'
+HOME5 = chart.home_castle(7)
+BOSS5 = chart.boss_castle(7)
+ORDINARY5 = [c for c in chart.castles(7) if c != BOSS5]
+STAFFED5 = 'ベンゴディ'
 
 
 def memory(**overrides):
     mem = {
-        'chapter': 5, 'tick': 1000, 'month': '47-2', '_records': [],
+        'chapter': 7, 'tick': 1000, 'month': '47-2', '_records': [],
         'captured': list(ORDINARY5), 'lost': [],
         'garrison': {HOME5: ['どうし'],
                      STAFFED5: ['ゼウス', 'ココット', 'ヴィーナス', 'ビーツ',
@@ -118,7 +118,7 @@ def test_an_exhausted_boss_plan_rebuilds_a_wave_with_a_new_step():
     step = 'Mdeadbeef'
     rid = chart_adjust.request_id(mem)
     _plan_region(mem)['chart_plan'] = {
-        'schema': chart_adjust.SCHEMA, 'chapter': 5, 'request_id': rid,
+        'schema': chart_adjust.SCHEMA, 'chapter': 7, 'request_id': rid,
         'source': 'mechanical',
         'orders': [{'step': step, 'general': 'ゼウス', 'source': STAFFED5,
                     'target': BOSS5, 'cards': [], 'after': None, 'note': ''}],
@@ -142,7 +142,7 @@ def _failed_boss_step(mem):
     rid = chart_adjust.request_id(mem)
     step = chart_adjust.execution_step(rid, local)
     _plan_region(mem)['chart_plan'] = {
-        'schema': chart_adjust.SCHEMA, 'chapter': 5, 'request_id': rid,
+        'schema': chart_adjust.SCHEMA, 'chapter': 7, 'request_id': rid,
         'source': 'mechanical',
         'orders': [dict(boss, step=local, cards=[], after=None, note='')],
     }
@@ -201,7 +201,7 @@ def _plan_with_failed_retakes(mem, castle, count):
         orders.append({'step': step, 'general': f'ココット{i}', 'source': HOME5,
                        'target': castle, 'cards': [], 'after': None, 'note': ''})
         status[step] = 'failed'
-    _plan_region(mem)['chart_plan'] = {'schema': chart_adjust.SCHEMA, 'chapter': 5, 'request_id': rid,
+    _plan_region(mem)['chart_plan'] = {'schema': chart_adjust.SCHEMA, 'chapter': 7, 'request_id': rid,
                          'source': 'mechanical', 'orders': orders}
     _plan_region(mem)['orders'] = status
     return [order['step'] for order in orders]
@@ -258,7 +258,7 @@ def test_every_stalled_lost_castle_must_reach_the_limit():
     steps = _plan_with_failed_retakes(mem, LOST5, replan.RETAKE_STALL_FAILS)
     assert boss_attacks(replan.interim_candidates(mem)) == []
     # The second castle's retakes fail as well: now neither gates the boss.
-    mem['retake_failures'] = {'chapter': 5, 'castles': {
+    mem['retake_failures'] = {'chapter': 7, 'castles': {
         other: [f'A:x:M{i}' for i in range(replan.RETAKE_STALL_FAILS)]}}
     assert boss_attacks(replan.interim_candidates(mem))
     assert steps

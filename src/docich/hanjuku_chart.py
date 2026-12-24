@@ -1678,11 +1678,13 @@ def cursor_order_sortie(chapter=None) -> bool:
 # (orders waiting on conditions while castles stayed uncaptured), so castles
 # are taken mechanically, nearest first (``replan.interim_candidates``).
 # Chapter 4 (four boss sites) has no generic boss castle, so its boss assault
-# still comes from the chart. Chapter 9 (a moving boss, a single road) runs
-# mechanically along ``CORRIDORS``; its boss cell is the Y-view skull.
+# still comes from the chart. Chapter 5's situation rules were verified
+# on the chart-driven path, so its measured orders drive the run too.
+# Chapter 9 (a moving boss, a single road) runs mechanically along
+# ``CORRIDORS``; its boss cell is the Y-view skull.
 # DOCICH_HANJUKU_SPEEDRUN_CHART=1 restores the chart everywhere.
 SPEEDRUN_CHART_ENV = 'DOCICH_HANJUKU_SPEEDRUN_CHART'
-CHART_ONLY_CHAPTERS = frozenset({4})
+CHART_ONLY_CHAPTERS = frozenset({4, 5})
 
 
 def speedrun_enabled(chapter=None) -> bool:
