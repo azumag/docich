@@ -716,6 +716,43 @@ class StorageBreakdownTests(unittest.TestCase):
             self.assertNotIn(identity, encoded)
         self.assertEqual(collector._sys_tmp_random_tail_feature("static-alpha-report"), "other_tail")
 
+    def test_sys_tmp_tail_references_count_process_references_without_identity(self):
+        sys_tmp = self.base / "tmp"
+        referenced_root = sys_tmp / "probe-one-abc12345"
+        unreferenced_root = sys_tmp / "probe-two-def45678"
+        self.write(referenced_root / "data.json", 256)
+        self.write(unreferenced_root / "data.json", 512)
+        proc = self.base / "proc"
+        process = proc / "1234"
+        process.mkdir(parents=True)
+        (process / "cmdline").write_bytes(
+            b"python\0" + os.fsencode(referenced_root) + b"\0")
+
+        census = collector._scan_sys_tmp_root_census(sys_tmp, proc_root=proc)
+        rows = census["other_dir_tail_references"]
+        row = rows["python_tempfile_8"]
+
+        self.assertEqual(row["trees"], 2)
+        self.assertEqual(row["referenced_trees"], 1)
+        self.assertTrue(row["scan_complete"])
+        self.assertGreater(row["referenced_allocated_bytes"], 0)
+        self.assertLess(row["referenced_allocated_bytes"], row["allocated_bytes"])
+        encoded = json.dumps(census)
+        for identity in ("probe-one-abc12345", "probe-two-def45678", "1234"):
+            self.assertNotIn(identity, encoded)
+
+    def test_sys_tmp_tail_references_missing_proc_is_explicitly_incomplete(self):
+        sys_tmp = self.base / "tmp"
+        self.write(sys_tmp / "probe-one-abc12345" / "data.json", 256)
+
+        census = collector._scan_sys_tmp_root_census(
+            sys_tmp, proc_root=self.base / "missing-proc")
+        row = census["other_dir_tail_references"]["python_tempfile_8"]
+
+        self.assertFalse(row["scan_complete"])
+        self.assertEqual(row["trees"], 1)
+        self.assertEqual(row["referenced_trees"], 0)
+
     def test_sys_tmp_root_json_name_features_are_fixed_shapes_without_identity(self):
         sys_tmp = self.base / "tmp"
         root = sys_tmp / "probe-json-abc12345"
@@ -2018,6 +2055,18 @@ class StorageSummaryTests(unittest.TestCase):
                         "json_files": 99, "json_allocated_bytes": 999999999,
                     },
                 },
+                "other_dir_tail_references": {
+                    "python_tempfile_8": {
+                        "trees": 2, "allocated_bytes": 500000,
+                        "referenced_trees": 1, "referenced_allocated_bytes": 300000,
+                        "scan_complete": True,
+                    },
+                    "node_mkdtemp_6": {
+                        "trees": 99, "allocated_bytes": 999999999,
+                        "referenced_trees": 99, "referenced_allocated_bytes": 999999999,
+                        "scan_complete": True,
+                    },
+                },
                 "other_dir_root_json_name_crosstab": {
                     "python_tempfile_8|snake_words": {
                         "files": 5, "allocated_bytes": 420000,
@@ -2173,6 +2222,16 @@ class StorageSummaryTests(unittest.TestCase):
         self.assertIn("sys_tmp_tail_feature2_json_bytes=450000", context)
         self.assertIn("sys_tmp_tail_feature_ranked=2", context)
         self.assertIn("sys_tmp_tail_feature_omitted=0", context)
+        self.assertIn("sys_tmp_tail_reference1=python_tempfile_8", context)
+        self.assertIn("sys_tmp_tail_reference1_complete=1", context)
+        self.assertIn("sys_tmp_tail_reference1_trees=2", context)
+        self.assertIn("sys_tmp_tail_reference1_bytes=500000", context)
+        self.assertIn("sys_tmp_tail_reference1_referenced_trees=1", context)
+        self.assertIn("sys_tmp_tail_reference1_referenced_bytes=300000", context)
+        self.assertIn("sys_tmp_tail_reference1_unreferenced_trees=1", context)
+        self.assertIn("sys_tmp_tail_reference_ranked=1", context)
+        self.assertIn("sys_tmp_tail_reference_omitted=0", context)
+        self.assertNotIn("node_mkdtemp_6", context.split("sys_tmp_tail_reference", 1)[1])
         self.assertIn("sys_tmp_opencode_layout1=home_xdg", context)
         self.assertIn("sys_tmp_opencode_layout2=nested_home_xdg", context)
         self.assertIn("sys_tmp_opencode_layout3=xdg_root", context)

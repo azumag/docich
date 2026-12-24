@@ -168,6 +168,8 @@ SYS_TMP_RANDOM_TAIL_FEATURES = frozenset({
     "no_random_tail",
 })
 SYS_TMP_RANDOM_TAIL_RANK_LIMIT = 3
+SYS_TMP_TAIL_REFERENCE_FEATURES = frozenset({"python_tempfile_8"})
+SYS_TMP_TAIL_REFERENCE_RANK_LIMIT = 2
 SYS_TMP_OPENCODE_LAYOUTS = frozenset({"home_xdg", "xdg_root", "nested_home_xdg", "nested_xdg_root"})
 SYS_TMP_OPENCODE_LAYOUT_RANK_LIMIT = 4
 SYS_TMP_TREE_SIGNATURES = frozenset({
@@ -767,6 +769,35 @@ def render(data):
                     parts.append(f"sys_tmp_tail_feature1_age_{age_bucket}_bytes={age_allocated}")
         parts.append(f"sys_tmp_tail_feature_ranked={rank}")
         parts.append(f"sys_tmp_tail_feature_omitted={max(0, len(tail_rows) - rank)}")
+        tail_references = root_census.get("other_dir_tail_references")
+        tail_references = tail_references if isinstance(tail_references, dict) else {}
+        reference_rows = []
+        for feature, item in tail_references.items():
+            if feature not in SYS_TMP_TAIL_REFERENCE_FEATURES or not isinstance(item, dict):
+                continue
+            trees = _uint(item, "trees")
+            allocated = _uint(item, "allocated_bytes")
+            referenced_trees = _uint(item, "referenced_trees")
+            referenced_allocated = _uint(item, "referenced_allocated_bytes")
+            complete = item.get("scan_complete") is True
+            if trees or allocated or referenced_trees or referenced_allocated:
+                reference_rows.append((feature, trees, allocated, referenced_trees,
+                                       referenced_allocated, complete))
+        reference_rows.sort(key=lambda item: (-item[2], -item[3], -item[1], item[0]))
+        reference_rank = 0
+        for feature, trees, allocated, referenced_trees, referenced_allocated, complete in reference_rows[:SYS_TMP_TAIL_REFERENCE_RANK_LIMIT]:
+            reference_rank += 1
+            parts.append(f"sys_tmp_tail_reference{reference_rank}={feature}")
+            parts.append(f"sys_tmp_tail_reference{reference_rank}_complete={int(complete)}")
+            parts.append(f"sys_tmp_tail_reference{reference_rank}_trees={trees}")
+            parts.append(f"sys_tmp_tail_reference{reference_rank}_bytes={allocated}")
+            parts.append(f"sys_tmp_tail_reference{reference_rank}_referenced_trees={referenced_trees}")
+            parts.append(f"sys_tmp_tail_reference{reference_rank}_referenced_bytes={referenced_allocated}")
+            parts.append(
+                f"sys_tmp_tail_reference{reference_rank}_unreferenced_trees={max(0, trees - referenced_trees)}")
+        parts.append(f"sys_tmp_tail_reference_ranked={reference_rank}")
+        parts.append(
+            f"sys_tmp_tail_reference_omitted={max(0, len(reference_rows) - reference_rank)}")
         name_crosstab = root_census.get("other_dir_root_json_name_crosstab")
         name_crosstab = name_crosstab if isinstance(name_crosstab, dict) else {}
         name_rows = []
