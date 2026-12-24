@@ -1,0 +1,65 @@
+"""Boss marches that stopped at the door are sent in from their camp (v2263)."""
+import pytest
+
+from docich.hanjuku_speedrun.hanjuku import orchestrator
+from docich.hanjuku_speedrun.hanjuku.flows import map as map_flow
+from docich.hanjuku_speedrun.hanjuku.state.recall_phases import RecallStage
+from docich.hanjuku_speedrun.hanjuku_screen import Screen
+
+
+@pytest.fixture(autouse=True)
+def speedrun(monkeypatch):
+    monkeypatch.setenv('DOCICH_HANJUKU_RTA_CHART', '1')
+
+
+def march(general, tick, status='en_route'):
+    return {'general': general, 'source': 'アルマムーン', 'target': 'ボス',
+            'status': status, 'tick': tick}
+
+
+def memory(tick=1000, **sorties):
+    return {'chapter': 6, 'tick': tick, '_records': [], 'world': {'sorties': sorties}}
+
+
+def test_a_march_overdue_at_the_boss_is_looked_up_oldest_first():
+    mem = memory(a=march('ライム', 300), b=march('ピオーネ', 200),
+                 c=march('ラビオリ', 900), d=march('ココット', 100, 'arrived'))
+    assert map_flow.boss_door_candidate(mem) == ('b', 'ピオーネ')
+    assert map_flow.boss_door_candidate(mem) is None                 # one trip at a time
+    mem['tick'] += map_flow.BOSS_DOOR_GAP
+    assert map_flow.boss_door_candidate(mem) == ('a', 'ライム')
+    mem['tick'] += map_flow.BOSS_DOOR_GAP
+    assert map_flow.boss_door_candidate(mem) is None                 # both were just tried
+
+
+def test_the_moving_boss_and_a_busy_plan_keep_their_own_flow():
+    mem = memory(b=march('ピオーネ', 200))
+    assert map_flow.boss_door_candidate({**mem, 'chapter': 9}) is None
+    assert map_flow.boss_door_candidate({**mem, 'plan': {'active': 'x'}}) is None
+
+
+def test_the_normal_chart_does_not_look_them_up(monkeypatch):
+    monkeypatch.setenv('DOCICH_HANJUKU_RTA_CHART', '0')
+    assert map_flow.boss_door_candidate(memory(b=march('ピオーネ', 200))) is None
+
+
+def test_the_camp_under_the_cursor_is_opened_for_a_boss_move():
+    mem = memory(b=march('ピオーネ', 200))
+    screen = Screen([], None, '', kind='map')
+    screen.cursor = screen.marker = (140, 120)
+    actions = map_flow._enter_boss_from_camp(screen, mem, 'ピオーネ')
+    state = mem['flow']['recall']
+    assert [a['buttons'] for a in actions] == [['a']]
+    assert state['stage'] == RecallStage.MENU and state['boss_move'] and state['goal'] == 'ボス'
+
+
+def test_a_hand_left_on_greyed_rows_is_lifted_after_b_and_a_both_fail():
+    mem = {'_records': []}
+    screen = Screen([], None, '', kind='battle_menu')
+    sent = []
+    for _ in range(2 * orchestrator.BATTLE_MENU_HOLD_ADVANCE + 2):
+        escape = orchestrator.battle_menu_hold_advance(
+            screen, mem, [{'type': 'pad', 'buttons': ['b'], 'hold_ms': 67}], 'same')
+        if escape:
+            sent.append([a['buttons'][0] for a in escape])
+    assert sent == [['a'], ['up'] * 4]

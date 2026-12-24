@@ -70,7 +70,8 @@ def test_collect_searches_by_headline_and_hides_outlets_and_urls():
 
     def web(queries, _timeout):
         calls.append(queries)
-        return [{"url": f"https://example{len(calls)}.com/a", "excerpt": ARTICLE + f"官民投資の半導体枠は第{len(calls)}案として会議で示されました。"}]
+        second = "17分野の官民投資をめぐり、首相は会議で半導体の重要性を強調しました。民間の投資をどう促すかが課題です。"
+        return [{"url": f"https://example{len(calls)}.com/a", "excerpt": ARTICLE if len(calls) == 1 else second}]
 
     material, urls = news_material.collect(
         HEADLINE, web=web, related=lambda _t: [{"title": "官民投資に160兆円 半導体が柱 - 時事ドットコム"}])
@@ -88,6 +89,36 @@ def test_collect_rejects_unrelated_pages():
     assert news_material.collect(
         "日産自動車株が一時14.5%高 経営再建に期待", web=lambda q, t: [{"url": "https://e.com", "excerpt": page}],
         related=lambda _t: []) == ("", [])
+
+
+DIGEST_A = "ログイン 官民投資の計画を政府がまとめたと伝えられました。官民投資の総額は160兆円です。 Read more at yahoo.com"
+DIGEST_B = "政府の官民投資は半導体が柱になります。官民投資の計画は17分野に及びます。 元記事: 別のサイト"
+
+
+def _collect_pages(*pages):
+    items = [{"url": f"https://e{i}.com/a", "excerpt": page} for i, page in enumerate(pages)]
+    return news_material.collect(HEADLINE, web=lambda q, t: items, related=lambda _t: [])
+
+
+def test_digest_pages_count_as_one_and_only_without_an_original_article():
+    material, urls = _collect_pages(DIGEST_A, DIGEST_B)
+    assert len(urls) == 1 and "検索資料2" not in material
+    assert _collect_pages(DIGEST_A, ARTICLE)[1] == ["https://e1.com/a"]
+
+
+def test_the_observed_english_digest_is_recognised():
+    assert news_material.is_digest("Bishops prepare a lobbying push for AI safety rules, Politico reports . AI in Education")
+    assert not news_material.is_digest("The bishop told Reuters that the task force would meet in January.")
+
+
+def test_two_pages_of_one_site_are_one_source():
+    items = [{"url": f"https://same.example/{i}", "excerpt": page} for i, page in enumerate(
+        [ARTICLE, "政府は官民投資の会議を開きました。半導体を含む計画の進め方を話し合いました。"])]
+    assert news_material.collect(HEADLINE, web=lambda q, t: items, related=lambda _t: [])[1] == [items[0]["url"]]
+
+
+def test_reprinted_text_is_not_a_second_source():
+    assert _collect_pages(ARTICLE, "別サイト " + ARTICLE)[1] == ["https://e0.com/a"]
 
 
 def test_related_headlines_alone_are_not_material():
@@ -177,10 +208,60 @@ def test_jiji_falls_back_to_research_when_search_finds_nothing(tmp_path):
     assert "research" in out["research.log"]
 
 
+def _run_news(tmp_path: Path, collector_body: str) -> tuple[str, str]:
+    (tmp_path / "tmp").mkdir()
+    (tmp_path / "tmp" / "news.txt").write_text(
+        "■ 一番目の話題です - 朝日新聞\n一番目のRSS要約\n\n■ 二番目の話題です - 毎日新聞\n二番目のRSS要約\n\n"
+        "■ 三番目の話題です - 日本経済新聞\n三番目のRSS要約\n【内部メタ情報・読み上げ禁止】公開日時=now\n", encoding="utf-8")
+    script = r'''
+source "$1"
+log() { printf '%s\n' "$*" >>run.log; }
+_radio_time_context() { :; }; _radio_past_topics_block() { :; }; _radio_persona_block() { :; }
+_radio_output_rules() { echo RULES; }
+_filter_unread_news_blocks() { cat; }
+_prepare_news_prompt_blocks() { printf '%s\n' "$1"; }
+_random_pick_news_block() { printf '%s\n' "$1" | awk '/^■ /{n++} n==1{print}'; }
+_news_ai_spam_check() { return 1; }
+_news_title_key() { printf '%s' "$1"; }
+_news_topic_key() { :; }; _news_source_key_for_title() { :; }; _news_url_hash_for_title() { :; }
+_append_news_read_source() { :; }; _append_news_read_url_hash() { :; }
+_radio_generate_and_play() { cp "$1" prompt.txt; }
+PAST_NEWS_READ=read.txt PAST_NEWS_READ_KEYS=keys.txt PAST_NEWS_TOPIC_KEYS=topics.txt
+''' + collector_body + "\nstart_radio_corner_news 1 2\n"
+    env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "LC_ALL": "C.UTF-8"}
+    result = subprocess.run(["bash", "-c", script, "bash", str(RADIO / "radio_corners.sh")],
+                            cwd=tmp_path, env=env, text=True, capture_output=True, timeout=60)
+    assert result.returncode == 0, result.stderr
+    return ((tmp_path / "prompt.txt").read_text(encoding="utf-8"),
+            (tmp_path / "read.txt").read_text(encoding="utf-8").strip())
+
+
+def test_news_tries_other_headlines_until_two_articles_are_found(tmp_path):
+    prompt, read = _run_news(tmp_path, r'''
+_news_collect_material() {
+	case "$1" in
+	一番目*) return 3 ;;
+	二番目*) echo https://a.example/1 >"$2"; echo "資料が一つ" ;;
+	三番目*) printf 'https://b.example/1\nhttps://c.example/2\n' >"$2"; echo "資料が二つ" ;;
+	esac
+}''')
+    assert "■ 三番目の話題です\n【内部メタ情報・読み上げ禁止】公開日時=now\n" in prompt
+    assert "資料が二つ" in prompt
+    for absent in ("RSS要約\n【", "三番目のRSS要約", "資料が一つ", "日本経済新聞", "https://"):
+        assert absent not in prompt
+    # 使わなかった候補は既読にしない。
+    assert read == "三番目の話題です - 日本経済新聞"
+
+
+def test_news_keeps_the_first_pick_when_no_headline_has_material(tmp_path):
+    prompt, read = _run_news(tmp_path, "_news_collect_material() { return 3; }")
+    assert "一番目のRSS要約" in prompt and "二番目" not in prompt
+    assert read == "一番目の話題です - 朝日新聞"
+
+
 def test_news_corner_uses_search_material_and_model_never_sees_outlet_metadata():
     corners = (RADIO / "radio_corners.sh").read_text(encoding="utf-8")
     news = corners[corners.index("start_radio_corner_news() {"):corners.index("start_radio_corner_strategy() {")]
-    assert '_news_collect_material "$selected_news"' in news
     assert "${news_prompt_block}\n---" in news
     assert "$(_news_sourcing_rules)" in news
     context = (RADIO / "radio_news_context.sh").read_text(encoding="utf-8")

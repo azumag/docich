@@ -19,6 +19,7 @@ import sys
 import time
 from typing import Callable, Sequence
 import unicodedata
+from urllib.parse import urlsplit
 
 HERE = Path(__file__).resolve().parent
 for _path in (str(HERE), str(HERE.parents[1] / "src")):
@@ -176,6 +177,30 @@ def article_excerpt(text: str, headline: str) -> str:
     return "\n".join(picked)
 
 
+# 他媒体の記事を紹介しているだけのページの目印（例: 「Politico reports」「Read more at yahoo.com」）。
+_DIGEST = re.compile(
+    r"\bread (?:more|the (?:full|original) (?:story|article|report)) (?:at|on) |"
+    r"\boriginally (?:published|appeared) (?:at|on|in|by) |"
+    r"\b(?:Politico|Reuters|Bloomberg|AP|The Associated Press|Axios|CNBC|CNN|BBC|NBC News|CBS News|ABC News|"
+    r"(?:The )?(?:New York Times|Wall Street Journal|Washington Post|Guardian|Financial Times)) report(?:s|ed)\b|"
+    r"続き(?:は|を)[^。]{0,20}(?:元記事|配信元|提供元)|(?:元記事|引用元|情報源)\s*[:：]", re.I)
+
+
+def is_digest(text: str) -> bool:
+    """他媒体の記事の紹介・要約ページか。独立した取材としては数えない。"""
+    return bool(_DIGEST.search(" ".join(str(text or "").split())[:3000]))
+
+
+def is_reprint(left: str, right: str) -> bool:
+    """文面の大半が共通する転載か（10文字の並びの重なりで判定）。"""
+    def shingles(text: str) -> set[str]:
+        norm = re.sub(r"\W+", "", unicodedata.normalize("NFKC", text)).casefold()
+        return {norm[i:i + 10] for i in range(max(0, len(norm) - 9))}
+
+    a, b = shingles(left), shingles(right)
+    return bool(a and b) and len(a & b) >= 0.4 * min(len(a), len(b))
+
+
 _PAGE_DATE = re.compile(r"(20\d{2})\s*(?:年|[-/.])\s*(1[0-2]|0?[1-9])\s*(?:月|[-/.])\s*(3[01]|[12]\d|0?[1-9])(?!\d)")
 
 
@@ -201,7 +226,10 @@ def _related_items(title: str) -> list[dict]:
 
 def collect(headline: str, *, web: Callable = _web_items, related: Callable = _related_items,
             clock: Callable[[], float] = time.monotonic) -> tuple[str, list[str]]:
-    """(素材テキスト, 参照URL)。素材が取れなければ ("", [])。"""
+    """(素材テキスト, 参照URL)。素材が取れなければ ("", [])。
+
+    参照URLの件数は独立した記事の件数。転載は除き、紹介ページは独立記事が無いときだけ1件使う。
+    """
     title, _ = split_outlet(headline)
     title = title[:120]
     if not title:
@@ -222,6 +250,7 @@ def collect(headline: str, *, web: Callable = _web_items, related: Callable = _r
     articles: list[str] = []
     dates: list[str] = []
     urls: list[str] = []
+    digest: tuple[str, str, str] | None = None
     # 1社の記事だけに寄らないよう、2本そろうまで別の言い回しで検索し直す。
     first = [title, f"{title} 経緯 背景"] if _JA.search(title) else [title]
     rounds = [first] + [[other] for other in others[:2]]
@@ -235,14 +264,20 @@ def collect(headline: str, *, web: Callable = _web_items, related: Callable = _r
             print(f"article search failed: {type(exc).__name__}", file=sys.stderr)
             continue
         for item in items:
-            if item["url"] in urls or len(articles) >= MAX_ARTICLES:
+            host = urlsplit(item["url"]).hostname
+            if host in {urlsplit(url).hostname for url in urls} or len(articles) >= MAX_ARTICLES:
                 continue
             excerpt = article_excerpt(item["excerpt"], title)
-            if excerpt and excerpt not in articles:
+            if excerpt and is_digest(item["excerpt"]):
+                if digest is None or len(excerpt) > len(digest[0]):
+                    digest = (excerpt, page_date(item["excerpt"]), item["url"])
+            elif excerpt and not any(is_reprint(excerpt, other) for other in articles):
                 articles.append(excerpt)
                 dates.append(page_date(item["excerpt"]))
                 urls.append(item["url"])
 
+    if not articles and digest:
+        articles, dates, urls = [digest[0]], [digest[1]], [digest[2]]
     # 関連見出しは本文の事実を持たない補助。記事が1件も無ければ資料なしとして呼び出し側の代替経路へ渡す。
     if not articles:
         return "", []

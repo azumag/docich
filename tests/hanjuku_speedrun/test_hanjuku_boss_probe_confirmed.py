@@ -262,7 +262,7 @@ def test_a_chapter_12_entry_by_an_old_probed_wave_pins_nothing():
     assert not records(mem, 'boss_probe_confirmed')
 
 
-# Chapter 6 fixed its cell at the building anchor (824, 184) in v2066/v2067;
+# Chapter 6 fixed its cell at the building anchor (820, 176) in v2066/v2067;
 # a pin stored while the chapter still probed must not outlive the list.
 CH6_STALE_PIN = {'boss_probe_confirmed': 2, 'boss_probe_confirmed_cell': [482, 253],
                  'boss_step_probe': {STEP: 2}, 'boss_probe_rotation': {'6': 12}}
@@ -274,7 +274,7 @@ def test_a_stale_chapter_6_pin_no_longer_steers_boss_waves():
     assert chart.confirmed_boss_probe_cell(mem) is None
     # Departures and the boss_move recall resolve through the same aim
     # helpers, so both land on the fixed measured-entry cell.
-    assert N.boss_probe_cell(mem, 'ボス', STEP) == (824, 184)
+    assert N.boss_probe_cell(mem, 'ボス', STEP) == (820, 176)
     assert map_flow._aimed_probe(mem, 'ボス', STEP) == {}
     # The same stored pin still governs a chapter that probes.
     assert chart.confirmed_boss_probe_cell({**mem, 'chapter': 7}) == (482, 253)
