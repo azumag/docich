@@ -2842,17 +2842,21 @@ STRONG_MELEE_SCORE_TENTHS = 6
 
 
 def _strong_general_level_melee(cur):
-    """A strong attacker level on HP: the egg waits until the melee really hurts.
+    """A strong attacker level on HP with an eggless enemy: melee decides.
 
     g1841 2026-12-24 10:33: ゼウス 73/85 vs ポセイドン 73, an even 12-for-12
-    trade, spent his egg only because the enemy had two soldiers left. Burst
+    trade, spent his egg only because the enemy had two soldiers left. An enemy
+    who still holds an egg keeps the resource check before his clash. Burst
     damage, an enemy summon or 40% lost still open the rescue.
     """
     hp, enemy, start = (cur.get(k) for k in ('ally_hp', 'enemy_hp', 'start_ally_hp'))
     if (cur.get('side') == 'defense' or cur.get('ally') in (NAME, 'しゅじんこう')
             or cur.get('enemy') in chart.BOSSES.values() or cur.get('enemy') in reference.BOSS_GENERALS
             or cur.get('card_damage_rescue_needed') or cur.get('card_hp_unread')
-            or cur.get('card_summon_observed') or _summon_class_enemy(cur)
+            or cur.get('card_summon_observed') or cur.get('egg_battle') or _summon_class_enemy(cur)
+            or not (cur.get('enemy_egg_drop_confirmed') is True
+                    or enemy_egg_triggers(cur.get('enemy')).has_egg is False
+                    and cur.get('enemy_panel_egg_seen') is not True)
             or any(type(n) is not int or n <= 0 for n in (hp, enemy, start))
             or hp < STRONG_MELEE_MIN_HP or hp * 10 <= start * STRONG_MELEE_REMAINING_TENTHS
             or hp * 10 < enemy * 9):
