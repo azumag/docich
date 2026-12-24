@@ -249,6 +249,7 @@ KEY_OWNERSHIP = {
     'soldiers_seen_key': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # 同上キー
     'soldiers_seen_scope': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # 同上スコープ
     'story_scene': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 台本の会話場面(送り方を変える)
+    'site_camp_visit': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 四季王の城のそばの野営を迎えに行く移動
     'rta_marches': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 到着待ちの行軍(メニュー操作を控える)
     'rta_boss_open': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # ボス城の封印が解けた章
     'rta_shopped': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # 月一を終えた章
