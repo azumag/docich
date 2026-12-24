@@ -501,7 +501,36 @@ def _with_drop_card(mem, kit, general, defender):
     return kit
 
 
+def _filled(mem, order):
+    """The order's empty card slots filled as far as the ID sum (< 48) allows.
+
+    One army often fights twice: on the road, then at the castle. バトウラ left
+    with ミックミー and ころぼぐんだん (17+23), spent ミックミー on the road, dropped
+    ミモザ's egg with the other and then had nothing against her 66 HP, while 98
+    グリンボー (ID 5, 32 damage) stayed in stock (g1841 2026-12-25 02:09:26).
+    An order written without cards stays without.
+    """
+    from docich.hanjuku_speedrun import hanjuku_reference as reference
+    kit = list(order.get('cards') or ())
+    if (not kit or (mem.get('chapter') or 0) < FOLLOW_FROM or order.get('purpose') == 'move'
+            or chart.is_boss_castle(order.get('target'))):
+        return order
+    held = _stock(mem)
+    while len(kit) < CARRY_SLOTS:
+        total = sum(reference.ALL_CARD_IDS.get(card, 99) for card in kit)
+        card = next((card for card in SLOT_FILLERS if (held.get(card) or 0) > kit.count(card)
+                     and total + reference.ALL_CARD_IDS[card] < reference.ENEMY_EGG_CARD_ID_SUM
+                     and not (card == 'クースカン' and card in kit)
+                     and reference.card_carry_allowed(card, order.get('general'))), None)
+        if card is None:
+            break
+        kit.append(card)
+    return {**order, 'cards': kit}
+
+
 CARRY_SLOTS = 3
+# Strongest against a general first; the last two are light enough for any kit.
+SLOT_FILLERS = ('ミックミー', 'クースカン', 'グリンボー', 'ブラッキー')
 # IDs 13+17+17 = 47: one more and the enemy opens with his egg. By the owner's
 # sheet it wipes a general of up to 69 HP together with his soldiers.
 STRONG_CASTLE_KIT = ('クースカン', 'ミックミー', 'ミックミー')
@@ -871,6 +900,8 @@ def arrange(mem, candidates, request) -> dict:
         rest = [o for o in rest if o.get('purpose') == 'move']
     if param(mem, 'bare', False):
         rest = [o if chart.is_boss_castle(o.get('target')) else {**o, 'cards': []} for o in rest]
+    else:
+        sends, rest = [_filled(mem, o) for o in sends], [_filled(mem, o) for o in rest]
     kings = _king_wave(mem, garrison)
     if kings:
         named = {o['general'] for o in kings}

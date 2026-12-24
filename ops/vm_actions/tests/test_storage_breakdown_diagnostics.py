@@ -1491,7 +1491,7 @@ class StorageSummaryTests(unittest.TestCase):
 
         pattern = artifact_scanner.DIRECT_RE.pattern
         start = pattern.index("(broadcast-yield-test")
-        suffix = "-[A-Za-z0-9]{6}"
+        suffix = "-[a-z0-9_]{8}"
         end = pattern.index(suffix, start) + len(suffix)
         ephemeral = pattern[start:end]
         helper = (ROOT / "ops" / "vm_actions" / "storage_reclaim_staged.sh").read_text()
@@ -2117,6 +2117,7 @@ class SysTmpReclaimPrecandidateTests(unittest.TestCase):
         self.write("broadcast-yield-test-a1B2c3/data.bin", 1000)
         self.write("docich-shared-overlay-Z9y8x7/data.bin", 1000)
         self.write("soren91-session-shots-a1B2c3/data.bin", 1000)
+        self.write("legacy-soviet-now-abc123_x/data.bin", 1000)
         self.write("docich-radio-abc123_x/data.bin", 1000)
         self.write("sudachi-venv/data.bin", 1000)
         self.write("pytest-abc-venv/data.bin", 1000)
@@ -2135,15 +2136,15 @@ class SysTmpReclaimPrecandidateTests(unittest.TestCase):
 
         self.assertTrue(result["scan_complete"])
         self.assertEqual(result["reference_gate"], "required")
-        self.assertEqual(result["count"], 13)
-        self.assertEqual(result["delete_count"], 10)
+        self.assertEqual(result["count"], 14)
+        self.assertEqual(result["delete_count"], 11)
         self.assertEqual(result["compress_count"], 3)
         self.assertGreater(result["allocated_bytes"], 0)
         families = result["families"]
         self.assertEqual(families["devin_overflow"]["count"], 1)
         self.assertEqual(families["evaluation_artifact"]["count"], 1)
         self.assertEqual(families["tsuitate_work"]["count"], 1)
-        self.assertEqual(families["test_artifact"]["count"], 4)
+        self.assertEqual(families["test_artifact"]["count"], 5)
         self.assertEqual(families["reproducible_env"]["count"], 1)
         self.assertEqual(families["pytest_run"]["count"], 1)
         self.assertEqual(families["cache_file"]["count"], 1)
@@ -2153,7 +2154,7 @@ class SysTmpReclaimPrecandidateTests(unittest.TestCase):
         encoded = json.dumps(result)
         for identity in (
             "vmops-gw-abc", "broadcast-yield-test", "docich-shared-overlay",
-            "soren91-session-shots",
+            "soren91-session-shots", "legacy-soviet-now",
             "docich-radio-abc123_x", "sudachi-venv", "exp-loose.json",
             "decisions-123r.jsonl", "devin-overflows-abc", "content.txt",
             "tsuitate-exp", "foo.json", str(self.sys_tmp),
