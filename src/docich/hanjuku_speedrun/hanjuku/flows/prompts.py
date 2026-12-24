@@ -409,8 +409,8 @@ def _bijin_hold_fallback(screen: Screen, mem, guard, gold):
 
 BIJIN_HAIR = ((255, 189, 82), (189, 113, 32))   # her blond hair, light and shade
 BIJIN_HAIR_MIN = (10, 20)                       # measured 27-44 / 62-78 pixels, every other frame 0
-BIJIN_PAGE_SETTLED = 2      # repeats of one page before A may turn it
-BIJIN_PACE_MAX = 12         # observations without an A before one is sent anyway
+BIJIN_TURN_WAIT_MS = 40     # as in the menu batches
+BIJIN_TURN_GAP_MS = 250     # between the two page turns of one observation
 
 
 def bijin_on_stage(frame) -> bool:
@@ -432,40 +432,29 @@ def bijin_on_stage(frame) -> bool:
 
 
 def bijin_pace_step(screen: Screen, mem, *, visitor=False):
-    """Turn 美女's pages only once they stopped changing.
+    """Turn 美女's pages at once, with the cursor already on the wanted answer.
 
-    g1841 2026-12-24 09:02:18-09:02:25: an A went out on every observation
-    while her line was still being drawn. The choice opened between the
-    observation and the press, so the A took its default うんデヘヘ! and neither
-    the request nor the choice was ever read.
+    A choice can open between the observation and the press; a bare A then took
+    the default うんデヘヘ! (g1841 2026-12-24 09:02). Waiting for each page to
+    settle avoided that at 9-10 s a page (2026-12-25 02:10:52-02:11:14). The
+    refusal is always the lower row, and Down does nothing on a page of speech,
+    so Down+A turns a page and refuses a choice that has just opened.
     """
     if (not visitor or _flow(mem).get('month_sub')
             or screen.kind not in ('text', 'unknown', 'yes_no')):
         mem.pop('bijin_pace', None)
         return None
-    # The audience right of the message panel reads as unknown glyphs (x=248).
-    page = '\n'.join(''.join(char for x, char in line.cells if x < 240)
-                     for line in screen.lines if line.y >= 128).strip()
-    pace = mem.get('bijin_pace')
-    if not isinstance(pace, dict):
-        pace = {'page': None, 'same': 0, 'waits': 0}
-        _record(mem, 'bijin_on_stage', screen=screen.kind, observed_metric={'text': page[-80:]},
-                reason='美女が舞台にいるため、文字が止まるまでAを送らず選択肢を待つ')
-    pace['same'] = int(pace['same']) + 1 if page == pace['page'] else 0
-    pace['page'], pace['waits'] = page, int(pace['waits']) + 1
-    mem['bijin_pace'] = pace
-    settled = (page and pace['same'] >= BIJIN_PAGE_SETTLED
-               and pace.get('sent') != page)
-    if settled or pace['waits'] >= BIJIN_PACE_MAX:
-        # A settled page is pressed only once: if the turn fails the input was
-        # dropped, and the slow `waits` exhaustion (not the quick settle path)
-        # is what retries it. Pressing the same settled page again after a few
-        # observations re-opens the g1841 race -- the choice can appear between
-        # the observation and the press and take the press as its default.
-        pace['sent'] = page
-        pace['same'], pace['waits'] = -1, 0
-        return [pad('a')]
-    return []
+    gold = _bijin_gold(screen)
+    accept = gold is not None and gold >= BIJIN_MIN_GOLD and not _level_capped(mem)
+    if not isinstance(mem.get('bijin_pace'), dict):
+        mem['bijin_pace'] = {'accept': accept}
+        _record(mem, 'bijin_on_stage', screen=screen.kind,
+                observed_metric={'text': screen.text[-80:], 'gold': gold, 'accept': accept},
+                reason='美女の会話を送る。断る時は選択肢が急に開いても断りを選ぶよう下+Aで送る')
+    if accept:
+        return [pad('a')]        # her upper row, the default, is the wanted one
+    turn = [pad('down'), {'type': 'wait', 'ms': BIJIN_TURN_WAIT_MS}, pad('a')]
+    return [*turn, {'type': 'wait', 'ms': BIJIN_TURN_GAP_MS}, *turn]
 
 
 def bijin_guard_step(screen: Screen, mem, *, phase=None, visitor=False):
