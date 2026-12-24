@@ -736,6 +736,11 @@ class StorageBreakdownTests(unittest.TestCase):
         self.assertEqual(row["referenced_trees"], 1)
         self.assertEqual(row["process_scope"], "same_user")
         self.assertTrue(row["scan_complete"])
+        self.assertEqual(row["scan_processes"], 1)
+        self.assertEqual(row["scan_same_user_processes"], 1)
+        self.assertEqual(row["scan_foreign_processes"], 0)
+        self.assertEqual(row["scan_cmdline_errors"], 0)
+        self.assertEqual(row["scan_fd_cap_exceeded"], 0)
         feature = census["other_dir_tail_features"]["python_tempfile_8"]
         self.assertEqual(feature["same_user_trees"], 2)
         self.assertEqual(feature["same_user_allocated_bytes"], feature["allocated_bytes"])
@@ -767,10 +772,11 @@ class StorageBreakdownTests(unittest.TestCase):
         (process / "cmdline").write_bytes(b"python\0" + os.fsencode(root) + b"\0")
         root_bytes = os.fsencode(root)
 
+        foreign_stats = {}
         foreign_refs, foreign_complete = collector._sys_tmp_reference_scan(
             [root_bytes], proc_root=proc, max_proc_fds=100,
             own_pid=os.getpid(), euid=os.geteuid() + 1,
-            same_user_only=True)
+            same_user_only=True, stats=foreign_stats)
         same_refs, same_complete = collector._sys_tmp_reference_scan(
             [root_bytes], proc_root=proc, max_proc_fds=100,
             own_pid=os.getpid(), euid=os.geteuid(),
@@ -778,6 +784,33 @@ class StorageBreakdownTests(unittest.TestCase):
 
         self.assertEqual((foreign_refs, foreign_complete), (set(), True))
         self.assertEqual((same_refs, same_complete), ({root_bytes}, True))
+        self.assertEqual(foreign_stats["processes_seen"], 1)
+        self.assertEqual(foreign_stats["foreign_processes"], 1)
+        self.assertEqual(foreign_stats["same_user_processes"], 0)
+
+    def test_reference_scan_fd_cap_is_counted_as_fixed_incomplete_reason(self):
+        sys_tmp = self.base / "tmp"
+        root = sys_tmp / "probe-one-abc12345"
+        self.write(root / "data.json", 256)
+        proc = self.base / "proc"
+        process = proc / "1234"
+        fd_dir = process / "fd"
+        fd_dir.mkdir(parents=True)
+        (process / "cmdline").write_bytes(b"python\0")
+        for fd in range(4):
+            os.symlink("/dev/null", fd_dir / str(fd))
+        stats = {}
+
+        refs, complete = collector._sys_tmp_reference_scan(
+            [os.fsencode(root)], proc_root=proc, max_proc_fds=2,
+            own_pid=os.getpid(), euid=os.geteuid(),
+            same_user_only=True, stats=stats)
+
+        self.assertEqual(refs, set())
+        self.assertFalse(complete)
+        self.assertEqual(stats["fd_cap_exceeded"], 1)
+        self.assertEqual(stats["fds_seen"], 3)
+        self.assertEqual(stats["same_user_processes"], 1)
 
     def test_sys_tmp_root_json_name_features_are_fixed_shapes_without_identity(self):
         sys_tmp = self.base / "tmp"
@@ -2087,8 +2120,17 @@ class StorageSummaryTests(unittest.TestCase):
                     "python_tempfile_8": {
                         "trees": 2, "allocated_bytes": 500000,
                         "referenced_trees": 1, "referenced_allocated_bytes": 300000,
-                        "scan_complete": True,
+                        "scan_complete": False,
                         "process_scope": "same_user",
+                        "scan_processes": 10,
+                        "scan_same_user_processes": 4,
+                        "scan_foreign_processes": 6,
+                        "scan_stat_errors": 1,
+                        "scan_cmdline_errors": 2,
+                        "scan_cwd_errors": 3,
+                        "scan_fd_errors": 4,
+                        "scan_fds": 123,
+                        "scan_fd_cap_exceeded": 1,
                     },
                     "node_mkdtemp_6": {
                         "trees": 99, "allocated_bytes": 999999999,
@@ -2256,12 +2298,21 @@ class StorageSummaryTests(unittest.TestCase):
         self.assertIn("sys_tmp_tail_feature_omitted=0", context)
         self.assertIn("sys_tmp_tail_reference1=python_tempfile_8", context)
         self.assertIn("sys_tmp_tail_reference1_scope=same_user", context)
-        self.assertIn("sys_tmp_tail_reference1_complete=1", context)
+        self.assertIn("sys_tmp_tail_reference1_complete=0", context)
         self.assertIn("sys_tmp_tail_reference1_trees=2", context)
         self.assertIn("sys_tmp_tail_reference1_bytes=500000", context)
         self.assertIn("sys_tmp_tail_reference1_referenced_trees=1", context)
         self.assertIn("sys_tmp_tail_reference1_referenced_bytes=300000", context)
         self.assertIn("sys_tmp_tail_reference1_unreferenced_trees=1", context)
+        self.assertIn("sys_tmp_tail_reference1_scan_processes=10", context)
+        self.assertIn("sys_tmp_tail_reference1_scan_same_user_processes=4", context)
+        self.assertIn("sys_tmp_tail_reference1_scan_foreign_processes=6", context)
+        self.assertIn("sys_tmp_tail_reference1_scan_stat_errors=1", context)
+        self.assertIn("sys_tmp_tail_reference1_scan_cmdline_errors=2", context)
+        self.assertIn("sys_tmp_tail_reference1_scan_cwd_errors=3", context)
+        self.assertIn("sys_tmp_tail_reference1_scan_fd_errors=4", context)
+        self.assertIn("sys_tmp_tail_reference1_scan_fds=123", context)
+        self.assertIn("sys_tmp_tail_reference1_scan_fd_cap_exceeded=1", context)
         self.assertIn("sys_tmp_tail_reference_ranked=1", context)
         self.assertIn("sys_tmp_tail_reference_omitted=0", context)
         self.assertNotIn("node_mkdtemp_6", context.split("sys_tmp_tail_reference", 1)[1])
