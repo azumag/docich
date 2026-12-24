@@ -598,9 +598,10 @@ def test_generals_who_have_not_arrived_do_not_stop_the_hiring():
                     'count': total, 'scope': [chapter, '4-6'], 'identity': RUN, 'tick': 4990}}
     assert economy._recruit_headcount(country(21))[:2] == (21, True)
     assert economy._serving_headcount(country(21))[0] == 2
-    assert economy._recruit_sufficient(country(21)) is False
+    # Owner 2026-12-24: twenty in all, located or not.
+    assert economy._recruit_sufficient(country(21)) is True
+    assert economy._recruit_target(country(18)) == 4
     # The game's limit counts everyone, so only the free places are asked for.
-    assert economy._recruit_target(country(MAX_GENERALS - 1)) <= 3
     assert economy._recruit_sufficient(country(MAX_GENERALS)) is True
     # One or two missing names are bookkeeping, not an army on its way.
     assert economy._serving_headcount(country(4))[0] == 4
