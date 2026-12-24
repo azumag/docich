@@ -835,6 +835,33 @@ _RECAP_OWNER_TEST_NEW_PATCH = r'''def test_recap_matches_owner_report_case_and_d
 #: contract as :data:`SOURCE_PATCHES`: the exact count is checked so an
 #: upstream change is an error instead of a silent miss.
 TEST_SOURCE_PATCHES: dict[str, tuple[tuple[str, str, int], ...]] = {
+    # The speedrun copy keeps chapter 5 chart-driven (SOURCE_PATCHES on
+    # hanjuku_chart.py), so the copied mechanical-path fixtures retarget
+    # their chapter-5 scenarios to chapter 7, which stays mechanical.
+    'tests/test_hanjuku_boss_wave_double.py': (
+        ("    assert not chart.speedrun_enabled(5)\n",
+         "    assert not chart.speedrun_enabled(7)\n", 1),
+        ("HOME5 = chart.home_castle(5)\n",
+         "HOME5 = chart.home_castle(7)\n", 1),
+        ("BOSS5 = chart.boss_castle(5)\n",
+         "BOSS5 = chart.boss_castle(7)\n", 1),
+        ("ORDINARY5 = [c for c in chart.castles(5) if c != BOSS5]\n",
+         "ORDINARY5 = [c for c in chart.castles(7) if c != BOSS5]\n", 1),
+        ("STAFFED5 = 'カルーン'\n",
+         "STAFFED5 = 'ベンゴディ'\n", 1),
+        ("'chapter': 5,", "'chapter': 7,", 5),
+    ),
+    'tests/test_hanjuku_mechanical_conquest.py': (
+        ("    assert chart.orders(5) == () and len(chart.measured_orders(5)) > 0\n",
+         "    assert chart.orders(6) == () and len(chart.measured_orders(6)) > 0\n", 1),
+        ("    # Chapter 4 (boss sites) still takes its boss orders from the chart; chapter 9\n"
+         "    # (moving boss, single road) runs mechanically along chart.CORRIDORS.\n"
+         "    assert chart.speedrun_enabled(4) and not chart.speedrun_enabled(9)\n",
+         "    # Chapters 4 (boss sites) and 5 (situation rules) take their orders from\n"
+         "    # the chart; chapter 9 (moving boss, single road) runs mechanically along chart.CORRIDORS.\n"
+         "    assert chart.speedrun_enabled(4) and chart.speedrun_enabled(5)\n"
+         "    assert not chart.speedrun_enabled(9)\n", 1),
+    ),
     'tests/test_hanjuku_commentary_evidence.py': (
         ("    assert 'メガパタの一覧確認' in text and 'ピオーネ→ドンダム' in text\n",
          "    assert 'メガパタの一覧確認' in text and 'ピオーネ→ドンダム' in text\n"
@@ -1899,6 +1926,26 @@ _BOT_VERSION_PATCH_RE = re.compile(
 # Each entry is (exact source text, replacement, expected occurrences); a
 # mismatch is an error, so a change in the original is noticed, not skipped.
 SOURCE_PATCHES: dict[str, tuple[tuple[str, str, int], ...]] = {
+    # The speedrun copy keeps chapter 5 chart-driven: RULES[5] was verified
+    # on the measured-orders path (chart_adjust_request records), while the
+    # normal corner's mechanical default must not change.  Chapter 4's entry
+    # is shared because mechanical planning cannot address its boss sites.
+    'src/docich/hanjuku_chart.py': (
+        ("# Chapter 4 (four boss sites) has no generic boss castle, so its boss assault\n"
+         "# still comes from the chart. Chapter 9 (a moving boss, a single road) runs\n"
+         "# mechanically along ``CORRIDORS``; its boss cell is the Y-view skull.\n"
+         "# DOCICH_HANJUKU_SPEEDRUN_CHART=1 restores the chart everywhere.\n"
+         "SPEEDRUN_CHART_ENV = 'DOCICH_HANJUKU_SPEEDRUN_CHART'\n"
+         "CHART_ONLY_CHAPTERS = frozenset({4})\n",
+         "# Chapter 4 (four boss sites) has no generic boss castle, so its boss assault\n"
+         "# still comes from the chart. Chapter 5's situation rules were verified\n"
+         "# on the chart-driven path, so its measured orders drive the run too.\n"
+         "# Chapter 9 (a moving boss, a single road) runs mechanically along\n"
+         "# ``CORRIDORS``; its boss cell is the Y-view skull.\n"
+         "# DOCICH_HANJUKU_SPEEDRUN_CHART=1 restores the chart everywhere.\n"
+         "SPEEDRUN_CHART_ENV = 'DOCICH_HANJUKU_SPEEDRUN_CHART'\n"
+         "CHART_ONLY_CHAPTERS = frozenset({4, 5})\n", 1),
+    ),
     'src/docich/hanjuku_commentary.py': (
         ("import json\nimport re\nfrom pathlib import Path\n",
          "import json\nimport math\nimport re\nfrom pathlib import Path\n", 1),
