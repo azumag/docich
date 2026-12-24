@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from typing import Callable, Literal
 
 from .actions import Action
-from .nethack_exploration import MOVE_KEYS, NethackExplorer, visible_safe_step
+from .nethack_exploration import DOMESTIC_PET_GLYPHS, MOVE_KEYS, NethackExplorer, visible_safe_step
 from .nethack_observation import NethackObservation
 
 
@@ -96,6 +96,7 @@ def decline_prompt(obs: NethackObservation) -> str | None:
     for intent, pattern in (
         ("decline_save", r"Really save\?\s*\[yn\](?:\s*\(n\))?"),
         ("decline_attack", r"Really attack(?: [^?\[\]\r\n]+)?\?\s*\[yn\](?:\s*\(n\))?"),
+        ("decline_burden", r"You have (?:a little trouble|much trouble|extreme difficulty) (?:lifting|removing)[^?\[\]\r\n]*\.\s+Continue\?\s*\[ynq\](?:\s*\(n\))?"),
     ):
         if re.fullmatch(pattern, obs.message.strip(), re.IGNORECASE):
             return intent
@@ -181,6 +182,74 @@ def severe_status_recovery_action(obs: NethackObservation) -> Action | None:
 
 # Status conditions that dominate movement and trigger the reviewed prayer (#759).
 SEVERE_CONDITIONS = frozenset({"Sick", "FoodPois", "Ill", "Slime", "Strngl", "Stone", "TermIll"})
+# NetHack treats Weak-or-worse hunger and critically low HP as major prayer
+# troubles (pray.c: uhs >= WEAK; critically_low_hp). ``Fainted`` itself is an
+# unconscious state: input then has no reliable effect, so wait for the hero
+# to regain consciousness instead of typing into it.
+PRAYER_HUNGER_CONDITIONS = frozenset({"Weak", "Fainting", "Starved"})
+
+
+def critically_low_hp_for_prayer(obs: NethackObservation) -> bool:
+    hp = obs.vitals.hp
+    hp_max = obs.vitals.hp_max
+    if hp is None or hp_max is None or hp <= 0 or hp_max <= 0:
+        return False
+    # critically_low_hp in NetHack 3.6/5.x: hp <= 5, or hp * divisor <=
+    # maxhp after maxhp is capped at 15 times the experience level. The
+    # divisor rises with experience rank (5 at XL1-5, then 6/7/8/9).
+    level = obs.vitals.experience_level or 1
+    if level <= 5:
+        divisor = 5
+    elif level <= 13:
+        divisor = 6
+    elif level <= 21:
+        divisor = 7
+    elif level <= 29:
+        divisor = 8
+    else:
+        divisor = 9
+    capped_max = min(hp_max, 15 * level)
+    return hp <= 5 or hp * divisor <= capped_max
+
+
+def prayer_major_trouble(obs: NethackObservation) -> bool:
+    return (
+        _has_any(obs, SEVERE_CONDITIONS)
+        or _has_any(obs, PRAYER_HUNGER_CONDITIONS)
+        or critically_low_hp_for_prayer(obs)
+    )
+
+
+def low_hp_prayer_emergency(obs: NethackObservation) -> bool:
+    """HP low enough that spending the invisible prayer timeout is justified.
+
+    NetHack may already classify HP 4/16 or 5/16 as a major trouble, but an
+    immediate prayer then would pre-empt fighting, fleeing, or a healing item
+    in many survivable fights. The production trigger is stricter: single-digit
+    percentage HP, or three-or-fewer HP where one more early-game hit can kill.
+    """
+    hp = obs.vitals.hp
+    hp_max = obs.vitals.hp_max
+    if hp is None or hp_max is None or hp <= 0 or hp_max <= 0:
+        return False
+    return hp <= 3 or hp * 10 <= hp_max
+
+
+def survival_prayer_needed(obs: NethackObservation) -> bool:
+    # Initial prayer timeout is exactly 300 in NetHack 3.6.7 (u_init.c) and
+    # decrements once per game turn. Hunger cannot naturally reach Weak before
+    # that in a normal new game, but a synthetic/partial frame should not make
+    # us spend a certainly-still-running timeout on it. Low-HP emergencies are
+    # exempt: if the next hit can kill, even a risky prayer is better than no
+    # survival action.
+    hunger_ready = _has_any(obs, PRAYER_HUNGER_CONDITIONS) and (
+        obs.vitals.turn is None or obs.vitals.turn > 300
+    )
+    return (
+        _has_any(obs, SEVERE_CONDITIONS)
+        or hunger_ready
+        or low_hp_prayer_emergency(obs)
+    )
 
 
 class NethackLayeredPolicy:
@@ -314,8 +383,28 @@ class NethackLayeredPolicy:
                 reason="adjacent creature glyph is visible but hostility is unknown",
             )
 
-        step = self.explorer.plan_step(obs)
+        # Domestic pets are movable routing exceptions: strict pet-free routes
+        # stay preferred, but a corridor whose only forward path the pet sits
+        # in is a real route -- one ordinary bump displaces the pet. Without
+        # this the explorer reverse-pathed away while the contact layer bumped
+        # the pet forward, locking validation val6-b into an 85-swap corridor
+        # oscillation.
+        step = self.explorer.plan_step(obs, movable_glyphs=DOMESTIC_PET_GLYPHS)
         if step is not None:
+            if step.target_glyph in DOMESTIC_PET_GLYPHS:
+                # The exploration route passes through a pet: the first step
+                # onto its tile is never a normal move (that tile is not safe
+                # terrain), it is the reviewed ordinary bump that displaces
+                # the pet or trades places in the corridor.
+                return PolicyDecision(
+                    layer="midlevel",
+                    intent="bump_creature",
+                    reason=(
+                        "pass through or engage the creature blocking the reviewed route; "
+                        f"visible target {step.target} glyph={step.target_glyph!r}"
+                    ),
+                    actions=(Action(type="text", text=step.key),),
+                )
             return PolicyDecision(
                 layer="midlevel",
                 intent="explore_step",
@@ -450,14 +539,19 @@ def rest_action_for_hold(
 STEP_OUT_INTENTS = REST_HOLD_INTENTS | REST_EMERGENCY_INTENTS | {"assess_contact", "seek_food", "food_acquisition"}
 
 
-def step_out_of_hold(decision: PolicyDecision, obs: NethackObservation, explorer) -> Action | None:
+def step_out_of_hold(
+    decision: PolicyDecision,
+    obs: NethackObservation,
+    explorer,
+    movable_glyphs: frozenset[str] = frozenset(),
+) -> Action | None:
     """One reviewed move to break a frozen no-action state, else ``None``.
 
     Used after rest declined or for Hungry exploration: a decision that produced no
     action, with a uniquely visible player and no prompt, where the explorer
-    can still name a safe step.  ``food_emergency`` and
-    ``inspect_screen`` are excluded -- moving cannot help hunger, and without a
-    unique player glyph there is nothing to plan from.  Severe status
+    can still name a safe step.  ``inspect_screen`` is excluded -- without a
+    unique player glyph there is nothing to plan from. ``Fainted`` is the
+    unconscious food tier and stays excluded; severe status
     (``status_emergency``/``status_recovery``) is also excluded -- it has
     its own reviewed recovery action.
     """
@@ -466,11 +560,18 @@ def step_out_of_hold(decision: PolicyDecision, obs: NethackObservation, explorer
         or obs.prompt != "none"
         or obs.player is None
         or decision.intent not in STEP_OUT_INTENTS
-        or _has_any(obs, NethackLayeredPolicy._SEVERE_CONDITIONS | NethackLayeredPolicy._FOOD_EMERGENCY | NethackLayeredPolicy._MOVEMENT_IMPAIRING)
+        or "Fainted" in obs.conditions
+        or _has_any(obs, NethackLayeredPolicy._SEVERE_CONDITIONS | NethackLayeredPolicy._MOVEMENT_IMPAIRING)
     ):
         return None
-    step = explorer.plan_step(obs)
-    if step is None or not visible_safe_step(obs, step.key, getattr(explorer, "opened_doors", frozenset())):
+    if movable_glyphs:
+        step = explorer.plan_step(obs, movable_glyphs=movable_glyphs)
+    else:
+        step = explorer.plan_step(obs)
+    if step is None or (
+        not visible_safe_step(obs, step.key, getattr(explorer, "opened_doors", frozenset()))
+        and step.target_glyph not in movable_glyphs
+    ):
         return None
     return Action(type="text", text=step.key)
 

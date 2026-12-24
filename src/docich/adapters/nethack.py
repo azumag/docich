@@ -51,6 +51,12 @@ from .cli_game import (
 
 DEFAULT_PLAYER_NAME = "docich"
 DEFAULT_SAVE_DIR = Path("/var/games/nethack/save")
+NETHACK_OPTIONS_FILE = "nethackrc"
+NETHACK_OPTIONS_TEXT = """OPTIONS=time,autopickup,pickup_types:$%,role:Valkyrie,race:human,gender:female,align:lawful
+AUTOPICKUP_EXCEPTION="> corpse"
+AUTOPICKUP_EXCEPTION="<lichen corpse"
+AUTOPICKUP_EXCEPTION="<lizard corpse"
+"""
 BOUNDARY_RESULT_FILENAME = "nethack_boundary.json"
 BOUNDARY_DIAG_FILENAME = "nethack_boundary_diag.json"
 # #1015: bounded, sanitized observation for a refused cancel / timed-out save
@@ -292,10 +298,37 @@ class NethackCoordinatorAdapter(CliCoordinatorAdapter):
             raise AdapterError("NetHack corner はwizard/explore modeを使用できません")
         return [*command, "-u", self.player_name]
 
+    def _options_path(self) -> Path:
+        return self.spec.runtime_dir / NETHACK_OPTIONS_FILE
+
+    def _write_options_file(self) -> None:
+        # AUTOPICKUP_EXCEPTION is a config-file statement, not a comma-separated
+        # OPTIONS token, so it cannot be represented in the NETHACKOPTIONS value
+        # itself. NetHack accepts an absolute filename in that environment
+        # variable; keep the generated file inside this runtime directory.
+        self.spec.runtime_dir.mkdir(parents=True, exist_ok=True)
+        path = self._options_path()
+        path.write_text(NETHACK_OPTIONS_TEXT, encoding="utf-8")
+        os.chmod(path, 0o600)
+
+    def materialize_runtime(self, deadline: float, cancel) -> None:
+        self._write_options_file()
+        super().materialize_runtime(deadline, cancel)
+
     def _game_session_env(self) -> dict[str, str]:
         # NetHack hides the turn counter unless the time option is enabled;
         # turn-driven progress and watchdog logic depend on the visible T: field.
-        return {"NETHACKOPTIONS": "time"}
+        # Restrict autopickup to gold/comestibles: unrestricted pickup collects
+        # rocks, weapons and armour, quickly making an early hero too encumbered
+        # to fight or flee. ``pickup_thrown`` (on by default) still recovers the
+        # hero's own missiles even though weapons are excluded here. The config
+        # file then excludes ordinary corpses (notably deadly cockatrice corpses)
+        # while keeping non-rotting lichen/lizard corpses. Past runs repeatedly
+        # starved as foodless Wizards or died in melee as weak roles; fix a
+        # lawful Valkyrie through NetHack's normal character options: she starts
+        # with food, armor and a melee weapon rather than depending on a
+        # favourable random role.
+        return {"NETHACKOPTIONS": str(self._options_path())}
 
     def _xterm_command(self) -> list[str]:
         if self.presentation_mode != "tiles":

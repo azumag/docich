@@ -280,6 +280,23 @@ def _prompt_kind(message: str, *, may_wrap: bool) -> str:
     return "none"
 
 
+def _looks_like_status_attributes(line: str) -> bool:
+    """True for the status block's name/attributes row (``St:``/``Dx:`` ...).
+
+    The tty status block is two rows: the name and attribute row sits directly
+    above the HP/Dlvl row. Only the HP row carries the fields
+    :func:`_looks_like_status` requires, so without this check the attribute
+    row is mistaken for the bottom map row. Its letters (``S``, ``D``, ``C``,
+    ``I``, ``W``, ``h`` ...) then parse as creature glyphs -- harness val5-a
+    spent 840 iterations bumping a phantom ``creature`` that was really the
+    ``I`` of ``In:9`` one row below the hero standing on the last map row.
+    """
+    return bool(
+        re.search(r"(?<![A-Za-z])St:\d", line)
+        and re.search(r"(?<![A-Za-z])Dx:\d", line)
+    )
+
+
 def _looks_like_status(line: str) -> bool:
     """True when a row carries NetHack's fixed status fields.
 
@@ -352,6 +369,11 @@ def normalize_tty(
     ]
     if status_indexes:
         first_status = min(status_indexes)
+        # The attributes row (name, St/Dx/Co/In/Wi/Ch, alignment) sits directly
+        # above the HP row and carries neither HP nor Dlvl; include it in the
+        # status block explicitly or its letters leak into the bottom map row.
+        if first_status > 1 and _looks_like_status_attributes(lines[first_status - 1]):
+            first_status -= 1
         # Every non-blank row from the first status row down belongs to the
         # status block (it can span multiple rows, e.g. conditions on the next
         # line). The map is the rows between the message and the status block.
@@ -433,15 +455,52 @@ def normalize_tty(
         index for index in range(2, pager_end)
         if re.fullmatch(r"(?:[ .|+#-]* )?--More--", lines[index].strip())
     ), None)
+    # A recognized floor listing is generated text wherever it sits, and its
+    # marker can share the row with arbitrary terrain/item glyphs (validation
+    # val7-a: "|......<..|  --More--" beside the stairs). The strict scan
+    # above deliberately stays conservative for unrecognized pages, so the
+    # listing uses row-end detection of its own.
+    loose_marker_row = next((
+        index for index in range(2, pager_end)
+        if lines[index].rstrip().endswith("--More--")
+    ), None)
     # The standard legacy intro heading ends in ':', which otherwise denotes
     # an unknown input prompt. Recognize this one upstream dat/quest.lua page
     # by its complete heading and creation-story anchors, not by punctuation
     # alone. A question/selection anywhere in that page still blocks it.
     # The page ends at its marker. The remaining dungeon/status glyphs below
     # it are not prose (notably armor '[' and the player attribute heading).
+    floor_heading = re.compile(r"(?:Other things|Things) that (?:are|you feel) here:$")
+    floor_page = lines[1:loose_marker_row] if loose_marker_row is not None else []
+    floor_listing = (
+        re.fullmatch(
+            r"(?:Other things|Things) that (?:are|you feel) here:", message.strip()
+        ) is not None
+        or any(
+            floor_heading.fullmatch(row.strip())
+            for row in floor_page
+        )
+    )
+    floor_has_input = any(
+        _prompt_kind(row.strip(), may_wrap=False) != "none"
+        for row in floor_page
+        if not floor_heading.fullmatch(row.strip())
+    )
+    if (
+        loose_marker_row is not None
+        and floor_listing
+        and not floor_has_input
+        and prompt in ("none", "unknown")
+    ):
+        prompt = "more"
     intro_rows = lines[1:marker_row] if marker_row is not None else []
+    # The floor-listing heading itself ends in ':' and would otherwise count
+    # as input prompt evidence. It is generated text wherever the overlay
+    # places it (row zero or deeper), so exclude it before scanning the page.
     page_has_input = any(
-        _prompt_kind(row.strip(), may_wrap=False) != "none" for row in intro_rows
+        _prompt_kind(row.strip(), may_wrap=False) != "none"
+        for row in intro_rows
+        if not floor_heading.fullmatch(row.strip())
     )
     legacy_intro = (
         re.fullmatch(r"It is written in the Book of [A-Za-z][A-Za-z '\-]{0,47}:", message.strip())
@@ -451,7 +510,7 @@ def normalize_tty(
     if marker_row is not None and page_has_input and prompt == "none":
         prompt = "unknown"
     if (marker_row is not None and not page_has_input
-            and (prompt == "none" or (prompt == "unknown" and legacy_intro))):
+            and (prompt == "none" or (prompt == "unknown" and (legacy_intro or floor_listing)))):
         prompt = "more"
 
     return NethackObservation(

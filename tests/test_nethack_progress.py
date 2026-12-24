@@ -63,6 +63,14 @@ def act(agent, text, *, canonical=None):
     return [action.text if action.type == "text" else action.key for action in actions]
 
 
+def act_after_noitem_probe(agent, text):
+    keys = act(agent, text)
+    if keys == ["i"]:
+        assert act(agent, CORPSE_LISTING) == ["Escape"]
+        return act(agent, text)
+    return keys
+
+
 def test_reported_generation_252_diagonal_only_escape():
     # Attachment's public evidence: player (40,14), HP 4/16, adjacent ':' and
     # feline, with '#' only southeast. No production state/credentials needed.
@@ -71,9 +79,9 @@ def test_reported_generation_252_diagonal_only_escape():
     assert obs.player == (40, 14)
     assert obs.visible_neighbors() == (" ", ":", " ", " ", " ", " ", "f", "#")
     agent = brain()
-    assert act(agent, text) == ["n"]
+    assert act_after_noitem_probe(agent, text) == ["k"]
     assert agent.last_decision.intent == "survival_emergency"
-    assert agent.last_progress_decision.intent == "retreat_step"
+    assert agent.last_progress_decision.intent == "bump_creature"
 
 
 @pytest.mark.parametrize("key", ["y", "u", "b", "n"])
@@ -82,27 +90,31 @@ def test_each_diagonal_safe_terrain_is_available_to_policy_and_fallback(key, gly
     agent = brain()
     assert act(agent, frame({key: glyph})) == [key]
     assert agent.last_progress_decision.intent == "explore_step"
-    assert act(brain(), frame({key: glyph, "k": "d"}, hp="4(16)")) == [key]
+    agent = brain()
+    assert act_after_noitem_probe(agent, frame({key: glyph, "k": "d"}, hp="4(16)")) == [key]
 
 
 @pytest.mark.parametrize("key", [key for _dx, _dy, key in DIRECTIONS])
 @pytest.mark.parametrize("glyph", ["d", "f", ":", "&", "'"])
 def test_bump_is_last_resort_in_each_direction(key, glyph):
     agent = brain()
-    assert act(agent, frame({key: glyph}, hp="4(16)")) == [key]
+    assert act_after_noitem_probe(agent, frame({key: glyph}, hp="4(16)")) == [key]
     assert agent.last_progress_decision.intent == "bump_creature"
 
 
 def test_cardinal_then_diagonal_escape_precede_bump_even_at_low_hp():
     agent = brain()
-    assert act(agent, frame({"k": "d", "h": ".", "n": "#"}, hp="4(16)")) == ["h"]
+    assert act_after_noitem_probe(agent, frame({"k": "d", "h": ".", "n": "#"}, hp="4(16)")) == ["h"]
     assert agent.last_progress_decision.intent == "retreat_step"
-    assert act(brain(), frame({"k": "d", "n": "#"}, hp="4(16)")) == ["n"]
+    agent = brain()
+    assert act_after_noitem_probe(agent, frame({"k": "d", "n": "#"}, hp="4(16)")) == ["n"]
 
 
 def test_feline_is_not_a_fountain():
-    assert act(brain(), frame({"h": "f"}, hp="4(16)")) == ["h"]
-    assert act(brain(), frame({"h": "{"}, hp="4(16)")) == ["."]
+    agent = brain()
+    assert act_after_noitem_probe(agent, frame({"h": "f"}, hp="4(16)")) == ["h"]
+    agent = brain()
+    assert act_after_noitem_probe(agent, frame({"h": "{"}, hp="4(16)")) == ["."]
 
 
 def test_a_floor_item_blocking_the_only_route_is_a_bounded_unblock_step():
@@ -114,9 +126,345 @@ def test_a_floor_item_blocking_the_only_route_is_a_bounded_unblock_step():
     assert agent.last_progress_decision.intent == "unblock_step"
 
 
+def test_boulder_push_waits_until_visible_routes_are_explored():
+    agent = brain()
+    text = frame({"h": "#", "l": "`"})
+    # West is still unvisited: ordinary coverage wins over pushing.
+    assert act(agent, text) == ["h"]
+    assert agent.last_progress_decision.intent in {"explore_step", "retreat_step"}
+
+    agent = brain()
+    agent.policy.explorer.memory.level(1).visits[(39, 14)] = 2
+    assert act(agent, text) == ["l"]
+    assert agent.last_progress_decision.intent == "push_boulder"
+
+
+def test_failed_boulder_push_is_bounded_even_when_the_squeeze_advances_time():
+    from docich.nethack_progress import NethackProgressResolver
+
+    explorer = NethackExplorer()
+    resolver = NethackProgressResolver()
+    before = normalize_tty(frame({"h": "`"}, turn=100))
+    decision = PolicyDecision(
+        "tactical", "push_boulder", "test", (Action(type="text", text="h"),)
+    )
+    resolver.observe(before, explorer)
+    resolver.sent(decision, before)
+    failure = normalize_tty(
+        frame({"h": "`"}, message="You try to move the boulder, but in vain.", turn=101)
+    )
+    resolver.observe(failure, explorer)
+    assert ((40, 14), "h") not in explorer.blocked_steps
+
+    resolver.observe(before, explorer)
+    resolver.sent(decision, before)
+    resolver.observe(failure, explorer)
+    assert ((40, 14), "h") in explorer.blocked_steps
+
+
+def test_failed_push_behind_a_pager_blocks_the_pre_push_position():
+    # Validation val7-c: the failure text only ever appears inside the pager
+    # ("in vain.--More--"), the hero then squeezes into the boulder's own
+    # square, and the loop stepped back east to push west again 300 times.
+    # Evidence must survive the pager and the block must key the tile the
+    # push was made from, not the post-squeeze one.
+    from docich.nethack_progress import NethackProgressResolver
+
+    explorer = NethackExplorer()
+    resolver = NethackProgressResolver()
+    before = normalize_tty(frame({"h": "`"}, turn=100))
+    decision = PolicyDecision(
+        "tactical", "push_boulder", "test", (Action(type="text", text="h"),)
+    )
+
+    def cycle(turn):
+        resolver.observe(before, explorer)
+        resolver.sent(decision, before)
+        # The failure text exists only inside the --More-- page.
+        pager = normalize_tty(frame(
+            {"h": "`"}, message="You try to move the boulder, but in vain.--More--", turn=turn,
+        ))
+        assert pager.prompt == "more"
+        resolver.observe(pager, explorer)
+        # After the page, the squeeze has moved the hero into the boulder's
+        # square (one tile west) and the failure text is gone.
+        squeezed_grid = frame({"l": "`"}, turn=turn)
+        squeezed = normalize_tty(squeezed_grid)
+        # emulate the squeeze by shifting the hero west: craft from the same
+        # layout with @ moved by rewriting the frame text
+        rows = squeezed_grid.splitlines()
+        rows[15] = rows[15].replace("@", " ", 1)
+        rows[15] = rows[15][:39] + "@" + rows[15][40:]
+        squeezed = normalize_tty("\n".join(rows))
+        assert squeezed.player == (39, 14)
+        resolver.observe(squeezed, explorer)
+
+    cycle(101)
+    assert explorer.failed_pushes.get((1, 40, 14, "h"), 0) == 1
+    cycle(103)
+    assert explorer.failed_pushes.get((1, 40, 14, "h"), 0) == 2
+
+
+def test_push_boulder_assertion_requires_a_visible_cardinal_boulder():
+    observation = normalize_tty(frame({"l": "`"}))
+    assert_production_safe(
+        PolicyDecision("tactical", "push_boulder", "x", (Action(type="text", text="l"),)),
+        observation,
+    )
+    with pytest.raises(RuntimeError):
+        assert_production_safe(
+            PolicyDecision("tactical", "push_boulder", "x", (Action(type="text", text="h"),)),
+            observation,
+        )
+
+
 def test_unblock_step_is_not_used_beside_a_visible_creature():
     agent = brain()
     assert act(agent, frame({"h": "`", "l": "!", "k": "d"})) == ["k"]
+    assert agent.last_progress_decision.intent == "bump_creature"
+
+
+def test_item_route_beside_a_hostile_never_reaches_the_item_tile():
+    # Validation harness 2026-12-24 (val2-c): a bat pressed from the east while
+    # the only step-out route was an armor item west. The old fallback emitted
+    # unblock_step/retreat_step onto the item despite the contact and the
+    # production boundary raised "production action violates its observed
+    # context", killing the run. The reviewed answer beside a hostile is the
+    # ordinary contact path, never the item tile.
+    agent = brain()
+    keys = act(agent, frame({"l": "e", "h": "["}, hp="19(23)", depth=2, turn=691))
+    assert keys == ["l"]
+    assert agent.last_progress_decision.intent == "bump_creature"
+
+
+def test_a_bat_in_contact_is_engaged_not_endlessly_retreated_from():
+    # Bats are speed 20 and cannot be outrun; validation val2-c lost HP over
+    # 8+ turns of retreat oscillation beside one. B joined the melee engage
+    # list, so contact means one ordinary bump even with open floor behind.
+    agent = brain()
+    keys = act(agent, frame({"l": "B", "h": ".", "k": ".", "j": "."}, depth=2))
+    assert keys == ["l"]
+    assert agent.last_progress_decision.intent == "bump_creature"
+
+
+def _stagnant_walled_agent(turn=200):
+    """A brain whose hero sat in a tiny wall/blank pocket without any terrain
+    change for long enough that only a hidden passage explains the deadlock."""
+    agent = brain()
+    act(agent, frame({"k": "-", "h": "-"}, turn=turn - 100))
+    act(agent, frame({"k": "-", "h": "-"}, turn=turn - 50))
+    return agent, frame({"k": "-", "h": "-"}, turn=turn)
+
+
+def test_stagnant_pocket_triggers_manual_wall_search():
+    # Validation val2-b: the hero oscillated 567+567 retreat/explore steps in
+    # one small room for an entire run. NetHack levels are always connected,
+    # so a covered pocket means a secret door/corridor -- the reviewed answer
+    # is the ordinary one-turn search command, never endless oscillation.
+    agent, text = _stagnant_walled_agent()
+    keys = act(agent, text)
+    assert keys == ["s"]
+    assert agent.last_progress_decision.intent == "search_hidden"
+
+
+def test_search_mode_waits_for_real_stagnation():
+    # The same pocket freshly entered is not a secret-door case: 30 unchanged
+    # turns are below the reviewed 80-turn stagnation window.
+    agent = brain()
+    act(agent, frame({"k": "-", "h": "-"}, turn=100))
+    keys = act(agent, frame({"k": "-", "h": "-"}, turn=130))
+    assert keys != ["s"]
+    assert agent.last_progress_decision.intent != "search_hidden"
+
+
+def test_wall_search_is_bounded_per_position():
+    explorer = NethackExplorer()
+    obs = normalize_tty(frame({"k": "-", "h": "-"}, turn=200))
+    explorer.memory.update(obs)
+    memory = explorer.memory.level(1)
+    memory.visits[(40, 14)] = 5
+    explorer.memory.last_change[1] = (memory.map_version, 100)
+    step = explorer.plan_search_step(obs)
+    assert step is not None and step.key == "s"
+    # After the reviewed per-position budget the planner must not search the
+    # same tile again; with no other reachable candidate it stops entirely
+    # instead of burning the whole nutrition budget on one wall.
+    memory.searches[(40, 14)] = 12
+    assert explorer.plan_search_step(obs) is None
+
+
+def test_new_terrain_discovery_cancels_search_mode():
+    # A wall turning into a door (or any newly revealed terrain) is exactly
+    # the progress the search is for; ordinary exploration resumes at once.
+    explorer = NethackExplorer()
+    obs = normalize_tty(frame({"k": "-", "h": "-"}, turn=200))
+    explorer.memory.update(obs)
+    memory = explorer.memory.level(1)
+    memory.visits[(40, 14)] = 5
+    explorer.memory.last_change[1] = (memory.map_version, 100)
+    assert explorer.plan_search_step(obs) is not None
+    opened = normalize_tty(frame({"k": "-", "h": "+"}, turn=201))
+    assert explorer.plan_search_step(opened) is None
+
+
+def test_search_hidden_assertion_requires_calm_contact_free_frame():
+    observation = normalize_tty(frame({"k": "-"}, turn=200))
+    assert_production_safe(
+        PolicyDecision("tactical", "search_hidden", "x", (Action(type="text", text="s"),)),
+        observation,
+    )
+    with pytest.raises(RuntimeError):
+        assert_production_safe(
+            PolicyDecision("tactical", "search_hidden", "x", (Action(type="text", text="h"),)),
+            observation,
+        )
+    contact = normalize_tty(frame({"k": "-", "l": "B"}, turn=200))
+    with pytest.raises(RuntimeError):
+        assert_production_safe(
+            PolicyDecision("tactical", "search_hidden", "x", (Action(type="text", text="s"),)),
+            contact,
+        )
+
+
+def _kick_scenario():
+    """Resolver+policy pair with a verified locked door north of the hero."""
+    from docich.nethack_progress import NethackProgressResolver
+
+    policy = NethackLayeredPolicy()
+    resolver = NethackProgressResolver()
+    resolver._attempted_doors.add((1, 40, 13))
+    policy.explorer.failed_doors.add((1, 40, 13))
+    return policy, resolver
+
+
+def _kick_step(policy, resolver, text):
+    obs = normalize_tty(text)
+    policy.explorer.memory.update(obs)
+    resolver.observe(obs, policy.explorer)
+    decision = policy.decide(obs)
+    out = resolver.resolve(decision, obs, policy.explorer)
+    keys = [action.text for action in out.actions]
+    if out.actions:
+        resolver.sent(out, obs)
+    return out.intent, keys
+
+
+def test_locked_door_kick_sequence_one_key_per_frame():
+    # Validation val2-b: "This door is locked." then 1023 turns of oscillation
+    # -- the whole level sat behind one locked door. The reviewed recovery is
+    # the #kick extended command, typed one verified key per frame exactly
+    # like #pray, then the direction of the same locked door.
+    policy, resolver = _kick_scenario()
+    nb = {"k": "+"}
+    assert _kick_step(policy, resolver, frame(nb, turn=100))[0] != "kick_door"
+    _kick_step(policy, resolver, frame(nb, turn=150))
+    intent, keys = _kick_step(policy, resolver, frame(nb, turn=200))
+    assert (intent, keys) == ("kick_door", ["#"])
+    for echo, expect in (("#", "k"), ("#k", "i"), ("#ki", "c"), ("#kic", "k"), ("#kick", "\n")):
+        intent, keys = _kick_step(policy, resolver, frame(nb, message=echo, turn=200))
+        assert (intent, keys) == ("kick_door", [expect])
+    intent, keys = _kick_step(policy, resolver, frame(nb, message="In what direction?", turn=200))
+    assert (intent, keys) == ("kick_door", ["k"])
+
+
+def test_failed_kick_is_counted_and_bounded_per_door():
+    policy, resolver = _kick_scenario()
+    nb = {"k": "+"}
+    _kick_step(policy, resolver, frame(nb, turn=100))
+    _kick_step(policy, resolver, frame(nb, turn=150))
+    # Complete one sequence, then reconcile the WHAMMM failure frame.
+    _kick_step(policy, resolver, frame(nb, turn=200))
+    for echo in ("#", "#k", "#ki", "#kic", "#kick"):
+        _kick_step(policy, resolver, frame(nb, message=echo, turn=200))
+    _kick_step(policy, resolver, frame(nb, message="In what direction?", turn=200))
+    _kick_step(policy, resolver, frame(nb, message="WHAMMM!!!", turn=201))
+    assert policy.explorer.door_kicks[(1, 40, 13)] == 1
+    # The sequence re-arms for another bounded attempt while the pocket stays
+    # stagnant, but never past the reviewed per-door budget.
+    intent, keys = _kick_step(policy, resolver, frame(nb, turn=202))
+    assert (intent, keys) == ("kick_door", ["#"])
+    policy.explorer.door_kicks[(1, 40, 13)] = 10
+    policy2, resolver2 = _kick_scenario()
+    policy2.explorer.door_kicks[(1, 40, 13)] = 10
+    _kick_step(policy2, resolver2, frame(nb, turn=100))
+    _kick_step(policy2, resolver2, frame(nb, turn=150))
+    intent, keys = _kick_step(policy2, resolver2, frame(nb, turn=200))
+    assert intent != "kick_door"
+
+
+def test_kick_waits_for_real_stagnation():
+    policy, resolver = _kick_scenario()
+    nb = {"k": "+"}
+    _kick_step(policy, resolver, frame(nb, turn=100))
+    intent, keys = _kick_step(policy, resolver, frame(nb, turn=130))
+    assert intent != "kick_door"
+
+
+def test_successful_kick_clears_the_failed_door():
+    policy, resolver = _kick_scenario()
+    nb = {"k": "+"}
+    _kick_step(policy, resolver, frame(nb, turn=100))
+    _kick_step(policy, resolver, frame(nb, turn=150))
+    _kick_step(policy, resolver, frame(nb, turn=200))
+    for echo in ("#", "#k", "#ki", "#kic", "#kick"):
+        _kick_step(policy, resolver, frame(nb, message=echo, turn=200))
+    _kick_step(policy, resolver, frame(nb, message="In what direction?", turn=200))
+    # The door crashes open: the tile is no longer '+', so the failed mark
+    # must clear and the tile becomes remembered as opened.
+    opened = {"k": "-"}
+    _kick_step(policy, resolver, frame(opened, message="As you kick the door, it crashes open!", turn=201))
+    assert (1, 40, 13) not in policy.explorer.failed_doors
+    assert (1, 40, 13) in policy.explorer.opened_doors
+    assert policy.explorer.door_kicks.get((1, 40, 13), 0) == 0
+
+
+def test_kick_approach_does_not_step_when_already_door_adjacent():
+    # Validation val6-a: the approach planner ping-ponged the hero between
+    # two door-adjacent tiles for hundreds of turns. Standing on a kick
+    # position must produce no approach step at all -- either the direct kick
+    # fires, or the door is deliberately left alone.
+    from docich.nethack_exploration import NethackExplorer
+
+    explorer = NethackExplorer()
+    obs = normalize_tty(frame({"k": "+"}, turn=100))
+    memory = explorer.memory.update(obs)
+    explorer.failed_doors.add((1, 40, 13))
+    explorer._stagnant_latch[1] = memory.map_version
+    assert explorer.plan_kick_approach(obs) is None
+
+
+def test_visibly_open_door_is_forgotten_from_failed_doors():
+    # Validation val6-a: a door the hero's own kick destroyed stayed in
+    # failed_doors when the result frame was lost to a pager, and the phantom
+    # kept drawing kick approaches forever. Once the tile is visible and no
+    # longer '+', the failed memory is wrong and must be pruned.
+    from docich.nethack_exploration import NethackExplorer
+
+    explorer = NethackExplorer()
+    obs = normalize_tty(frame({"k": "."}, turn=100))
+    memory = explorer.memory.update(obs)
+    explorer.failed_doors.add((1, 40, 13))
+    explorer._stagnant_latch[1] = memory.map_version
+    explorer.plan_kick_approach(obs)
+    assert (1, 40, 13) not in explorer.failed_doors
+    # A still-closed visible door is kept, and an unseen tile is never pruned.
+    explorer2 = NethackExplorer()
+    obs2 = normalize_tty(frame({"k": "+"}, turn=100))
+    memory2 = explorer2.memory.update(obs2)
+    explorer2.failed_doors.add((1, 40, 13))
+    explorer2._stagnant_latch[1] = memory2.map_version
+    explorer2.plan_kick_approach(obs2)
+    assert (1, 40, 13) in explorer2.failed_doors
+
+
+def test_a_zombie_in_contact_is_engaged_not_prayed_past():
+    # Validation val4-b 2026-12-25: a kobold zombie (uppercase Z, not the
+    # lowercase zruty) beat the hero to death during a prayer freeze while
+    # the policy never once fought it. Zombies are slow melee-only creatures;
+    # contact means one ordinary bump even with open floor behind.
+    agent = brain()
+    keys = act(agent, frame({"l": "Z", "h": ".", "k": ".", "j": "."}, depth=2))
+    assert keys == ["l"]
     assert agent.last_progress_decision.intent == "bump_creature"
 
 
@@ -163,20 +511,27 @@ def test_severe_status_dominates_movement_and_offers_the_reviewed_prayer(conditi
 
 @pytest.mark.parametrize("condition", ["Fainting", "Fainted", "Starved"])
 @pytest.mark.parametrize("hp", ["16(16)", "4(16)"])
-def test_starvation_dominates_the_intent_and_still_waits(condition, hp):
-    # owner decision 2026-09-23: a complete frame may spend one `.` wait turn.
-    # #2806: a food emergency probes the visible inventory first; with nothing
-    # safe the reviewed wait turn resumes unchanged.
+def test_starvation_moves_toward_food_unless_fainted(condition, hp):
+    # Waiting does not reduce hunger: nutrition is spent per turn either way.
+    # Once the inventory probe finds nothing safe, conscious starvation tiers
+    # use visible terrain to search for food; only the unconscious Fainted
+    # state remains input-gated.
     text = frame({"k": "d", "n": "#"}, hp=hp, condition=condition)
     agent = brain()
     if act(agent, text) == ["i"]:
         assert act(agent, CORPSE_LISTING) == ["Escape"]
-    assert act(agent, text) == ["."]
+    expected = "." if condition == "Fainted" else "n"
+    assert act(agent, text) == [expected]
     assert agent.last_decision.intent == "food_emergency"
-    assert agent.last_progress_decision.intent == "rest_turn"
+    expected_intent = "rest_turn" if condition == "Fainted" else "explore_step"
+    assert agent.last_progress_decision.intent == expected_intent
     obs = normalize_tty(text)
     fake = PolicyDecision("strategic", "survival_emergency", "test", requires_llm=True)
-    assert step_out_of_hold(fake, obs, NethackExplorer()) is None
+    step = step_out_of_hold(fake, obs, NethackExplorer())
+    if condition == "Fainted":
+        assert step is None
+    else:
+        assert step is not None and step.text == "n"
     rest = rest_action_for_hold(fake, normalize_tty(frame(hp=hp, condition=condition)))
     assert rest is not None
     assert rest.text == "."
@@ -200,16 +555,16 @@ def test_weak_spends_one_explicit_wait_turn_instead_of_freezing(hp):
     assert agent.last_progress_decision.intent == "rest_turn"
 
 
-def test_weak_beside_a_visible_creature_still_spends_a_wait_turn():
-    # Movement/bump stay gated while the food emergency holds, so the resolver
-    # falls through to the explicit wait turn (owner decision 2026-09-23).
-    text = frame({"k": "d"}, hp="16(16)", condition="Weak")
+def test_weak_beside_a_weak_hostile_engages_instead_of_starving_in_place():
+    # Waiting cannot improve hunger; when no food is visible or carried, a
+    # weak hero may still remove a weak attacker blocking the only space.
+    text = frame({"k": ":"}, hp="16(16)", condition="Weak")
     agent = brain()
     assert act(agent, text) == ["i"]
     assert act(agent, CORPSE_LISTING) == ["Escape"]
-    assert act(agent, text) == ["."]
+    assert act(agent, text) == ["k"]
     assert agent.last_decision.intent == "food_emergency"
-    assert agent.last_progress_decision.intent == "rest_turn"
+    assert agent.last_progress_decision.intent == "bump_creature"
     obs = normalize_tty(text)
     decision = PolicyDecision("strategic", "food_emergency", "test", requires_llm=True)
     assert rest_action_for_hold(decision, obs).text == "."
@@ -219,9 +574,11 @@ def test_weak_beside_a_visible_creature_still_spends_a_wait_turn():
 @pytest.mark.parametrize("hp", ["16(16)", "4(16)"])
 def test_impairment_never_moves_or_bumps_but_may_wait(condition, hp):
     # movement_ready stays false (no move, no bump even beside a creature) ...
-    assert act(brain(), frame({"k": "d", "n": "#"}, hp=hp, condition=condition)) == ["."]
+    agent = brain()
+    assert act_after_noitem_probe(agent, frame({"k": "d", "n": "#"}, hp=hp, condition=condition)) == ["."]
     # ... and the wait turn is always available on a complete frame
-    assert act(brain(), frame({"n": "#"}, hp=hp, condition=condition)) == ["."]
+    agent = brain()
+    assert act_after_noitem_probe(agent, frame({"n": "#"}, hp=hp, condition=condition)) == ["."]
 
 
 def test_hungry_explores_when_possible_and_waits_when_not():
@@ -291,7 +648,8 @@ def test_map_yes_no_glyphs_do_not_block_diagonal_progress():
     lines[5] = " " * 20 + "|.[yn.|"
     text = "\n".join(lines)
     assert normalize_tty(text).prompt == "none"
-    assert act(brain(), text) == ["n"]
+    agent = brain()
+    assert act_after_noitem_probe(agent, text) == ["n"]
 
 
 @pytest.mark.parametrize("length", [60, 73, 78])
@@ -302,7 +660,8 @@ def test_long_normal_message_and_next_map_row_keep_progress(length, map_row):
     lines[1] = map_row
     text = "\n".join(lines)
     assert normalize_tty(text).prompt == "none"
-    assert act(brain(), text) == ["n"]
+    agent = brain()
+    assert act_after_noitem_probe(agent, text) == ["n"]
 
 
 @pytest.mark.parametrize("message", ["Really", "Really save", "Really attack the kitten", "Would you like to inspect"])
@@ -319,6 +678,7 @@ def test_hard_wrapped_unknown_stem_never_sends_map_key():
     ("Really attack? [yn]", "decline_attack"),
     ("Really attack the kitten? [yn] (n)", "decline_attack"),
     ("Really save? [yn] (n)", "decline_save"),
+    ("You have a little trouble lifting a dwarf corpse.  Continue? [ynq] (n)", "decline_burden"),
 ])
 def test_reviewed_confirmation_is_declined_a_bounded_number_of_times_per_visible_frame(message, intent):
     agent = brain()
@@ -353,7 +713,7 @@ def test_peaceful_attack_rejection_does_not_loop_bump_no_bump():
 def test_rejected_diagonal_yields_to_another_route_then_bump():
     agent = brain()
     text = frame({"k": "d", "b": ".", "n": "#"}, hp="4(16)")
-    assert act(agent, text) == ["b"]
+    assert act_after_noitem_probe(agent, text) == ["b"]
     assert act(agent, text) == ["b"]  # allow one observation/actuation lag
     assert act(agent, text) == ["n"]
     assert act(agent, text) == ["n"]
@@ -369,7 +729,8 @@ def test_rejected_diagonal_yields_to_another_route_then_bump():
 def test_stationary_combat_is_progress_when_turns_advance():
     agent = brain()
     for turn in range(12, 32):
-        assert act(agent, frame({"h": ":"}, turn=turn, message="You miss the newt.")) == ["h"]
+        combat_frame = frame({"h": ":"}, turn=turn, message="You miss the newt.")
+        assert act_after_noitem_probe(agent, combat_frame) == ["h"]
         assert agent.last_progress_decision.intent == "bump_creature"
 
 
@@ -577,7 +938,7 @@ def test_missing_status_does_not_make_stale_map_actionable():
 def test_no_turn_field_bounds_unchanged_terrain_and_combat():
     agent = brain()
     text = frame({"k": "d", "n": "#"}, hp="4(16)", turn=None)
-    assert act(agent, text) == ["n"]
+    assert act_after_noitem_probe(agent, text) == ["n"]
     assert act(agent, text) == ["n"]
     assert act(agent, text) == ["k"]
     assert act(agent, text) == ["k"]
@@ -596,9 +957,9 @@ def test_agent_loop_sends_resolved_diagonal_then_declines_observed_attack():
     agent = brain()
     adapter = Mock()
     frames = [
-        frame({"k": "d", "n": "#"}, hp="4(16)"),
-        frame({"k": "d", "n": "#"}, hp="4(16)", message="Really attack the dog? [yn] (n)"),
-        frame({"k": "d", "n": "#"}, hp="4(16)", message="Really attack the dog? [yn] (n)"),
+        frame({"k": "d", "n": "#"}),
+        frame({"k": "d", "n": "#"}, message="Really attack the dog? [yn] (n)"),
+        frame({"k": "d", "n": "#"}, message="Really attack the dog? [yn] (n)"),
     ]
     adapter.observe.side_effect = [Observation(
         game="nethack", title="NetHack", adapter="cli", ts=float(i), kind="text", text=text,
@@ -614,7 +975,7 @@ def test_candidate_sidecar_cannot_replace_resolved_actions():
         calls.append(args[-1])
         return {"actions": ["F", "y"]}
     agent.candidate_shadow.consider = candidate
-    assert act(agent, frame({"k": "d", "n": "#"}, hp="4(16)")) == ["n"]
+    assert act(agent, frame({"k": "d", "n": "#"})) == ["n"]
     assert [action.text for action in calls[0]] == ["n"]
 
 
@@ -975,9 +1336,13 @@ def test_full_width_message_with_continuation_row_stays_fail_closed():
 
 
 def test_full_width_banner_unlocks_the_explicit_wait_turn():
-    # End-to-end: boxed-in hero behind a full-width banner still spends one
-    # explicit wait turn instead of holding input-free (0 actions deadlock).
-    # `#` is a passable corridor glyph, so walls here are `-`/`|` only.
+    # End-to-end: boxed-in hero behind a full-width banner does not hold
+    # input-free (0 actions deadlock). `#` is a passable corridor glyph, so
+    # walls here are `-`/`|` only. The pocket is sealed with zero exploration
+    # frontier, so the reviewed answer is the bounded wall search rather than
+    # a bare wait: a secret door is the only way out of a fully sealed box,
+    # and resting forever is starvation. Once the position cap is spent the
+    # planner falls back to the explicit wait as before.
     text = "\n".join([
         WELCOME79,
         "",
@@ -988,8 +1353,8 @@ def test_full_width_banner_unlocks_the_explicit_wait_turn():
         "T:12",
     ])
     agent = brain()
-    assert act(agent, text) == ["."]
-    assert agent.last_progress_decision.intent == "rest_turn"
+    assert act(agent, text) == ["s"]
+    assert agent.last_progress_decision.intent == "search_hidden"
 
 
 def test_welcome_banner_with_more_on_next_row_is_advanced():
@@ -1267,6 +1632,22 @@ CORPSE_LISTING = listing_frame([
 
 EAT_PROMPT = frame(message="What do you want to eat? [ab or ?*]", condition="")
 EAT_PROMPT_NO_A = frame(message="What do you want to eat? [b or ?*]", condition="")
+HEALING_LISTING = listing_frame([
+    "a - an uncursed potion of healing",
+    "b - a scroll labeled ZELGO MER",
+])
+DRINK_PROMPT = frame(message="What do you want to drink? [ab or ?*]", condition="")
+DART_LISTING = listing_frame([
+    "a - a scroll labeled ZELGO MER",
+    "b - 30 +2 darts (at the ready)",
+])
+DART_AND_HEALING_LISTING = listing_frame([
+    "a - a scroll labeled ZELGO MER",
+    "b - 30 +2 darts (at the ready)",
+    "c - an uncursed potion of extra healing",
+])
+THROW_PROMPT = frame({"k": "o"}, message="What do you want to throw? [ab or ?*]", condition="")
+THROW_DIRECTION_PROMPT = frame({"k": "o"}, message="In what direction?", condition="")
 
 
 def test_hungry_probes_inventory_then_eats_only_the_probed_safe_item():
@@ -1284,6 +1665,159 @@ def test_hungry_probes_inventory_then_eats_only_the_probed_safe_item():
     for turn in range(14, 18):
         assert act(agent, frame(condition="Hungry", turn=turn)) == ["."]
         assert agent.last_progress_decision.intent == "food_recovery"
+
+
+def test_compact_inventory_ranges_are_expanded_for_eat_prompt():
+    agent = brain()
+    assert act(agent, frame(condition="Hungry")) == ["i"]
+    assert act(agent, EAT_LISTING) == ["Escape"]
+    assert act(agent, frame(condition="Hungry", turn=13)) == ["e"]
+    compact = frame(
+        message="What do you want to eat? [a-cp or ?*]", condition=""
+    )
+    assert act(agent, compact) == ["a"]
+    assert agent.last_progress_decision.intent == "eat_select"
+
+
+def test_low_hp_probes_inventory_then_quaffs_only_visible_healing_potion():
+    agent = brain()
+    low = frame(hp="3(10)")
+    assert act(agent, low) == ["i"]
+    assert agent.last_progress_decision.intent == "open_inventory"
+    assert act(agent, HEALING_LISTING) == ["Escape"]
+    assert act(agent, frame(hp="3(10)", turn=13)) == ["q"]
+    assert agent.last_progress_decision.intent == "quaff_start"
+    assert act(agent, DRINK_PROMPT) == ["a"]
+    assert agent.last_progress_decision.intent == "quaff_select"
+
+
+def test_adjacent_non_pet_target_uses_probed_projectile_and_reuses_it():
+    agent = brain()
+    contact = frame({"k": "o"}, turn=20)
+    assert act(agent, contact) == ["i"]
+    assert agent.last_progress_decision.intent == "open_inventory"
+    assert act(agent, DART_LISTING) == ["Escape"]
+    assert act(agent, frame({"k": "o"}, turn=20)) == ["t"]
+    assert agent.last_progress_decision.intent == "throw_start"
+    assert act(agent, THROW_PROMPT) == ["b"]
+    assert agent.last_progress_decision.intent == "throw_select"
+    assert act(agent, THROW_DIRECTION_PROMPT) == ["k"]
+    assert agent.last_progress_decision.intent == "throw_direction"
+    assert act(agent, frame({"k": "o"}, turn=21)) == ["t"]
+    assert agent.last_progress_decision.intent == "throw_start"
+
+
+def test_low_hp_healing_reuse_precedes_projectile_reuse():
+    agent = brain()
+    contact = frame({"k": "o"}, turn=20)
+    assert act(agent, contact) == ["i"]
+    assert act(agent, DART_AND_HEALING_LISTING) == ["Escape"]
+    assert act(agent, frame({"k": "o"}, turn=20)) == ["t"]
+    assert act(agent, THROW_PROMPT) == ["b"]
+    assert act(agent, THROW_DIRECTION_PROMPT) == ["k"]
+    hurt = frame({"k": "o"}, hp="3(10)", turn=21)
+    assert act(agent, hurt) == ["q"]
+    assert agent.last_progress_decision.intent == "quaff_start"
+    drink = frame({"k": "o"}, hp="3(10)", message="What do you want to drink? [abc or ?*]", condition="")
+    assert act(agent, drink) == ["c"]
+    assert agent.last_progress_decision.intent == "quaff_select"
+
+
+def test_projectile_is_not_thrown_at_pet_shaped_or_passive_risk_glyphs():
+    for glyph in ("d", "f", "u", "e", "c"):
+        agent = brain()
+        assert act(agent, frame({"k": glyph}, hp="16(16)")) != ["t"]
+
+
+def test_hostile_pet_shaped_glyph_engages_after_visible_attack_evidence():
+    agent = brain()
+    text = frame({"k": "d", "n": "#"}, message="The jackal bites!")
+    assert act_after_noitem_probe(agent, text) == ["k"]
+    assert agent.last_progress_decision.intent == "bump_creature"
+
+
+def test_hostile_pet_shaped_glyph_can_use_a_probed_projectile():
+    agent = brain()
+    contact = frame({"k": "d"}, message="The jackal bites!", turn=20)
+    assert act(agent, contact) == ["i"]
+    assert act(agent, DART_LISTING) == ["Escape"]
+    assert act(agent, frame({"k": "d"}, turn=20)) == ["t"]
+    prompt = frame({"k": "d"}, message="What do you want to throw? [ab or ?*]", condition="")
+    assert act(agent, prompt) == ["b"]
+    direction = frame({"k": "d"}, message="In what direction?", condition="")
+    assert act(agent, direction) == ["k"]
+    assert agent.last_progress_decision.intent == "throw_direction"
+
+
+def test_visible_comestible_is_collected_before_generic_exploration_even_near_a_pet():
+    agent = brain()
+    text = frame({"k": "d", "l": "%"})
+    assert act(agent, text) == ["l"]
+    assert agent.last_progress_decision.intent == "food_item_step"
+
+
+def test_weak_after_initial_prayer_timeout_uses_one_reviewed_prayer():
+    agent = brain()
+    weak = frame({"n": "#"}, condition="Weak", hp="16(16)", turn=900)
+    assert act(agent, weak) == ["i"]
+    assert act(agent, CORPSE_LISTING) == ["Escape"]
+    assert act(agent, weak) == ["#"]
+    assert agent.last_progress_decision.intent == "status_recovery"
+
+
+def test_weak_before_initial_prayer_timeout_still_searches_for_food():
+    agent = brain()
+    weak = frame({"n": "#"}, condition="Weak", hp="16(16)", turn=250)
+    assert act(agent, weak) == ["i"]
+    assert act(agent, CORPSE_LISTING) == ["Escape"]
+    assert act(agent, weak) == ["n"]
+    assert agent.last_progress_decision.intent == "explore_step"
+
+
+def test_visible_food_still_wins_over_hunger_prayer():
+    agent = brain()
+    weak = frame({"l": "%"}, condition="Weak", hp="16(16)", turn=900)
+    assert act(agent, weak) == ["i"]
+    assert act(agent, CORPSE_LISTING) == ["Escape"]
+    assert act(agent, weak) == ["l"]
+    assert agent.last_progress_decision.intent == "food_item_step"
+
+
+def test_imminent_low_hp_prayer_after_no_healing_probe():
+    agent = brain()
+    critical = frame(hp="2(16)", turn=80)
+    assert act(agent, critical) == ["i"]
+    assert act(agent, CORPSE_LISTING) == ["Escape"]
+    assert act(agent, critical) == ["#"]
+    assert agent.last_progress_decision.intent == "status_recovery"
+
+
+def test_noncritical_low_hp_does_not_spend_prayer():
+    agent = brain()
+    low = frame(hp="4(16)", turn=80)
+    assert act(agent, low) == ["i"]
+    assert act(agent, CORPSE_LISTING) == ["Escape"]
+    keys = act(agent, low)
+    assert keys != ["#"]
+    assert agent.last_progress_decision.intent != "status_recovery"
+
+
+def test_food_emergency_without_food_moves_toward_visible_comestible():
+    agent = brain()
+    weak = frame({"l": "%"}, condition="Weak")
+    assert act(agent, weak) == ["i"]
+    assert act(agent, CORPSE_LISTING) == ["Escape"]
+    assert act(agent, weak) == ["l"]
+    assert agent.last_progress_decision.intent == "food_item_step"
+
+
+def test_food_emergency_without_food_explores_instead_of_waiting():
+    agent = brain()
+    weak = frame({"n": "#"}, condition="Weak")
+    assert act(agent, weak) == ["i"]
+    assert act(agent, CORPSE_LISTING) == ["Escape"]
+    assert act(agent, weak) == ["n"]
+    assert agent.last_progress_decision.intent == "explore_step"
 
 
 def test_hungry_with_no_safe_food_falls_closed_into_food_acquisition():

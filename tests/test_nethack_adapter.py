@@ -196,9 +196,20 @@ class TestNethackCoordinatorAdapter(unittest.TestCase):
                 ["/usr/games/nethack", "-u", "docich"],
             )
 
-    def test_game_session_enables_the_turn_counter(self):
+    def test_game_session_uses_generated_options_with_safe_autopickup(self):
         adapter = self.adapter()
-        self.assertEqual(adapter._game_session_env(), {"NETHACKOPTIONS": "time"})
+        adapter._write_options_file()
+        self.assertEqual(
+            adapter._game_session_env(),
+            {"NETHACKOPTIONS": str(adapter.spec.runtime_dir / "nethackrc")},
+        )
+        self.assertEqual(
+            (adapter.spec.runtime_dir / "nethackrc").read_text(encoding="utf-8"),
+            nethack_adapter.NETHACK_OPTIONS_TEXT,
+        )
+        self.assertIn('AUTOPICKUP_EXCEPTION="> corpse"', nethack_adapter.NETHACK_OPTIONS_TEXT)
+        self.assertIn('AUTOPICKUP_EXCEPTION="<lichen corpse"', nethack_adapter.NETHACK_OPTIONS_TEXT)
+        self.assertIn('AUTOPICKUP_EXCEPTION="<lizard corpse"', nethack_adapter.NETHACK_OPTIONS_TEXT)
 
     def test_presentation_defaults_to_native_tty(self):
         adapter = self.adapter()
