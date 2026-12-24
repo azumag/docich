@@ -506,7 +506,7 @@ def card_goals(mem) -> list:
     and a castle sortie spent it a minute later. With 9000G it bought up to 99
     of every kind and left 338G for the next month (chapter 10 seed 1).
     """
-    from docich.hanjuku_speedrun.hanjuku.strategy.bargains import CARD_PURCHASE_PRIORITY
+    from docich.hanjuku_speedrun.hanjuku.strategy.bargains import CARD_PURCHASE_PRIORITY, HOLD_CAP, UNLIMITED_CARDS
     from docich.hanjuku_speedrun.hanjuku.strategy.economy import shop_price_ceiling
     chapter = mem.get('chapter')
     if not enabled() or chapter in (None, *FIGHTS):
@@ -524,6 +524,8 @@ def card_goals(mem) -> list:
     goals += [(card, boss.get(card, 0) + count) for card, count in castles.items()]
     goals += [(card, boss.get(card, 0) + (20 if shop_price_ceiling(card) <= 40 or card == 'フットバース' else 6))
               for card in CARD_PURCHASE_PRIORITY]
+    # Last, so they take what the other goals leave.
+    goals += [(card, HOLD_CAP) for card in UNLIMITED_CARDS]
     return goals
 
 

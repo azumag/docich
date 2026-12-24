@@ -65,7 +65,9 @@ def test_a_rich_month_stops_at_the_goals():
     shop, _ = plan(mem, 9000, {'クースカン': 24, 'ファバード': 96, 'フットバース': 4, 'ノリウツール': 18})
     bought = dict(shop['items'])
     assert 'クースカン' not in bought and 'ノリウツール' not in bought
+    healing = bought.pop('ファバード') * 96                 # no stock limit, half of the rest
     assert sum(LISTED.get(card, 96) * n for card, n in bought.items()) < 2000
+    assert 2000 < healing <= 4500 + 26 * 96
 
 
 def test_boss_cards_stay_out_of_castle_sorties():

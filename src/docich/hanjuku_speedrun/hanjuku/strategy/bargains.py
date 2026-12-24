@@ -268,7 +268,9 @@ def cheap_listing(listed):
         return []
     return [name for name in BARGAIN_TARGETS
             if name not in UNPRICED_CARDS
-            and type(listed.get(name)) is int and 0 < listed[name] <= KNOWN_PRICES[name] * CHEAP_VENDOR_RATIO]
+            and type(listed.get(name)) is int
+            and 0 < listed[name] <= (CART_PRICES[name] if name in CART_PRICES and _speedrun()
+                                     else KNOWN_PRICES[name] * CHEAP_VENDOR_RATIO)]
 
 
 def _month_over(shop):
@@ -419,8 +421,13 @@ def bargain_spendable(mem, shop, header, *, rich=False, uncapped=False):
 # buys a lot of one or two short kinds instead of one copy each of four.
 SPEEDRUN_STOCK = 20
 # Bought past the chart's own goals from a half-price cart (owner 2026-12-25).
-CHEAP_STRONG_CARDS = ('ビッグウェイブ', 'リューキーシ', 'マグネガキン', 'ドデカヘー', 'ミックミー', 'ゼンマイン')
+CHEAP_STRONG_CARDS = ('ハリケーン', 'ビッグウェイブ', 'リューキーシ', 'マグネガキン', 'ドデカヘー', 'ミックミー', 'ゼンマイン')
 CHEAP_STRONG_STOCK = 20
+CHEAP_BOSS_STOCK = {'ハリケーン': 40, 'ビッグウェイブ': 40}      # owner 2026-12-25
+# Never too many of these: they heal the general and refill the egg (owner 2026-12-25).
+UNLIMITED_CARDS = ('ファバード', 'エンジェリン')
+# Cart prices above CHEAP_VENDOR_RATIO of the reference that are still worth stopping for.
+CART_PRICES = {'ハリケーン': 64, 'ファバード': 64, 'エンジェリン': 99}
 
 
 def _speedrun():
@@ -665,8 +672,10 @@ def plan_bargains(mem, shop, header, *, listed=None):
                     or listed is None and (name in UNPRICED_CARDS or wanted)):
                 continue
             room = hold_room(mem, name)
+            # An unlimited kind takes half of what is left: the next month needs cash too.
+            purse = budget // 2 if goal == HOLD_CAP and listed is not None else budget
             need = goal - _owned_or_bought(mem, name) - wanted.get(name, 0)
-            qty = min(need if room is None else min(need, room - wanted.get(name, 0)), budget // price)
+            qty = min(need if room is None else min(need, room - wanted.get(name, 0)), purse // price)
             if qty > 0:
                 qty = 1 if listed is None else qty
                 wanted[name] = wanted.get(name, 0) + qty
@@ -674,7 +683,8 @@ def plan_bargains(mem, shop, header, *, listed=None):
                 seen_basis[name] = held(mem, name)
         if cheap_pass:
             # Half price is rare: half of what is left goes into the strong
-            # kinds, one of each in turn, up to CHEAP_STRONG_STOCK.
+            # kinds, one of each in turn, up to CHEAP_STRONG_STOCK
+            # (CHEAP_BOSS_STOCK for the two the boss armies live on).
             purse, turn = budget // 2, True
             strong = [name for name in CHEAP_STRONG_CARDS
                       if name in cheap_listing(listed) and name not in queued]
@@ -683,7 +693,7 @@ def plan_bargains(mem, shop, header, *, listed=None):
                 turn = False
                 for name in strong:
                     count = _owned_or_bought(mem, name) + wanted.get(name, 0)
-                    if count < CHEAP_STRONG_STOCK and listed[name] <= purse:
+                    if count < CHEAP_BOSS_STOCK.get(name, CHEAP_STRONG_STOCK) and listed[name] <= purse:
                         wanted[name] = wanted.get(name, 0) + 1
                         purse -= listed[name]
                         shop['cheap_goals'][name] = count + 1
@@ -794,7 +804,7 @@ def plan_bargains(mem, shop, header, *, listed=None):
             if name in queued or (name in bought and not cheap_pass):
                 continue  # chart quantities and already-attempted purchases stay untouched
             count = held(mem, name)
-            if count is not None and count >= SPEEDRUN_STOCK and _speedrun():
+            if count is not None and count >= SPEEDRUN_STOCK and _speedrun() and name not in UNLIMITED_CARDS:
                 continue
             unknown_stock = count is None
             if unknown_stock:
