@@ -2837,7 +2837,9 @@ _play_with_retry() {
 			say_rc="$PLAYER_WAIT_RC"
 			elapsed="$PLAYER_WAIT_ELAPSED"
 		fi
-		_hanjuku_audio_allowed || return 75
+		# Expiry gates starting a line. One that already played to the end was
+		# spoken, even when its deadline passed meanwhile.
+		[ "$say_rc" -eq 0 ] || _hanjuku_audio_allowed || return 75
 		if [ "${WEATHER_AUDIO_ITEM:-0}" = "1" ] && [ -n "$say_pid" ]; then
 			# A launched owned player that fails, times out, or appears truncated
 			# is uncertain for this at-most-once item. Do not replay it.
@@ -3349,7 +3351,7 @@ fi
 # ロック解放（say完了後）
 _release_lock
 
-if ! _hanjuku_audio_allowed; then
+if [ "$PLAYBACK_FAILED" -eq 1 ] && ! _hanjuku_audio_allowed; then
 	_log "半熟英雄実況を破棄 (runtime fence失効)"
 	_append_played_log "skipped_hanjuku_fence"
 	PLAYBACK_FAILED=1

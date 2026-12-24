@@ -2953,6 +2953,9 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
     if actions is None:
         bijin_visitor = (phase in ('concert', 'event', 'dialogue')
                          and kind in ('text', 'unknown', 'yes_no')
+                         # Story scenes have no year/month/gold banner, and the
+                         # hero's hair is as blond as hers (2026-12-24 09:23).
+                         and type((screen.header or {}).get('gold')) is int
                          and prompts_flow.bijin_on_stage(frame))
         actions = prompts_flow.bijin_guard_step(screen, mem, phase=phase, visitor=bijin_visitor)
         if actions is None:

@@ -42,7 +42,8 @@ const pure = loadPureBlock();
 // plain host objects so deepStrictEqual compares values, not realms.
 function cell(...args) {
   const model = pure.speedrunCellModel(...args);
-  return {time: model.time, delta: model.delta, classes: Array.from(model.classes)};
+  return {time: model.time, delta: model.delta, best: model.best,
+    classes: Array.from(model.classes)};
 }
 
 const PB_CUMULATIVE = [10_000, 30_000, 60_000, 70_000, 80_000, 90_000,
@@ -169,37 +170,39 @@ test('cells keep confirmed verdicts, merge continuations, and grey the rest', ()
     ],
   });
   assert.deepEqual(cell(merged, 0, 160_000),
-    {time: '1:01.000', delta: '−0:01.022', classes: ['is-gold']});
+    {time: '1:01.000', delta: '−0:01.022', best: '0:10.000',
+      classes: ['is-gold']});
   // The merged range starts in cell 2 and later cells only say 結合.
   assert.deepEqual(cell(merged, 1, 160_000),
-    {time: '1:30.000', delta: '+0:05.000', classes: ['is-blue']});
+    {time: '1:30.000', delta: '+0:05.000', best: '0:20.000',
+      classes: ['is-blue']});
   for (const index of [2, 3]) {
     assert.deepEqual(cell(merged, index, 160_000),
-      {time: '', delta: '結合', classes: ['is-gray']});
+      {time: '', delta: '結合', best: '', classes: ['is-gray']});
   }
   // The running cell starts after the merged range (151s) and is white until
   // it passes the PB segment (10s).
   assert.deepEqual(cell(merged, 4, 160_000),
-    {time: '0:09.000', delta: '', classes: ['is-running', 'is-white']});
+    {time: '0:09.000', delta: '', best: '', classes: ['is-running', 'is-white']});
   assert.deepEqual(cell(merged, 4, 165_000),
-    {time: '0:14.000', delta: '', classes: ['is-running', 'is-red']});
+    {time: '0:14.000', delta: '', best: '', classes: ['is-running', 'is-red']});
   // Unreached cells show the PB segment in grey h:mm:ss; no PB means empty.
   assert.deepEqual(cell(merged, 5, 160_000),
-    {time: 'PB 0:00:10', delta: '', classes: ['is-unreached']});
+    {time: 'PB 0:00:10', delta: '', best: '', classes: ['is-unreached']});
   const longPb = timer({
     current_index: 8,
     comparison: {...timer().comparison,
       pb_segments_ms: [null, null, null, null, null, null, null, 3_661_000]},
   });
   assert.deepEqual(cell(longPb, 7, 0),
-    {time: 'PB 1:01:01', delta: '', classes: ['is-unreached']});
+    {time: 'PB 1:01:01', delta: '', best: '', classes: ['is-unreached']});
   const noPb = timer({
     current_index: 0,
     comparison: {pb_total_ms: null, pb_segments_ms: [], pb_cumulative_ms: [],
       gold_segments_ms: [], sum_of_best_ms: null},
   });
   assert.deepEqual(cell(noPb, 5, 0),
-    {time: '', delta: '', classes: ['is-unreached']});
+    {time: '', delta: '', best: '', classes: ['is-unreached']});
   // A confirmed split without a PB delta still renders the long dash.
   const noDelta = timer({
     current_index: 1,
@@ -207,7 +210,23 @@ test('cells keep confirmed verdicts, merge continuations, and grey the rest', ()
       verdict: 'white', delta_ms: null}],
   });
   assert.deepEqual(cell(noDelta, 0, 9_500),
-    {time: '0:09.000', delta: '—', classes: ['is-white']});
+    {time: '0:09.000', delta: '—', best: '0:10.000',
+      classes: ['is-white']});
+});
+
+test('every segment carries its segment best when one is recorded', () => {
+  const withBest = timer({
+    current_index: 1,
+    splits: [{index: 0, end_index: 0, segment_ms: 9_000, cumulative_ms: 9_000,
+      verdict: 'gold', delta_ms: -1_000}],
+    comparison: {...timer().comparison,
+      gold_segments_ms: [9_000, 3_661_000, null, null, null, null,
+        null, null, null, null, null, null]},
+  });
+  // Confirmed cell, running cell, and unreached cell all show their best.
+  assert.equal(cell(withBest, 0, 9_500).best, '0:09.000');
+  assert.equal(cell(withBest, 1, 9_500).best, '1:01:01.000');
+  assert.equal(cell(withBest, 2, 9_500).best, '');
 });
 
 test('a stale running timer freezes the elapsed and reports itself', () => {

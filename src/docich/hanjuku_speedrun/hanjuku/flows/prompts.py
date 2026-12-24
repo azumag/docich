@@ -401,11 +401,15 @@ BIJIN_PACE_MAX = 12         # observations without an A before one is sent anywa
 
 def bijin_on_stage(frame) -> bool:
     """Whether 美女 stands on the monthly-event stage (measured hair colours)."""
-    if frame is None or frame.width != 256 or frame.height < 118:
+    width = getattr(frame, 'width', None)
+    height = getattr(frame, 'height', None)
+    rgb = getattr(frame, 'rgb', None)
+    if (width != 256 or not isinstance(height, int) or height < 118
+            or not isinstance(rgb, (bytes, bytearray)) or len(rgb) < 118 * 256 * 3):
         return False
     counts = [0, 0]
     for y in range(80, 118):
-        row = frame.rgb[(y * 256 + 64) * 3:(y * 256 + 192) * 3]
+        row = rgb[(y * 256 + 64) * 3:(y * 256 + 192) * 3]
         for i in range(0, len(row), 3):
             for n, (r, g, b) in enumerate(BIJIN_HAIR):
                 if abs(row[i] - r) <= 8 and abs(row[i + 1] - g) <= 8 and abs(row[i + 2] - b) <= 8:
@@ -425,7 +429,9 @@ def bijin_pace_step(screen: Screen, mem, *, visitor=False):
             or screen.kind not in ('text', 'unknown', 'yes_no')):
         mem.pop('bijin_pace', None)
         return None
-    page = '\n'.join(line.text for line in screen.lines if line.y >= 128).strip()
+    # The audience right of the message panel reads as unknown glyphs (x=248).
+    page = '\n'.join(''.join(char for x, char in line.cells if x < 240)
+                     for line in screen.lines if line.y >= 128).strip()
     pace = mem.get('bijin_pace')
     if not isinstance(pace, dict):
         pace = {'page': None, 'same': 0, 'waits': 0}
@@ -434,8 +440,16 @@ def bijin_pace_step(screen: Screen, mem, *, visitor=False):
     pace['same'] = int(pace['same']) + 1 if page == pace['page'] else 0
     pace['page'], pace['waits'] = page, int(pace['waits']) + 1
     mem['bijin_pace'] = pace
-    if (page and pace['same'] >= BIJIN_PAGE_SETTLED) or pace['waits'] >= BIJIN_PACE_MAX:
-        pace['same'] = pace['waits'] = 0
+    settled = (page and pace['same'] >= BIJIN_PAGE_SETTLED
+               and pace.get('sent') != page)
+    if settled or pace['waits'] >= BIJIN_PACE_MAX:
+        # A settled page is pressed only once: if the turn fails the input was
+        # dropped, and the slow `waits` exhaustion (not the quick settle path)
+        # is what retries it. Pressing the same settled page again after a few
+        # observations re-opens the g1841 race -- the choice can appear between
+        # the observation and the press and take the press as its default.
+        pace['sent'] = page
+        pace['same'], pace['waits'] = -1, 0
         return [pad('a')]
     return []
 

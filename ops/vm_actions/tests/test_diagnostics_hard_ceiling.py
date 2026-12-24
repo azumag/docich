@@ -127,6 +127,46 @@ class HardCeilingTests(unittest.TestCase):
                          {"status": "output_omitted"})
         self.assertIn("rotation_evidence", payload["corners"])
 
+    def test_ai_alert_counters_survive_the_hard_ceiling_stub(self):
+        all_failed = {component: 0 for component in self.module.AI_COMPONENTS}
+        all_failed["radio_main"] = 1
+        all_failed["unknown"] = 9
+        queue_giveups = {component: 0 for component in self.module.AI_COMPONENTS}
+        queue_giveups["comment"] = 2
+        budget_exhausted = {component: 0 for component in self.module.AI_COMPONENTS}
+        budget_exhausted["radio_prepass"] = 3
+        ai = {
+            "attempts_15m": 4,
+            "successes": 0,
+            "failures_15m": 4,
+            "rate_limits_15m": 0,
+            "fallbacks_15m": 0,
+            "all_failed_15m": 1,
+            "budget_exhausted_15m": 0,
+            "recent_events_omitted": True,
+            "all_failed_components": all_failed,
+            "queue_giveup_components": queue_giveups,
+            "budget_exhausted_components": budget_exhausted,
+            "unreduced_detail": "x" * 60000,
+        }
+        payload = self._assert_bounded(production_scale_payload(ai=ai))
+        stub = payload["ai"]
+        self.assertEqual(stub["status"], "output_omitted")
+        self.assertEqual(stub["reason"], "hard_ceiling")
+        self.assertEqual(stub["all_failed_15m"], 1)
+        self.assertEqual(stub["attempts_15m"], 4)
+        self.assertEqual(stub["all_failed_components"], {
+            "radio_prepass": 0,
+            "radio_main": 1,
+            "news_spam_check": 0,
+            "comment": 0,
+            "improvement": 0,
+            "other": 0,
+        })
+        self.assertEqual(stub["queue_giveup_components"]["comment"], 2)
+        self.assertEqual(stub["budget_exhausted_components"]["radio_prepass"], 3)
+        self.assertNotIn("unreduced_detail", stub)
+
     def test_a_normal_envelope_is_left_alone(self):
         # The guarantee must not fire on the production envelope: measured
         # 50,280 B, it sits under the 56 KiB ceiling and every corner

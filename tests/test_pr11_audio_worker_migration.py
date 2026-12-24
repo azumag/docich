@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import time
 import unittest
 
 
@@ -556,6 +557,62 @@ with open({str(capture)!r}, 'w', encoding='utf-8') as f:
             )
             unit = subprocess.run(["bash", "-c", harness], cwd=base, capture_output=True, text=True, timeout=5, check=False)
             self.assertEqual(unit.returncode, 75, f"stdout={unit.stdout}\nstderr={unit.stderr}")
+
+    def _play_live_commentary(self, base: Path, during_playback: str) -> tuple[subprocess.CompletedProcess[str], str]:
+        """Play one live speedrun line; the fake player runs ``during_playback``."""
+        soren_root, caller, state = base / "soren", base / "caller", base / "state"
+        identity = {
+            "game": "hanjuku-speedrun", "runtime_id": "g1-abcdef12",
+            "generation": 1, "lease_id": "lease-1",
+        }
+        run_file = state / "runtimes" / "g1-abcdef12" / "hanjuku_run.json"
+        for directory in (soren_root, caller, state / "locks", run_file.parent):
+            directory.mkdir(parents=True)
+        (state / "locks" / "game-switch.lock").touch()
+        canonical = state / "game_switch.json"
+        canonical.write_text(json.dumps({"phase": "ready", "active": identity}), encoding="utf-8")
+        run_file.write_text(json.dumps({**identity, "playing": True}), encoding="utf-8")
+        content = base / "comment_1_hanjuku_commentary.txt"
+        content.write_bytes(b"RIFF\x24\x00\x00\x00WAVEfmt fake")
+        sidecar = base / "comment_1_hanjuku_commentary.runtime_fence.json"
+        sidecar.write_text(json.dumps({**identity, "expires_at": time.time() + 60}), encoding="utf-8")
+        fake_bin = make_fake_bin(base)
+        play_log = base / "play.log"
+        write_executable(
+            fake_bin / "paplay",
+            f"#!/usr/bin/env bash\necho started >> {str(play_log)!r}\n{during_playback}\n",
+        )
+        res = self.run_say_wav(
+            soren_root, content, fake_bin, caller,
+            {
+                "SOREN_ACTIVE_GAME_CONTEXT_FILE": str(canonical),
+                "FENCE_SIDECAR": str(sidecar),
+                "RUN_FILE": str(run_file),
+            },
+        )
+        self.assertTrue(play_log.is_file(), f"player did not start: {res.stdout}\n{res.stderr}")
+        return res, (soren_root / "tmp" / ".say_queue" / "played.log").read_text(encoding="utf-8")
+
+    def test_commentary_whose_deadline_passes_while_speaking_is_recorded_as_played(self) -> None:
+        # 2026-12-24: fully spoken speedrun lines were logged as discarded.
+        with tempfile.TemporaryDirectory() as tmp:
+            res, played_log = self._play_live_commentary(
+                Path(tmp),
+                """sed -i.bak 's/"expires_at": [0-9.]*/"expires_at": 1/' "$FENCE_SIDECAR"\nexit 0""",
+            )
+            self.assertEqual(res.returncode, 0, f"stdout={res.stdout}\nstderr={res.stderr}")
+            self.assertIn(" played ", played_log)
+            self.assertNotIn("skipped_hanjuku_fence", played_log)
+
+    def test_commentary_cut_by_the_end_of_its_run_is_still_recorded_as_skipped(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            res, played_log = self._play_live_commentary(
+                Path(tmp),
+                """sed -i.bak 's/"playing": true/"playing": false/' "$RUN_FILE"\nexec sleep 30""",
+            )
+            self.assertEqual(res.returncode, 1, f"stdout={res.stdout}\nstderr={res.stderr}")
+            self.assertIn("skipped_hanjuku_fence", played_log)
+            self.assertNotIn(" played ", played_log)
 
     def test_audio_worker_runs_queue_loop_in_soren_root_and_stops_cleanly(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

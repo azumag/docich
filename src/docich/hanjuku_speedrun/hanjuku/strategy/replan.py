@@ -4996,6 +4996,13 @@ def _mechanical_boss_plan(mem, rid):
                 else:
                     route = routes.path(mem, current, source, owned)
                     hops = tuple(zip(route, route[1:])) if route else ()
+                if (set(garrison.get(current) or ()) == {hero}
+                        and not chart.corridor_march(chapter)):
+                    # The deploy flow never sends the hero out of a castle he
+                    # holds alone. Queuing the leg anyway reopened that castle's
+                    # menu every eight seconds (g1841 2026-12-24 09:20, ch2).
+                    # It comes back as soon as somebody joins him.
+                    hops = ()
                 for hop_src, hop_dst in hops:
                     move_step = reusable_moves.get((hero, hop_src, hop_dst),
                                                    f"M:{rid}:{hop_src}>{hop_dst}")

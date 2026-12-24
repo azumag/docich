@@ -403,7 +403,7 @@ html[data-speedrun-timer="1"] #top-rail > #gen-top { display: none; }
   display: flex;
   flex-direction: column;
   justify-content: center;
-  padding: 1px 5px;
+  padding: 0 5px;
   border: 1px solid rgba(148, 163, 184, .22);
   border-radius: 4px;
   background: rgba(12, 28, 48, .55);
@@ -421,7 +421,7 @@ html[data-speedrun-timer="1"] #top-rail > #gen-top { display: none; }
   min-width: 0;
   overflow: hidden;
   font-size: 11px;
-  line-height: 14px;
+  line-height: 12px;
   font-weight: 800;
   white-space: nowrap;
 }
@@ -430,7 +430,16 @@ html[data-speedrun-timer="1"] #top-rail > #gen-top { display: none; }
 .srt-cell-delta {
   color: #94a3b8;
   font-size: 9.5px;
-  line-height: 12px;
+  line-height: 10px;
+  font-weight: 800;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.srt-cell-best {
+  color: var(--srt-gold);
+  font-size: 8.5px;
+  line-height: 9px;
   font-weight: 800;
   white-space: nowrap;
   overflow: hidden;
@@ -3704,6 +3713,11 @@ html[data-soren-pip="1"] .ops-dashboard.micro .dash-kpi-value { font-size: 12px;
       ? timer.comparison : {};
     const pbSegments = Array.isArray(comparison.pb_segments_ms)
       ? comparison.pb_segments_ms : [];
+    const goldSegments = Array.isArray(comparison.gold_segments_ms)
+      ? comparison.gold_segments_ms : [];
+    const bestMs = goldSegments[index];
+    const best = Number.isSafeInteger(bestMs)
+      ? srtSplit(bestMs) : '';
     const current = Number.isSafeInteger(timer.current_index) ? timer.current_index : 0;
     let split = null;
     let continuation = false;
@@ -3721,14 +3735,14 @@ html[data-soren-pip="1"] .ops-dashboard.micro .dash-kpi-value { font-size: 12px;
     if (split) {
       const verdict = ['gold', 'blue', 'red', 'white'].includes(split.verdict)
         ? split.verdict : 'white';
-      return {time: srtSplit(split.segment_ms), delta: srtDelta(split.delta_ms),
+      return {time: srtSplit(split.segment_ms), delta: srtDelta(split.delta_ms), best,
         classes: [`is-${verdict}`]};
     }
-    if (continuation) return {time: '', delta: '結合', classes: ['is-gray']};
+    if (continuation) return {time: '', delta: '結合', best, classes: ['is-gray']};
     if (timer.status === 'running' && index === current) {
       const runningMs = Math.max(0, elapsed - srtRunningBase(timer));
       const pbSegment = pbSegments[index];
-      return {time: srtSplit(runningMs), delta: '',
+      return {time: srtSplit(runningMs), delta: '', best,
         classes: ['is-running',
           Number.isSafeInteger(pbSegment) && runningMs > pbSegment ? 'is-red' : 'is-white']};
     }
@@ -3736,7 +3750,7 @@ html[data-soren-pip="1"] .ops-dashboard.micro .dash-kpi-value { font-size: 12px;
     // Unreached cells only carry the PB segment time; milliseconds are noise
     // there and made hour-long PBs clip before LOW-1.
     return {time: Number.isSafeInteger(pbSegment) ? `PB ${srtHms(pbSegment)}` : '',
-      delta: '', classes: ['is-unreached']};
+      delta: '', best, classes: ['is-unreached']};
   }
   /* speedrun-timer-pure:end */
   function buildSpeedrunTimer() {
@@ -3786,10 +3800,12 @@ html[data-soren-pip="1"] .ops-dashboard.micro .dash-kpi-value { font-size: 12px;
       time.className = 'srt-cell-time';
       const delta = document.createElement('div');
       delta.className = 'srt-cell-delta';
+      const best = document.createElement('div');
+      best.className = 'srt-cell-best';
       label.append(name, time);
-      cell.append(label, delta);
+      cell.append(label, delta, best);
       grid.appendChild(cell);
-      speedrunView.cells.push({ cell, name, time, delta });
+      speedrunView.cells.push({ cell, name, time, delta, best });
     }
     document.getElementById('speedrun-timer').append(left, grid);
     speedrunView.total = total;
@@ -3854,6 +3870,7 @@ html[data-soren-pip="1"] .ops-dashboard.micro .dash-kpi-value { font-size: 12px;
       view.name.textContent = `${index + 1}話`;
       view.time.textContent = model.time;
       view.delta.textContent = model.delta;
+      view.best.textContent = model.best;
       if (model.classes.includes('is-running')) speedrunView.runningCell = view;
     }
   }
