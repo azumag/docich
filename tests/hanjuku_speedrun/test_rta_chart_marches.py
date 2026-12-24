@@ -157,3 +157,12 @@ def test_three_armies_go_to_one_castle_in_chapter_eight():
     mem = memory(chapter=8, captured=[c for c in everywhere if c != left], country_general_count={'count': 14})
     orders = rta_chart.arrange(mem, {}, request({home: names}, chapter=8)).values()
     assert len([o for o in orders if o['target'] == left]) == 3
+
+
+def test_the_hero_is_not_left_alone_at_home_in_the_last_chapters():
+    # Chapter 10 (2026-12-24): all four others left at once; a テュポーン met the
+    # hero alone 260 observations later and the game was over.
+    from docich.hanjuku_speedrun.hanjuku.os_layer.world import NAME
+    home = {'アルマムーン': [NAME, 'チキータ', 'サフラン', 'ローズマリー', 'ビーツ']}
+    orders = rta_chart.arrange(memory(chapter=10), {}, request(home, chapter=10)).values()
+    assert len([o for o in orders if o['source'] == 'アルマムーン' and o.get('roster_probe') is not True]) == 2

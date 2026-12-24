@@ -34,6 +34,8 @@ PARAMS = {
     'boss_marches': int,
     # No other move than one to those castles: a lost castle does not close the boss.
     'gate_moves': bool,
+    # Generals who stay beside the hero: his defeat ends the game.
+    'home_keep': int,
     # Armies under way to one castle at the same time (2 from chapter 5 on).
     'armies': int,
     # The castles a boss march arrives from; nobody marches on the boss from another.
@@ -573,7 +575,7 @@ RULES = {
 KIT = ('ブラッキー', 'クースカン', 'ファバード')
 
 
-def _road(number, home, boss_kit, first, then, boss_from='*'):
+def _road(number, home, boss_kit, first, then, boss_from='*', gate_moves=False, keep=0):
     """A castle-by-castle chapter: boss first, then the opening, then each next castle.
 
     ``first`` leaves home at once; ``then`` maps the castle just taken to the
@@ -589,7 +591,7 @@ def _road(number, home, boss_kit, first, then, boss_from='*'):
         {'id': f'{number}-boss', 'when': {'boss_open': True},
          'send': (send('ボス', boss_from, cards=boss_kit),),
          'set': {'boss_marches': 1, 'boss_only': True, 'bare': True,
-                 **({'gate_moves': True} if boss_from != '*' else {})}},
+                 **({'gate_moves': True} if gate_moves else {})}},
         {'id': f'{number}-open', 'when': {'boss_open': False},
          'send': tuple(send(target, home) for target in first)},
         *({'id': f'{number}-next-{n}', 'when': {'captured': (taken,), 'not_captured': (target,),
@@ -601,7 +603,8 @@ def _road(number, home, boss_kit, first, then, boss_from='*'):
           for n, castle in enumerate(castles, 1)),
         {'id': f'{number}-hands-off', 'when': {},
          'set': {'hold_checks': True, 'hold_moves': True,
-                 'month_scan': False, 'house_scan': False}},
+                 'month_scan': False, 'house_scan': False,
+                 **({'home_keep': keep} if keep else {})}},
     )
 
 
@@ -622,7 +625,7 @@ RULES.update({
 RULES[9] = _road(9, 'アルマムーン', ('クースカン', 'クースカン', 'バルムンク'), ('ハヤク',),
                  (('ハヤク', 'タオ'), ('タオ', 'サヌト'), ('サヌト', 'オシロガ'), ('オシロガ', 'ドンドン'),
                   ('ドンドン', 'オオキク'), ('オオキク', 'ナッテ'), ('ナッテ', 'シマウ'), ('シマウ', 'カラ'),
-                  ('カラ', 'イソ'), ('イソ', 'イデ！')), boss_from='イデ！')
+                  ('カラ', 'イソ'), ('イソ', 'イデ！')), boss_from='イデ！', gate_moves=True)
 
 
 # Where a boss march starts decides whether it arrives (153 trials, 2026-12-24;
@@ -677,3 +680,10 @@ RULES.update({number: _with_gates(number, *row) for number, row in BOSS_GATES.it
 # the gates above, 7938/9682 with two armies, 6629/12285 with neither.
 RULES[8] = tuple({**rule, 'set': {**rule['set'], 'armies': 3}} if rule['id'] == '8-hands-off' else rule
                  for rule in RULES[8])
+
+# 第10話: ジュアムはケントルムかカロナックからだけ攻められる。ボスへは本城からだけ。
+# Sending all four home generals at once left the hero alone, and he lost (2026-12-24).
+RULES[10] = _road(10, 'アルマムーン', ('エンジェリン', 'マグネガキン', 'ファバード'),
+                  ('マカリア', 'ピランドリア', 'トルストリア', 'ファルゲ'),
+                  (('マカリア', 'コッカーニュ'), ('ピランドリア', 'カルカル'), ('トルストリア', 'カロナック'),
+                   ('ファルゲ', 'ケントルム'), ('ケントルム', 'ジュアム')), boss_from='アルマムーン', keep=2)
