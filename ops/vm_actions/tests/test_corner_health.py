@@ -823,6 +823,37 @@ class AssessTests(unittest.TestCase):
         }]}))
         self.assertEqual(old["abnormal"], [])
 
+    def test_verified_released_failure_uses_the_same_24h_audit_retention(self):
+        rotation = {"failed_corners": [{
+            "corner": "tsuitate",
+            "at": NOW - 600,
+            "resolution": "released",
+            "reason_code": "execution-or-state-unverified",
+            "error_kind": "execution-error",
+        }]}
+        recent = health.assess(base_document(rotation=rotation))
+        self.assertEqual(len(recent["abnormal"]), 1)
+        row = recent["abnormal"][0]
+        self.assertEqual(row["resolution"], "released")
+        self.assertEqual(row["reason_code"], "execution-or-state-unverified")
+        self.assertEqual(health._abnormal_label(row), "解放確認済みの失敗を記録してローテーションを継続")
+
+        old_rotation = {"failed_corners": [{
+            "corner": "tsuitate",
+            "at": NOW - health.RECENT_RELEASED_FAILURE_SECONDS - 600,
+            "resolution": "released",
+            "reason_code": "execution-or-state-unverified",
+            "error_kind": "execution-error",
+        }]}
+        old = health.assess(base_document(rotation=old_rotation))
+        self.assertEqual(old["abnormal"], [])
+
+    def test_released_resolution_vocabulary_matches_diagnostics(self):
+        from ops.vm_actions import collect_diagnostics
+
+        self.assertEqual(health.FAILED_CORNER_RESOLUTIONS,
+                         collect_diagnostics.ROTATION_FAILED_CORNER_RESOLUTIONS)
+
     def test_released_audit_row_is_suppressed_after_a_later_clean_completion(self):
         audit_at = NOW - 3600
         rotation = {"failed_corners": [{
