@@ -601,6 +601,13 @@ def _score_monster_attack(entry, opponent_kind, multiple):
     # status/halving/self-destruct partner when no positive single-target row exists.
     if dmg <= 0:
         return 0
+    if is_all and opponent_kind == 'monster':
+        from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+        if rta_chart.enabled():
+            # An ALL row strikes one monster several times. Its single-hit rank
+            # sat a tier below every other row, so にんげんライダー only ever used
+            # にんげんアタック on だいまおう (g1841 2026-12-24 20:01).
+            return 100000 + base * ALL_HITS_OURS
     if is_all:
         return (200000 + dmg) if opponent_kind == 'general' and multiple is True else dmg
     if opponent_kind == 'general':

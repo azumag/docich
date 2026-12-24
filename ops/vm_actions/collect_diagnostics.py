@@ -10966,6 +10966,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2248-speedrun-chikujou-monthly",
             "hanjuku-chart-v2249-speedrun-recruit-rapid",
             "hanjuku-chart-v2250-speedrun-all-out-hold",
+            "hanjuku-chart-v2251-speedrun-all-attack",
             "hanjuku-chart-v2176-recall-arrival-read",
             "hanjuku-chart-v2175-zero-power-skills",
             "hanjuku-chart-v2159-dark-eggman-melee",
