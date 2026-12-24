@@ -1071,6 +1071,10 @@ TEST_SOURCE_PATCHES: dict[str, tuple[tuple[str, str, int], ...]] = {
 #: Test patches that only backfill an older frozen source.  They are skipped
 #: when a newer original already carries the regression test.
 TEST_SOURCE_PATCH_GUARDS = {
+    'tests/test_hanjuku_boss_wave_double.py': (
+        lambda text: 'assert not chart.speedrun_enabled(5)' in text),
+    'tests/test_hanjuku_mechanical_conquest.py': (
+        lambda text: 'chart.orders(5) == ()' in text),
     'tests/test_hanjuku_commentary_evidence.py': (
         lambda text: '_write_recap_decisions' not in text),
     'tests/test_hanjuku_chart_bot.py': (
@@ -2106,6 +2110,8 @@ SOURCE_PATCHES: dict[str, tuple[tuple[str, str, int], ...]] = {
 #: one-line stubs; they are left untouched instead of failing the exact-count
 #: check (the real module always has ``append_log`` and is checked normally).
 SOURCE_PATCH_GUARDS = {
+    'src/docich/hanjuku_chart.py': (
+        lambda text: 'CHART_ONLY_CHAPTERS' in text),
     'src/docich/hanjuku_commentary.py': lambda text: '_RECAP_TERMINAL_WINDOW_SEC' not in text,
     'src/docich/hanjuku_periodic.py': lambda text: 'MILITARY_POLITE' not in text,
     'src/docich/hanjuku_run.py': lambda text: 'def append_log(' in text,
