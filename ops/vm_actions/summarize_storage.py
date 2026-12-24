@@ -733,12 +733,22 @@ def render(data):
                         _uint(item, f"exact_json_{depth}_allocated_bytes"))
                 for depth in SYS_TMP_JSON_DEPTH_KEYS
             }
+            age_buckets = item.get("age_buckets")
+            fixed_age_buckets = None
+            if isinstance(age_buckets, dict):
+                fixed_age_buckets = {}
+                for age_bucket in SYS_TMP_ROOT_TREE_AGE_BUCKETS:
+                    age_item = age_buckets.get(age_bucket)
+                    if not isinstance(age_item, dict):
+                        continue
+                    fixed_age_buckets[age_bucket] = (
+                        _uint(age_item, "trees"), _uint(age_item, "allocated_bytes"))
             if trees or allocated or json_files or json_allocated:
                 tail_rows.append((feature, trees, allocated, json_files, json_allocated,
-                                  incomplete_trees, depth_stats))
+                                  incomplete_trees, depth_stats, fixed_age_buckets))
         tail_rows.sort(key=lambda item: (-item[2], -item[4], -item[1], item[0]))
         rank = 0
-        for feature, trees, allocated, json_files, json_allocated, incomplete_trees, depth_stats in tail_rows[:SYS_TMP_RANDOM_TAIL_RANK_LIMIT]:
+        for feature, trees, allocated, json_files, json_allocated, incomplete_trees, depth_stats, age_buckets in tail_rows[:SYS_TMP_RANDOM_TAIL_RANK_LIMIT]:
             rank += 1
             parts.append(f"sys_tmp_tail_feature{rank}={feature}")
             parts.append(f"sys_tmp_tail_feature{rank}_trees={trees}")
@@ -750,6 +760,11 @@ def render(data):
                 depth_files, depth_allocated = depth_stats[depth]
                 parts.append(f"sys_tmp_tail_feature{rank}_exact_json_{depth}_files={depth_files}")
                 parts.append(f"sys_tmp_tail_feature{rank}_exact_json_{depth}_bytes={depth_allocated}")
+            if rank == 1 and age_buckets is not None:
+                for age_bucket in SYS_TMP_ROOT_TREE_AGE_BUCKETS:
+                    age_trees, age_allocated = age_buckets.get(age_bucket, (0, 0))
+                    parts.append(f"sys_tmp_tail_feature1_age_{age_bucket}_trees={age_trees}")
+                    parts.append(f"sys_tmp_tail_feature1_age_{age_bucket}_bytes={age_allocated}")
         parts.append(f"sys_tmp_tail_feature_ranked={rank}")
         parts.append(f"sys_tmp_tail_feature_omitted={max(0, len(tail_rows) - rank)}")
         name_crosstab = root_census.get("other_dir_root_json_name_crosstab")

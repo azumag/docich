@@ -1851,7 +1851,9 @@ lower boundです。alert context ではbyte順の上位最大3件だけを
 tree数・allocated bytes・`json_like` file数/bytes・incomplete tree数も aggregate します。
 これは tempdir API の形状に過ぎず、生成元の証明ではありません。小文字 alphabet だけの末尾は普通の hyphen/underscore 名と区別できないため `other_tail` に残します。alert context ではbyte順の上位最大3件だけを
 `sys_tmp_tail_feature<N>` / `_trees` / `_bytes` / `_json_files` / `_json_bytes` / `_incomplete`
-として投影し、prefix・suffix・pathは出しません。同じ row には exact `.json` regular fileだけを
+として投影し、prefix・suffix・pathは出しません。byte順1位のfamilyについてだけ、root entry mtimeを
+fixed tree-age bucketへ分けた `_age_<bucket>_trees` / `_age_<bucket>_bytes` も出します。これは
+生成時刻そのものではなく、root mtimeの粗い分布です。同じ row には exact `.json` regular fileだけを
 tree root直接 `root`、第一階層の直下 `depth1`、それより深い `deeper` の固定depthに分けた
 `_exact_json_<depth>_files` / `_exact_json_<depth>_bytes` も出します。file bodyやfile名は読まず、
 incomplete treeではこれらも観測できた範囲のlower boundです。root直下の exact `.json` については、file名そのものではなくstemの固定shape
