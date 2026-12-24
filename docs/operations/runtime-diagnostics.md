@@ -1803,6 +1803,16 @@ closed vocabulary の shape 名と count/allocated bytes だけで残り、`brea
 として投影し、投影されなかった nonempty shape 数を `sys_tmp_other_shape_omitted` に入れます。
 compaction 前の診断でも、top 5 に入らなかった nonempty fixed shape を同じ上限で投影します。
 
+`root_census` は recursive scan が上限に達しても root child を別途 bounded に数え、
+`other_dir` / `other_file` だけを固定の structural feature（文字種・suffix形状・拡張子族）へ
+分けます。`other_dir` では feature ごとの count に加え、同じ bounded tree scan で得た
+allocated bytes の feature 合計と incomplete tree 数を返します。per-entry の byte total、
+path、ファイル名、prefix は出しません。tree scanが途中で切れた場合の bytes は観測できた
+範囲の lower bound で、incomplete count と一緒に読みます。feature 合計は tree ごとの
+測定を足す帰属指標なので、hardlinkが複数treeへまたがる場合は重複しえます。alert context では count順の
+feature に加えて、byte順の上位 feature も `sys_tmp_root_other_dir_feature_bytes<N>` /
+`_bytes` / `_count` / `_incomplete` として最大3件だけ投影します。
+
 ### `/tmp` reviewed artifact pre-candidates（#7108）
 
 `sys_tmp_reclaim_precandidates` は、reviewed scanner `scan_sys_tmp_test_artifacts.py` と同じ fixed shape・所有権・idle gate を通った非 git artifact の **pre-candidate** だけを aggregate した読み取り専用指標です。scanner は collector と同じく gateway の drift-verified diagnostics input でなければならず、drift時は read-only diagnostics 自体が fail-closed で拒否されます。対象 family は `devin_overflow`、`evaluation_artifact`、`test_artifact`、`pytest_run`、`reproducible_env`、`cache_file`、`runtime_evidence_file`、`agent_log_file` の closed vocabulary だけで、candidate path・ファイル名・内容は出力しません。

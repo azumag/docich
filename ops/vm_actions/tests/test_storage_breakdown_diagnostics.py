@@ -562,6 +562,12 @@ class StorageBreakdownTests(unittest.TestCase):
         self.assertEqual(census["other_file_age_buckets"], {"lt_1h": 9})
         self.assertEqual(census["other_dir_entry_buckets"], {"one": 8})
         self.assertEqual(census["other_dir_tree_allocated_buckets"], {"lt_64k": 8})
+        self.assertEqual(
+            set(census["other_dir_feature_tree_bytes"]),
+            set(census["other_dir_features"]),
+        )
+        self.assertTrue(all(total > 0 for total in census["other_dir_feature_tree_bytes"].values()))
+        self.assertEqual(census["other_dir_feature_tree_incomplete"], {})
         self.assertEqual(census["tree_scan_entries"], 16)
         self.assertEqual(sum(census["other_file_allocated_buckets"].values()), 9)
         encoded = json.dumps(result)
@@ -639,6 +645,8 @@ class StorageBreakdownTests(unittest.TestCase):
 
         self.assertTrue(census["scan_complete"])
         self.assertEqual(census["other_dir_tree_allocated_buckets"], {"incomplete": 1})
+        self.assertEqual(census["other_dir_feature_tree_incomplete"], {"separated_simple": 1})
+        self.assertGreater(census["other_dir_feature_tree_bytes"]["separated_simple"], 0)
         self.assertEqual(census["tree_scan_entries"], 1)
 
     def test_sys_tmp_root_census_stays_complete_when_recursive_scan_caps(self):
@@ -1595,6 +1603,16 @@ class StorageSummaryTests(unittest.TestCase):
                     "alnum_9_16": 1,
                     "not-a-fixed-feature": 99,
                 },
+                "other_dir_feature_tree_bytes": {
+                    "hidden": 900000,
+                    "kebab_alnum_tail": 700000,
+                    "alnum_9_16": 100000,
+                    "not-a-fixed-feature": 999999999,
+                },
+                "other_dir_feature_tree_incomplete": {
+                    "hidden": 1,
+                    "not-a-fixed-feature": 99,
+                },
                 "other_file_features": {
                     "log_like": 5,
                     "json_like": 3,
@@ -1628,6 +1646,16 @@ class StorageSummaryTests(unittest.TestCase):
         self.assertIn("sys_tmp_root_other_dir_feature2=hidden", context)
         self.assertIn("sys_tmp_root_other_dir_feature_ranked=3", context)
         self.assertIn("sys_tmp_root_other_dir_feature_omitted=0", context)
+        self.assertIn("sys_tmp_root_other_dir_feature_bytes1=hidden", context)
+        self.assertIn("sys_tmp_root_other_dir_feature_bytes1_bytes=900000", context)
+        self.assertIn("sys_tmp_root_other_dir_feature_bytes1_count=2", context)
+        self.assertIn("sys_tmp_root_other_dir_feature_bytes1_incomplete=1", context)
+        self.assertIn("sys_tmp_root_other_dir_feature_bytes2=kebab_alnum_tail", context)
+        self.assertIn("sys_tmp_root_other_dir_feature_bytes2_bytes=700000", context)
+        self.assertIn("sys_tmp_root_other_dir_feature_bytes2_count=4", context)
+        self.assertIn("sys_tmp_root_other_dir_feature_bytes2_incomplete=0", context)
+        self.assertIn("sys_tmp_root_other_dir_feature_bytes_ranked=3", context)
+        self.assertIn("sys_tmp_root_other_dir_feature_bytes_omitted=0", context)
         self.assertIn("sys_tmp_root_other_file_feature1=log_like", context)
         self.assertIn("sys_tmp_root_other_file_feature1_count=5", context)
         self.assertIn("sys_tmp_root_other_file_feature_ranked=3", context)

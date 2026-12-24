@@ -396,6 +396,31 @@ def render(data):
             parts.append(f"sys_tmp_root_other_{kind}_feature_ranked={rank}")
             parts.append(
                 f"sys_tmp_root_other_{kind}_feature_omitted={max(0, len(ranked) - rank)}")
+            if kind == "dir" and isinstance(root_census.get("other_dir_feature_tree_bytes"), dict):
+                tree_bytes = root_census["other_dir_feature_tree_bytes"]
+                incomplete_trees = root_census.get("other_dir_feature_tree_incomplete")
+                incomplete_trees = incomplete_trees if isinstance(incomplete_trees, dict) else {}
+                byte_ranked = sorted(
+                    ((name, _uint_value(total)) for name, total in tree_bytes.items()
+                     if name in fixed_features and _uint_value(total)),
+                    key=lambda item: (item[1], item[0]),
+                    reverse=True,
+                )
+                byte_rank = 0
+                for name, total in byte_ranked[:SYS_TMP_ROOT_FEATURE_RANK_LIMIT]:
+                    byte_rank += 1
+                    parts.append(f"sys_tmp_root_other_dir_feature_bytes{byte_rank}={name}")
+                    parts.append(
+                        f"sys_tmp_root_other_dir_feature_bytes{byte_rank}_bytes={total}")
+                    parts.append(
+                        f"sys_tmp_root_other_dir_feature_bytes{byte_rank}_count="
+                        f"{_uint_value(features.get(name))}")
+                    parts.append(
+                        f"sys_tmp_root_other_dir_feature_bytes{byte_rank}_incomplete="
+                        f"{_uint_value(incomplete_trees.get(name))}")
+                parts.append(f"sys_tmp_root_other_dir_feature_bytes_ranked={byte_rank}")
+                parts.append(
+                    f"sys_tmp_root_other_dir_feature_bytes_omitted={max(0, len(byte_ranked) - byte_rank)}")
         for kind in ("dir", "file"):
             key = "other_dir_mtime_age_buckets" if kind == "dir" else "other_file_age_buckets"
             metric = "mtime_age" if kind == "dir" else "age"
