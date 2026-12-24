@@ -182,7 +182,7 @@ def test_the_fourth_to_sixth_attacker_is_not_held_as_a_duplicate_retake():
     with chart.map_context(mem):
         assert O._retake_reserved(attack, mem) is False
         plain = {k: v for k, v in attack.items() if k != 'corridor'}
-        assert O._retake_reserved(plain, mem) is True   # other chapters keep the gate
+        assert O._retake_reserved(plain, {**mem, 'chapter': 12}) is True   # chapter 12 keeps the gate
 
 
 def test_the_hero_post_move_comes_before_the_staging_moves():
