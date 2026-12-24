@@ -10945,6 +10945,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2227-speedrun-site-camps",
             "hanjuku-chart-v2228-speedrun-king-defeat-text",
             "hanjuku-chart-v2229-speedrun-flow-commentary",
+            "hanjuku-chart-v2230-speedrun-flow-commentary-ids",
             "hanjuku-chart-v2176-recall-arrival-read",
             "hanjuku-chart-v2175-zero-power-skills",
             "hanjuku-chart-v2159-dark-eggman-melee",

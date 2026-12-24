@@ -137,6 +137,9 @@ def test_output_is_bound_to_the_points(run, text, ok):
     output = json.dumps({'text': text, 'fact_ids': ['f1']}, ensure_ascii=False)
     if ok:
         assert worker.parse_output(output, snapshot) == text
+        # Real models numbered the points themselves (2026-12-24, 6 of 6).
+        for ids in ({'fact_ids': ['f1', 'f2', 'f7']}, {}):
+            assert worker.parse_output(json.dumps({'text': text, **ids}, ensure_ascii=False), snapshot) == text
         assert '作戦の解説' in worker.build_prompt(snapshot)
     else:
         with pytest.raises(worker.SceneError):
