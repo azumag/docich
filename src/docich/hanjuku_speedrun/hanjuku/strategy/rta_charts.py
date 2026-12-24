@@ -34,6 +34,8 @@ PARAMS = {
     'boss_marches': int,
     # No other move than one to those castles: a lost castle does not close the boss.
     'gate_moves': bool,
+    # Armies under way to one castle at the same time (2 from chapter 5 on).
+    'armies': int,
     # The castles a boss march arrives from; nobody marches on the boss from another.
     'boss_gates': tuple,
     # Leave lost side castles alone: beating the boss ends the chapter.
@@ -626,7 +628,8 @@ RULES[9] = _road(9, 'アルマムーン', ('クースカン', 'クースカン',
 # Where a boss march starts decides whether it arrives (153 trials, 2026-12-24;
 # arrived / sent). Chapter 5: カルーン 58/61 in 208 observations, home 11/47.
 # Chapter 6: オケアナ 9/9 in 279, セレーネ 13/13, トウトウ 6/6, home 66/155,
-# ユージア 0/23, ダーラント 0/15, バビラリー 0/13. The rest stood still on the way and came
+# ユージア 0/23, ダーラント 0/15, バビラリー 0/13. Chapter 8: おだわら 6/8,
+# まつやま 3/3, いちじょうだに 0/4. The rest stood still on the way and came
 # back into the books 2200 observations later. (gates, then the way to them)
 BOSS_GATES = {
     5: (('カルーン', 'ジュメルズ', 'テラビル', 'バスカビル'),
@@ -643,13 +646,17 @@ BOSS_GATES = {
         (('イソ', 'イデ！'), ('カラ', 'イソ'), ('シマウ', 'カラ'), ('ナッテ', 'シマウ'), ('オオキク', 'ナッテ'),
          ('ドンドン', 'オオキク'), ('オシロガ', 'ドンドン'), ('サヌト', 'オシロガ'), ('タオ', 'サヌト'),
          ('ハヤク', 'タオ'), ('アルマムーン', 'ハヤク'))),
+    8: (('おだわら', 'おかざき', 'まつやま'),
+        (('あるまむーん', 'おかざき'), ('いちじょうだに', 'おかざき'), ('えど', 'まつやま'),
+         ('しらかわ', 'おだわら'), ('ながはま', 'おだわら'), ('ひめじ', 'おだわら'),
+         ('しまばら', 'いちじょうだに'))),
 }
 
 # The boss of chapter 6 stood open for 800 observations before the first army
 # left for it (seed 1): the walk to the gates starts while the last castles
 # fall. Same seeds 2026-12-24: 5585/5293/5546 s against 5781/6107/6502. Chapter 5
 # had no such gap and gained nothing.
-STAGE_LEFT = {6: 2}
+STAGE_LEFT = {6: 2, 8: 2}
 
 def _with_gates(number, gates, relays):
     rows = [{**rule, 'set': {**rule['set'], 'boss_gates': gates}} if rule['id'] == f'{number}-boss' else rule
@@ -665,3 +672,8 @@ def _with_gates(number, gates, relays):
 
 
 RULES.update({number: _with_gates(number, *row) for number, row in BOSS_GATES.items()})
+
+# Chapter 8, two seeds 2026-12-24: 8279/6540 s with three armies to a castle and
+# the gates above, 7938/9682 with two armies, 6629/12285 with neither.
+RULES[8] = tuple({**rule, 'set': {**rule['set'], 'armies': 3}} if rule['id'] == '8-hands-off' else rule
+                 for rule in RULES[8])
