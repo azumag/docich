@@ -1,4 +1,5 @@
 """The speedrun chart: situation rules, their data and the switches they set."""
+import copy
 import pytest
 
 from docich.hanjuku_speedrun import hanjuku_chart as chart
@@ -79,6 +80,19 @@ def test_an_open_barrier_stays_open_when_a_side_castle_is_lost():
     assert rta_chart.situation(mem)['boss_open']
     mem['chapter'] = 2
     assert not rta_chart.situation(mem)['boss_open']
+
+
+def test_the_boss_castle_stays_once_its_skull_was_on_the_map():
+    normal = [c for c in chart.castles(5) if not chart.is_boss_castle(c) and c != chart.home_castle(5)]
+    mem = {'chapter': 5, 'captured': list(normal), '_records': []}
+    rta_chart.observe(mem, [])
+    assert 'rta_boss_open' not in mem       # the ledger alone may be stale
+    mem['boss_skull_seen'] = 5
+    rta_chart.observe(mem, [])
+    mem.update(captured=normal[1:], lost=normal[:1])
+    now = [rule['id'] for rule in rta_chart.matched(mem)]
+    assert rta_chart.situation(mem)['boss_open']
+    assert '5-boss-wait' in now and not [i for i in now if i.startswith('5-retake')]
 
 
 def test_an_unread_value_never_satisfies_a_bound():
@@ -191,6 +205,20 @@ def test_chart_only_drops_mechanical_attacks_but_keeps_moves(monkeypatch):
     assert ('ヴィーナス', 'ハドリバーグ') in [(o['general'], o['target']) for o in out]
     assert not any(o['general'] == 'ゼウス' and o['purpose'] == 'attack' for o in out)
     assert any(o['general'] == 'チコリ' and o['purpose'] == 'move' for o in out)
+
+
+def test_a_castle_missing_in_the_games_list_sends_nobody(monkeypatch):
+    # Chapter 6 seed 3 (2026-12-24): one such send dropped the whole plan on
+    # every pass, no sortie for 2000 observations.
+    monkeypatch.setattr(rta_chart.chart_adjust, 'startable', lambda order, request: None)
+    from docich.hanjuku_speedrun.hanjuku.strategy import routes
+    monkeypatch.setattr(routes, 'order_allowed', lambda *a: True)
+    mem = memory(chapter=2, captured=['フーリック'])
+    req = {'owned': ['フーリック'], 'garrison': {'フーリック': ['ヴィーナス', 'ゼウス']},
+           'lost': [], 'chapter': 2}
+    assert any(o['source'] == 'フーリック' for o in rta_chart.arrange(mem, {}, req).values())
+    mem['castle_unlisted_sources'] = {'フーリック': 900}
+    assert not any(o['source'] == 'フーリック' for o in rta_chart.arrange(mem, {}, req).values())
 
 
 # -- marches -----------------------------------------------------------------
@@ -497,3 +525,40 @@ def test_angel_restores_the_boss_fight_egg_once_per_spent_egg(monkeypatch):
     cur.update(ally_egg_summoned=True, ally_egg_lost=True)
     assert rules._card_healing_needed(mem, cur) is True
     assert _boss_card_priority_cards(mem, cur)[0] == 'エンジェリン'
+
+
+def test_the_army_that_arrives_after_the_starting_party_is_read():
+    # Chapter 5 seed 2 (2026-12-24): eighteen generals, one known per castle,
+    # thirteen idle at home, no attack for 2000 observations.
+    home = chart.home_castle(5)
+    garrison = {home: [chart.HERO], 'オトラント': ['キャンディー'], 'テラビル': ['ヴィーナス']}
+    mem = {'chapter': 5, 'tick': 5000, 'captured': ['オトラント', 'テラビル'], 'lost': [], '_records': [],
+           'garrison': dict(garrison), 'country_general_count': {'count': 18}, 'garrison_tick': {home: 4000}}
+
+    def read_at(tick, **extra):
+        return {**copy.deepcopy(fresh), 'world': {'garrison_tick': {home: tick}}, **extra}
+
+    fresh = copy.deepcopy(mem)
+    assert rta_chart.hidden_army(mem) == home
+    ask = {**request(garrison), 'chapter': 5, 'owned': [home, 'オトラント', 'テラビル']}
+    first = next(iter(rta_chart.arrange(mem, {}, ask).values()))
+    assert (first['source'], first['roster_probe']) == (home, True)
+    assert not chart.is_boss_castle(first['target'])
+    assert rta_chart.hidden_army({**mem, 'arrival_probe_tick': {home: 4900}}) is None
+    # Its own start must not drop it from the next plan before the list is read.
+    under_way = {**mem, 'arrival_probe_tick': {home: 4999},
+                 'plan': {'active': 'probe', 'chart_plan': {'orders': [{**first, 'step': 'probe'}]}}}
+    assert rta_chart.hidden_army(under_way) == home
+    # A battle broke it off: asked again soon, not after the full interval.
+    assert rta_chart.hidden_army({**mem, 'arrival_probe_tick': {home: 4800}}) == home
+    # The month brings three more: read at once after it, then not until the next.
+    assert rta_chart.hidden_army(read_at(4950)) is None
+    assert rta_chart.hidden_army(read_at(4950, rta_month_done_tick=4990)) == home
+    assert rta_chart.hidden_army(read_at(4600, rta_month_done_tick=4590)) is None
+    # Seed 1 the same day: planned, and refused for 1400 observations because
+    # one march after another was on the road.
+    first = {**first, 'step': 'probe', 'purpose': 'move'}
+    rta_chart.note_departure(mem, 'キャンディー', 'オトラント', 'クロチェット')
+    assert rta_chart.param(mem, 'hold_checks', False) is True
+    assert not rta_chart.hands_off(mem, first)
+    assert rta_chart.hands_off(mem, {**first, 'source': 'オトラント'})

@@ -1650,7 +1650,7 @@ def boss_staging(chapter):
     return {'castle': stage, 'path': tuple(path)}
 
 
-GUARD_FREE_CHAPTERS = frozenset({1, 2, 3, 9})
+GUARD_FREE_CHAPTERS = frozenset({1, 2, 3, 6, 9})
 
 
 def sender_min(chapter=None) -> int:
@@ -1669,7 +1669,12 @@ def guard_free(chapter=None) -> bool:
     if chapter is None:
         memory = _MAP_MEMORY.get()
         chapter = memory.get('chapter') if isinstance(memory, dict) else None
-    return chapter in GUARD_FREE_CHAPTERS
+    if chapter in GUARD_FREE_CHAPTERS:
+        return True
+    # Speedrun: once the boss castle is on the map, side castles no longer
+    # matter; holding one general in each left nobody to march on the boss.
+    memory = _MAP_MEMORY.get()
+    return bool(chapter and isinstance(memory, dict) and memory.get('rta_boss_open') == chapter)
 
 
 def corridor_march(chapter=None) -> bool:

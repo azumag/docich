@@ -3735,6 +3735,13 @@ def _close_boss_entry_seed(mem, cur, screen_kind, reason, *, preserve_attack=Fal
     if screen_kind in ENTRY_RETURN_KINDS:
         _pop_boss_entry_hold_for(mem, cur.get('ally'))
         _forget_boss_entry(mem, cur.get('ally'))
+        # The army is back on the map without a readable result: the boss order
+        # is re-sent after a short grace instead of the whole march limit.
+        for sortie in _sorties(mem).values():
+            if (isinstance(sortie, dict) and sortie.get('status') == 'arrived'
+                    and cur.get('ally') and sortie.get('general') == cur.get('ally')
+                    and chart.is_boss_castle(sortie.get('target') or '')):
+                sortie['entry_closed_tick'] = int(mem.get('tick') or 0)
     if not preserve_attack:
         _plan_region(mem)['attack'] = None
     _record(mem, 'boss_battle_seed_closed', **_battle_labels(cur),

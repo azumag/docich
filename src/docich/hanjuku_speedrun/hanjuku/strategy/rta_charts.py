@@ -92,6 +92,12 @@ DEFENDERS = {
         'アイアイエー': '毎回変わる', 'ボッサール': '毎回変わる', 'バスカビル': '毎回変わる',
         'プトレマイス': '毎回変わる', 'クロチェット': 'マンゴスチン（変わることがある）',
         'ジュメルズ': 'ドリアン（変わることがある）'},
+    # First attack at each castle in five trials from three seeds (2026-12-24).
+    6: {'アルブラーカ': 'バタール', 'ダーラント': 'ブリオッシュ（変わることがある）',
+        'イカリア': 'バゲット（変わることがある）', 'カバルッサ': 'セミヨン（変わることがある）',
+        'アブダレ': 'ベーグル（変わることがある）', 'バビラリー': '毎回変わる', 'セレーネ': '毎回変わる',
+        'オケアナ': '毎回変わる', 'ユージア': '毎回変わる', 'トウトウ': '毎回変わる',
+        'グルーポフ': '毎回変わる', 'ボス': 'ハードマン→ハードロボ'},
 }
 
 
@@ -428,7 +434,7 @@ RULES = {
               'cards': ('ブラッキー', 'クースカン', 'ファバード')},
          )},
         *(
-            {'id': f'5-retake-{number}', 'when': {'lost': (castle,)},
+            {'id': f'5-retake-{number}', 'when': {'lost': (castle,), 'boss_open': False},
              'send': (
                  {'general': '*', 'source': '*', 'target': castle,
                   'cards': ('ブラッキー', 'クースカン', 'ファバード')},
@@ -445,5 +451,90 @@ RULES = {
                  # month の資金計画は卵回復・値引きを止めて消耗を悪化させる
                  # ため使わない（v6oL 0/3 vs v6pL 3/3 で第6話到達、2026-12-24）。
                  'full_army': 14}},
+    ),
+    6: (
+        # 第6話: measured_orders(6)。準備の章でボスはハードマン→ハードロボの
+        # 2段。トウトウは計測オーダーにないが全通常城制圧には必要なので、
+        # 最深部のアブダレが取れてから最後に足す。主人公攻撃は禁止章。
+        {'id': '6-boss-wait', 'when': {'boss_open': True, 'shopped': False,
+                                      'stock_short': ('エンジェリン', 'マグネガキン',
+                                                      'マグネガキン')},
+         'set': {'boss_marches': 0, 'boss_only': True}},
+        {'id': '6-boss', 'when': {'boss_open': True},
+         'send': (
+             {'general': '*', 'source': '*', 'target': 'ボス',
+              'cards': ('エンジェリン', 'マグネガキン', 'マグネガキン')},
+         ),
+         'set': {'boss_marches': 1, 'boss_only': True}},
+        {'id': '6-open', 'when': {'boss_open': False},
+         'send': (
+             {'general': '*', 'source': 'アルマムーン', 'target': 'アルブラーカ',
+              'cards': ('ファバード',)},
+             {'general': '*', 'source': 'アルマムーン', 'target': 'ダーラント',
+              'cards': ('ブラッキー', 'クースカン', 'ファバード')},
+             {'general': '*', 'source': 'アルマムーン', 'target': 'バビラリー',
+              'cards': ('グリンボー', 'グリンボー', 'ファバード')},
+             {'general': '*', 'source': 'アルマムーン', 'target': 'カバルッサ',
+              'cards': ('グリンボー', 'グリンボー', 'ファバード')},
+         )},
+        {'id': '6-k2', 'when': {'captured': ('ダーラント',), 'not_captured': ('セレーネ',),
+                                'boss_open': False},
+         'send': (
+             {'general': '*', 'source': '*', 'target': 'セレーネ',
+              'cards': ('ブラッキー', 'クースカン', 'ファバード')},
+         )},
+        {'id': '6-z2', 'when': {'captured': ('アルブラーカ',), 'not_captured': ('イカリア',),
+                                'boss_open': False},
+         'send': (
+             {'general': '*', 'source': '*', 'target': 'イカリア',
+              'cards': ('ブラッキー', 'クースカン', 'ファバード')},
+         )},
+        {'id': '6-c2', 'when': {'captured': ('バビラリー',), 'not_captured': ('グルーポフ',),
+                                'boss_open': False},
+         'send': (
+             {'general': '*', 'source': '*', 'target': 'グルーポフ',
+              'cards': ('グリンボー', 'グリンボー', 'ファバード')},
+         )},
+        {'id': '6-a2', 'when': {'captured': ('カバルッサ',), 'not_captured': ('オケアナ',),
+                                'boss_open': False},
+         'send': (
+             {'general': '*', 'source': '*', 'target': 'オケアナ',
+              'cards': ('ブラッキー', 'クースカン', 'ファバード')},
+         )},
+        {'id': '6-k3', 'when': {'captured': ('セレーネ',), 'not_captured': ('ユージア',),
+                                'boss_open': False},
+         'send': (
+             {'general': '*', 'source': '*', 'target': 'ユージア',
+              'cards': ('ブラッキー', 'クースカン', 'ファバード')},
+         )},
+        {'id': '6-a3', 'when': {'captured': ('オケアナ',), 'not_captured': ('アブダレ',),
+                                'boss_open': False},
+         'send': (
+             {'general': '*', 'source': '*', 'target': 'アブダレ',
+              'cards': ('ブラッキー', 'クースカン', 'ファバード')},
+         )},
+        {'id': '6-toutou', 'when': {'captured': ('アブダレ',), 'not_captured': ('トウトウ',),
+                                    'boss_open': False},
+         'send': (
+             {'general': '*', 'source': '*', 'target': 'トウトウ',
+              'cards': ('ブラッキー', 'クースカン', 'ファバード')},
+         )},
+        *(
+            {'id': f'6-retake-{number}', 'when': {'lost': (castle,), 'boss_open': False},
+             'send': (
+                 {'general': '*', 'source': '*', 'target': castle,
+                  'cards': ('ブラッキー', 'クースカン', 'ファバード')},
+             )}
+            for number, castle in enumerate(('アルブラーカ', 'ダーラント', 'バビラリー',
+                                             'カバルッサ', 'セレーネ', 'イカリア', 'グルーポフ',
+                                             'オケアナ', 'ユージア', 'アブダレ', 'トウトウ'), 1)
+        ),
+        {'id': '6-hands-off', 'when': {},
+         'set': {'hold_checks': True, 'hold_moves': True,
+                 'month_scan': False, 'house_scan': False,
+                 # 11城+2段ボスを2人ずつ動かすには消耗が激しい。月イチで
+                 # 募集を強める。month 資金計画は第5話と同じく経済を止める
+                 # ため使わない（洞窟商人の貯金と値引き経路を生かす）。
+                 'full_army': 16}},
     ),
 }

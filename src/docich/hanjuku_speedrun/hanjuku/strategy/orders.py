@@ -1524,6 +1524,7 @@ def _boss_retry_due(order, mem) -> bool:
 
 
 BOSS_RELAUNCH_LIMIT = 2                     # boss sorties sent again per step after a march that never entered
+BOSS_ENTRY_CLOSED_GRACE = 60                # observations on the map after an entered boss fight without a result
 BOSS_STALE_COOLDOWN = 3 * BOSS_ARRIVAL_LIMIT   # an exhausted step re-arms after a long wait
 # Issue #4561 (3): a moving boss has no static cell, so elapsed time alone
 # cannot say whether an exhausted step's next sortie would aim at a cell the
@@ -1725,6 +1726,13 @@ def _boss_stale_wait_ready(mem, step, reading, now):
             or now - waited.get('since', now) >= BOSS_MEASURE_FALLBACK_TICKS)
 
 
+def _boss_entry_closed(sortie, now):
+    """The entered boss fight ended on the map without a readable result."""
+    closed = sortie.get('entry_closed_tick')
+    return (sortie.get('status') == 'arrived' and type(closed) is int
+            and now - closed >= BOSS_ENTRY_CLOSED_GRACE)
+
+
 def _relaunch_overdue_boss(mem):
     """Send a boss order again when its march never entered the boss castle,
     or when its entry ended without a measured result.
@@ -1756,7 +1764,8 @@ def _relaunch_overdue_boss(mem):
         if (status.get(step) not in ('launched', 'launched_unconfirmed')
                 or not chart.is_boss_castle(target)
                 or type(sortie.get('tick')) is not int
-                or now - sortie['tick'] < _arrival_limit(mem, sortie)):
+                or (now - sortie['tick'] < _arrival_limit(mem, sortie)
+                    and not _boss_entry_closed(sortie, now))):
             continue
         if routes.staging_blocks(mem, {'target': target}, sortie.get('source')):
             continue        # the staging castle sends the next wave, not this source
@@ -1782,6 +1791,7 @@ def _relaunch_overdue_boss(mem):
                 and not stale_ready):
             continue
         entered = sortie.get('status') == 'arrived'
+        fought = _boss_entry_closed(sortie, now)
         transition_sortie_status(sortie, SortieStatus.OVERDUE,
                                   reason='march_overdue', strict=True)
         _queue_overdue_location_recheck(mem, sortie)
@@ -1860,7 +1870,8 @@ def _relaunch_overdue_boss(mem):
             relaunches[step] = 0
             _record(mem, 'boss_relaunch_stale_retry', chart_step=step, observed_metric=observed,
                     reason='ボス出撃の出し直しが上限後も長期間進まないため、間隔を置いて出し直す')
-        relaunches[step] = relaunches.get(step, 0) + 1
+        if not fought:      # a lost fight is not a march that never entered
+            relaunches[step] = relaunches.get(step, 0) + 1
         for key in ('rare_card_kit', 'strong_card_kit',
                     'dropper_card_kit', 'sortie_actor_miss'):
             (mem.get(key) or {}).pop(step, None)
@@ -1871,7 +1882,7 @@ def _relaunch_overdue_boss(mem):
         (_world(mem).get('launched_orders') or {}).pop(step, None)
         status[step] = 'pending'
         _record(mem, 'boss_sortie_overdue', chart_step=step, general=sortie.get('general'),
-                observed_metric=observed, resulting_event=f'relaunch:{relaunches[step]}',
+                observed_metric=observed, resulting_event=f'relaunch:{relaunches.get(step, 0)}',
                 reason=('ボス城への突入後に勝敗の実測が残らず上限を超えたため、チャートの指示から出し直す'
                         if entered else
                         'ボス城への出撃が上限の観測内に入城しないため、チャートの指示から出し直す'))

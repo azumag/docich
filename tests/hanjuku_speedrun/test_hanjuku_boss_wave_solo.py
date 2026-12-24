@@ -8,8 +8,17 @@ interrupting. Owner 2026-11-04 already allows a rear castle to send its last
 general; once the boss is the only enemy left a wave may do the same, except
 from the home castle.
 """
+import pytest
+
 from docich.hanjuku_speedrun import hanjuku_chart as chart
 from docich.hanjuku_speedrun.hanjuku.strategy import replan
+from docich.hanjuku_speedrun import hanjuku_chart
+
+
+@pytest.fixture(autouse=True)
+def defender_kept_in_chapter_six(monkeypatch):
+    """Chapter 6 may send its last general since v2236; pin the rule still live in chapters 7-12."""
+    monkeypatch.setattr(hanjuku_chart, 'GUARD_FREE_CHAPTERS', frozenset({1, 2, 3, 9}))
 
 CELLS = chart.castles(6)
 NORMAL = [c for c in CELLS if c != 'ボス']

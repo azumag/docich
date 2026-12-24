@@ -167,6 +167,28 @@ def note_boss_open(mem):
         mem['rta_boss_open'] = mem.get('chapter')
 
 
+# Chapter 1 reads the barrier text, chapter 4 has four sites, and the boss of
+# chapter 9 moves; everywhere else the boss castle appears (ドクロ on the whole
+# map) once every normal castle is held at the same time.
+BOSS_APPEARS = frozenset({2, 3, 5, 6, 7, 8, 10, 11, 12})
+
+
+def _note_boss_appeared(mem):
+    """The boss castle stays on the map when a side castle is lost afterwards.
+
+    Real ROM 2026-12-24: chapter 5 with two castles lost still showed the
+    ドクロ, while the chart went back to retakes for thousands of seconds.
+    Only the ドクロ itself counts: in chapter 6 the ledger held all eleven
+    castles for a moment with none on the map, and eleven armies camped there.
+    """
+    chapter = mem.get('chapter')
+    if (chapter in BOSS_APPEARS and rules(chapter) and mem.get('rta_boss_open') != chapter
+            and mem.get('boss_skull_seen') == chapter):
+        mem['rta_boss_open'] = chapter
+        _record(mem, 'rta_boss_appeared', observed_metric={'captured': len(mem.get('captured') or ())},
+                reason='全体マップでボス城のドクロを見たので、城を奪われてもボス攻撃を続ける')
+
+
 def note_shopped(mem):
     if rules(mem.get('chapter')):
         mem['rta_shopped'] = mem.get('chapter')
@@ -199,10 +221,12 @@ def settle_defender(mem, general, castle):
 
 def observe(mem, records):
     """Follow this observation's records: the month's end and arrivals."""
+    _note_boss_appeared(mem)
     for row in records:
         kind = row.get('decision')
         if kind == 'month_done':
             note_shopped(mem)
+            mem['rta_month_done_tick'] = int(mem.get('tick') or 0)
         elif kind == 'battle_result' and row.get('side') == 'defense' and row.get('outcome') == 'win':
             settle_defender(mem, row.get('ally'), row.get('castle'))
         if kind in ('attack_observed', 'field_encounter_observed', 'sortie_outcome') and row.get('general') in marches(mem):
@@ -321,7 +345,12 @@ def hands_off(mem, order) -> bool:
     check = (order.get('roster_probe') is True or status == 'launched_unconfirmed'
              or (order.get('source_probe') is True and order.get('purpose') == 'move'))
     if check:
-        return param(mem, 'hold_checks', False)
+        # The one list that shows who can march next never waits: chapter 5 had
+        # the read planned and refused for 1400 observations, with one march
+        # after another on the road and nobody known to follow them.
+        return (param(mem, 'hold_checks', False)
+                and not (order.get('roster_probe') is True and order.get('source') is not None
+                         and order.get('source') == hidden_army(mem)))
     return order.get('purpose') == 'move' and param(mem, 'hold_moves', False)
 
 
@@ -434,6 +463,8 @@ def _kings_open(mem) -> list:
             and _boss_target_unlocked({'target': site, 'purpose': 'attack'}, mem)]
 
 
+MONTH_FRESH = 1000      # longer than any month: a read after the month's end holds until the next
+PROBE_RETRY = 120       # a list read that a battle broke off is asked again after this
 UNPLACED_MIN = 3        # one or two missing names are ordinary bookkeeping lag
 
 
@@ -461,9 +492,27 @@ def hidden_army(mem):
         return None
     castle = orders._hero_station(mem, owned)
     now = int(mem.get('tick') or 0)
-    ticks = ((world.get('garrison_tick') or {}).get(castle), (mem.get('arrival_probe_tick') or {}).get(castle))
-    if (castle not in owned or orders.roster_probe_blocked(mem, castle)
-            or any(type(t) is int and 0 <= now - t < replan.STALE_ROSTER_PROBE_INTERVAL for t in ticks)):
+    if castle not in owned or orders.roster_probe_blocked(mem, castle):
+        return None
+    # The read under way stays in the plan: its own start used to count as a
+    # finished read, so the next replan dropped it (chapter 5 seed 1
+    # 2026-12-24: started five times in 1300 observations, never read).
+    active_step = (mem.get('plan') or {}).get('active')
+    reading = orders._order_for_step(mem, active_step) if active_step else None
+    if (isinstance(reading, dict) and reading.get('roster_probe') is True
+            and reading.get('source') == castle):
+        return castle
+    read = (world.get('garrison_tick') or {}).get(castle)
+    asked = (mem.get('arrival_probe_tick') or {}).get(castle)
+    # Three generals reach the castle with each month and none in between: every
+    # read right after a month showed the hero and three new names, every other
+    # one the hero alone (six runs of chapters 5 and 6, 2026-12-24).
+    month = mem.get('rta_month_done_tick')
+    fresh = replan.STALE_ROSTER_PROBE_INTERVAL
+    if type(month) is int and type(read) is int and month <= now:
+        fresh = MONTH_FRESH if read > month else 0
+    if (type(read) is int and 0 <= now - read < fresh
+            or type(asked) is int and 0 <= now - asked < PROBE_RETRY):
         return None
     return castle
 
@@ -522,6 +571,10 @@ def arrange(mem, candidates, request) -> dict:
     from docich.hanjuku_speedrun.hanjuku.state.regions import world as _world
     from docich.hanjuku_speedrun.hanjuku.strategy import routes
     owned = set(request.get('owned') or ())
+    # One order from a castle missing in the game's own list drops the whole
+    # plan (chapter 6 seed 3 2026-12-24: the same send came back every time, no
+    # sortie for 2000 observations with eight generals idle at home).
+    listed = {castle for castle in owned if not routes.source_unlisted(mem, castle)}
     garrison = request.get('garrison') or {}
     heading = [row['target'] for row in marches(mem).values()]
     boss_limit, boss_only = param(mem, 'boss_marches'), param(mem, 'boss_only', False)
@@ -545,8 +598,8 @@ def arrange(mem, candidates, request) -> dict:
 
     def sources(wish):
         if wish['source'] != ANY:
-            return [wish['source']] if wish['source'] in owned else []
-        return sorted(owned & set(cells), key=lambda c: (_cells(chapter, c, wish['target']), c))
+            return [wish['source']] if wish['source'] in listed else []
+        return sorted(listed & set(cells), key=lambda c: (_cells(chapter, c, wish['target']), c))
 
     chapter = mem.get('chapter') or 0
     cells = chart.castles(chapter)
@@ -605,15 +658,22 @@ def arrange(mem, candidates, request) -> dict:
     if kings:
         named = {o['general'] for o in kings}
         rest = [*kings, *(o for o in rest if o.get('general') not in named)]
-    hidden = hidden_army(mem)
+    hidden, hidden_probe = hidden_army(mem), None
     if hidden is not None and not kings:
-        sites = _kings_open(mem) if chapter == 4 else [chart.boss_castle(chapter)]
-        site = next((s for s in sites if chapter != 4 or routes.allowed(mem, hidden, s)), None)
+        site = next((s for s in _kings_open(mem) if routes.allowed(mem, hidden, s)), None)
+        probe_first = site is None
+        if site is None:
+            # Any castle still to be taken will do: the list is read, nobody leaves.
+            enemy = sorted((c for c in cells if c not in owned and routes.allowed(mem, hidden, c)),
+                           key=lambda c: (chart.is_boss_castle(c), _cells(chapter, hidden, c), c))
+            site = enemy[0] if enemy else None
         if site is not None:
             rest = [{'general': chart_adjust.PROBE_GENERAL, 'source': hidden, 'target': site, 'cards': [],
                      'after': None, 'purpose': 'attack', 'source_probe': True, 'roster_probe': True,
                      'note': f'暫定: {hidden}の将軍一覧を読んで募集した将軍を確認する'},
                     *(o for o in rest if o.get('roster_probe') is not True)]
+            if probe_first:
+                hidden_probe, rest = rest[0], rest[1:]
     if boss_only and not sends:
         probe = _arrival_probe(mem, owned)
         if probe is not None:
@@ -627,4 +687,5 @@ def arrange(mem, candidates, request) -> dict:
                                                    'mechanical': len(rest)},
                 reason='今の状況に合うスピードランチャートの規則で出撃順を決める' if sends
                 else '出撃を決める規則が今の状況に無いため、機械計画の候補を使う')
-    return {f"{o['purpose']}_{n}": o for n, o in enumerate((*sends, *rest), 1)}
+    return {f"{o['purpose']}_{n}": o for n, o in enumerate(
+        (*([hidden_probe] if hidden_probe else []), *sends, *rest), 1)}
