@@ -97,6 +97,7 @@ TRPG_VOTE_SOURCES = frozenset({"twitch-poll", "chat"})
 SOREN_GAME_STATES = frozenset({"MOVE", "DROP", "WAITING", "STOP", "GAMEOVER", "unknown"})
 SOREN_BRIDGE_ANOMALIES = frozenset({"move_frozen_bridge_alive", "jev_board_absent_bridge_alive"})
 ENCODER_STATUSES = frozenset({"running", "stopped", "failed", "unknown"})
+RELAY_EGRESS_STATUSES = frozenset({"ok", "user_missing", "proc_unavailable"})
 NEW_CORNER_PREPARE_STAGES = frozenset({
     "config", "theme", "material", "discovery", "primary", "draft", "record", "production", "validation", "storage",
 })
@@ -430,7 +431,7 @@ def _timetable_skip_summary(rotation, now):
 
 
 def _snapshot(corners, rotation, audio_priority=None, now=None,
-              encoder=None, soren_game=None, soren_bridge_log=None):
+              encoder=None, relay_egress=None, soren_game=None, soren_bridge_log=None):
     """Small positive observability line using only safe ids/fixed-ish states."""
     switch = corners.get("game_switch")
     if not isinstance(switch, dict):
@@ -544,6 +545,18 @@ def _snapshot(corners, rotation, audio_priority=None, now=None,
             if type(speed) in (int, float) and math.isfinite(speed) and 0 <= speed <= 1000
             else -1
         )
+    if isinstance(relay_egress, dict):
+        result["relay_egress_status"] = _fixed(relay_egress.get("status"), RELAY_EGRESS_STATUSES)
+        result["relay_egress_connections"] = _bounded_int(relay_egress.get("connections"), 4096)
+        result["relay_egress_established"] = _bounded_int(relay_egress.get("established"), 4096)
+        result["relay_egress_tx_queue_bytes_total"] = _bounded_int(
+            relay_egress.get("tx_queue_bytes_total"), 2 ** 40)
+        result["relay_egress_tx_queue_bytes_max"] = _bounded_int(
+            relay_egress.get("tx_queue_bytes_max"), 2 ** 40)
+        result["relay_egress_retransmissions_total"] = _bounded_int(
+            relay_egress.get("retransmissions_total"), 2 ** 31 - 1)
+        result["relay_egress_retransmissions_max"] = _bounded_int(
+            relay_egress.get("retransmissions_max"), 2 ** 31 - 1)
     if isinstance(soren_bridge_log, dict):
         anomaly = soren_bridge_log.get("anomaly")
         result["soren_bridge_anomaly"] = (
@@ -615,6 +628,7 @@ def assess(document, *, now=None):
         "snapshot": _snapshot(
             corners, rotation, diagnostics.get("audio_priority"), now=now,
             encoder=diagnostics.get("encoder"),
+            relay_egress=diagnostics.get("relay_egress"),
             soren_game=corners.get("soren_game"),
             soren_bridge_log=diagnostics.get("soren_bridge_log"),
         ),
@@ -1291,6 +1305,14 @@ def run(
                 f" dup={snapshot['encoder_dup_frames']}"
                 f" drop={snapshot['encoder_drop_frames']}"
                 f" speed={snapshot['encoder_speed']}"
+            )
+        if "relay_egress_status" in snapshot:
+            line += (
+                f" relay={snapshot['relay_egress_status']}"
+                f" conn={snapshot['relay_egress_connections']}"
+                f" est={snapshot['relay_egress_established']}"
+                f" txq={snapshot['relay_egress_tx_queue_bytes_total']}/{snapshot['relay_egress_tx_queue_bytes_max']}"
+                f" retr={snapshot['relay_egress_retransmissions_total']}/{snapshot['relay_egress_retransmissions_max']}"
             )
         if "soren_bridge_anomaly" in snapshot:
             line += f" bridge_anomaly={snapshot['soren_bridge_anomaly']}"
