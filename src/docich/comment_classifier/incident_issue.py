@@ -132,6 +132,13 @@ _JOINED_SECRET_KEY_VALUE = re.compile(
     r"(?P<value>\"[^\"]*\"|'[^']*'|\S+)"
 )
 _EMBEDDED_SECRET_VALUE = re.compile(r"[A-Za-z0-9_+/=.\-]{4,}\Z")
+# A dotted secret key can itself look like a schemeless host.  Once host
+# masking turns it into ``<url>``, the assignment value must still be hidden;
+# otherwise the key/value association needed by the generic secret pass is lost.
+_MASKED_URL_ASSIGNMENT = re.compile(
+    r"(?P<key><url>)(?P<sep>\s*=\s*)"
+    r"(?P<value>\"[^\"]*\"|'[^']*'|\S+)"
+)
 
 
 def _redact_joined_secret(match, user=None):
@@ -156,7 +163,7 @@ def _redact_joined_secret(match, user=None):
 # broadly and then split by bracket balance so "(", ")" or Japanese brackets in
 # the URL itself do not either leak the rest of the path or swallow the report.
 _SCHEMELESS_URL = re.compile(
-    r"(?i)(?<![@A-Za-z0-9_\-＠])(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+"
+    r"(?i)(?<![@A-Za-z0-9_/\-＠])(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+"
     r"(?:com|net|org|jp|io|ai|dev|co|tv|me|info|biz)(?![a-z0-9-])"
     r"(?::\d{1,5})?(?P<path>[/\?#][^\s\"']*)?"
 )
@@ -279,21 +286,27 @@ def _redacted(text: str, user: object = None) -> str:
     # enough for the regular expressions to miss it.
     value = "".join(ch for ch in text
                     if ch == "\n" or not unicodedata.category(ch).startswith("C"))
-    value = "\n".join(redact_log_detail(line) for line in value.splitlines())
-    user_name = user.strip() if isinstance(user, str) and len(user.strip()) >= 2 else None
-    # Conservative key=value redaction has priority over URL/host redaction:
-    # a dotted config key such as "api.example.com" must not be reduced to
-    # "<url>" while leaving its value behind.  The replacement keeps the key
-    # shape intact, so URL and exact-name masking can still run afterwards.
-    value = _JOINED_SECRET_KEY_VALUE.sub(
-        lambda match: _redact_joined_secret(match, user_name), value)
     # Mailboxes are more specific than schemeless hosts: a plus tag such as
     # "+example.com" must not be consumed as a URL before the address is masked.
     for pattern, label in _CONTACTS_BEFORE_URL:
         value = pattern.sub(label, value)
+    # Schemeless hosts must be masked before the generic key=value pass:
+    # otherwise a query item such as ``?token=...`` can consume the closing
+    # bracket and the prose after it.  Scheme URLs are left intact here and
+    # are still replaced whole by ``redact_log_detail`` below.
     value = _replace_schemeless_urls(value)
+    value = _MASKED_URL_ASSIGNMENT.sub(
+        lambda match: f"{match['key']}{match['sep']}<redacted>", value)
+    value = "\n".join(redact_log_detail(line) for line in value.splitlines())
     for pattern, label in _CONTACTS_AFTER_URL:
         value = pattern.sub(label, value)
+    # Run the conservative key=value pass after URL and handle masking.  This
+    # keeps query strings inside a masked URL and ordinary mentions from being
+    # mistaken for config assignments, while still hiding values whose dotted
+    # secret key was host-masked to ``<url>`` above.
+    user_name = user.strip() if isinstance(user, str) and len(user.strip()) >= 2 else None
+    value = _JOINED_SECRET_KEY_VALUE.sub(
+        lambda match: _redact_joined_secret(match, user_name), value)
     if user_name:
         value = re.sub(re.escape(user_name), "<user>", value, flags=re.IGNORECASE)
     value = "".join(ch for ch in value

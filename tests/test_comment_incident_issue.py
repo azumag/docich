@@ -286,6 +286,18 @@ def test_handles_with_punctuation_and_schemeless_urls_are_masked():
     assert "token.example.com" not in dotted_key
     assert "<url>=<redacted>" in dotted_key
 
+    query_source = "画面 (www.example.com/private?" + "token" + "=abc123)画面が固まった"
+    bracketed_query = ii.reports([row(query_source)],
+                                 source="twitch", now=1_800_000_000, text_mode="redacted")[0].body
+    assert "abc123" not in bracketed_query
+    assert "画面が固まった" in bracketed_query
+
+    mention_source = "@token_user: E402 を確認してください"
+    mention = ii.reports([row(mention_source, user="reporter")],
+                         source="twitch", now=1_800_000_000, text_mode="redacted")[0].body
+    assert "token_user" not in mention
+    assert "@<user>: E402" in mention
+
 
 def test_safe_body_omits_unscanned_commit_subjects():
     report = ii.reports([row("画面が固まった")], source="twitch",
