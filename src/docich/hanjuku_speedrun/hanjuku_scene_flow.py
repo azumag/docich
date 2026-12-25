@@ -3,7 +3,7 @@
 One line per battle said little and never stopped. Ordinary battles are only
 counted here; what is spoken is a situation recap every ``digest_s`` seconds,
 or a turning point (boss fight, castle won or lost, upset), and each recap may
-explain one of the bot's tactics that was really used since the last one.
+explain one of the bot's tactics that was really used in this chapter.
 
 The producer writes every point from observations and from the fixed tactic
 texts below; the model only chooses and phrases.
@@ -14,7 +14,7 @@ import json
 import re
 import unicodedata
 
-from docich.hanjuku_speedrun import hanjuku_scene_story as story
+from docich.hanjuku_speedrun import hanjuku_scene_story as story, hanjuku_scene_tactics as more
 
 KIND = 'flow'
 SCOPE = 'flow'
@@ -24,7 +24,7 @@ RETRY_S = 90             # after a request that was never spoken
 # Fourteen tactics came round every two hours (whole-map jump and L+R twelve
 # times each on g1841) and "逆転勝ち" stood in 123 of 243 recaps. Owner,
 # 2026-12-25: each tactic once a run, and more of them.
-TACTIC_GAP_S = 1200      # between two explanations
+TACTIC_GAP_S = 600       # between two explanations
 UPSET_REST_S = 1800      # between two told upsets
 TRIES = 6
 SENT = 4
@@ -74,6 +74,7 @@ TACTICS = {
     'duel': '終盤の章では、申し込まれた果たし合いをすべて断る。余計な戦いで将軍を減らさないため',
     'starters': '次の章へ連れていける先発は3人まで。一覧を最後まで見て、強い将軍から選ぶ',
 }
+TACTICS = {**TACTICS, **more.TACTICS}
 TRIGGERS = {
     'battle_angel_egg_restored': 'angel', 'battle_egg_conserve': 'egg_save',
     'y_jump_confirm': 'map_jump', 'recruit_batch_continue': 'recruit',
@@ -121,10 +122,12 @@ def _fresh(chapter, now, told=None):
             'open': None, 'asked': None, 'spoken_at': now, **_window()}
 
 
-def _more_tactics(memory, record, seen, chapter):
+def _more_tactics(memory, record, seen, chapter, policy):
     """Tactics told by a detail of the record, not by its name alone."""
     from docich.hanjuku_speedrun.hanjuku.strategy.rta_chart import BOSS_APPEARS
     kind, why = record.get('decision'), str(record.get('reason') or '')
+    for key in more.shown(record, chapter, policy):
+        _tactic(memory, key)
     if kind == 'battle_card_selected' and record.get('card') in CARD_TACTICS:
         _tactic(memory, CARD_TACTICS[record['card']])
     elif kind == 'battle_card' and '一撃で倒し' in why:
@@ -133,15 +136,17 @@ def _more_tactics(memory, record, seen, chapter):
         _tactic(memory, 'push_line')
     elif kind == 'order_start' and '-relay:' in why:
         _tactic(memory, 'gather')
-    elif kind == 'castle_lost_observed' and chapter in BOSS_APPEARS:
+    elif (kind == 'castle_lost_observed' and chapter in BOSS_APPEARS
+          and policy.get('rta_boss_open') != chapter):
         _tactic(memory, 'all_castles')
     elif kind == 'boss_battle_seeded' and chapter in CHIP_CHAPTERS:
         _tactic(memory, 'boss_chip')
 
 
 def _tactic(memory, key):
-    if key not in memory['tactics']:
-        memory['tactics'].append(key)
+    """The newest use last; what was told this lap never comes back."""
+    if key not in memory['told']:
+        memory['tactics'] = [*(old for old in memory['tactics'] if old != key), key]
 
 
 def advance(old, state, records, now):
@@ -164,7 +169,7 @@ def advance(old, state, records, now):
         seen = seen if isinstance(seen, dict) else {}
         if kind in TRIGGERS:
             _tactic(memory, TRIGGERS[kind])
-        _more_tactics(memory, record, seen, chapter)
+        _more_tactics(memory, record, seen, chapter, policy)
         if kind == 'battle_start':
             ally, enemy = _name(record.get('ally')), _name(record.get('enemy'))
             memory['open'] = {'ally': ally, 'enemy': enemy, 'ally_hp': _count(seen.get('ally_hp')),
@@ -243,7 +248,9 @@ def _result(memory, record, seen, chapter, now):
 def ask(memory, seq, now, tactics):
     """Set the told window aside: what happens meanwhile belongs to the next one."""
     window = {key: memory[key] for key in _window()}
-    return {**memory, **_window(), 'asked': {'seq': seq, 'at': now, 'tactics': tactics, 'window': window}}
+    # A tactic seen while another was told waits for its turn until the chapter ends.
+    waiting = [key for key in memory['tactics'] if key not in tactics]
+    return {**memory, **_window(), 'tactics': waiting, 'asked': {'seq': seq, 'at': now, 'tactics': tactics, 'window': window}}
 
 
 def settle(memory, worker, now):
@@ -329,6 +336,7 @@ def points(memory, state, now):
     if memory['streak']:
         news.append('{}はこの章で{}連勝'.format(*memory['streak']))
     ready = [key for key in memory['tactics'] if key in TACTICS and key not in memory['told']]
+    ready.reverse()      # the newest use fits the news best
     ready.sort(key=lambda key: key == 'hero_home')      # always true, so it can wait for the others
     last = max((at for key, at in memory['told'].items() if key in TACTICS), default=None)
     tactics = ready[:1] if last is None or now - last >= TACTIC_GAP_S else []

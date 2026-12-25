@@ -6,7 +6,7 @@ import tomllib
 import pytest
 
 from docich.game_switch import atomic_write_json
-from docich.hanjuku_speedrun import hanjuku_scene as scene, hanjuku_scene_flow as flow
+from docich.hanjuku_speedrun import hanjuku_scene as scene, hanjuku_scene_flow as flow, hanjuku_scene_tactics as more
 from docich.hanjuku_speedrun import hanjuku_scene_worker as worker
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -149,11 +149,12 @@ def test_output_is_bound_to_the_points(run, text, ok):
 def test_a_tactic_is_told_once_a_run_and_never_two_close_together():
     state = {'policy': {'chapter': 6}}
     memory = {**flow._fresh(6, 0), 'tactics': ['hero_home', 'camp', 'mash']}
-    assert flow.points(memory, state, 10)[1] == ['camp']
-    memory['told'] = {'camp': 10}
+    assert flow.points(memory, state, 10)[1] == ['mash']        # the newest use first
+    memory['told'] = {'mash': 10}
     assert flow.points(memory, state, 10 + flow.TACTIC_GAP_S - 1)[1] == []
-    assert flow.points(memory, state, 10 + flow.TACTIC_GAP_S)[1] == ['mash']
+    assert flow.points(memory, state, 10 + flow.TACTIC_GAP_S)[1] == ['camp']
     memory['tactics'] = ['camp']
+    memory['told']['camp'] = 10
     assert flow.points(memory, state, 10**9)[1] == []
     # The next chapter remembers, the next lap starts over.
     assert 'camp' in flow.advance(memory, {'policy': {'chapter': 7}}, [], 20)['told']
@@ -180,3 +181,45 @@ def test_an_upset_is_not_the_news_of_every_recap():
     told = {**fresh, 'told': {'upset': 4000}}
     assert flow.advance(told, state, records, 5000)['upset'] is None
     assert flow.advance(told, state, records, 4000 + flow.UPSET_REST_S)['upset']
+
+
+def test_a_tactic_seen_while_another_is_told_waits_for_its_turn():
+    memory = {**flow._fresh(6, 0), 'tactics': ['camp', 'mash']}
+    asked = flow.ask(memory, 1, 5, ['mash'])
+    assert asked['tactics'] == ['camp']
+    told = flow.settle(asked, {'last_request_seq': 1, 'status': 'deliver_enqueued'}, 6)
+    assert told['tactics'] == ['camp'] and 'mash' in told['told']
+
+
+def test_every_trigger_is_a_decision_the_bot_writes_and_every_tactic_can_be_shown():
+    source = '\n'.join(path.read_text() for path in (ROOT / 'src/docich/hanjuku_speedrun/hanjuku').rglob('*.py'))
+    assert [kind for kind in (*flow.TRIGGERS, *more.TRIGGERS) if f"'{kind}'" not in source] == []
+    module = Path(more.__file__).read_text()
+    named = set(more.TRIGGERS.values()) | set(more.CARD_KEYS.values())
+    assert [key for key in more.TACTICS if key not in named
+            and not key.startswith(('chapter_', 'boss_', 'monster_', 'egg_', 'skill_'))
+            and f"append('{key}'" not in module and f"'{key}' if" not in module] == []
+    assert len(set(flow.TACTICS.values())) == len(flow.TACTICS) >= 150
+
+
+@pytest.mark.parametrize('record, policy, key', [
+    ({'decision': 'battle_card_selected', 'card': 'ハリケーン'}, {}, 'card_ハリケーン'),
+    ({'decision': 'order_launched', 'general': 'レモン', 'target': 'ジュアム'}, {}, 'chapter_10'),
+    ({'decision': 'order_launched', 'general': 'どうし', 'target': 'ジュアム'}, {}, 'hero_sortie'),
+    ({'decision': 'boss_battle_seeded'}, {}, 'boss_10'),
+    ({'decision': 'order_start', 'reason': '暫定: 主人公をタタールへ移して将軍募集の拠点にする'}, {}, 'hub'),
+    ({'decision': 'rta_chart', 'observed_metric': {'rules': ['10-boss-wait']}}, {}, 'boss_wait'),
+    ({'decision': 'battle_enemy_transform_observed', 'enemy': 'ダークエルフ'}, {}, 'monster_ダークエルフ'),
+    ({'decision': 'battle_egg_plan', 'observed_metric': {'ally_profile': {'egg_type': 'エラベル'}}}, {}, 'egg_エラベル'),
+    ({'decision': 'battle_melee', 'reason': '連打せずに削り合う'}, {'battle': {'side': 'defense'}}, 'defense_idle'),
+    ({'decision': 'castle_lost_observed', 'castle': 'ファルゲ'}, {'rta_boss_open': 10}, 'boss_latch'),
+    ({'decision': 'monster_menu_choice', 'reason': '召喚獣の技メニューで「ハルマゲドン」を選択: 自爆'}, {},
+     'skill_self_destruct'),
+    ({'decision': 'monster_menu_choice', 'reason': '召喚獣の技メニューで「オギャー」を選択: 実効ダメージが15対30'}, {},
+     'skill_table')])
+def test_a_record_shows_its_tactic(record, policy, key):
+    policy = {'chapter': 10, **policy}
+    shown = flow.advance(flow._fresh(10, 0), {'policy': policy}, [record], 5)['tactics']
+    assert key in shown
+    if key == 'boss_latch':
+        assert 'all_castles' not in shown
