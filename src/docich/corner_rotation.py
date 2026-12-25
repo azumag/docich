@@ -18,6 +18,7 @@ import time
 import uuid
 
 from .corner_occupancy import TERMINAL_OUTCOMES, append_terminal_observation, parse_timestamp
+from .corner_ownership import PrestartCancelled
 from .corner_catalog import (
     DURATION_CLASSES,
     MAX_PREDICTION_HANDOFF_SECONDS,
@@ -3834,6 +3835,13 @@ class CornerRotationManager:
                                         kind="execution-unverified")
                 self.save(state)
                 return {"status": state["status"], "corner": pending["corner"], "result": status}
+            except PrestartCancelled:
+                # The unattended recovery cancelled this execution before any
+                # owner state or game-switch request existed. That is neither a
+                # corner failure nor proof that the reservation is unusable:
+                # keep the same request and let the next timer tick retry it.
+                state["last_seen_at"] = timestamp(self.clock())
+                return self._wait(state, "execution-pending")
             except Exception as exc:
                 # A failed dispatch need not block every later corner when its
                 # exact request has a terminal rollback receipt and the prior

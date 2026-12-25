@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 from docich.config import load_global
 from docich.corner_catalog import Corner
+from docich.corner_ownership import PrestartCancelled
 from docich.corner_rotation import (
     CornerRotationManager,
     FAILED_CORNER_LIMIT,
@@ -159,6 +160,33 @@ def last_failure(state):
     rows = state["failed_corners"]
     assert rows
     return rows[-1]
+
+
+def test_prestart_cancellation_keeps_the_same_reservation_for_retry(tmp_path):
+    """A recovery-cancelled pre-owner execution is retried, not failed away."""
+    executor = Executor(result=PrestartCancelled())
+    manager, _clock, executor, _adapters = build(
+        tmp_path,
+        storages={"a": Store(default_receipt=TERMINAL_RECEIPT),
+                  "b": Store(default_receipt=TERMINAL_RECEIPT)},
+        executor=executor,
+    )
+
+    first = manager.tick()
+
+    assert first == {"status": "waiting", "reason": "execution-pending"}
+    state = ledger(manager)
+    pending = state["pending"]
+    assert pending is not None
+    assert pending["phase"] == "dispatched"
+    assert state.get("failed_corners", []) == []
+
+    executor.result = "completed"
+    second = manager.tick()
+
+    assert second["status"] == "ready"
+    assert second["corner"] == pending["corner"]
+    assert ledger(manager)["pending"] is None
 
 
 def test_failed_corner_is_released_and_the_next_corner_runs(tmp_path):

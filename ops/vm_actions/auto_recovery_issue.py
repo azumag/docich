@@ -28,7 +28,7 @@ LABELS = {
     "base-game": "ソ連ゲームの停止", "rotation-latch": "コーナー進行の停止",
     "yield-unpark": "裏のソ連ゲームの停止", "soren-round": "ソ連ゲームの固まり",
     "hanjuku-dead": "半熟英雄の停止", "dead-runtime": "ゲームの停止",
-    "bgm-mute": "BGMの無音",
+    "rotation-unowned": "コーナー開始前の停止", "bgm-mute": "BGMの無音",
 }
 DECISIONS = {
     "retry": "もう一度復旧を試した", "wait": "このまま待つ",

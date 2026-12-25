@@ -33,6 +33,21 @@ class TestFindWindow(TestCase):
             self.assertIsNone(XKit(":99").find_window("docich-present", timeout=0.25))
 
 
+class TestDisplayReady(TestCase):
+    def test_display_probe_is_bounded(self):
+        result = SimpleNamespace(returncode=0, stdout="", stderr="")
+        with mock.patch("docich.xkit.procs.run", return_value=result) as run:
+            self.assertTrue(XKit(":99").display_ready())
+        self.assertEqual(run.call_args.kwargs["timeout"], 3)
+
+    def test_display_probe_timeout_is_not_ready(self):
+        with mock.patch(
+            "docich.xkit.procs.run",
+            side_effect=subprocess.TimeoutExpired(["xdpyinfo"], 3),
+        ):
+            self.assertFalse(XKit(":99").display_ready())
+
+
 class TestTapSeq(TestCase):
     def test_tap_seq_is_one_xdotool_invocation(self):
         result = SimpleNamespace(returncode=0, stdout="", stderr="")

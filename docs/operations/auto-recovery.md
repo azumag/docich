@@ -15,6 +15,7 @@ owner-only のまま残る。
 | `loop-pause` | `idle` で、切替が置いた `soren_loop.paused` が残る | 3分 | `OrphanedLoopPauseRelease`（所有者を証明できた場合だけ） |
 | `base-game` | 失敗の結果として稼働ゲームが無い | 2分 | `start sorengame` |
 | `rotation-latch` | ローテーションが `recovery_required` | 10分 | `recover_corner_rotation.sh`（operator の `recover-failed` と同じ） |
+| `rotation-unowned` | `dispatched` 予約の実行プロセスが生きているのに、対象 corner の owner state に同じ request id が無い | 15分 | 対象プロセスが属する reviewed rotation service を stop（timer が次の tick を起こす） |
 | `yield-unpark` | 譲渡コーナー中に裏のソ連ゲームが停止したまま | 5分 | `recover_soren_yield.sh` |
 | `soren-round` | ソ連ゲームの盤面が固まっている（MOVE は30分、STOP / GAMEOVER は10分更新なし。切替待ち中も含む） | 1分 | `recover_soren_round.sh`（盤面を退避して試合を作り直す） |
 | `hanjuku-dead` | 半熟英雄が稼働中の記録なのに、死亡を証明できる（生存確認が偽、window 消滅、command port が2回無応答） | 5分 | `recover_hanjuku_runtime.sh` |
@@ -27,6 +28,7 @@ owner-only のまま残る。
   あるとき、または `.env` を読めないときは、ミュートを外さない。
 - `recover_soren_round.sh` は復旧に成功しても終了コード1を返す（子プロセス全体の終了を
   証明できないため）。成否は盤面が再び進んだこと（`healthy` へ戻ること）で判断する。
+- `rotation-unowned` は、owner state を書く前の停止だけを対象にする。game/text_game/nethack/meriken 系は game-switch 要求の前に owner state を書くので、同じ request id が無い間は corner runtime を落とさない（shared な display/audio/stream 準備は冪等で、corner 本体ではない）。owner file を読めない、別 request の owner が非終了状態、heartbeat が古い、プロセスの cgroup から reviewed rotation unit を証明できない場合は触らない。停止直前には owner 初回作成と同じ flock を取り、owner state・heartbeat・cgroup を取り直し、対象 pid/request だけの prestart cancellation を書いてから unit stop の完了を待つ。復旧側が落ちても flock は kernel が外し、cancellation を見た execution は owner を書かずに中止し、rotation は同じ予約を失敗扱いせず次の tick で再試行する。登録済みの stop job は systemd が継続する。これにより、検証後に起動処理へ進んだ corner を止めず、復旧途中死で rotation を永久停止にもしない。試行回数は pid ごとではなく同じ request id で数える。
 - 発生から復旧の開始までは、最大で30分と表の継続時間を足した程度かかる。
 - 1回の判定での操作は最大1つ。切替・盤面・runtime・ローテーション・音の順に判定する。
 - 同じ異常への試行は5回まで（間隔は5分・15分・30分・60分）。健全な状態が30分続くと回数を戻す。

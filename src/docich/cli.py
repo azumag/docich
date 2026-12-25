@@ -636,7 +636,11 @@ def cmd_games(g: GlobalConfig) -> int:
 def cmd_up(g: GlobalConfig) -> int:
     state = State(g)
     state.ensure()
-    tmux = Tmux()
+    # ``up`` runs before a rotation corner writes its owner state.  Each tmux
+    # probe is therefore bounded: a stuck tmux server must make this start fail
+    # and release the corner lock rather than keep a dispatched rotation slot
+    # permanently unowned.
+    tmux = Tmux(command_timeout_s=3)
     tmux.ensure_session()
 
     if not g.display.managed:

@@ -56,6 +56,40 @@ class TestTmuxCallsUseStripTmux(unittest.TestCase):
             self.assertEqual(call.args[0][0], "tmux")
 
 
+class TestCommandTimeout(unittest.TestCase):
+    @mock.patch("docich.tmux.procs.run")
+    def test_constructor_timeout_is_applied_to_commands(self, mock_run):
+        mock_run.return_value = _ok()
+        tmux_mod.Tmux(command_timeout_s=3).has_session()
+        self.assertEqual(mock_run.call_args.kwargs["timeout"], 3.0)
+
+    @mock.patch("docich.tmux.procs.run")
+    def test_explicit_timeout_wins_over_constructor_default(self, mock_run):
+        mock_run.return_value = _ok()
+        tmux_mod.Tmux(command_timeout_s=3)._run(["has-session", "-t", "docich"], timeout=7)
+        self.assertEqual(mock_run.call_args.kwargs["timeout"], 7)
+
+    @mock.patch("docich.tmux.procs.run")
+    def test_default_remains_unbounded_for_legacy_capture_paths(self, mock_run):
+        mock_run.return_value = _ok()
+        tmux_mod.Tmux().has_session()
+        self.assertNotIn("timeout", mock_run.call_args.kwargs)
+
+    @mock.patch("docich.tmux.procs.run")
+    def test_timeout_error_does_not_carry_command_arguments(self, mock_run):
+        marker = "unit-test-marker"
+        mock_run.side_effect = subprocess.TimeoutExpired(["tmux", "-e", marker], 3)
+        with self.assertRaises(tmux_mod.TmuxError) as caught:
+            tmux_mod.Tmux(command_timeout_s=3).has_session()
+        self.assertEqual(str(caught.exception), "tmux コマンドがタイムアウトしました")
+        self.assertNotIn(marker, str(caught.exception))
+
+    def test_constructor_timeout_is_validated(self):
+        for invalid in (0, -1, 31, True, "3"):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                tmux_mod.Tmux(command_timeout_s=invalid)
+
+
 class TestColoredCapture(unittest.TestCase):
     @mock.patch("docich.tmux.procs.run")
     def test_capture_keeps_colors_and_trailing_spaces(self, mock_run):

@@ -45,6 +45,10 @@ class Harness:
         self.plane = {"phase": "idle", "active": None, "retiring": []}
         self.dead = False
         self.muted = False
+        self.stopped_units = []
+        self.rotation_signals = []
+        self.proc = tmp_path / "proc"
+        self.proc.mkdir()
         self.env = self.soren / ".env"
         self.env.write_text("SOREN_GAME_BGM_VOLUME_PCT=30\n")
         self.worker = ar.AutoRecovery(
@@ -52,13 +56,24 @@ class Harness:
             rotation_enabled=lambda: self.enabled, clock=lambda: self.now,
             run_script=self._script,
             release_pause=lambda: self.released.append(1) or "completed:released",
-            runtime_dead=lambda active: self.dead, bgm_muted=lambda: self.muted)
+            runtime_dead=lambda active: self.dead, bgm_muted=lambda: self.muted,
+            owner_state_file=self._owner_state_file,
+            rotation_unit_stopper=self._stop_unit, proc_root=self.proc)
         self.worker.detect = lambda: (
             self.worker._classify(self.plane, self.receipts), self.plane)
 
     def _script(self, name):
         self.scripts.append(name)
         return self.script_code
+
+    def _owner_state_file(self, corner):
+        if corner == "meriken":
+            return self.state_dir / "soren91_corner.json"
+        return None
+
+    def _stop_unit(self, unit):
+        self.stopped_units.append(unit)
+        return 0
 
     def tick(self, advance=0.0):
         self.now += advance
@@ -71,6 +86,17 @@ class Harness:
 
     def rotation(self, **state):
         (self.state_dir / "corner_rotation.json").write_text(json.dumps(state))
+
+    def rotation_heartbeat(self, request_id="r1", corner="meriken", at=None, pid=4321):
+        (self.state_dir / "corner_rotation_heartbeat.json").write_text(json.dumps({
+            "schema": 1, "corner": corner, "request_id": request_id, "pid": pid,
+            "at": self.now if at is None else at}))
+
+    def unowned_meriken_rotation(self, request_id="r1"):
+        self.rotation(status="running", pending={
+            "corner": "meriken", "phase": "dispatched", "request_id": request_id})
+        self.rotation_heartbeat(request_id=request_id)
+        self.worker._rotation_unit_name = lambda pid: "docich-corner-rotation.service"
 
 
 @pytest.fixture
@@ -141,6 +167,259 @@ def test_orphaned_lifecycle_pause_uses_the_proving_release(h):
     h.tick()
     assert h.tick(180)["rule"] == "loop-pause"
     assert h.released == [1]
+
+
+def test_unowned_dispatched_rotation_is_stopped_only_after_grace(h):
+    h.plane = {"phase": "ready", "active": {"game": "sorengame"}, "retiring": []}
+    h.unowned_meriken_rotation()
+    assert h.tick()["status"] == "waiting"
+    h.now += 899
+    h.rotation_heartbeat()
+    assert h.tick()["status"] == "waiting"
+    h.now += 1
+    h.rotation_heartbeat()
+    result = h.tick()
+    assert result["status"] == "attempted"
+    assert result["rule"] == "rotation-unowned"
+    assert result["last_result"] == "stop:0"
+    assert h.stopped_units == ["docich-corner-rotation.service"]
+    assert h.rotation_signals == []
+    cancel = json.loads((h.state_dir / "corner_rotation_prestart_cancel.json").read_text())
+    assert cancel["request_id"] == "r1"
+    assert cancel["pid"] == 4321
+
+
+@pytest.mark.parametrize("owner, stopped", [
+    ({"rotation_request_id": "r1", "status": "completed"}, False),
+    ({"rotation_request_id": "older", "status": "active"}, False),
+    ({"rotation_request_id": "older", "status": "restoring"}, False),
+    ({"rotation_request_id": "older", "status": "failed"}, False),
+    ({"rotation_request_id": "older", "status": "completed"}, True),
+    ({"rotation_request_id": "older", "status": "interrupted"}, True),
+])
+def test_unowned_rotation_stop_requires_terminal_or_absent_owner(h, owner, stopped):
+    h.plane = {"phase": "ready", "active": {"game": "sorengame"}, "retiring": []}
+    h.unowned_meriken_rotation()
+    (h.state_dir / "soren91_corner.json").write_text(json.dumps(owner))
+    h.tick()
+    h.now += 900
+    h.rotation_heartbeat()
+    result = h.tick()
+    if stopped:
+        assert result["last_result"] == "stop:0"
+        assert h.stopped_units == ["docich-corner-rotation.service"]
+    else:
+        assert result["status"] == "healthy"
+        assert h.stopped_units == []
+
+
+def test_unowned_rotation_stop_fails_closed_on_unreadable_owner(h):
+    h.plane = {"phase": "ready", "active": {"game": "sorengame"}, "retiring": []}
+    h.unowned_meriken_rotation()
+    (h.state_dir / "soren91_corner.json").write_text("{")
+    h.tick()
+    h.rotation_heartbeat()
+    assert h.tick(10000)["status"] == "healthy"
+    assert h.stopped_units == []
+
+
+def test_unowned_rotation_stop_refuses_a_different_reservation(h):
+    h.plane = {"phase": "ready", "active": {"game": "sorengame"}, "retiring": []}
+    h.unowned_meriken_rotation(request_id="new")
+    assert h.worker._stop_unowned_rotation("old") == "refused:proof-lost"
+    assert h.stopped_units == []
+
+
+def test_unowned_rotation_attempts_accumulate_across_process_retries(h):
+    h.plane = {"phase": "ready", "active": {"game": "sorengame"}, "retiring": []}
+    h.unowned_meriken_rotation()
+    h.tick()
+    h.now += 900
+    h.rotation_heartbeat()
+    assert h.tick()["attempts"] == 1
+
+    h.rotation_heartbeat(pid=9876)
+    assert h.tick()["status"] == "waiting"
+    h.now += 900
+    h.rotation_heartbeat(pid=9876)
+    result = h.tick()
+    assert result["status"] == "attempted"
+    assert result["attempts"] == 2
+    records = json.loads((h.state_dir / "auto_recovery.json").read_text())["records"]
+    assert list(records) == ["rotation-unowned|r1"]
+
+
+def test_rotation_poll_waits_for_a_new_process_start_grace(h):
+    h.plane = {"phase": "ready", "active": {"game": "sorengame"}, "retiring": []}
+    h.unowned_meriken_rotation()
+    key = "rotation-unowned|r1"
+    (h.state_dir / "auto_recovery.json").write_text(json.dumps({
+        "current": "rotation-unowned|r1:4321", "since": h.now,
+        "records": {key: {"attempts": ar.ATTEMPT_LIMIT,
+                          "next_attempt_at": 0.0, "last_result": "stop:0"}},
+        "polls": []}))
+    assert h.tick()["status"] == "waiting"
+    h.now += 899
+    h.rotation_heartbeat()
+    assert h.tick()["status"] == "waiting"
+    h.now += 1
+    h.rotation_heartbeat()
+    assert h.tick()["status"] == "exhausted"
+
+
+def test_unowned_rotation_retry_with_a_new_process_is_a_new_fault(h):
+    h.plane = {"phase": "ready", "active": {"game": "sorengame"}, "retiring": []}
+    h.unowned_meriken_rotation()
+    assert h.tick()["status"] == "waiting"
+    h.rotation_heartbeat(pid=9876)
+    saved_before = json.loads((h.state_dir / "auto_recovery.json").read_text())
+    h.tick()
+    saved_after = json.loads((h.state_dir / "auto_recovery.json").read_text())
+    assert saved_before["current"] == "rotation-unowned|r1:4321"
+    assert saved_after["current"] == "rotation-unowned|r1:9876"
+    assert saved_after["since"] == h.now
+
+
+def test_unowned_rotation_requires_fresh_exact_heartbeat(h):
+    h.plane = {"phase": "ready", "active": {"game": "sorengame"}, "retiring": []}
+    h.unowned_meriken_rotation()
+    h.rotation_heartbeat(at=h.now - 181)
+    h.tick()
+    assert h.tick(10000)["status"] == "healthy"
+    assert h.stopped_units == []
+
+
+def test_old_reservation_still_gives_each_process_the_full_grace(h):
+    h.plane = {"phase": "ready", "active": {"game": "sorengame"}, "retiring": []}
+    h.unowned_meriken_rotation()
+    state = json.loads((h.state_dir / "corner_rotation.json").read_text())
+    state["pending"]["selected_at"] = h.now - 1000
+    (h.state_dir / "corner_rotation.json").write_text(json.dumps(state))
+    assert h.tick()["status"] == "waiting"
+    assert h.stopped_units == []
+
+
+@pytest.mark.parametrize("unit", [
+    "docich-corner-rotation.service",
+    "docich-retro-corner.service",
+    "docich-paper-corner.service",
+])
+def test_rotation_unit_name_comes_from_the_pid_cgroup(h, unit):
+    proc = h.proc / "4321"
+    proc.mkdir()
+    (proc / "cgroup").write_text(
+        f"0::/user.slice/user-1000.slice/user@1000.service/app.slice/{unit}\n")
+    assert h.worker._rotation_unit_name(4321) == unit
+
+
+def test_rotation_unit_name_refuses_manual_or_unreadable_processes(h):
+    proc = h.proc / "4321"
+    proc.mkdir()
+    (proc / "cgroup").write_text("0::/user.slice/user-1000.slice/session-1.scope\n")
+    assert h.worker._rotation_unit_name(4321) is None
+    assert h.worker._rotation_unit_name(9999) is None
+
+
+def test_unowned_rotation_revalidates_before_stopping(h):
+    h.plane = {"phase": "ready", "active": {"game": "sorengame"}, "retiring": []}
+    h.unowned_meriken_rotation()
+    h.tick()
+    h.now += 900
+    h.rotation_heartbeat()
+
+    (h.state_dir / "soren91_corner.json").write_text(json.dumps({
+        "rotation_request_id": "r1", "status": "starting"}))
+    assert h.worker._stop_unowned_rotation("r1:4321") == "refused:proof-lost"
+    assert h.stopped_units == []
+
+
+def test_unowned_rotation_revalidates_inside_the_owner_start_lock(h):
+    h.plane = {"phase": "ready", "active": {"game": "sorengame"}, "retiring": []}
+    h.unowned_meriken_rotation()
+    proofs = iter(["r1:4321", None])
+    h.worker._unowned_rotation_prestart = lambda rotation: next(proofs)
+    assert h.worker._stop_unowned_rotation("r1:4321") == "refused:proof-lost"
+    assert h.rotation_signals == []
+    assert h.stopped_units == []
+
+
+def test_prestart_cancel_is_consumed_only_by_the_target_process(tmp_path):
+    from docich.corner_ownership import (
+        consume_prestart_cancel, prestart_cancel_path, write_prestart_cancel)
+
+    state_path = tmp_path / "run" / "soren91_corner.json"
+    state_path.parent.mkdir()
+    write_prestart_cancel(state_path, "r1", os.getpid(), 100.0)
+    assert consume_prestart_cancel(state_path, "r1") is True
+    assert not prestart_cancel_path(state_path).exists()
+
+    write_prestart_cancel(state_path, "r1", os.getpid() + 1, 100.0)
+    assert consume_prestart_cancel(state_path, "r1") is False
+    assert not prestart_cancel_path(state_path).exists()
+
+    write_prestart_cancel(state_path, "other", os.getpid(), 100.0)
+    assert consume_prestart_cancel(state_path, "r1") is False
+    assert prestart_cancel_path(state_path).exists()
+
+
+def test_owner_start_lock_excludes_overlapping_writers_and_releases(tmp_path):
+    from docich.corner_ownership import owner_start_lock
+
+    state_path = tmp_path / "run" / "soren91_corner.json"
+    fast_sleep = lambda _: None
+    with owner_start_lock(state_path, timeout_s=0.01, sleep=fast_sleep) as first:
+        assert first is True
+        with owner_start_lock(state_path, timeout_s=0.01, sleep=fast_sleep) as second:
+            assert second is False
+    with owner_start_lock(state_path, timeout_s=0.01, sleep=fast_sleep) as after_release:
+        assert after_release is True
+
+
+def test_owner_state_resolver_is_limited_to_write_ahead_adapters(tmp_path):
+    spec = SimpleNamespace(adapter="meriken")
+    path = tmp_path / "soren91_corner.json"
+    resolve = ar.make_owner_state_file_resolver(
+        {"meriken": spec}, lambda row: SimpleNamespace(state_path=path))
+    assert resolve("meriken") == path
+
+    other = SimpleNamespace(adapter="weather")
+    resolve = ar.make_owner_state_file_resolver(
+        {"weather": other}, lambda row: SimpleNamespace(state_path=path))
+    assert resolve("weather") is None
+    assert resolve("missing") is None
+
+    resolve = ar.make_owner_state_file_resolver(
+        {"meriken": spec}, lambda row: (_ for _ in ()).throw(RuntimeError("boom")))
+    assert resolve("meriken") is None
+
+
+def test_unowned_rotation_fails_closed_on_symlinked_owner_file(h):
+    h.plane = {"phase": "ready", "active": {"game": "sorengame"}, "retiring": []}
+    h.unowned_meriken_rotation()
+    target = h.state_dir / "elsewhere.json"
+    target.write_text("{}")
+    (h.state_dir / "soren91_corner.json").symlink_to(target)
+    assert h.tick()["status"] == "healthy"
+    h.rotation_heartbeat()
+    assert h.tick(10000)["status"] == "healthy"
+    assert h.stopped_units == []
+
+
+def test_systemctl_stop_uses_fixed_command_and_minimal_environment(h, monkeypatch):
+    calls = []
+
+    def fake_run(*args, **kwargs):
+        calls.append((args, kwargs))
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(ar.subprocess, "run", fake_run)
+    monkeypatch.setenv("UNIT_TEST_ONLY", "unit-test-value")
+    assert h.worker._systemctl_stop_rotation_unit("docich-corner-rotation.service") == 0
+    args, kwargs = calls[0]
+    assert args[0] == ["systemctl", "--user", "stop", "docich-corner-rotation.service"]
+    assert kwargs["timeout"] == ar.SYSTEMCTL_STOP_TIMEOUT_S
+    assert kwargs["env"]["PATH"] == "/usr/local/bin:/usr/bin:/bin"
+    assert "UNIT_TEST_ONLY" not in kwargs["env"]
 
 
 def test_rotation_latch_runs_the_operator_script_after_ten_minutes(h):

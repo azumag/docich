@@ -258,12 +258,24 @@ def ownership_environment(ownership: TmuxOwnership) -> dict[str, str]:
 
 
 class Tmux:
-    def __init__(self, session: str = SESSION, *, server: str | None = None):
+    def __init__(self, session: str = SESSION, *, server: str | None = None,
+                 command_timeout_s: float | None = None):
         self.session = validate_tmux_name(session)
         # An explicit private server (``tmux -L``) keeps evaluation sockets
         # apart from the production server (Issue #1280).  ``None`` keeps the
         # default server used by every production component.
         self.server = validate_tmux_name(server) if server is not None else None
+        if command_timeout_s is not None and (
+                not isinstance(command_timeout_s, (int, float))
+                or isinstance(command_timeout_s, bool)
+                or not 0 < float(command_timeout_s) <= 30):
+            raise ValueError("command_timeout_s は0より大きく30以下の秒数である必要があります")
+        # Most callers intentionally keep the historical unbounded default because
+        # long captures can legitimately dominate a probe.  Startup paths pass a
+        # small bound explicitly: a wedged tmux socket must fail the corner start
+        # instead of holding its owner lock forever.
+        self.command_timeout_s = (
+            float(command_timeout_s) if command_timeout_s is not None else None)
         # Set by bind_teardown_owner() when an adapter binds itself, so the
         # teardown evidence (Issue #1936) this wrapper records reaches the
         # adapter's recorder.  ``None`` means nobody is recording.
@@ -280,7 +292,15 @@ class Tmux:
 
     def _run(self, args: list[str], **kwargs):
         command = ["tmux", "-L", self.server, *args] if self.server is not None else ["tmux", *args]
-        return procs.run(command, strip_tmux=True, **kwargs)
+        if self.command_timeout_s is not None:
+            kwargs.setdefault("timeout", self.command_timeout_s)
+        try:
+            return procs.run(command, strip_tmux=True, **kwargs)
+        except subprocess.TimeoutExpired:
+            # TimeoutExpired carries the full argv.  Window creation can pass
+            # frozen stream credentials in ``-e`` assignments, so the exception
+            # text itself must never reach a service journal or a latch.
+            raise TmuxError("tmux コマンドがタイムアウトしました") from None
 
     def _checked(self, args: list[str], operation: str):
         result = self._run(args)

@@ -24,6 +24,7 @@ import sys
 import time
 from typing import Callable
 
+from . import procs
 from .game_switch import GameSwitchStore, RuntimeSpec, atomic_write_json
 from .hanjuku_family import is_hanjuku
 
@@ -37,7 +38,7 @@ ATTEMPT_LIMIT = len(BACKOFF) + 1
 # これだけ健全が続くまで試行の記録を捨てない。
 HEALTHY_RESET_S = 1800.0
 SCRIPT_TIMEOUT_S = 900.0
-# 異常を見つけた回だけ、この間隔で見直しながらこの時間まで追う。最長の grace(10分)と
+# 異常を見つけた回だけ、この間隔で見直しながらこの時間まで追う。最長の grace(15分)と
 # 多段の復旧(片付け -> 起動 -> ラッチ解除)を、次のタイマーを待たずに終えるため。
 FOLLOW_INTERVAL_S = 60.0
 FOLLOW_LIMIT_S = 1500.0
@@ -52,6 +53,7 @@ POLL_LABELS = {
     "plane-recover": "ゲーム切替の失敗", "loop-pause": "ゲームの一時停止",
     "base-game": "ソ連ゲームの停止", "rotation-latch": "コーナー進行の停止",
     "yield-unpark": "裏のソ連ゲームの停止", "soren-round": "ソ連ゲームの固まり",
+    "rotation-unowned": "コーナー開始前の停止",
     "hanjuku-dead": "半熟英雄の停止", "dead-runtime": "ゲームの停止",
     "bgm-mute": "BGMの無音",
 }
@@ -59,6 +61,43 @@ POLL_LABELS = {
 FROZEN_BOARD_S = {"STOP": 600.0, "GAMEOVER": 600.0, "MOVE": 1800.0}
 # recover_soren_yield.py の「この corner は対象外」。再試行しても変わらない。
 YIELD_NOT_APPLICABLE = frozenset({81, 82, 83})
+# systemd の既定 TimeoutStopSec 90秒を待てる上限。stop job の完了までは
+# owner-start lock を保持し、停止途中の owner 作成競合を開かない。
+SYSTEMCTL_STOP_TIMEOUT_S = 120
+# Only these manager families are reviewed write-ahead owners: their state row,
+# including rotation_request_id, is written before any game-switch request or
+# corner-owned runtime start. Shared ``cmd_up`` preparation may run first, but it
+# is idempotent display/audio/stream infrastructure rather than the corner runtime.
+# Other corner adapters may legitimately create their owner row later in startup,
+# so "no row" is not proof that stopping the rotation service is safe for them.
+WRITE_AHEAD_OWNER_ADAPTERS = frozenset({"game", "text_game", "nethack", "meriken"})
+# Every reviewed oneshot that may execute the same rolling rotation tick.  The
+# pid's cgroup decides which one to stop; a manually started rotation is not
+# killed by the unattended recovery.
+ROTATION_EXECUTION_UNITS = (
+    "docich-corner-rotation.service",
+    "docich-retro-corner.service",
+    "docich-paper-corner.service",
+)
+
+
+def make_owner_state_file_resolver(catalog, adapter_factory):
+    """write-ahead が証明済みの adapter だけ、owner state path を引く。
+
+    catalog 読込や adapter 生成に失敗した corner は ``None`` にする。復旧側は
+    ``None`` を「対象外/不明」として触らない。ここで例外を上げると、1つの
+    corner の設定事故が無関係な自動復旧全体を止めてしまう。
+    """
+    def resolve(corner_id):
+        try:
+            spec = catalog.get(corner_id)
+            if spec is None or spec.adapter not in WRITE_AHEAD_OWNER_ADAPTERS:
+                return None
+            path = getattr(adapter_factory(spec), "state_path", None)
+            return path if isinstance(path, Path) else None
+        except Exception:
+            return None
+    return resolve
 
 
 @dataclass(frozen=True)
@@ -66,6 +105,9 @@ class Fault:
     rule: str
     signature: str
     grace: float
+    # ``signature`` はプロセス世代まで含めて grace を判定し、
+    # ``attempt_key`` は同じ予約への試行回数を数える。通常は同じ。
+    attempt_key: str | None = None
 
 
 def _read(path: Path) -> dict | None:
@@ -82,6 +124,7 @@ class AutoRecovery:
                  clock: Callable[[], float] = time.time,
                  run_script=None, release_pause=None,
                  runtime_dead=None, bgm_muted=None,
+                 owner_state_file=None, rotation_unit_stopper=None, proc_root="/proc",
                  poll_client: Callable[[], object | None] = lambda: None):
         self.state_dir = Path(state_dir)
         self.repo_root = Path(repo_root)
@@ -94,6 +137,9 @@ class AutoRecovery:
         self._release_pause = release_pause or self._release_orphan_pause
         self._runtime_dead = runtime_dead or self._prove_runtime_dead
         self._bgm_muted = bgm_muted or self._owned_bgm_muted
+        self._owner_state_file = owner_state_file or (lambda corner: None)
+        self._rotation_unit_stopper = rotation_unit_stopper or self._systemctl_stop_rotation_unit
+        self.proc_root = Path(proc_root)
         self._poll_client = poll_client
 
     # -- 検知(読み取りのみ) ------------------------------------------------
@@ -135,6 +181,15 @@ class AutoRecovery:
         if rotation.get("status") == "recovery_required" and self.rotation_enabled():
             slot = rotation.get("pending") or rotation.get("manual_pending") or {}
             return Fault("rotation-latch", str(slot.get("request_id")), 600.0)
+        if self.rotation_enabled():
+            unowned = self._unowned_rotation_prestart(rotation)
+            if unowned is not None:
+                # program_slot の boundary 待ちは最大10分なので、15分は通常開始を
+                # 確実に越える。この grace は予約年齢へ繰り込まない。stop 後の
+                # retry は別 pid の署名として検知し直し、通常の boundary 待ちを
+                # 完了する時間を得る必要があるためである。
+                return Fault("rotation-unowned", unowned, 900.0,
+                             attempt_key=unowned.rsplit(":", 1)[0])
         if phase == "ready" and active.get("game") != BASE_GAME:
             ack = _read(self.soren_root / "tmp/state/game_lifecycle/ack.json") or {}
             if ack.get("status") == "stopped":
@@ -223,6 +278,174 @@ class AutoRecovery:
         last = max(receipts, key=lambda r: str(r.get("updated_at") or ""))
         return last.get("operation") != "stop" and last.get("status") in {"failed", "rolled_back"}
 
+    def _trusted_owner_state_path(self, corner: object) -> Path | None:
+        """state_dir 直下の固定 owner JSON だけを返す。symlink は信用しない。"""
+        if not isinstance(corner, str) or not corner:
+            return None
+        try:
+            path = self._owner_state_file(corner)
+        except Exception:
+            return None
+        if not isinstance(path, Path):
+            return None
+        if path.parent != self.state_dir or path.is_symlink():
+            return None
+        return path
+
+    def _fresh_rotation_slot_heartbeat(self, pending: dict) -> int | None:
+        """この予約を実行中の rotation プロセスの pid だけを返す。
+
+        heartbeat は rotation lock の内側で 30 秒ごとに書かれる。これが新しければ、
+        owner 不在は「次の tick がまだ来ていない」ではなく、実行中プロセスが owner
+        state を書く前に停止しているという意味になる。逆に古い/無い heartbeat では
+        単にプロセスが死んだ後なので、停止操作は何も直さない。pid を署名に含める
+        ことで、stop 後の retry を同じ異常の続きと誤って短い backoff で殺さない。
+        """
+        from .corner_rotation import HEARTBEAT_FILE, HEARTBEAT_FRESH_S, HEARTBEAT_SCHEMA
+
+        data = _read(self.state_dir / HEARTBEAT_FILE)
+        if not isinstance(data, dict) or data.get("schema") != HEARTBEAT_SCHEMA:
+            return None
+        if data.get("corner") != pending.get("corner"):
+            return None
+        if data.get("request_id") != pending.get("request_id"):
+            return None
+        pid = data.get("pid")
+        if type(pid) is not int or isinstance(pid, bool) or pid <= 1:
+            return None
+        at = data.get("at")
+        if type(at) not in (int, float) or isinstance(at, bool):
+            return None
+        age = self.clock() - float(at)
+        return pid if 0 <= age <= HEARTBEAT_FRESH_S else None
+
+    def _unowned_rotation_prestart(self, rotation: dict | None) -> str | None:
+        """owner 未作成のまま生きている dispatched slot の実行署名を返す。
+
+        対象となった game/text_game/nethack/meriken 系の owner は game-switch 要求を
+        出す前に owner state を書く(write-ahead)。したがって、対象 owner file に同じ
+        request id が無い間は、この rotation プロセスはまだ corner runtime を開始
+        していない。shared な display/audio/stream 準備は途中でも冪等で、corner の
+        実行本体ではない。systemd unit を止めても進行中の corner を落とさない。
+        owner file が読めない場合は、そこに実行中 owner がある可能性を排除
+        できないので何もしない。
+        """
+        if not isinstance(rotation, dict) or rotation.get("status") != "running":
+            return None
+        pending = rotation.get("pending")
+        if not isinstance(pending, dict) or pending.get("phase") != "dispatched":
+            return None
+        request_id = pending.get("request_id")
+        corner = pending.get("corner")
+        if not isinstance(request_id, str) or not request_id or not isinstance(corner, str):
+            return None
+        heartbeat_pid = self._fresh_rotation_slot_heartbeat(pending)
+        if heartbeat_pid is None:
+            return None
+        path = self._trusted_owner_state_path(corner)
+        if path is None:
+            return None
+        signature = f"{request_id}:{heartbeat_pid}"
+        if not path.exists():
+            return signature
+        try:
+            owner = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError, UnicodeError):
+            return None
+        if not isinstance(owner, dict):
+            return None
+        if owner.get("rotation_request_id") == request_id:
+            return None
+        # A different non-terminal owner is not just stale metadata: the current
+        # process may be reconciling or finishing that owner's runtime before it
+        # writes this request.  Killing it there can interrupt the restore/switch
+        # critical section, so only the same terminal states that run_rotation
+        # accepts as a fresh start are proof that no owner runtime is being driven.
+        if owner.get("status") not in {"idle", "completed", "interrupted"}:
+            return None
+        return signature
+
+    def _rotation_unit_name(self, pid: int) -> str | None:
+        """pid が属する reviewed rotation unit だけを cgroup から返す。"""
+        try:
+            raw = (self.proc_root / str(pid) / "cgroup").read_text(encoding="utf-8")
+        except (OSError, UnicodeError):
+            return None
+        if len(raw) > 8192:
+            return None
+        components = []
+        for line in raw.splitlines():
+            fields = line.split(":", 2)
+            if len(fields) == 3:
+                components.extend(part for part in fields[2].split("/") if part)
+        for unit in ROTATION_EXECUTION_UNITS:
+            if unit in components:
+                return unit
+        return None
+
+    def _systemctl_stop_rotation_unit(self, unit: str) -> int:
+        # Timer-launched user services do not always inherit the manager bus
+        # address. Use the same reviewed helper as the corner tick when it
+        # submits systemd jobs; never inherit a missing/wrong bus blindly.
+        env = procs.user_bus_env({"PATH": "/usr/local/bin:/usr/bin:/bin"})
+        try:
+            done = subprocess.run(
+                ["systemctl", "--user", "stop", unit],
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL, timeout=SYSTEMCTL_STOP_TIMEOUT_S,
+                env=env, check=False)
+        except (OSError, subprocess.TimeoutExpired):
+            return -1
+        return done.returncode
+
+    def _stop_unowned_rotation(self, signature: str) -> str:
+        """同じ owner 未作成予約の証明が残っているときだけ rotation service を止める。
+
+        stop だけで十分: 1分ごとの timer が次の tick を起こす。restart しないのは、
+        停止完了前に新しい tick が重なる経路を作らないためである。ここでも証明を
+        取り直すのは、検知後の数秒間に owner 作成へ進んだり別予約へ進んだりした
+        実行を止めないためである。
+        """
+        rotation = _read(self.state_dir / "corner_rotation.json")
+        if self._unowned_rotation_prestart(rotation) != signature:
+            return "refused:proof-lost"
+        try:
+            pid = int(signature.rsplit(":", 1)[1])
+        except (IndexError, ValueError):
+            return "refused:proof-lost"
+        unit = self._rotation_unit_name(pid)
+        if unit is None:
+            return "refused:unit-unproven"
+        pending = rotation.get("pending") if isinstance(rotation, dict) else None
+        corner = pending.get("corner") if isinstance(pending, dict) else None
+        owner_path = self._trusted_owner_state_path(corner)
+        if owner_path is None:
+            return "refused:proof-lost"
+
+        # owner の初回作成とこの停止を同じ flock で直列化する。lock をこちらが
+        # 持つ間は起動側が owner state を書けない。systemctl stop は完了まで待つ
+        # ため、lock を外す前に対象プロセスと残った child は systemd が畳んでいる。
+        # こちらが落ちれば kernel が lock を外すが、既に登録された stop job は
+        # systemd 側で続き、rotation が永久停止状態で残ることはない。
+        from .corner_ownership import owner_start_lock, write_prestart_cancel
+        with owner_start_lock(owner_path) as start_exclusive:
+            if not start_exclusive:
+                return "refused:owner-lock-busy"
+            rotation = _read(self.state_dir / "corner_rotation.json")
+            if self._unowned_rotation_prestart(rotation) != signature:
+                return "refused:proof-lost"
+            if self._rotation_unit_name(pid) != unit:
+                return "refused:unit-unproven"
+            # stop job が復旧プロセスより長生きしても、詰まりが解けた execution は
+            # owner を書く直前にこの cancellation を見て中止する。request は同じ
+            # ままでも retry は別 pid なので、後続の正常起動を中止しない。
+            try:
+                write_prestart_cancel(
+                    owner_path, signature.rsplit(":", 1)[0], pid, self.clock())
+            except Exception:
+                return "refused:cancel-unwritten"
+            return f"stop:{self._rotation_unit_stopper(unit)}"
+
     # -- 実行 ----------------------------------------------------------------
 
     def _bash(self, name: str) -> int:
@@ -252,6 +475,8 @@ class AutoRecovery:
             return f"{result.status}:{result.error_code or 'ok'}", False
         if fault.rule == "loop-pause":
             return self._release_pause(), False
+        if fault.rule == "rotation-unowned":
+            return self._stop_unowned_rotation(fault.signature), False
         if fault.rule == "dead-runtime":
             result = self.coordinator.recover(timeout_s=150.0, expected_snapshot=plane)
             return f"{result.status}:{result.error_code or 'ok'}", False
@@ -372,9 +597,19 @@ class AutoRecovery:
                     entry["recovered_at"] = int(now)
             save()
             return {"status": "healthy"}
+        record_key = key
+        if fault is not None and fault.attempt_key is not None:
+            record_key = f"{fault.rule}|{fault.attempt_key}"
         record = records.setdefault(
-            key, {"attempts": 0, "next_attempt_at": 0.0, "last_result": None})
+            record_key, {"attempts": 0, "next_attempt_at": 0.0, "last_result": None})
         base = {"rule": fault.rule, "attempts": record["attempts"]}
+        # 上限に達した後でも、別プロセスの起動 grace や backoff が残る間は
+        # 投票を出さない。新しい実行世代が正常に owner を作る時間を奪わない。
+        if (now - since < fault.grace
+                or (record["attempts"] < ATTEMPT_LIMIT
+                    and now < record["next_attempt_at"])):
+            save()
+            return {**base, "status": "waiting"}
         if record["attempts"] >= ATTEMPT_LIMIT:
             answer = self._ask_viewers(fault, record, now, save, polls)
             if answer != "retry":
@@ -382,9 +617,6 @@ class AutoRecovery:
                 return {**base, "status": "polling" if answer == "polling" else "exhausted",
                         "last_result": record["last_result"]}
             record.update(attempts=ATTEMPT_LIMIT - 1, next_attempt_at=now)
-        if now - since < fault.grace or now < record["next_attempt_at"]:
-            save()
-            return {**base, "status": "waiting"}
         # 実行前に保存する。途中で落ちても試行回数は戻らない。
         attempt = record["attempts"] + 1
         record.update(attempts=attempt, last_result="started",
@@ -431,8 +663,22 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
     root = Path(__file__).resolve().parents[2]
     g = load_global(root, args.config)
+    # owner file の対応付けは実行カタログと adapter 実装にだけ持たせる。固定表を
+    # ここへ複写すると、新しい corner 追加時に復旧対象と実装が静かにずれる。
+    # adapter 生成は owner file 解決だけの遅延操作で、game runtime は起動しない。
+    try:
+        from .corner_adapters import make_corner_adapter
+        from .corner_catalog import load_catalog
+        catalog = {corner.id: corner for corner in load_catalog(g)}
+    except Exception:
+        catalog = {}
+
+    owner_state_file = make_owner_state_file_resolver(
+        catalog, lambda spec: make_corner_adapter(g, spec))
+
     worker = AutoRecovery(g.state_dir, root, args.soren_root, _coordinator(g),
                           rotation_enabled=lambda: rotation_enabled(g),
+                          owner_state_file=owner_state_file,
                           poll_client=lambda: configured_poll_client(g)[0])
     follow(worker.tick, report=lambda result: print(
         json.dumps(result, sort_keys=True), flush=True))
