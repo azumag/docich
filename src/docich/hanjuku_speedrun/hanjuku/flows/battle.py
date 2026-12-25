@@ -545,8 +545,7 @@ def _opening_card_waits(mem, b, ally_hp) -> bool:
     used their eggs right after that clash (g1841 2026-12-25 15:54, 15:58).
     """
     from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
-    from docich.hanjuku_speedrun.hanjuku_egg_reference import GENERAL_EGGS
-    if not rta_chart.enabled() or not GENERAL_EGGS.get(b.enemy, (False,))[0]:
+    if not rta_chart.enabled() or enemy_egg_triggers(b.enemy).has_egg is not True:
         return False
     probe = {**_battle_context(mem, b.ally), 'ally': b.ally, 'enemy': b.enemy,
              'ally_hp': ally_hp, 'enemy_hp': b.enemy_hp}

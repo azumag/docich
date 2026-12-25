@@ -58,7 +58,7 @@ def test_a_list_longer_than_the_panel_is_scrolled():
     assert buttons(castle_look.step(panel('baratalia-5-end'), mem)) == ['b']
     row = castle_roster.record(mem, 'バラタリア')
     assert row['names'] == ['レモン', 'カミュ', 'タルタル', 'カシス', 'ブラウニー'] and row['complete']
-    assert 'タルタル' not in row['eggs'] and len(row['eggs']) == 4
+    assert 'タルタル' not in row['eggs'] and row['eggs'] == ['レモン', 'カミュ', 'カシス']   # ブラウニー's is rotten
 
 
 def test_the_next_army_is_planned_against_the_list():
@@ -111,3 +111,31 @@ def test_orders_written_before_the_look_are_planned_again():
         castle_look.step(panel('diranda-3'), mem)
         assert (plan(mem)['chart_plan'] is not None) is kept
         assert (plan(mem)['active'] == 'A:1') is kept
+
+
+def test_a_dropped_plan_is_rebuilt_while_a_launch_is_unconfirmed(monkeypatch):
+    """g1841 18:55-19:10: the unconfirmed launch stood as the order and L+R ran."""
+    from docich.hanjuku_speedrun.hanjuku.flows import map as map_flow
+    from docich.hanjuku_speedrun.hanjuku.os_layer.screen import Screen as Real
+    from docich.hanjuku_speedrun.hanjuku.state.regions import plan, world
+    mem = {'chapter': 12, 'tick': 1000, 'month': '13-11', 'select_focus_tick': 999, 'world_map_tick': 999,
+           'captured': ['ブラックランド']}
+    plan(mem).update(active=None, chart_plan=None, orders={'A:0': 'launched_unconfirmed'})
+    world(mem)['sorties'] = {'A:0': {'general': 'ナストリーニ', 'source': 'アルマムーン', 'tick': 900,
+                                     'status': 'launched_unconfirmed', 'planned_target': 'アファニア'}}
+    world(mem)['launched_orders'] = {'A:0': {'step': 'A:0', 'general': 'ナストリーニ', 'source': 'アルマムーン',
+                                             'target': 'アファニア', 'purpose': 'attack', 'cards': [], 'after': None}}
+    rebuilt = []
+    monkeypatch.setattr(map_flow, '_off_chart', lambda mem: rebuilt.append(1))
+    monkeypatch.setattr(map_flow.rta_chart, 'hands_off', lambda mem, order: True)
+    monkeypatch.setattr(map_flow, 'next_order', lambda mem: None)
+    map_flow.map_step(Real([], None, '', kind='map'), mem, None)
+    assert rebuilt
+
+
+def test_brownie_is_fought_without_cards():
+    from docich.hanjuku_speedrun.hanjuku.judgment import battle
+    cur = {'ally': 'ローズマリー', 'enemy': 'ブラウニー', 'ally_hp': 49, 'enemy_hp': 5, 'side': 'attack'}
+    assert battle._card_advantage_conservation({}, cur, 'ファバード') is not None
+    weak = {**cur, 'enemy': 'キャンディー', 'enemy_hp': 26}      # an egg worth stopping, however weak he is
+    assert battle._card_advantage_conservation({}, weak, 'イッテツーン') is None

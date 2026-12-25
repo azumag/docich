@@ -3299,7 +3299,12 @@ def map_step(screen: Screen, mem, frame):
         order = order or next_order(mem)
         if (order is None or (isinstance(order, dict)
                               and (str(order.get('step', '')).startswith(chart_adjust.INTERIM_PREFIX)
-                                   or (_plan_region(mem).get('chart_plan') or {}).get('source') == 'mechanical'))):
+                                   or (_plan_region(mem).get('chart_plan') or {}).get('source') == 'mechanical'
+                                   # A look into the target castle dropped the plan. An
+                                   # unconfirmed launch then stood here as the order, nothing
+                                   # rebuilt the plan and L+R ran over twenty generals at
+                                   # home (g1841 2026-12-25 18:55-19:10).
+                                   or rta_chart.enabled() and not _plan_region(mem).get('chart_plan')))):
             _off_chart(mem)
             order = next_order(mem) or order
         if rta_chart.hands_off(mem, order):
