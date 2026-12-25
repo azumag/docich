@@ -286,3 +286,18 @@ def test_a_half_drawn_list_is_read_again_before_it_counts_as_the_catalogue(monke
     monkeypatch.setattr(flow, '_merchant_visible_rows', lambda screen: full)
     assert shop_step(native(0), mem)
     assert mem['shop']['listing_scan_complete'] is True
+
+
+def test_both_digits_of_the_count_move_in_one_look(monkeypatch):
+    # Production 2026-12-25 16:56: one to ten took left, up, right, down over four looks.
+    monkeypatch.setenv('DOCICH_HANJUKU_RTA_CHART', '1')
+    from docich.hanjuku_speedrun.hanjuku.flows.shop import quantity_step
+    screen = parse(read_png(FIX / 'local-merchant-quantity-ones.png'))
+    import re
+    value, price = map(int, re.search(r'(\d+)こで(\d+)G', ''.join(screen.text.split())).groups())
+    target = value + 9 if value % 10 == 1 else value + 11
+    mem = memory(quantity=target)
+    mem['shop']['want'] = [NAMES[0], target, price // value]
+    pads = [a['buttons'][0] for a in quantity_step(screen, mem) if a['type'] == 'pad']
+    tail = ['down'] if value % 10 == 1 else ['up']
+    assert pads == ['left', 'up', 'right'] + tail

@@ -1091,11 +1091,27 @@ def quantity_step(screen: Screen, mem, soldiers=False):
     ones_selected = screen.hand[0] >= 200
     tens, ones = divmod(value % 100, 10)
     want_tens, want_ones = divmod(min(target, 99), 10)
+    if tens != want_tens and not soldiers and _merchant_batch() > 1:
+        # Both digits in one look (1 to 10 took four looks). The next look
+        # reads count x price before any A, so a dropped step is only redone.
+        buttons = ['left'] if ones_selected else []
+        up = (want_tens - tens) % 10
+        buttons += ['up'] * up if up <= 5 else ['down'] * (10 - up)
+        if ones != want_ones:
+            up = (want_ones - ones) % 10
+            buttons += ['right'] + (['up'] * up if up <= 5 else ['down'] * (10 - up))
+        actions = []
+        for button in buttons:
+            actions += [_merchant_pad(button), {'type': 'wait', 'ms': MERCHANT_LIST_RELEASE_MS}]
+        return actions[:-1]
     if tens != want_tens:
         if ones_selected:
             return [pad('left')]
         if soldiers:
             shop['soldier_tens'] = None      # re-read after the change
+            if _merchant_batch() > 1:
+                up = (want_tens - tens) % 10
+                return _merchant_steps('up' if up <= 5 else 'down', min(up, 10 - up))
         return [pad('up' if (want_tens - tens) % 10 <= 5 else 'down')]
     if ones != want_ones:
         if not ones_selected:
