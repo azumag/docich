@@ -370,8 +370,10 @@ def _single_pad(actions, button):
 
 
 def _has_pad_input(actions):
+    # ``tap_seq`` is a burst of pad presses. Left out, 3,800 bursts of g1841
+    # (melee and text) were followed by the idle 1500 ms cycle.
     return (isinstance(actions, (list, tuple))
-            and any(isinstance(action, dict) and action.get('type') == 'pad'
+            and any(isinstance(action, dict) and action.get('type') in ('pad', 'tap_seq')
                     for action in actions))
 
 

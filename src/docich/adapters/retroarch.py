@@ -38,6 +38,12 @@ NETWORK_CMD_PORT = 55355
 # CPU飽和(PSI約70%)で音声のq overrunを起こしていた(docich#1811)。ミラーは表示専用で、
 # bot の画面認識は別経路(隔離ディスプレイ)なので認識には影響しない。
 HANJUKU_MIRROR_FRAMERATE = 15
+# Speedrun: an A hold this long is a fast-forward of text or an effect. It stays
+# down for this much longer, until the next action, because reading the next
+# frame and deciding take about 0.9 s during which the text ran at normal speed.
+FAST_FORWARD_HOLD_MS = 1000
+FAST_FORWARD_TAIL_MS = 1000
+RELEASE_GAP_S = 0.05        # three frames: a new press must be seen as one
 NETWORK_PORT_RANGE = 1000
 RA_READY_POLL_S = 0.5
 RA_READY_IO_TIMEOUT_S = 0.1
@@ -491,7 +497,13 @@ class RetroArchAdapter(Adapter):
                    and self.ctx.game.name == SPEEDRUN)
         held, self._background_hold = getattr(self, "_background_hold", None), None
         if held is not None:
-            held.cancel(release=not waiting)
+            held, held_buttons = held
+            keep = waiting and set(held_buttons) == {"l", "r"}
+            held.cancel(release=not keep)
+            if not keep:
+                # Also when it has just ended by itself: that release may be
+                # younger than one frame.
+                time.sleep(RELEASE_GAP_S)
         if action.type == "pad":
             buttons = self._resolved_buttons()
             keys = []
@@ -506,7 +518,14 @@ class RetroArchAdapter(Adapter):
                     self.ctx.xkit, keys, lambda: self._look(native), action.hold_ms)
                 return
             if waiting:
-                self._background_hold = self.ctx.xkit.hold_in_background(keys, action.hold_ms + 500)
+                self._background_hold = (
+                    self.ctx.xkit.hold_in_background(keys, action.hold_ms + 500), ("l", "r"))
+                return
+            if (action.buttons == ["a"] and action.hold_ms >= FAST_FORWARD_HOLD_MS
+                    and self.ctx.game.name == SPEEDRUN):
+                self._background_hold = (self.ctx.xkit.hold_in_background(
+                    keys, action.hold_ms + FAST_FORWARD_TAIL_MS), ("a",))
+                time.sleep(action.hold_ms / 1000)
                 return
             self.ctx.xkit.tap(keys, action.hold_ms)
             return

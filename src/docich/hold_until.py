@@ -18,6 +18,16 @@ INPUT_WAIT_S = 15.0       # longer than the longest hold plus one stuck capture
 LOOKS = 4
 CURSOR_WIDTH, CURSOR_HEIGHT = 32, 24
 TOLERANCE = 24
+# A battle command box with more rows than it shows also blinks a scroll arrow
+# below (or above) the cursor. The two marks toggle out of step, 48 pixels apart,
+# so neither the size nor the "same box every time" rule above fits them: of 164
+# egg-battle turns of g1841 held to the 9 s bound, 107 ended on an open box.
+MENU_SIZE = (256, 224)
+MENU_LOOKS = 3
+MENU_MARKS = (144, 164, 176, 218)     # left, top, right, bottom of cursor and arrows
+MENU_PANEL, MENU_INSIDE = (238, 238, 238), (16, 72, 57)
+MENU_POINTS = ((60, 170, MENU_PANEL), (100, 190, MENU_PANEL),
+               (180, 172, MENU_INSIDE), (238, 190, MENU_INSIDE))
 
 
 def _changed_box(a, b, width):
@@ -48,6 +58,26 @@ def cursor_blinks(frames, width):
             and seen[0][0] <= CURSOR_WIDTH and seen[0][1] <= CURSOR_HEIGHT)
 
 
+def _command_box_open(rgb, width):
+    """Whether the HP panels and the battle command box beside them are drawn."""
+    if (width, len(rgb)) != (MENU_SIZE[0], MENU_SIZE[0] * MENU_SIZE[1] * 3):
+        return False
+    return all(abs(rgb[(y * width + x) * 3 + channel] - value) <= TOLERANCE
+               for x, y, colour in MENU_POINTS for channel, value in enumerate(colour))
+
+
+def command_marks_blink(frames, width):
+    """Whether an open command box changes only in its cursor/arrow column."""
+    frames = frames[-MENU_LOOKS:]
+    if len(frames) < MENU_LOOKS or not all(_command_box_open(frame, width) for frame in frames):
+        return False
+    boxes = [box for box in (_changed_box(frames[0], other, width) for other in frames[1:])
+             if box is not None]
+    left, top, right, bottom = MENU_MARKS
+    return bool(boxes) and all(x >= left and y >= top and x + w <= right and y + h <= bottom
+                               for w, h, x, y in boxes)
+
+
 def hold_until_command(xkit, keys, look, fallback_ms, *, clock=time.monotonic, sleep=time.sleep):
     """Hold ``keys`` until the command cursor blinks; return the held ms.
 
@@ -66,7 +96,7 @@ def hold_until_command(xkit, keys, look, fallback_ms, *, clock=time.monotonic, s
                 sleep(max(0.0, fallback_ms / 1000 - (clock() - start)))
                 break
             frames = [*frames[1 - LOOKS:], bytes(rgb)]
-            if cursor_blinks(frames, width):
+            if cursor_blinks(frames, width) or command_marks_blink(frames, width):
                 break
             sleep(LOOK_EVERY_S)
     finally:
