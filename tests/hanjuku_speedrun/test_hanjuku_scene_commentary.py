@@ -394,6 +394,12 @@ def test_terminal_run_starts_no_generation_or_delivery(live):
     assert consume(live, lambda *a: pytest.fail('terminal provider call')) == 'fence_lost'
 
 
+def test_no_battle_talk_once_the_ending_was_read(live):
+    atomic_write_json(live.runtime / 'hanjuku_run.json', {**IDENTITY, 'playing': True,
+                                                        'clear_ending_seen': True})
+    assert consume(live, lambda *a: pytest.fail('ending provider call')) == 'scene_changed'
+
+
 def test_generation_timeout_stops_its_private_bootstrap_and_children(live):
     if not sys.platform.startswith('linux'):
         pytest.skip('Linux process containment (subreaper/pidfd) required')

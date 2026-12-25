@@ -144,6 +144,10 @@ def current(g, runtime, expected=None, *, now=None):
                 or not scene.same_identity(run, ident)
                 or run.get('playing') is not True or run.get('terminal_reason') or run.get('terminal_candidate')):
             raise SceneError('fence_lost')
+        # g1841 2026-12-26 00:12: five minutes into the ending the last boss
+        # was still told as the current opponent with 29 HP left.
+        if run.get('clear_ending_seen') is True:
+            raise SceneError('scene_changed')
         if snapshot.get('enabled') is not True:
             raise SceneError('disabled')
         at = scene.stamp(snapshot.get('observed_at'))
