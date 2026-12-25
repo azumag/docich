@@ -15,6 +15,7 @@ from types import SimpleNamespace
 from docich.hanjuku_speedrun.hanjuku.os_layer.screen import OKUNOTE_CHOICES, Screen, _card_picker_rows, _confused_egg_battle_menu_rows, _grey_retreat_row, _retreat_row_grey_or_absent, _status_attack_only_egg_battle_menu_rows, _status_locked_egg_battle_menu_rows, egg_chant_line
 from docich.hanjuku_speedrun import hanjuku_chart as chart, hanjuku_experience as experience, hanjuku_reference as reference
 from docich.hanjuku_speedrun.hanjuku_egg_reference import general_max_hp, enemy_egg_triggers
+from docich.hanjuku_speedrun.hanjuku_reference import general_profile
 from docich.hanjuku_speedrun.hanjuku.decision_log import _record
 from docich.hanjuku_speedrun.hanjuku.state import egg_memory
 from docich.hanjuku_speedrun.hanjuku.state.regions import plan as _plan_region
@@ -894,8 +895,9 @@ def orphan_battle_menu_step(screen, mem, *, owner_active=None):
         # A complete reel/picker is a live egg-selection menu, not a fade.
         # Holding it here starved egg_choice_step and left a slot reel
         # spinning forever (g1747 2026-12-22, orphan attempts=2).
-        from docich.hanjuku_speedrun.hanjuku.os_layer.screen import egg_choice_names, egg_choice_rising
-        if egg_choice_names(screen) or egg_choice_rising(screen):
+        from docich.hanjuku_speedrun.hanjuku.os_layer.screen import (
+            egg_choice_names, egg_choice_rising, egg_reel_moving)
+        if egg_choice_names(screen) or egg_choice_rising(screen) or egg_reel_moving(screen):
             mem.pop('orphan_battle_menu', None)
             mem.pop('resume_battle_menu', None)
             _record(mem, 'battle_menu_reobserved',
@@ -4690,12 +4692,70 @@ def _clear_stale_egg_empty(mem, actor):
 EGG_CHOICE_RISING_LOOKS = 6   # the box settles within a look or two
 
 
+SLOT_STOP_LOOKS = 4   # between two stop presses on a reel that keeps moving
+
+
+def _moving_reel_stop(screen, mem, battle):
+    """A on a reel seen between two resting heights, or None if it may be a box.
+
+    Emulator 2026-12-26, chapter 10: エピィ's reel showed ほーほーとり at y=168,
+    ヘビーモス at 184 and ラビットサタン at 200. It read as dialogue that moves on
+    by itself, so nothing was pressed and the reel turned until the run ended.
+    A rising box passes through the same heights for a look or two: the
+    general's own slot egg tells the reel at once, lasting motion tells it for
+    a general whose egg is not known.
+    """
+    actor = _egg_choice_actor(screen, battle)
+    flow = mem.get('egg_choice') or {}
+    seen_type = egg_memory.egg_type(mem, actor)
+    if flow.get('mode') != 'slot' and (
+            seen_type != 'スロットエッグ' if seen_type else
+            (general_profile(actor) or {}).get('egg_type') != 'スロット'
+            and int(flow.get('rising') or 0) < EGG_CHOICE_RISING_LOOKS):
+        return None
+    _summon_scene(mem)
+    if flow.get('mode') != 'slot':
+        flow = mem['egg_choice'] = {'names': [], 'mode': 'slot', 'selected': 0, 'wait': 0}
+    # Heights only: a misread letter is not motion. Any change since the last
+    # press counts, for two looks can meet a turning reel at the same height.
+    rows = [line.y for line in screen.menu_rows if line.spans()]
+    if flow.get('rows') not in (None, rows):
+        flow['moved'] = True
+    flow['rows'] = rows
+    if flow['selected']:
+        flow['wait'] += 1
+        if flow['wait'] < SLOT_STOP_LOOKS:
+            return []
+        if flow['selected'] >= 2 and not flow.get('moved'):
+            # At rest, an A is not a stop. A reel that turns again is pressed
+            # again, held or not: leaving it turning is what froze the run.
+            if not flow.get('held'):
+                flow['held'] = True
+                _record(mem, 'egg_choice_unconfirmed', observed_metric={'rows': rows},
+                        reason='停止を2回要求した後、候補欄が動いていないため、召喚成功とせず保留')
+            return []
+    flow['selected'] += 1
+    flow['wait'] = 0
+    flow['moved'] = False
+    _record(mem, 'egg_choice_select', **_battle_labels(battle if isinstance(battle, dict) else {}),
+            observed_metric={'mode': 'slot', 'moving': True, 'press': flow['selected'],
+                             'rows': rows},
+            resulting_event='slot_stop_requested_not_yet_confirmed',
+            reason='スロットの候補が流れている途中の欄と確認し、Aで停止を要求。流れ続ける間は間隔を空けて押し直す')
+    return [pad('a')]
+
+
 def egg_choice_step(screen: Screen, mem):
     """Stop a proven slot reel, or navigate a stationary Elabel picker."""
-    from docich.hanjuku_speedrun.hanjuku.os_layer.screen import egg_choice_names, egg_choice_rising
+    from docich.hanjuku_speedrun.hanjuku.os_layer.screen import (
+        egg_choice_names, egg_choice_rising, egg_reel_moving)
     names = egg_choice_names(screen)
     battle = mem.get('battle')
-    if not names and egg_choice_rising(screen):
+    if not names and egg_reel_moving(screen):
+        stop = _moving_reel_stop(screen, mem, battle)
+        if stop is not None:
+            return stop
+    if not names and (egg_choice_rising(screen) or egg_reel_moving(screen)):
         # An A here takes the top row. A reel keeps its own bookkeeping.
         flow = mem.setdefault('egg_choice', {'mode': 'rising'})
         flow['rising'] = int(flow.get('rising') or 0) + 1
