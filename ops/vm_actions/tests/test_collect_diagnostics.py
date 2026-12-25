@@ -31,6 +31,104 @@ def load_collector():
     return module
 
 
+def test_soren_landing_residuals_projects_only_fixed_numeric_stats(tmp_path):
+    module = load_collector()
+    (tmp_path / "game_history").mkdir()
+    (tmp_path / "game_history" / "latest.jsonl").write_text("{}\n", encoding="utf-8")
+    payload = {
+        "overall": {
+            "collider": {"n": 10, "mean": 0.2, "median": 0.1, "p90": 0.4, "p99": 0.5,
+                         "max": 0.6, "min": -0.1},
+            "bbox": {"n": 10, "mean": 0.3, "median": 0.2, "p90": 0.5, "p99": 0.6,
+                     "max": 0.7, "min": 0.0},
+            "risk_collider": {"n": 8, "mean": 0.1, "median": 0.0, "p90": 0.3, "p99": 0.4,
+                              "max": 0.5, "min": -0.2},
+        },
+        "by_type": {
+            "11": {"collider": {"n": 3, "mean": 0.2, "median": 0.2, "p90": 0.3, "p99": 0.3,
+                                "max": 0.3, "min": 0.1},
+                   "bbox": {"n": 3, "mean": 0.4, "median": 0.4, "p90": 0.5, "p99": 0.5,
+                            "max": 0.5, "min": 0.3}},
+            "bad-key": {"collider": {"n": 1}},
+        },
+        "skipped": {"missing_prediction": 2, "future_reason": 3},
+        "pairs": 15,
+        "samples": [{"turn": "DO-NOT-PUBLISH"}],
+        "noise_notes": ["DO-NOT-PUBLISH"],
+        "path": "DO-NOT-PUBLISH",
+    }
+    (tmp_path / "analyze_landing_residuals.py").write_text(
+        "import json\nprint(json.dumps(" + repr(payload) + "))\n", encoding="utf-8")
+    output = module._collect_soren_landing_residuals(tmp_path, 1000)
+    assert "soren_landing_residuals" in module._HARD_KEEP
+    assert output["status"] == "ok"
+    assert output["pairs"] == 15
+    assert output["overall"]["collider"] == {
+        "n": 10, "mean": 0.2, "median": 0.1, "p90": 0.4, "max": 0.6}
+    assert output["overall"]["bbox"]["median"] == 0.2
+    assert output["overall"]["risk_collider"]["n"] == 8
+    assert output["by_type"]["11"]["collider"]["max"] == 0.3
+    assert output["by_type_truncated"] is True
+    assert output["skipped"] == {"missing_prediction": 2, "other": 3}
+    rendered = json.dumps(output)
+    assert "DO-NOT-PUBLISH" not in rendered
+    assert "samples" not in rendered
+    assert "noise_notes" not in rendered
+    assert "p99" not in rendered
+
+
+def test_soren_landing_residual_helper_writes_no_bytecode_or_env_leak(tmp_path):
+    module = load_collector()
+    (tmp_path / "game_history").mkdir()
+    (tmp_path / "game_history" / "latest.jsonl").write_text("{}\n", encoding="utf-8")
+    (tmp_path / "helper.py").write_text("VALUE = 1\n", encoding="utf-8")
+    (tmp_path / "analyze_landing_residuals.py").write_text(
+        "import json, os, helper\n"
+        "pairs = 0 if os.environ.get('PRIVATE-ENV') else 1\n"
+        "print(json.dumps({'overall': {'collider': {'n': 0}}, 'pairs': pairs}))\n",
+        encoding="utf-8")
+    with mock.patch.dict(os.environ, {"PRIVATE-ENV": "DO-NOT-PUBLISH"}):
+        output = module._collect_soren_landing_residuals(tmp_path, 1000)
+    assert output["status"] == "ok"
+    assert output["pairs"] == 1
+    assert not (tmp_path / "__pycache__").exists()
+
+
+def test_soren_landing_residual_type_keys_are_fail_closed_and_bounded(tmp_path):
+    module = load_collector()
+    stats = {"n": 1, "mean": 0.1, "median": 0.1, "p90": 0.1, "max": 0.1}
+    payload = module._project_soren_landing_residuals({
+        "overall": {"collider": stats},
+        "pairs": 1,
+        "by_type": {"01": {"collider": stats}, 2: {"collider": stats},
+                    "3": {"collider": stats}},
+    })
+    assert payload["by_type"] == {"3": {"collider": stats}}
+    assert payload["by_type_truncated"] is True
+
+
+def test_soren_landing_residuals_fail_closed_statuses(tmp_path):
+    module = load_collector()
+    missing = module._collect_soren_landing_residuals(tmp_path, 1000)
+    assert missing["status"] == "script_missing"
+
+    (tmp_path / "analyze_landing_residuals.py").write_text("print('{}')\n", encoding="utf-8")
+    missing_history = module._collect_soren_landing_residuals(tmp_path, 1000)
+    assert missing_history["status"] == "history_missing"
+
+    (tmp_path / "game_history").mkdir()
+    (tmp_path / "game_history" / "latest.jsonl").write_text("{}\n", encoding="utf-8")
+    invalid = module._collect_soren_landing_residuals(tmp_path, 1000)
+    assert invalid["status"] == "invalid_output"
+    assert "duration_ms" in invalid
+
+    (tmp_path / "analyze_landing_residuals.py").write_text(
+        "import time\ntime.sleep(2)\n", encoding="utf-8")
+    with mock.patch.object(module, "SOREN_RESIDUAL_TIMEOUT_SECONDS", 0.1):
+        timeout = module._collect_soren_landing_residuals(tmp_path, 1000)
+    assert timeout["status"] == "timeout"
+
+
 def test_soren_game_projection_is_bounded_and_read_only(tmp_path):
     module = load_collector()
     (tmp_path / "tmp/state").mkdir(parents=True)
