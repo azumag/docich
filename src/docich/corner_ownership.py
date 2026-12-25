@@ -9,6 +9,11 @@ import time
 
 
 
+
+class PrestartCancelled(Exception):
+    """rotation の owner 作成前に、reviewed 復旧が中止した execution。"""
+
+
 PRESTART_CANCEL_FILE = "corner_rotation_prestart_cancel.json"
 PRESTART_CANCEL_SCHEMA = 1
 

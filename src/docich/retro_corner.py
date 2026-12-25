@@ -2623,13 +2623,13 @@ class RetroCornerManager:
         if extra_state:
             state.update(extra_state)
         self._prepare_start_state(state, scheduled=scheduled)
-        from .corner_ownership import consume_prestart_cancel, owner_start_lock
+        from .corner_ownership import PrestartCancelled, consume_prestart_cancel, owner_start_lock
         with owner_start_lock(self.state_path) as owner_start_exclusive:
             if not owner_start_exclusive:
                 raise RetroCornerError("corner owner start lockを取得できません")
             if consume_prestart_cancel(
                     self.state_path, state.get("rotation_request_id")):
-                raise RetroCornerError("rotation開始前停止のためowner作成を中止しました")
+                raise PrestartCancelled()
             self._write_state(state)
         if not self._start_budget_sufficient(
             target, self._remaining_start_timeout_s(state, now)

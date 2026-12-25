@@ -28,7 +28,7 @@ owner-only のまま残る。
   あるとき、または `.env` を読めないときは、ミュートを外さない。
 - `recover_soren_round.sh` は復旧に成功しても終了コード1を返す（子プロセス全体の終了を
   証明できないため）。成否は盤面が再び進んだこと（`healthy` へ戻ること）で判断する。
-- `rotation-unowned` は、owner state を書く前の停止だけを対象にする。game/text_game/nethack/meriken 系は game-switch 要求の前に owner state を書くので、同じ request id が無い間は corner runtime を落とさない（shared な display/audio/stream 準備は冪等で、corner 本体ではない）。owner file を読めない、別 request の owner が非終了状態、heartbeat が古い、プロセスの cgroup から reviewed rotation unit を証明できない場合は触らない。停止直前には owner 初回作成と同じ flock を取り、owner state・heartbeat・cgroup を取り直し、対象 pid/request だけの prestart cancellation を書いてから unit stop の完了を待つ。復旧側が落ちても flock は kernel が外し、cancellation を見た execution は owner を書かずに中止し、登録済みの stop job は systemd が継続する。これにより、検証後に起動処理へ進んだ corner を止めず、復旧途中死で rotation を永久停止にもしない。試行回数は pid ごとではなく同じ request id で数える。
+- `rotation-unowned` は、owner state を書く前の停止だけを対象にする。game/text_game/nethack/meriken 系は game-switch 要求の前に owner state を書くので、同じ request id が無い間は corner runtime を落とさない（shared な display/audio/stream 準備は冪等で、corner 本体ではない）。owner file を読めない、別 request の owner が非終了状態、heartbeat が古い、プロセスの cgroup から reviewed rotation unit を証明できない場合は触らない。停止直前には owner 初回作成と同じ flock を取り、owner state・heartbeat・cgroup を取り直し、対象 pid/request だけの prestart cancellation を書いてから unit stop の完了を待つ。復旧側が落ちても flock は kernel が外し、cancellation を見た execution は owner を書かずに中止し、rotation は同じ予約を失敗扱いせず次の tick で再試行する。登録済みの stop job は systemd が継続する。これにより、検証後に起動処理へ進んだ corner を止めず、復旧途中死で rotation を永久停止にもしない。試行回数は pid ごとではなく同じ request id で数える。
 - 発生から復旧の開始までは、最大で30分と表の継続時間を足した程度かかる。
 - 1回の判定での操作は最大1つ。切替・盤面・runtime・ローテーション・音の順に判定する。
 - 同じ異常への試行は5回まで（間隔は5分・15分・30分・60分）。健全な状態が30分続くと回数を戻す。
