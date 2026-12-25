@@ -1669,16 +1669,24 @@ class RunTests(unittest.TestCase):
             snapshot,
         )
         breakdown = next(line for line in logs if line.startswith("soren residual breakdown: "))
-        self.assertEqual(
-            breakdown,
-            "soren residual breakdown: center=10/0.02 "
+        plain_breakdown = (
+            "center=10/0.02 "
             "types_collider=1:30/0.161,14:20/-0.578 "
             "types_center=1:30/0.11/0.42,14:20/-0.31/0.21 "
             "fast_center=true:4/-0.2,false:6/0.03 "
             "crowd_center=sparse:2/0.01,crowded:8/-0.2 "
             "crowd_center_p90=sparse:0.03,crowded:0.5 "
-            "lane_center=edge:5/-0.1,center:5/0.02",
+            "lane_center=edge:5/-0.1,center:5/0.02"
         )
+        self.assertEqual(breakdown, f"soren residual breakdown: {plain_breakdown}")
+        encoded = next(line for line in logs if line.startswith("soren residual breakdown encoded: "))
+        self.assertEqual(
+            encoded,
+            "soren residual breakdown encoded: "
+            + health.RESIDUAL_ENCODED_PREFIX
+            + plain_breakdown.translate(health.DEADLINE_DIGIT_ENCODE),
+        )
+        self.assertNotRegex(encoded, r"[0-9]")
         self.assertNotIn("PRIVATE-SAMPLE", snapshot)
         self.assertNotIn("PRIVATE-SAMPLE", breakdown)
 
