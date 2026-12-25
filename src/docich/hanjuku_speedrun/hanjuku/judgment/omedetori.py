@@ -53,8 +53,19 @@ def _state(mem, ally, enemy):
 
 
 def omedetori_assessment(mem, ally, enemy):
-    """Untrusted scope never self-destructs; it holds on ミカンをおす instead."""
+    """Untrusted scope never self-destructs; it holds on ミカンをおす instead.
+
+    The speedrun warms at once: ミカンをおす did 0 in all four measured turns
+    (enemy HP 69, 233, 348, 999) and one took 70 s on the stream, while
+    あたためる beat a monster of 348 and took キングエッグマン from 999 to 499
+    (g1841 2026-12-25 21:24-21:28, two minutes of ミカン first).
+    """
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
     value = _state(mem, ally, enemy)
+    if rta_chart.enabled():
+        return {'action': 'skill2', 'rule': 'speedrun_warm_at_once',
+                'mikan_submitted': bool(value and value['mikan_submitted']),
+                'mikan_unverified_attempt': bool(value and value['mikan_unverified_attempt'])}
     if value is None:
         return {'action': 'skill1', 'rule': 'unscoped_mikan_hold',
                 'mikan_submitted': False, 'mikan_unverified_attempt': False}
