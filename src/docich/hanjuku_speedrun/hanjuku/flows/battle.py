@@ -1106,6 +1106,8 @@ def _observe_defender(mem, cur):
               # march see which castle has a defender already worn down
               # (g1163 2026-11-13 01:1x オオキク read 74/74/3 across the wave).
               'hp': cur.get('enemy_hp')}
+    from docich.hanjuku_speedrun.hanjuku.strategy import castle_roster
+    castle_roster.note_fight(mem, cur['castle'], cur['enemy'], cur.get('enemy_hp'))
     defenders = mem.setdefault('castle_defenders', {})
     if defenders.get(cur['castle']) != record:
         defenders[cur['castle']] = record
@@ -1159,6 +1161,7 @@ def _drop_defender_record(mem, castles):
     defenders = mem.get('castle_defenders') or {}
     for castle in castles:
         defenders.pop(castle, None)
+        (mem.get('castle_rosters') or {}).pop(castle, None)
 
 
 def _egg_opening_preempt_active(mem, cur):

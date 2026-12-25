@@ -3965,6 +3965,8 @@ def _commit_departure(mem, order, context, snapshot):
     _finish_order(mem, 'launched', **context, target=order['target'],
                   cursor=mem.get('cursor'), anchor=mem.get('anchor'),
                   reason=f"{context['general']}を{order['target']}へ出撃")
+    from docich.hanjuku_speedrun.hanjuku.flows import castle_look
+    castle_look.arm(mem, order)
     general = context['general']
     _garrison_move(mem, general, source=_source(order, mem))
     if general == NAME and order.get('purpose') == 'move' and order.get('corridor') is True:

@@ -2907,12 +2907,15 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
     # S3: an open census owns its map/menu/list frames before every other
     # owner. It returns None on anything else (a battle, a message), so the
     # screen goes to its real owner and the census never holds input.
+    from docich.hanjuku_speedrun.hanjuku.flows import castle_look
     recall_y_transition = (recall_flow.recall_y_jump_transition_step(screen, mem)
                            if kind == 'map_target' else None)
     # A RECALL Y press owns the picker fade before every other owner: another
     # input on the old picker can toggle the opening whole-map view closed.
     actions = (recall_y_transition if recall_y_transition is not None
-               else card_census_flow.resume_step(screen, mem, frame))
+               else castle_look.step(screen, mem))
+    if actions is None:
+        actions = card_census_flow.resume_step(screen, mem, frame)
     if isinstance(recall_in_flight, dict):
         stage = recall_in_flight.get('stage')
         camp_menu = (stage == RecallStage.MENU
