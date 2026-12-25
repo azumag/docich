@@ -362,10 +362,18 @@ def _gathers(mem, order) -> bool:
     the boss, not work that can wait for the road to clear. g1841 21:29-21:46
     2026-12-25: every boss order waited for the gathering and the gathering
     waited for two marches still on the road, with twenty generals at home.
+
+    Chapter 12 walks to its hub as soon as that is ours, before the boss stands
+    (owner 2026-12-25: ヘリオポリス取れたら移動). The move had been planned from
+    21:09 and refused here until the boss phase and beyond.
     """
     from docich.hanjuku_speedrun.hanjuku.strategy import routes
-    return (order.get('purpose') == 'move' and routes.staging_phase(mem) is not None
-            and order.get('target') != chart.home_castle(mem.get('chapter') or 0))
+    chapter = mem.get('chapter') or 0
+    if order.get('purpose') != 'move':
+        return False
+    if chapter == 12 and order.get('target') == chart.hero_hub(chapter):
+        return True
+    return routes.staging_phase(mem) is not None and order.get('target') != chart.home_castle(chapter)
 
 
 def hands_off(mem, order) -> bool:
