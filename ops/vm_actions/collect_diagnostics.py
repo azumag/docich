@@ -12154,6 +12154,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2324-speedrun-hub-when-taken",
             "hanjuku-chart-v2325-speedrun-boss-door-and-cards",
             "hanjuku-chart-v2326-speedrun-next-camp-defender",
+            "hanjuku-chart-v2327-speedrun-boss-waves-keep-leaving",
             "hanjuku-chart-v2176-recall-arrival-read",
             "hanjuku-chart-v2175-zero-power-skills",
             "hanjuku-chart-v2159-dark-eggman-melee",

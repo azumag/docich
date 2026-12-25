@@ -3302,7 +3302,7 @@ def _rescue_transit_boss_arrivals(mem):
                 reason='経由自城への中継到着の残骸でfailedに殺されていたボス出撃を、一回限り古い記録を掃除して未発射へ復帰させる')
     return rescued
 
-def next_order(mem):
+def next_order(mem, skip=()):
     # Width-split castle keys (イデ! vs イデ！) are folded before any state
     # read, and a boss order killed by stale transit residue is revived
     # before the settle/relaunch maintenance below can re-kill it.
@@ -3445,7 +3445,7 @@ def next_order(mem):
                 _follow_general(mem, order, garrison, owned)
             if _ready(order, mem) and not _is_boss_order(order, mem):
                 _follow_general(mem, order, garrison, owned)
-        if not may_run:
+        if not may_run or order['step'] in skip:
             continue
         blocker = order_start_blocker(order, mem, status=status, owned=owned)
         if blocker is None:

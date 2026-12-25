@@ -3589,7 +3589,10 @@ def month_sub_step(screen: Screen, mem, *, boss_dispatch=False):
     sub['presses'] = int(sub.get('presses', 0)) + 1
     limit = (CHIKUJOU_SUB_LIMIT if sub['kind'] == 'chikujou' else
              EGG_RITUAL_LIMIT if sub.get('stage') == MonthSubStage.RECOVERING else
-             RECRUIT_CANDIDATE_LIMIT if sub.get('paid_candidates') else MONTH_SUB_LIMIT)
+             # The measured fee is the same progress as a readable biography: five
+             # paid recruits ran out of the generic bound (g1841 2026-12-25 23:13).
+             RECRUIT_CANDIDATE_LIMIT if sub.get('paid_candidates')
+             or recruit_paid and rta_chart.enabled() else MONTH_SUB_LIMIT)
     if sub.get('aborted') or sub['presses'] > limit:
         if not sub.get('aborted'):
             sub['aborted'] = True

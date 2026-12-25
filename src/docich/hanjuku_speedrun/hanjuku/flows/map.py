@@ -242,8 +242,13 @@ def observe_sortie_transition(screen, mem, previous_kind=None):
            if 'departure_binding' in snapshot else {})}
     from docich.hanjuku_speedrun.hanjuku.flows.house import _sortie_state_sig, _tally_sortie_attempt
     # Issue #3326 (34): no journaled send before the picker closed = a cancel.
+    # A fight that opened over the picker is not a blind cancel: the armies wait
+    # for nothing once it ends (g1841 2026-12-25 23:22:50 and 23:29:33).
+    attacked = rta_chart.enabled() and (screen.kind in SORTIE_INTERRUPTING_BATTLE_KINDS
+                                        or bool(_plan_region(mem).get('attack')))
     _tally_sortie_attempt(mem, order['target'], order.get('purpose'),
-                          'interrupted_after_send' if departure_input_sent else 'cancelled_unsent',
+                          'interrupted_after_send' if departure_input_sent else
+                          'interrupted_by_battle' if attacked else 'cancelled_unsent',
                           _sortie_state_sig(mem, snapshot['source'], general))
     if screen.kind in SORTIE_INTERRUPTING_BATTLE_KINDS:
         # The picker closed into a battle, not into a plain field frame: the
@@ -2451,6 +2456,36 @@ def _absent_skip_window(strikes):
                GENERAL_JUMP_ABSENT_SKIP_MAX)
 
 
+def _unheld_order(mem, held_step):
+    """The next startable order whose own sortie was not just cancelled."""
+    from docich.hanjuku_speedrun.hanjuku.flows.house import _sortie_retry_hold, _sortie_state_sig
+    skip = {held_step}
+    while True:
+        order = next_order(mem, skip)
+        if order is None or order['step'] in skip:
+            return None
+        if (_order_start_due(mem, order['step']) and _sortie_retry_hold(
+                mem, order['target'], order.get('purpose'),
+                _sortie_state_sig(mem, _source(order, mem), _sortie_general(order, mem))) is None):
+            return order
+        skip.add(order['step'])
+
+
+def _skip_other_absentees(mem, seen, skips):
+    """One walk to the end of the roster answers for every march at once.
+
+    g1841 2026-12-25 23:16-23:28: seven fallen generals still had a boss march
+    on the books, and the same roster was walked 17 s for each of them while the
+    living ones stood in ヘリオポリス.
+    """
+    names = {_canonical_general(w) for w in seen}
+    tick = int(mem.get('tick') or 0)
+    for sortie in _sorties(mem).values():
+        name = _canonical_general((sortie.get('general') if isinstance(sortie, dict) else None) or '')
+        if name and name not in names and not _general_jump_skip_active(mem, name, tick):
+            skips[name] = {'tick': tick, 'absent': True, 'strikes': 1}
+
+
 def _end_general_jump(screen, mem, why):
     jump = mem.pop('general_jump', None)
     if not isinstance(jump, dict):
@@ -2502,6 +2537,8 @@ def _end_general_jump(screen, mem, why):
                               'absent': absent,
                               'strikes': strikes}
         mem['general_jump_skip'] = skips
+        if absent and len(seen) > 8 and rta_chart.enabled():     # more than the first page
+            _skip_other_absentees(mem, seen, skips)
     _record(mem, 'general_jump_failed', target=jump.get('general'),
             screen=screen.kind,
             observed_metric={'why': why, 'total': jump.get('total'),
@@ -3349,6 +3386,10 @@ def map_step(screen: Screen, mem, frame):
         held = None if order.get('corridor') is True else _sortie_retry_hold(
                 mem, order['target'], order.get('purpose'),
                 _sortie_state_sig(mem, _source(order, mem), _sortie_general(order, mem)))
+        if held is not None and rta_chart.enabled():
+            other = _unheld_order(mem, order['step'])
+            if other is not None:
+                order, held = other, None       # only the cancelled march waits
         if held is not None:
             pending, first = held
             # docich#6034: the retry band is likewise a deliberate cooldown —
