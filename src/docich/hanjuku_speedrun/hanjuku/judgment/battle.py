@@ -140,6 +140,21 @@ def _status_defense(mem, general):
     return castle
 
 
+def _entry_before_this_defense(mem, attack, entry):
+    """Whether 「せめこまれました」 came long after this general's boss entry.
+
+    g1841 2026-12-25 23:22:54: ブラウニー had walked home from the boss an hour
+    before; attacked in ヘリオポリス he was booked as the boss's attacker, and
+    the bot looked 20 s for cards a defender cannot use.
+    """
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    if not rta_chart.enabled() or attack.get('side') != 'defense':
+        return False
+    seen = (mem.get('defense_seen') or {}).get(attack.get('castle'))
+    return (type(seen) is int and type(entry.get('tick')) is int
+            and seen - entry['tick'] > STATION_CAPTURE_SETTLE_TICKS)
+
+
 def _battle_context(mem, ally):
     """A matching attack message establishes a battle location and side.
 
@@ -148,6 +163,8 @@ def _battle_context(mem, ally):
     attack = _plan_region(mem).get('attack') or {}
     captured = set(mem.get('captured', []))
     boss_entry = _measured_boss_entry_context(mem, ally)
+    if boss_entry is not None and _entry_before_this_defense(mem, attack, boss_entry):
+        boss_entry = None
     if boss_entry is not None and attack.get('general') != ally:
         step = boss_entry.get('step')
         if step is None:
