@@ -2235,6 +2235,12 @@ def _summon_fast_forward_text(screen, previous_key, key):
         # a turn of 70 s without damage (g1841 2026-12-25 21:24:43). The page
         # leaves by itself.
         return False
+    if 'ボスモンスター' in compact and rta_chart.enabled():
+        # The command box follows this page by itself. An A held from its last
+        # half second takes もうこうげき from the box: ブラウニー and キャンディー
+        # lost their first turn to スーモン with three cards in hand (g1841
+        # 2026-12-25 22:59 and 23:01, replayed from the production save).
+        return False
     if 'エッグモンスター' in compact and ('たんじょう' in compact or 'あらわれ' in compact):
         return True
     if 'たまごを' in compact or egg_chant_line(screen):
@@ -2792,6 +2798,24 @@ def _boss_finishing_cards(mem, cur):
             if reference.boss_damage_card(card) >= seen['hp']]
 
 
+EGG_EATER = 'クーモン'      # くうもん！ removes a summoned monster at once
+
+
+def _egg_eater_cards(mem, cur):
+    """Carried cards to spend on クーモン before an egg he would eat (speedrun).
+
+    Owner 2026-12-23: クーモンは切り札で削る. The later forms keep the egg first.
+    """
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    form = (mem.get('final_boss_form') or {}).get('form') if isinstance(mem, dict) else None
+    if (not rta_chart.enabled() or not isinstance(cur, dict)
+            or (cur.get('boss_monster') or form) != EGG_EATER
+            or not _boss_battle(cur) or not _card_usable_here(cur)
+            or cur.get('summon_card_reveal_failed') or cur.get('summon_card_row_unread')):
+        return []
+    return _summon_card_open_candidates(cur, _carried_cards_with_reconcile(mem, cur))
+
+
 def _boss_egg_priority_pending(mem, cur):
     """True while a boss fight must spend its usable egg before the cards.
 
@@ -2806,7 +2830,7 @@ def _boss_egg_priority_pending(mem, cur):
     if cur.get('ally_egg_summoned'):
         return True
     if (_own_egg_empty(mem, cur) or _boss_finishing_cards(mem, cur)
-            or halving_cards_first(mem, cur)):
+            or halving_cards_first(mem, cur) or _egg_eater_cards(mem, cur)):
         return False
     return bool(cur.get('egg_white_seen') or _own_egg_positive(mem, cur))
 
@@ -6052,6 +6076,8 @@ def egg_battle_step(screen: Screen, mem):
                                      'castle': battle.get('castle')},
                     reason=('ボスの残りHPを1枚で削り切れる切り札があるため、卵より先に切り札行を開く'
                             if _boss_finishing_cards(mem, battle) else
+                            'クーモンは召喚獣を食べるため、携行切り札を卵より先に使う'
+                            if _egg_eater_cards(mem, battle) else
                             'ボス戦の味方卵段階が終了し携行切り札が未使用のため、切り札行を開く'))
         action = 'attack'
     cards_before_egg = (_summon_cards_before_egg(mem, battle, general_reading, enemy_monsters)

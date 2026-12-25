@@ -22,7 +22,8 @@ FIELD_KINDS = frozenset({'map', 'main_menu', 'month_menu', 'world_map', 'castle_
 TAP_FRAMES, GAP_FRAMES, TAPS = 4, 4, 8
 # Lines only a fight writes. The command box between them stays for less than
 # one burst, which picks its first row and leaves the three cards unused.
-FIGHT_TEXT = ('こうげき', 'ポイント', 'ダメージ', 'もういっちょ')
+# 「ボスモンスター○○しゅつげん!」 is the last page before the first box.
+FIGHT_TEXT = ('こうげき', 'ポイント', 'ダメージ', 'もういっちょ', 'ボスモンスター')
 CURTAIN_HP = 300        # a boss last read above this is still standing
 
 

@@ -322,7 +322,13 @@ del _chapter, _cells
 # camp itself, for every wave (owner 2026-12-15: boss marches from every
 # castle camp beside the temple). v2000's (512, 272) never reached a march.
 # The measured cell therefore takes neither the skull override nor probes.
-CH12_TEMPLE_CELLS = {12: {'ボス': (504, 272)}}
+# 2026-12-25 (g1841, replayed from the production save): a camp at the door
+# (508, 280) takes in any march that ends on its own tile. The Y jump may stop
+# one view px (8 world px) low, so an aim of y 272 landed on 280: ミュスカデ
+# joined it, and ヘルメス, sent in again from there, was aimed at the tile he
+# stood on. From that camp aims 6-14 px higher entered, 0-4 px did not. One
+# row up, every accepted landing is y 256-272.
+CH12_TEMPLE_CELLS = {12: {'ボス': (504, 264)}}
 for _chapter, _cells in CH12_TEMPLE_CELLS.items():
     CASTLES[_chapter].update(_cells)
 del _chapter, _cells

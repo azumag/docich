@@ -246,7 +246,7 @@ def test_a_stale_chapter_12_pin_no_longer_steers_boss_waves():
     mem = {'chapter': 12, 'tick': 1, '_records': [], **CH12_STALE_PIN}
     assert chart.confirmed_boss_probe(mem) is None
     assert chart.confirmed_boss_probe_cell(mem) is None
-    assert N.boss_probe_cell(mem, 'ボス', STEP) == (504, 272)
+    assert N.boss_probe_cell(mem, 'ボス', STEP) == (504, 264)
     assert map_flow._aimed_probe(mem, 'ボス', STEP) == {}
     # The same stored pin still governs a chapter that probes.
     assert chart.confirmed_boss_probe_cell({**mem, 'chapter': 7}) == (482, 253)
