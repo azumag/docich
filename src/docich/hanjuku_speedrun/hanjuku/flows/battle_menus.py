@@ -5644,6 +5644,8 @@ def egg_battle_step(screen: Screen, mem):
     # U4: right after the kind check, a held boss entry for the general on
     # this summon menu releases its seed/attack context before any command.
     consume_boss_entry_hold(mem, screen)
+    from docich.hanjuku_speedrun.hanjuku.flows.battle import follow_next_defender
+    follow_next_defender(screen, mem)
     _labels = {word for _, _, word in _options(screen)}
     _battle_ctx = mem.get('battle') if isinstance(mem.get('battle'), dict) else {}
     if _confused_egg_battle_menu_rows(screen, screen.egg_rows):

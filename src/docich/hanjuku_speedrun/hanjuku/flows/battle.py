@@ -661,6 +661,52 @@ def _defender_successor(mem, cur, b):
     return True
 
 
+def follow_next_defender(screen, mem):
+    """The attacker's next victim opens on a summon menu, with no panel first.
+
+    g1841 2026-12-25 23:11:00: ヘルメス fell to フェットチーネ in the camp at
+    the boss's door and ミュスカデ was attacked next. フェットチーネ spent his
+    egg at once, so the only reading was the summon menu. The old record kept
+    ownership and ミュスカデ just attacked: he fell with three ファバード left.
+
+    Only a measured 0 for the general on record hands over; a menu naming
+    another general while that one still stands proves nothing.
+    """
+    cur = mem.get('battle')
+    if (not isinstance(cur, dict) or _is_boss_entry_seed(cur)
+            or type(cur.get('ally_hp')) is not int or cur['ally_hp'] != 0
+            or _ally_zero_unverified(cur)
+            or type(cur.get('enemy_hp')) is not int or cur['enemy_hp'] <= 0):
+        return False
+    rows = getattr(screen, 'egg_rows', None) or ()
+    allies = [r for r in rows if r.side == 'ally']
+    enemies = [r for r in rows if r.side == 'enemy']
+    if len(allies) != 1 or len(enemies) != 1:
+        return False
+    name, hp = allies[0].name, allies[0].hp
+    maximum = general_max_hp('しゅじんこう' if name == NAME else name)
+    if (name == cur.get('ally') or maximum is None
+            or type(hp) is not int or not 0 < hp <= maximum):
+        return False
+    if enemies[0].name != cur.get('enemy') and general_max_hp(enemies[0].name) is not None:
+        return False         # another attacker: his own panel has to open the fight
+    from docich.hanjuku_speedrun.hanjuku.os_layer.screen import Battle
+    predecessor, defense = cur['ally'], cur.get('side') == 'defense' and bool(cur.get('castle'))
+    context = ({'castle': cur['castle'], 'side': 'defense', 'step': None,
+                'entry_evidence': cur.get('entry_evidence')} if defense else None)
+    b = Battle(cur['enemy'], cur['enemy_hp'], name, hp)
+    battle_end(mem, 'defender_successor', defense_continues=defense, actor_continues=not defense)
+    reset_battle_controls(mem)
+    _plan_region(mem)['attack'] = context
+    opened = _open_battle_record(mem, b, None)
+    opened['enemy_hp'], opened['ally_hp'] = b.enemy_hp, hp
+    opened['ally_hp_positive_seen'] = True
+    _record(mem, 'defender_successor', ally=name, enemy=b.enemy, castle=opened.get('castle'),
+            previous_ally=predecessor, observed_metric={'ally_hp': hp, 'enemy_hp': b.enemy_hp},
+            reason='前の将軍がHP0になった後、召喚戦のメニューに次の将軍が出たため、その将軍の記録で判断する')
+    return True
+
+
 def _clear_attack_successor_capture_watch(mem, cur, castle):
     watch = mem.get('attack_successor_capture_watch')
     if (isinstance(watch, dict) and watch.get('castle') == castle
