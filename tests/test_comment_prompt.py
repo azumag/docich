@@ -128,6 +128,13 @@ def test_announcement_template_is_wired_and_renders(tmp_path):
     assert "分類が announcement の行" in rendered
 
 
+def test_poll_results_are_expanded_not_just_read_aloud():
+    # The poll worker only posts to chat; this reading is the single spoken one.
+    for name in ("comment_response_announcement.md", "comment_template.md"):
+        rule = next(line for line in prompt.asset(name).splitlines() if "「アンケート結果：」" in line)
+        assert "4-6 sentences" in rule or "4〜6文" in rule
+
+
 def test_mode_assets_equal_the_legacy_context_values():
     for mode in prompt.MODES:
         expected = GOLDEN["contexts"][mode]
