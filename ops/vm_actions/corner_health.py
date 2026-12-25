@@ -532,6 +532,7 @@ DEADLINE_PIECE_FIELDS = ["index", "type", "x", "y", "r"]
 DEADLINE_VERIFICATIONS = frozenset({"independent_geometry", "monitor_status"})
 DEADLINE_MAX_PIECES = 80
 DEADLINE_RENDER_MAX_CHARS = 12000
+DEADLINE_RECENT_RENDER_LIMIT = 4
 DEADLINE_ENCODED_PREFIX = "dzx:"
 # GitHub workflow logs redact even short secret-like numeric substrings. Encode
 # digits reversibly so numeric board evidence is not corrupted in public logs.
@@ -634,10 +635,7 @@ def _deadline_estimate(value, prev_piece_count):
     return out or None
 
 
-def _deadline_incident_render(deadline_audit):
-    if not isinstance(deadline_audit, dict):
-        return ""
-    incident = deadline_audit.get("latest_incident")
+def _deadline_incident_render_one(incident):
     if not isinstance(incident, dict) or not set(incident).issubset(DEADLINE_INCIDENT_KEYS):
         return ""
     incident_id = incident.get("incident_id")
@@ -699,6 +697,34 @@ def _deadline_incident_render(deadline_audit):
     if len(encoded) > DEADLINE_RENDER_MAX_CHARS:
         return ""
     return encoded
+
+
+def _deadline_incident_render(deadline_audit):
+    if not isinstance(deadline_audit, dict):
+        return ""
+    candidates = []
+    latest = deadline_audit.get("latest_incident")
+    if isinstance(latest, dict):
+        candidates.append(latest)
+    recent = deadline_audit.get("recent_incidents")
+    if isinstance(recent, list):
+        for item in recent:
+            if isinstance(item, dict) and len(candidates) < DEADLINE_RECENT_RENDER_LIMIT:
+                candidates.append(item)
+    encoded_items = []
+    for incident in candidates:
+        encoded = _deadline_incident_render_one(incident)
+        if encoded:
+            encoded_items.append(encoded)
+    while encoded_items:
+        try:
+            rendered = json.dumps(encoded_items, separators=(",", ":"))
+        except (TypeError, ValueError):
+            return ""
+        if len(rendered) <= DEADLINE_RENDER_MAX_CHARS:
+            return rendered
+        encoded_items.pop()
+    return ""
 
 
 def _deadline_audit_status_render(deadline_audit, incident_rendered):

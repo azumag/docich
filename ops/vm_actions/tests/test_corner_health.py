@@ -49,9 +49,10 @@ def base_document(*, rotation=None, timer=None, states=None):
 
 
 def decode_deadline_incident(payload):
-    assert payload.startswith(health.DEADLINE_ENCODED_PREFIX)
+    items = json.loads(payload)
+    assert items and all(item.startswith(health.DEADLINE_ENCODED_PREFIX) for item in items)
     decode_digits = str.maketrans("ABCDEFGHIJ", "0123456789")
-    return json.loads(payload[len(health.DEADLINE_ENCODED_PREFIX):].translate(decode_digits))
+    return json.loads(items[0][len(health.DEADLINE_ENCODED_PREFIX):].translate(decode_digits))
 
 
 def deadline_incident_document():
@@ -293,7 +294,21 @@ class AssessTests(unittest.TestCase):
         snapshot = health.assess(document)["snapshot"]
         self.assertEqual(decode_deadline_incident(snapshot["deadline_incident"])["skipped_unusable_records"], 1)
 
+        older = json.loads(json.dumps(document["diagnostics"]["soren_deadline_audit"]["latest_incident"]))
+        older["incident_id"] = "soren-deadline-abcdef1234567890"
+        older["turn"] = 63
+        document["diagnostics"]["soren_deadline_audit"]["recent_incidents"] = [older]
+        snapshot = health.assess(document)["snapshot"]
+        encoded_items = json.loads(snapshot["deadline_incident"])
+        self.assertEqual(len(encoded_items), 2)
+
         document["diagnostics"]["soren_deadline_audit"]["latest_incident"]["decision_reason"] = "SECRET text"
+        snapshot = health.assess(document)["snapshot"]
+        incident = decode_deadline_incident(snapshot["deadline_incident"])
+        self.assertEqual(incident["incident_id"], "soren-deadline-abcdef1234567890")
+        self.assertNotIn("SECRET text", json.dumps(snapshot))
+
+        del document["diagnostics"]["soren_deadline_audit"]["recent_incidents"]
         snapshot = health.assess(document)["snapshot"]
         self.assertNotIn("deadline_incident", snapshot)
         self.assertIn("render=invalid_or_oversize", snapshot["deadline_audit_status"])
