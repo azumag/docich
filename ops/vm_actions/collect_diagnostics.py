@@ -12196,6 +12196,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2331-speedrun-finished-fight-map",
             "hanjuku-chart-v2332-speedrun-season-king-record",
             "hanjuku-chart-v2333-speedrun-boss-monster-record",
+            "hanjuku-chart-v2334-speedrun-chained-boss-entry",
             "hanjuku-chart-v2176-recall-arrival-read",
             "hanjuku-chart-v2175-zero-power-skills",
             "hanjuku-chart-v2159-dark-eggman-melee",

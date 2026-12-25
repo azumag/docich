@@ -675,6 +675,17 @@ def _note_merchant_cards_unbought(mem, shop, header):
         affordable = [row for row in lineup['open_rows'] if row['price'] <= spendable]
         if not affordable:
             return
+        # The speedrun buys only what its chart carries. With every goal met,
+        # leaving without a card is the plan (g1841: 39 such months were noted).
+        from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+        goals = {}
+        for card, goal in rta_chart.card_goals(mem):
+            goals[card] = max(goal, goals.get(card, 0))
+        if goals and not any(
+                row['card'] in goals and not row['inferred_full']
+                and (row['held'] is None or row['held'] < goals[row['card']])
+                for row in affordable):
+            return
     shop['merchant_cards_unbought_recorded'] = True
     # docich#7663: when the alarm fires on an inferred-full row, the discriminating
     # fact is why the inference survived — the census reservation's age/reason,

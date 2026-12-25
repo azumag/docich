@@ -67,6 +67,16 @@ def test_the_same_or_an_unknown_name_closes_nothing(general):
     assert mem['battle']['ally'] == 'グレナデン'
 
 
+def test_a_won_fight_closes_when_its_winner_walks_into_the_boss():
+    # セルリアク beat バジル and entered at once (g1841 2026-12-25 16:59:21).
+    mem = fight(ally='セルリアク', enemy='バジル', castle=None, enemy_hp=0, ally_hp=32)
+    assert battle._close_replaced_boss_battle(mem, 'セルリアク')
+    assert mem.get('battle') is None
+    assert [r['outcome'] for r in mem['_records'] if r['decision'] == 'battle_result'] == ['win']
+    seed = battle._boss_entry_seed(mem, 'セルリアク', 'ボス', STEP)
+    assert seed['panel'] == 'boss_entry_seed' and seed['enemy_hp'] is None
+
+
 def test_the_pursuit_leaves_a_battles_card_list_alone():
     class Screen:
         kind, text = 'text', 'フットバースゼンマインゼンマイン'
