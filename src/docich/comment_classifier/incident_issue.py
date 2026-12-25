@@ -119,6 +119,17 @@ FIX_TARGETS = {
 # say nothing about the state of the stream.
 _PROMPT_ONLY_LINES = ("- 返答の話題は", "- 【半熟英雄BOTの仕組み】", "  ・",
                       "- このコーナーは、BOTが", "- 直近の裏側の改修")
+# Control-character stripping can join a secret key to the preceding word
+# ("x\x07token=..." -> "xtoken=...").  Reinsert a word boundary before a
+# recognized key when it is embedded in a longer token so value redaction still
+# applies; leaking the surrounding prose is preferable to leaking the value.
+_JOINED_SECRET_KEY = re.compile(
+    r"(?i)(?<=[A-Za-z0-9_.-])(?=(?:token|api[_-]?key|password|passwd|pwd|secret|"
+    r"stream[_-]?key|auth|authorization|bearer|session[_-]?key|"
+    r"private[_-]?key|client[_-]?secret)\s*[:=])"
+)
+
+
 _CONTACTS = (
     (re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+"), "<mail>"),
     (re.compile(r"(?<!\d)(?:\+81[- ]?|0)\d{1,4}[- ]?\d{1,4}[- ]?\d{3,4}(?!\d)"), "<phone>"),
@@ -194,6 +205,7 @@ def _redacted(text: str, user: object = None) -> str:
     # enough for the regular expressions to miss it.
     value = "".join(ch for ch in text
                     if ch == "\n" or not unicodedata.category(ch).startswith("C"))
+    value = _JOINED_SECRET_KEY.sub(" ", value)
     value = "\n".join(redact_log_detail(line) for line in value.splitlines())
     for pattern, label in _CONTACTS:
         value = pattern.sub(label, value)
