@@ -1626,9 +1626,26 @@ class RunTests(unittest.TestCase):
             "status": "ok",
             "history_age_sec": 12,
             "overall": {
+                "center": {"n": 10, "median": 0.02},
                 "collider": {"n": 10, "median": 0.12, "p90": 0.34, "max": 0.56},
                 "bbox": {"median": 0.22},
                 "risk_collider": {"median": 0.11},
+            },
+            "by_type": {
+                "14": {"collider": {"n": 20, "median": -0.578}},
+                "1": {"collider": {"n": 30, "median": 0.161}},
+            },
+            "by_fast_drop": {
+                "true": {"center": {"n": 4, "median": -0.2}},
+                "false": {"center": {"n": 6, "median": 0.03}},
+            },
+            "by_crowding": {
+                "sparse": {"center": {"n": 2, "median": 0.01}},
+                "crowded": {"center": {"n": 8, "median": -0.2}},
+            },
+            "by_lane": {
+                "edge": {"center": {"n": 5, "median": -0.1}},
+                "center": {"center": {"n": 5, "median": 0.02}},
             },
             "samples": ["PRIVATE-SAMPLE"],
         }
@@ -1651,7 +1668,17 @@ class RunTests(unittest.TestCase):
             "resid_max=0.56 resid_bmed=0.22 resid_rmed=0.11 resid_age=12s",
             snapshot,
         )
+        breakdown = next(line for line in logs if line.startswith("soren residual breakdown: "))
+        self.assertEqual(
+            breakdown,
+            "soren residual breakdown: center=10/0.02 "
+            "types_collider=1:30/0.161,14:20/-0.578 "
+            "fast_center=true:4/-0.2,false:6/0.03 "
+            "crowd_center=sparse:2/0.01,crowded:8/-0.2 "
+            "lane_center=edge:5/-0.1,center:5/0.02",
+        )
         self.assertNotIn("PRIVATE-SAMPLE", snapshot)
+        self.assertNotIn("PRIVATE-SAMPLE", breakdown)
 
     def test_host_metrics_sampler_log_uses_only_fixed_runtime_fields(self):
         document = base_document()
