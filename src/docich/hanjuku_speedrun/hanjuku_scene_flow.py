@@ -110,6 +110,9 @@ def _place(value):
 def _boss(name, chapter):
     from docich.hanjuku_speedrun import hanjuku_chart as chart
     from docich.hanjuku_speedrun.hanjuku_map_sources import SEASON_KINGS
+    if chapter == 12:
+        from docich.hanjuku_speedrun.hanjuku_reference import FINAL_BOSS_FORMS
+        return name in FINAL_BOSS_FORMS
     return name in SEASON_KINGS if chapter == 4 else name is not None and name == chart.BOSSES.get(chapter)
 
 
@@ -309,6 +312,25 @@ def due(memory, cfg, now):
     return 'digest' if quiet >= cfg['digest_s'] else None
 
 
+def _final_boss(policy):
+    """Where the last boss stands: its forms fall one by one and none comes back.
+
+    g1841 2026-12-25 23:45: ボイルド was down to its last HP and the narrator
+    still said the goal was to beat クーモン, the first of the forms.
+    """
+    from docich.hanjuku_speedrun.hanjuku.strategy.final_boss import FORM_ORDER
+    seen = policy.get('final_boss_form')
+    form = seen.get('form') if isinstance(seen, dict) else None
+    if form not in FORM_ORDER:
+        return []
+    beaten = [name for name, at in FORM_ORDER.items() if at < FORM_ORDER[form]]
+    text = f'第12話の目標は、姿を変える最終ボスを倒すこと。いまの相手は{form}'
+    if beaten:
+        text += f"で、{'、'.join(beaten)}はもう倒した"
+    hp = _count(seen.get('hp'), 9999)
+    return [text] + ([f'最後に見えた{form}のHPは{hp}'] if hp else [])
+
+
 def _goal(state):
     from docich.hanjuku_speedrun import hanjuku_chart as chart
     policy = state.get('policy') or {}
@@ -323,7 +345,8 @@ def _goal(state):
         if 0 < len(left) < 4:
             out.append(f"残る四季王は{len(left)}人で、{'と'.join(left)}にいる")
         return out
-    out = [f'第{chapter}話の目標は、ボスの{chart.BOSSES[chapter]}を倒すこと']
+    out = (chapter == 12 and _final_boss(policy)
+           or [f'第{chapter}話の目標は、ボスの{chart.BOSSES[chapter]}を倒すこと'])
     own, enemy = story._castles(state)
     if own and enemy:
         out.append(f'城は味方が{own}城、敵が{enemy}城')
