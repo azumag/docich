@@ -1923,7 +1923,8 @@ def test_storage_breakdown_hard_ceiling_compacts_instead_of_disappearing():
     original = _headroom_storage_section()
     census = original['sys_tmp_top_level']
     for key in ('other_dir_tree_crosstab', 'other_dir_tree_content_crosstab',
-                'other_dir_root_json_name_crosstab', 'other_dir_tail_features',
+                'other_dir_root_json_name_crosstab', 'other_dir_root_prefix_crosstab',
+                'other_dir_tail_features',
                 'other_dir_tree_signatures', 'other_dir_opencode_session_diff'):
         census[key] = {
             'row%d' % index: {'allocated_bytes': index * 100,
@@ -1941,7 +1942,8 @@ def test_storage_breakdown_hard_ceiling_compacts_instead_of_disappearing():
     assert compacted['sys_tmp']['scan_complete'] is True
     assert compacted['sys_tmp_top_level']['scan_complete'] is True
     for key in ('other_dir_tree_crosstab', 'other_dir_tree_content_crosstab',
-                'other_dir_root_json_name_crosstab', 'other_dir_tail_features',
+                'other_dir_root_json_name_crosstab', 'other_dir_root_prefix_crosstab',
+                'other_dir_tail_features',
                 'other_dir_tree_signatures', 'other_dir_opencode_session_diff'):
         rows = compacted['sys_tmp_top_level'][key]
         assert len(rows) == 3

@@ -869,6 +869,34 @@ class StorageBreakdownTests(unittest.TestCase):
         for identity in names:
             self.assertNotIn(identity, encoded)
 
+    def test_sys_tmp_root_prefix_features_are_fixed_shapes_without_identity(self):
+        sys_tmp = self.base / "tmp"
+        roots = (
+            ("docich-unknown-abc12345", "token_docich", 512),
+            ("tsuitate-v44-def45678", "token_tsuitate", 768),
+            ("misc-foo-ghi90123", "kebab_words", 256),
+            ("plain", "single_token", 128),
+        )
+        for name, _shape, size in roots:
+            self.write(sys_tmp / name / "payload.bin", size)
+
+        self.assertEqual(summary.SYS_TMP_ROOT_PREFIX_FEATURES,
+                         collector.SYS_TMP_ROOT_PREFIX_FEATURES)
+        for name, shape, _size in roots:
+            self.assertEqual(collector._sys_tmp_root_dir_prefix_feature(name), shape)
+        census = collector._scan_sys_tmp_root_census(sys_tmp)
+        rows = census["other_dir_root_prefix_crosstab"]
+
+        for name, shape, _size in roots[:3]:
+            key = f"python_tempfile_8|{shape}"
+            self.assertEqual(rows[key]["trees"], 1)
+            self.assertEqual(rows[key]["incomplete_trees"], 0)
+            self.assertGreater(rows[key]["allocated_bytes"], 0)
+        self.assertEqual(rows["no_random_tail|single_token"]["trees"], 1)
+        encoded = json.dumps(census)
+        for name, _shape, _size in roots:
+            self.assertNotIn(name, encoded)
+
     def test_sys_tmp_opencode_session_diff_fingerprint_without_identity_or_symlink_escape(self):
         sys_tmp = self.base / "tmp"
         home_layout = sys_tmp / "probe-one-abc12345"
@@ -2154,6 +2182,21 @@ class StorageSummaryTests(unittest.TestCase):
                     },
                 },
                 "other_dir_root_json_name_crosstab_distinct": 3,
+                "other_dir_root_prefix_crosstab": {
+                    "python_tempfile_8|token_docich": {
+                        "trees": 3, "allocated_bytes": 450000,
+                        "incomplete_trees": 1,
+                    },
+                    "python_tempfile_8|kebab_words": {
+                        "trees": 2, "allocated_bytes": 380000,
+                        "incomplete_trees": 0,
+                    },
+                    "python_tempfile_8|not-a-prefix": {
+                        "trees": 99, "allocated_bytes": 999999999,
+                        "incomplete_trees": 99,
+                    },
+                },
+                "other_dir_root_prefix_crosstab_distinct": 3,
                 "other_dir_opencode_session_diff": {
                     "home_xdg": {
                         "trees": 5, "allocated_bytes": 700000,
@@ -2293,6 +2336,14 @@ class StorageSummaryTests(unittest.TestCase):
         self.assertIn("sys_tmp_root_json_name1_incomplete=0", context)
         self.assertIn("sys_tmp_root_json_name2=python_tempfile_8|random_tail", context)
         self.assertNotIn("not-a-shape", context)
+        self.assertIn("sys_tmp_root_prefix1=python_tempfile_8|token_docich", context)
+        self.assertIn("sys_tmp_root_prefix1_trees=3", context)
+        self.assertIn("sys_tmp_root_prefix1_bytes=450000", context)
+        self.assertIn("sys_tmp_root_prefix1_incomplete=1", context)
+        self.assertIn("sys_tmp_root_prefix2=python_tempfile_8|kebab_words", context)
+        self.assertIn("sys_tmp_root_prefix_ranked=2", context)
+        self.assertIn("sys_tmp_root_prefix_omitted=1", context)
+        self.assertNotIn("not-a-prefix", context)
         self.assertIn("sys_tmp_tail_feature2_json_bytes=450000", context)
         self.assertIn("sys_tmp_tail_feature_ranked=2", context)
         self.assertIn("sys_tmp_tail_feature_omitted=0", context)

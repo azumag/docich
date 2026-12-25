@@ -322,6 +322,16 @@ SYS_TMP_ROOT_JSON_ARTIFACT_TOKENS = (
     "task",
     "plan",
     "code",
+    "tmp",
+    "temp",
+    "harness",
+    "workspace",
+    "worktree",
+    "build",
+    "batch",
+    "compare",
+    "comparison",
+    "look",
 )
 SYS_TMP_ROOT_JSON_NAME_FEATURES = (
     tuple(f"token_{token}" for token in SYS_TMP_ROOT_JSON_ARTIFACT_TOKENS)
@@ -339,6 +349,17 @@ SYS_TMP_ROOT_JSON_NAME_FEATURES = (
     )
 )
 SYS_TMP_ROOT_JSON_NAME_RANK_LIMIT = 5
+SYS_TMP_ROOT_PREFIX_FEATURES = (
+    tuple(f"token_{token}" for token in SYS_TMP_ROOT_JSON_ARTIFACT_TOKENS)
+    + (
+        "snake_words",
+        "kebab_words",
+        "single_token",
+        "separated_mixed",
+        "other",
+    )
+)
+SYS_TMP_ROOT_PREFIX_RANK_LIMIT = 5
 SYS_TMP_ROOT_AGE_BUCKETS = (
     "future",
     "lt_1h",
@@ -854,6 +875,36 @@ def render(data):
             parts.append(f"sys_tmp_root_json_name{rank}_incomplete={incomplete_trees}")
         parts.append(f"sys_tmp_root_json_name_ranked={rank}")
         parts.append(f"sys_tmp_root_json_name_omitted={max(0, name_distinct - rank)}")
+        prefix_crosstab = root_census.get("other_dir_root_prefix_crosstab")
+        prefix_crosstab = prefix_crosstab if isinstance(prefix_crosstab, dict) else {}
+        prefix_rows = []
+        for key, item in prefix_crosstab.items():
+            if not isinstance(key, str) or not isinstance(item, dict):
+                continue
+            fields = key.split("|")
+            if len(fields) != 2:
+                continue
+            tail_feature, prefix_feature = fields
+            if (tail_feature not in SYS_TMP_RANDOM_TAIL_FEATURES
+                    or prefix_feature not in SYS_TMP_ROOT_PREFIX_FEATURES):
+                continue
+            trees = _uint(item, "trees")
+            allocated = _uint(item, "allocated_bytes")
+            incomplete_trees = _uint(item, "incomplete_trees")
+            if trees or allocated:
+                prefix_rows.append((key, trees, allocated, incomplete_trees))
+        prefix_rows.sort(key=lambda item: (-item[2], -item[1], item[0]))
+        prefix_distinct = _uint(root_census, "other_dir_root_prefix_crosstab_distinct")
+        parts.append(f"sys_tmp_root_prefix_distinct={prefix_distinct}")
+        prefix_rank = 0
+        for key, trees, allocated, incomplete_trees in prefix_rows[:SYS_TMP_ROOT_PREFIX_RANK_LIMIT]:
+            prefix_rank += 1
+            parts.append(f"sys_tmp_root_prefix{prefix_rank}={key}")
+            parts.append(f"sys_tmp_root_prefix{prefix_rank}_trees={trees}")
+            parts.append(f"sys_tmp_root_prefix{prefix_rank}_bytes={allocated}")
+            parts.append(f"sys_tmp_root_prefix{prefix_rank}_incomplete={incomplete_trees}")
+        parts.append(f"sys_tmp_root_prefix_ranked={prefix_rank}")
+        parts.append(f"sys_tmp_root_prefix_omitted={max(0, prefix_distinct - prefix_rank)}")
         opencode_layouts = root_census.get("other_dir_opencode_session_diff")
         opencode_layouts = opencode_layouts if isinstance(opencode_layouts, dict) else {}
         layout_rows = []
