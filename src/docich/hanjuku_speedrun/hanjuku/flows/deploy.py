@@ -357,7 +357,8 @@ def _boss_balmung_kit(mem, order, inventory):
         return None
     avail = _boss_priority_stock(mem, inventory)
     general = _sortie_general(order, mem)
-    priority = reference.boss_carry_priority_cards(avail, general, slots=CARRY_SLOTS)
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    priority = rta_chart.boss_carry_cards(mem, avail, general, CARRY_SLOTS)
     original = _deploy_cards(order, mem)
     if original and reference.boss_carry_order() is reference.BOSS_CARRY_PRIORITY:
         priority = [card for card in priority

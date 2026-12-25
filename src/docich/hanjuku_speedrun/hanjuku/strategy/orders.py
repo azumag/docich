@@ -4304,6 +4304,25 @@ def roster_probe_blocked(mem, source):
             and int(entry.get('count') or 0) >= ROSTER_PROBE_MONTH_FAIL_LIMIT)
 
 
+def retire_kit_ledger(mem, step):
+    """Move the uses booked on a step to the sortie that made them.
+
+    A re-armed boss step starts its next army with a full kit. キール spent all
+    three cards of the step, and チコリ left for the boss with none of the 33
+    クースカン in stock (g1841 2026-12-25 09:02:13): the old uses were still
+    booked while the kit was picked and only went away at the launch.
+    """
+    previous = _sorties(mem).get(step)
+    prior_spent = [card for card in ((mem.get('kit_spent') or {}).get(step) or ())
+                   if isinstance(card, str)]
+    if isinstance(previous, dict) and prior_spent:
+        own = previous.setdefault('kit_spent', [])
+        if isinstance(own, list):
+            missing = Counter(prior_spent) - Counter(own)
+            own.extend(missing.elements())
+    (mem.get('kit_spent') or {}).pop(step, None)
+
+
 def _finish_order(mem, state, **fields):
     terminal_decision = fields.pop('terminal_decision', None)
     step = _plan_region(mem).get('active')
@@ -4340,15 +4359,7 @@ def _finish_order(mem, state, **fields):
             # previous one must not shrink it (``kit_spent`` is per sortie).
             # Move the old multiset onto that sortie first; a re-launched boss
             # step can still belong to the earlier unit when it enters late.
-            previous = _sorties(mem).get(step)
-            prior_spent = [card for card in ((mem.get('kit_spent') or {}).get(step) or ())
-                           if isinstance(card, str)]
-            if isinstance(previous, dict) and prior_spent:
-                own = previous.setdefault('kit_spent', [])
-                if isinstance(own, list):
-                    missing = Counter(prior_spent) - Counter(own)
-                    own.extend(missing.elements())
-            (mem.get('kit_spent') or {}).pop(step, None)
+            retire_kit_ledger(mem, step)
             (mem.get('sortie_confirm_miss') or {}).pop(step, None)
         _record(mem, terminal_decision or 'order_' + state, chart_step=step, **fields)
         if state == 'failed':
