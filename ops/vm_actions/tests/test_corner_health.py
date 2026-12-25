@@ -74,6 +74,7 @@ def deadline_incident_document():
             "next_turn": 65,
             "decision_x": -3.0,
             "deadline_y": 3.38,
+            "decision_had_safety_override": True,
             "actual_new_piece": {"type": 11, "x": -3.0, "y": 2.43, "r": 0.982, "top_y": 3.412},
             "chosen_estimate": {"x": -3.0, "landing_y": 2.43, "top_y": 3.412, "support_index": 0},
             "best_lower_alternative": {"x": -2.0, "landing_y": -4.8, "top_y": -3.8, "support_index": 0},
@@ -284,6 +285,7 @@ class AssessTests(unittest.TestCase):
         self.assertEqual(incident["turn"], 64)
         self.assertEqual(incident["piece_fields"], ["index", "type", "x", "y", "r"])
         self.assertEqual(incident["chosen_estimate"]["support_index"], 0)
+        self.assertEqual(incident["decision_had_safety_override"], True)
         self.assertEqual(incident["prev_pieces"], [[0, 13, -2.15, 2.67, 1.566]])
         self.assertNotIn("created_at", incident)
         self.assertLess(len(snapshot["deadline_incident"]), health.DEADLINE_RENDER_MAX_CHARS)

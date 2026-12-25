@@ -851,6 +851,9 @@ def _project_soren_deadline_incident(record, now):
     number = _deadline_geometry_number(event.get("deadline_y"), 100.0)
     if number is not None:
         out["deadline_y"] = number
+    safety_override = event.get("decision_had_safety_override")
+    if type(safety_override) is bool:
+        out["decision_had_safety_override"] = safety_override
     for source_key, output_key in (("actual_new_piece", "actual_new_piece"),
                                    ("chosen_estimate", "chosen_estimate"),
                                    ("best_lower_alternative", "best_lower_alternative"),
