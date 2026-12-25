@@ -11763,6 +11763,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2287-speedrun-open-latency",
             "hanjuku-chart-v2288-speedrun-defense-grey-cards",
             "hanjuku-chart-v2289-speedrun-ch10-supply",
+            "hanjuku-chart-v2290-speedrun-ch10-boss-gather",
             "hanjuku-chart-v2176-recall-arrival-read",
             "hanjuku-chart-v2175-zero-power-skills",
             "hanjuku-chart-v2159-dark-eggman-melee",

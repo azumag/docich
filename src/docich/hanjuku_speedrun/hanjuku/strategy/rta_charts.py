@@ -700,6 +700,13 @@ RULES[10] = (*RULES[10][:-1],
                             for source, target in (('ファルゲ', 'ケントルム'), ('トルストリア', 'カロナック'),
                                                    ('アルマムーン', 'ファルゲ'), ('アルマムーン', 'トルストリア')))},
              RULES[10][-1])
+# The boss is reached from アルマムーン only, and seven spare generals stood in
+# four castles: one gathering move left, and the rest waited for every march to
+# end (g1841 12:28-12:48 2026-12-25).
+RULES[10] = _with_gates(10, ('アルマムーン',), (
+    ('ファルゲ', 'アルマムーン'), ('ピランドリア', 'アルマムーン'), ('マカリア', 'アルマムーン'),
+    ('トルストリア', 'ピランドリア'), ('ケントルム', 'ファルゲ'), ('コッカーニュ', 'マカリア'),
+    ('カロナック', 'トルストリア'), ('カルカル', 'トルストリア'), ('ジュアム', 'ケントルム')))
 
 # 第11話: 敵城は最初から3人ずつ。奥の4城へはタタールからしか行けない。
 # It was held by one man at a time - 40 sorties and twelve lost defences in 14000
