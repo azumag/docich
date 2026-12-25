@@ -2014,6 +2014,7 @@ def _scan_sys_tmp_root_census(path, *, now=None, proc_root=None):
     now = time.time() if now is None else now
     remaining_tree_entries = SYS_TMP_ROOT_DIR_TREE_SCAN_TOTAL_ENTRIES
     tail_reference_candidates = {}
+    tail_prefix_candidates = {}
     try:
         entries = os.scandir(path)
     except FileNotFoundError:
@@ -2119,16 +2120,20 @@ def _scan_sys_tmp_root_census(path, *, now=None, proc_root=None):
                                 tail_item.get(f"exact_json_{depth}_allocated_bytes", 0)
                                 + depth_content.get("allocated_bytes", 0))
                     root_prefix_feature = _sys_tmp_root_dir_prefix_feature(entry.name)
-                    if root_prefix_feature in SYS_TMP_ROOT_PREFIX_FEATURES:
-                        key = f"{tail_feature}|{root_prefix_feature}"
-                        rows = result["other_dir_root_prefix_crosstab"]
-                        aggregate = rows.setdefault(
-                            key, {"trees": 0, "allocated_bytes": 0,
-                                  "incomplete_trees": 0})
-                        aggregate["trees"] += 1
-                        aggregate["allocated_bytes"] += tree_allocated
-                        if not tree_complete:
-                            aggregate["incomplete_trees"] += 1
+                    key = f"{tail_feature}|{root_prefix_feature}"
+                    rows = result["other_dir_root_prefix_crosstab"]
+                    aggregate = rows.setdefault(
+                        key, {"trees": 0, "allocated_bytes": 0,
+                              "incomplete_trees": 0})
+                    aggregate["trees"] += 1
+                    aggregate["allocated_bytes"] += tree_allocated
+                    if not tree_complete:
+                        aggregate["incomplete_trees"] += 1
+                    tail_prefix_rows = tail_prefix_candidates.setdefault(tail_feature, {})
+                    tail_prefix_aggregate = tail_prefix_rows.setdefault(
+                        root_prefix_feature, {"trees": 0, "allocated_bytes": 0})
+                    tail_prefix_aggregate["trees"] += 1
+                    tail_prefix_aggregate["allocated_bytes"] += tree_allocated
                     for name_feature, name_content in tree_root_json_names.items():
                         if name_feature not in SYS_TMP_ROOT_JSON_NAME_FEATURES or not isinstance(name_content, dict):
                             continue
@@ -2242,6 +2247,16 @@ def _scan_sys_tmp_root_census(path, *, now=None, proc_root=None):
                 row["referenced_trees"] += 1
                 row["referenced_allocated_bytes"] += roots[root]
             rows[tail_feature] = row
+    for tail_feature, tail_item in result["other_dir_tail_features"].items():
+        prefix_rows = tail_prefix_candidates.get(tail_feature, {})
+        if not prefix_rows:
+            continue
+        prefix_ranked = sorted(
+            prefix_rows.items(),
+            key=lambda item: (-item[1]["allocated_bytes"], -item[1]["trees"], item[0]))
+        root_prefix_feature, root_prefix_item = prefix_ranked[0]
+        tail_item["root_prefix_feature"] = root_prefix_feature
+        tail_item["root_prefix_allocated_bytes"] = root_prefix_item["allocated_bytes"]
     crosstab = result["other_dir_tree_crosstab"]
     ranked = sorted(
         crosstab.items(),
