@@ -23,7 +23,7 @@ COMMENT_BUG_ISSUE_ENABLED=0
 | `COMMENT_BUG_ISSUE_ENABLED` | `1` | Issue 起票の有効化（`0` で停止） |
 | `COMMENT_BUG_ISSUE_REPO` | `azumag/docich` | 起票先 |
 | `COMMENT_BUG_ISSUE_STATE_DIR` | `tmp/state/comment_bug_issues` | 重複排除・レート制限の状態 |
-| `COMMENT_BUG_ISSUE_TEXT_MODE` | `none` | `redacted` で伏字済み本文を Issue に引用 |
+| `COMMENT_BUG_ISSUE_TEXT_MODE` | `redacted` | 伏字済み本文を Issue に引用。`none` で非掲載 |
 | `COMMENT_BUG_ISSUE_EVIDENCE_DIR` | `tmp/state/comment_bug_issue_evidence` | 起票用の短期証拠（配信画像・固定動作要約）の保持先 |
 
 ## 重複排除と上限
@@ -36,18 +36,28 @@ COMMENT_BUG_ISSUE_ENABLED=0
 
 ## 本文の扱い
 
-既定（`none`）では、Issue には次だけを書く。
+Issue は VM に入れないエージェントが読む前提で書く。起票時に次を載せる。
 
+- 視聴者の報告（未信頼データとして引用）。秘密情報・URL・メール・電話番号・
+  `@` 付きの名前・投稿者名を伏字にし、600字で切る
 - fingerprint、症状候補（音声・映像・コメント/字幕・worker/遅延・その他）、
   検出時刻、取得元、batch hash、診断 event id
-- 症状候補ごとの「何を直せばいいか」（修正対象の経路と確認・復旧の指針）
+- 症状候補ごとの「何を直せばいいか」
+- 修正の手がかり: 検出時のメイン画面、本番 checkout のコミット、画面のゲームと症状に
+  対応するコードの path、その path の直近の変更、公開監視ログの引き方、完了条件
 - 受信時点に近い配信サムネイル（取得できた場合）。画像は GitHub の
   user-attachments へ upload され、Issue 本文へ埋め込まれる
 - 受信時点の固定形式の動作要約（現在のゲーム・切替状態・作業中バナー・
   改善/A-B状態など。半熟英雄系では bounded な game-state メモも含む）
 
-視聴者名は書かない。生のコメント本文は既存の restricted spool
-（`tmp/diag_restricted_spool/<event_id>.json`、TTL 内）だけに残る。
+起票後は、切り離したプロセスが読み取り専用の `collect_diagnostics.py` を1回実行し、
+「検出直後の本番状態」を Issue コメントへ1件追記する。載せるのは `corner_health` と
+`hanjuku_live_status` が公開用に絞った固定の状態名と数値、停止中の worker 名、AI生成の
+失敗数、配信エンコーダと送出の1分履歴、半熟英雄系の直近の判断名だけで、診断の生出力は
+載せない。返信生成はこの処理を待たない。取得できなければ、できなかったことを追記する。
+
+視聴者名は書かない。生のコメント本文と視聴者名は既存の restricted spool
+（`tmp/diag_restricted_spool/<event_id>.json`、TTL 内）に残る。
 
 証拠の収集も `COMMENT_BUG_ISSUE_ENABLED=1`・Jev backend・`gh` 利用可能な場合だけ行う。
 証拠画像は分類前のコメント受信直後に取得し、`0600` の一時ファイルとして
@@ -67,8 +77,8 @@ GitHub の公開 Issue API には画像を直接 attach する公式REST操作�
 `azumag/docich` のときだけ行う。操作ログは画像としてではなく、bounded text
 として Issue 本文へ直接入れる。この互換 upload が失敗しても起票は止めない。
 
-`COMMENT_BUG_ISSUE_TEXT_MODE=redacted` を明示した場合だけ、秘密情報を伏字にした
-本文を未信頼データとして引用する。投稿前には `ops/vm_actions/secret_scan.py` で
+本文の引用は 2026-12-26 に既定へ変更した（metadata だけでは、VM に入れない
+エージェントが何を直すか判断できなかったため）。投稿前には `ops/vm_actions/secret_scan.py` で
 走査し、clean でなければ本文を落として metadata だけで起票する。
 
 ## 失敗時
@@ -82,5 +92,7 @@ GitHub の公開 Issue API には画像を直接 attach する公式REST操作�
 - 呼び出し: `scripts/comment/comment.sh` の
   `_file_stream_bug_issues_from_classification`（診断 event 記録の直後）
 - 本体: `src/docich/comment_classifier/incident_issue.py`
+- 修正材料と診断の追記: `src/docich/comment_classifier/incident_materials.py`
 - 画面取得: `src/docich/comment/screen_context.py`（承認済みX11 captureの再利用）
-- テスト: `tests/test_comment_incident_issue.py` / `tests/test_comment_screen_context.py`
+- テスト: `tests/test_comment_incident_issue.py` /
+  `tests/test_comment_incident_materials.py` / `tests/test_comment_screen_context.py`
