@@ -3416,6 +3416,7 @@ def next_order(mem):
             order_sequence,
             key=lambda order: 0 if order.get('step') == '4-H1' else 1,
         ))
+    order_sequence = _boss_before_gathering(mem, order_sequence)
     # A resumed picker that closed without a verified target leaves an owed
     # same-month retry. Keep that exact step ahead of newer chart work; it
     # still passes every ordinary readiness/source/defender gate below.
@@ -3456,6 +3457,19 @@ def next_order(mem):
     _record_boss_order_no_start(mem, boss_blocked)
     _record_order_start_blocked(mem, blocked, boss_blocked)
     return None
+
+
+def _boss_before_gathering(mem, orders):
+    """In a speedrun the armies at the staging castle leave before more follow.
+
+    g1841 22:03:33-22:09 2026-12-25: 主人公 and five generals stood ready at
+    ヘリオポリス for six minutes while the rest of the home castle was sent to
+    join them one by one, each walk before the first boss sortie.
+    """
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    if not rta_chart.enabled() or routes.staging_phase(mem) != 'ready':
+        return tuple(orders)
+    return tuple(sorted(orders, key=lambda o: not (o.get('purpose') != 'move' and _is_boss_order(o, mem))))
 
 
 def _follow_general(mem, order, garrison, owned):
