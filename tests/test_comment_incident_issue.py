@@ -185,6 +185,11 @@ def test_control_characters_cannot_split_secret_or_user_redaction():
     assert "alice" not in embedded
     assert "<redacted>" in embedded
 
+    quoted = ii.reports([row('画面 abc\x07token="my secret value"')], source="twitch",
+                        now=1_800_000_000, text_mode="redacted")[0].body
+    assert "my secret value" not in quoted
+    assert "token=<redacted>" in quoted
+
 
 def test_handles_with_punctuation_and_schemeless_urls_are_masked():
     shown = ii.reports([row("画面 ping @alice-bob.jp check www.example.com/private or example.org/x")],

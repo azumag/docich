@@ -132,7 +132,7 @@ _JOINED_SECRET_KEY_VALUE = re.compile(
     # Embedded keys are ambiguous with ordinary prose ("alice_secret: ...").
     # Require a token-looking ASCII value there; exact keys are already covered
     # by the ordinary redaction pass above without this restriction.
-    r"(?P<value>[A-Za-z0-9_+/=.\-]{4,})"
+    r"(?P<value>\"[^\"]*\"|'[^']*'|[A-Za-z0-9_+/=.\-]{4,})"
 )
 
 
