@@ -570,6 +570,8 @@ def _drop_card(mem, general, defender):
     return next(iter(sorted(reference.egg_droppers(held, total), key=lambda card: -stock[card])), None)
 
 
+# What goes with the dropping card, strongest against a general first.
+DROP_FOLLOWERS = ('ファバード', 'ミックミー', 'クースカン', 'グリンボー', 'ブラッキー')
 # The boss's cards (マグネガキン, グルミー, バルムンク) are not spent on a castle.
 DROP_CARDS = ('イッテツーン', 'フットバース', 'グリンボー', 'リューキーシ', 'ブラッキー', 'ブンシーン',
               'ミックミー', 'ダイチスイム')
@@ -593,18 +595,29 @@ def _egg_drop_senders(mem, names, defender):
 
 
 def _with_drop_card(mem, kit, general, defender):
-    """His egg goes first: the dropping card leads, the ID sum stays under 48."""
+    """His egg goes first: the dropping card leads, the ID sum stays under 48.
+
+    The strongest cards that still fit follow it. Cutting the rule's kit from
+    its end took ファバード (240) out and left グリンボー, ブラッキー and クースカン:
+    ポセイドン and レモン spent all three on 66 and 98 HP and did not win, with 93
+    ファバード in stock (g1841 14:03 and 14:20 2026-12-25).
+    """
     from docich.hanjuku_speedrun import hanjuku_reference as reference
     card = _drop_card(mem, general, defender) if defender else None
     if card is None:
         return kit
-    rest = list(kit)
-    if card in rest:
-        rest.remove(card)
-    kit = [card, *rest][:CARRY_SLOTS]
-    while len(kit) > 1 and sum(reference.ALL_CARD_IDS.get(c, 99) for c in kit) >= reference.ENEMY_EGG_CARD_ID_SUM:
-        kit.pop()
-    return kit
+    keep = boss_need(mem) if _stock(mem) else {}
+    held = {name: count - keep.get(name, 0) for name, count in _stock(mem).items() if type(count) is int}
+    total, led = reference.ALL_CARD_IDS.get(card, 99), [card]
+    for name in (*DROP_FOLLOWERS, *(c for c in kit if c not in DROP_FOLLOWERS)):
+        while (len(led) < CARRY_SLOTS and (name in kit or held.get(name, 0) > 0)
+               and held.get(name, kit.count(name)) > led.count(name)
+               and not (name == 'クースカン' and name in led)
+               and reference.card_carry_allowed(name, general)
+               and total + reference.ALL_CARD_IDS.get(name, 99) < reference.ENEMY_EGG_CARD_ID_SUM):
+            led.append(name)
+            total += reference.ALL_CARD_IDS[name]
+    return led
 
 
 def _filled(mem, order):
