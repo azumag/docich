@@ -200,6 +200,15 @@ def test_control_characters_cannot_split_secret_or_user_redaction():
     assert "alice_secret" not in error_code
     assert "<user>: E402で止まった" in error_code
 
+    bare_error = ii.reports([row("alice_secret: E402", user="alice_secret")],
+                            source="twitch", now=1_800_000_000, text_mode="redacted")[0].body
+    assert "<user>: E402" in bare_error
+
+    named_assignment = ii.reports([row("alice_secret=hunter2", user="alice_secret")],
+                                  source="twitch", now=1_800_000_000, text_mode="redacted")[0].body
+    assert "hunter2" not in named_assignment
+    assert "<redacted>" in named_assignment
+
 
 def test_handles_with_punctuation_and_schemeless_urls_are_masked():
     shown = ii.reports([row("画面 ping @alice-bob.jp check www.example.com/private or example.org/x")],

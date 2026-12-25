@@ -134,12 +134,17 @@ _JOINED_SECRET_KEY_VALUE = re.compile(
 _EMBEDDED_SECRET_VALUE = re.compile(r"[A-Za-z0-9_+/=.\-]{4,}\Z")
 
 
-def _redact_joined_secret(match):
+def _redact_joined_secret(match, user=None):
     """Redact embedded key values without eating prose after a viewer name."""
     value = match["value"]
-    # ':' is ambiguous with ordinary prose ("alice_secret: E402").  Keep the
-    # text unless the value is quoted or token-looking; '=' is strong enough
-    # key/value syntax to hide even punctuation-heavy secrets.
+    key = match["key"].casefold()
+    # A colon after the exact viewer name is chat prose, not a credential
+    # assignment.  '=' remains strong key/value syntax even for that name.
+    if user and key == user.casefold() and "=" not in match["sep"]:
+        return match.group(0)
+    # ':' is otherwise ambiguous with ordinary prose.  Keep the text unless
+    # the value is quoted or token-looking; '=' hides even punctuation-heavy
+    # secrets.
     if "=" not in match["sep"] and not value.startswith(("\"", "'")) \
             and not _EMBEDDED_SECRET_VALUE.fullmatch(value):
         return match.group(0)
@@ -285,9 +290,11 @@ def _redacted(text: str, user: object = None) -> str:
     # Run the conservative key=value pass before identity replacement.  It only
     # hides the value, so a viewer name embedded in the key remains intact for
     # the later exact-name replacement instead of breaking key recognition.
-    value = _JOINED_SECRET_KEY_VALUE.sub(_redact_joined_secret, value)
-    if isinstance(user, str) and len(user.strip()) >= 2:
-        value = re.sub(re.escape(user.strip()), "<user>", value, flags=re.IGNORECASE)
+    user_name = user.strip() if isinstance(user, str) and len(user.strip()) >= 2 else None
+    value = _JOINED_SECRET_KEY_VALUE.sub(
+        lambda match: _redact_joined_secret(match, user_name), value)
+    if user_name:
+        value = re.sub(re.escape(user_name), "<user>", value, flags=re.IGNORECASE)
     value = "".join(ch for ch in value
                     if ch == "\n" or not unicodedata.category(ch).startswith("C"))
     value = value.replace("```", "'''")
