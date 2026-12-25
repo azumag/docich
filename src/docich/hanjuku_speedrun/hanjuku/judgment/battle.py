@@ -710,6 +710,7 @@ def _card_miss_evidence(mem, cur, card, *, outcome=None):
             'card_open_source': (opening or {}).get('source'),
             'ally_hp_at_end': cur.get('ally_hp'),
             'enemy_hp_at_end': cur.get('enemy_hp'),
+            'end_tick': mem.get('tick') if type(mem.get('tick')) is int else None,
             'start_ally_hp': cur.get('start_ally_hp'),
             'start_enemy_hp': cur.get('start_enemy_hp'),
             'critical_survival': _critical_survival_evidence(mem, cur),

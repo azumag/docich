@@ -97,6 +97,7 @@ def test_battle_end_emits_self_contained_card_miss_evidence():
     assert metric['damage_gate']['role'] == 'critical_card_spend'
     assert [entry['event'] for entry in metric['card_flow_history']] == [
         'open', 'gate_evaluation']
+    assert metric['end_tick'] == 42
 
 
 def test_a_full_melee_panel_ends_the_allied_egg_stage():

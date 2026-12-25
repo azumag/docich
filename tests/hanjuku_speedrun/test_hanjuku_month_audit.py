@@ -5014,6 +5014,7 @@ def test_card_miss_decision_seals_an_auto_file_incident(runtime_dir):
                 'card_flow_opens': [{
                     'card': 'ノリウツール', 'stage': 'list', 'source': 'summon_menu',
                     'tick': 980, 'ally_hp': 70, 'enemy_hp': 80}],
+                'end_tick': 994,
                 'card_flow_history': [
                     {'seq': 1, 'tick': 980, 'event': 'open', 'card': 'ノリウツール',
                      'stage': 'list', 'source': 'summon_menu',
@@ -5058,6 +5059,9 @@ def test_card_miss_decision_seals_an_auto_file_incident(runtime_dir):
     assert 'scrolls: 3' in body and 'cursorY: 192' in body
     assert 'card=ミックミー' in body and 'stage=announce' in body
     assert 'selection_planned=true' in body
+    # open→終了の tick 差分が起票に載る（致死窓で選択が間に合ったかの判別子）
+    assert '最後の開放から戦闘終了まで: 14 tick' in body
+    assert 'single_card_lethal+10t' in body
     assert 'rearms=1' in body and 'scroll_out=true' in body
     assert 'exhausted_tick=900' in body
     assert 'こうげきたいきゃく' in body and 'side: attack' in body
