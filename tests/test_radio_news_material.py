@@ -192,6 +192,8 @@ _news_collect_material() {
     assert "G=資料が二つ" in out["prompt.txt"]
     assert "日本経済新聞" not in out["prompt.txt"]
     assert "媒体名、記事の出典、URLは、本文にも要約にも一切書かない" in out["prompt.txt"]
+    # 予告記事の内容を、実施済みのこととして話させない。
+    assert "予定の日付を過ぎていても済んだこととして話さない" in out["prompt.txt"]
     assert out["selected.txt"] == "二番目の話題です"
     assert out["quality.txt"] == "資料が二つ"
     assert out["original.txt"] == "二番目の話題です - 日本経済新聞"
