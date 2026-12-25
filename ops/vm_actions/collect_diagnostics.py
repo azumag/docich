@@ -11896,6 +11896,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2317-speedrun-covered-menus",
             "hanjuku-chart-v2318-speedrun-spent-eggs-listed",
             "hanjuku-chart-v2319-speedrun-omedetori-warm",
+            "hanjuku-chart-v2320-speedrun-ch12-gather-now",
             "hanjuku-chart-v2176-recall-arrival-read",
             "hanjuku-chart-v2175-zero-power-skills",
             "hanjuku-chart-v2159-dark-eggman-melee",
