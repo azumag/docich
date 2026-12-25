@@ -3458,6 +3458,27 @@ def _empty_card_select_step(screen, mem, order):
     return [pad('b')]
 
 
+def _replan_with_roster(mem, castle):
+    """The list just read shows who can leave: write the waiting orders anew.
+
+    g1841 2026-12-25 19:46: アルマムーン's list showed eighteen generals, but the
+    plan written before it still had two more arrival checks open, so it stayed
+    and none of the eighteen was sent.
+    """
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    region = _plan_region(mem)
+    plan, status = region.get('chart_plan') or {}, region.get('orders') or {}
+    if not rta_chart.enabled() or plan.get('source') != 'mechanical':
+        return
+    waiting = [o['step'] for o in plan.get('orders') or () if status.get(o.get('step')) in (None, 'pending')]
+    if not waiting:
+        return                          # an exhausted plan is rebuilt anyway
+    region['chart_plan'] = None
+    mem.pop('chart_plan_tick', None)
+    _record(mem, 'roster_replan', castle=castle, observed_metric={'orders': waiting[:8]},
+            reason='一覧で確認できた将軍を出撃に加えるため、残りの計画を組み直す')
+
+
 def deploy_step(screen: Screen, mem, *, frame=None):
     restart = boss_stock_restart_step(screen, mem)
     if restart is not None:
@@ -3625,6 +3646,8 @@ def deploy_step(screen: Screen, mem, *, frame=None):
                     reason='出撃元一覧の読取結果を記録し、未確定なら次回の再読取要求を保持する')
             _finish_order(mem, 'done',
                           reason='読取のみの指示を終了し、未確定なら次回再試行する')
+            if present:
+                _replan_with_roster(mem, source)
             return [pad('b'), pad('b')]
         if (_plan_region(mem).get('orders') or {}).get(order['step']) == 'launched_unconfirmed':
             return _verify_sortie_source(screen, mem, order)
