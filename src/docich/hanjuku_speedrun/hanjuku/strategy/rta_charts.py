@@ -691,6 +691,15 @@ RULES[10] = _road(10, 'アルマムーン', ('エンジェリン', 'マグネガ
                   ('マカリア', 'ピランドリア', 'トルストリア', 'ファルゲ'),
                   (('マカリア', 'コッカーニュ'), ('ピランドリア', 'カルカル'), ('トルストリア', 'カロナック'),
                    ('ファルゲ', 'ケントルム'), ('ケントルム', 'ジュアム')), boss_from='アルマムーン', keep=2)
+# With only ジュアム left its two neighbours held one general each, who may not
+# leave, while three spare ones waited at home for the marches of castles already
+# taken (g1841 11:49-11:54 2026-12-25). One army walks up each of the two roads.
+RULES[10] = (*RULES[10][:-1],
+             {'id': '10-supply', 'when': {'boss_open': False, 'castles_left_max': 1, 'not_captured': ('ジュアム',)},
+              'send': tuple({'general': '*', 'source': source, 'target': target, 'purpose': 'move', 'cards': ()}
+                            for source, target in (('ファルゲ', 'ケントルム'), ('トルストリア', 'カロナック'),
+                                                   ('アルマムーン', 'ファルゲ'), ('アルマムーン', 'トルストリア')))},
+             RULES[10][-1])
 
 # 第11話: 敵城は最初から3人ずつ。奥の4城へはタタールからしか行けない。
 # It was held by one man at a time - 40 sorties and twelve lost defences in 14000
