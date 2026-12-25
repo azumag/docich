@@ -129,7 +129,10 @@ _JOINED_SECRET_KEY_VALUE = re.compile(
     r"(?:token|api[_-]?key|password|passwd|pwd|secret|stream[_-]?key|auth|"
     r"authorization|bearer|session[_-]?key|private[_-]?key|client[_-]?secret)"
     r"[\w.-]{0,20})(?P<sep>\s*[:=]\s*)"
-    r"(?P<value>\"[^\"]*\"|'[^']*'|\S+)"
+    # Embedded keys are ambiguous with ordinary prose ("alice_secret: ...").
+    # Require a token-looking ASCII value there; exact keys are already covered
+    # by the ordinary redaction pass above without this restriction.
+    r"(?P<value>[A-Za-z0-9_+/=.\-]{4,})"
 )
 
 
@@ -249,12 +252,13 @@ def _redacted(text: str, user: object = None) -> str:
     value = _replace_schemeless_urls(value)
     for pattern, label in _CONTACTS:
         value = pattern.sub(label, value)
-    if isinstance(user, str) and len(user.strip()) >= 2:
-        # Replace the identity before the conservative key=value pass: a viewer
-        # name ending in "secret"/"token" followed by ':' is a name, not a key.
-        value = re.sub(re.escape(user.strip()), "<user>", value, flags=re.IGNORECASE)
+    # Run the conservative key=value pass before identity replacement.  It only
+    # hides the value, so a viewer name embedded in the key remains intact for
+    # the later exact-name replacement instead of breaking key recognition.
     value = _JOINED_SECRET_KEY_VALUE.sub(
         lambda match: f"{match['key']}{match['sep']}<redacted>", value)
+    if isinstance(user, str) and len(user.strip()) >= 2:
+        value = re.sub(re.escape(user.strip()), "<user>", value, flags=re.IGNORECASE)
     value = "".join(ch for ch in value
                     if ch == "\n" or not unicodedata.category(ch).startswith("C"))
     value = value.replace("```", "'''")
