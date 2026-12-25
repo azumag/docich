@@ -87,8 +87,18 @@ RADIO_CORRELATION_WORKER_KEYS = (
     "stale_pid_file",
     "paused",
 )
+RADIO_CORRELATION_QUEUE_COUNT_KEYS = ("pending", "playing", "ready", "rendering", "retry")
+RADIO_CORRELATION_QUEUE_SCAN_STATES = ("ok", "capped", "error")
+RADIO_SCHEDULER_GATE_MASKS = {
+    "backpressure_gate_marker": 1,
+    "peak_queue_gate_marker": 2,
+    "cpu_load_gate_marker": 4,
+    "program_corner_gate_marker": 8,
+}
 RADIO_CORRELATION_MAX_GROUPS = 512
 RADIO_CORRELATION_MAX_STAGE_SEC = 86400
+RADIO_CORRELATION_SCHEDULER_MAX_AGE_SEC = 30 * 86400
+RADIO_CORRELATION_DEFERRED_SCAN_LIMIT = 512
 IMPROVEMENT_BLOCKERS = (
     "rate_limit_backoff",
     "peak_hour_defer",
@@ -416,6 +426,8 @@ def radio_generation_correlation_metrics(data):
     raw_incomplete = corr.get("incomplete") if isinstance(corr.get("incomplete"), dict) else {}
     raw_durations = corr.get("durations") if isinstance(corr.get("durations"), dict) else {}
     raw_worker = corr.get("radio_worker") if isinstance(corr.get("radio_worker"), dict) else {}
+    raw_scheduler = corr.get("scheduler") if isinstance(corr.get("scheduler"), dict) else {}
+    scheduler_present = isinstance(corr.get("scheduler"), dict)
     raw_overlap = corr.get("improvement_overlap") if isinstance(corr.get("improvement_overlap"), dict) else {}
     worker = {key: raw_worker.get(key) for key in RADIO_CORRELATION_WORKER_KEYS}
     counts = {key: strict_nonnegative(raw_counts, key) for key in RADIO_CORRELATION_COUNT_KEYS}
@@ -452,6 +464,42 @@ def radio_generation_correlation_metrics(data):
         consistent = False
     if any(not isinstance(value, bool) for value in worker.values()):
         consistent = False
+
+    scheduler_valid = True
+    raw_queue_counts = (raw_scheduler.get("queue_counts")
+                        if isinstance(raw_scheduler.get("queue_counts"), dict) else {})
+    last_run_age = raw_scheduler.get("last_run_age_sec")
+    if (isinstance(last_run_age, bool) or not isinstance(last_run_age, int)
+            or not -1 <= last_run_age <= RADIO_CORRELATION_SCHEDULER_MAX_AGE_SEC):
+        scheduler_valid = False
+        last_run_age = -1
+    gate_mask = raw_scheduler.get("gate_mask")
+    max_gate_mask = sum(RADIO_SCHEDULER_GATE_MASKS.values())
+    if (isinstance(gate_mask, bool) or not isinstance(gate_mask, int)
+            or not 0 <= gate_mask <= max_gate_mask):
+        scheduler_valid = False
+        gate_mask = 0
+    queue_counts = {}
+    for key in RADIO_CORRELATION_QUEUE_COUNT_KEYS:
+        value = raw_queue_counts.get(key)
+        if (isinstance(value, bool) or not isinstance(value, int)
+                or not 0 <= value <= RADIO_CORRELATION_DEFERRED_SCAN_LIMIT):
+            scheduler_valid = False
+            value = 0
+        queue_counts[key] = value
+    scan_state = raw_scheduler.get("queue_scan_state")
+    if scan_state not in RADIO_CORRELATION_QUEUE_SCAN_STATES:
+        scheduler_valid = False
+        scan_state = "ok"
+    scheduler = {
+        "last_run_age_sec": last_run_age,
+        "queue_counts": queue_counts,
+        "queue_scan_state": scan_state,
+        "gate_mask": gate_mask,
+    }
+    if scheduler_present and not scheduler_valid:
+        consistent = False
+
     basis = raw_overlap.get("basis")
     if basis not in ("none", "current", "last"):
         consistent = False
@@ -461,6 +509,12 @@ def radio_generation_correlation_metrics(data):
     zero_incomplete = {key: 0 for key in RADIO_CORRELATION_INCOMPLETE_KEYS}
     zero_overlap = {key: 0 for key in overlap_keys}
     zero_worker = {key: False for key in RADIO_CORRELATION_WORKER_KEYS}
+    zero_scheduler = {
+        "last_run_age_sec": -1,
+        "queue_counts": {key: 0 for key in RADIO_CORRELATION_QUEUE_COUNT_KEYS},
+        "queue_scan_state": "ok",
+        "gate_mask": 0,
+    }
     zero_durations = {
         name: {"count": 0, "sum": 0, "max": 0}
         for name in RADIO_CORRELATION_DURATION_KEYS
@@ -475,6 +529,7 @@ def radio_generation_correlation_metrics(data):
         incomplete = zero_incomplete
         overlap = zero_overlap
         worker = zero_worker
+        scheduler = zero_scheduler
         durations = zero_durations
         basis = "none"
     else:
@@ -495,6 +550,8 @@ def radio_generation_correlation_metrics(data):
         "incomplete": incomplete,
         "durations": durations,
         "worker": worker,
+        "scheduler": scheduler,
+        "scheduler_present": int(scheduler_present),
         "overlap": overlap,
         "basis": basis,
     }
@@ -581,6 +638,22 @@ def render(data):
         summary += f",ai_radio_corr_duration_{key}_max={row['max']}"
     for key in RADIO_CORRELATION_WORKER_KEYS:
         summary += f",ai_radio_corr_radio_worker_{key}={int(radio_corr['worker'][key])}"
+    summary += f",ai_radio_corr_scheduler_present={radio_corr['scheduler_present']}"
+    scheduler = radio_corr["scheduler"]
+    summary += f",ai_radio_corr_scheduler_last_run_age_sec={scheduler['last_run_age_sec']}"
+    summary += f",ai_radio_corr_scheduler_gate_mask={scheduler['gate_mask']}"
+    for key in RADIO_CORRELATION_QUEUE_COUNT_KEYS:
+        summary += f",ai_radio_corr_scheduler_deferred_queue_{key}={scheduler['queue_counts'][key]}"
+    summary += (
+        f",ai_radio_corr_scheduler_deferred_queue_scan_capped="
+        f"{int(scheduler['queue_scan_state'] == 'capped')}"
+    )
+    summary += (
+        f",ai_radio_corr_scheduler_deferred_queue_scan_error="
+        f"{int(scheduler['queue_scan_state'] == 'error')}"
+    )
+    for key, bit in RADIO_SCHEDULER_GATE_MASKS.items():
+        summary += f",ai_radio_corr_scheduler_{key}={int(bool(scheduler['gate_mask'] & bit))}"
     for key, value in radio_corr["overlap"].items():
         summary += f",ai_radio_corr_improvement_overlap_{key}={value}"
     for basis in ("none", "current", "last"):

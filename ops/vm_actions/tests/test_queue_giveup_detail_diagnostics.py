@@ -167,10 +167,20 @@ class QueueGiveupDetailDiagnosticsTests(unittest.TestCase):
                          collector.RADIO_CORRELATION_DURATION_KEYS)
         self.assertEqual(attribution.RADIO_CORRELATION_WORKER_KEYS,
                          collector.RADIO_CORRELATION_WORKER_KEYS)
+        self.assertEqual(attribution.RADIO_CORRELATION_QUEUE_COUNT_KEYS,
+                         collector.RADIO_CORRELATION_QUEUE_COUNT_KEYS)
+        self.assertEqual(attribution.RADIO_CORRELATION_QUEUE_SCAN_STATES,
+                         collector.RADIO_CORRELATION_QUEUE_SCAN_STATES)
+        self.assertEqual(attribution.RADIO_SCHEDULER_GATE_MASKS,
+                         collector.RADIO_SCHEDULER_GATE_MASKS)
         self.assertEqual(attribution.RADIO_CORRELATION_MAX_GROUPS,
                          collector.RADIO_GENERATION_MAX_GROUPS)
         self.assertEqual(attribution.RADIO_CORRELATION_MAX_STAGE_SEC,
                          collector.RADIO_GENERATION_MAX_STAGE_SEC)
+        self.assertEqual(attribution.RADIO_CORRELATION_SCHEDULER_MAX_AGE_SEC,
+                         collector.RADIO_SCHEDULER_MAX_AGE_SEC)
+        self.assertEqual(attribution.RADIO_CORRELATION_DEFERRED_SCAN_LIMIT,
+                         collector.RADIO_DEFERRED_QUEUE_SCAN_LIMIT)
 
     def test_queue_acquired_and_radio_correlation_summary_are_fixed_metrics(self):
         data = {
@@ -232,6 +242,16 @@ class QueueGiveupDetailDiagnosticsTests(unittest.TestCase):
                         "stale_pid_file": False,
                         "paused": False,
                     },
+                    "scheduler": {
+                        "last_run_age_sec": 120,
+                        "queue_counts": {
+                            "pending": 2, "playing": 1, "ready": 1,
+                            "rendering": 1, "retry": 0,
+                        },
+                        "queue_scan_state": "ok",
+                        # backpressure=1 + cpu=4; peak/program are clear.
+                        "gate_mask": 5,
+                    },
                     "improvement_overlap": {
                         "basis": "last",
                         "started_at": 100,
@@ -259,11 +279,51 @@ class QueueGiveupDetailDiagnosticsTests(unittest.TestCase):
         self.assertIn("ai_radio_corr_count_playback_completed=1", summary)
         self.assertIn("ai_radio_corr_radio_worker_alive=1", summary)
         self.assertIn("ai_radio_corr_radio_worker_paused=0", summary)
+        self.assertIn("ai_radio_corr_scheduler_present=1", summary)
+        self.assertIn("ai_radio_corr_scheduler_last_run_age_sec=120", summary)
+        self.assertIn("ai_radio_corr_scheduler_deferred_queue_pending=2", summary)
+        self.assertIn("ai_radio_corr_scheduler_deferred_queue_ready=1", summary)
+        self.assertIn("ai_radio_corr_scheduler_deferred_queue_rendering=1", summary)
+        self.assertIn("ai_radio_corr_scheduler_backpressure_gate_marker=1", summary)
+        self.assertIn("ai_radio_corr_scheduler_cpu_load_gate_marker=1", summary)
         self.assertIn("ai_radio_corr_duration_queue_to_playback_start_sec_max=220", summary)
         self.assertIn("ai_radio_corr_improvement_overlap_tracked_generations=1", summary)
         self.assertIn("ai_radio_corr_improvement_basis_last=1", summary)
         self.assertNotIn("raw_SECRET_lane", summary)
         self.assertNotIn("rg123", summary)
+
+    def test_malformed_radio_scheduler_fails_closed_without_exposing_details(self):
+        data = {
+            "ai": {
+                "radio_generation_correlation": {
+                    "tracked_generations": 0,
+                    "invalid_generation_ids": 0,
+                    "id_overflow": 0,
+                    "counts": {key: 0 for key in attribution.RADIO_CORRELATION_COUNT_KEYS},
+                    "incomplete": {key: 0 for key in attribution.RADIO_CORRELATION_INCOMPLETE_KEYS},
+                    "durations": {key: {"count": 0, "sum": 0, "max": 0}
+                                  for key in attribution.RADIO_CORRELATION_DURATION_KEYS},
+                    "radio_worker": {key: False for key in attribution.RADIO_CORRELATION_WORKER_KEYS},
+                    "scheduler": {
+                        "last_run_age_sec": 999999999,
+                        "queue_counts": {"pending": 999999, "playing": -1},
+                        "queue_scan_state": "raw_SECRET_state",
+                        "gate_mask": "raw_SECRET_mask",
+                    },
+                    "improvement_overlap": {
+                        "basis": "none", "tracked_generations": 0,
+                        "playback_started": 0, "playback_completed": 0,
+                        "queue_giveups": 0, "gate_giveups": 0,
+                    },
+                }
+            }
+        }
+        metrics = attribution.radio_generation_correlation_metrics(data)
+        self.assertEqual(metrics["consistent"], 0)
+        self.assertEqual(metrics["scheduler"]["last_run_age_sec"], -1)
+        self.assertEqual(metrics["scheduler"]["queue_counts"]["pending"], 0)
+        self.assertEqual(metrics["scheduler"]["gate_mask"], 0)
+        self.assertNotIn("raw_SECRET", repr(metrics))
 
     def test_malformed_radio_correlation_summary_fails_closed(self):
         data = {

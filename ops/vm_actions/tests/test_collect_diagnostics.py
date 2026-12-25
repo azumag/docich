@@ -3779,6 +3779,37 @@ class CollectorContractTests(CollectorFixture):
         self.assertEqual(ai["queue_acquired_detail_lanes"]["improve"], 1)
         self.assertNotIn("queue_acquired", [e["event"] for e in ai["recent_events"]])
 
+    def test_radio_scheduler_health_projects_gates_and_queue_counts_only(self):
+        self.write_required_alive()
+        self.write_stats([])
+        state = self.soren / "tmp" / "state"
+        markers = self.soren / "tmp" / "markers"
+        queue = self.soren / "tmp" / ".radio_deferred_queue"
+        markers.mkdir(parents=True)
+        queue.mkdir(parents=True)
+        (state / ".last_scheduler_run").write_text(f"{self.now - 120}\n")
+        (queue / "radio_secret_topic.txt").write_text("PRIVATE TEXT")
+        (queue / "radio_secret_topic.ready.wav").write_bytes(b"ready")
+        (queue / "radio_secret_topic.rendering").write_text("1 2")
+        (queue / "radio_secret_topic.render_retry").write_text("1 2 3")
+        (queue / "radio_other_secret.playing").write_text("PRIVATE TEXT")
+        for name in (".radio_queue_backpressure_active", ".radio_peak_queue_gate_active",
+                     ".radio_cpu_load_shed_active", ".radio_program_corner_gate_active"):
+            (markers / name).touch()
+
+        proc = self.run_collector()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertNotIn("radio_secret_topic", proc.stdout)
+        self.assertNotIn("PRIVATE TEXT", proc.stdout)
+        data = json.loads(proc.stdout)
+        scheduler = data["ai"]["radio_generation_correlation"]["scheduler"]
+        self.assertIn(scheduler["last_run_age_sec"], range(120, 123))
+        self.assertEqual(scheduler["queue_counts"], {
+            "pending": 1, "playing": 1, "ready": 1, "rendering": 1, "retry": 1,
+        })
+        self.assertEqual(scheduler["queue_scan_state"], "ok")
+        self.assertEqual(scheduler["gate_mask"], 15)
+
     def test_radio_worker_health_is_present_without_generation_events(self):
         self.write_required_alive()
         self.write_stats([])
@@ -3791,6 +3822,7 @@ class CollectorContractTests(CollectorFixture):
         self.assertEqual(corr["radio_worker"]["pid_present"], True)
         self.assertEqual(corr["radio_worker"]["alive"], True)
         self.assertEqual(corr["radio_worker"]["paused"], False)
+        self.assertEqual(corr["scheduler"]["queue_scan_state"], "ok")
         self.assertEqual(corr["improvement_overlap"]["tracked_generations"], 0)
 
     def test_radio_generation_correlation_tracks_lifecycle_and_improvement_overlap(self):

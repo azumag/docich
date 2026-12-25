@@ -158,6 +158,16 @@ class HardCeilingTests(unittest.TestCase):
                 "durations": {"queue_to_playback_start_sec": {"count": 1, "sum": 120, "max": 120}},
                 "radio_worker": {"pid_present": True, "alive": True, "zombie": False,
                                  "stale_pid_file": False, "paused": False},
+                "scheduler": {
+                    "last_run_age_sec": 120,
+                    "queue_counts": {
+                        "pending": 2, "playing": 1, "ready": 1,
+                        "rendering": 1, "retry": 0,
+                    },
+                    "queue_scan_state": "ok",
+                    "gate_mask": 5,
+                    "raw_SECRET": "DO-NOT-PUBLISH",
+                },
                 "improvement_overlap": {
                     "basis": "last", "started_at": 100, "ended_at": 200,
                     "tracked_generations": 2, "playback_started": 1,
@@ -184,6 +194,10 @@ class HardCeilingTests(unittest.TestCase):
         self.assertEqual(correlation["tracked_generations"], 2)
         self.assertEqual(correlation["radio_worker"]["alive"], True)
         self.assertEqual(correlation["durations"]["queue_to_playback_start_sec"]["max"], 120)
+        self.assertEqual(correlation["scheduler"]["last_run_age_sec"], 120)
+        self.assertEqual(correlation["scheduler"]["queue_counts"]["pending"], 2)
+        self.assertEqual(correlation["scheduler"]["gate_mask"], 5)
+        self.assertNotIn("raw_SECRET", correlation["scheduler"])
         self.assertEqual(correlation["improvement_overlap"]["basis"], "last")
         self.assertNotIn("started_at", correlation["improvement_overlap"])
         self.assertNotIn("ended_at", correlation["improvement_overlap"])

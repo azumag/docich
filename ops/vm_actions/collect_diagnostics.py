@@ -346,6 +346,23 @@ RADIO_CORRELATION_OVERLAP_KEYS = (
     "tracked_generations", "playback_started", "playback_completed",
     "queue_giveups", "gate_giveups",
 )
+# Keep in sync with summarize_runtime_queue_attribution's public projection.
+# The diagnostics envelope has a fixed byte floor, so this additive scheduler
+# snapshot uses a compact bitmask/fixed-count shape instead of long per-gate keys.
+RADIO_CORRELATION_QUEUE_COUNT_KEYS = ("pending", "playing", "ready", "rendering", "retry")
+RADIO_CORRELATION_QUEUE_SCAN_STATES = ("ok", "capped", "error")
+RADIO_SCHEDULER_GATE_MASKS = {
+    "backpressure_gate_marker": 1,
+    "peak_queue_gate_marker": 2,
+    "cpu_load_gate_marker": 4,
+    "program_corner_gate_marker": 8,
+}
+RADIO_SCHEDULER_MAX_AGE_SEC = 30 * 86400
+RADIO_DEFERRED_QUEUE_SCAN_LIMIT = 512
+RADIO_CPU_GATE_MARKER_NAMES = (
+    ".radio_cpu_load_shed_active", ".radio_cpu_shed_active",
+    ".radio_high_cpu_active", ".radio_cpu_load_active", ".radio_cpu_active",
+)
 BUDGET_EXHAUSTED_DETAIL_COMPONENTS = ("radio_prepass", "radio_main")
 BUDGET_EXHAUSTED_DETAIL_MAX_COUNT = 99
 BUDGET_EXHAUSTED_DETAIL_MAX_LAST_BUDGET_SEC = 240
@@ -7105,6 +7122,85 @@ def _radio_worker_correlation_snapshot(soren):
     }
 
 
+def _radio_scheduler_health_snapshot(soren, now):
+    """Compact fixed scheduler/gate health from reviewed marker files.
+
+    Marker names, queue filenames and file contents are never projected. The
+    fixed gate mask bits are backpressure=1, peak queue=2, CPU load=4 and
+    program corner=8. Queue counts are bounded by suffix class only; they are
+    enough to separate generation suppression, deferred render backlog and
+    playback backlog without exposing any topic or path.
+    """
+    state_dir = soren / "tmp" / "state"
+    marker_dir = soren / "tmp" / "markers"
+
+    last_run_age = -1
+    raw_last_run = _read_text_capped(state_dir / ".last_scheduler_run", 64)
+    if raw_last_run is not None:
+        first = raw_last_run.strip().split()
+        last_run_at = _parse_epoch(first[0]) if first else None
+        if last_run_at is not None:
+            last_run_age = max(0, min(int(now - last_run_at), RADIO_SCHEDULER_MAX_AGE_SEC))
+
+    counts = {key: 0 for key in RADIO_CORRELATION_QUEUE_COUNT_KEYS}
+    scanned = 0
+    scan_capped = False
+    scan_error = False
+    queue_dir = soren / "tmp" / ".radio_deferred_queue"
+    try:
+        with os.scandir(queue_dir) as entries:
+            for entry in entries:
+                if scanned >= RADIO_DEFERRED_QUEUE_SCAN_LIMIT:
+                    scan_capped = True
+                    break
+                scanned += 1
+                try:
+                    if not entry.is_file(follow_symlinks=False):
+                        continue
+                except OSError:
+                    continue
+                name = entry.name
+                if not name.startswith("radio_"):
+                    continue
+                if name.endswith(".txt"):
+                    counts["pending"] += 1
+                elif name.endswith(".playing"):
+                    counts["playing"] += 1
+                elif name.endswith(".ready.wav"):
+                    counts["ready"] += 1
+                elif name.endswith(".rendering"):
+                    counts["rendering"] += 1
+                elif name.endswith(".render_retry"):
+                    counts["retry"] += 1
+    except FileNotFoundError:
+        pass
+    except OSError:
+        scan_error = True
+
+    gate_mask = 0
+    if (marker_dir / ".radio_queue_backpressure_active").is_file():
+        gate_mask |= RADIO_SCHEDULER_GATE_MASKS["backpressure_gate_marker"]
+    if (marker_dir / ".radio_peak_queue_gate_active").is_file():
+        gate_mask |= RADIO_SCHEDULER_GATE_MASKS["peak_queue_gate_marker"]
+    if any((marker_dir / name).is_file() for name in RADIO_CPU_GATE_MARKER_NAMES):
+        gate_mask |= RADIO_SCHEDULER_GATE_MASKS["cpu_load_gate_marker"]
+    if (marker_dir / ".radio_program_corner_gate_active").is_file():
+        gate_mask |= RADIO_SCHEDULER_GATE_MASKS["program_corner_gate_marker"]
+
+    if scan_error:
+        scan_state = "error"
+    elif scan_capped:
+        scan_state = "capped"
+    else:
+        scan_state = "ok"
+    return {
+        "last_run_age_sec": last_run_age,
+        "queue_counts": counts,
+        "queue_scan_state": scan_state,
+        "gate_mask": gate_mask,
+    }
+
+
 def _summarize_radio_generation_correlation(groups, invalid_ids, id_overflow, soren, now):
     counts = {key: 0 for key in RADIO_CORRELATION_COUNT_KEYS}
     incomplete = {key: 0 for key in RADIO_CORRELATION_INCOMPLETE_KEYS}
@@ -7206,6 +7302,7 @@ def _summarize_radio_generation_correlation(groups, invalid_ids, id_overflow, so
         "incomplete": incomplete,
         "durations": durations,
         "radio_worker": _radio_worker_correlation_snapshot(soren),
+        "scheduler": _radio_scheduler_health_snapshot(soren, now),
         "improvement_overlap": overlap,
     }
 
@@ -23156,6 +23253,30 @@ def _hard_radio_generation_correlation(value):
                 if type(worker.get(key)) is bool}
         if kept:
             out["radio_worker"] = kept
+    scheduler = value.get("scheduler")
+    if isinstance(scheduler, dict):
+        kept = {}
+        age = scheduler.get("last_run_age_sec")
+        if type(age) is int and -1 <= age <= RADIO_SCHEDULER_MAX_AGE_SEC:
+            kept["last_run_age_sec"] = age
+        mask = scheduler.get("gate_mask")
+        max_mask = sum(RADIO_SCHEDULER_GATE_MASKS.values())
+        if type(mask) is int and 0 <= mask <= max_mask:
+            kept["gate_mask"] = mask
+        scan_state = scheduler.get("queue_scan_state")
+        if scan_state in RADIO_CORRELATION_QUEUE_SCAN_STATES:
+            kept["queue_scan_state"] = scan_state
+        counts = scheduler.get("queue_counts")
+        if isinstance(counts, dict):
+            kept_counts = {}
+            for key in RADIO_CORRELATION_QUEUE_COUNT_KEYS:
+                item = counts.get(key)
+                if type(item) is int and 0 <= item <= RADIO_DEFERRED_QUEUE_SCAN_LIMIT:
+                    kept_counts[key] = item
+            if kept_counts:
+                kept["queue_counts"] = kept_counts
+        if kept:
+            out["scheduler"] = kept
     overlap = value.get("improvement_overlap")
     if isinstance(overlap, dict):
         kept = {}
