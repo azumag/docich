@@ -124,7 +124,7 @@ _PROMPT_ONLY_LINES = ("- 返答の話題は", "- 【半熟英雄BOTの仕組み�
 # recognized key when it is embedded in a longer token so value redaction still
 # applies; leaking the surrounding prose is preferable to leaking the value.
 _JOINED_SECRET_KEY = re.compile(
-    r"(?i)(?<=[A-Za-z0-9_.-])(?=(?:token|api[_-]?key|password|passwd|pwd|secret|"
+    r"(?i)(?<=[\w.-])(?=(?:token|api[_-]?key|password|passwd|pwd|secret|"
     r"stream[_-]?key|auth|authorization|bearer|session[_-]?key|"
     r"private[_-]?key|client[_-]?secret)\s*[:=])"
 )

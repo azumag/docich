@@ -153,6 +153,11 @@ def test_control_characters_cannot_split_secret_or_user_redaction():
     assert "hunter2" not in joined
     assert "token=<redacted>" in joined
 
+    joined_unicode = ii.reports([row("画面 あ\x07token=hunter2")], source="twitch",
+                                now=1_800_000_000, text_mode="redacted")[0].body
+    assert "hunter2" not in joined_unicode
+    assert "token=<redacted>" in joined_unicode
+
 
 def test_handles_with_punctuation_and_schemeless_urls_are_masked():
     shown = ii.reports([row("画面 ping @alice-bob.jp check www.example.com/private or example.org/x")],
