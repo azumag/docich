@@ -18,7 +18,9 @@ from __future__ import annotations
 import argparse
 from dataclasses import dataclass
 import json
+import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import time
@@ -102,6 +104,9 @@ class Fault:
     rule: str
     signature: str
     grace: float
+    # ``signature`` はプロセス世代まで含めて grace を判定し、
+    # ``attempt_key`` は同じ予約への試行回数を数える。通常は同じ。
+    attempt_key: str | None = None
 
 
 def _read(path: Path) -> dict | None:
@@ -182,7 +187,8 @@ class AutoRecovery:
                 # 確実に越える。この grace は予約年齢へ繰り込まない。stop 後の
                 # retry は別 pid の署名として検知し直し、通常の boundary 待ちを
                 # 完了する時間を得る必要があるためである。
-                return Fault("rotation-unowned", unowned, 900.0)
+                return Fault("rotation-unowned", unowned, 900.0,
+                             attempt_key=unowned.rsplit(":", 1)[0])
         if phase == "ready" and active.get("game") != BASE_GAME:
             ack = _read(self.soren_root / "tmp/state/game_lifecycle/ack.json") or {}
             if ack.get("status") == "stopped":
@@ -351,6 +357,48 @@ class AutoRecovery:
             return None
         return signature
 
+    def _process_state(self, pid: int) -> str | None:
+        """Linux procfs の state 1文字だけを返す。comm の括弧は無視する。"""
+        try:
+            raw = (self.proc_root / str(pid) / "stat").read_text(encoding="utf-8")
+        except (OSError, UnicodeError):
+            return None
+        if len(raw) > 4096:
+            return None
+        close = raw.rfind(")")
+        if close < 0 or close + 2 >= len(raw):
+            return None
+        state = raw[close + 2]
+        return state if state.isalpha() else None
+
+    def _signal_rotation_process(self, pid: int, signum: int) -> bool:
+        try:
+            os.kill(pid, signum)
+        except OSError:
+            return False
+        return True
+
+    def _freeze_rotation_process(self, pid: int) -> bool:
+        """owner 作成へ進めないよう、検証と停止信号の間だけプロセスを止める。"""
+        if not self._signal_rotation_process(pid, signal.SIGSTOP):
+            return False
+
+        def cancel_pending_stop() -> bool:
+            # D-state 等で SIGSTOP がまだ効いていなくても、SIGCONT は保留中の
+            # stop signal を相殺する。失敗時に途中まで止まったプロセスを残さない。
+            self._signal_rotation_process(pid, signal.SIGCONT)
+            return False
+
+        deadline = time.monotonic() + 1.0
+        while time.monotonic() < deadline:
+            state = self._process_state(pid)
+            if state in {"T", "t"}:
+                return True
+            if state is None or state == "Z":
+                return cancel_pending_stop()
+            time.sleep(0.05)
+        return cancel_pending_stop()
+
     def _rotation_unit_name(self, pid: int) -> str | None:
         """pid が属する reviewed rotation unit だけを cgroup から返す。"""
         try:
@@ -401,7 +449,28 @@ class AutoRecovery:
         unit = self._rotation_unit_name(pid)
         if unit is None:
             return "refused:unit-unproven"
-        return f"stop:{self._rotation_unit_stopper(unit)}"
+        # 検証後に詰まりが解消し、owner 作成や game-switch へ進む競合を閉じる。
+        # まず SIGSTOP で実行を止め、owner 未作成を取り直してから SIGTERM を queued
+        # signal として積む。unit が active な間に stop job を enqueue し、最後に
+        # SIGCONT する。再開した瞬間には保留 SIGTERM が先に配達されるため、
+        # プロセスは owner 作成へ戻らず、systemd 側は残った child を畳める。
+        if not self._freeze_rotation_process(pid):
+            return "refused:freeze-failed"
+        if self._rotation_unit_name(pid) != unit:
+            self._signal_rotation_process(pid, signal.SIGCONT)
+            return "refused:unit-unproven"
+        rotation = _read(self.state_dir / "corner_rotation.json")
+        if self._unowned_rotation_prestart(rotation) != signature:
+            self._signal_rotation_process(pid, signal.SIGCONT)
+            return "refused:proof-lost"
+        if not self._signal_rotation_process(pid, signal.SIGTERM):
+            self._signal_rotation_process(pid, signal.SIGCONT)
+            return "refused:signal-failed"
+        try:
+            result = self._rotation_unit_stopper(unit)
+        finally:
+            self._signal_rotation_process(pid, signal.SIGCONT)
+        return f"stop:{result}"
 
     # -- 実行 ----------------------------------------------------------------
 
@@ -554,8 +623,11 @@ class AutoRecovery:
                     entry["recovered_at"] = int(now)
             save()
             return {"status": "healthy"}
+        record_key = key
+        if fault is not None and fault.attempt_key is not None:
+            record_key = f"{fault.rule}|{fault.attempt_key}"
         record = records.setdefault(
-            key, {"attempts": 0, "next_attempt_at": 0.0, "last_result": None})
+            record_key, {"attempts": 0, "next_attempt_at": 0.0, "last_result": None})
         base = {"rule": fault.rule, "attempts": record["attempts"]}
         if record["attempts"] >= ATTEMPT_LIMIT:
             answer = self._ask_viewers(fault, record, now, save, polls)

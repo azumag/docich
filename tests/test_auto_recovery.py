@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import signal
 from types import SimpleNamespace
 
 import pytest
@@ -46,6 +47,7 @@ class Harness:
         self.dead = False
         self.muted = False
         self.stopped_units = []
+        self.rotation_signals = []
         self.proc = tmp_path / "proc"
         self.proc.mkdir()
         self.env = self.soren / ".env"
@@ -96,6 +98,10 @@ class Harness:
             "corner": "meriken", "phase": "dispatched", "request_id": request_id})
         self.rotation_heartbeat(request_id=request_id)
         self.worker._rotation_unit_name = lambda pid: "docich-corner-rotation.service"
+        self.worker._freeze_rotation_process = lambda pid: (
+            self.rotation_signals.append((pid, "freeze")) or True)
+        self.worker._signal_rotation_process = lambda pid, signum: (
+            self.rotation_signals.append((pid, signum)) or True)
 
 
 @pytest.fixture
@@ -182,6 +188,8 @@ def test_unowned_dispatched_rotation_is_stopped_only_after_grace(h):
     assert result["rule"] == "rotation-unowned"
     assert result["last_result"] == "stop:0"
     assert h.stopped_units == ["docich-corner-rotation.service"]
+    assert h.rotation_signals == [
+        (4321, "freeze"), (4321, signal.SIGTERM), (4321, signal.SIGCONT)]
 
 
 @pytest.mark.parametrize("owner, stopped", [
@@ -225,6 +233,25 @@ def test_unowned_rotation_stop_refuses_a_different_reservation(h):
     assert h.stopped_units == []
 
 
+def test_unowned_rotation_attempts_accumulate_across_process_retries(h):
+    h.plane = {"phase": "ready", "active": {"game": "sorengame"}, "retiring": []}
+    h.unowned_meriken_rotation()
+    h.tick()
+    h.now += 900
+    h.rotation_heartbeat()
+    assert h.tick()["attempts"] == 1
+
+    h.rotation_heartbeat(pid=9876)
+    assert h.tick()["status"] == "waiting"
+    h.now += 900
+    h.rotation_heartbeat(pid=9876)
+    result = h.tick()
+    assert result["status"] == "attempted"
+    assert result["attempts"] == 2
+    records = json.loads((h.state_dir / "auto_recovery.json").read_text())["records"]
+    assert list(records) == ["rotation-unowned|r1"]
+
+
 def test_unowned_rotation_retry_with_a_new_process_is_a_new_fault(h):
     h.plane = {"phase": "ready", "active": {"game": "sorengame"}, "retiring": []}
     h.unowned_meriken_rotation()
@@ -255,6 +282,15 @@ def test_old_reservation_still_gives_each_process_the_full_grace(h):
     (h.state_dir / "corner_rotation.json").write_text(json.dumps(state))
     assert h.tick()["status"] == "waiting"
     assert h.stopped_units == []
+
+
+def test_process_state_reads_the_letter_after_the_process_name(h):
+    proc = h.proc / "4321"
+    proc.mkdir()
+    (proc / "stat").write_text("4321 (python) S 1 2 3\n")
+    assert h.worker._process_state(4321) == "S"
+    (proc / "stat").write_text("4321 (name-with-(paren)) T 1 2 3\n")
+    assert h.worker._process_state(4321) == "T"
 
 
 @pytest.mark.parametrize("unit", [
@@ -288,6 +324,23 @@ def test_unowned_rotation_revalidates_before_stopping(h):
     (h.state_dir / "soren91_corner.json").write_text(json.dumps({
         "rotation_request_id": "r1", "status": "starting"}))
     assert h.worker._stop_unowned_rotation("r1:4321") == "refused:proof-lost"
+    assert h.stopped_units == []
+
+
+def test_unowned_rotation_revalidates_after_freezing_the_process(h):
+    h.plane = {"phase": "ready", "active": {"game": "sorengame"}, "retiring": []}
+    h.unowned_meriken_rotation()
+
+    def write_owner_when_frozen(pid):
+        h.rotation_signals.append((pid, "freeze"))
+        (h.state_dir / "soren91_corner.json").write_text(json.dumps({
+            "rotation_request_id": "r1", "status": "starting"}))
+        return True
+
+    h.worker._freeze_rotation_process = write_owner_when_frozen
+    assert h.worker._stop_unowned_rotation("r1:4321") == "refused:proof-lost"
+    assert h.rotation_signals == [
+        (4321, "freeze"), (4321, signal.SIGCONT)]
     assert h.stopped_units == []
 
 
