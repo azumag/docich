@@ -561,3 +561,26 @@ def test_a_held_card_scroll_crosses_only_measured_rows():
     inv_bot = {'rows': rows, 'selected_y': rows[-1]['y'], 'remaining': 3}
     assert d._card_scroll_frames(mem, near, inv_bot) == 2   # 1 between + 1 target
     assert d._card_scroll_frames(mem, near, inv_top) == 5   # 3 edge + 1 between + 1 target
+
+
+def _behind_a_recall(recall_tick):
+    mem = memory(); confirm(mem); req = request(mem)
+    req['request_trace'] = dict(TRACE)
+    sent(mem, 1)
+    _flow(mem)['recall'] = {'stage': 'await_dispatch', 'goal': 'カストーラ', 'input_sent': True,
+                            'scene_covered': True, 'requested_tick': recall_tick(req['requested_tick'])}
+    p.observe_sortie_transition(FIELD, mem, 'map_target')
+    return mem
+
+
+def test_a_departure_after_an_unproven_recall_is_still_recorded():
+    # Production 2026-12-25 17:03: the open recall hid タピオカ's departure, and
+    # his order stayed pending and undeliverable for four minutes.
+    mem = _behind_a_recall(lambda tick: tick - 1)
+    assert _plan_region(mem)['orders']['1-A3'] == 'launched'
+    assert 'departure_request' not in _flow(mem)
+
+
+def test_a_recall_requested_later_keeps_its_picker_close():
+    mem = _behind_a_recall(lambda tick: tick + 1)
+    assert 'departure_request' in _flow(mem)
