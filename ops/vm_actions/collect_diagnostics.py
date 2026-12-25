@@ -11791,6 +11791,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2310-speedrun-crushing-melee-no-cards",
             "hanjuku-chart-v2311-speedrun-shorter-card-scan",
             "hanjuku-chart-v2312-speedrun-replan-after-look",
+            "hanjuku-chart-v2313-speedrun-replan-after-roster",
             "hanjuku-chart-v2176-recall-arrival-read",
             "hanjuku-chart-v2175-zero-power-skills",
             "hanjuku-chart-v2159-dark-eggman-melee",

@@ -3060,7 +3060,7 @@ EGGLESS_TRIAL_MIN_HP = 25
 EGGLESS_TRIAL_RATIO_TENTHS = 5
 
 
-CRUSHING_RATIO = 3      # our HP x combat over his
+CRUSHING_RATIO_TENTHS = 15      # our HP x combat over his
 
 
 def _eggless_duel(cur) -> bool:
@@ -3087,11 +3087,14 @@ def _crushing_melee(cur) -> bool:
     イッテツーン and クースカン on him, and had nothing left for ハバティー and
     アクアビット, who beat her (g1841 18:10-18:13). Read again every frame: once
     enough HP is lost, the cards are open as before.
+
+    バタール 99x13 then spent フットバース and ファバード on ペコリーノ 88x9 (19:45):
+    ファバード halved his own HP, about what the melee would have cost.
     """
     ours, theirs = (reference.general_strength(cur.get(side)) for side in ('ally', 'enemy'))
     return bool(ours and theirs and _eggless_duel(cur)
                 and cur['ally_hp'] > cur['enemy_hp']
-                and cur['ally_hp'] * ours[1] >= CRUSHING_RATIO * cur['enemy_hp'] * theirs[1])
+                and cur['ally_hp'] * ours[1] * 10 >= CRUSHING_RATIO_TENTHS * cur['enemy_hp'] * theirs[1])
 
 
 def _even_eggless_melee(cur):

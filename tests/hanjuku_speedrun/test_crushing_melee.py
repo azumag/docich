@@ -26,7 +26,7 @@ def test_cards_stay_in_hand(card):
 
 @pytest.mark.parametrize('over', [
     {'enemy': 'ハバティー', 'enemy_hp': 54},        # holds an egg
-    {'ally_hp': 30},                                # no longer three times as strong
+    {'ally_hp': 30},                                # he is the healthier one now
     {'enemy_transform_observed': True},
     {'enemy_panel_egg_seen': True},
 ])
@@ -40,3 +40,10 @@ def test_the_box_is_not_opened_early_for_an_enemy_without_an_egg(monkeypatch):
     assert not flow._opening_card_waits({}, panel, 49)
     panel.enemy = 'ハバティー'
     assert flow._opening_card_waits({}, panel, 49)
+
+
+def test_a_clear_lead_over_an_eggless_defender_needs_no_card():
+    """g1841 19:45: バタール 99x13 spent two cards on ペコリーノ 88x9."""
+    cur = fight(ally='バタール', enemy='ペコリーノ', ally_hp=99, enemy_hp=88)
+    assert battle._card_advantage_conservation({}, cur, 'フットバース')
+    assert battle._card_advantage_conservation({}, {**cur, 'ally_hp': 70}, 'フットバース') is None
