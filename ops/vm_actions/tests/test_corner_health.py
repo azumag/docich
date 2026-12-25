@@ -212,6 +212,8 @@ class AssessTests(unittest.TestCase):
             "new_corner_start_failure_code": "none",
             "new_corner_end_age_sec": -1,
             "rotation_status": "running",
+            "rotation_reason": "none",
+            "busy_states": "new_corner:active/-1s",
             "queued_manual": "absent",
             "manual_pending": "absent",
             "pending_corner": "geography-world",
@@ -1219,14 +1221,35 @@ class AssessTests(unittest.TestCase):
         )
 
     def test_waiting_overdue_is_reported_only_without_a_reservation(self):
-        assessment = health.assess(base_document(rotation={
-            "status": "waiting",
-            "waiting_overdue": True,
-            "overdue_sec": 3600,
-            "reason_age_sec": 4000,
-        }))
+        assessment = health.assess(base_document(
+            rotation={
+                "status": "waiting",
+                "reason": "other-corner-needs-finish-or-recovery",
+                "waiting_overdue": True,
+                "overdue_sec": 3600,
+                "reason_age_sec": 4000,
+            },
+            states={
+                "retro_corner": {
+                    "readable": True,
+                    "status": "restoring",
+                    "game": "PRIVATE-GAME",
+                    "started_at": NOW - 120,
+                },
+            },
+        ))
         codes = [row["code"] for row in assessment["rotation"]]
         self.assertIn("waiting_overdue", codes)
+        row = next(row for row in assessment["rotation"] if row["code"] == "waiting_overdue")
+        self.assertEqual(row["rotation_reason"], "other-corner-needs-finish-or-recovery")
+        self.assertEqual(row["busy_states"], "retro_corner:restoring/120s")
+        self.assertNotIn("PRIVATE-GAME", json.dumps(assessment))
+        self.assertEqual(assessment["snapshot"]["rotation_reason"], "other-corner-needs-finish-or-recovery")
+        self.assertEqual(assessment["snapshot"]["busy_states"], "retro_corner:restoring/120s")
+        body = health.render_rotation_body(assessment, repo="azumag/docich")
+        self.assertIn("待機理由: `other-corner-needs-finish-or-recovery`", body)
+        self.assertIn("busy状態: retro_corner:restoring/120s", body)
+        self.assertNotIn("PRIVATE-GAME", body)
 
         assessment = health.assess(base_document(rotation={
             "status": "waiting",
