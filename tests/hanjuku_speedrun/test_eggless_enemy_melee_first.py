@@ -32,6 +32,11 @@ def test_the_egg_follows_a_losing_melee(now):
     assert not battle._hold_melee_egg({}, _fight(**now), {'たまごをつかう'})
 
 
+@pytest.mark.parametrize('now', [{'own_egg_zero_observed': True}, {'ally': 'マサラ'}])
+def test_nobody_without_an_egg_of_his_own_gets_the_longer_trial(now):
+    assert not battle._even_eggless_melee(_fight(**now))
+
+
 def test_the_box_is_not_opened_ahead_of_that_melee():
     assert not flow._opening_b_preempt_wanted({'chapter': 12}, Battle('キール', 65, 'チキータ', 37))
     assert flow._opening_b_preempt_wanted({'chapter': 12}, Battle('キール', 65, 'チキータ', 20))
