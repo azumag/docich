@@ -478,6 +478,13 @@ def build_incident(confirmed: dict[str, Any], audit_dir: Path, *, now: float | N
         "prev_pieces": prev_pieces,
         "curr_pieces": curr_pieces,
     }
+    # The independent geometry assessment is a re-evaluation, not the runtime
+    # decision path.  Preserve only the upstream monitor's fixed boolean that
+    # says whether deadline safety enforcement fired on the original decision;
+    # never copy the free-form reason or trace text into public projections.
+    safety_override = event.get("decision_had_safety_override")
+    if type(safety_override) is bool:
+        soren_event["decision_had_safety_override"] = safety_override
     return {
         "schema": month_audit.SCHEMA,
         "kind": KIND,

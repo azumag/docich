@@ -563,7 +563,7 @@ DEADLINE_INCIDENT_KEYS = frozenset({
     "decision_x", "deadline_y", "actual_new_piece", "chosen_estimate",
     "best_lower_alternative", "best_merge_alternative", "prev_piece_count",
     "curr_piece_count", "prev_pieces", "curr_pieces", "pieces_truncated",
-    "skipped_unusable_records",
+    "skipped_unusable_records", "decision_had_safety_override",
 })
 DEADLINE_ESTIMATE_KEYS = frozenset({
     "x", "landing_y", "top_y", "contact_gap", "target_x", "target_y",
@@ -703,6 +703,11 @@ def _deadline_incident_render_one(incident):
     if incident.get("pieces_truncated") is True:
         out["pieces_truncated"] = True
     elif "pieces_truncated" in incident:
+        return ""
+    safety_override = incident.get("decision_had_safety_override")
+    if type(safety_override) is bool:
+        out["decision_had_safety_override"] = safety_override
+    elif "decision_had_safety_override" in incident:
         return ""
     try:
         rendered = json.dumps(out, sort_keys=True, separators=(",", ":"))

@@ -47,7 +47,8 @@ def crossing_transition(supports=None, decision_x=0.0):
 def monitor_event(prev, curr, ts=1700000000):
     event = audit.evaluate_transition(prev, curr)
     assert event is not None
-    return {'ts': ts, 'detector': 'actual_snapshot_geometry', **event}
+    return {'ts': ts, 'detector': 'actual_snapshot_geometry',
+            'decision_had_safety_override': True, **event}
 
 
 def write_jsonl(path: Path, rows):
@@ -417,6 +418,7 @@ def test_diagnostics_projects_recent_incident_boards_without_text_or_piece_ids(t
     assert incident['actual_new_piece']['type'] == 1
     assert incident['chosen_estimate']['support_index'] == 0
     assert incident['best_lower_alternative']['top_y'] <= incident['deadline_y']
+    assert incident['decision_had_safety_override'] is True
     assert len(incident['prev_pieces']) == 1
     assert len(incident['curr_pieces']) == 2
     assert all(type(row[0]) is int for row in incident['prev_pieces'] + incident['curr_pieces'])
@@ -439,6 +441,7 @@ def test_diagnostics_projects_recent_incident_boards_without_text_or_piece_ids(t
         encoded_items[0][len(corner_health.DEADLINE_ENCODED_PREFIX):].translate(decode_digits))
     assert monitor_incident['incident_id'] == record['incident_id']
     assert monitor_incident['chosen_estimate']['support_index'] == 0
+    assert monitor_incident['decision_had_safety_override'] is True
 
     stale = module._collect_soren_deadline_audit(
         soren, record['created_at'] + module.SOREN_DEADLINE_INCIDENT_DETAIL_MAX_AGE_SEC + 1)
