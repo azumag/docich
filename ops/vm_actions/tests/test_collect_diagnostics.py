@@ -2300,7 +2300,7 @@ def test_new_corner_prepare_projection_is_fixed_and_bounded(tmp_path):
         'generation':7,
         'status':'material_unavailable',
         'stage':'production',
-        'reason':'missing_keys',
+        'reason':'search_transport_failure',
         'recorded_at':now-120,
         'prompt':'DO-NOT-PUBLISH',
     }),encoding='utf-8')
@@ -2309,7 +2309,7 @@ def test_new_corner_prepare_projection_is_fixed_and_bounded(tmp_path):
     assert entry['present'] is True and entry['readable'] is True
     assert entry['status']=='material_unavailable'
     assert entry['stage']=='production'
-    assert entry['reason']=='missing_keys'
+    assert entry['reason']=='search_transport_failure'
     assert entry['corner']=='geography-world'
     assert entry['game']=='geography-world-view'
     assert entry['generation']==7

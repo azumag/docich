@@ -83,6 +83,21 @@ def _prepare_status(status: str) -> str:
     return status if status in PREPARE_STATUSES else "generation_failed"
 
 
+def _discovery_failure_reason(discovery) -> str:
+    if getattr(discovery, "status", "") == "timeout":
+        return "discovery_timeout"
+    failures = getattr(discovery, "search_failures", 0)
+    empty = getattr(discovery, "empty_results", 0)
+    rejected = getattr(discovery, "rejected_results", 0)
+    if failures and not empty and not rejected:
+        return "search_transport_failure"
+    if not failures and empty and not rejected:
+        return "search_empty"
+    if not failures and not empty and rejected:
+        return "candidates_rejected"
+    return "mixed_discovery_failure"
+
+
 class ResearchPaperProgramViewAdapter(NewCornerProgramViewAdapter):
     """A generation-bound local server showing one verified paper record."""
 
@@ -142,8 +157,13 @@ class ResearchPaperProgramViewAdapter(NewCornerProgramViewAdapter):
                 break
         if primary is None:
             if discovery is None or not discovery.ok or not discovery.candidates:
-                self._write_prepare_evidence("material_unavailable", "discovery")
                 status = "unavailable" if discovery is None else discovery.status
+                evidence_status = (
+                    status if status in {"disabled", "invalid_config", "invalid_input", "timeout"}
+                    else "material_unavailable"
+                )
+                reason = "" if discovery is None else _discovery_failure_reason(discovery)
+                self._write_prepare_evidence(evidence_status, "discovery", reason)
                 raise AdapterError(
                     f"research-paper discovery unavailable ({status}; discovery_rounds={rounds})"
                 )

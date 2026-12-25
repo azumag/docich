@@ -144,7 +144,7 @@ class AssessTests(unittest.TestCase):
     def test_fixed_enums_stay_in_sync_with_the_rotation_ledger(self):
         sys.path.insert(0, str(ROOT / "src"))
         from docich.corner_rotation import ERROR_KINDS, FAILED_CORNER_REASONS, TIMETABLE_SKIP_REASONS
-        from docich.adapters.new_corner_program import PREPARE_STAGES, PREPARE_STATUSES
+        from docich.adapters.new_corner_program import PREPARE_REASONS, PREPARE_STAGES, PREPARE_STATUSES
         from ops.vm_actions import collect_diagnostics as collector
 
         self.assertEqual(health.ERROR_KINDS, ERROR_KINDS)
@@ -153,6 +153,7 @@ class AssessTests(unittest.TestCase):
         self.assertEqual(collector.ROTATION_TIMETABLE_SKIP_REASONS, TIMETABLE_SKIP_REASONS)
         self.assertEqual(health.NEW_CORNER_PREPARE_STAGES, PREPARE_STAGES)
         self.assertEqual(health.NEW_CORNER_PREPARE_STATUSES, PREPARE_STATUSES)
+        self.assertEqual(health.NEW_CORNER_PREPARE_REASONS, PREPARE_REASONS)
         self.assertEqual(health.LAST_RESULT_STATUSES, collector.ROTATION_LAST_RESULT_STATUSES)
         self.assertEqual(health.TRPG_RUN_OUTCOMES, collector.TRPG_RUN_OUTCOMES)
         self.assertEqual(health.TRPG_VOTE_SOURCES, collector.TRPG_VOTE_SOURCES)
@@ -162,6 +163,7 @@ class AssessTests(unittest.TestCase):
                          collector._TSUITATE_SETTLE_REFUSALS)
         self.assertEqual(collector.NEW_CORNER_PREPARE_STAGES, PREPARE_STAGES)
         self.assertEqual(collector.NEW_CORNER_PREPARE_STATUSES, PREPARE_STATUSES)
+        self.assertEqual(collector.NEW_CORNER_PREPARE_REASONS, PREPARE_REASONS)
         self.assertEqual(health.HOST_METRICS_UNIT_STATES,
                          frozenset(collector.HOST_METRICS_UNIT_STATE_ENUMS) | {"unknown"})
         self.assertEqual(health.HOST_METRICS_SERVICE_RESULTS,
@@ -536,6 +538,23 @@ class AssessTests(unittest.TestCase):
         body = health.render_abnormal_body(assessment, repo="azumag/docich")
         self.assertIn("prepare_status: `material_unavailable`", body)
         self.assertIn("prepare_reason: `missing_keys`", body)
+
+    def test_prepare_summary_projects_fixed_discovery_failure_reason(self):
+        document = base_document(states={
+            "new_corner_prepare": {
+                "present": True,
+                "readable": True,
+                "status": "material_unavailable",
+                "stage": "discovery",
+                "reason": "search_transport_failure",
+                "game": "research-paper-view",
+                "age_sec": 120,
+            },
+        })
+        self.assertEqual(
+            health.assess(document)["snapshot"]["prepare_summary"],
+            "research-paper-view:material_unavailable/discovery/search_transport_failure/120s",
+        )
 
     def test_prepare_evidence_does_not_attach_to_a_different_new_corner_game(self):
         document = base_document(
