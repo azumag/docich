@@ -355,6 +355,19 @@ def tick(mem):
                               for g, row in marches(mem).items() if row['due'] > passed}
 
 
+def _gathers(mem, order) -> bool:
+    """A move that brings the boss army forward to the chapter's staging castle.
+
+    No boss wave leaves before the hero stands there, so this walk is the way to
+    the boss, not work that can wait for the road to clear. g1841 21:29-21:46
+    2026-12-25: every boss order waited for the gathering and the gathering
+    waited for two marches still on the road, with twenty generals at home.
+    """
+    from docich.hanjuku_speedrun.hanjuku.strategy import routes
+    return (order.get('purpose') == 'move' and routes.staging_phase(mem) is not None
+            and order.get('target') != chart.home_castle(mem.get('chapter') or 0))
+
+
 def hands_off(mem, order) -> bool:
     """Whether this menu work should wait for the armies already on the road."""
     if not marches(mem) or not isinstance(order, dict):
@@ -364,6 +377,8 @@ def hands_off(mem, order) -> bool:
         # and the hero's walk behind it, and there is always somebody marching.
         # g1841 04:26-04:57 2026-12-25: 主人公 stood at ハヤク while タオ and
         # サヌト fell, his move refused as long as any army was on the road.
+        return False
+    if _gathers(mem, order):
         return False
     status = ((mem.get('plan') or {}).get('orders') or {}).get(order.get('step'))
     check = (order.get('roster_probe') is True or status == 'launched_unconfirmed'
