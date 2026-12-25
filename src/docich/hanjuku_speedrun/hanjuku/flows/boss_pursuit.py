@@ -718,6 +718,21 @@ def _note_stale_wave(mem):
                    '野営回収で城へ戻して次の波を編成する')
 
 
+def _fell_after(mem, general, launched):
+    """This march already ended with the general at 0 HP.
+
+    ビシソワーズ fell at 09:05:15 and was looked for in the general list from
+    09:13:12 to 09:13:39, one row a second, while no army marched (g1841
+    2026-12-25). A later launch of the same name is a new march.
+    """
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    return rta_chart.enabled() and any(
+        isinstance(row, dict) and row.get('general') == general and row.get('outcome') == 'lost'
+        and row.get('ally_hp') == 0 and type(row.get('tick')) is int
+        and (type(launched) is not int or row['tick'] >= launched)
+        for row in mem.get('sortie_history') or ())
+
+
 def _candidate(mem):
     """The oldest boss-bound general that has marched long enough to re-aim."""
     now = int(mem.get('tick') or 0)
@@ -731,6 +746,8 @@ def _candidate(mem):
     for general, e in wave.items():
         launched = e.get('launched')
         if type(launched) is int and now - launched < march_min:
+            continue
+        if _fell_after(mem, general, launched):
             continue
         # A fresh wave must not be queued behind the abandoned ones: the oldest
         # entry used to win the pick, so the new sortie waited while the stale

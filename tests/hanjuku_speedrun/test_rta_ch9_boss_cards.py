@@ -90,3 +90,12 @@ def test_a_boss_without_an_egg_is_pushed(egg, pushes):
     mem = fight(ally='グレナデン', ally_hp=81, start_ally_hp=81, enemy_panel_egg_seen=egg, melee_fronts=None)
     actions = battle._melee_step(mem, mem['battle'])
     assert bool(actions) is pushes
+
+
+@pytest.mark.parametrize('launched, picked', [(50, None), (90, 'ビシソワーズ')])
+def test_a_fallen_general_is_not_looked_for(launched, picked):
+    mem = {'chapter': 9, 'tick': 1000,
+           boss_pursuit.LIST_KEY: {'ビシソワーズ': {'launched': launched, 'step': STEP}},
+           'sortie_history': [{'general': 'ビシソワーズ', 'outcome': 'lost', 'ally_hp': 0, 'tick': 80}]}
+    pick = boss_pursuit._candidate(mem)
+    assert (pick[0] if pick else None) == picked
