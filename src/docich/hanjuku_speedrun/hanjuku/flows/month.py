@@ -22,7 +22,7 @@ from docich.hanjuku_speedrun.hanjuku.flows.shop import quantity_step
 from docich.hanjuku_speedrun.hanjuku.judgment.battle import _egg_quantities_unknown, _own_egg_empty
 from docich.hanjuku_speedrun.hanjuku.state import egg_memory
 from docich.hanjuku_speedrun.hanjuku.os_layer.commands import FAST_FORWARD_HOLD_A_FRAMES, PAGE_TURN_HOLD_A_FRAMES, MENU_NAV_BATCH_MAX, MENU_NAV_PRESS_LIMIT, MENU_NAV_RELEASE_MS, guarded_menu_to, hold_a, menu_confirm_actions, menu_confirm_batch, menu_to, pad, PAD_TAP_HOLD_MS
-from docich.hanjuku_speedrun.hanjuku.os_layer.readers import RECRUIT_GOODBYE, RECRUIT_INTRO, STATUS_NAMES, _current, _is_duel_confirmation_screen, _month_dialog_body, _month_dialog_unread, _month_menu_quiet, _options, egg_recovery_foreground, month_menu_ready
+from docich.hanjuku_speedrun.hanjuku.os_layer.readers import RECRUIT_FULL, RECRUIT_GOODBYE, RECRUIT_INTRO, STATUS_NAMES, _current, _is_duel_confirmation_screen, _month_dialog_body, _month_dialog_unread, _month_menu_quiet, _options, egg_recovery_foreground, month_menu_ready
 from docich.hanjuku_speedrun.hanjuku.os_layer.world import NAME, _owned
 from docich.hanjuku_speedrun.hanjuku.strategy import goals
 from docich.hanjuku_speedrun.hanjuku.strategy.bargains import HOLD_CAP, RICH_MERCHANT_GOLD, chikujou_blocks_merchant, held, plan_bargains
@@ -487,7 +487,7 @@ def _month_text_advance(screen: Screen, mem, label: str):
     # Any unread glyph in the window may be a half-read うむッ!/いかんッ! choice
     # (the known-only body would hide it): only fully read text is plain.
     unread = _month_dialog_unread(screen)
-    if (not body or unread or _flow(mem).get('month_sub') or screen.has('うむッ') or screen.has('いかんッ')
+    if (not body or unread or _month_menu_quiet(screen) or _flow(mem).get('month_sub') or screen.has('うむッ') or screen.has('いかんッ')
             or body in (RECRUIT_INTRO, RECRUIT_GOODBYE) or screen.has('じゅうじキー')):
         return None
     key = [mem.get('month'), body[-40:]]
@@ -753,6 +753,26 @@ def _month_overbudget_exit(screen: Screen, mem):
     return [move] if move else []
 
 
+def _recruit_full_step(mem, shop):
+    """Close 「げんざいしろがまんいんですな。」 and hire nobody else this month.
+
+    g1841 2026-12-25 22:05:25-22:05:54: the refusal was not known, so the cursor
+    keys were lost on it, B closed it and the A meant for a leftover message
+    pressed しょうぐんぼしゅう again, five times in all.
+    """
+    if (_flow(mem).get('month_sub') or {}).get('kind') == 'recruit':
+        _drop_month_sub(mem)
+    mem.pop('month_nav', None)
+    mem.pop('month_blind_nav', None)
+    if shop and not shop.get('recruit_full'):
+        shop.update(recruit='done', recruit_full=True, recruit_priority=False, recruit_reserve=0)
+        if isinstance(shop.get('recruit_batch'), dict):
+            shop['recruit_batch']['left'] = 0
+        _record(mem, 'recruit_full', month=shop.get('key'),
+                reason='城が満員で将軍を雇えないと言われたため、今月の募集を終える')
+    return [pad('b')]
+
+
 def month_step(screen: Screen, mem):
     if _is_duel_confirmation_screen(screen):
         interrupt_month_payment(mem)
@@ -786,6 +806,8 @@ def month_step(screen: Screen, mem):
     # picker: let quantity_step drive it (v930 tried a bounded B there and the
     # overlay never closed).
     hand = screen.hand
+    if screen.kind == 'month_menu' and RECRUIT_FULL in body:
+        return _recruit_full_step(mem, shop)
     if shop:
         _refresh_egg_priority(mem, shop, screen.header)
         _low_army_refill(mem, shop, screen.header)

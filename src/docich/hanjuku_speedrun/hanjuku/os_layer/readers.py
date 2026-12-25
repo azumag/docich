@@ -1487,7 +1487,10 @@ def _month_dialog_body(screen):
 # The month menu's own help line for the row under the hand (measured live,
 # g684 2-6 14:24:52: back on しょうにん after a paid recovery). It is not a
 # pending dialogue, so it must not void a payment receipt.
-MONTH_MENU_HELP = {'しょうにん': 'きりふだをうるしょうにんをよびつけますぞ!'}
+MONTH_MENU_HELP = {'しょうにん': 'きりふだをうるしょうにんをよびつけますぞ!',
+                   'しょうぐんぼしゅう': 'きゅうじんこうこくをうちしょうぐんをあつめオーディションをかいさいしますぞ!'}
+# The refusal over the month menu when no more general fits (g1841 2026-12-25 22:05:25).
+RECRUIT_FULL = 'げんざいしろがまんいん'
 
 
 def _month_menu_quiet(screen):
