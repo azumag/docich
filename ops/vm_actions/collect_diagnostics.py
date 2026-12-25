@@ -11785,6 +11785,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2304-speedrun-boss-wave-all",
             "hanjuku-chart-v2305-speedrun-starter-oneshot-egg",
             "hanjuku-chart-v2306-speedrun-eggless-enemy-melee",
+            "hanjuku-chart-v2307-speedrun-summon-retreat",
             "hanjuku-chart-v2176-recall-arrival-read",
             "hanjuku-chart-v2175-zero-power-skills",
             "hanjuku-chart-v2159-dark-eggman-melee",

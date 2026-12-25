@@ -1455,6 +1455,30 @@ def _hero_retreat_menu(screen, mem, cur):
     return [pad('a')]
 
 
+# A summon this many times our HP outlasts the general: チキータ dealt 332 for 35.
+SUMMON_RETREAT_HP_RATIO = 6
+
+
+def _summon_retreat(screen, mem, battle, enemy_monsters, *, boss_fight, empty_egg, cards_left):
+    """Leave an enemy summon that a retreat-approved attacker can only lose to.
+
+    g1841 2026-12-25 17:58: チキータ 37, egg and cards spent, attacked マルガリータ's
+    キングエッグマン 999 for 2.5 minutes until she died. This turn never looked at
+    the retreat row, although it is the fifth row of the same command list.
+    ``_hero_retreat_menu`` walks down to it and confirms only the exact row.
+    """
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    hp = battle.get('ally_hp') if isinstance(battle, dict) else None
+    if (not rta_chart.enabled() or type(hp) is not int or hp <= 0 or boss_fight or cards_left
+            or battle.get('side') != 'attack' or _retreat_forbidden(mem, battle)
+            or not (empty_egg or 'たまごをつかう' not in (screen.text or ''))
+            or len(enemy_monsters) != 1 or enemy_monsters[0].name in MELEE_ONLY_SUMMONS
+            or enemy_monsters[0].hp <= hp * SUMMON_RETREAT_HP_RATIO):
+        return None
+    battle['egg_retreat_needed'] = True
+    return _hero_retreat_menu(screen, mem, battle)
+
+
 RESCUE_RECLOSE_WAIT = 3     # observations a spent rescue menu may stay open
 RESCUE_RECLOSE_LIMIT = 6    # extra closing Bs per battle
 
@@ -6373,6 +6397,11 @@ def egg_battle_step(screen: Screen, mem):
         # たまごを温存している間は、まず白兵で戦う (退却しない)。
         # Owner 2026-11-23: retreat is banned; with no card the summon turn
         # attacks instead of probing the retreat menu.
+        # Owner 2026-12-25: the approved generals leave instead.
+        leaving = _summon_retreat(screen, mem, battle, enemy_monsters, boss_fight=boss_fight,
+                                  empty_egg=empty_egg, cards_left=cards_left)
+        if leaving is not None:
+            return leaving
         # g508: after Excalibur fell, stale general HP82 concealed the
         # wounded Venus while blind A kept choosing the weakest attack.
         # Fierce attack adds lost HP to damage, but can miss/lose initiative;
