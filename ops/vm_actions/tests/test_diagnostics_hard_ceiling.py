@@ -186,11 +186,11 @@ class HardCeilingTests(unittest.TestCase):
 
     def test_ab_rejection_streak_survives_the_hard_ceiling(self):
         # The counter gates the next WILDCARD trial and must not disappear with
-        # ``corners`` or the largest-first fallback. It is the largest
-        # non-exempt section here, so a missing _HARD_KEEP entry would drop it
-        # before the tiny slices.
+        # ``corners`` or the largest-first fallback. The probe padding makes it
+        # larger than every filler slice, so without the _HARD_KEEP entry the
+        # fallback would drop it first.
         streak = {"present": True, "readable": True, "streak": 3,
-                  "age_sec": 12}
+                  "age_sec": 12, "test_padding": "x" * 400}
         payload = production_scale_payload(
             corners={"state_dir_found": True,
                      "rotation_evidence": {"corners": [
@@ -199,8 +199,9 @@ class HardCeilingTests(unittest.TestCase):
                      ]}},
             ab_rejection_streak=streak,
         )
-        for index in range(1500):
-            payload[f"slice_{index:04d}"] = {"p": "x" * 30}
+        # Each slice must exceed the omission stub, or dropping it saves nothing.
+        for index in range(400):
+            payload[f"slice_{index:04d}"] = {"p": "x" * 200}
         before = len(json.dumps(payload, sort_keys=True,
                                 ensure_ascii=False).encode("utf-8"))
         self.assertGreater(before, self.module.HARD_JSON_BYTES)
