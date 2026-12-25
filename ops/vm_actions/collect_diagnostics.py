@@ -722,6 +722,14 @@ SOREN_DEADLINE_INCIDENT_DETAIL_MAX_AGE_SEC = 86400
 SOREN_DEADLINE_MAX_PIECES = 80
 SOREN_DEADLINE_PIECE_FIELDS = ["index", "type", "x", "y", "r"]
 SOREN_DEADLINE_INCIDENT_ID_RE = re.compile(r"soren-deadline-[0-9a-f]{8,64}\Z")
+SOREN_DEADLINE_SAFETY_OVERRIDE_TOKEN = "RUNTIME_DEADLINE_SAFETY_OVERRIDE"
+SOREN_DEADLINE_HISTORY_NAME_RE = re.compile(r"[0-9]{8}_[0-9]{6}_score[0-9]{1,9}\.jsonl\Z")
+SOREN_DEADLINE_HISTORY_SCAN_MAX_FILES = 16
+SOREN_DEADLINE_HISTORY_SCAN_FILE_BYTES = 4 * 1024 * 1024
+SOREN_DEADLINE_HISTORY_SCAN_TOTAL_BYTES = 24 * 1024 * 1024
+SOREN_DEADLINE_HISTORY_SCAN_BEFORE_SEC = 900
+SOREN_DEADLINE_HISTORY_SCAN_AFTER_SEC = 4 * 3600
+SOREN_DEADLINE_HISTORY_SCAN_MAX_LINES = 1200
 
 
 SOREN_RESIDUAL_TIMEOUT_SECONDS = 8
@@ -899,6 +907,12 @@ def _project_soren_deadline_incident(record, now):
     safety_override = event.get("decision_had_safety_override")
     if type(safety_override) is bool:
         out["decision_had_safety_override"] = safety_override
+    elif isinstance(event.get("decision_reason"), str) and SOREN_DEADLINE_SAFETY_OVERRIDE_TOKEN in event.get("decision_reason"):
+        # Older incidents predate the explicit boolean.  A positive token in
+        # the copied reason is enough to prove that enforcement fired, while
+        # absence is not evidence either way because merge policy may rewrite
+        # the final reason.  Negative evidence requires the history rescan.
+        out["decision_had_safety_override"] = True
     for source_key, output_key in (("actual_new_piece", "actual_new_piece"),
                                    ("chosen_estimate", "chosen_estimate"),
                                    ("best_lower_alternative", "best_lower_alternative"),
@@ -912,6 +926,200 @@ def _project_soren_deadline_incident(record, now):
     if prev_truncated or curr_truncated:
         out["pieces_truncated"] = True
     return out
+
+
+def _deadline_history_safety_override(record):
+    """Fixed boolean from one raw history row; the row itself is never projected."""
+    if not isinstance(record, dict):
+        return False
+    explicit = record.get("decision_had_safety_override")
+    if type(explicit) is bool:
+        return explicit
+    reason = record.get("decision_reason")
+    if isinstance(reason, str) and SOREN_DEADLINE_SAFETY_OVERRIDE_TOKEN in reason:
+        return True
+    trace = record.get("merge_opportunity_trace")
+    if not isinstance(trace, dict):
+        return False
+    from_reason = trace.get("from_reason")
+    return isinstance(from_reason, str) and SOREN_DEADLINE_SAFETY_OVERRIDE_TOKEN in from_reason
+
+
+def _deadline_history_piece_signature(rows):
+    signature = []
+    if not isinstance(rows, list):
+        return None
+    for row in rows:
+        if isinstance(row, dict):
+            piece_type = row.get("type")
+            x = row.get("x")
+            y = row.get("y")
+            radius = row.get("r")
+        elif isinstance(row, list) and len(row) >= 5:
+            _index, piece_type, x, y, radius = row[:5]
+        else:
+            continue
+        x = _finite_number(x)
+        y = _finite_number(y)
+        radius = _finite_number(radius)
+        if type(piece_type) is not int or x is None or y is None or radius is None:
+            continue
+        signature.append((piece_type, round(x, 2), round(y, 2), round(radius, 2)))
+    return sorted(signature)
+
+
+def _deadline_history_incident_match(incident, record):
+    if not isinstance(incident, dict) or not isinstance(record, dict):
+        return False
+    turn = incident.get("turn")
+    score = incident.get("score")
+    decision_x = incident.get("decision_x")
+    if type(turn) is not int or type(score) is not int:
+        return False
+    if type(decision_x) not in (int, float) or not math.isfinite(float(decision_x)):
+        return False
+    if type(record.get("turn")) is not int or type(record.get("score")) is not int:
+        return False
+    if record.get("turn") != turn or record.get("score") != score:
+        return False
+    record_x = _finite_number(record.get("decision_x"))
+    if record_x is None or abs(record_x - float(decision_x)) > 0.0015:
+        return False
+    expected_count = incident.get("prev_piece_count")
+    snapshot = record.get("state_snapshot")
+    record_pieces = snapshot.get("pieces") if isinstance(snapshot, dict) else None
+    if type(expected_count) is int:
+        record_count = record.get("piece_count")
+        if type(record_count) is not int:
+            record_count = len(record_pieces) if isinstance(record_pieces, list) else None
+        if record_count != expected_count:
+            return False
+    incident_rows = incident.get("prev_pieces")
+    if isinstance(incident_rows, list) and incident_rows and isinstance(record_pieces, list):
+        if _deadline_history_piece_signature(incident_rows) != _deadline_history_piece_signature(record_pieces):
+            return False
+    return True
+
+
+def _deadline_history_line_may_match(line, incident):
+    turn = incident.get("turn")
+    score = incident.get("score")
+    if type(turn) is not int or type(score) is not int:
+        return False
+    return (
+        (f'"turn": {turn}' in line or f'"turn":{turn}' in line)
+        and (f'"score": {score}' in line or f'"score":{score}' in line)
+    )
+
+
+def _deadline_history_candidate_files(soren, incidents):
+    history_dir = Path(soren) / "game_history"
+    created_values = [
+        float(incident["created_at"])
+        for incident in incidents
+        if type(incident.get("created_at")) is int
+    ]
+    if not created_values:
+        return []
+    candidates = []
+
+    def consider(path, mtime):
+        if any(
+            created - SOREN_DEADLINE_HISTORY_SCAN_BEFORE_SEC <= mtime <= created + SOREN_DEADLINE_HISTORY_SCAN_AFTER_SEC
+            for created in created_values
+        ):
+            candidates.append((mtime, path))
+
+    try:
+        latest = history_dir / "latest.jsonl"
+        if latest.is_file() and not latest.is_symlink():
+            try:
+                candidates.append((latest.stat().st_mtime, latest))
+            except OSError:
+                pass
+        with os.scandir(history_dir) as entries:
+            for entry in entries:
+                try:
+                    if not entry.is_file(follow_symlinks=False) or entry.is_symlink():
+                        continue
+                    if not SOREN_DEADLINE_HISTORY_NAME_RE.fullmatch(entry.name):
+                        continue
+                    info = entry.stat(follow_symlinks=False)
+                    consider(Path(entry.path), info.st_mtime)
+                except OSError:
+                    pass
+    except OSError:
+        return []
+
+    def distance(item):
+        mtime, _path = item
+        return min(abs(mtime - created) for created in created_values)
+
+    candidates.sort(key=lambda item: (distance(item), item[0]))
+    paths = []
+    seen = set()
+    for _mtime, path in candidates:
+        key = str(path)
+        if key in seen:
+            continue
+        seen.add(key)
+        paths.append(path)
+    return paths[:SOREN_DEADLINE_HISTORY_SCAN_MAX_FILES]
+
+
+def _apply_deadline_history_safety_overrides(soren, incidents):
+    """Backfill old incidents from local history using fixed booleans only.
+
+    Incident audit rows intentionally omit the merge trace, so their copied
+    final reason cannot prove a negative.  This read-only rescan matches the
+    numeric turn/score/x/piece-count tuple in bounded game-history files and
+    uses the same two reason locations as the upstream monitor.  Raw rows,
+    paths, filenames, reason text, and trace text never enter diagnostics.
+    """
+    pending = []
+    for index, incident in enumerate(incidents):
+        if type(incident.get("decision_had_safety_override")) is bool:
+            continue
+        if type(incident.get("turn")) is int and type(incident.get("score")) is int:
+            pending.append(index)
+    if not pending:
+        return
+
+    files = _deadline_history_candidate_files(
+        soren, [incidents[index] for index in pending])
+    matches = {index: set() for index in pending}
+    total_bytes = 0
+    for path in files:
+        try:
+            size = path.stat().st_size
+        except OSError:
+            continue
+        if total_bytes + min(size, SOREN_DEADLINE_HISTORY_SCAN_FILE_BYTES) > SOREN_DEADLINE_HISTORY_SCAN_TOTAL_BYTES:
+            break
+        total_bytes += min(size, SOREN_DEADLINE_HISTORY_SCAN_FILE_BYTES)
+        lines = _read_jsonl_tail_lines(
+            path, SOREN_DEADLINE_HISTORY_SCAN_FILE_BYTES,
+            SOREN_DEADLINE_HISTORY_SCAN_MAX_LINES)
+        for line in lines:
+            candidate_indexes = [
+                index for index in pending
+                if len(matches[index]) < 2 and _deadline_history_line_may_match(line, incidents[index])
+            ]
+            if not candidate_indexes:
+                continue
+            try:
+                record = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(record, dict):
+                continue
+            for index in candidate_indexes:
+                if _deadline_history_incident_match(incidents[index], record):
+                    matches[index].add(_deadline_history_safety_override(record))
+
+    for index, values in matches.items():
+        if len(values) == 1:
+            incidents[index]["decision_had_safety_override"] = next(iter(values))
 
 
 def _recent_soren_deadline_incidents(audit_dir, now):
@@ -1172,6 +1380,7 @@ def _collect_soren_deadline_audit(soren, now):
     result["latest_incident_status"] = incident_status
     result["audit_log_tail_lines"] = min(tail_lines, SOREN_DEADLINE_AUDIT_TAIL_LINES)
     if incidents:
+        _apply_deadline_history_safety_overrides(soren, incidents)
         result["latest_incident"] = incidents[0]
         if len(incidents) > 1:
             result["recent_incidents"] = incidents[1:]
