@@ -61,6 +61,23 @@ def _aimed_probe(mem, target, step, exact_cell=None):
             'aimed_probe_cell': (list(cell) if cell is not None else None)}
 
 
+def _departure_after_recall(mem):
+    """The sortie's own A was requested after the recall's A.
+
+    The two waited on each other (g1841 2026-12-25 16:58-17:08): a defense cut
+    グレイ's recall proof, every later departure stopped that proof, and the open
+    recall hid each departure, so its order stayed pending and undeliverable
+    while the map only waited.
+    """
+    request, recall = _flow(mem).get('departure_request'), _flow(mem).get('recall')
+    attempt = _flow(mem).get('sortie_attempt')
+    if not all(isinstance(row, dict) for row in (request, recall, attempt)):
+        return False
+    ticks = request.get('requested_tick'), recall.get('requested_tick')
+    return (request.get('step') == attempt.get('step')
+            and all(type(tick) is int for tick in ticks) and ticks[0] > ticks[1])
+
+
 def observe_sortie_transition(screen, mem, previous_kind=None):
     """An interrupted target cursor is a possible departure, never a retry.
 
@@ -73,7 +90,7 @@ def observe_sortie_transition(screen, mem, previous_kind=None):
     # A recall destination picker belongs to the recall, not to an active
     # chart sortie's interrupted target selection.
     if ((_flow(mem).get('recall') or {}).get('stage') == RecallStage.DEST
-                                                        or is_awaiting_dispatch(mem)):
+            or (is_awaiting_dispatch(mem) and not _departure_after_recall(mem))):
         return
     order = _order(mem)
     attempt = _flow(mem).get('sortie_attempt')
