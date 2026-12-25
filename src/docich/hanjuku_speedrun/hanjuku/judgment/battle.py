@@ -3056,6 +3056,10 @@ def _winning_trade(cur):
             and hp * 2 > worst * 3 and enemy * lost * 10 <= hp * dealt * 6)
 
 
+EGGLESS_TRIAL_MIN_HP = 25
+EGGLESS_TRIAL_RATIO_TENTHS = 5
+
+
 def _even_eggless_melee(cur):
     """Level with an enemy who has no egg, and still healthy: fight first.
 
@@ -3063,6 +3067,10 @@ def _even_eggless_melee(cur):
     seconds into a defence, before a single exchange, only for the raw HP gap.
     Without an enemy egg there is nothing to forestall, and our egg stays
     available: 30% lost, a burst or the critical HP opens the menu as before.
+
+    Owner 2026-12-25: the same goes for a general worn by an earlier fight
+    (g1841 チキータ 37/74x15 vs キール 65x12). An exchange costs him 5-10 HP, so
+    above ``EGGLESS_TRIAL_MIN_HP`` the egg can still follow a losing melee.
     """
     from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
     hp = cur.get('ally_hp')
@@ -3070,7 +3078,8 @@ def _even_eggless_melee(cur):
     if (not rta_chart.enabled() or cur.get('ally') in (NAME, 'しゅじんこう', 'しじんこう')
             or any(type(n) is not int or n <= 0 for n in (hp, cur.get('enemy_hp'), maximum))
             or hp <= GENERAL_CRITICAL_RETREAT_HP
-            or hp * 10 <= maximum * EARLY_RESOURCE_RESCUE_REMAINING_TENTHS
+            or hp < EGGLESS_TRIAL_MIN_HP
+            and hp * 10 <= maximum * EARLY_RESOURCE_RESCUE_REMAINING_TENTHS
             or enemy_egg_triggers(cur.get('enemy')).has_egg is not False or cur.get('enemy_panel_egg_seen') is True
             or cur.get('card_hp_unread') or cur.get('card_context_unclassified') or cur.get('event_duel')
             or cur.get('egg_battle') or cur.get('card_summon_observed') or cur.get('enemy_transform_observed')
@@ -3080,7 +3089,8 @@ def _even_eggless_melee(cur):
         return False
     balance = _melee_balance(cur)
     ours, theirs = balance['ally_melee_score'], balance['enemy_melee_score']
-    return ours is not None and theirs is not None and ours * 10 >= theirs * EVEN_MELEE_RATIO_TENTHS
+    ratio = EGGLESS_TRIAL_RATIO_TENTHS if hp >= EGGLESS_TRIAL_MIN_HP else EVEN_MELEE_RATIO_TENTHS
+    return ours is not None and theirs is not None and ours * 10 >= theirs * ratio
 
 
 DEFENSE_TRIAL_REMAINING_TENTHS = 6   # of max HP; below it our egg is chosen as before
