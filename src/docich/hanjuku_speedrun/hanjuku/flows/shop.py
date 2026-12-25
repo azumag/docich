@@ -1430,6 +1430,9 @@ def discharge_step(screen: Screen, mem, frame=None):
             return []
         failed = {n for n in (state.get('failed_targets') or []) if isinstance(n, str)}
         candidates = [n for n in scan if n not in failed] if failed else scan
+        from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+        # A dismissed general may serve the enemy next; those with the eggs we keep go last.
+        candidates = [n for n in candidates if not rta_chart.kept(n)] or candidates
         target, evidence = weakest_general(candidates)
         if target is None:
             if not state.get('unresolved'):

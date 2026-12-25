@@ -7,7 +7,7 @@ def _state(left):
     castles = [c for c in chart.CASTLE_NAMES[10] if c != 'ボス']
     garrison = {c: [name] for c, name in zip(
         castles, ('どうし', 'シュガー', 'ソーピニヨン', 'ヘーゼル', 'キャラウェイ', 'アポロン', 'ヘスティア', 'マスカット', 'アテナ'))}
-    garrison['アルマムーン'] = ['どうし', 'ピオーネ', 'ヘルメス', 'ランプータン', 'アンディーブ']
+    garrison['アルマムーン'] = ['どうし', 'ピオーネ', 'ヘルメス', 'カシュー', 'アンディーブ']
     captured = [c for c in castles if c not in left and c != 'アルマムーン']
     return {'chapter': 10, 'month': '11-12', 'tick': 100, '_records': [],
             'captured': captured, 'lost': [], 'orders': {},
@@ -37,7 +37,7 @@ def test_everybody_spare_gathers_for_the_boss(monkeypatch):
     monkeypatch.setenv('DOCICH_HANJUKU_RTA_CHART', '1')
     mem = _state(())
     mem['rta_boss_open'] = 10
-    mem['garrison'].update({'アルマムーン': ['どうし'], 'ジュアム': ['セミヨン', 'レモン', 'ランプータン'],
+    mem['garrison'].update({'アルマムーン': ['どうし'], 'ジュアム': ['セミヨン', 'レモン', 'カシュー'],
                             'ファルゲ': ['キャラウェイ', 'アンディーブ']})
     relays = [o for o in replan.interim_candidates(mem).values()
               if str(o.get('note')).startswith('チャート10-relay')]

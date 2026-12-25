@@ -170,7 +170,7 @@ def test_the_hero_is_not_left_alone_at_home_in_the_last_chapters():
 
 def test_chapter_eleven_fills_the_hub_and_sends_several_armies_from_it():
     home = {'アルマムーン': ['どうし', 'ドリアン', 'ブラウニー', 'バジル', 'リースリング', 'カペリーニ'],
-            'タタール': ['ヘラ', 'シナモン', 'マスカット', 'チコリ', 'ブリー', 'キッシュ']}
+            'タタール': ['ヘラ', 'シナモン', 'マスカット', 'チコリ', 'カシュー', 'キッシュ']}
     mem = memory(chapter=11, captured=['タタール', 'タプロベイン', 'チリベット', 'ゴンダル', 'マランマ', 'ジャンセニア'])
     hub = {'step': 'h', 'general': 'どうし', 'source': 'アルマムーン', 'target': 'タタール', 'purpose': 'move',
            'hero_hub_move': True, 'cards': [], 'after': None, 'note': ''}

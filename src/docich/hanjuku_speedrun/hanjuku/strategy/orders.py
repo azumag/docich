@@ -62,7 +62,9 @@ def _hero_alternatives(mem, names):
     if not names or len(names) != len(set(names)):
         return []
     unavailable = _en_route(mem)[0] | set(_world(mem).get('general_location_unknown') or ())
-    return [g for g in names if g != NAME and general_max_hp(g) is not None and g not in unavailable]
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    return [g for g in names if g != NAME and general_max_hp(g) is not None and g not in unavailable
+            and not rta_chart.kept(g)]
 
 
 def _sortie_key(mem, name, *, weakest_first=False, index=0):
