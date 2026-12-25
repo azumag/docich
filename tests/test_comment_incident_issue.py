@@ -82,13 +82,24 @@ def test_partial_event_id_list_is_not_misattributed():
     assert all("a" * 32 not in item.body for item in built)
 
 
-def test_body_never_contains_the_viewer_handle_or_comment_by_default():
-    built = ii.reports([row("画面が固まって返信も出ない")], source="twitch", now=1_800_000_000)
+def test_body_quotes_the_report_but_never_a_handle_or_contact_by_default():
+    built = ii.reports([row("viewer_secret です。画面が固まって返信も出ない @other_viewer も同じ "
+                            "a.b@example.com 090-1234-5678")],
+                       source="twitch", now=1_800_000_000)
     body = built[0].body
-    assert "viewer_secret" not in body
-    assert "画面が固まって" not in body
+    for private in ("viewer_secret", "other_viewer", "a.b@example.com", "090-1234-5678"):
+        assert private not in body
+    assert "画面が固まって返信も出ない" in body
+    assert body.index("### 視聴者の報告") < body.index("### 何を直せばいいか")
     assert f"fingerprint={built[0].fingerprint}" in body
     assert "audio" not in built[0].symptom
+
+
+def test_comment_can_be_withheld():
+    body = ii.reports([row("画面が固まって返信も出ない")], source="twitch",
+                      now=1_800_000_000, text_mode="none")[0].body
+    assert "画面が固まって" not in body
+    assert "本文は掲載していません" in body
 
 
 def test_body_states_what_to_fix_for_each_symptom():
@@ -114,10 +125,10 @@ def test_symptom_guidance_is_present_even_when_optional_text_is_withheld(
     assert "### 動作ログ" not in body
 
 
-def test_redacted_text_mode_is_opt_in_and_masks_secrets():
+def test_redacted_text_mode_masks_secrets():
     secret = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
     plain = ii.reports([row(f"画面が固まった token={secret}")],
-                       source="twitch", now=1_800_000_000)[0].body
+                       source="twitch", now=1_800_000_000, text_mode="none")[0].body
     assert secret not in plain
     assert "token=<redacted>" not in plain
     shown = ii.reports([row(f"画面が固まった token={secret}")], source="twitch",
@@ -155,8 +166,9 @@ def test_redacted_text_is_bounded_and_cannot_close_the_fence():
     text = "```" + "あ" * (ii.MAX_COMMENT_CHARS * 2)
     body = ii.reports([row(text)], source="twitch", now=1_800_000_000,
                       text_mode="redacted")[0].body
-    assert "'''" in body
-    assert body.count("```") == 2
+    quoted = body.split("### 何を直せばいいか")[0]
+    assert "'''" in quoted
+    assert quoted.count("```") == 2
     assert "あ" * (ii.MAX_COMMENT_CHARS + 1) not in body
 
 
@@ -308,9 +320,15 @@ def test_operation_log_is_included_bounded_and_fence_safe(tmp_path):
     body = gh.created[0]["body"]
     assert "### 動作ログ（検出時点の固定要約）" in body
     assert "captured_at: test\n[operations]" in body
-    assert "```\n\n" not in body
-    assert body.count("```") == 2
+    section = body.split("### 動作ログ（検出時点の固定要約）")[1]
+    assert section.count("```") == 2
     assert "あ" * (ii.MAX_OPERATION_CHARS + 1) not in body
+
+
+def test_operation_log_drops_reply_prompt_instructions():
+    kept = ii._operation_log("- いまのメイン画面: nethack\n- 返答の話題はメイン画面に合わせる\n"
+                             "- 【半熟英雄BOTの仕組み】説明\n  ・細目\n- 作業中バナー: 出ていない")
+    assert kept == "- いまのメイン画面: nethack\n- 作業中バナー: 出ていない"
 
 
 def test_operation_log_is_withheld_when_pre_post_scan_is_not_clean(tmp_path, monkeypatch):
@@ -487,7 +505,9 @@ def test_comment_path_files_after_diag_ingestion_and_is_enabled_by_default():
     assert ingest < call
     assert "COMMENT_BUG_ISSUE_ENABLED:-1" in text
     assert 'COMMENT_CLASSIFIER_BACKEND:-}" = "jev"' in text
-    assert "COMMENT_BUG_ISSUE_TEXT_MODE:-none" in text
+    assert "COMMENT_BUG_ISSUE_TEXT_MODE:-redacted" in text
+    assert "--game-switch-file" in text
+    assert "--diagnostics-root" in text
     assert "--screenshot-file" in text
     assert "--operations-file" in text
     assert "comment_bug_issue_evidence" in text

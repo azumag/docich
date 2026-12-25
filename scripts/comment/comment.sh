@@ -2556,10 +2556,10 @@ PY
 
 # Jevが stream_bug_report (配信・コーナーの挙動に問題あり) と判定したコメントを
 # 重複排除つきのGitHub Issueにする。Jev backend選択時は既定で有効
-# (COMMENT_BUG_ISSUE_ENABLED=0 で無効化できる)。生の本文と視聴者名は既定でIssueへ
-# 書かず、診断eventのidだけを残す(本文を載せるのは
-# COMMENT_BUG_ISSUE_TEXT_MODE=redacted の明示指定時だけで、その場合も秘密情報を
-# 伏字にする)。fail-open: 失敗してもコメント処理は止めない。
+# (COMMENT_BUG_ISSUE_ENABLED=0 で無効化できる)。視聴者名は書かず、本文は秘密情報・
+# URL・連絡先を伏字にして引用する(VMに入れないエージェントが何を直すか判断できる
+# ようにするため。COMMENT_BUG_ISSUE_TEXT_MODE=none で非掲載)。起票後、読み取り専用の
+# 診断要約を切り離したプロセスがIssueコメントへ追記する。fail-open: 失敗してもコメント処理は止めない。
 _file_stream_bug_issues_from_classification() {
 	local classification_json="$1" source="${2:-unknown}" batch_hash="${3:-}" event_ids="${4:-}"
 	[ -n "$classification_json" ] || return 0
@@ -2572,7 +2572,7 @@ _file_stream_bug_issues_from_classification() {
 	command -v gh >/dev/null 2>&1 || return 0
 	local helper="$_COMMENT_DOCICH_ROOT/src/docich/comment_classifier/incident_issue.py"
 	[ -f "$helper" ] || return 0
-	local text_mode="${COMMENT_BUG_ISSUE_TEXT_MODE:-none}"
+	local text_mode="${COMMENT_BUG_ISSUE_TEXT_MODE:-redacted}"
 	case "$text_mode" in
 	none | redacted) ;;
 	*) text_mode=none ;;
@@ -2589,7 +2589,9 @@ _file_stream_bug_issues_from_classification() {
 		--repo "${COMMENT_BUG_ISSUE_REPO:-azumag/docich}" \
 		--state-dir "${COMMENT_BUG_ISSUE_STATE_DIR:-tmp/state/comment_bug_issues}" \
 		--text-mode "$text_mode" --screenshot-file "$screenshot_file" \
-		--operations-file "$operations_file" --evidence-dir "$evidence_dir" 2>/dev/null) || true
+		--operations-file "$operations_file" --evidence-dir "$evidence_dir" \
+		--game-switch-file "${DOCICH_GAME_SWITCH_CANONICAL_FILE:-${_COMMENT_DOCICH_ROOT}/run-soren-live/game_switch.json}" \
+		--diagnostics-root "${ELOOP_LIB_DIR:-$PWD}" 2>/dev/null) || true
 	case "$summary" in
 	'' | *'"status": "no_reports"'* | *'"status": "invalid_input"'*) ;;
 	*) log "[COMMENT] 配信不具合のissue起票: ${summary:0:500}" ;;
