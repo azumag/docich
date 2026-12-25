@@ -93,7 +93,7 @@ const olderEvidenceMove = {
 };
 
 test("v40 does not send the king onto a high-exposure evidence square outside check", () => {
-  assert.equal(BRAIN_VERSION, "tsuitate-brain-v46");
+  assert.equal(BRAIN_VERSION, "tsuitate-brain-v47");
   const choice = chooseMove(exposedKingRecapture, { profile, seed: "fixture:king-recapture-exposure" });
   assert.equal(choice.usi, "B*3a");
   assert.notEqual(choice.usi, "6b5c");

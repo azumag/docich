@@ -35,7 +35,7 @@ function state(rayEvidenceAge, destinationEvidenceAge = 0) {
 }
 
 test("v37 crosses an older check-time ray only toward strictly fresher evidence", () => {
-  assert.equal(BRAIN_VERSION, "tsuitate-brain-v46");
+  assert.equal(BRAIN_VERSION, "tsuitate-brain-v47");
   for (const age of [3, 4]) {
     const choice = chooseMove(state(age, 0), { profile, seed: "fixture:50", recentMoves });
     assert.equal(choice.usi, "4i4b");

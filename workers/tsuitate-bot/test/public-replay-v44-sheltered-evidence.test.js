@@ -49,7 +49,7 @@ const recentMoves = ["4i5h", "5g5f", "5f5e", "5e5d", "5d5c+", "P*5f", "5h5g", "6
 const pastFoulMoves = ["P*5b", "5h6h", "5h4h", "5i4h", "5h6h", "7h8i", "5h6i", "5h4h", "5h6h"];
 
 test("v44 prefers an equally covered sheltered king over an exposed evidence capture on the final attempt", () => {
-  assert.equal(BRAIN_VERSION, "tsuitate-brain-v46");
+  assert.equal(BRAIN_VERSION, "tsuitate-brain-v47");
   const choice = chooseMove(terminalState, {
     profile,
     seed: "fixture:v44-sheltered-final-evidence",

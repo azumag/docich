@@ -87,7 +87,7 @@ const coveredKingOptions = {
 };
 
 test("v46 keeps a same-turn short ray prefix ahead of the final king fallback", () => {
-  assert.equal(BRAIN_VERSION, "tsuitate-brain-v46");
+  assert.equal(BRAIN_VERSION, "tsuitate-brain-v47");
   const choice = chooseMove(shortRayState, shortRayOptions);
   assert.equal(choice.usi, "5a4a");
   assert.notEqual(choice.usi, "3b4b");
@@ -95,7 +95,7 @@ test("v46 keeps a same-turn short ray prefix ahead of the final king fallback", 
 });
 
 test("v46 uses the final king fallback when a fully covered escape exists", () => {
-  assert.equal(BRAIN_VERSION, "tsuitate-brain-v46");
+  assert.equal(BRAIN_VERSION, "tsuitate-brain-v47");
   const choice = chooseMove(coveredKingState, coveredKingOptions);
   assert.equal(choice.usi, "6i7i");
   assert.notEqual(choice.usi, "6h5h");

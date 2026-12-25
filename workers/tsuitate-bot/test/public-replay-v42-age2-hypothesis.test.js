@@ -56,7 +56,7 @@ const recentMoves = [
 const pastFoulMoves = ["7h7g", "7i8i", "4g5h", "2h4h", "6i5h", "5i6h", "6i4g", "3i2h", "1h2i"];
 
 test("v42 lets adjacent age-2 evidence inform the final king fallback", () => {
-  assert.equal(BRAIN_VERSION, "tsuitate-brain-v46");
+  assert.equal(BRAIN_VERSION, "tsuitate-brain-v47");
   const choice = chooseMove(age2Terminal, {
     profile,
     seed: "fixture:v42-age2-terminal",

@@ -1,7 +1,7 @@
 /** Site-independent, visible-information-only Tsuitate move selection. */
 // Keep src/docich/tsuitate_brain_changelog.json contiguous: the broadcast
 // corner speaks only complete reviewed version-to-version strategy summaries.
-export const BRAIN_VERSION = "tsuitate-brain-v46";
+export const BRAIN_VERSION = "tsuitate-brain-v47";
 const ROLES = new Set(["P", "L", "N", "S", "G", "B", "R", "K", "+P", "+L", "+N", "+S", "+B", "+R"]);
 const HAND_ROLES = ["P", "L", "N", "S", "G", "B", "R"];
 const HAND_LIMITS = { P: 18, L: 4, N: 4, S: 4, G: 4, B: 2, R: 2 };
@@ -47,6 +47,8 @@ const CHECK_HYPOTHESIS_MIN_ATTEMPT_BUDGET = 2;
 const LOW_RISK_KING_PROBE_LIMIT = 15;
 const FRESH_EVIDENCE_HYPOTHESIS_WEIGHT = 100;
 const DISTANT_CHECK_HYPOTHESIS_WEIGHT = 0;
+const EARLY_DISTANT_CHECK_HYPOTHESIS_WEIGHT = 0.02;
+const EARLY_DISTANT_CHECK_MIN_ATTEMPT_BUDGET = 3;
 const DISTANT_AGE2_EVIDENCE_HYPOTHESIS_WEIGHT = 0.2;
 const FRESH_EVIDENCE_DISTANT_HYPOTHESIS_WEIGHT = 0.1;
 const FRESH_EVIDENCE_ESCAPE_WEIGHT = 5;
@@ -487,6 +489,8 @@ function hypContext(observation) {
   const evidenceAge = new Map(observation.knownEnemies.map((item) => [item.square, item.age]));
   return { king: kings.length === 1 ? kings[0].square : null, own,
     occupied: new Set([...own, ...freshEnemies]), evidenceAge,
+    earlyDistant: Number.isInteger(observation.attemptBudget)
+      && observation.attemptBudget >= EARLY_DISTANT_CHECK_MIN_ATTEMPT_BUDGET,
     enemyForward: observation.color === "b" ? 1 : -1 };
 }
 
@@ -545,7 +549,8 @@ function hypWeight(piece, king, context, useDistantAge2Evidence = false) {
   const feedbackWeight = context?.hypothesisFeedback?.get(piece) ?? 1;
   const freshEvidence = evidenceAge === 0;
   const distantEvidenceWeight = useDistantAge2Evidence && evidenceAge === 2
-    ? DISTANT_AGE2_EVIDENCE_HYPOTHESIS_WEIGHT : DISTANT_CHECK_HYPOTHESIS_WEIGHT;
+    ? DISTANT_AGE2_EVIDENCE_HYPOTHESIS_WEIGHT
+    : (context?.earlyDistant ? EARLY_DISTANT_CHECK_HYPOTHESIS_WEIGHT : DISTANT_CHECK_HYPOTHESIS_WEIGHT);
   return evidenceWeight * (distance === 1 ? 1 : freshEvidence ? FRESH_EVIDENCE_DISTANT_HYPOTHESIS_WEIGHT : distantEvidenceWeight)
     * feedbackWeight;
 }
