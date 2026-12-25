@@ -2452,6 +2452,10 @@ CURSOR_CARD_DOWNS = 12          # rows walked past empty or over-cap cards befor
 CARD_PICK_RELEASE_MS = 150      # released interval so a batched card pick reads as a distinct A
 
 
+MOVE_CARD_SPARE = 20            # a move takes the nearest card held in this number, scarce ones stay
+MOVE_CARD_TRIES = 4             # cursor moves toward such a card before the list is closed
+
+
 def _cursor_order_cards(order, mem) -> bool:
     """Chapter 9 picks cards from the top of the list (owner 2026-11-11)."""
     return (chart.cursor_order_sortie(mem.get('chapter')) and not _is_boss_order(order, mem)
@@ -2459,6 +2463,56 @@ def _cursor_order_cards(order, mem) -> bool:
             and order.get('purpose') != 'move'
             and order.get('corridor_strong_kit') is not True
             and (_plan_region(mem).get('orders') or {}).get(order['step']) != 'launched_unconfirmed')
+
+
+def _move_takes_any_cards(order, mem) -> bool:
+    """A speedrun move between own castles picks cards from what is on screen.
+
+    Owner 2026-12-25: 自城への移動なのに切り札そんな厳選する必要なさそう. g1841
+    21:52:48-21:53:05: マカデミア spent 17 seconds scrolling for クースカン,
+    キャトルミュー and フットバース to walk to ヘリオポリス.
+    """
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    return (order.get('purpose') == 'move' and rta_chart.enabled()
+            and not _is_boss_order(order, mem) and not _strict_boss_cards(order, mem)
+            and (_plan_region(mem).get('orders') or {}).get(order['step']) != 'launched_unconfirmed')
+
+
+def _move_card_step(screen, mem, order, inventory, picked):
+    """Fill the free slots with the nearest visible card held in plenty.
+
+    A scarce card stays for the fights, unless the screen shows nothing else;
+    then the one held most goes. With no usable row on screen the list is closed:
+    three slots are not worth a search on a road between own castles.
+    """
+    from docich.hanjuku_speedrun.hanjuku.strategy.kit import ENEMY_EGG_CARD_ID_SUM
+    step, need = order['step'], inventory['remaining']
+    general = _sortie_general(order, mem)
+    total = sum(CARD_IDS.get(card, 0) for card in picked)
+    downs = mem.setdefault('cursor_card_downs', {})
+    rows = sorted(inventory['rows'], key=lambda r: r['y'])
+    at = next((i for i, r in enumerate(rows) if r['y'] == inventory['selected_y']), None)
+    fits = [i for i, r in enumerate(rows)
+            if need > 0 and r['stock'] >= need and r['card'] in CARD_IDS
+            and r['card'] not in reference.BOSS_ONLY_CARDS
+            and r['card'] not in reference.AUTO_CARRY_EXCLUDED_CARDS
+            and reference.card_carry_allowed(r['card'], general)
+            and total + need * CARD_IDS[r['card']] < ENEMY_EGG_CARD_ID_SUM]
+    fits = ([i for i in fits if rows[i]['stock'] >= MOVE_CARD_SPARE]
+            or sorted(fits, key=lambda i: -rows[i]['stock'])[:1])
+    if at is None or at in fits or not fits or int(downs.get(step) or 0) >= MOVE_CARD_TRIES:
+        if at is not None and at not in fits:
+            for key in ('strong_card_kit', 'dropper_card_kit', 'rare_card_kit'):
+                (mem.get(key) or {}).pop(step, None)
+            _plan_region(mem).setdefault('card_override', {})[step] = list(picked)
+            downs.pop(step, None)
+            return _deploy_input(screen, mem, order, [pad('b')],
+                                 '自城への移動なので切り札を探さず携行確認へ進む')
+        return _cursor_card_step(screen, mem, order, inventory, picked)
+    goal = min(fits, key=lambda i: abs(i - at))
+    downs[step] = int(downs.get(step) or 0) + 1
+    return _deploy_input(screen, mem, order, [pad('down' if goal > at else 'up')] * abs(goal - at),
+                         '自城への移動なので、画面にある在庫の多い札へカーソルを合わせる')
 
 
 def _corridor_nonboss_attack(order, mem) -> bool:
@@ -2509,7 +2563,7 @@ def _cursor_card_step(screen, mem, order, inventory, picked):
                                      'observed_rows': inventory['observed_rows'],
                                      **_card_arrow_metric(inventory)},
                     resulting_event='selection_planned_not_yet_confirmed',
-                    reason='第9話は一覧のカーソル位置の札を上から順に携行し、残り枠をまとめて取る')
+                    reason='一覧のカーソル位置の札を選び、残り枠をまとめて取る')
             _clear_deploy_holds(mem, order)
             actions = [pad('a')]
             for _ in range(need - 1):
@@ -4061,6 +4115,8 @@ def deploy_step(screen: Screen, mem, *, frame=None):
                                  '第9話の自城間移動は切り札を選ばず携行確認へ進む')
         if _cursor_order_cards(order, mem):
             return _cursor_card_step(screen, mem, order, inventory, picked)
+        if (wanted or picked) and _move_takes_any_cards(order, mem):
+            return _move_card_step(screen, mem, order, inventory, picked)
         boss_actions = _chapter_two_balmung_inventory(mem, order, inventory)
         if boss_actions is not None:
             return boss_actions
