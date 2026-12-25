@@ -39,5 +39,11 @@ def test_a_card_the_merchant_refused_as_full_is_not_wanted():
                      card_stock_inferred_full={'グリンボー': True})
 
 
+def test_a_guessed_full_stock_does_not_prove_an_unlimited_goal(monkeypatch):
+    monkeypatch.setattr(rta_chart, 'card_goals', lambda mem: [('グリンボー', 99)])
+    assert noted({'グリンボー': 99}, card_stock_inferred_full={'グリンボー': True})
+    assert not noted({'グリンボー': 99})
+
+
 def test_an_unread_list_is_still_noted():
     assert noted({'グリンボー': 96, 'フットバース': 81}, listed=None)

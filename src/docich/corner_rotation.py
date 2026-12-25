@@ -20,6 +20,8 @@ import uuid
 from .corner_occupancy import TERMINAL_OUTCOMES, append_terminal_observation, parse_timestamp
 from .corner_catalog import (
     DURATION_CLASSES,
+    MAX_PREDICTION_HANDOFF_SECONDS,
+    MAX_PREDICTION_HOLD_WAIT_MINUTES,
     RETIRED_ADAPTERS,
     RETIRED_CORNER_IDS,
     configured_interval_seconds,
@@ -69,6 +71,12 @@ NOTICE_SPOKEN_STATUSES = frozenset({"completed", "interrupted", "expired"})
 # a wait that is BOTH this far past ``next_due_at`` and unchanged for this
 # long is reported as overdue by diagnostics and the WebUI overlay.
 OVERDUE_WAIT_WARN_S = 600.0
+# Prediction holds are bounded by design: a contested 48-game prediction may
+# legitimately hold the due corner for the configured hold window. The generic
+# ten-minute wedge probe therefore uses the maximum configured bound plus the
+# normal grace for those two reasons; other waits keep #4333's short threshold.
+PREDICTION_HOLD_OVERDUE_WARN_S = MAX_PREDICTION_HOLD_WAIT_MINUTES * 60.0 + OVERDUE_WAIT_WARN_S
+PREDICTION_HANDOFF_OVERDUE_WARN_S = MAX_PREDICTION_HANDOFF_SECONDS + OVERDUE_WAIT_WARN_S
 TERMINAL = {"idle", "completed", "interrupted", "expired"}
 # ``stop_manual`` writes a durable stop marker only after observing a live
 # (starting/active/restoring) owner, so a marker whose target state file now
@@ -341,9 +349,14 @@ def overdue_wait(state, now, *, warn_after=OVERDUE_WAIT_WARN_S):
         since = timestamp(state.get("reason_since"))
     except (RotationError, ValueError, OverflowError, OSError):
         return None
+    threshold = warn_after
+    if state["reason"] == "prediction-hold":
+        threshold = max(threshold, PREDICTION_HOLD_OVERDUE_WARN_S)
+    elif state["reason"] == "prediction-handoff":
+        threshold = max(threshold, PREDICTION_HANDOFF_OVERDUE_WARN_S)
     overdue = now - due
     age = now - since
-    if overdue < warn_after or age < warn_after:
+    if overdue < threshold or age < threshold:
         return None
     return {"overdue_sec": int(overdue), "reason_age_sec": int(age)}
 

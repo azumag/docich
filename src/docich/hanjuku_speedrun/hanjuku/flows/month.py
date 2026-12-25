@@ -677,13 +677,16 @@ def _note_merchant_cards_unbought(mem, shop, header):
             return
         # The speedrun buys only what its chart carries. With every goal met,
         # leaving without a card is the plan (g1841: 39 such months were noted).
+        # A refused purchase books 99 as a guess, which proves more than any
+        # ordinary goal but not a goal of 99 itself (docich#7663).
         from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
         goals = {}
         for card, goal in rta_chart.card_goals(mem):
             goals[card] = max(goal, goals.get(card, 0))
         if goals and not any(
-                row['card'] in goals and not row['inferred_full']
-                and (row['held'] is None or row['held'] < goals[row['card']])
+                row['card'] in goals
+                and (row['held'] is None or row['held'] < goals[row['card']]
+                     or row['inferred_full'] and goals[row['card']] >= HOLD_CAP)
                 for row in affordable):
             return
     shop['merchant_cards_unbought_recorded'] = True

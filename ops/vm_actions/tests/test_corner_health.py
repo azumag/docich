@@ -48,6 +48,13 @@ def base_document(*, rotation=None, timer=None, states=None):
     return {"diagnostics": {"meta": {"generated_at": NOW}, "corners": corners}}
 
 
+def decode_deadline_incident(payload):
+    items = json.loads(payload)
+    assert items and all(item.startswith(health.DEADLINE_ENCODED_PREFIX) for item in items)
+    decode_digits = str.maketrans("ABCDEFGHIJ", "0123456789")
+    return json.loads(items[0][len(health.DEADLINE_ENCODED_PREFIX):].translate(decode_digits))
+
+
 def deadline_incident_document():
     document = base_document()
     document["diagnostics"]["soren_deadline_audit"] = {
@@ -205,6 +212,8 @@ class AssessTests(unittest.TestCase):
             "new_corner_start_failure_code": "none",
             "new_corner_end_age_sec": -1,
             "rotation_status": "running",
+            "rotation_reason": "none",
+            "busy_states": "new_corner:active/-1s",
             "queued_manual": "absent",
             "manual_pending": "absent",
             "pending_corner": "geography-world",
@@ -269,7 +278,8 @@ class AssessTests(unittest.TestCase):
     def test_deadline_incident_is_numeric_bounded_and_rejects_extra_text(self):
         document = deadline_incident_document()
         snapshot = health.assess(document)["snapshot"]
-        incident = json.loads(snapshot["deadline_incident"])
+        self.assertFalse(any(ch.isdigit() for ch in snapshot["deadline_incident"]))
+        incident = decode_deadline_incident(snapshot["deadline_incident"])
         self.assertEqual(incident["incident_id"], "soren-deadline-69d90dc41dd10d885616")
         self.assertEqual(incident["turn"], 64)
         self.assertEqual(incident["piece_fields"], ["index", "type", "x", "y", "r"])
@@ -282,7 +292,25 @@ class AssessTests(unittest.TestCase):
             "present=yes readable=yes tracked=1 tail_lines=1 projection=ok scan=ok/30s incident=present render=ok",
         )
 
+        document["diagnostics"]["soren_deadline_audit"]["latest_incident"]["skipped_unusable_records"] = 1
+        snapshot = health.assess(document)["snapshot"]
+        self.assertEqual(decode_deadline_incident(snapshot["deadline_incident"])["skipped_unusable_records"], 1)
+
+        older = json.loads(json.dumps(document["diagnostics"]["soren_deadline_audit"]["latest_incident"]))
+        older["incident_id"] = "soren-deadline-abcdef1234567890"
+        older["turn"] = 63
+        document["diagnostics"]["soren_deadline_audit"]["recent_incidents"] = [older]
+        snapshot = health.assess(document)["snapshot"]
+        encoded_items = json.loads(snapshot["deadline_incident"])
+        self.assertEqual(len(encoded_items), 2)
+
         document["diagnostics"]["soren_deadline_audit"]["latest_incident"]["decision_reason"] = "SECRET text"
+        snapshot = health.assess(document)["snapshot"]
+        incident = decode_deadline_incident(snapshot["deadline_incident"])
+        self.assertEqual(incident["incident_id"], "soren-deadline-abcdef1234567890")
+        self.assertNotIn("SECRET text", json.dumps(snapshot))
+
+        del document["diagnostics"]["soren_deadline_audit"]["recent_incidents"]
         snapshot = health.assess(document)["snapshot"]
         self.assertNotIn("deadline_incident", snapshot)
         self.assertIn("render=invalid_or_oversize", snapshot["deadline_audit_status"])
@@ -1193,14 +1221,35 @@ class AssessTests(unittest.TestCase):
         )
 
     def test_waiting_overdue_is_reported_only_without_a_reservation(self):
-        assessment = health.assess(base_document(rotation={
-            "status": "waiting",
-            "waiting_overdue": True,
-            "overdue_sec": 3600,
-            "reason_age_sec": 4000,
-        }))
+        assessment = health.assess(base_document(
+            rotation={
+                "status": "waiting",
+                "reason": "other-corner-needs-finish-or-recovery",
+                "waiting_overdue": True,
+                "overdue_sec": 3600,
+                "reason_age_sec": 4000,
+            },
+            states={
+                "retro_corner": {
+                    "readable": True,
+                    "status": "restoring",
+                    "game": "PRIVATE-GAME",
+                    "started_at": NOW - 120,
+                },
+            },
+        ))
         codes = [row["code"] for row in assessment["rotation"]]
         self.assertIn("waiting_overdue", codes)
+        row = next(row for row in assessment["rotation"] if row["code"] == "waiting_overdue")
+        self.assertEqual(row["rotation_reason"], "other-corner-needs-finish-or-recovery")
+        self.assertEqual(row["busy_states"], "retro_corner:restoring/120s")
+        self.assertNotIn("PRIVATE-GAME", json.dumps(assessment))
+        self.assertEqual(assessment["snapshot"]["rotation_reason"], "other-corner-needs-finish-or-recovery")
+        self.assertEqual(assessment["snapshot"]["busy_states"], "retro_corner:restoring/120s")
+        body = health.render_rotation_body(assessment, repo="azumag/docich")
+        self.assertIn("待機理由: `other-corner-needs-finish-or-recovery`", body)
+        self.assertIn("busy状態: retro_corner:restoring/120s", body)
+        self.assertNotIn("PRIVATE-GAME", body)
 
         assessment = health.assess(base_document(rotation={
             "status": "waiting",
@@ -1510,7 +1559,7 @@ class RunTests(unittest.TestCase):
             health.EXIT_OK,
         )
         line = next(line for line in logs if line.startswith("soren deadline incident: "))
-        incident = json.loads(line.removeprefix("soren deadline incident: "))
+        incident = decode_deadline_incident(line.removeprefix("soren deadline incident: "))
         self.assertEqual(incident["incident_id"], "soren-deadline-69d90dc41dd10d885616")
         self.assertEqual(incident["curr_pieces"][1], [1, 11, -3.0, 2.43, 0.982])
 

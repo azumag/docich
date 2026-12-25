@@ -499,7 +499,10 @@ class RetroArchAdapter(Adapter):
         if held is not None:
             held, held_buttons = held
             keep = waiting and set(held_buttons) == {"l", "r"}
-            if held.cancel(release=not keep) and not keep:
+            held.cancel(release=not keep)
+            if not keep:
+                # Also when it has just ended by itself: that release may be
+                # younger than one frame.
                 time.sleep(RELEASE_GAP_S)
         if action.type == "pad":
             buttons = self._resolved_buttons()

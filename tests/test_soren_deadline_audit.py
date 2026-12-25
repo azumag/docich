@@ -431,7 +431,12 @@ def test_diagnostics_projects_recent_incident_boards_without_text_or_piece_ids(t
     monitor_render = corner_health._deadline_incident_render(
         {'latest_incident': incident})
     assert monitor_render
-    monitor_incident = json.loads(monitor_render)
+    assert not any(ch.isdigit() for ch in monitor_render)
+    encoded_items = json.loads(monitor_render)
+    assert encoded_items and encoded_items[0].startswith(corner_health.DEADLINE_ENCODED_PREFIX)
+    decode_digits = str.maketrans('ABCDEFGHIJ', '0123456789')
+    monitor_incident = json.loads(
+        encoded_items[0][len(corner_health.DEADLINE_ENCODED_PREFIX):].translate(decode_digits))
     assert monitor_incident['incident_id'] == record['incident_id']
     assert monitor_incident['chosen_estimate']['support_index'] == 0
 
@@ -439,6 +444,59 @@ def test_diagnostics_projects_recent_incident_boards_without_text_or_piece_ids(t
         soren, record['created_at'] + module.SOREN_DEADLINE_INCIDENT_DETAIL_MAX_AGE_SEC + 1)
     assert 'latest_incident' not in stale
     assert stale['latest_incident_status'] == 'stale_record'
+
+
+def test_diagnostics_skips_unusable_newer_incident_to_find_valid_board(tmp_path):
+    runtime = scan_one(tmp_path)
+    root = Path(__file__).resolve().parents[1]
+    collector_path = root / 'ops/vm_actions/collect_diagnostics.py'
+    spec = importlib.util.spec_from_file_location('collect_diagnostics', collector_path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    record = month_audit.load_incidents(runtime)[0]
+    invalid = dict(record)
+    invalid['created_at'] = float(record['created_at']) + 10
+    invalid['soren_event'] = None
+    soren = tmp_path / 'soren'
+    target = soren / 'tmp/state/soren_deadline_audit'
+    target.mkdir(parents=True)
+    (target / audit.STATE_FILE).write_text((runtime / audit.STATE_FILE).read_text(), encoding='utf-8')
+    (target / f'{month_audit.LOG_NAME}.jsonl').write_text(
+        json.dumps(record, separators=(',', ':')) + '\n' +
+        json.dumps(invalid, separators=(',', ':')) + '\n',
+        encoding='utf-8')
+
+    projection = module._collect_soren_deadline_audit(soren, record['created_at'] + 60)
+    assert projection['latest_incident_status'] == 'ok'
+    assert projection['latest_incident']['incident_id'] == record['incident_id']
+    assert projection['latest_incident']['skipped_unusable_records'] == 1
+
+
+def test_diagnostics_projects_multiple_recent_incident_boards_newest_first(tmp_path):
+    runtime = scan_one(tmp_path)
+    root = Path(__file__).resolve().parents[1]
+    collector_path = root / 'ops/vm_actions/collect_diagnostics.py'
+    spec = importlib.util.spec_from_file_location('collect_diagnostics', collector_path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    older = month_audit.load_incidents(runtime)[0]
+    newer = json.loads(json.dumps(older))
+    newer['created_at'] = float(older['created_at']) + 20
+    newer['incident_id'] = older['incident_id'][:-1] + ('0' if older['incident_id'][-1] != '0' else '1')
+    newer['soren_event']['turn'] = int(newer['soren_event']['turn']) + 1
+    soren = tmp_path / 'soren'
+    target = soren / 'tmp/state/soren_deadline_audit'
+    target.mkdir(parents=True)
+    (target / audit.STATE_FILE).write_text((runtime / audit.STATE_FILE).read_text(), encoding='utf-8')
+    (target / f'{month_audit.LOG_NAME}.jsonl').write_text(
+        json.dumps(older, separators=(',', ':')) + '\n' +
+        json.dumps(newer, separators=(',', ':')) + '\n',
+        encoding='utf-8')
+
+    projection = module._collect_soren_deadline_audit(soren, older['created_at'] + 60)
+    assert projection['latest_incident_status'] == 'ok'
+    assert projection['latest_incident']['incident_id'] == newer['incident_id']
+    assert projection['recent_incidents'][0]['incident_id'] == older['incident_id']
 
 
 def test_systemd_timer_and_deploy_hook_wire_the_fail_open_spawn_scanner():

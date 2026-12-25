@@ -96,6 +96,17 @@ FAILED_CORNER_REASONS = frozenset({
 PENDING_PHASES = frozenset({"selected", "dispatched", "unknown"})
 PENDING_OWNERS = frozenset({"absent", "none", "unknown", "trpg_corner", *CORNER_STATE_NAMES})
 ROTATION_STATUSES = frozenset({"ready", "waiting", "running", "recovery_required"})
+ROTATION_WAIT_REASONS = frozenset({
+    "all-corners-cooling-down", "clock-gap-quarantine", "clock-regressed",
+    "execution-pending", "manual-capture-profile-expired", "manual-clock-hold-cleared", "manual-execution-pending",
+    "manual-request-needs-resume-or-recovery", "no-enabled-corner", "not-due",
+    "other-corner-needs-finish-or-recovery", "prediction-handoff", "prediction-hold",
+    "queued-manual-disabled-or-paused", "recovery-retry", "scheduled-manual-not-due",
+    "selected-corner-cooling-down", "selected-corner-disabled-or-paused",
+})
+CORNER_BUSY_STATUSES = frozenset({
+    "waiting", "starting", "active", "restoring", "preparing", "recovery_required", "failed",
+})
 LAST_RESULT_STATUSES = frozenset({"completed", "interrupted", "expired", "unverified", "failed"})
 TRPG_RUN_OUTCOMES = frozenset({"completed", "failed", "timeout", "aborted"})
 TRPG_VOTE_SOURCES = frozenset({"twitch-poll", "chat"})
@@ -532,6 +543,11 @@ DEADLINE_PIECE_FIELDS = ["index", "type", "x", "y", "r"]
 DEADLINE_VERIFICATIONS = frozenset({"independent_geometry", "monitor_status"})
 DEADLINE_MAX_PIECES = 80
 DEADLINE_RENDER_MAX_CHARS = 12000
+DEADLINE_RECENT_RENDER_LIMIT = 4
+DEADLINE_ENCODED_PREFIX = "dzx:"
+# GitHub workflow logs redact even short secret-like numeric substrings. Encode
+# digits reversibly so numeric board evidence is not corrupted in public logs.
+DEADLINE_DIGIT_ENCODE = str.maketrans("0123456789", "ABCDEFGHIJ")
 DEADLINE_PROJECTION_STATUSES = frozenset({
     "ok", "log_empty_or_unreadable", "no_matching_record",
     "malformed_record", "stale_record", "invalid_record",
@@ -543,6 +559,7 @@ DEADLINE_INCIDENT_KEYS = frozenset({
     "decision_x", "deadline_y", "actual_new_piece", "chosen_estimate",
     "best_lower_alternative", "best_merge_alternative", "prev_piece_count",
     "curr_piece_count", "prev_pieces", "curr_pieces", "pieces_truncated",
+    "skipped_unusable_records",
 })
 DEADLINE_ESTIMATE_KEYS = frozenset({
     "x", "landing_y", "top_y", "contact_gap", "target_x", "target_y",
@@ -629,10 +646,7 @@ def _deadline_estimate(value, prev_piece_count):
     return out or None
 
 
-def _deadline_incident_render(deadline_audit):
-    if not isinstance(deadline_audit, dict):
-        return ""
-    incident = deadline_audit.get("latest_incident")
+def _deadline_incident_render_one(incident):
     if not isinstance(incident, dict) or not set(incident).issubset(DEADLINE_INCIDENT_KEYS):
         return ""
     incident_id = incident.get("incident_id")
@@ -654,7 +668,7 @@ def _deadline_incident_render(deadline_audit):
         "curr_pieces": curr_rows,
     }
     for key in ("prev_piece_count", "curr_piece_count", "turn", "next_turn", "score",
-                "candidate_count", "lower_candidate_count"):
+                "candidate_count", "lower_candidate_count", "skipped_unusable_records"):
         number = _deadline_int(incident.get(key), 1000000)
         if number is not None:
             out[key] = number
@@ -690,9 +704,38 @@ def _deadline_incident_render(deadline_audit):
         rendered = json.dumps(out, sort_keys=True, separators=(",", ":"))
     except (TypeError, ValueError):
         return ""
-    if len(rendered) > DEADLINE_RENDER_MAX_CHARS:
+    encoded = DEADLINE_ENCODED_PREFIX + rendered.translate(DEADLINE_DIGIT_ENCODE)
+    if len(encoded) > DEADLINE_RENDER_MAX_CHARS:
         return ""
-    return rendered
+    return encoded
+
+
+def _deadline_incident_render(deadline_audit):
+    if not isinstance(deadline_audit, dict):
+        return ""
+    candidates = []
+    latest = deadline_audit.get("latest_incident")
+    if isinstance(latest, dict):
+        candidates.append(latest)
+    recent = deadline_audit.get("recent_incidents")
+    if isinstance(recent, list):
+        for item in recent:
+            if isinstance(item, dict) and len(candidates) < DEADLINE_RECENT_RENDER_LIMIT:
+                candidates.append(item)
+    encoded_items = []
+    for incident in candidates:
+        encoded = _deadline_incident_render_one(incident)
+        if encoded:
+            encoded_items.append(encoded)
+    while encoded_items:
+        try:
+            rendered = json.dumps(encoded_items, separators=(",", ":"))
+        except (TypeError, ValueError):
+            return ""
+        if len(rendered) <= DEADLINE_RENDER_MAX_CHARS:
+            return rendered
+        encoded_items.pop()
+    return ""
 
 
 def _deadline_audit_status_render(deadline_audit, incident_rendered):
@@ -768,6 +811,8 @@ def _snapshot(corners, rotation, audio_priority=None, now=None,
             if isinstance(rotation.get("status"), str)
             and rotation.get("status") in ROTATION_STATUSES else "unknown"
         ),
+        "rotation_reason": _optional_fixed(rotation.get("reason"), ROTATION_WAIT_REASONS),
+        "busy_states": _busy_corner_summary(corner_states, now) or "none",
         "queued_manual": "present" if rotation.get("queued_manual") is True else "absent",
         "manual_pending": "present" if rotation.get("manual_pending") is True else "absent",
         "pending_corner": _safe_id(rotation.get("pending_corner")) or "none",
@@ -968,6 +1013,31 @@ def _corner_state_entries(corners, rotation):
         if isinstance(entry, dict) and entry.get("readable") is True:
             entries[name] = entry
     return entries
+
+
+def _busy_corner_summary(corner_states, now):
+    """Fixed corner-name/status/age rows for states rotation treats as busy."""
+    parts = []
+    omitted = 0
+    for name in CORNER_STATE_NAMES:
+        entry = corner_states.get(name)
+        if not isinstance(entry, dict):
+            continue
+        status = entry.get("status")
+        if status not in CORNER_BUSY_STATUSES:
+            continue
+        if len(parts) >= 4:
+            omitted += 1
+            continue
+        started = _epoch(entry.get("started_at"))
+        requested = _epoch(entry.get("requested_at"))
+        basis = started if started is not None else requested
+        age = int(now - basis) if basis is not None and 0 <= basis <= now else -1
+        age = min(age, 30 * 86400) if age >= 0 else -1
+        parts.append(f"{name}:{status}/{age}s")
+    if omitted:
+        parts.append(f"+{omitted}")
+    return ",".join(parts)
 
 
 def _matching_row(rows, corner):
@@ -1239,6 +1309,8 @@ def _rotation_rows(corners, rotation, now):
             "code": "waiting_overdue",
             "overdue_sec": _age(rotation.get("overdue_sec")),
             "reason_age_sec": _age(rotation.get("reason_age_sec")),
+            "rotation_reason": _optional_fixed(rotation.get("reason"), ROTATION_WAIT_REASONS),
+            "busy_states": _busy_corner_summary(_corner_state_entries(corners, rotation), now) or "none",
         })
 
     if (status in {"ready", "waiting"} and not pending and not manual_pending
@@ -1389,6 +1461,10 @@ def render_rotation_body(assessment, *, repo, server=DEFAULT_SERVER):
         lines.append(f"- {_rotation_label(row)} (`{row['code']}`)")
         if row.get("status"):
             lines.append(f"  - 状態: {row['status']}")
+        if row.get("rotation_reason"):
+            lines.append(f"  - 待機理由: `{row['rotation_reason']}`")
+        if row.get("busy_states") and row.get("busy_states") != "none":
+            lines.append(f"  - busy状態: {row['busy_states']}")
         if row.get("error_kind"):
             lines.append(f"  - エラー分類: {row['error_kind']}")
         if row.get("pending_corner"):
@@ -1584,6 +1660,8 @@ def run(
             f"active_game={snapshot['active_game']} "
             f"switch_phase={snapshot['switch_phase']} "
             f"rotation_status={snapshot['rotation_status']} "
+            f"rotation_reason={snapshot['rotation_reason']} "
+            f"busy_states={snapshot['busy_states']} "
             f"queued_manual={snapshot['queued_manual']} "
             f"manual_pending={snapshot['manual_pending']} "
             f"new_corner_status={snapshot['new_corner_status']} "
