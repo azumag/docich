@@ -3982,6 +3982,23 @@ def close_stale_text_battle(mem, screen_kind):
     return True
 
 
+def _finished_on_map(cur, next_kind):
+    """One map frame ends a fight whose measured HP already reached 0.
+
+    2026-12-25 23:56:22: ラクレット beat ヘーゼル on the road, the map showed for
+    one frame and the month events covered it. The two-frame rule kept the
+    record open, so 80 frames of month narration were taken for this fight's
+    dialogue. A won castle attack keeps the two frames: its close marks the
+    castle as captured.
+    """
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    if not (rta_chart.enabled() and next_kind in ('map', 'map_target') and battle_finished(cur)):
+        return False
+    if _ally_zero_unverified(cur):
+        return False
+    return not (cur['enemy_hp'] == 0 and cur.get('side') == 'attack' and cur.get('castle'))
+
+
 def battle_end(mem, next_kind, *, defense_continues=False, actor_continues=False,
                attack_continues=False, panel_changed=False):
     _hold_general_loss_metric(mem)
@@ -3993,7 +4010,8 @@ def battle_end(mem, next_kind, *, defense_continues=False, actor_continues=False
     # A panel can blink during the melee; end only on the second
     # consecutive observation without it.
     cur['away'] = cur.get('away', 0) + 1
-    if cur['away'] < 2 and not (defense_continues or actor_continues or attack_continues or panel_changed):
+    if cur['away'] < 2 and not (defense_continues or actor_continues or attack_continues or panel_changed
+                                or _finished_on_map(cur, next_kind)):
         return
     if _is_boss_entry_seed(cur):
         _close_boss_entry_seed(mem, cur, next_kind,
