@@ -110,6 +110,10 @@ Observed sources (all read-only):
     (tmp/state/corner_boundary_*.json, ab_state.json, ab_games.jsonl,
     ab_candidate/, ab_rejection_streak.json): only presence, counts, enums and
     mtimes; strategy/hash bodies and environment values are never read out.
+  - the Soren deadline-audit scanner state plus, for 24 hours after one
+    confirmed incident, its bounded numeric board snapshot. Pieces are
+    positional numeric rows with local indexes; decision text, original piece
+    IDs, paths and log/audit bodies are never emitted.
   - the shared comment/audio queue the corners also gate on
     (${COMMENT_QUEUE_DIR:-tmp/.comment_queue}): only comment_*.txt /
     comment_*.playing counts, a fixed reason enum and the oldest item's age.
@@ -254,9 +258,12 @@ _HARD_DROP_ORDER = ("corners", "ai", "workers", "nethack_history",
 # already-bounded dicts under a key the whole-section drops never take away.
 # ``ab_rejection_streak`` is the tiny fixed-shape counter that triggers the
 # next WILDCARD trial; keeping it here prevents a hard-ceiling drop from
-# hiding how many consecutive B candidates were rejected.
+# hiding how many consecutive B candidates were rejected. The deadline-audit
+# section is likewise bounded and is the only post-incident board evidence,
+# so the pathological fallback must not hide it either.
 _HARD_KEEP = ("meta", "prediction", "lawsim", "severity_triggers",
-              "worker_severity_summary", "ab_rejection_streak")
+              "worker_severity_summary", "ab_rejection_streak",
+              "soren_deadline_audit")
 # Fixed tokens that let a reduced ``hanjuku_tactical`` section still say why
 # its detail is missing (live status otherwise collapses every cause into
 # ``output_omitted``: g1163 2026-11-14 13:38 could not tell a stopped game
@@ -663,34 +670,229 @@ def _collect_channel_point_requests(now):
     return result
 
 
+SOREN_DEADLINE_AUDIT_LOG_NAME = "hanjuku_month_audit.jsonl"
+SOREN_DEADLINE_AUDIT_TAIL_BYTES = 2 * 1024 * 1024
+SOREN_DEADLINE_AUDIT_TAIL_LINES = 200
+SOREN_DEADLINE_INCIDENT_DETAIL_MAX_AGE_SEC = 86400
+SOREN_DEADLINE_MAX_PIECES = 80
+SOREN_DEADLINE_PIECE_FIELDS = ["index", "type", "x", "y", "r"]
+SOREN_DEADLINE_INCIDENT_ID_RE = re.compile(r"soren-deadline-[0-9a-f]{8,64}\Z")
+
+
+def _read_jsonl_tail_lines(path, max_bytes, max_lines):
+    fd = None
+    try:
+        flags = os.O_RDONLY
+        if hasattr(os, "O_NOFOLLOW"):
+            flags |= os.O_NOFOLLOW
+        fd = os.open(path, flags)
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_size <= 0:
+            return []
+        if info.st_size > max_bytes:
+            os.lseek(fd, info.st_size - max_bytes, os.SEEK_SET)
+        remaining = min(info.st_size, max_bytes)
+        chunks = []
+        while remaining > 0:
+            chunk = os.read(fd, min(remaining, 65536))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            remaining -= len(chunk)
+        raw = b"".join(chunks)
+    except OSError:
+        return []
+    finally:
+        if fd is not None:
+            os.close(fd)
+    lines = raw.decode("utf-8", errors="ignore").splitlines()
+    if info.st_size > max_bytes and lines:
+        lines = lines[1:]
+    return lines[-max_lines:]
+
+
+def _deadline_geometry_number(value, limit=1000.0):
+    number = _finite_number(value)
+    if number is None or abs(number) > limit:
+        return None
+    return round(float(number), 4)
+
+
+def _deadline_small_int(value, maximum):
+    if type(value) is not int or not 0 <= value <= maximum:
+        return None
+    return value
+
+
+def _deadline_piece_id_key(value):
+    if type(value) is int and not isinstance(value, bool):
+        return ("i", value)
+    if type(value) is float and math.isfinite(value):
+        return ("f", value)
+    if isinstance(value, str) and len(value) <= 64:
+        return ("s", value)
+    return None
+
+
+def _deadline_piece_rows(value):
+    rows = []
+    id_indexes = {}
+    if not isinstance(value, list):
+        return rows, id_indexes, False
+    for piece in value[:SOREN_DEADLINE_MAX_PIECES]:
+        if not isinstance(piece, dict):
+            continue
+        piece_type = piece.get("type")
+        if type(piece_type) is not int or not 1 <= piece_type <= 15:
+            piece_type = None
+        x = _deadline_geometry_number(piece.get("x"), 100.0)
+        y = _deadline_geometry_number(piece.get("y"), 100.0)
+        radius = _deadline_geometry_number(piece.get("r"), 20.0)
+        if piece_type is None and x is None and y is None and radius is None:
+            continue
+        index = len(rows)
+        rows.append([index, piece_type, x, y, radius])
+        key = _deadline_piece_id_key(piece.get("id"))
+        if key is not None and key not in id_indexes:
+            id_indexes[key] = index
+    return rows, id_indexes, len(value) > SOREN_DEADLINE_MAX_PIECES
+
+
+def _deadline_piece_summary(value):
+    if not isinstance(value, dict):
+        return None
+    out = {}
+    piece_type = value.get("type")
+    if type(piece_type) is int and 1 <= piece_type <= 15:
+        out["type"] = piece_type
+    for key, limit in (("x", 100.0), ("y", 100.0), ("r", 20.0), ("top_y", 100.0)):
+        number = _deadline_geometry_number(value.get(key), limit)
+        if number is not None:
+            out[key] = number
+    return out or None
+
+
+def _deadline_estimate(value, id_indexes):
+    if not isinstance(value, dict):
+        return None
+    out = {}
+    for key in ("x", "landing_y", "top_y", "contact_gap", "target_x", "target_y"):
+        number = _deadline_geometry_number(value.get(key), 1000.0)
+        if number is not None:
+            out[key] = number
+    for key in ("support_id", "target_id"):
+        piece_key = _deadline_piece_id_key(value.get(key))
+        index = id_indexes.get(piece_key) if piece_key is not None else None
+        if index is not None:
+            out[key.replace("_id", "_index")] = index
+    return out or None
+
+
+def _project_soren_deadline_incident(record, now):
+    if not isinstance(record, dict) or record.get("kind") != "soren_deadline_misplacement":
+        return None
+    incident_id = record.get("incident_id")
+    if not isinstance(incident_id, str) or not SOREN_DEADLINE_INCIDENT_ID_RE.fullmatch(incident_id):
+        return None
+    created = _finite_number(record.get("created_at"))
+    if created is None or created > now + 60:
+        return None
+    age = int(now - created)
+    if age < 0 or age > SOREN_DEADLINE_INCIDENT_DETAIL_MAX_AGE_SEC:
+        return None
+    event = record.get("soren_event")
+    if not isinstance(event, dict):
+        return None
+    verification = event.get("verification")
+    if verification not in {"independent_geometry", "monitor_status"}:
+        verification = None
+    prev_rows, prev_ids, prev_truncated = _deadline_piece_rows(event.get("prev_pieces"))
+    curr_rows, curr_ids, curr_truncated = _deadline_piece_rows(event.get("curr_pieces"))
+    id_indexes = dict(prev_ids)
+    for key, index in curr_ids.items():
+        id_indexes.setdefault(key, index)
+    out = {
+        "incident_id": incident_id,
+        "created_at": int(created),
+        "age_sec": age,
+        "piece_fields": list(SOREN_DEADLINE_PIECE_FIELDS),
+        "prev_piece_count": _deadline_small_int(event.get("prev_piece_count"), 1000),
+        "curr_piece_count": _deadline_small_int(event.get("curr_piece_count"), 1000),
+        "prev_pieces": prev_rows,
+        "curr_pieces": curr_rows,
+    }
+    if verification is not None:
+        out["verification"] = verification
+    for key in ("turn", "next_turn", "score", "candidate_count", "lower_candidate_count"):
+        number = _deadline_small_int(event.get(key), 1000000)
+        if number is not None:
+            out[key] = number
+    number = _deadline_geometry_number(event.get("decision_x"), 100.0)
+    if number is not None:
+        out["decision_x"] = number
+    number = _deadline_geometry_number(event.get("deadline_y"), 100.0)
+    if number is not None:
+        out["deadline_y"] = number
+    for source_key, output_key in (("actual_new_piece", "actual_new_piece"),
+                                   ("chosen_estimate", "chosen_estimate"),
+                                   ("best_lower_alternative", "best_lower_alternative"),
+                                   ("best_merge_alternative", "best_merge_alternative")):
+        if source_key == "actual_new_piece":
+            projected = _deadline_piece_summary(event.get(source_key))
+        else:
+            projected = _deadline_estimate(event.get(source_key), id_indexes)
+        if projected is not None:
+            out[output_key] = projected
+    if prev_truncated or curr_truncated:
+        out["pieces_truncated"] = True
+    return out
+
+
+def _latest_soren_deadline_incident(audit_dir, now):
+    path = Path(audit_dir) / SOREN_DEADLINE_AUDIT_LOG_NAME
+    lines = _read_jsonl_tail_lines(path, SOREN_DEADLINE_AUDIT_TAIL_BYTES,
+                                   SOREN_DEADLINE_AUDIT_TAIL_LINES)
+    for line in reversed(lines):
+        if '"soren_deadline_misplacement"' not in line:
+            continue
+        try:
+            record = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(record, dict) and record.get("kind") == "soren_deadline_misplacement":
+            return _project_soren_deadline_incident(record, now)
+    return None
+
+
 def _collect_soren_deadline_audit(soren, now):
-    """Tiny liveness projection for the #5725 scanner; no paths or event text."""
-    path = (Path(soren) / "tmp" / "state" / "soren_deadline_audit"
-            / "soren_deadline_audit.json")
+    """Scanner liveness plus one recent numeric incident; no paths or text."""
+    audit_dir = Path(soren) / "tmp" / "state" / "soren_deadline_audit"
+    path = audit_dir / "soren_deadline_audit.json"
     present, readable, data = _load_state_file(path)
     result = {"present": present, "readable": readable}
-    if not readable:
-        return result
-    seen = data.get("seen")
-    if isinstance(seen, list):
-        result["tracked_events"] = min(len(seen), 500)
-    last = data.get("last_scan")
-    if not isinstance(last, dict):
-        return result
-    scan = {}
-    at = _finite_number(last.get("at"))
-    if at is not None and 0 <= at <= now + 60:
-        scan["at"] = int(at)
-        scan["age_sec"] = max(0, int(now - at))
-    status = last.get("status")
-    if status in {"ok", "missing_log", "unreadable_log", "scan_error"}:
-        scan["status"] = status
-    for key in ("confirmed", "recorded", "reported", "duplicates", "ignored", "errors"):
-        value = last.get(key)
-        if type(value) is int and 0 < value <= 100000:
-            scan[key] = value
-    if scan:
-        result["last_scan"] = scan
+    if readable:
+        seen = data.get("seen")
+        if isinstance(seen, list):
+            result["tracked_events"] = min(len(seen), 500)
+        last = data.get("last_scan")
+        if isinstance(last, dict):
+            scan = {}
+            at = _finite_number(last.get("at"))
+            if at is not None and 0 <= at <= now + 60:
+                scan["at"] = int(at)
+                scan["age_sec"] = max(0, int(now - at))
+            status = last.get("status")
+            if status in {"ok", "missing_log", "unreadable_log", "scan_error"}:
+                scan["status"] = status
+            for key in ("confirmed", "recorded", "reported", "duplicates", "ignored", "errors"):
+                value = last.get(key)
+                if type(value) is int and 0 < value <= 100000:
+                    scan[key] = value
+            if scan:
+                result["last_scan"] = scan
+    incident = _latest_soren_deadline_incident(audit_dir, now)
+    if incident is not None:
+        result["latest_incident"] = incident
     return result
 
 

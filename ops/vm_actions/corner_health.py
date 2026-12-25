@@ -12,7 +12,8 @@ gateway and keeps two fixed Issues in sync:
   retired, a reservation has no owner, or the tick stopped updating.
 
 The module never starts, stops, restarts or mutates a corner and never writes
-the production state. Only fixed enums, bounded ids, ages and counts are
+the production state. Only fixed enums, bounded ids, ages, counts and the
+bounded numeric board rows of one recent Soren deadline incident are
 published; raw state bodies, exception text, paths, seeds and credentials are
 never read out. An unavailable or unreadable diagnostics snapshot leaves both
 Issues untouched (fail closed) so a broken probe cannot hide an open alert.
@@ -526,9 +527,172 @@ def _stream_history(host_metrics):
     return ",".join(parts)
 
 
+DEADLINE_INCIDENT_ID_RE = re.compile(r"soren-deadline-[0-9a-f]{8,64}\Z")
+DEADLINE_PIECE_FIELDS = ["index", "type", "x", "y", "r"]
+DEADLINE_VERIFICATIONS = frozenset({"independent_geometry", "monitor_status"})
+DEADLINE_MAX_PIECES = 80
+DEADLINE_RENDER_MAX_CHARS = 12000
+DEADLINE_INCIDENT_KEYS = frozenset({
+    "incident_id", "created_at", "age_sec", "piece_fields", "verification",
+    "turn", "next_turn", "score", "candidate_count", "lower_candidate_count",
+    "decision_x", "deadline_y", "actual_new_piece", "chosen_estimate",
+    "best_lower_alternative", "best_merge_alternative", "prev_piece_count",
+    "curr_piece_count", "prev_pieces", "curr_pieces", "pieces_truncated",
+})
+DEADLINE_ESTIMATE_KEYS = frozenset({
+    "x", "landing_y", "top_y", "contact_gap", "target_x", "target_y",
+    "support_index", "target_index",
+})
+DEADLINE_PIECE_SUMMARY_KEYS = frozenset({"type", "x", "y", "r", "top_y"})
+
+
+def _deadline_number(value, limit):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        if not math.isfinite(value) or abs(value) > limit:
+            return None
+        return round(float(value), 4)
+    except (OverflowError, ValueError, TypeError):
+        return None
+
+
+def _deadline_int(value, maximum):
+    if type(value) is not int or not 0 <= value <= maximum:
+        return None
+    return value
+
+
+def _deadline_piece_rows(value):
+    if not isinstance(value, list) or len(value) > DEADLINE_MAX_PIECES:
+        return None
+    rows = []
+    for index, row in enumerate(value):
+        if not isinstance(row, list) or len(row) != 5 or row[0] != index:
+            return None
+        piece_type = row[1]
+        if piece_type is not None and (type(piece_type) is not int or not 1 <= piece_type <= 15):
+            return None
+        x = _deadline_number(row[2], 100.0)
+        y = _deadline_number(row[3], 100.0)
+        radius = _deadline_number(row[4], 20.0)
+        if row[2] is not None and x is None:
+            return None
+        if row[3] is not None and y is None:
+            return None
+        if row[4] is not None and radius is None:
+            return None
+        rows.append([index, piece_type, x, y, radius])
+    return rows
+
+
+def _deadline_piece_summary(value):
+    if not isinstance(value, dict) or not set(value).issubset(DEADLINE_PIECE_SUMMARY_KEYS):
+        return None
+    out = {}
+    piece_type = value.get("type")
+    if piece_type is not None:
+        if type(piece_type) is not int or not 1 <= piece_type <= 15:
+            return None
+        out["type"] = piece_type
+    for key, limit in (("x", 100.0), ("y", 100.0), ("r", 20.0), ("top_y", 100.0)):
+        number = _deadline_number(value.get(key), limit)
+        if number is not None:
+            out[key] = number
+        elif key in value:
+            return None
+    return out or None
+
+
+def _deadline_estimate(value, prev_piece_count):
+    if not isinstance(value, dict) or not set(value).issubset(DEADLINE_ESTIMATE_KEYS):
+        return None
+    out = {}
+    for key in ("x", "landing_y", "top_y", "contact_gap", "target_x", "target_y"):
+        number = _deadline_number(value.get(key), 1000.0)
+        if number is not None:
+            out[key] = number
+        elif key in value:
+            return None
+    for key in ("support_index", "target_index"):
+        raw_index = value.get(key)
+        index = raw_index if (type(raw_index) is int and 0 <= raw_index < prev_piece_count) else None
+        if index is not None:
+            out[key] = index
+        elif key in value:
+            return None
+    return out or None
+
+
+def _deadline_incident_render(deadline_audit):
+    if not isinstance(deadline_audit, dict):
+        return ""
+    incident = deadline_audit.get("latest_incident")
+    if not isinstance(incident, dict) or not set(incident).issubset(DEADLINE_INCIDENT_KEYS):
+        return ""
+    incident_id = incident.get("incident_id")
+    if not isinstance(incident_id, str) or not DEADLINE_INCIDENT_ID_RE.fullmatch(incident_id):
+        return ""
+    age = _deadline_int(incident.get("age_sec"), 86400)
+    created = _deadline_number(incident.get("created_at"), 2**32)
+    if age is None or created is None or incident.get("piece_fields") != DEADLINE_PIECE_FIELDS:
+        return ""
+    prev_rows = _deadline_piece_rows(incident.get("prev_pieces"))
+    curr_rows = _deadline_piece_rows(incident.get("curr_pieces"))
+    if prev_rows is None or curr_rows is None:
+        return ""
+    out = {
+        "incident_id": incident_id,
+        "age_sec": age,
+        "piece_fields": list(DEADLINE_PIECE_FIELDS),
+        "prev_pieces": prev_rows,
+        "curr_pieces": curr_rows,
+    }
+    for key in ("prev_piece_count", "curr_piece_count", "turn", "next_turn", "score",
+                "candidate_count", "lower_candidate_count"):
+        number = _deadline_int(incident.get(key), 1000000)
+        if number is not None:
+            out[key] = number
+        elif key in incident:
+            return ""
+    verification = incident.get("verification")
+    if verification is not None:
+        if verification not in DEADLINE_VERIFICATIONS:
+            return ""
+        out["verification"] = verification
+    for key in ("decision_x", "deadline_y"):
+        number = _deadline_number(incident.get(key), 100.0)
+        if number is not None:
+            out[key] = number
+        elif key in incident:
+            return ""
+    piece = _deadline_piece_summary(incident.get("actual_new_piece"))
+    if piece is not None:
+        out["actual_new_piece"] = piece
+    elif "actual_new_piece" in incident:
+        return ""
+    for key in ("chosen_estimate", "best_lower_alternative", "best_merge_alternative"):
+        estimate = _deadline_estimate(incident.get(key), len(prev_rows))
+        if estimate is not None:
+            out[key] = estimate
+        elif key in incident:
+            return ""
+    if incident.get("pieces_truncated") is True:
+        out["pieces_truncated"] = True
+    elif "pieces_truncated" in incident:
+        return ""
+    try:
+        rendered = json.dumps(out, sort_keys=True, separators=(",", ":"))
+    except (TypeError, ValueError):
+        return ""
+    if len(rendered) > DEADLINE_RENDER_MAX_CHARS:
+        return ""
+    return rendered
+
+
 def _snapshot(corners, rotation, audio_priority=None, now=None,
               encoder=None, relay_egress=None, soren_game=None, soren_bridge_log=None,
-              host_metrics=None):
+              host_metrics=None, soren_deadline_audit=None):
     """Small positive observability line using only safe ids/fixed-ish states."""
     switch = corners.get("game_switch")
     if not isinstance(switch, dict):
@@ -693,6 +857,9 @@ def _snapshot(corners, rotation, audio_priority=None, now=None,
     stream_history = _stream_history(host_metrics)
     if stream_history:
         result["stream_history"] = stream_history
+    deadline_incident = _deadline_incident_render(soren_deadline_audit)
+    if deadline_incident:
+        result["deadline_incident"] = deadline_incident
     return result
 
 
@@ -735,6 +902,7 @@ def assess(document, *, now=None):
             soren_game=corners.get("soren_game"),
             soren_bridge_log=diagnostics.get("soren_bridge_log"),
             host_metrics=diagnostics.get("host_metrics"),
+            soren_deadline_audit=diagnostics.get("soren_deadline_audit"),
         ),
         "now": now,
     }
@@ -1442,6 +1610,8 @@ def run(
             log(f"host metrics sampler: {snapshot['host_metrics_sampler']}")
         if "stream_history" in snapshot:
             log(f"stream history snapshot: {snapshot['stream_history']}")
+        if "deadline_incident" in snapshot:
+            log(f"soren deadline incident: {snapshot['deadline_incident']}")
     try:
         sync_issues(
             runner,

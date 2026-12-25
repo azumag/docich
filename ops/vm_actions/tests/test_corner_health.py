@@ -48,6 +48,33 @@ def base_document(*, rotation=None, timer=None, states=None):
     return {"diagnostics": {"meta": {"generated_at": NOW}, "corners": corners}}
 
 
+def deadline_incident_document():
+    document = base_document()
+    document["diagnostics"]["soren_deadline_audit"] = {
+        "present": True,
+        "readable": True,
+        "latest_incident": {
+            "incident_id": "soren-deadline-69d90dc41dd10d885616",
+            "created_at": NOW - 120,
+            "age_sec": 120,
+            "piece_fields": ["index", "type", "x", "y", "r"],
+            "verification": "independent_geometry",
+            "turn": 64,
+            "next_turn": 65,
+            "decision_x": -3.0,
+            "deadline_y": 3.38,
+            "actual_new_piece": {"type": 11, "x": -3.0, "y": 2.43, "r": 0.982, "top_y": 3.412},
+            "chosen_estimate": {"x": -3.0, "landing_y": 2.43, "top_y": 3.412, "support_index": 0},
+            "best_lower_alternative": {"x": -2.0, "landing_y": -4.8, "top_y": -3.8, "support_index": 0},
+            "prev_piece_count": 1,
+            "curr_piece_count": 2,
+            "prev_pieces": [[0, 13, -2.15, 2.67, 1.566]],
+            "curr_pieces": [[0, 13, -2.15, 2.67, 1.566], [1, 11, -3.0, 2.43, 0.982]],
+        },
+    }
+    return document
+
+
 class FakeGh:
     """Bounded ``gh`` stand-in that records every call."""
 
@@ -234,6 +261,23 @@ class AssessTests(unittest.TestCase):
         self.assertEqual(snapshot["queued_manual"], "present")
         self.assertEqual(snapshot["manual_pending"], "present")
         self.assertNotIn("PRIVATE-CORNER", json.dumps(snapshot))
+
+    def test_deadline_incident_is_numeric_bounded_and_rejects_extra_text(self):
+        document = deadline_incident_document()
+        snapshot = health.assess(document)["snapshot"]
+        incident = json.loads(snapshot["deadline_incident"])
+        self.assertEqual(incident["incident_id"], "soren-deadline-69d90dc41dd10d885616")
+        self.assertEqual(incident["turn"], 64)
+        self.assertEqual(incident["piece_fields"], ["index", "type", "x", "y", "r"])
+        self.assertEqual(incident["chosen_estimate"]["support_index"], 0)
+        self.assertEqual(incident["prev_pieces"], [[0, 13, -2.15, 2.67, 1.566]])
+        self.assertNotIn("created_at", incident)
+        self.assertLess(len(snapshot["deadline_incident"]), health.DEADLINE_RENDER_MAX_CHARS)
+
+        document["diagnostics"]["soren_deadline_audit"]["latest_incident"]["decision_reason"] = "SECRET text"
+        snapshot = health.assess(document)["snapshot"]
+        self.assertNotIn("deadline_incident", snapshot)
+        self.assertNotIn("SECRET text", json.dumps(snapshot))
 
     def test_snapshot_projects_soren_and_encoder_health_without_private_detail(self):
         document = base_document(states={
@@ -1448,6 +1492,18 @@ class RunTests(unittest.TestCase):
         self.assertIn("trpg_state=absent/none", snapshot)
         self.assertIn("new_corner_end_reason=none", snapshot)
         self.assertIn("new_corner_start_failure=none", snapshot)
+
+    def test_deadline_incident_is_printed_as_sanitized_json_line(self):
+        path = self._write(deadline_incident_document())
+        logs = []
+        self.assertEqual(
+            health.run(FakeGh(), repo="azumag/docich", diagnostics_path=path, log=logs.append),
+            health.EXIT_OK,
+        )
+        line = next(line for line in logs if line.startswith("soren deadline incident: "))
+        incident = json.loads(line.removeprefix("soren deadline incident: "))
+        self.assertEqual(incident["incident_id"], "soren-deadline-69d90dc41dd10d885616")
+        self.assertEqual(incident["curr_pieces"][1], [1, 11, -3.0, 2.43, 0.982])
 
     def test_snapshot_log_includes_fixed_prepare_stage(self):
         path = self._write(base_document(states={
