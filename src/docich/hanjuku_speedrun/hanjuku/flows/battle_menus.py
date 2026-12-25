@@ -2757,6 +2757,32 @@ def _boss_egg_priority_pending(mem, cur):
     return bool(cur.get('egg_white_seen') or _own_egg_positive(mem, cur))
 
 
+SUMMON_CARD_MIN_DAMAGE = 90     # ファバード/ハリケーン 240 ... ゼンマイン/リューキーシ 96
+SUMMON_CARD_MIN_HP = 40         # a card spends a turn he has to live through
+
+
+def _summon_cards_before_egg(mem, cur, general_reading, monsters):
+    """Cards an unhurt attacker spends on the enemy's monster before his egg (speedrun).
+
+    Owner 2026-12-25: g1841 14:04 リディア 72/72 met さすらいマンボー 555 with a
+    ファバード (240), answered with her egg, and lost the egg monster too.
+    Once hurt (ファバード halves him) the egg is next. An instant-death monster
+    gives no second turn, and the hero's defeat ends the game.
+    """
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    if (not rta_chart.enabled() or not isinstance(cur, dict) or not general_reading
+            or not _card_usable_here(cur) or _boss_battle(cur)
+            or _is_hero_general(cur.get('ally')) or cur.get('ally_egg_summoned')
+            or cur.get('summon_card_reveal_failed') or cur.get('summon_card_row_unread')
+            or len(monsters) != 1 or monsters[0].name == 'ダークエルフ'):
+        return []
+    hp, start = general_reading[0], cur.get('start_ally_hp')
+    if type(start) is not int or hp < max(start, SUMMON_CARD_MIN_HP):
+        return []
+    return [card for card in _summon_card_open_candidates(cur, _carried_cards_with_reconcile(mem, cur))
+            if (reference.CARDS.get(card) or {}).get('monster_damage', 0) >= SUMMON_CARD_MIN_DAMAGE]
+
+
 def _boss_card_priority_cards(mem, cur):
     """Usable carried cards due after the boss fight's egg monster ends.
 
@@ -5930,6 +5956,17 @@ def egg_battle_step(screen: Screen, mem):
                             if _boss_finishing_cards(mem, battle) else
                             'ボス戦の味方卵段階が終了し携行切り札が未使用のため、切り札行を開く'))
         action = 'attack'
+    cards_before_egg = (_summon_cards_before_egg(mem, battle, general_reading, enemy_monsters)
+                        if action != 'attack' and not boss_fight else [])
+    if cards_before_egg:
+        if not battle.get('summon_cards_before_egg_noted'):
+            battle['summon_cards_before_egg_noted'] = True
+            _record(mem, 'battle_summon_card_before_egg', **_battle_labels(battle),
+                    observed_metric={'cards_left': list(cards_before_egg), 'ally_hp': general_reading[0],
+                                     'enemy_monster': enemy_monsters[0].name,
+                                     'enemy_monster_hp': enemy_monsters[0].hp},
+                    reason='無傷の攻め手が召喚獣へ効く切り札を携行しているため、卵より先に切り札行を開く')
+        action = 'attack'
     if action == 'attack':
         battle = (mem.get('battle') if isinstance(mem.get('battle'), dict)
                   else mem.setdefault('egg_retreat_flow', {}))
@@ -6043,7 +6080,8 @@ def egg_battle_step(screen: Screen, mem):
         cards_left = _summon_card_open_candidates(
             battle, _carried_cards_with_reconcile(mem, battle))
         finishing = _boss_finishing_cards(mem, battle)
-        cards_left = [*finishing, *(card for card in cards_left if card not in finishing)]
+        cards_left = (cards_before_egg
+                      or [*finishing, *(card for card in cards_left if card not in finishing)])
         # D1/D2: 台帳回復と有界プローブはスクロールゲートの前に行う。
         _probe_pads, cards_left = _boss_kit_unknown_probe(
             screen, mem, battle, cards_left=cards_left, empty_egg=empty_egg,
