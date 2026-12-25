@@ -23629,6 +23629,10 @@ def _hard_radio_generation_correlation(value):
         scan_state = scheduler.get("queue_scan_state")
         if scan_state in RADIO_CORRELATION_QUEUE_SCAN_STATES:
             kept["queue_scan_state"] = scan_state
+        playback_mask = scheduler.get("playback_blocker_mask")
+        max_playback_mask = sum(RADIO_PLAYBACK_BLOCKER_MASKS.values())
+        if type(playback_mask) is int and 0 <= playback_mask <= max_playback_mask:
+            kept["playback_blocker_mask"] = playback_mask
         counts = scheduler.get("queue_counts")
         if isinstance(counts, dict):
             kept_counts = {}
