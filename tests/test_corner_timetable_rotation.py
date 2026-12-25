@@ -450,3 +450,67 @@ def test_future_manual_corner_is_excluded_from_the_frozen_roster(tmp_path):
         state, clock[0], [corner.id for corner in CATALOG],
         {"corner": "paper", "trigger_at": clock[0]},
     ) is None
+
+
+def test_skipped_head_is_recorded_in_the_ledger_with_reason(tmp_path):
+    # docich#7755: a corner dropped from the fixed round used to vanish without
+    # a trace; the skip must land in the ledger with its dominant reason.
+    g, clock, executor, _sent, _spoken, make = _manager(tmp_path)
+    manager = make()
+    manager.tick()
+    skipped, chosen, _remaining = _ledger(manager)["timetable"]["entries"]
+    manager.adapters[skipped].available = False
+
+    clock[0] += 3600
+    manager.tick()
+
+    skips = _ledger(manager)["timetable_skips"]
+    assert len(skips) == 1
+    assert skips[0]["corner"] == skipped
+    assert skips[0]["reason"] == "not-eligible"
+    assert skips[0]["at"] == clock[0]
+
+
+def test_exhausted_round_records_every_dropped_entry(tmp_path):
+    g, clock, executor, _sent, _spoken, make = _manager(tmp_path)
+    manager = make()
+    manager.tick()
+    entries = list(_ledger(manager)["timetable"]["entries"])
+    for corner in entries:
+        manager.adapters[corner].available = False
+
+    clock[0] += 3600
+    manager.tick()
+
+    skips = _ledger(manager)["timetable_skips"]
+    assert [row["corner"] for row in skips] == entries
+    assert all(row["reason"] == "not-eligible" for row in skips)
+    assert "timetable" not in _ledger(manager)
+
+
+def test_skip_record_is_bounded_and_keeps_the_newest(tmp_path):
+    g, clock, executor, _sent, _spoken, make = _manager(tmp_path)
+    manager = make()
+    state = manager.load(clock[0])
+    state["timetable"] = {
+        "schema": corner_timetable.SCHEMA,
+        "entries": ["retro", "paper"],
+        "generated_at": clock[0] - 100,
+        "announcement_key": "0123456789abcdef",
+        "history_markers": {"retro": None, "paper": None},
+    }
+    state["timetable_skips"] = [
+        {"corner": "old%d" % index, "at": clock[0] - 100, "reason": "not-eligible"}
+        for index in range(24)
+    ]
+    manager.adapters["retro"].available = False
+
+    chosen, exhausted, _cooling = manager._consume_timetable_choice(
+        state, ["paper", "meriken", "weather"], None, clock[0],
+    )
+
+    assert chosen == "paper"
+    skips = state["timetable_skips"]
+    assert len(skips) == 24
+    assert skips[-1]["corner"] == "retro"
+    assert skips[0]["corner"] == "old1"  # the oldest row fell off

@@ -2169,6 +2169,7 @@ class CornerRotationManager:
         eligible_set = set(eligible)
         chosen = None
         tail = []
+        skips = []
         for corner in entries:
             if chosen is None:
                 reused_after_freeze = self._timetable_entry_reused_after_freeze(
@@ -2177,10 +2178,26 @@ class CornerRotationManager:
                 if (corner in eligible_set and corner != reserved_corner
                         and not reused_after_freeze):
                     chosen = corner
-                # Entries before the first valid one are this dispatch's skips;
-                # deliberately do not carry them into the tail.
+                else:
+                    # Entries before the first valid one are this dispatch's skips;
+                    # deliberately do not carry them into the tail.  They used to
+                    # vanish without a trace, which is how kenbun falling out of a
+                    # round (#7738) left no ledger evidence — record each skip with
+                    # its dominant reason instead (docich#7755).
+                    if reused_after_freeze:
+                        reason = "reused-after-freeze"
+                    elif corner == reserved_corner:
+                        reason = "reserved"
+                    else:
+                        reason = "not-eligible"
+                    skips.append({"corner": corner, "at": now, "reason": reason})
             else:
                 tail.append(corner)
+        if skips:
+            prior = state.get("timetable_skips")
+            if not isinstance(prior, list):
+                prior = []
+            state["timetable_skips"] = (prior + skips)[-24:]
         if chosen is None:
             state.pop("timetable", None)
             return None, True, False
