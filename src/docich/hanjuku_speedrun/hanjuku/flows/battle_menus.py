@@ -5792,6 +5792,12 @@ def egg_battle_step(screen: Screen, mem):
             if isinstance(rescue, dict):
                 rescue['egg_pending'] = False
                 rescue.pop('egg_wait', None)
+            from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+            if rta_chart.enabled():
+                # The box reopens on its top page: the downs spent before the egg
+                # say nothing about this menu (g1841 2026-12-25 23:46:19, 8 s of
+                # waiting over ボイルド at 550 with two ファバード left).
+                _reset_summon_card_reveal(battle)
             _record(mem, 'battle_ally_egg_ended', **_battle_labels(battle),
                     observed_metric={'ally': battle.get('ally'), 'enemy': battle.get('enemy'),
                                      'tick': battle['ally_egg_lost_tick']},

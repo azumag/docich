@@ -157,7 +157,7 @@ def test_compress_detached_starts_gzip_without_waiting(tmp_path):
     assert time.monotonic() - started < 5
     compressed = path.with_name(path.name + '.gz')
     deadline = time.monotonic() + 10
-    while time.monotonic() < deadline and not compressed.exists():
+    while time.monotonic() < deadline and path.exists():      # gzip drops the source last
         time.sleep(0.05)
     assert compressed.exists()
     assert gzip.decompress(compressed.read_bytes()) == b'{"a":1}\n'
