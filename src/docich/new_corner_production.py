@@ -74,7 +74,8 @@ MAX_REPAIR_EXCERPT_BYTES = 1536
 DETERMINISTIC_KEYS = frozenset({
     "title", "topicId", "primarySources", "sourcePriority", "citationKeepUrl",
     "url", "labelsPolicy", "segmentLabels", "materialContract",
-    "sourceAccessNote", "mapHandling",
+    "sourceAccessNote", "mapHandling", "sourceType", "sourceTitle",
+    "publishedDate", "domainCategory", "citationRange", "quotePolicy",
 })
 LABELS_POLICY = "Every generated segment must be labeled fact, analysis, or forecast."
 SOURCE_PRIORITY = ("official-or-primary-public-source", "verified-web-material")
@@ -490,6 +491,15 @@ def _deterministic_fields(corner_id: str, theme: Mapping[str, object],
         "materialContract": dict(MATERIAL_CONTRACT),
         "sourceAccessNote": SOURCE_ACCESS_NOTE,
         "mapHandling": MAP_HANDLING,
+        # The verified-material receipt intentionally carries URL, hashes and
+        # excerpt only.  Metadata which that contract cannot prove must not be
+        # hallucinated by the draft model; use explicit uncertainty instead.
+        "sourceType": "verified-web-material",
+        "sourceTitle": "公開Web資料（タイトル未確認）",
+        "publishedDate": "公開日未確認",
+        "domainCategory": _text(theme["domain"], maximum=60),
+        "citationRange": "必要な短い引用と出典URLのみ",
+        "quotePolicy": "short-quote-only",
     }
     if spec.labels is not None:
         values["labelsPolicy"] = LABELS_POLICY
