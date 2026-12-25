@@ -2959,7 +2959,9 @@ def _strong_general_level_melee(cur):
 
 MELEE_FRONT_START = 131       # both armies at their starting places
 MELEE_FRONT_SHIFT = 25        # this far from the start one side is being pushed
-CLASH_ZONE_MARGIN = 8         # reading and rounding error of the predicted contact
+# reading and rounding error of the predicted contact (g1841 2026-12-25 10:57:
+# predicted 81 against the line 72 and ビシソワーズ summoned on that contact)
+CLASH_ZONE_MARGIN = 12
 
 
 def _front_shift(cur):
