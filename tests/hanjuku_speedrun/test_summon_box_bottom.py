@@ -20,15 +20,19 @@ def fight(**survival):
                        'survival': survival}}
 
 
-def test_a_closing_b_becomes_a_climb_and_okunote_is_proven_absent():
+def test_a_closing_b_becomes_a_climb_and_okunote_stays_open():
+    # On a castle defence おくのて sits below たいきゃく: this page proves nothing.
     screen, mem = box(), fight()
     mem['battle']['okunote_summon_preempt'] = {'opens': 0, 'downs': 4}
     assert screen.kind == 'battle_menu'
     assert battle_menus.summon_box_return(screen, mem, screen.kind, [pad('b')]) == UP
-    guard = mem['battle']['okunote_summon_preempt']
-    assert guard['exhausted'] and guard['exhausted_reason'] == 'row_absent'
-    mem['tick'] = 10_000
-    assert not battle_menus._summon_scroll_rearm(mem, mem['battle'], guard)
+    assert mem['battle']['okunote_summon_preempt'] == {'opens': 0, 'downs': 4}
+
+
+def test_a_dialogue_hold_never_confirms_the_retreat_row():
+    screen, mem = box(), fight(exhausted=True)
+    hold = [{'type': 'pad', 'buttons': ['a'], 'hold_ms': 1000}]
+    assert battle_menus.summon_box_return(screen, mem, screen.kind, hold) == UP
 
 
 def test_a_spent_rescue_that_waits_climbs_too_but_only_so_often():

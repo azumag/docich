@@ -2262,8 +2262,7 @@ def summon_box_return(screen, mem, kind, actions):
     scrolled down for おくのて and saw only きりふだ and たいきゃく under the grey
     egg row. That page reads as the human battle box, so a general with nothing
     left to use sent B to go back to melee. The box waits for a command: eight
-    Bs changed nothing, then the bot waited until the run ended. The two rows
-    also show the whole end of the list, so おくのて is not in it.
+    Bs changed nothing, then the bot waited until the run ended.
     """
     battle = mem.get('battle')
     if not isinstance(battle, dict):
@@ -2272,16 +2271,16 @@ def summon_box_return(screen, mem, kind, actions):
         if kind == 'egg_battle_menu':
             battle.pop('summon_box_ups', None)
         return actions
-    rows = {line.y: [word for _, word in line.spans()] for line in screen.menu_rows}
+    rows = {line.y: line.spans() for line in screen.menu_rows}
     sides = {row.side for row in (screen.egg_rows or ())}
     if (screen.battle is not None or sides != {'ally', 'enemy'}
-            or rows != {192: ['きりふだ'], 208: ['たいきゃく']}):
+            or rows != {192: [(176, 'きりふだ')], 208: [(176, 'たいきゃく')]}):
         return actions
-    guard = battle.get('okunote_summon_preempt')
-    if isinstance(guard, dict) and not guard.get('selected'):
-        guard.update(exhausted=True, exhausted_reason='row_absent')
     rescue = battle.get('survival') or {}
     closing = [a for a in actions or [] if a.get('type') == 'pad']
+    if (rescue.get('exhausted') and len(closing) == 1 and closing[0].get('buttons') == ['a']
+            and (closing[0].get('hold_ms') or 0) >= 500):
+        closing = []   # the dialogue hold of a coarse phase, not a choice here
     if closing and any(a.get('buttons') != ['b'] for a in closing):
         return actions
     if not closing and not rescue.get('exhausted'):
