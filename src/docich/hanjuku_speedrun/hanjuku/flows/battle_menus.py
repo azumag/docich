@@ -2252,6 +2252,51 @@ def _summon_fast_forward_text(screen, previous_key, key):
     return _summon_text_identity_extends(previous_key, key)
 
 
+SUMMON_BOX_UPS = 6   # looks spent climbing one box before the old wait applies
+
+
+def summon_box_return(screen, mem, kind, actions):
+    """Climb from the bottom page of our summon command box; B never closes it.
+
+    Emulator 2026-12-26, chapter 11: キャロット (30) before キングエッグマン (858)
+    scrolled down for おくのて and saw only きりふだ and たいきゃく under the grey
+    egg row. That page reads as the human battle box, so a general with nothing
+    left to use sent B to go back to melee. The box waits for a command: eight
+    Bs changed nothing, then the bot waited until the run ended. The two rows
+    also show the whole end of the list, so おくのて is not in it.
+    """
+    battle = mem.get('battle')
+    if not isinstance(battle, dict):
+        return actions
+    if kind != 'battle_menu':
+        if kind == 'egg_battle_menu':
+            battle.pop('summon_box_ups', None)
+        return actions
+    rows = {line.y: [word for _, word in line.spans()] for line in screen.menu_rows}
+    sides = {row.side for row in (screen.egg_rows or ())}
+    if (screen.battle is not None or sides != {'ally', 'enemy'}
+            or rows != {192: ['きりふだ'], 208: ['たいきゃく']}):
+        return actions
+    guard = battle.get('okunote_summon_preempt')
+    if isinstance(guard, dict) and not guard.get('selected'):
+        guard.update(exhausted=True, exhausted_reason='row_absent')
+    rescue = battle.get('survival') or {}
+    closing = [a for a in actions or [] if a.get('type') == 'pad']
+    if closing and any(a.get('buttons') != ['b'] for a in closing):
+        return actions
+    if not closing and not rescue.get('exhausted'):
+        return actions
+    ups = int(battle.get('summon_box_ups') or 0)
+    if ups >= SUMMON_BOX_UPS:
+        return actions
+    battle['summon_box_ups'] = ups + 1
+    if not ups:
+        _record(mem, 'summon_box_return', **_battle_labels(battle),
+                observed_metric={'rows': rows, 'cursor_y': screen.menu_cursor},
+                reason='召喚戦のコマンド欄はBで閉じないため、使える手段の無い下端から上へ戻ってこうげきを選ぶ')
+    return [pad('up'), pad('up'), pad('up'), pad('up')]
+
+
 def summon_dialogue_pace(screen, mem, phase, kind, actions, digest):
     """Send a summon battle's dialogue A only when a page has stayed for a while.
 
