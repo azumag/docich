@@ -51,8 +51,15 @@ def _chapter_boss_finished(mem, chapter):
 
 
 def _sortie_key(name, scan_index):
-    """Owner strength order for advance-party candidates; smaller is stronger."""
-    return reference.general_sortie_key(name, index=scan_index)
+    """Owner strength order for advance-party candidates; smaller is stronger.
+
+    Owner 2026-12-25: a one-shot いっぱつエッグ ranks one step below the eggs
+    that can be used again, and still above having no egg.
+    """
+    dead, unknown, eggless, *strength = reference.general_sortie_key(name, index=scan_index)
+    stats = reference.general_strength(name)
+    one_shot = rta_chart.enabled() and bool(stats) and stats[3] == 'いっぱつ'
+    return (dead, unknown, 2 * eggless + one_shot, *strength)
 
 
 def _ordered_candidates(episode, upper):
