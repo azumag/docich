@@ -2228,7 +2228,13 @@ def _summon_fast_forward_text(screen, previous_key, key):
     """Text proven to be summon animation/typewriter, not a box-final page."""
     if getattr(screen, 'kind', None) != 'text' or not getattr(screen, 'text', None):
         return False
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
     compact = screen.text.replace(' ', '')
+    if 'エッグモンスターおめ' in compact and rta_chart.enabled():
+        # The A for this page took ミカンをおす from the box that followed it,
+        # a turn of 70 s without damage (g1841 2026-12-25 21:24:43). The page
+        # leaves by itself.
+        return False
     if 'エッグモンスター' in compact and ('たんじょう' in compact or 'あらわれ' in compact):
         return True
     if 'たまごを' in compact or egg_chant_line(screen):
