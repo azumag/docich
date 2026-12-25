@@ -314,7 +314,12 @@ def select_slot_targets(trading_dir, *, now: float, layout: SlotLayout | None = 
         active = load_strategy_experiment(directory) if dedicated else None
         if dedicated and usable_pending_experiment(directory, active) is not None:
             continue  # one queued candidate per slot
-        last = state.get(symbol, {}).get("last_candidate_at")
+        state_entry = state.get(symbol, {})
+        last = state_entry.get("last_candidate_at")
+        if (last is not None and active is not None
+                and state_entry.get("last_experiment_id") != active.experiment_id
+                and float(active.activated_at) > float(last)):
+            last = float(active.activated_at)
         if last is None:
             reason, since = "never-improved", float(now) - ACTIVITY_WINDOW_S
         else:

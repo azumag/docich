@@ -190,6 +190,18 @@ def test_slot_with_a_queued_candidate_is_not_due(tmp_path):
     assert due["BBB/JPY"].baseline_key != "legacy"
 
 
+def test_newer_active_experiment_heals_stale_candidate_bookkeeping(tmp_path):
+    _g, target = _environment(tmp_path)
+    running = create_slot(target, "AAA/JPY", now=NOW - 8 * DAY)
+    save_strategy_experiment(running, _spec("aaa-new"), activated_at=NOW - 2 * DAY)
+    slots._save_improve_state(target, {
+        "AAA/JPY": {"last_candidate_at": NOW - 8 * DAY, "last_experiment_id": "aaa-old"},
+    })
+    assert "AAA/JPY" not in {item.symbol for item in slots.select_slot_targets(target, now=NOW)}
+    aged = {item.symbol: item for item in slots.select_slot_targets(target, now=NOW + 6 * DAY)}
+    assert aged["AAA/JPY"].reason == "max-age"
+
+
 def test_invalid_layout_has_no_targets(tmp_path):
     _g, target = _environment(tmp_path)
     (target / SLOTS_DIRNAME / "AAA_JPY").mkdir(parents=True)
