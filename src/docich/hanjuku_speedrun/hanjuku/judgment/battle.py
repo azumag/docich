@@ -3071,14 +3071,18 @@ def _even_eggless_melee(cur):
     Owner 2026-12-25: the same goes for a general worn by an earlier fight
     (g1841 チキータ 37/74x15 vs キール 65x12). An exchange costs him 5-10 HP, so
     above ``EGGLESS_TRIAL_MIN_HP`` the egg can still follow a losing melee.
+    Without an egg of his own nothing would follow it: the old bounds stay.
     """
     from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
     hp = cur.get('ally_hp')
     maximum = general_max_hp(cur.get('ally'))
+    stats = reference.general_strength(cur.get('ally'))
+    trial = (type(hp) is int and hp >= EGGLESS_TRIAL_MIN_HP and bool(stats) and stats[3] != '－'
+             and cur.get('own_egg_zero_observed') is not True)
     if (not rta_chart.enabled() or cur.get('ally') in (NAME, 'しゅじんこう', 'しじんこう')
             or any(type(n) is not int or n <= 0 for n in (hp, cur.get('enemy_hp'), maximum))
             or hp <= GENERAL_CRITICAL_RETREAT_HP
-            or hp < EGGLESS_TRIAL_MIN_HP
+            or not trial
             and hp * 10 <= maximum * EARLY_RESOURCE_RESCUE_REMAINING_TENTHS
             or enemy_egg_triggers(cur.get('enemy')).has_egg is not False or cur.get('enemy_panel_egg_seen') is True
             or cur.get('card_hp_unread') or cur.get('card_context_unclassified') or cur.get('event_duel')
@@ -3089,7 +3093,7 @@ def _even_eggless_melee(cur):
         return False
     balance = _melee_balance(cur)
     ours, theirs = balance['ally_melee_score'], balance['enemy_melee_score']
-    ratio = EGGLESS_TRIAL_RATIO_TENTHS if hp >= EGGLESS_TRIAL_MIN_HP else EVEN_MELEE_RATIO_TENTHS
+    ratio = EGGLESS_TRIAL_RATIO_TENTHS if trial else EVEN_MELEE_RATIO_TENTHS
     return ours is not None and theirs is not None and ours * 10 >= theirs * ratio
 
 
