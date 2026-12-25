@@ -11780,6 +11780,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2299-speedrun-shop-cursor",
             "hanjuku-chart-v2300-speedrun-quantity-chain",
             "hanjuku-chart-v2301-speedrun-recall-departure",
+            "hanjuku-chart-v2302-speedrun-general-jump-x",
             "hanjuku-chart-v2176-recall-arrival-read",
             "hanjuku-chart-v2175-zero-power-skills",
             "hanjuku-chart-v2159-dark-eggman-melee",

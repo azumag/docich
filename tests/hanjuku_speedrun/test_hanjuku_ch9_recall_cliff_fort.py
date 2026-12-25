@@ -218,5 +218,5 @@ def test_general_jump_yields_to_active_ch9_boss_pursuit_candidate():
     # general_jump still arms normally.
     mem[bp.LIST_KEY]['カシス']['pursuit_tick'] = 950
     actions = map_flow.general_jump_step(map_screen, mem, None)
-    assert actions == []
+    assert [a['buttons'] for a in actions] == [['x']]
     assert isinstance(mem.get('general_jump'), dict)

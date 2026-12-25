@@ -2827,8 +2827,10 @@ def general_jump_step(screen, mem, frame):
             # reads 'map' closed the menu it had just opened, and the
             # jump gave up at age 4 (g1190 ch1: 106 of 106 failures were
             # menu_not_open). Retry once late and wait a bounded window.
-            if (jump['age'] >= CASTLE_JUMP_MENU_RETRY_AGE
-                    and int(jump.get('menu_presses') or 0) < 2):
+            # Nothing had sent that first X: the trip spent four looks on L+R
+            # and the next boss battle cut it (g1841 2026-12-25 17:11-17:25).
+            presses = int(jump.get('menu_presses') or 0)
+            if presses == 0 or (jump['age'] >= CASTLE_JUMP_MENU_RETRY_AGE and presses < 2):
                 jump['menu_presses'] = int(jump.get('menu_presses') or 0) + 1
                 return [pad('x')]
             if jump['age'] < CASTLE_JUMP_MENU_WAIT:
