@@ -250,6 +250,10 @@ def test_handles_with_punctuation_and_schemeless_urls_are_masked():
     assert "/private" not in numeric_host
     assert "<url>" in numeric_host
 
+    ambiguous = ii.reports([row("画面 (www.example.com/a[b)secret.txt")],
+                           source="twitch", now=1_800_000_000, text_mode="redacted")[0].body
+    assert "secret.txt" not in ambiguous
+
 
 def test_safe_body_omits_unscanned_commit_subjects():
     report = ii.reports([row("画面が固まった")], source="twitch",

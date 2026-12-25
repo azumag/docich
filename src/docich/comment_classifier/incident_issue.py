@@ -189,6 +189,13 @@ def _replace_schemeless_urls(value: str) -> str:
                 if nested_closes and ch == nested_closes[-1]:
                     nested_closes.pop()
                 elif ch == external_close:
+                    # A mismatched inner bracket makes the closer ambiguous.
+                    # When ASCII path text follows without whitespace, prefer
+                    # secrecy and keep it inside the URL mask; Japanese/prose
+                    # text after the closer can still be preserved.
+                    following = whole[index + 1:index + 2]
+                    if nested_closes and following and ord(following) < 128:
+                        continue
                     return "<url>" + _replace_schemeless_urls(whole[index:])
         return "<url>"
 
