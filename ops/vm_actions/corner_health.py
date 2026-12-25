@@ -532,6 +532,11 @@ DEADLINE_PIECE_FIELDS = ["index", "type", "x", "y", "r"]
 DEADLINE_VERIFICATIONS = frozenset({"independent_geometry", "monitor_status"})
 DEADLINE_MAX_PIECES = 80
 DEADLINE_RENDER_MAX_CHARS = 12000
+DEADLINE_PROJECTION_STATUSES = frozenset({
+    "ok", "log_empty_or_unreadable", "no_matching_record",
+    "malformed_record", "stale_record", "invalid_record",
+})
+DEADLINE_SCAN_STATUSES = frozenset({"ok", "missing_log", "unreadable_log", "scan_error"})
 DEADLINE_INCIDENT_KEYS = frozenset({
     "incident_id", "created_at", "age_sec", "piece_fields", "verification",
     "turn", "next_turn", "score", "candidate_count", "lower_candidate_count",
@@ -688,6 +693,38 @@ def _deadline_incident_render(deadline_audit):
     if len(rendered) > DEADLINE_RENDER_MAX_CHARS:
         return ""
     return rendered
+
+
+def _deadline_audit_status_render(deadline_audit, incident_rendered):
+    """Compact fixed-shape audit pipeline state; no ids, paths, or log text."""
+    if not isinstance(deadline_audit, dict):
+        return ""
+    parts = [
+        f"present={_yes_no(deadline_audit.get('present'))}",
+        f"readable={_yes_no(deadline_audit.get('readable'))}",
+    ]
+    tracked = _bounded_int(deadline_audit.get("tracked_events"), 100000)
+    if tracked >= 0:
+        parts.append(f"tracked={tracked}")
+    tail_lines = _bounded_int(deadline_audit.get("audit_log_tail_lines"), 100000)
+    if tail_lines >= 0:
+        parts.append(f"tail_lines={tail_lines}")
+    projection = deadline_audit.get("latest_incident_status")
+    if projection in DEADLINE_PROJECTION_STATUSES:
+        parts.append(f"projection={projection}")
+    scan = deadline_audit.get("last_scan")
+    if isinstance(scan, dict):
+        status = scan.get("status")
+        if status in DEADLINE_SCAN_STATUSES:
+            age = _bounded_int(scan.get("age_sec"), 30 * 86400)
+            parts.append(f"scan={status}/{age}s")
+    if isinstance(deadline_audit.get("latest_incident"), dict):
+        parts.append("incident=present")
+        parts.append("render=ok" if incident_rendered else "render=invalid_or_oversize")
+    else:
+        parts.append("incident=absent")
+        parts.append("render=absent")
+    return " ".join(parts)
 
 
 def _snapshot(corners, rotation, audio_priority=None, now=None,
@@ -858,6 +895,10 @@ def _snapshot(corners, rotation, audio_priority=None, now=None,
     if stream_history:
         result["stream_history"] = stream_history
     deadline_incident = _deadline_incident_render(soren_deadline_audit)
+    deadline_audit_status = _deadline_audit_status_render(
+        soren_deadline_audit, bool(deadline_incident))
+    if deadline_audit_status:
+        result["deadline_audit_status"] = deadline_audit_status
     if deadline_incident:
         result["deadline_incident"] = deadline_incident
     return result
@@ -1610,6 +1651,8 @@ def run(
             log(f"host metrics sampler: {snapshot['host_metrics_sampler']}")
         if "stream_history" in snapshot:
             log(f"stream history snapshot: {snapshot['stream_history']}")
+        if "deadline_audit_status" in snapshot:
+            log(f"soren deadline audit: {snapshot['deadline_audit_status']}")
         if "deadline_incident" in snapshot:
             log(f"soren deadline incident: {snapshot['deadline_incident']}")
     try:
