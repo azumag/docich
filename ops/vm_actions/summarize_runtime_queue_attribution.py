@@ -498,7 +498,7 @@ def radio_generation_correlation_metrics(data):
     if scan_state not in RADIO_CORRELATION_QUEUE_SCAN_STATES:
         scheduler_valid = False
         scan_state = "ok"
-    playback_mask = raw_scheduler.get("playback_blocker_mask", 0)
+    playback_mask = raw_scheduler.get("playback_blocker_mask")
     max_playback_mask = sum(RADIO_PLAYBACK_BLOCKER_MASKS.values())
     if (isinstance(playback_mask, bool) or not isinstance(playback_mask, int)
             or not 0 <= playback_mask <= max_playback_mask):

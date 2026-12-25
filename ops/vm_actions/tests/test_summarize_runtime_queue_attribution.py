@@ -218,6 +218,12 @@ class QueueGiveupAttributionTests(unittest.TestCase):
         self.assertEqual(metrics["consistent"], 0)
         self.assertEqual(metrics["scheduler"]["playback_blocker_mask"], 0)
 
+        corr["scheduler"]["playback_blocker_mask"] = 7
+        del corr["scheduler"]["playback_blocker_mask"]
+        metrics = attribution.radio_generation_correlation_metrics(data)
+        self.assertEqual(metrics["consistent"], 0)
+        self.assertEqual(metrics["scheduler"]["playback_blocker_mask"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()
