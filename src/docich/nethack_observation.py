@@ -470,7 +470,13 @@ def normalize_tty(
     # alone. A question/selection anywhere in that page still blocks it.
     # The page ends at its marker. The remaining dungeon/status glyphs below
     # it are not prose (notably armor '[' and the player attribute heading).
-    floor_heading = re.compile(r"(?:Other things|Things) that (?:are|you feel) here:$")
+    # TTY overlay text does not erase the dungeon cells before its starting
+    # column. Validation r0 therefore showed ``--- Things that are here:``:
+    # the dashes were pre-existing wall glyphs, not part of the generated
+    # heading. Treat the exact heading as a row suffix; the trailing
+    # ``--More--`` evidence above still has to be present before it can
+    # authorize advancing a page.
+    floor_heading = re.compile(r"[^A-Za-z]*(?:Other things|Things) that (?:are|you feel) here:$")
     floor_page = lines[1:loose_marker_row] if loose_marker_row is not None else []
     floor_listing = (
         re.fullmatch(
