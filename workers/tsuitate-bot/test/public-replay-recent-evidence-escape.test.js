@@ -36,7 +36,7 @@ const state = {
 };
 
 test("v31 uses one-turn-old capture evidence when ordering king escapes", () => {
-  assert.equal(BRAIN_VERSION, "tsuitate-brain-v46");
+  assert.equal(BRAIN_VERSION, "tsuitate-brain-v47");
   const choice = chooseMove(state, { profile, seed: "fixture:65", recentMoves: [], pastFoulMoves: [] });
   assert.equal(choice.usi, "7h8h");
   assert.notEqual(choice.usi, "7h8i");

@@ -46,7 +46,7 @@ const recentMoves = ["6a5b", "5c5d", "5d5e", "5e5f", "5f5g+", "P*5d", "5b5c", "4
 const pastFoulMoves = ["8b5b", "4b5b", "8b6b", "4b6b", "5a4a", "5a6b", "S*4a", "6a5b"];
 
 test("v44 uses distant age-2 evidence for path-safe check responses", () => {
-  assert.equal(BRAIN_VERSION, "tsuitate-brain-v46");
+  assert.equal(BRAIN_VERSION, "tsuitate-brain-v47");
   const choice = chooseMove(state, {
     profile,
     seed: "fixture:v44-age2-pathsafe",

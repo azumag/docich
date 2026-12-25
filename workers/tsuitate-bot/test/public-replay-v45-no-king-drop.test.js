@@ -57,7 +57,7 @@ const exhaustedKingProbes = ["7i8i", "7i8h", "7i6i", "7i7h", "7i6h"];
 const pastFoulMoves = ["5i6i", "5g6h", "5i6h", "6i5h"];
 
 test("v45 orders a final drop interposition before a speculative move when no king response remains", () => {
-  assert.equal(BRAIN_VERSION, "tsuitate-brain-v46");
+  assert.equal(BRAIN_VERSION, "tsuitate-brain-v47");
   const choice = chooseMove(terminalState, {
     profile,
     seed: "fixture:terminal",

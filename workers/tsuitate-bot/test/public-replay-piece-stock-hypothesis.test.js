@@ -38,7 +38,7 @@ const state = {
 };
 
 test("v29 uses exact piece-stock bounds when ordering check hypotheses", () => {
-  assert.equal(BRAIN_VERSION, "tsuitate-brain-v46");
+  assert.equal(BRAIN_VERSION, "tsuitate-brain-v47");
   const choice = chooseMove(state, { profile, seed: "fixture:45", recentMoves, pastFoulMoves: [] });
   assert.equal(choice.usi, "2h5h");
   assert.notEqual(choice.usi, "5i4i");

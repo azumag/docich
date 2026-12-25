@@ -33,7 +33,7 @@ const state = {
 };
 
 test("v39 uses the first past foul for cross-turn ray memory", () => {
-  assert.equal(BRAIN_VERSION, "tsuitate-brain-v46");
+  assert.equal(BRAIN_VERSION, "tsuitate-brain-v47");
   const first = chooseMove(state, { profile, seed: "fixture:memory", pastFoulMoves: [] });
   assert.equal(first.usi, "3e1g+");
   const one = chooseMove(state, { profile, seed: "fixture:memory", pastFoulMoves: ["3e1g+"] });

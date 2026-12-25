@@ -49,7 +49,7 @@ const recentMoves = ["5g5f", "4i5h", "5f5e", "5e5d", "5d5c+", "P*5f", "5h5g", "6
 const pastFoulMoves = ["P*6e", "6i7i", "6g7h", "1h6h", "6i5i", "6i6h", "G*5d", "G*5b", "4i5i"];
 
 test("v43 uses king fallback when the final close response exposes an evidenced king ray", () => {
-  assert.equal(BRAIN_VERSION, "tsuitate-brain-v46");
+  assert.equal(BRAIN_VERSION, "tsuitate-brain-v47");
   const choice = chooseMove(terminalState, {
     profile,
     seed: "fixture:v43-vacated-evidence-terminal",
