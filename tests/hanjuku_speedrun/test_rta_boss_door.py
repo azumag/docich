@@ -95,3 +95,14 @@ def test_a_camp_at_the_boss_door_goes_in_instead_of_home(monkeypatch):
 def test_the_normal_chart_still_recalls_it(monkeypatch):
     monkeypatch.setenv('DOCICH_HANJUKU_RTA_CHART', '0')
     assert camp_recall(monkeypatch, (612, 552))[1] is None
+
+
+def test_the_roster_is_opened_on_the_look_that_starts_the_trip():
+    mem = memory(b=march('ピオーネ', 200))
+    screen = Screen([], None, '', kind='map')
+    looks = []
+    for _ in range(3):
+        looks.append(map_flow.general_jump_step(screen, mem, None))
+        mem['tick'] += 1
+    assert looks[0] and looks[0][0]['buttons'] == ['x']
+    assert looks[1:] == [[], []]        # a second X would close the menu being drawn
