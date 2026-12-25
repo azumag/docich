@@ -139,6 +139,195 @@ def test_redacted_text_mode_masks_secrets():
     assert "未信頼データ" in shown
 
 
+def test_control_characters_cannot_split_secret_or_user_redaction():
+    text = "画面 token=tok\x07en=mysecret123 pass\x07word=hunter2 user is ta\u200bro here"
+    shown = ii.reports([row(text, user="taro")], source="twitch",
+                       now=1_800_000_000, text_mode="redacted")[0].body
+    for private in ("mysecret123", "hunter2", "taro"):
+        assert private not in shown
+    assert "token=<redacted>" in shown
+    assert "password=<redacted>" in shown
+
+    joined = ii.reports([row("画面 abc\x07token=hunter2")], source="twitch",
+                        now=1_800_000_000, text_mode="redacted")[0].body
+    assert "hunter2" not in joined
+    assert "token=<redacted>" in joined
+
+    joined_unicode = ii.reports([row("画面 あ\x07token=hunter2")], source="twitch",
+                                now=1_800_000_000, text_mode="redacted")[0].body
+    assert "hunter2" not in joined_unicode
+    assert "token=<redacted>" in joined_unicode
+
+    trailing = ii.reports([row("画面 abc\x07token\x07xyz=hunter2")], source="twitch",
+                          now=1_800_000_000, text_mode="redacted")[0].body
+    assert "hunter2" not in trailing
+    assert "tokenxyz=<redacted>" in trailing
+
+    unicode_trailing = ii.reports([row("画面 token\x07あ=hunter2")], source="twitch",
+                                  now=1_800_000_000, text_mode="redacted")[0].body
+    assert "hunter2" not in unicode_trailing
+    assert "tokenあ=<redacted>" in unicode_trailing
+
+    named = ii.reports([row("alice_secret: 画面が固まった", user="alice_secret")],
+                       source="twitch", now=1_800_000_000, text_mode="redacted")[0].body
+    assert "alice_secret" not in named
+    assert "alice_" not in named
+    assert "<user>: 画面が固まった" in named
+
+    host_named = ii.reports([row("画面 www.example.com/private", user="example.com")],
+                            source="twitch", now=1_800_000_000, text_mode="redacted")[0].body
+    assert "www.example.com/private" not in host_named
+    assert "/private" not in host_named
+
+    embedded = ii.reports([row("画面 alicetoken=hunter2", user="alice")],
+                          source="twitch", now=1_800_000_000, text_mode="redacted")[0].body
+    assert "hunter2" not in embedded
+    assert "alice" not in embedded
+    assert "<redacted>" in embedded
+
+    quoted = ii.reports([row('画面 abc\x07token="my secret value"')], source="twitch",
+                        now=1_800_000_000, text_mode="redacted")[0].body
+    assert "my secret value" not in quoted
+    assert "token=<redacted>" in quoted
+
+    symbolic = ii.reports([row("画面 abc\x07password=!s3cr3t!")], source="twitch",
+                          now=1_800_000_000, text_mode="redacted")[0].body
+    assert "!s3cr3t!" not in symbolic
+    assert "password=<redacted>" in symbolic
+
+    error_code = ii.reports([row("alice_secret: E402で止まった", user="alice_secret")],
+                            source="twitch", now=1_800_000_000, text_mode="redacted")[0].body
+    assert "alice_secret" not in error_code
+    assert "<user>: E402で止まった" in error_code
+
+    bare_error = ii.reports([row("alice_secret: E402", user="alice_secret")],
+                            source="twitch", now=1_800_000_000, text_mode="redacted")[0].body
+    assert "<user>: E402" in bare_error
+
+    named_assignment = ii.reports([row("alice_secret=hunter2", user="alice_secret")],
+                                  source="twitch", now=1_800_000_000, text_mode="redacted")[0].body
+    assert "hunter2" not in named_assignment
+    assert "<redacted>" in named_assignment
+
+
+def test_handles_with_punctuation_and_schemeless_urls_are_masked():
+    shown = ii.reports([row("画面 ping @alice-bob.jp check www.example.com/private or example.org/x")],
+                       source="twitch", now=1_800_000_000, text_mode="redacted")[0].body
+    for private in ("alice-bob.jp", "www.example.com/private", "example.org/x"):
+        assert private not in shown
+    assert "@<user>" in shown
+    assert "<url>" in shown
+
+    with_handle = ii.reports([row("画面 check www.example.com/@alice-bob")],
+                             source="twitch", now=1_800_000_000, text_mode="redacted")[0].body
+    assert "www.example.com" not in with_handle
+    assert "alice-bob" not in with_handle
+
+    parenthesized = ii.reports([row("画面 (www.example.com/private)画面が固まった")],
+                               source="twitch", now=1_800_000_000, text_mode="redacted")[0].body
+    assert "www.example.com" not in parenthesized
+    assert "画面が固まった" in parenthesized
+
+    balanced = ii.reports([row("画面 (www.example.com/a(b/secret.txt)c)画面が固まった")],
+                          source="twitch", now=1_800_000_000, text_mode="redacted")[0].body
+    assert "secret.txt" not in balanced
+    assert "画面が固まった" in balanced
+
+    unbalanced = ii.reports([row("画面 www.example.com/a)secret.txt")],
+                            source="twitch", now=1_800_000_000, text_mode="redacted")[0].body
+    assert "secret.txt" not in unbalanced
+
+    plus_mail = ii.reports([row("画面 alice+example.com@example.org")],
+                           source="twitch", now=1_800_000_000, text_mode="redacted")[0].body
+    assert "alice" not in plus_mail
+    assert "example.org" not in plus_mail
+    assert "<mail>" in plus_mail
+
+    adjacent = ii.reports([row("画面 (www.example.com/a)www.example.org/private")],
+                          source="twitch", now=1_800_000_000, text_mode="redacted")[0].body
+    assert "www.example.com" not in adjacent
+    assert "www.example.org" not in adjacent
+
+    mismatched = ii.reports([row("画面 [www.example.com/a(b/secret.txt]画面が固まった")],
+                            source="twitch", now=1_800_000_000, text_mode="redacted")[0].body
+    assert "secret.txt" not in mismatched
+    assert "画面が固まった" in mismatched
+
+    numeric_host = ii.reports([row("画面 www.01234567890.com/private")],
+                              source="twitch", now=1_800_000_000, text_mode="redacted")[0].body
+    assert "www.01234567890.com/private" not in numeric_host
+    assert "/private" not in numeric_host
+    assert "<url>" in numeric_host
+
+    ambiguous = ii.reports([row("画面 (www.example.com/a[b)secret.txt")],
+                           source="twitch", now=1_800_000_000, text_mode="redacted")[0].body
+    assert "secret.txt" not in ambiguous
+
+    japanese_adjacent = ii.reports([row("画面 見てwww.example.com/private")],
+                                   source="twitch", now=1_800_000_000, text_mode="redacted")[0].body
+    assert "www.example.com/private" not in japanese_adjacent
+    assert "<url>" in japanese_adjacent
+
+    query_only = ii.reports([row("画面 www.example.com?token=secret-value")],
+                            source="twitch", now=1_800_000_000, text_mode="redacted")[0].body
+    assert "secret-value" not in query_only
+    assert "?token" not in query_only
+    assert "<url>" in query_only
+
+    ellipsized = ii.reports([row("画面 ...www.example.com/private")],
+                            source="twitch", now=1_800_000_000, text_mode="redacted")[0].body
+    assert "www.example.com/private" not in ellipsized
+    assert "<url>" in ellipsized
+
+    dotted_source = "画面 " + "token" + ".example.com=" + "synthetic" + "value"
+    dotted_key = ii.reports([row(dotted_source)],
+                            source="twitch", now=1_800_000_000, text_mode="redacted")[0].body
+    assert "syntheticvalue" not in dotted_key
+    assert "token.example.com" not in dotted_key
+    assert "<url>=<redacted>" in dotted_key
+
+    query_source = "画面 (www.example.com/private?" + "token" + "=abc123)画面が固まった"
+    bracketed_query = ii.reports([row(query_source)],
+                                 source="twitch", now=1_800_000_000, text_mode="redacted")[0].body
+    assert "abc123" not in bracketed_query
+    assert "画面が固まった" in bracketed_query
+
+    mention_source = "@token_user: E402 を確認してください"
+    mention = ii.reports([row(mention_source, user="reporter")],
+                         source="twitch", now=1_800_000_000, text_mode="redacted")[0].body
+    assert "token_user" not in mention
+    assert "@<user>: E402" in mention
+
+    colon_source = "画面 " + "token" + ".example.com: " + "synthetic" + "value"
+    colon_key = ii.reports([row(colon_source)],
+                           source="twitch", now=1_800_000_000, text_mode="redacted")[0].body
+    assert "syntheticvalue" not in colon_key
+    assert "token.example.com" not in colon_key
+    assert "<url>: <redacted>" in colon_key
+
+    scheme_relative = ii.reports([row("画面 //example.com/private")],
+                                 source="twitch", now=1_800_000_000, text_mode="redacted")[0].body
+    assert "example.com/private" not in scheme_relative
+    assert "<url>" in scheme_relative
+
+    bracketed_relative = ii.reports([row("画面 (//example.com/private)画面が固まった")],
+                                    source="twitch", now=1_800_000_000, text_mode="redacted")[0].body
+    assert "example.com/private" not in bracketed_relative
+    assert "画面が固まった" in bracketed_relative
+
+    relative_path_close = ii.reports([row("画面 (//example.com/a)secret.txt")],
+                                     source="twitch", now=1_800_000_000, text_mode="redacted")[0].body
+    assert "secret.txt" not in relative_path_close
+    assert "example.com" not in relative_path_close
+
+
+def test_safe_body_omits_unscanned_commit_subjects():
+    report = ii.reports([row("画面が固まった")], source="twitch",
+                        now=1_800_000_000, game="nethack")[0]
+    assert "修正の手がかり" in report.safe_body
+    assert "関連コードの直近の変更" not in report.safe_body
+
+
 def test_text_is_withheld_when_the_pre_post_scan_is_not_clean(tmp_path, monkeypatch):
     monkeypatch.setattr(ii, "_scan_clean", lambda _path: False)
     gh = FakeGh()

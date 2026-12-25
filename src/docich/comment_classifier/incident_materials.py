@@ -129,7 +129,8 @@ def _git(args, root: Path = ROOT) -> str:
     return done.stdout.strip() if done.returncode == 0 else ""
 
 
-def brief_lines(symptoms, game: str | None, *, root: Path = ROOT, git=None) -> list[str]:
+def brief_lines(symptoms, game: str | None, *, root: Path = ROOT, git=None,
+                include_commit_log: bool = True) -> list[str]:
     """Markdown built from repository facts only; contains no viewer input."""
     git = git or (lambda args: _git(args, root))
     game = game if game and _GAME.fullmatch(game) else None
@@ -151,7 +152,8 @@ def brief_lines(symptoms, game: str | None, *, root: Path = ROOT, git=None) -> l
                      + ", ".join(f"`{p}`" for p in dict.fromkeys(from_symptom)))
     if game in GAME_NOTES:
         lines.append("- 注意: " + GAME_NOTES[game])
-    log = git(["log", f"-{MAX_COMMITS}", "--format=%h %cI %s", "--", *paths]) if paths else ""
+    log = git(["log", f"-{MAX_COMMITS}", "--format=%h %cI %s", "--", *paths]) \
+        if paths and include_commit_log else ""
     if log:
         # Fenced so "(#123)" does not leave a backlink on every listed PR.
         lines += ["", "関連コードの直近の変更（検出時に本番へ入っていたもの）:", "",
@@ -261,10 +263,44 @@ def _hanjuku_lines(document: dict, game) -> list[str]:
     return lines
 
 
+SCAN_REJECTION_BODY = (
+    "### 検出直後の本番状態（自動追記）\n\n"
+    "投稿前スキャンで除外されたため、診断本文は省略しました。"
+    "公開監視ログ（`vm-corner-monitor.yml`）を参照してください。\n"
+)
+
+
+def _secret_scanner():
+    try:
+        return _load("secret_scan")
+    except Exception:
+        return None
+
+
+def _scan_rejects(scanner, body: str) -> bool:
+    if scanner is None:
+        return True
+    try:
+        return bool(scanner.scan_text(body, strict=True))
+    except Exception:
+        return True
+
+
 def append_comment(repo: str, issues, body: str, *, run=subprocess.run) -> int:
-    """Post the scanned body to each Issue; returns how many succeeded."""
-    if _load("secret_scan").scan_text(body, strict=True):
+    """Post a scanned body, or a fixed omission notice, to each Issue."""
+    scanner = _secret_scanner()
+    if scanner is None:
+        # The fixed notice is compile-time constant, but the posting rule still
+        # requires the pre-post scan.  Without the scanner there is no safe
+        # comment to post at all.
         return 0
+    if _scan_rejects(scanner, body):
+        # The detached caller cannot otherwise distinguish a scanner rejection
+        # from a transport failure.  This fixed notice carries no untrusted
+        # input; scan it too whenever the scanner itself is available.
+        body = SCAN_REJECTION_BODY
+        if scanner is not None and _scan_rejects(scanner, body):
+            return 0
     posted = 0
     fd, path = tempfile.mkstemp(prefix="jev-bug-diag-", suffix=".md")
     try:

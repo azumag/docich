@@ -119,10 +119,118 @@ FIX_TARGETS = {
 # say nothing about the state of the stream.
 _PROMPT_ONLY_LINES = ("- 返答の話題は", "- 【半熟英雄BOTの仕組み】", "  ・",
                       "- このコーナーは、BOTが", "- 直近の裏側の改修")
-_CONTACTS = (
+# Control-character stripping can join a secret key to surrounding word
+# fragments ("x\x07token=..." -> "xtoken=...", or "token\x07x=..." ->
+# "tokenx=...").  The ordinary key=value redaction requires an exact key, so
+# viewer text gets one additional conservative pass for a bounded key-like token
+# which merely contains a secret keyword.  Only the value is hidden.
+_JOINED_SECRET_KEY_VALUE = re.compile(
+    r"(?i)(?P<key>[\w.-]{0,40}"
+    r"(?:token|api[_-]?key|password|passwd|pwd|secret|stream[_-]?key|auth|"
+    r"authorization|bearer|session[_-]?key|private[_-]?key|client[_-]?secret)"
+    r"[\w.-]{0,20})(?P<sep>\s*[:=]\s*)"
+    r"(?P<value>\"[^\"]*\"|'[^']*'|\S+)"
+)
+_EMBEDDED_SECRET_VALUE = re.compile(r"[A-Za-z0-9_+/=.\-]{4,}\Z")
+# A dotted secret key can itself look like a schemeless host.  Once host
+# masking turns it into ``<url>``, the assignment value must still be hidden;
+# otherwise the key/value association needed by the generic secret pass is lost.
+_MASKED_URL_ASSIGNMENT = re.compile(
+    r"(?P<key><url>)(?P<sep>\s*[:=]\s*)"
+    r"(?P<value>\"[^\"]*\"|'[^']*'|\S+)"
+)
+
+
+def _redact_joined_secret(match, user=None):
+    """Redact embedded key values without eating prose after a viewer name."""
+    value = match["value"]
+    key = match["key"].casefold()
+    # A colon after the exact viewer name is chat prose, not a credential
+    # assignment.  '=' remains strong key/value syntax even for that name.
+    if user and key == user.casefold() and "=" not in match["sep"]:
+        return match.group(0)
+    # ':' is otherwise ambiguous with ordinary prose.  Keep the text unless
+    # the value is quoted or token-looking; '=' hides even punctuation-heavy
+    # secrets.
+    if "=" not in match["sep"] and not value.startswith(("\"", "'")) \
+            and not _EMBEDDED_SECRET_VALUE.fullmatch(value):
+        return match.group(0)
+    return f"{match['key']}{match['sep']}<redacted>"
+
+
+# Viewer text is quoted by default, so schemeless host references must not
+# bypass the URL mask merely because they omit "scheme://".  The path is matched
+# broadly and then split by bracket balance so "(", ")" or Japanese brackets in
+# the URL itself do not either leak the rest of the path or swallow the report.
+_SCHEME_URL = re.compile(r"(?i)\b[a-z][a-z0-9+.\-]*://[^\s\"']+")
+_SCHEMELESS_URL = re.compile(
+    r"(?i)(?<![@A-Za-z0-9_\-＠])(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+"
+    r"(?:com|net|org|jp|io|ai|dev|co|tv|me|info|biz)(?![a-z0-9-])"
+    r"(?::\d{1,5})?(?P<path>[/\?#][^\s\"']*)?"
+)
+_URL_OPENERS = "([{<（［｛＜「『"
+_URL_CLOSERS = ")]}>）］｝＞」』"
+_URL_BRACKET_CLOSE = dict(zip(_URL_OPENERS, _URL_CLOSERS))
+
+
+def _replace_schemeless_urls(value: str) -> str:
+    """Mask schemeless URLs without eating text after an enclosing bracket."""
+    def replace(match):
+        whole = match.group(0)
+        path = match.group("path")
+        if not path:
+            return "<url>"
+        pos = match.start() - 1
+        # The host match of a scheme-relative URL excludes its leading "//".
+        # Look through that fixed prefix when deciding whether the URL itself
+        # was bracketed; otherwise the closing bracket looks like URL text and
+        # prose after it is eaten.
+        if match.start() >= 2 and value[match.start() - 2:match.start()] == "//":
+            pos -= 2
+        while pos >= 0 and value[pos].isspace():
+            pos -= 1
+        # Without a visible opening bracket, a closing bracket may belong to
+        # the URL.  Mask the whole token rather than guessing and leaking a
+        # sensitive filename.  Inside brackets, use typed nesting to preserve
+        # text after the closing bracket while still masking balanced path
+        # parts.  The reinserted suffix is scanned again because it can start
+        # with another schemeless URL consumed by the same broad match.
+        if pos < 0 or value[pos] not in _URL_OPENERS:
+            return "<url>"
+        external_close = _URL_BRACKET_CLOSE.get(value[pos])
+        nested_closes = []
+        path_start = len(whole) - len(path)
+        for index in range(path_start, len(whole)):
+            ch = whole[index]
+            if ch in _URL_BRACKET_CLOSE:
+                nested_closes.append(_URL_BRACKET_CLOSE[ch])
+            elif ch in _URL_CLOSERS:
+                if nested_closes and ch == nested_closes[-1]:
+                    nested_closes.pop()
+                elif ch == external_close:
+                    # A mismatched inner bracket makes the closer ambiguous.
+                    # When ASCII path text follows without whitespace, prefer
+                    # secrecy and keep it inside the URL mask; Japanese/prose
+                    # text after the closer can still be preserved.
+                    following = whole[index + 1:index + 2]
+                    if following and ord(following) < 128:
+                        continue
+                    return "<url>" + _replace_schemeless_urls(whole[index:])
+        return "<url>"
+
+    return _SCHEMELESS_URL.sub(replace, value)
+
+
+_CONTACTS_BEFORE_URL = (
     (re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+"), "<mail>"),
+)
+_CONTACTS_AFTER_URL = (
+    # A digits-only host can look like a phone number.  URL masking therefore
+    # wins first; remaining phone-shaped text is masked here.
     (re.compile(r"(?<!\d)(?:\+81[- ]?|0)\d{1,4}[- ]?\d{1,4}[- ]?\d{3,4}(?!\d)"), "<phone>"),
-    (re.compile(r"[@＠]\w+"), "@<user>"),
+    # Handles commonly contain '-' or '.'.  Keep terminal punctuation outside
+    # the mask while still hiding the whole handle.
+    (re.compile(r"[@＠][\w](?:[\w.-]*[\w])?"), "@<user>"),
 )
 
 
@@ -180,11 +288,35 @@ def _safe(value: object, pattern: re.Pattern[str]) -> str | None:
 
 def _redacted(text: str, user: object = None) -> str:
     """Secret- and identity-redacted, bounded, fence-safe viewer text."""
-    value = "\n".join(redact_log_detail(line) for line in text.splitlines())
-    for pattern, label in _CONTACTS:
+    # Remove control characters before pattern redaction: embedded NUL/BEL or
+    # zero-width characters must not split a key=value, URL or handle just far
+    # enough for the regular expressions to miss it.
+    value = "".join(ch for ch in text
+                    if ch == "\n" or not unicodedata.category(ch).startswith("C"))
+    # Mailboxes are more specific than schemeless hosts: a plus tag such as
+    # "+example.com" must not be consumed as a URL before the address is masked.
+    for pattern, label in _CONTACTS_BEFORE_URL:
         value = pattern.sub(label, value)
-    if isinstance(user, str) and len(user.strip()) >= 2:
-        value = re.sub(re.escape(user.strip()), "<user>", value, flags=re.IGNORECASE)
+    # URLs must be masked before the generic key=value pass: otherwise a query
+    # item such as ``?token=...`` can consume the closing bracket and the prose
+    # after it.  Mask scheme URLs first so the schemeless host matcher can also
+    # cover scheme-relative ``//host/path`` without splitting ``https://host``.
+    value = _SCHEME_URL.sub("<url>", value)
+    value = _replace_schemeless_urls(value)
+    value = _MASKED_URL_ASSIGNMENT.sub(
+        lambda match: f"{match['key']}{match['sep']}<redacted>", value)
+    value = "\n".join(redact_log_detail(line) for line in value.splitlines())
+    for pattern, label in _CONTACTS_AFTER_URL:
+        value = pattern.sub(label, value)
+    # Run the conservative key=value pass after URL and handle masking.  This
+    # keeps query strings inside a masked URL and ordinary mentions from being
+    # mistaken for config assignments, while still hiding values whose dotted
+    # secret key was host-masked to ``<url>`` above.
+    user_name = user.strip() if isinstance(user, str) and len(user.strip()) >= 2 else None
+    value = _JOINED_SECRET_KEY_VALUE.sub(
+        lambda match: _redact_joined_secret(match, user_name), value)
+    if user_name:
+        value = re.sub(re.escape(user_name), "<user>", value, flags=re.IGNORECASE)
     value = "".join(ch for ch in value
                     if ch == "\n" or not unicodedata.category(ch).startswith("C"))
     value = value.replace("```", "'''")
@@ -213,7 +345,8 @@ def _title(symptom: str, key: str, now: float) -> str:
 
 def _body(*, key: str, symptom_names: tuple[str, ...], source: str, batch: str | None,
           event_id: str | None, now: float, text: str | None,
-          operation_log: str | None = None, game: str | None = None) -> str:
+          operation_log: str | None = None, game: str | None = None,
+          include_commit_log: bool = True) -> str:
     stamp = dt.datetime.fromtimestamp(now, dt.timezone.utc).isoformat()
     spool = (f"TTL内は `tmp/diag_restricted_spool/{event_id}.json` で確認できます。"
              if event_id else "")
@@ -258,7 +391,8 @@ def _body(*, key: str, symptom_names: tuple[str, ...], source: str, batch: str |
         "",
         "- 症状候補はコメント中の語からの機械判定なので、報告の文面と画面証拠を優先する。",
         "",
-        *incident_materials.brief_lines(symptom_names, game),
+        *incident_materials.brief_lines(symptom_names, game,
+                                        include_commit_log=include_commit_log),
         "",
         "### VM を操作できる担当向け",
         "",
@@ -321,7 +455,8 @@ def reports(rows, *, source: str, batch_hash: str = "", event_ids=(),
         seen.add(key)
         names = symptoms(text)
         safe_body = _body(key=key, symptom_names=names, source=source_value, batch=batch,
-                          event_id=event_id, now=now, text=None, game=game)
+                          event_id=event_id, now=now, text=None, game=game,
+                          include_commit_log=False)
         built.append(Report(
             fingerprint=key,
             symptom=names[0],
