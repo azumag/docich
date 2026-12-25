@@ -474,8 +474,11 @@ def _sortie_state_sig(mem, source, general):
     """
     info = (mem.get('house_eggs') or {}).get(general) or {}
     garrison = (_world(mem).get('garrison') or {}).get(source)
-    return [info.get('hp'), info.get('location'), mem.get('gold'),
-            len(garrison) if isinstance(garrison, list) else None]
+    sig = [info.get('hp'), info.get('location'), mem.get('gold'),
+           len(garrison) if isinstance(garrison, list) else None]
+    # Another general is another sortie: ブラウニー's cancelled boss march held
+    # all fifteen others at ヘリオポリス (g1841 2026-12-25 23:24).
+    return [*sig, general] if rta_chart.enabled() else sig
 
 
 def _tally_sortie_attempt(mem, target, purpose, outcome, sig):
