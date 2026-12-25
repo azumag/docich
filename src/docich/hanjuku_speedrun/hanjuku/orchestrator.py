@@ -3312,6 +3312,7 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
         else:
             mem['held_phase']=None
             mem.pop('unknown_hold_watch', None)
+    actions=battle_menus_flow.summon_box_return(screen,mem,kind,actions)
     actions=battle_menus_flow.summon_dialogue_pace(screen,mem,phase,kind,actions,frame.digest())
     hold_escape = battle_menu_hold_advance(screen, mem, actions, frame.digest())
     if hold_escape is not None:
