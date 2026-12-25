@@ -105,6 +105,10 @@ def _candidate_list_still_open(mem, cur, attempt):
 def selected(mem, cur, *, candidate):
     cur['okunote_attempt'] = {'scope': _scope(mem, cur),
                               'phase': 'candidate_selected' if candidate else 'parent_selected'}
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    if candidate and rta_chart.enabled():
+        # Never on the 「おくのて」 row: a second A would take the list's first item.
+        mem['_summon_turn_hold'] = 'okunote'
 
 
 def candidate_chosen(mem, cur):

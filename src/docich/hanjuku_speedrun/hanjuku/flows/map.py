@@ -2259,6 +2259,7 @@ def castle_jump_step(screen, mem, frame):
                 camp_skipped = not recall_flow._filter_recall_skip(mem, own_camps(frame))
                 actions = _yield_jump_to_recall(screen, mem, frame, jump['step'])
                 if actions is not None:
+                    recall_flow.bind_camp_from_castle(screen, mem, jump['source'])
                     return actions
             mem['expect_menu'] = True
             mem.pop('expect_menu_reads', None)
