@@ -156,7 +156,7 @@ def _redact_joined_secret(match, user=None):
 # broadly and then split by bracket balance so "(", ")" or Japanese brackets in
 # the URL itself do not either leak the rest of the path or swallow the report.
 _SCHEMELESS_URL = re.compile(
-    r"(?i)(?<![@A-Za-z0-9_.\-＠])(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+"
+    r"(?i)(?<![@A-Za-z0-9_\-＠])(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+"
     r"(?:com|net|org|jp|io|ai|dev|co|tv|me|info|biz)(?![a-z0-9-])"
     r"(?::\d{1,5})?(?P<path>[/\?#][^\s\"']*)?"
 )
