@@ -112,6 +112,10 @@ TRPG_RUN_OUTCOMES = frozenset({"completed", "failed", "timeout", "aborted"})
 TRPG_VOTE_SOURCES = frozenset({"twitch-poll", "chat"})
 SOREN_GAME_STATES = frozenset({"MOVE", "DROP", "WAITING", "STOP", "GAMEOVER", "unknown"})
 SOREN_BRIDGE_ANOMALIES = frozenset({"move_frozen_bridge_alive", "jev_board_absent_bridge_alive"})
+SOREN_RESIDUAL_STATUSES = frozenset({
+    "ok", "script_missing", "history_missing", "timeout", "exec_failed",
+    "output_too_large", "invalid_output",
+})
 ENCODER_STATUSES = frozenset({"running", "stopped", "failed", "unknown"})
 RELAY_EGRESS_STATUSES = frozenset({"ok", "user_missing", "proc_unavailable"})
 HOST_METRICS_STATUSES = frozenset({"absent", "unreadable", "invalid", "stale", "ok"})
@@ -770,9 +774,50 @@ def _deadline_audit_status_render(deadline_audit, incident_rendered):
     return " ".join(parts)
 
 
+def _residual_finite(value, limit=1000.0):
+    number = _number(value)
+    if number is None or abs(number) > limit:
+        return None
+    return round(float(number), 4)
+
+
+def _soren_residual_fields(value):
+    """Fixed overall residual summary from the collector's numeric projection."""
+    if not isinstance(value, dict):
+        return {}
+    status = value.get("status")
+    fields = {"soren_residual_status": status if status in SOREN_RESIDUAL_STATUSES else "unknown"}
+    if fields["soren_residual_status"] != "ok":
+        return fields
+    overall = value.get("overall")
+    collider = overall.get("collider") if isinstance(overall, dict) else None
+    if not isinstance(collider, dict):
+        return fields
+    n = collider.get("n")
+    if type(n) is int and 0 <= n <= 1_000_000:
+        fields["soren_residual_n"] = n
+    for source, target in (("median", "soren_residual_median"),
+                           ("p90", "soren_residual_p90"),
+                           ("max", "soren_residual_max")):
+        number = _residual_finite(collider.get(source))
+        if number is not None:
+            fields[target] = number
+    for measure, prefix in (("bbox", "soren_residual_bbox_median"),
+                            ("risk_collider", "soren_residual_risk_median")):
+        stats = overall.get(measure) if isinstance(overall, dict) else None
+        number = _residual_finite(stats.get("median")) if isinstance(stats, dict) else None
+        if number is not None:
+            fields[prefix] = number
+    age = value.get("history_age_sec")
+    if type(age) is int and 0 <= age <= 30 * 86400:
+        fields["soren_residual_history_age_sec"] = age
+    return fields
+
+
 def _snapshot(corners, rotation, audio_priority=None, now=None,
               encoder=None, relay_egress=None, soren_game=None, soren_bridge_log=None,
-              host_metrics=None, soren_deadline_audit=None):
+              host_metrics=None, soren_deadline_audit=None,
+              soren_landing_residuals=None):
     """Small positive observability line using only safe ids/fixed-ish states."""
     switch = corners.get("game_switch")
     if not isinstance(switch, dict):
@@ -936,6 +981,7 @@ def _snapshot(corners, rotation, audio_priority=None, now=None,
     host_metrics_sampler = _host_metrics_sampler_summary(host_metrics)
     if host_metrics_sampler:
         result["host_metrics_sampler"] = host_metrics_sampler
+    result.update(_soren_residual_fields(soren_landing_residuals))
     stream_history = _stream_history(host_metrics)
     if stream_history:
         result["stream_history"] = stream_history
@@ -989,6 +1035,7 @@ def assess(document, *, now=None):
             soren_bridge_log=diagnostics.get("soren_bridge_log"),
             host_metrics=diagnostics.get("host_metrics"),
             soren_deadline_audit=diagnostics.get("soren_deadline_audit"),
+            soren_landing_residuals=diagnostics.get("soren_landing_residuals"),
         ),
         "now": now,
     }
@@ -1687,6 +1734,17 @@ def run(
             line += (
                 f" soren={snapshot['soren_state']}/{snapshot['soren_age_sec']}s"
                 f" runner_alive={snapshot['soren_runner_alive']}"
+            )
+        if "soren_residual_status" in snapshot:
+            line += (
+                f" soren_resid={snapshot['soren_residual_status']}"
+                f" resid_n={snapshot.get('soren_residual_n', -1)}"
+                f" resid_med={snapshot.get('soren_residual_median', -1)}"
+                f" resid_p90={snapshot.get('soren_residual_p90', -1)}"
+                f" resid_max={snapshot.get('soren_residual_max', -1)}"
+                f" resid_bmed={snapshot.get('soren_residual_bbox_median', -1)}"
+                f" resid_rmed={snapshot.get('soren_residual_risk_median', -1)}"
+                f" resid_age={snapshot.get('soren_residual_history_age_sec', -1)}s"
             )
         if "encoder_state" in snapshot:
             line += (

@@ -114,6 +114,10 @@ Observed sources (all read-only):
     confirmed incident, its bounded numeric board snapshot. Pieces are
     positional numeric rows with local indexes; decision text, original piece
     IDs, paths and log/audit bodies are never emitted.
+  - one bounded read-only execution of the deployed landing-residual
+    summarizer, revalidated to fixed aggregate counts/statistics only; boards,
+    samples, turn ids, stderr, paths and free-form analyzer output never leave
+    the VM.
   - the shared comment/audio queue the corners also gate on
     (${COMMENT_QUEUE_DIR:-tmp/.comment_queue}): only comment_*.txt /
     comment_*.playing counts, a fixed reason enum and the oldest item's age.
@@ -260,10 +264,12 @@ _HARD_DROP_ORDER = ("corners", "ai", "workers", "nethack_history",
 # next WILDCARD trial; keeping it here prevents a hard-ceiling drop from
 # hiding how many consecutive B candidates were rejected. The deadline-audit
 # section is likewise bounded and is the only post-incident board evidence,
-# so the pathological fallback must not hide it either.
+# so the pathological fallback must not hide it either. The landing-residual
+# section is the fixed aggregate calibration input for that same deadline
+# investigation and is likewise small enough to retain.
 _HARD_KEEP = ("meta", "prediction", "lawsim", "severity_triggers",
               "worker_severity_summary", "ab_rejection_streak",
-              "soren_deadline_audit")
+              "soren_deadline_audit", "soren_landing_residuals")
 # Fixed tokens that let a reduced ``hanjuku_tactical`` section still say why
 # its detail is missing (live status otherwise collapses every cause into
 # ``output_omitted``: g1163 2026-11-14 13:38 could not tell a stopped game
@@ -680,6 +686,17 @@ SOREN_DEADLINE_PIECE_FIELDS = ["index", "type", "x", "y", "r"]
 SOREN_DEADLINE_INCIDENT_ID_RE = re.compile(r"soren-deadline-[0-9a-f]{8,64}\Z")
 
 
+SOREN_RESIDUAL_TIMEOUT_SECONDS = 8
+SOREN_RESIDUAL_OUTPUT_MAX_BYTES = 32768
+SOREN_RESIDUAL_STAT_KEYS = ("n", "mean", "median", "p90", "max")
+SOREN_RESIDUAL_OVERALL_MEASURES = ("collider", "bbox", "risk_collider")
+SOREN_RESIDUAL_TYPE_MEASURES = ("collider", "bbox")
+SOREN_RESIDUAL_SKIP_REASONS = frozenset({
+    "missing_prediction", "no_added_piece", "merged_on_contact", "ambiguous_added_piece",
+})
+SOREN_RESIDUAL_MAX_TYPES = 20
+
+
 def _read_jsonl_tail_lines(path, max_bytes, max_lines):
     fd = None
     try:
@@ -893,6 +910,162 @@ def _recent_soren_deadline_incidents(audit_dir, now):
     if saw_malformed_match:
         return [], "malformed_record", len(lines)
     return [], "no_matching_record", len(lines)
+
+
+def _soren_residual_number(value):
+    number = _finite_number(value)
+    if number is None or abs(number) > 1000.0:
+        return None
+    return round(float(number), 4)
+
+
+def _project_soren_residual_stats(value):
+    """Fixed numeric summary (n/mean/median/p90/max), or ``None``."""
+    if not isinstance(value, dict):
+        return None
+    n = value.get("n")
+    if type(n) is not int or not 0 <= n <= 1_000_000:
+        return None
+    if n == 0:
+        return {"n": 0}
+    out = {"n": n}
+    for key in SOREN_RESIDUAL_STAT_KEYS[1:]:
+        number = _soren_residual_number(value.get(key))
+        if number is None:
+            return None
+        out[key] = number
+    return out
+
+
+def _project_soren_residual_measurements(value, measures):
+    if not isinstance(value, dict):
+        return None
+    out = {}
+    for measure in measures:
+        stats = _project_soren_residual_stats(value.get(measure))
+        if stats is not None:
+            out[measure] = stats
+    return out or None
+
+
+def _project_soren_landing_residuals(data):
+    """Copy only the analyzer's fixed numeric distribution; never samples."""
+    if not isinstance(data, dict):
+        return None
+    overall = _project_soren_residual_measurements(
+        data.get("overall"), SOREN_RESIDUAL_OVERALL_MEASURES)
+    if overall is None or "collider" not in overall:
+        return None
+    pairs = data.get("pairs")
+    if type(pairs) is not int or not 0 <= pairs <= 1_000_000:
+        return None
+    result = {"overall": overall, "pairs": pairs}
+
+    skipped_raw = data.get("skipped")
+    skipped = {}
+    other = 0
+    if isinstance(skipped_raw, dict):
+        for key, value in skipped_raw.items():
+            if type(value) is not int or not 0 <= value <= 1_000_000:
+                continue
+            if key in SOREN_RESIDUAL_SKIP_REASONS:
+                skipped[key] = value
+            else:
+                other += value
+    if other:
+        skipped["other"] = min(other, 1_000_000)
+    if skipped:
+        result["skipped"] = skipped
+
+    by_type_raw = data.get("by_type")
+    if isinstance(by_type_raw, dict):
+        by_type = {}
+        truncated = False
+        if any(not isinstance(type_name, str) for type_name in by_type_raw):
+            truncated = True
+        type_names = sorted(type_name for type_name in by_type_raw if isinstance(type_name, str))
+        for type_name in type_names:
+            if len(by_type) >= SOREN_RESIDUAL_MAX_TYPES:
+                truncated = True
+                break
+            if not type_name.isdigit():
+                truncated = True
+                continue
+            type_number = int(type_name)
+            if not 1 <= type_number <= 99 or str(type_number) != type_name:
+                truncated = True
+                continue
+            projected = _project_soren_residual_measurements(
+                by_type_raw.get(type_name), SOREN_RESIDUAL_TYPE_MEASURES)
+            if projected is None:
+                truncated = True
+                continue
+            by_type[str(type_number)] = projected
+        if by_type:
+            result["by_type"] = by_type
+        if truncated:
+            result["by_type_truncated"] = True
+    return result
+
+
+def _collect_soren_landing_residuals(soren, now):
+    """Run the reviewed residual summarizer and project fixed statistics only.
+
+    ``analyze_landing_residuals.py`` reads the local game history and already
+    emits aggregate counts/statistics. The collector treats that output as
+    untrusted input anyway: raw boards, turn ids, sample rows, paths, stderr and
+    any unexpected keys are dropped before diagnostics. The probe is bounded by
+    a short timeout and output cap, and it never writes game or production state.
+    """
+    root = Path(soren)
+    script = root / "analyze_landing_residuals.py"
+    history = root / "game_history" / "latest.jsonl"
+    result = {"schema_version": 1, "status": "ok"}
+    if not script.is_file():
+        result["status"] = "script_missing"
+        return result
+    if not history.is_file():
+        result["status"] = "history_missing"
+        return result
+    try:
+        info = history.stat()
+        result["history_bytes"] = min(max(int(info.st_size), 0), 2**40)
+        if info.st_mtime <= now:
+            result["history_age_sec"] = min(max(int(now - info.st_mtime), 0), 30 * 86400)
+    except OSError:
+        pass
+    started = time.monotonic()
+    try:
+        done = subprocess.run(
+            [sys.executable, str(script), str(history), "--json"],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL, timeout=SOREN_RESIDUAL_TIMEOUT_SECONDS,
+            check=False, cwd="/tmp")
+    except subprocess.TimeoutExpired:
+        result["status"] = "timeout"
+        return result
+    except (OSError, subprocess.SubprocessError):
+        result["status"] = "exec_failed"
+        return result
+    finally:
+        result["duration_ms"] = min(int((time.monotonic() - started) * 1000), 60000)
+    if done.returncode != 0:
+        result["status"] = "exec_failed"
+        return result
+    if len(done.stdout) > SOREN_RESIDUAL_OUTPUT_MAX_BYTES:
+        result["status"] = "output_too_large"
+        return result
+    try:
+        raw = json.loads(done.stdout.decode("utf-8"))
+    except (UnicodeError, ValueError):
+        result["status"] = "invalid_output"
+        return result
+    projected = _project_soren_landing_residuals(raw)
+    if projected is None:
+        result["status"] = "invalid_output"
+        return result
+    result.update(projected)
+    return result
 
 
 def _collect_soren_deadline_audit(soren, now):
@@ -24271,6 +24444,7 @@ def main(argv):
         ),
         "opencode_retention": opencode_retention,
         "soren_deadline_audit": _collect_soren_deadline_audit(soren, now),
+        "soren_landing_residuals": _collect_soren_landing_residuals(soren, now),
         "opencode_session_file": _collect_opencode_session_file(soren, now),
         "storage_artifacts": _collect_tmp_shared_objects(now),
         "soren91_drop_profile": _collect_soren91_drop_profile(soren),

@@ -1620,6 +1620,16 @@ class RunTests(unittest.TestCase):
         document["diagnostics"]["soren_bridge_log"] = {
             "anomaly": "move_frozen_bridge_alive",
         }
+        document["diagnostics"]["soren_landing_residuals"] = {
+            "status": "ok",
+            "history_age_sec": 12,
+            "overall": {
+                "collider": {"n": 10, "median": 0.12, "p90": 0.34, "max": 0.56},
+                "bbox": {"median": 0.22},
+                "risk_collider": {"median": 0.11},
+            },
+            "samples": ["PRIVATE-SAMPLE"],
+        }
         path = self._write(document)
         logs = []
         self.assertEqual(
@@ -1634,6 +1644,12 @@ class RunTests(unittest.TestCase):
             "tsuitate=interrupted switch_error=source_fence_lost settle_refusal=none",
             snapshot,
         )
+        self.assertIn(
+            "soren_resid=ok resid_n=10 resid_med=0.12 resid_p90=0.34 "
+            "resid_max=0.56 resid_bmed=0.22 resid_rmed=0.11 resid_age=12s",
+            snapshot,
+        )
+        self.assertNotIn("PRIVATE-SAMPLE", snapshot)
 
     def test_host_metrics_sampler_log_uses_only_fixed_runtime_fields(self):
         document = base_document()
