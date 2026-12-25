@@ -537,6 +537,25 @@ def _speech_swallowed_open(mem, cur, screen):
     return True
 
 
+def _opening_card_waits(mem, b, ally_hp) -> bool:
+    """An attacker with cards meets an egg holder: the box must open before the clash.
+
+    B only works while the generals walk, about one second from the first panel.
+    シフォン held it from the second one, clashed, and ラクレット and ブリオッシュ
+    used their eggs right after that clash (g1841 2026-12-25 15:54, 15:58).
+    """
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    from docich.hanjuku_speedrun.hanjuku_egg_reference import GENERAL_EGGS
+    if not rta_chart.enabled() or not GENERAL_EGGS.get(b.enemy):
+        return False
+    probe = {**_battle_context(mem, b.ally), 'ally': b.ally, 'enemy': b.enemy,
+             'ally_hp': ally_hp, 'enemy_hp': b.enemy_hp}
+    if probe.get('side') == 'defense':
+        return False
+    kit = _resolve_opening_kit(mem, probe)
+    return bool(kit and kit[0])
+
+
 def _opening_b_preempt_wanted(mem, b) -> bool:
     """Whether the first complete battle panel should pre-open the B menu.
 
@@ -567,7 +586,7 @@ def _opening_b_preempt_wanted(mem, b) -> bool:
         if (type(now) is not int or type(tick) is not int
                 or 0 <= now - tick <= DUEL_EVENT_WINDOW):
             return False
-    if ally_hp <= GENERAL_CRITICAL_RETREAT_HP:
+    if ally_hp <= GENERAL_CRITICAL_RETREAT_HP or _opening_card_waits(mem, b, ally_hp):
         return True
     if ally_hp * 10 <= b.enemy_hp * 7:
         # A defence that starts with melee has no use for the box yet.

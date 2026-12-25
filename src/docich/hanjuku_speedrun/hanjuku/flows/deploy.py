@@ -3824,7 +3824,8 @@ def deploy_step(screen: Screen, mem, *, frame=None):
             ui = {'しゅつげき', 'ステータス', 'しょうぐんは', 'おりません', 'おりません……'}
             present = [] if empty_list else [w for x, y, w in _options(screen) if x > 100 and w not in ui
                                              and not re.search(r'\d', w) and 'おりません' not in w]
-            present = [g for g in present if g not in _en_route(mem)[0]]
+            from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+            present = [g for g in present if g not in _en_route(mem)[0] and not rta_chart.kept(g)]
             # Never send the hero in place of a missing general: a lost
             # attack ends the game, and the hero alone at the source would
             # leave it empty (2-C1 in g421 sent どうし 22 times this way).

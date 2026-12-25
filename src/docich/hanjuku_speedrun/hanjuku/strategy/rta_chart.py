@@ -29,6 +29,23 @@ def enabled() -> bool:
     return os.environ.get(ENV, '1') != '0'
 
 
+# Owner 2026-12-25: a general with one of these eggs is trouble on the other
+# side, so ours stay in our castles for good and never march.
+KEPT_EGGS = frozenset({'まねっこ', 'かぼちゃ', 'スロット'})
+
+
+def kept(general) -> bool:
+    """Whether this general is held at home so that he never serves the enemy."""
+    from docich.hanjuku_speedrun.hanjuku_reference import GENERAL_STATS
+    stats = GENERAL_STATS.get(general) if enabled() and isinstance(general, str) else None
+    return bool(stats) and stats[3] in KEPT_EGGS
+
+
+def kept_count(mem) -> int:
+    """Ours among them, as far as our castles' lists show."""
+    return sum(map(kept, placed_generals(mem))) if enabled() else 0
+
+
 def missing(mem, general) -> bool:
     """Whether ``general`` is proven unavailable for this chapter.
 
@@ -669,7 +686,7 @@ def _pick(mem, wish, names, used):
             and g != chart_adjust.PROBE_GENERAL and not _too_hurt_to_attack(mem, g)]
     if wish == chart.HERO:
         return chart.HERO if chart.HERO in free else None
-    free = [g for g in free if g != chart.HERO]
+    free = [g for g in free if g != chart.HERO and not kept(g)]
     if wish != ANY:
         return wish if wish in free else None
     return next(iter(_strongest_first(mem, free)), None)
@@ -959,7 +976,8 @@ def arrange(mem, candidates, request) -> dict:
         boss_limit = None
     stay = set(param(mem, 'stay', ()))
     used, aimed, sends, leaving = set(), [], [], {}
-    away = _away(mem)
+    # A kept general is no guard either: a castle left to him alone loses him.
+    away = _away(mem) | {g for names in garrison.values() for g in names or () if kept(g)}
 
     def can_leave(source):
         """One general stays; an army still counted as marching is not there."""
@@ -1065,7 +1083,7 @@ def arrange(mem, candidates, request) -> dict:
     if hero is not None:
         sends.insert(0, hero)
     rest = [o for o in candidates.values()
-            if o.get('general') not in used
+            if o.get('general') not in used and not kept(o.get('general'))
             # The first chapter's chart is measured as a whole; elsewhere the
             # generals it leaves over follow to the same castle.
             and (chapter != 1 or o.get('purpose') == 'move' or o.get('target') not in aimed)

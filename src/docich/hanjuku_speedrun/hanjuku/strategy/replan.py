@@ -1677,7 +1677,8 @@ def _spares(free, unavailable=(), sole=False):
     emptied castle falls to the next enemy and ends the game, so even our
     only castle keeps one general (the hero included).
     """
-    return [g for g in free if g != NAME and g not in unavailable
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    return [g for g in free if g != NAME and g not in unavailable and not rta_chart.kept(g)
             and not chart_adjust.hero_guard_short(free, g)]
 
 
@@ -2462,6 +2463,9 @@ def interim_candidates(mem, allow_sole=False) -> dict:
     home = chart.home_castle(chapter)
     owned = _owned(mem) & set(castles)
     busy, _ = _en_route(mem)
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    # Neither senders nor guards: the generals with the eggs we keep from the enemy.
+    busy = busy | {g for g in rta_chart.placed_generals(mem) if rta_chart.kept(g)}
     heading = _reserved_targets(mem)
     # オーナー 2026-12-15（第12話）: 主人公がハブに居る間は、本城の余剰を全員
     # ハブへ移す移動を計画の先頭に置き、本城の名簿は他の注文に使わない。
