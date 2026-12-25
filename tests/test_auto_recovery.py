@@ -184,6 +184,9 @@ def test_unowned_dispatched_rotation_is_stopped_only_after_grace(h):
     assert result["last_result"] == "stop:0"
     assert h.stopped_units == ["docich-corner-rotation.service"]
     assert h.rotation_signals == []
+    cancel = json.loads((h.state_dir / "corner_rotation_prestart_cancel.json").read_text())
+    assert cancel["request_id"] == "r1"
+    assert cancel["pid"] == 4321
 
 
 @pytest.mark.parametrize("owner, stopped", [
@@ -338,6 +341,25 @@ def test_unowned_rotation_revalidates_inside_the_owner_start_lock(h):
     assert h.worker._stop_unowned_rotation("r1:4321") == "refused:proof-lost"
     assert h.rotation_signals == []
     assert h.stopped_units == []
+
+
+def test_prestart_cancel_is_consumed_only_by_the_target_process(tmp_path):
+    from docich.corner_ownership import (
+        consume_prestart_cancel, prestart_cancel_path, write_prestart_cancel)
+
+    state_path = tmp_path / "run" / "soren91_corner.json"
+    state_path.parent.mkdir()
+    write_prestart_cancel(state_path, "r1", os.getpid(), 100.0)
+    assert consume_prestart_cancel(state_path, "r1") is True
+    assert not prestart_cancel_path(state_path).exists()
+
+    write_prestart_cancel(state_path, "r1", os.getpid() + 1, 100.0)
+    assert consume_prestart_cancel(state_path, "r1") is False
+    assert not prestart_cancel_path(state_path).exists()
+
+    write_prestart_cancel(state_path, "other", os.getpid(), 100.0)
+    assert consume_prestart_cancel(state_path, "r1") is False
+    assert prestart_cancel_path(state_path).exists()
 
 
 def test_owner_start_lock_excludes_overlapping_writers_and_releases(tmp_path):

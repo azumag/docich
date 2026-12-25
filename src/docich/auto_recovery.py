@@ -427,7 +427,7 @@ class AutoRecovery:
         # ため、lock を外す前に対象プロセスと残った child は systemd が畳んでいる。
         # こちらが落ちれば kernel が lock を外すが、既に登録された stop job は
         # systemd 側で続き、rotation が永久停止状態で残ることはない。
-        from .corner_ownership import owner_start_lock
+        from .corner_ownership import owner_start_lock, write_prestart_cancel
         with owner_start_lock(owner_path) as start_exclusive:
             if not start_exclusive:
                 return "refused:owner-lock-busy"
@@ -436,6 +436,14 @@ class AutoRecovery:
                 return "refused:proof-lost"
             if self._rotation_unit_name(pid) != unit:
                 return "refused:unit-unproven"
+            # stop job が復旧プロセスより長生きしても、詰まりが解けた execution は
+            # owner を書く直前にこの cancellation を見て中止する。request は同じ
+            # ままでも retry は別 pid なので、後続の正常起動を中止しない。
+            try:
+                write_prestart_cancel(
+                    owner_path, signature.rsplit(":", 1)[0], pid, self.clock())
+            except Exception:
+                return "refused:cancel-unwritten"
             return f"stop:{self._rotation_unit_stopper(unit)}"
 
     # -- 実行 ----------------------------------------------------------------

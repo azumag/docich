@@ -2,9 +2,56 @@
 
 from contextlib import contextmanager
 import fcntl
+import json
 import os
 from pathlib import Path
 import time
+
+
+
+PRESTART_CANCEL_FILE = "corner_rotation_prestart_cancel.json"
+PRESTART_CANCEL_SCHEMA = 1
+
+
+def prestart_cancel_path(state_path):
+    """rotation pre-owner 停止の固定 cancellation path。"""
+    return Path(state_path).parent / PRESTART_CANCEL_FILE
+
+
+def write_prestart_cancel(state_path, request_id: str, pid: int, at: float) -> None:
+    """owner 作成前の execution だけへ向けた固定形 cancellation を書く。"""
+    from .game_switch import atomic_write_json
+
+    atomic_write_json(prestart_cancel_path(state_path), {
+        "schema": PRESTART_CANCEL_SCHEMA,
+        "request_id": request_id,
+        "pid": pid,
+        "at": at,
+    })
+
+
+def consume_prestart_cancel(state_path, request_id) -> bool:
+    """この process に向けた cancellation だけを消費する。
+
+    同じ request の retry は別 pid なので中止しない。古い行は single-flight
+    rotation で旧 execution が既に終わっていることの証拠なので、次回へ残さず
+    外す。ファイルが読めない場合は停止根拠にしない。
+    """
+    path = prestart_cancel_path(state_path)
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, UnicodeError):
+        return False
+    if not isinstance(data, dict) or data.get("schema") != PRESTART_CANCEL_SCHEMA:
+        return False
+    if data.get("request_id") != request_id:
+        return False
+    try:
+        path.unlink()
+    except OSError:
+        pass
+    pid = data.get("pid")
+    return type(pid) is int and not isinstance(pid, bool) and pid == os.getpid()
 
 
 def owner_start_lock_path(state_path):
