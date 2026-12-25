@@ -279,6 +279,13 @@ def test_handles_with_punctuation_and_schemeless_urls_are_masked():
     assert "www.example.com/private" not in ellipsized
     assert "<url>" in ellipsized
 
+    dotted_source = "画面 " + "token" + ".example.com=" + "synthetic" + "value"
+    dotted_key = ii.reports([row(dotted_source)],
+                            source="twitch", now=1_800_000_000, text_mode="redacted")[0].body
+    assert "syntheticvalue" not in dotted_key
+    assert "token.example.com" not in dotted_key
+    assert "<url>=<redacted>" in dotted_key
+
 
 def test_safe_body_omits_unscanned_commit_subjects():
     report = ii.reports([row("画面が固まった")], source="twitch",

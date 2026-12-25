@@ -280,6 +280,13 @@ def _redacted(text: str, user: object = None) -> str:
     value = "".join(ch for ch in text
                     if ch == "\n" or not unicodedata.category(ch).startswith("C"))
     value = "\n".join(redact_log_detail(line) for line in value.splitlines())
+    user_name = user.strip() if isinstance(user, str) and len(user.strip()) >= 2 else None
+    # Conservative key=value redaction has priority over URL/host redaction:
+    # a dotted config key such as "api.example.com" must not be reduced to
+    # "<url>" while leaving its value behind.  The replacement keeps the key
+    # shape intact, so URL and exact-name masking can still run afterwards.
+    value = _JOINED_SECRET_KEY_VALUE.sub(
+        lambda match: _redact_joined_secret(match, user_name), value)
     # Mailboxes are more specific than schemeless hosts: a plus tag such as
     # "+example.com" must not be consumed as a URL before the address is masked.
     for pattern, label in _CONTACTS_BEFORE_URL:
@@ -287,12 +294,6 @@ def _redacted(text: str, user: object = None) -> str:
     value = _replace_schemeless_urls(value)
     for pattern, label in _CONTACTS_AFTER_URL:
         value = pattern.sub(label, value)
-    # Run the conservative key=value pass before identity replacement.  It only
-    # hides the value, so a viewer name embedded in the key remains intact for
-    # the later exact-name replacement instead of breaking key recognition.
-    user_name = user.strip() if isinstance(user, str) and len(user.strip()) >= 2 else None
-    value = _JOINED_SECRET_KEY_VALUE.sub(
-        lambda match: _redact_joined_secret(match, user_name), value)
     if user_name:
         value = re.sub(re.escape(user_name), "<user>", value, flags=re.IGNORECASE)
     value = "".join(ch for ch in value
