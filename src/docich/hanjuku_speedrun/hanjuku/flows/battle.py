@@ -546,7 +546,7 @@ def _opening_card_waits(mem, b, ally_hp) -> bool:
     """
     from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
     from docich.hanjuku_speedrun.hanjuku_egg_reference import GENERAL_EGGS
-    if not rta_chart.enabled() or not GENERAL_EGGS.get(b.enemy):
+    if not rta_chart.enabled() or not GENERAL_EGGS.get(b.enemy, (False,))[0]:
         return False
     probe = {**_battle_context(mem, b.ally), 'ally': b.ally, 'enemy': b.enemy,
              'ally_hp': ally_hp, 'enemy_hp': b.enemy_hp}
