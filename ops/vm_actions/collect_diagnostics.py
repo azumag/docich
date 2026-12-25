@@ -673,6 +673,7 @@ def _collect_channel_point_requests(now):
 SOREN_DEADLINE_AUDIT_LOG_NAME = "hanjuku_month_audit.jsonl"
 SOREN_DEADLINE_AUDIT_TAIL_BYTES = 2 * 1024 * 1024
 SOREN_DEADLINE_AUDIT_TAIL_LINES = 200
+SOREN_DEADLINE_RECENT_INCIDENT_LIMIT = 4
 SOREN_DEADLINE_INCIDENT_DETAIL_MAX_AGE_SEC = 86400
 SOREN_DEADLINE_MAX_PIECES = 80
 SOREN_DEADLINE_PIECE_FIELDS = ["index", "type", "x", "y", "r"]
@@ -848,13 +849,14 @@ def _project_soren_deadline_incident(record, now):
     return out
 
 
-def _latest_soren_deadline_incident(audit_dir, now):
-    """Return (incident, fixed status, tail line count); never raw log text."""
+def _recent_soren_deadline_incidents(audit_dir, now):
+    """Return (incidents, fixed status, tail line count); never raw log text."""
     path = Path(audit_dir) / SOREN_DEADLINE_AUDIT_LOG_NAME
     lines = _read_jsonl_tail_lines(path, SOREN_DEADLINE_AUDIT_TAIL_BYTES,
                                    SOREN_DEADLINE_AUDIT_TAIL_LINES)
     if not lines:
-        return None, "log_empty_or_unreadable", 0
+        return [], "log_empty_or_unreadable", 0
+    incidents = []
     skipped_unusable = 0
     saw_malformed_match = False
     saw_invalid_match = False
@@ -871,19 +873,26 @@ def _latest_soren_deadline_incident(audit_dir, now):
             continue
         incident = _project_soren_deadline_incident(record, now)
         if incident is not None:
-            if skipped_unusable:
+            if skipped_unusable and not incidents:
                 incident["skipped_unusable_records"] = min(skipped_unusable, 1000)
-            return incident, "ok", len(lines)
+            incidents.append(incident)
+            if len(incidents) >= SOREN_DEADLINE_RECENT_INCIDENT_LIMIT:
+                return incidents, "ok", len(lines)
+            continue
         created = _finite_number(record.get("created_at"))
         if created is not None and now - created > SOREN_DEADLINE_INCIDENT_DETAIL_MAX_AGE_SEC:
-            return None, "stale_record", len(lines)
+            if incidents:
+                return incidents, "ok", len(lines)
+            return [], "stale_record", len(lines)
         saw_invalid_match = True
         skipped_unusable += 1
+    if incidents:
+        return incidents, "ok", len(lines)
     if saw_invalid_match:
-        return None, "invalid_record", len(lines)
+        return [], "invalid_record", len(lines)
     if saw_malformed_match:
-        return None, "malformed_record", len(lines)
-    return None, "no_matching_record", len(lines)
+        return [], "malformed_record", len(lines)
+    return [], "no_matching_record", len(lines)
 
 
 def _collect_soren_deadline_audit(soren, now):
@@ -912,11 +921,13 @@ def _collect_soren_deadline_audit(soren, now):
                     scan[key] = value
             if scan:
                 result["last_scan"] = scan
-    incident, incident_status, tail_lines = _latest_soren_deadline_incident(audit_dir, now)
+    incidents, incident_status, tail_lines = _recent_soren_deadline_incidents(audit_dir, now)
     result["latest_incident_status"] = incident_status
     result["audit_log_tail_lines"] = min(tail_lines, SOREN_DEADLINE_AUDIT_TAIL_LINES)
-    if incident is not None:
-        result["latest_incident"] = incident
+    if incidents:
+        result["latest_incident"] = incidents[0]
+        if len(incidents) > 1:
+            result["recent_incidents"] = incidents[1:]
     return result
 
 
