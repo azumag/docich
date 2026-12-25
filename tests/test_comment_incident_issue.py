@@ -139,6 +139,37 @@ def test_redacted_text_mode_masks_secrets():
     assert "未信頼データ" in shown
 
 
+def test_control_characters_cannot_split_secret_or_user_redaction():
+    text = "画面 token=tok\x07en=mysecret123 pass\x07word=hunter2 user is ta\u200bro here"
+    shown = ii.reports([row(text, user="taro")], source="twitch",
+                       now=1_800_000_000, text_mode="redacted")[0].body
+    for private in ("mysecret123", "hunter2", "taro"):
+        assert private not in shown
+    assert "token=<redacted>" in shown
+    assert "password=<redacted>" in shown
+
+
+def test_handles_with_punctuation_and_schemeless_urls_are_masked():
+    shown = ii.reports([row("画面 ping @alice-bob.jp check www.example.com/private or example.org/x")],
+                       source="twitch", now=1_800_000_000, text_mode="redacted")[0].body
+    for private in ("alice-bob.jp", "www.example.com/private", "example.org/x"):
+        assert private not in shown
+    assert "@<user>" in shown
+    assert "<url>" in shown
+
+    with_handle = ii.reports([row("画面 check www.example.com/@alice-bob")],
+                             source="twitch", now=1_800_000_000, text_mode="redacted")[0].body
+    assert "www.example.com" not in with_handle
+    assert "alice-bob" not in with_handle
+
+
+def test_safe_body_omits_unscanned_commit_subjects():
+    report = ii.reports([row("画面が固まった")], source="twitch",
+                        now=1_800_000_000, game="nethack")[0]
+    assert "修正の手がかり" in report.safe_body
+    assert "関連コードの直近の変更" not in report.safe_body
+
+
 def test_text_is_withheld_when_the_pre_post_scan_is_not_clean(tmp_path, monkeypatch):
     monkeypatch.setattr(ii, "_scan_clean", lambda _path: False)
     gh = FakeGh()

@@ -54,6 +54,15 @@ def test_brief_names_game_commit_code_and_completion():
     assert "完了条件" in text
 
 
+def test_brief_can_omit_commit_subjects_for_safe_fallbacks():
+    text = "\n".join(im.brief_lines(("video",), "hanjuku-speedrun", git=fake_git,
+                                    include_commit_log=False))
+    assert "修正の手がかり" in text
+    assert "`src/docich/hanjuku_speedrun`" in text
+    assert "関連コードの直近の変更" not in text
+    assert "fix: x (#1)" not in text
+
+
 def test_brief_says_what_could_not_be_read():
     text = "\n".join(im.brief_lines(("other",), "../../etc", git=lambda _args: ""))
     assert "etc" not in text
@@ -77,6 +86,8 @@ def test_material_is_in_the_issue_and_survives_the_real_scan(tmp_path):
     assert "修正の手がかり" in report.body and "修正の手がかり" in report.safe_body
     path = tmp_path / "body.md"
     path.write_text(report.body, encoding="utf-8")
+    assert ii._scan_clean(str(path)) is True
+    path.write_text(report.safe_body, encoding="utf-8")
     assert ii._scan_clean(str(path)) is True
 
 
@@ -110,17 +121,46 @@ def test_main_reports_a_failed_collection(monkeypatch):
     assert "取得できませんでした" in sent["body"]
 
 
-def test_comment_is_blocked_by_the_secret_scan():
+def test_comment_scan_rejection_posts_a_fixed_omission_notice():
     calls = []
 
     def run(args, **_kwargs):
-        calls.append(args)
+        body = Path(args[-1]).read_text(encoding="utf-8")
+        calls.append((args, body))
         return subprocess.CompletedProcess(args, 0)
 
-    assert im.append_comment("azumag/docich", ["1"], "ghp_" + "A1b2C3d4E5f6" * 3, run=run) == 0
-    assert calls == []
+    secret = "ghp_" + "A1b2C3d4E5f6" * 3
+    assert im.append_comment("azumag/docich", ["1"], secret, run=run) == 1
+    assert len(calls) == 1
+    assert secret not in calls[0][1]
+    assert calls[0][1] == im.SCAN_REJECTION_BODY
+    assert "投稿前スキャン" in calls[0][1]
+
+    calls.clear()
     assert im.append_comment("azumag/docich", ["1", "2"], "clean", run=run) == 2
-    assert [call[3] for call in calls] == ["1", "2"]
+    assert [call[0][3] for call in calls] == ["1", "2"]
+    assert all(call[1] == "clean" for call in calls)
+
+
+def test_fixed_scan_rejection_notice_survives_the_real_scan(tmp_path):
+    path = tmp_path / "body.md"
+    path.write_text(im.SCAN_REJECTION_BODY, encoding="utf-8")
+    assert ii._scan_clean(str(path)) is True
+
+
+def test_fixed_scan_rejection_notice_can_be_posted_when_scanner_is_unavailable(monkeypatch):
+    def unavailable(_name):
+        raise OSError("missing")
+
+    calls = []
+    monkeypatch.setattr(im, "_load", unavailable)
+
+    def run(args, **_kwargs):
+        calls.append(Path(args[-1]).read_text(encoding="utf-8"))
+        return subprocess.CompletedProcess(args, 0)
+
+    assert im.append_comment("azumag/docich", ["1"], "anything", run=run) == 1
+    assert calls == [im.SCAN_REJECTION_BODY]
 
 
 def test_spawn_is_detached_and_needs_an_issue_and_a_root(tmp_path):

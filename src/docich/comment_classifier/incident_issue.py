@@ -122,7 +122,16 @@ _PROMPT_ONLY_LINES = ("- 返答の話題は", "- 【半熟英雄BOTの仕組み�
 _CONTACTS = (
     (re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+"), "<mail>"),
     (re.compile(r"(?<!\d)(?:\+81[- ]?|0)\d{1,4}[- ]?\d{1,4}[- ]?\d{3,4}(?!\d)"), "<phone>"),
-    (re.compile(r"[@＠]\w+"), "@<user>"),
+    # Viewer text is quoted by default, so schemeless host references must not
+    # bypass the URL mask merely because they omit "scheme://".  Apply this
+    # before handle masking so a handle inside a URL path cannot break the URL
+    # match and leave its host visible.
+    (re.compile(r"(?i)(?<![@\w＠])(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+"
+                r"(?:com|net|org|jp|io|ai|dev|co|tv|me|info|biz)(?![a-z0-9-])"
+                r"(?::\d{1,5})?(?:/[^\s\"']*)?"), "<url>"),
+    # Handles commonly contain '-' or '.'.  Keep terminal punctuation outside
+    # the mask while still hiding the whole handle.
+    (re.compile(r"[@＠][\w](?:[\w.-]*[\w])?"), "@<user>"),
 )
 
 
@@ -180,7 +189,12 @@ def _safe(value: object, pattern: re.Pattern[str]) -> str | None:
 
 def _redacted(text: str, user: object = None) -> str:
     """Secret- and identity-redacted, bounded, fence-safe viewer text."""
-    value = "\n".join(redact_log_detail(line) for line in text.splitlines())
+    # Remove control characters before pattern redaction: embedded NUL/BEL or
+    # zero-width characters must not split a key=value, URL or handle just far
+    # enough for the regular expressions to miss it.
+    value = "".join(ch for ch in text
+                    if ch == "\n" or not unicodedata.category(ch).startswith("C"))
+    value = "\n".join(redact_log_detail(line) for line in value.splitlines())
     for pattern, label in _CONTACTS:
         value = pattern.sub(label, value)
     if isinstance(user, str) and len(user.strip()) >= 2:
@@ -213,7 +227,8 @@ def _title(symptom: str, key: str, now: float) -> str:
 
 def _body(*, key: str, symptom_names: tuple[str, ...], source: str, batch: str | None,
           event_id: str | None, now: float, text: str | None,
-          operation_log: str | None = None, game: str | None = None) -> str:
+          operation_log: str | None = None, game: str | None = None,
+          include_commit_log: bool = True) -> str:
     stamp = dt.datetime.fromtimestamp(now, dt.timezone.utc).isoformat()
     spool = (f"TTL内は `tmp/diag_restricted_spool/{event_id}.json` で確認できます。"
              if event_id else "")
@@ -258,7 +273,8 @@ def _body(*, key: str, symptom_names: tuple[str, ...], source: str, batch: str |
         "",
         "- 症状候補はコメント中の語からの機械判定なので、報告の文面と画面証拠を優先する。",
         "",
-        *incident_materials.brief_lines(symptom_names, game),
+        *incident_materials.brief_lines(symptom_names, game,
+                                        include_commit_log=include_commit_log),
         "",
         "### VM を操作できる担当向け",
         "",
@@ -321,7 +337,8 @@ def reports(rows, *, source: str, batch_hash: str = "", event_ids=(),
         seen.add(key)
         names = symptoms(text)
         safe_body = _body(key=key, symptom_names=names, source=source_value, batch=batch,
-                          event_id=event_id, now=now, text=None, game=game)
+                          event_id=event_id, now=now, text=None, game=game,
+                          include_commit_log=False)
         built.append(Report(
             fingerprint=key,
             symptom=names[0],
