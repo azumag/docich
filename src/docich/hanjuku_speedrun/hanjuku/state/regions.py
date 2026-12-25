@@ -394,6 +394,7 @@ KEY_OWNERSHIP = {
     'arrival_status_probe': {'region': FLOW, 'lifetime': 'chapter', 'migrated': True},  # 到着ステータス確認手順のプローブ状態
     'arrival_status_probe_history': {'region': FLOW, 'lifetime': 'chapter', 'migrated': True},  # プローブ履歴(手順セッション付随)
     'battle_draw_hold': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 描画途中ホールドの自己消去型カウンタ
+    'command_box_tick': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 直前にコマンド欄を見たtick
     'battle_menu_hold': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},
     # docich#6220: 守備将軍の連戦引き継ぎで「前の戦闘で正の味方HPを実測済み」を次の戦闘レコードへ一度だけ渡す receipt (flows.battle.py が書き、次レコード作成時に pop で消費)。章寿命は連戦をまたぐため。
     'battle_ally_hp_verified': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},

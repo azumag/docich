@@ -1890,7 +1890,7 @@ def adopt_opening_menu(screen, mem):
     cur = mem.get('battle')
     if not isinstance(cur, dict):
         return None
-    cur['opening_panel_adopted'] = True
+    cur['opening_panel_adopted'] = cur['opening_box_fresh'] = True
     _record(mem, 'battle_opening_menu_adopted', **_battle_labels(cur),
             observed_metric={'enemy_hp': b.enemy_hp, 'ally_hp': b.ally_hp},
             reason='先行Bでメニューが先に開いたため、最初に読めたパネルで開幕の判断を行い、閉じずに使う')
