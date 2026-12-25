@@ -945,10 +945,14 @@ def _deadline_history_safety_override(record):
     return isinstance(from_reason, str) and SOREN_DEADLINE_SAFETY_OVERRIDE_TOKEN in from_reason
 
 
-def _deadline_history_piece_signature(rows):
-    signature = []
+SOREN_DEADLINE_HISTORY_XY_TOLERANCE = 0.006
+SOREN_DEADLINE_HISTORY_RADIUS_TOLERANCE = 0.0007
+
+
+def _deadline_history_piece_entries(rows):
     if not isinstance(rows, list):
         return None
+    entries = []
     for row in rows:
         if isinstance(row, dict):
             piece_type = row.get("type")
@@ -958,14 +962,43 @@ def _deadline_history_piece_signature(rows):
         elif isinstance(row, list) and len(row) >= 5:
             _index, piece_type, x, y, radius = row[:5]
         else:
-            continue
+            return None
         x = _finite_number(x)
         y = _finite_number(y)
         radius = _finite_number(radius)
         if type(piece_type) is not int or x is None or y is None or radius is None:
-            continue
-        signature.append((piece_type, round(x, 2), round(y, 2), round(radius, 2)))
-    return sorted(signature)
+            return None
+        entries.append((piece_type, x, y, radius))
+    return entries
+
+
+def _deadline_history_pieces_match(incident_rows, record_rows):
+    incident_entries = _deadline_history_piece_entries(incident_rows)
+    record_entries = _deadline_history_piece_entries(record_rows)
+    if incident_entries is None or record_entries is None:
+        return False
+    if len(incident_entries) != len(record_entries):
+        return False
+    remaining = list(record_entries)
+    # Audit rows keep four decimals while history rows keep x/y at two and r
+    # at three. Compare within the combined quantization error instead of
+    # rounding both sides again; a second rounding step can move the same
+    # value across a decimal boundary and hide the matching history row.
+    for piece_type, x, y, radius in incident_entries:
+        match_index = None
+        for index, (other_type, other_x, other_y, other_radius) in enumerate(remaining):
+            if (
+                other_type == piece_type
+                and abs(other_x - x) <= SOREN_DEADLINE_HISTORY_XY_TOLERANCE
+                and abs(other_y - y) <= SOREN_DEADLINE_HISTORY_XY_TOLERANCE
+                and abs(other_radius - radius) <= SOREN_DEADLINE_HISTORY_RADIUS_TOLERANCE
+            ):
+                match_index = index
+                break
+        if match_index is None:
+            return False
+        remaining.pop(match_index)
+    return True
 
 
 def _deadline_history_incident_match(incident, record):
@@ -996,7 +1029,7 @@ def _deadline_history_incident_match(incident, record):
             return False
     incident_rows = incident.get("prev_pieces")
     if isinstance(incident_rows, list) and incident_rows and isinstance(record_pieces, list):
-        if _deadline_history_piece_signature(incident_rows) != _deadline_history_piece_signature(record_pieces):
+        if not _deadline_history_pieces_match(incident_rows, record_pieces):
             return False
     return True
 

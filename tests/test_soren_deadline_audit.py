@@ -521,7 +521,9 @@ def test_diagnostics_backfills_safety_override_from_history_merge_trace(tmp_path
         'decision_x': 0.0,
         'decision_reason': 'MERGE_POLICY_REDIRECT',
         'state_snapshot': {'pieces': [
-            {'id': 'high-0.0', 'type': 8, 'x': 0.0, 'y': 2.8, 'r': 0.8},
+            # Two-decimal history rows and four-decimal audit rows can differ
+            # at a quantization boundary while still describing the same piece.
+            {'id': 'high-0.0', 'type': 8, 'x': 0.005, 'y': 2.8, 'r': 0.8005},
         ]},
         'merge_opportunity_trace': {
             'from_reason': 'RUNTIME_DEADLINE_SAFETY_OVERRIDE original',
