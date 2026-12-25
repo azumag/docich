@@ -799,6 +799,20 @@ def _residual_n_median(stats, measure):
     return f"{n}/{median}"
 
 
+def _residual_n_median_p90(stats, measure):
+    if not isinstance(stats, dict):
+        return None
+    measure_stats = stats.get(measure)
+    if not isinstance(measure_stats, dict):
+        return None
+    n = measure_stats.get("n")
+    median = _residual_finite(measure_stats.get("median"))
+    p90 = _residual_finite(measure_stats.get("p90"))
+    if type(n) is not int or not 0 <= n <= 1_000_000 or median is None or p90 is None:
+        return None
+    return f"{n}/{median}/{p90}"
+
+
 def _soren_residual_breakdown(value):
     """Compact fixed numeric residual decomposition for public monitor logs."""
     parts = []
@@ -827,6 +841,27 @@ def _soren_residual_breakdown(value):
     if type_parts:
         parts.append("types_collider=" + ",".join(type_parts))
 
+    center_type_parts = []
+    if isinstance(by_type, dict):
+        center_rows = []
+        for type_name, stats in by_type.items():
+            if not isinstance(type_name, str) or not type_name.isdigit():
+                continue
+            type_number = int(type_name)
+            if not 1 <= type_number <= 99 or str(type_number) != type_name:
+                continue
+            summary = _residual_n_median_p90(stats, "center")
+            if summary is None:
+                continue
+            center_rows.append((type_number, type_name, summary))
+        for _type_number, type_name, summary in sorted(center_rows)[:20]:
+            center_type_parts.append(f"{type_name}:{summary}")
+        omitted = len(center_rows) - len(center_type_parts)
+        if omitted > 0:
+            center_type_parts.append(f"+{omitted}")
+    if center_type_parts:
+        parts.append("types_center=" + ",".join(center_type_parts))
+
     for source, label, order in (
             ("by_fast_drop", "fast_center", ("true", "false")),
             ("by_crowding", "crowd_center", ("sparse", "mid", "crowded")),
@@ -835,12 +870,19 @@ def _soren_residual_breakdown(value):
         if not isinstance(group, dict):
             continue
         values = []
+        tail_values = []
         for key in order:
             summary = _residual_n_median(group.get(key), "center")
             if summary is not None:
                 values.append(f"{key}:{summary}")
+            if source == "by_crowding":
+                tail_summary = _residual_n_median_p90(group.get(key), "center")
+                if tail_summary is not None:
+                    tail_values.append(f"{key}:{tail_summary.rsplit('/', 1)[-1]}")
         if values:
             parts.append(label + "=" + ",".join(values))
+        if tail_values:
+            parts.append("crowd_center_p90=" + ",".join(tail_values))
     return " ".join(parts)
 
 
