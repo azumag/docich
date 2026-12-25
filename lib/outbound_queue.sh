@@ -13,9 +13,11 @@ _DOCICH_ROOT="$(cd "$_DOCICH_LIB_DIR/.." && pwd)"
 DOCICH_RUNTIME_AUDIO_FENCE_PY="${DOCICH_RUNTIME_AUDIO_FENCE_PY:-$_DOCICH_ROOT/src/docich/runtime_audio_fence.py}"
 DOCICH_OUTBOUND_QUEUE_ORDER_PY="${DOCICH_OUTBOUND_QUEUE_ORDER_PY:-$_DOCICH_ROOT/src/docich/outbound_queue_order.py}"
 DOCICH_OUTBOUND_QUEUE_STATE_PY="${DOCICH_OUTBOUND_QUEUE_STATE_PY:-$_DOCICH_ROOT/src/docich/outbound_queue_state.py}"
+DOCICH_WEATHER_AUDIO_CONSUMER_PY="${DOCICH_WEATHER_AUDIO_CONSUMER_PY:-$_DOCICH_ROOT/src/docich/weather_audio_consumer.py}"
 OUTBOUND_CHAT_QUEUE_ORDER_PY="${OUTBOUND_CHAT_QUEUE_ORDER_PY:-$DOCICH_OUTBOUND_QUEUE_ORDER_PY}"
 OUTBOUND_CHAT_QUEUE_STATE_PY="${OUTBOUND_CHAT_QUEUE_STATE_PY:-$DOCICH_OUTBOUND_QUEUE_STATE_PY}"
 OUTBOUND_CHAT_RUNTIME_FENCE_PY="${OUTBOUND_CHAT_RUNTIME_FENCE_PY:-$DOCICH_RUNTIME_AUDIO_FENCE_PY}"
+WEATHER_AUDIO_CONSUMER_PY="${WEATHER_AUDIO_CONSUMER_PY:-$DOCICH_WEATHER_AUDIO_CONSUMER_PY}"
 
 OUTBOUND_CHAT_QUEUE_DIR="${OUTBOUND_CHAT_QUEUE_DIR:-tmp/.outbound_chat_queue}"
 OUTBOUND_CHAT_PENDING_DIR="$OUTBOUND_CHAT_QUEUE_DIR/pending"
@@ -1000,7 +1002,7 @@ enqueue_audio_text() {
 enqueue_weather_audio_request() {
 	local request_json="${1:-}"
 	[ -n "$request_json" ] || return 1
-	python3 "${ELOOP_LIB_DIR:-.}/lib/weather_audio_consumer.py" enqueue \
+	python3 "$WEATHER_AUDIO_CONSUMER_PY" enqueue \
 		--queue-dir "${COMMENT_QUEUE_DIR:-tmp/.comment_queue}" "$request_json"
 }
 
@@ -1009,7 +1011,7 @@ enqueue_weather_audio_request() {
 get_weather_audio_receipt() {
 	local item_key="${1:-}"
 	[ -n "$item_key" ] || return 1
-	python3 "${ELOOP_LIB_DIR:-.}/lib/weather_audio_consumer.py" get \
+	python3 "$WEATHER_AUDIO_CONSUMER_PY" get \
 		--queue-dir "${COMMENT_QUEUE_DIR:-tmp/.comment_queue}" "$item_key"
 }
 

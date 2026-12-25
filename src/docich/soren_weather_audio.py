@@ -1,4 +1,4 @@
-"""Narrow subprocess adapter for Soren's pinned weather-audio consumer.
+"""Narrow subprocess adapter for the docich weather-audio consumer.
 
 The caller decides whether weather audio is enabled. This module talks only to
 the existing shared comment queue and its receipt ledger; it never invokes a
@@ -30,20 +30,24 @@ _TARGET_RE = re.compile(
 
 
 class SorenWeatherAudioPort:
-    """Call only enqueue/get/interrupt operations on the source-pinned helper."""
+    """Call only enqueue/get/interrupt operations on the docich canonical helper."""
 
     def __init__(
         self, soren_root: Path, state_dir: Path, *, queue_dir: Path | None = None,
         python: str | None = None, timeout_s: float = 5.0,
         interrupt_wait_s: float = 3.0, clock=time.time,
         monotonic=time.monotonic, sleep=time.sleep,
+        helper_path: Path | None = None,
     ):
         if type(timeout_s) not in (int, float) or timeout_s <= 0:
             raise ValueError("weather consumer timeout must be positive")
         if type(interrupt_wait_s) not in (int, float) or interrupt_wait_s <= 0:
             raise ValueError("weather interrupt wait must be positive")
         self.soren_root = Path(soren_root)
-        self.helper_path = self.soren_root / "lib" / "weather_audio_consumer.py"
+        self.helper_path = (
+            Path(helper_path) if helper_path is not None
+            else Path(__file__).resolve().with_name("weather_audio_consumer.py")
+        )
         self.runtime_context_path = Path(state_dir) / "game_switch.json"
         self._queue_dir = Path(queue_dir) if queue_dir is not None else None
         self.python = python or sys.executable
@@ -65,7 +69,7 @@ class SorenWeatherAudioPort:
     def _run_json(self, operation: str, *args: str):
         queue = self._shared_queue()
         if not self.helper_path.is_file():
-            raise SharedWeatherAudioError("pinned shared weather consumer is unavailable")
+            raise SharedWeatherAudioError("canonical shared weather consumer is unavailable")
         env = os.environ.copy()
         env["SOREN_ACTIVE_GAME_CONTEXT_FILE"] = str(self.runtime_context_path)
         command = [

@@ -1505,21 +1505,21 @@ _hanjuku_audio_allowed() {
 _weather_audio_plan_players() {
 	local count="${1:-}"
 	[ "${WEATHER_AUDIO_ITEM:-0}" = "1" ] || return 0
-	python3 ./lib/weather_audio_consumer.py plan \
+	python3 "$_SAY_DOCICH_ROOT/src/docich/weather_audio_consumer.py" plan \
 		--queue-dir "${COMMENT_QUEUE_DIR:-tmp/.comment_queue}" "$CONTENT_FILE" "$count" \
 		>/dev/null 2>&1
 }
 
 _weather_audio_ack_player() {
 	[ "${WEATHER_AUDIO_ITEM:-0}" = "1" ] || return 0
-	python3 ./lib/weather_audio_consumer.py ack \
+	python3 "$_SAY_DOCICH_ROOT/src/docich/weather_audio_consumer.py" ack \
 		--queue-dir "${COMMENT_QUEUE_DIR:-tmp/.comment_queue}" "$CONTENT_FILE" \
 		>/dev/null 2>&1
 }
 
 _weather_audio_interrupt() {
 	[ "${WEATHER_AUDIO_ITEM:-0}" = "1" ] || return 0
-	python3 ./lib/weather_audio_consumer.py interrupt \
+	python3 "$_SAY_DOCICH_ROOT/src/docich/weather_audio_consumer.py" interrupt \
 		--queue-dir "${COMMENT_QUEUE_DIR:-tmp/.comment_queue}" "$CONTENT_FILE" \
 		>/dev/null 2>&1
 }
@@ -1538,7 +1538,7 @@ _launch_bg_exec() {
 		set -- env \
 			COMMENT_QUEUE_DIR="${COMMENT_QUEUE_DIR:-tmp/.comment_queue}" \
 			SOREN_ACTIVE_GAME_CONTEXT_FILE="${SOREN_ACTIVE_GAME_CONTEXT_FILE:-/home/ubuntu/docich/run-soren-live/game_switch.json}" \
-			python3 ./lib/weather_audio_consumer.py play \
+			python3 "$_SAY_DOCICH_ROOT/src/docich/weather_audio_consumer.py" play \
 			--queue-dir "${COMMENT_QUEUE_DIR:-tmp/.comment_queue}" "$CONTENT_FILE" -- "$@"
 	elif [ "$fenced" -eq 1 ]; then
 		# The helper rechecks after TTS/queue waits immediately before spawning,
