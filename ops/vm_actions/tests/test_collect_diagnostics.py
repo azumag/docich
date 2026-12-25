@@ -3498,6 +3498,21 @@ def module_mask(name):
     return load_collector().RADIO_PLAYBACK_BLOCKER_MASKS[name]
 
 
+def test_radio_playback_blocker_survives_hard_ceiling_copy():
+    module = load_collector()
+    correlation = {
+        "scheduler": {
+            "last_run_age_sec": 120,
+            "queue_counts": {"pending": 1},
+            "queue_scan_state": "ok",
+            "gate_mask": 0,
+            "playback_blocker_mask": module_mask("render_retry_due"),
+        }
+    }
+    kept = module._hard_radio_generation_correlation(correlation)
+    assert kept["scheduler"]["playback_blocker_mask"] == module_mask("render_retry_due")
+
+
 class CollectorFixture(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(prefix="vmops-diag-")
