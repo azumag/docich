@@ -1528,7 +1528,8 @@ SYS_TMP_ROOT_PREFIX_FEATURES = (
         "other",
     )
 )
-SYS_TMP_ROOT_PREFIX_CROSSTAB_KEEP = 8
+SYS_TMP_ROOT_PREFIX_CROSSTAB_PER_TAIL_KEEP = 2
+SYS_TMP_ROOT_PREFIX_HARD_KEEP_PER_TAIL = 1
 SYS_TMP_ROOT_DIR_ENTRY_BUCKETS = (
     "empty",
     "one",
@@ -1683,6 +1684,32 @@ def _sys_tmp_root_dir_prefix_feature(name):
     if _SYS_TMP_SIMPLE_SEPARATOR_RE.fullmatch(stem):
         return "separated_mixed"
     return "other"
+
+
+def _sys_tmp_root_prefix_keep_rows(rows, per_tail_keep):
+    """Keep bounded root-prefix rows for every fixed random-tail family.
+
+    Global byte ranking alone can hide the dominant tempfile family when its
+    semantic prefixes are fragmented across many small rows (#8100). The
+    crosstab has only four fixed tail families, so keeping the leading rows
+    per family stays bounded while preserving the attribution signal that
+    motivated the histogram.
+    """
+    grouped = {feature: [] for feature in SYS_TMP_RANDOM_TAIL_FEATURES}
+    for key, row in rows.items():
+        if not isinstance(key, str) or not isinstance(row, dict) or "|" not in key:
+            continue
+        tail_feature = key.split("|", 1)[0]
+        if tail_feature in grouped:
+            grouped[tail_feature].append((key, row))
+    kept = {}
+    for tail_feature in SYS_TMP_RANDOM_TAIL_FEATURES:
+        ranked = sorted(
+            grouped[tail_feature],
+            key=lambda item: (-int(item[1].get("allocated_bytes") or 0),
+                              -int(item[1].get("trees") or 0), item[0]))
+        kept.update(ranked[:per_tail_keep])
+    return kept
 
 
 def _sys_tmp_root_other_dir_feature(name):
@@ -2247,8 +2274,8 @@ def _scan_sys_tmp_root_census(path, *, now=None, proc_root=None):
         prefix_crosstab.items(),
         key=lambda item: (-item[1]["allocated_bytes"], -item[1]["trees"], item[0]))
     result["other_dir_root_prefix_crosstab_distinct"] = len(prefix_ranked)
-    result["other_dir_root_prefix_crosstab"] = dict(
-        prefix_ranked[:SYS_TMP_ROOT_PREFIX_CROSSTAB_KEEP])
+    result["other_dir_root_prefix_crosstab"] = _sys_tmp_root_prefix_keep_rows(
+        dict(prefix_ranked), SYS_TMP_ROOT_PREFIX_CROSSTAB_PER_TAIL_KEEP)
     return result
 
 
@@ -22554,7 +22581,9 @@ def _hard_compact_storage_breakdown(section):
                     "other_dir_tree_signatures",
                     "other_dir_opencode_session_diff"):
             rows = top_level.get(key)
-            if not isinstance(rows, dict) or len(rows) <= 3:
+            per_tail_prefix = key == "other_dir_root_prefix_crosstab"
+            limit = 4 if per_tail_prefix else 3
+            if not isinstance(rows, dict) or len(rows) <= limit:
                 continue
             ranked = sorted(
                 ((name, row) for name, row in rows.items()
@@ -22563,7 +22592,11 @@ def _hard_compact_storage_breakdown(section):
                                   -int(item[1].get("files") or 0),
                                   -int(item[1].get("trees") or item[1].get("count") or 0),
                                   item[0]))
-            top_level[key] = dict(ranked[:3])
+            if per_tail_prefix:
+                top_level[key] = _sys_tmp_root_prefix_keep_rows(
+                    dict(ranked), SYS_TMP_ROOT_PREFIX_HARD_KEEP_PER_TAIL)
+            else:
+                top_level[key] = dict(ranked[:3])
     return compact
 
 
