@@ -1626,22 +1626,22 @@ class RunTests(unittest.TestCase):
             "status": "ok",
             "history_age_sec": 12,
             "overall": {
-                "center": {"n": 10, "median": 0.02},
+                "center": {"n": 10, "median": 0.02, "p90": 0.04},
                 "collider": {"n": 10, "median": 0.12, "p90": 0.34, "max": 0.56},
                 "bbox": {"median": 0.22},
                 "risk_collider": {"median": 0.11},
             },
             "by_type": {
-                "14": {"collider": {"n": 20, "median": -0.578}},
-                "1": {"collider": {"n": 30, "median": 0.161}},
+                "14": {"center": {"n": 20, "median": -0.31, "p90": 0.21}, "collider": {"n": 20, "median": -0.578}},
+                "1": {"center": {"n": 30, "median": 0.11, "p90": 0.42}, "collider": {"n": 30, "median": 0.161}},
             },
             "by_fast_drop": {
                 "true": {"center": {"n": 4, "median": -0.2}},
                 "false": {"center": {"n": 6, "median": 0.03}},
             },
             "by_crowding": {
-                "sparse": {"center": {"n": 2, "median": 0.01}},
-                "crowded": {"center": {"n": 8, "median": -0.2}},
+                "sparse": {"center": {"n": 2, "median": 0.01, "p90": 0.03}},
+                "crowded": {"center": {"n": 8, "median": -0.2, "p90": 0.5}},
             },
             "by_lane": {
                 "edge": {"center": {"n": 5, "median": -0.1}},
@@ -1673,8 +1673,10 @@ class RunTests(unittest.TestCase):
             breakdown,
             "soren residual breakdown: center=10/0.02 "
             "types_collider=1:30/0.161,14:20/-0.578 "
+            "types_center=1:30/0.11/0.42,14:20/-0.31/0.21 "
             "fast_center=true:4/-0.2,false:6/0.03 "
             "crowd_center=sparse:2/0.01,crowded:8/-0.2 "
+            "crowd_center_p90=sparse:0.03,crowded:0.5 "
             "lane_center=edge:5/-0.1,center:5/0.02",
         )
         self.assertNotIn("PRIVATE-SAMPLE", snapshot)
