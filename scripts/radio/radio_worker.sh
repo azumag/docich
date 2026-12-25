@@ -101,6 +101,11 @@ _HEARTBEAT_PID=""
 _TERMINATED_BACKGROUND_JOB_COUNT=0
 _LAST_GAME_NUM=""
 _LAST_SCHEDULER_RUN_FILE="tmp/state/.last_scheduler_run"
+# 実行間隔制御に使う上のファイルとは別に、game開始・時刻ベースのどちらでも
+# schedule_nonessential_audio_jobs へ進んだ最後の時刻だけを記録する。
+# diagnostics はこちらを読む。game開始が続いても時刻ベース実行の有無へ
+# 影響しないよう、間隔制御ファイルの意味は変えない。
+_LAST_SCHEDULER_INVOCATION_FILE="tmp/state/.last_scheduler_invocation"
 _SCHEDULER_INTERVAL_SEC="${RADIO_WORKER_SCHEDULER_INTERVAL:-300}" # 5分ごとに時刻ベース実行
 _RUNTIME_SOURCE_HEAD="$(git rev-parse HEAD 2>/dev/null || true)"
 _RUNTIME_SOURCE_SIGNATURE="$(_runtime_source_signature)"
@@ -380,6 +385,18 @@ _read_first_line_into _LAST_GAME_NUM "$GAME_COUNT_FILE" 0
 # 明示停止 (tmp/stop / SIGINT / SIGTERM) 以外では絶対に終わらない。
 _log "起動 (PID=$$, interval=${POLL_INTERVAL}s, initial_game=${_LAST_GAME_NUM})"
 
+_run_audio_scheduler() {
+	local game_num="$1" score="$2" invoked_at
+	_epoch_now_into invoked_at
+	# observability 用の timestamp 更新に失敗しても生成自体は止めない。
+	# 半開きファイルを diagnostics が読まないよう、小さな tmp + rename にする。
+	if printf '%s\n' "$invoked_at" >"${_LAST_SCHEDULER_INVOCATION_FILE}.tmp" 2>/dev/null; then
+		mv "${_LAST_SCHEDULER_INVOCATION_FILE}.tmp" "$_LAST_SCHEDULER_INVOCATION_FILE" 2>/dev/null || true
+	fi
+	rm -f "${_LAST_SCHEDULER_INVOCATION_FILE}.tmp" 2>/dev/null || true
+	schedule_nonessential_audio_jobs "$game_num" "$score" 2>>"${AI_STDERR_LOG:-logs/ai_stderr.log}" || true
+}
+
 _run_iteration() {
 	# Production deploy で runtime source が変わった場合、親 shell の定義を更新する。
 	_refresh_runtime_if_checkout_changed
@@ -392,7 +409,7 @@ _run_iteration() {
 		_log "新試合検知: ${_LAST_GAME_NUM} → ${current_game_num}"
 		_LAST_GAME_NUM="$current_game_num"
 		score=$(_last_score 2>/dev/null || echo 0)
-		schedule_nonessential_audio_jobs "$current_game_num" "$score" 2>>"${AI_STDERR_LOG:-logs/ai_stderr.log}" || true
+		_run_audio_scheduler "$current_game_num" "$score"
 		_scheduler_ran_this_tick=1
 	fi
 
@@ -405,7 +422,7 @@ _run_iteration() {
 		echo "$_now_ts" >"$_LAST_SCHEDULER_RUN_FILE"
 		_read_first_line_into current_game_num "$GAME_COUNT_FILE" 0
 		score=$(_last_score 2>/dev/null || echo 0)
-		schedule_nonessential_audio_jobs "$current_game_num" "$score" 2>>"${AI_STDERR_LOG:-logs/ai_stderr.log}" || true
+		_run_audio_scheduler "$current_game_num" "$score"
 	fi
 
 	# 手動トリガーは空キューが通常。score は実際に .cmd がある時だけ

@@ -188,7 +188,7 @@
       "current_unix_user": "ubuntu",
       "process_control": {"pid_file": "tmp/state/radio_worker.pid", "pattern_match": "workers/radio_worker.sh"},
       "read_paths": ["core/config.sh", ".env", "broadcast/radio_corners.sh, broadcast/radio_news.sh, broadcast/radio_themes.sh"],
-      "write_paths": ["logs/radio_worker.log", "logs/ai_stderr.log", "tmp/state/.last_scheduler_run", "tmp/radio_worker_shutdown.log"],
+      "write_paths": ["logs/radio_worker.log", "logs/ai_stderr.log", "tmp/state/.last_scheduler_run", "tmp/state/.last_scheduler_invocation", "tmp/state/.last_scheduler_invocation.tmp", "tmp/radio_worker_shutdown.log"],
       "network_endpoints": [
         {"host": "globalvoices.org (jp/ar/de/es/fr/pt/ru/zhs 等の言語別サブドメイン)", "purpose": "ニュース記事取得 (Wikinews終了後の主フィード、soren-news-self-search-policyメモリと一致)"},
         {"host": "news.google.com/rss/search", "purpose": "fetch_radio_grounding.py 経由のRSS検索"},
