@@ -14,7 +14,7 @@ import json
 import re
 import unicodedata
 
-from docich.hanjuku_speedrun import hanjuku_scene_story as story, hanjuku_scene_tactics as more
+from docich.hanjuku_speedrun import hanjuku_scene_details as details, hanjuku_scene_story as story, hanjuku_scene_tactics as more
 
 KIND = 'flow'
 SCOPE = 'flow'
@@ -74,7 +74,9 @@ TACTICS = {
     'duel': '終盤の章では、申し込まれた果たし合いをすべて断る。余計な戦いで将軍を減らさないため',
     'starters': '次の章へ連れていける先発は3人まで。一覧を最後まで見て、強い将軍から選ぶ',
 }
-TACTICS = {**TACTICS, **more.TACTICS}
+TACTICS = {**TACTICS, **more.TACTICS, **details.TACTICS}
+WAITING = 60              # tactics waiting for their turn; the scene file is bounded
+EARLIER = 240             # told in the laps before, so told again only after the rest
 TRIGGERS = {
     'battle_angel_egg_restored': 'angel', 'battle_egg_conserve': 'egg_save',
     'y_jump_confirm': 'map_jump', 'recruit_batch_continue': 'recruit',
@@ -126,7 +128,7 @@ def _more_tactics(memory, record, seen, chapter, policy):
     """Tactics told by a detail of the record, not by its name alone."""
     from docich.hanjuku_speedrun.hanjuku.strategy.rta_chart import BOSS_APPEARS
     kind, why = record.get('decision'), str(record.get('reason') or '')
-    for key in more.shown(record, chapter, policy):
+    for key in (*more.shown(record, chapter, policy), *details.shown(record, chapter, policy)):
         _tactic(memory, key)
     if kind == 'battle_card_selected' and record.get('card') in CARD_TACTICS:
         _tactic(memory, CARD_TACTICS[record['card']])
@@ -143,10 +145,23 @@ def _more_tactics(memory, record, seen, chapter, policy):
         _tactic(memory, 'boss_chip')
 
 
+def _group(key):
+    """Kinds of explanation, so that two generals' or two cards' texts do not follow each other."""
+    if key.startswith(('now:', 'pair:', 'buy:')):
+        return key.split(':')[0]
+    if ':' in key:
+        return {'gen': 'general', 'foe': 'general', 'our': 'monster', 'mon': 'monster', 'status': 'monster',
+                'road': 'castle', 'hold': 'castle'}.get(key.split(':')[0], 'fight')
+    head = key.split('_')[0]
+    if head in ('card', 'chapter', 'egg', 'skill', 'monster', 'boss', 'fort', 'recruit'):
+        return {'skill': 'monster', 'chapter': 'castle'}.get(head, head)
+    return 'play'
+
+
 def _tactic(memory, key):
     """The newest use last; what was told this lap never comes back."""
     if key not in memory['told']:
-        memory['tactics'] = [*(old for old in memory['tactics'] if old != key), key]
+        memory['tactics'] = [*(old for old in memory['tactics'] if old != key), key][-WAITING:]
 
 
 def advance(old, state, records, now):
@@ -160,7 +175,12 @@ def advance(old, state, records, now):
     elif memory['chapter'] != chapter and type(chapter) is int:
         spoken, asked = memory['spoken_at'], memory['asked']
         asked = asked and {**asked, 'window': _window()}      # nothing of the old chapter comes back
-        memory = {**_fresh(chapter, now, None if chapter == 1 else memory['told']), 'spoken_at': spoken, 'asked': asked}
+        earlier = memory.get('earlier') or []
+        if chapter == 1:
+            told_now = [key for key in memory['told'] if key in TACTICS]
+            earlier = [*(key for key in earlier if key not in told_now), *told_now][-EARLIER:]
+        memory = {**_fresh(chapter, now, None if chapter == 1 else memory['told']), 'spoken_at': spoken,
+                  'asked': asked, 'earlier': earlier}
     for record in records:
         if not isinstance(record, dict):
             continue
@@ -336,8 +356,11 @@ def points(memory, state, now):
     if memory['streak']:
         news.append('{}はこの章で{}連勝'.format(*memory['streak']))
     ready = [key for key in memory['tactics'] if key in TACTICS and key not in memory['told']]
-    ready.reverse()      # the newest use fits the news best
-    ready.sort(key=lambda key: key == 'hero_home')      # always true, so it can wait for the others
+    # Never told before, then the group told least this lap, then the newest use.
+    groups = [_group(key) for key in memory['told']]
+    earlier = memory.get('earlier') or ()
+    ready.reverse()
+    ready.sort(key=lambda key: (key == 'hero_home', key in earlier, groups.count(_group(key))))
     last = max((at for key, at in memory['told'].items() if key in TACTICS), default=None)
     tactics = ready[:1] if last is None or now - last >= TACTIC_GAP_S else []
     if not news and not tactics:
