@@ -159,6 +159,22 @@ def test_an_in_air_snapshot_is_not_a_landed_misplacement():
     assert audit.evaluate_transition(prev, curr) is None
 
 
+def test_additive_safety_override_does_not_change_event_identity(tmp_path):
+    prev, curr = crossing_transition()
+    with_flag = monitor_event(prev, curr)
+    without_flag = dict(with_flag)
+    without_flag.pop('decision_had_safety_override')
+    assert audit.event_identity(with_flag) == audit.event_identity(without_flag)
+
+    log = tmp_path / 'deadline_misplacement_monitor.jsonl'
+    write_jsonl(log, [without_flag, with_flag])
+    runtime = tmp_path / 'audit'
+    result = audit.scan_log(log, runtime, now=2500)
+    assert result['confirmed'] == 1
+    assert result['duplicates'] == 1
+    assert len(month_audit.load_incidents(runtime)) == 1
+
+
 def test_scan_records_confirmed_event_once_and_rendering_is_soren_specific(tmp_path):
     prev, curr = crossing_transition()
     good = monitor_event(prev, curr)

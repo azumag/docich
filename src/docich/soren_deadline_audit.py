@@ -397,7 +397,10 @@ def _canonical(data: Any) -> str:
 
 
 def event_identity(event: dict[str, Any]) -> str:
-    identity = {key: value for key, value in event.items() if key != "ts"}
+    # Additive forensic metadata must not make the same physical transition a
+    # new incident after a monitor restart re-emits bootstrap history.
+    identity = {key: value for key, value in event.items()
+                if key not in {"ts", "decision_had_safety_override"}}
     if not identity:
         identity = {"ts": event.get("ts")}
     return hashlib.sha256(_canonical(identity).encode("utf-8")).hexdigest()[:20]
