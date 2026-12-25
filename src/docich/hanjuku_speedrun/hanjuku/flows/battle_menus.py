@@ -228,6 +228,9 @@ def _note_egg_selected(mem):
     Clearing the white-row latch keeps the latch about *available*, not
     *still unused*.
     """
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    if rta_chart.enabled():
+        mem['_summon_turn_hold'] = 'egg'
     battle = mem.get('battle')
     stall = mem.get('monster_stall')
     stall_returned = isinstance(stall, dict) and bool(stall.get('returned'))
@@ -2318,6 +2321,9 @@ def summon_dialogue_pace(screen, mem, phase, kind, actions, digest):
     return []
 
 
+OKUNOTE_HOLD_A_FRAMES = 120
+
+
 def summon_turn_hold(screen, mem, kind, actions):
     """Follow our own attack choice with one long A hold over the turn it opens.
 
@@ -2337,7 +2343,14 @@ def summon_turn_hold(screen, mem, kind, actions):
     chosen = mem.pop('_summon_turn_hold', None)
     if not a_advance_actions(actions):
         return actions
-    if kind == 'monster_menu':
+    if chosen == 'okunote':
+        # Its effect returns to live melee, where nothing ends a hold early.
+        return [*actions, {'type': 'wait', 'ms': SUMMON_TURN_HOLD_DELAY_MS},
+                hold_a(OKUNOTE_HOLD_A_FRAMES)]
+    if chosen == 'egg':
+        # The chant follows our own egg, up to the monster's first box.
+        attack = True
+    elif kind == 'monster_menu':
         attack = chosen is True
     elif kind == 'egg_battle_menu' and not any(
             isinstance(mem.get(key), dict) for key in (
@@ -2770,6 +2783,31 @@ def _boss_egg_priority_pending(mem, cur):
 
 SUMMON_CARD_MIN_DAMAGE = 90     # ファバード/ハリケーン 240 ... ゼンマイン/リューキーシ 96
 SUMMON_CARD_MIN_HP = 40         # a card spends a turn he has to live through
+
+
+WEAK_SUMMON_HP = 20
+
+
+def _weak_summon_finish(cur, general_reading, monsters):
+    """Whether our general's own attack ends the enemy's monster this turn.
+
+    Owner 2026-12-25: シフォン spent his egg on グランドパパ at HP 1. One もうこうげき
+    of his had taken 87 from it earlier in the same fight.
+    """
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    return bool(rta_chart.enabled() and isinstance(cur, dict) and general_reading
+                and type(general_reading[0]) is int and general_reading[0] > 0
+                and len(monsters) == 1 and type(monsters[0].hp) is int
+                and 0 < monsters[0].hp <= WEAK_SUMMON_HP)
+
+
+def _reset_summon_card_reveal(cur):
+    """A later card needs its own look at the box, which reopens on its top page."""
+    cur['summon_card_scroll'] = 0
+    cur['summon_card_rearms'] = 0
+    for key in ('summon_card_exhausted_tick', 'summon_card_scroll_out', 'summon_card_reveal_failed',
+                'summon_card_recenter', 'summon_card_row_unread_stall', 'summon_card_row_unread'):
+        cur.pop(key, None)
 
 
 def _summon_cards_before_egg(mem, cur, general_reading, monsters):
@@ -5997,6 +6035,17 @@ def egg_battle_step(screen: Screen, mem):
                                      'enemy_monster_hp': enemy_monsters[0].hp},
                     reason='無傷の攻め手が召喚獣へ効く切り札を携行しているため、卵より先に切り札行を開く')
         action = 'attack'
+    if _weak_summon_finish(battle, general_reading, enemy_monsters):
+        move = _menu_move_batch(screen, 'こうげき', _battle_menu_to(screen, 'こうげき'))
+        if move is not None:
+            if not battle.get('weak_summon_finish_noted'):
+                battle['weak_summon_finish_noted'] = True
+                _record(mem, 'battle_weak_summon_finish', **_battle_labels(battle),
+                        observed_metric={'ally_hp': general_reading[0],
+                                         'enemy_monster': enemy_monsters[0].name,
+                                         'enemy_monster_hp': enemy_monsters[0].hp},
+                        reason='敵の召喚獣の残りHPがわずかで通常攻撃で倒せるため、卵も切り札も使わずこうげきで仕留める')
+            return [pad('a')] if move == 'here' else _emit_moves(move)
     if action == 'attack':
         battle = (mem.get('battle') if isinstance(mem.get('battle'), dict)
                   else mem.setdefault('egg_retreat_flow', {}))
@@ -6056,6 +6105,12 @@ def egg_battle_step(screen: Screen, mem):
                                                 'observations': observations}
             if observations >= SUMMON_CARD_FLOW_STALL_LIMIT:
                 battle.pop('summon_card_flow_stall', None)
+                from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+                if rta_chart.enabled():
+                    # The selection proves the row was reached, through
+                    # whichever owner opened it. The spent scroll budget made
+                    # シフォン wait out a re-arm before each next card.
+                    _reset_summon_card_reveal(battle)
                 card = interrupted_flow.get('card')
                 retryable = (isinstance(card, str) and card
                              and not interrupted_flow.get('announce_retried')
@@ -6261,14 +6316,7 @@ def egg_battle_step(screen: Screen, mem):
                 # A later card in the same fight needs its own bounded look at
                 # the box, which returns to the top page after the list closes
                 # (owner 2026-11-24: 2枚目以降の切り札も開く).
-                battle['summon_card_scroll'] = 0
-                battle['summon_card_rearms'] = 0
-                battle.pop('summon_card_exhausted_tick', None)
-                battle.pop('summon_card_scroll_out', None)
-                battle.pop('summon_card_reveal_failed', None)
-                battle.pop('summon_card_recenter', None)
-                battle.pop('summon_card_row_unread_stall', None)
-                battle.pop('summon_card_row_unread', None)
+                _reset_summon_card_reveal(battle)
                 if not reconcile:
                     battle['summon_card_opens'] = int(battle.get('summon_card_opens') or 0) + 1
                 _note_summon_card_open(battle, card)

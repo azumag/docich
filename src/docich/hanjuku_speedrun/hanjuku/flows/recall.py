@@ -682,16 +682,29 @@ def _visible_own_candidates(mem, frame):
     support = roof_camera_support(mem, frame)
     if not support:
         return []
-    _, cam = support
+    votes, cam = support
     cells = chart.castles(mem.get('chapter') or 0)
     owned = _owned(mem)
+    reach = 12
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    if votes < 2 and rta_chart.enabled() and len([c for c in owned if c in cells]) != 1:
+        # One roof fits every castle of the chapter, and the first one in the
+        # table won: g1841 2026-12-25 15:52 named クラボニア's roof アルマムーン
+        # and marched a camp across the cliffs. Only the camp's own measured
+        # world cell can tell the roofs apart then.
+        state = _flow(mem).get('recall') or {}
+        world, target = state.get('camp_world'), state.get('target')
+        if not (isinstance(world, (list, tuple)) and len(world) == 2 and _camp_target(target)):
+            return []
+        cam = (world[0] - target[0], world[1] - target[1])
+        reach = 24
     candidates = []
     for roof in castle_roofs(frame):
         if roof.get('kind') != 'own' or roof.get('clipped'):
             continue
         world = (roof['target'][0] + cam[0], roof['target'][1] + cam[1])
         for name, cell in cells.items():
-            if name in owned and abs(world[0] - cell[0]) + abs(world[1] - cell[1]) <= 12:
+            if name in owned and abs(world[0] - cell[0]) + abs(world[1] - cell[1]) <= reach:
                 candidates.append({'castle': name, 'world': list(world),
                                    'screen': list(roof['target'])})
                 break
@@ -3206,6 +3219,25 @@ def _camp_world_cell(cursor, origin, target):
             and isinstance(target, (tuple, list))):
         return None
     return [origin[0] + target[0] - cursor[0], origin[1] + target[1] - cursor[1]]
+
+
+def bind_camp_from_castle(screen, mem, castle):
+    """Place a camp met on the landing frame of a castle jump.
+
+    The しろ list named the castle and SELECT put the cursor on it, so its chart
+    cell is this frame's anchor even when too few roofs are in view.
+    """
+    state = _flow(mem).get('recall')
+    cell = chart.castles(mem.get('chapter') or 0).get(castle)
+    if not isinstance(state, dict) or state.get('camp_world') or not cell:
+        return
+    world = _camp_world_cell(_cursor(screen), cell, state.get('target'))
+    if world is None:
+        return
+    state['camp_world'] = world
+    _record(mem, 'camp_world_from_castle', target=castle,
+            observed_metric={'camp_world': world, 'camp': list(state['target'])},
+            reason='しろ一覧で着地した城の座標から野営の位置を求め、最寄りの自軍城を選べるようにする')
 
 
 def _finish_hero_recall(mem, state, goal):
