@@ -289,6 +289,11 @@ def _scan_rejects(scanner, body: str) -> bool:
 def append_comment(repo: str, issues, body: str, *, run=subprocess.run) -> int:
     """Post a scanned body, or a fixed omission notice, to each Issue."""
     scanner = _secret_scanner()
+    if scanner is None:
+        # The fixed notice is compile-time constant, but the posting rule still
+        # requires the pre-post scan.  Without the scanner there is no safe
+        # comment to post at all.
+        return 0
     if _scan_rejects(scanner, body):
         # The detached caller cannot otherwise distinguish a scanner rejection
         # from a transport failure.  This fixed notice carries no untrusted

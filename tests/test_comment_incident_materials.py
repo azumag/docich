@@ -148,7 +148,7 @@ def test_fixed_scan_rejection_notice_survives_the_real_scan(tmp_path):
     assert ii._scan_clean(str(path)) is True
 
 
-def test_fixed_scan_rejection_notice_can_be_posted_when_scanner_is_unavailable(monkeypatch):
+def test_no_comment_is_posted_when_the_scanner_is_unavailable(monkeypatch):
     def unavailable(_name):
         raise OSError("missing")
 
@@ -156,11 +156,11 @@ def test_fixed_scan_rejection_notice_can_be_posted_when_scanner_is_unavailable(m
     monkeypatch.setattr(im, "_load", unavailable)
 
     def run(args, **_kwargs):
-        calls.append(Path(args[-1]).read_text(encoding="utf-8"))
+        calls.append(args)
         return subprocess.CompletedProcess(args, 0)
 
-    assert im.append_comment("azumag/docich", ["1"], "anything", run=run) == 1
-    assert calls == [im.SCAN_REJECTION_BODY]
+    assert im.append_comment("azumag/docich", ["1"], "anything", run=run) == 0
+    assert calls == []
 
 
 def test_spawn_is_detached_and_needs_an_issue_and_a_root(tmp_path):
