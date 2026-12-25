@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import signal
+import subprocess
 from types import SimpleNamespace
 
 import pytest
@@ -282,6 +283,21 @@ def test_old_reservation_still_gives_each_process_the_full_grace(h):
     (h.state_dir / "corner_rotation.json").write_text(json.dumps(state))
     assert h.tick()["status"] == "waiting"
     assert h.stopped_units == []
+
+
+def test_freeze_queues_termination_before_the_process_resumes(h):
+    h.worker.proc_root = Path("/proc")
+    proc = subprocess.Popen(["sleep", "10"])
+    try:
+        assert h.worker._freeze_rotation_process(proc.pid) is True
+        assert h.worker._process_state(proc.pid) in {"T", "t"}
+        assert h.worker._signal_rotation_process(proc.pid, signal.SIGTERM) is True
+        assert h.worker._signal_rotation_process(proc.pid, signal.SIGCONT) is True
+        assert proc.wait(timeout=2) == -signal.SIGTERM
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
 
 
 def test_process_state_reads_the_letter_after_the_process_name(h):
