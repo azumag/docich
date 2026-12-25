@@ -849,19 +849,33 @@ def _project_soren_deadline_incident(record, now):
 
 
 def _latest_soren_deadline_incident(audit_dir, now):
+    """Return (incident, fixed status, tail line count); never raw log text."""
     path = Path(audit_dir) / SOREN_DEADLINE_AUDIT_LOG_NAME
     lines = _read_jsonl_tail_lines(path, SOREN_DEADLINE_AUDIT_TAIL_BYTES,
                                    SOREN_DEADLINE_AUDIT_TAIL_LINES)
+    if not lines:
+        return None, "log_empty_or_unreadable", 0
+    saw_malformed_match = False
     for line in reversed(lines):
         if '"soren_deadline_misplacement"' not in line:
             continue
         try:
             record = json.loads(line)
         except ValueError:
+            saw_malformed_match = True
             continue
-        if isinstance(record, dict) and record.get("kind") == "soren_deadline_misplacement":
-            return _project_soren_deadline_incident(record, now)
-    return None
+        if not isinstance(record, dict) or record.get("kind") != "soren_deadline_misplacement":
+            continue
+        incident = _project_soren_deadline_incident(record, now)
+        if incident is not None:
+            return incident, "ok", len(lines)
+        created = _finite_number(record.get("created_at"))
+        if created is not None and now - created > SOREN_DEADLINE_INCIDENT_DETAIL_MAX_AGE_SEC:
+            return None, "stale_record", len(lines)
+        return None, "invalid_record", len(lines)
+    if saw_malformed_match:
+        return None, "malformed_record", len(lines)
+    return None, "no_matching_record", len(lines)
 
 
 def _collect_soren_deadline_audit(soren, now):
@@ -890,7 +904,9 @@ def _collect_soren_deadline_audit(soren, now):
                     scan[key] = value
             if scan:
                 result["last_scan"] = scan
-    incident = _latest_soren_deadline_incident(audit_dir, now)
+    incident, incident_status, tail_lines = _latest_soren_deadline_incident(audit_dir, now)
+    result["latest_incident_status"] = incident_status
+    result["audit_log_tail_lines"] = min(tail_lines, SOREN_DEADLINE_AUDIT_TAIL_LINES)
     if incident is not None:
         result["latest_incident"] = incident
     return result

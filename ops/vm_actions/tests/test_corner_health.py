@@ -53,6 +53,10 @@ def deadline_incident_document():
     document["diagnostics"]["soren_deadline_audit"] = {
         "present": True,
         "readable": True,
+        "tracked_events": 1,
+        "audit_log_tail_lines": 1,
+        "latest_incident_status": "ok",
+        "last_scan": {"status": "ok", "age_sec": 30},
         "latest_incident": {
             "incident_id": "soren-deadline-69d90dc41dd10d885616",
             "created_at": NOW - 120,
@@ -273,10 +277,15 @@ class AssessTests(unittest.TestCase):
         self.assertEqual(incident["prev_pieces"], [[0, 13, -2.15, 2.67, 1.566]])
         self.assertNotIn("created_at", incident)
         self.assertLess(len(snapshot["deadline_incident"]), health.DEADLINE_RENDER_MAX_CHARS)
+        self.assertEqual(
+            snapshot["deadline_audit_status"],
+            "present=yes readable=yes tracked=1 tail_lines=1 projection=ok scan=ok/30s incident=present render=ok",
+        )
 
         document["diagnostics"]["soren_deadline_audit"]["latest_incident"]["decision_reason"] = "SECRET text"
         snapshot = health.assess(document)["snapshot"]
         self.assertNotIn("deadline_incident", snapshot)
+        self.assertIn("render=invalid_or_oversize", snapshot["deadline_audit_status"])
         self.assertNotIn("SECRET text", json.dumps(snapshot))
 
     def test_snapshot_projects_soren_and_encoder_health_without_private_detail(self):

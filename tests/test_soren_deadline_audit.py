@@ -383,6 +383,8 @@ def test_diagnostics_projects_only_a_tiny_scan_liveness_summary(tmp_path):
     assert projection['last_scan']['age_sec'] == 60
     assert projection['last_scan']['status'] == 'ok'
     assert projection['last_scan']['confirmed'] == 1
+    assert projection['latest_incident_status'] == 'log_empty_or_unreadable'
+    assert projection['audit_log_tail_lines'] == 0
     assert 'error_types' not in projection['last_scan']
     assert len(json.dumps(projection, separators=(',', ':')).encode()) < 220
     assert str(tmp_path) not in json.dumps(projection)
@@ -404,6 +406,8 @@ def test_diagnostics_projects_recent_incident_boards_without_text_or_piece_ids(t
         (runtime / f'{month_audit.LOG_NAME}.jsonl').read_text(), encoding='utf-8')
 
     projection = module._collect_soren_deadline_audit(soren, record['created_at'] + 60)
+    assert projection['latest_incident_status'] == 'ok'
+    assert projection['audit_log_tail_lines'] == 1
     incident = projection['latest_incident']
     assert incident['incident_id'] == record['incident_id']
     assert incident['piece_fields'] == ['index', 'type', 'x', 'y', 'r']
@@ -434,6 +438,7 @@ def test_diagnostics_projects_recent_incident_boards_without_text_or_piece_ids(t
     stale = module._collect_soren_deadline_audit(
         soren, record['created_at'] + module.SOREN_DEADLINE_INCIDENT_DETAIL_MAX_AGE_SEC + 1)
     assert 'latest_incident' not in stale
+    assert stale['latest_incident_status'] == 'stale_record'
 
 
 def test_systemd_timer_and_deploy_hook_wire_the_fail_open_spawn_scanner():
