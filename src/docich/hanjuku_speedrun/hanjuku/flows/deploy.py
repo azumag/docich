@@ -31,6 +31,7 @@ from docich.hanjuku_speedrun.hanjuku.strategy.orders import SOURCE_LOCATION_RECH
 
 CARD_SCROLL_HOLD_MAX = 8        # rows one burst scroll may cross (#4884)
 RARE_REWIND_STEPS = 4           # rows one rewind observation may return
+RTA_REWIND_STEPS = 8            # the same in the speedrun; the list stops at its top
 
 
 def _roster_probe_already_fresh(mem, order):
@@ -471,6 +472,8 @@ def _rare_card_inventory(screen, mem, order, inventory):
             or order.get('purpose') == 'move'
             or (mem.get('rare_card_kit') or {}).get(order['step']) is not None):
         return None
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    rewind_steps = RTA_REWIND_STEPS if rta_chart.enabled() else RARE_REWIND_STEPS
     month = mem.get('month') or f"chapter-{mem.get('chapter')}:unknown"
     boss_generic = _boss_balmung_generic(mem, order)
     _note_balmung_stock(mem, month, inventory)
@@ -480,7 +483,7 @@ def _rare_card_inventory(screen, mem, order, inventory):
         # Same row batching as the sweep itself: one up per observation cost 52
         # decisions an hour (g1163 2026-11-10 05:3x). The list clamps at the
         # top, and the landing is always re-read before any selection.
-        steps = max(1, min(RARE_REWIND_STEPS, int(scan['rewind'])))
+        steps = max(1, min(rewind_steps, int(scan['rewind'])))
         scan['rewind'] -= steps
         if not scan['rewind']:
             mem.pop('rare_scan', None)
@@ -539,14 +542,15 @@ def _rare_card_inventory(screen, mem, order, inventory):
             or (at_bottom and scan['rows'] == rows and scan.get('was_bottom'))):
         mem[scan_field] = scan_key
         if scan['presses']:
-            scan['rewind'] = scan['presses'] - 1
+            first = min(rewind_steps, scan['presses']) if rta_chart.enabled() else 1
+            scan['rewind'] = scan['presses'] - first
             if not scan['rewind']:
                 mem.pop('rare_scan', None)
             _clear_deploy_holds(mem, order)
             _record(mem, 'sortie_input', **_deploy_context(order, mem),
                     screen='card_select', observed_metric={'rare_scan': 'rewind', 'remaining': scan['rewind']},
                     reason='レア札探索の末尾または上限に達したため選択カーソルを戻す')
-            return [pad('up')]
+            return [pad('up') for _ in range(first)]
         mem.pop('rare_scan', None)
         return None
     # The list is ID-sorted, so the distance to キャトルミュー is known: send up
@@ -559,6 +563,8 @@ def _rare_card_inventory(screen, mem, order, inventory):
     remaining_presses = max(1, RARE_SCAN_LIMIT - int(scan.get('presses') or 0))
     if target is not None and None not in ids and target > max(ids):
         frames = max(1, min((target - max(ids)) // 4 + 1, 4))
+    elif rta_chart.enabled():
+        frames = 4      # four rows are shown: the rest is read without a gap
     # Owner 2026-11-10 (tests/test_hanjuku_merchant_bargains.py): a jump never
     # spends more than the sweep's remaining press budget.
     frames = min(frames, remaining_presses)

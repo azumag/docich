@@ -11789,6 +11789,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2308-speedrun-melee-trial-own-egg",
             "hanjuku-chart-v2309-speedrun-look-into-castle",
             "hanjuku-chart-v2310-speedrun-crushing-melee-no-cards",
+            "hanjuku-chart-v2311-speedrun-shorter-card-scan",
             "hanjuku-chart-v2176-recall-arrival-read",
             "hanjuku-chart-v2175-zero-power-skills",
             "hanjuku-chart-v2159-dark-eggman-melee",
