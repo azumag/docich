@@ -2968,6 +2968,13 @@ def general_jump_step(screen, mem, frame):
                 return batch
             if not rta_chart.enabled():
                 return [pad('down')]
+            # The batch only covers two rows or more. ビーツ, one row above the
+            # hand, was left by a page down three times over and then given up
+            # (g1841 2026-12-25 23:39).
+            rows = {_canonical_general(word): y for x, y, word in _options(screen) if x == 168}
+            here = rows.get(_canonical_general(screen.selected or ''))
+            if target in rows and here is not None:
+                return [pad('up' if rows[target] < here else 'down')]
             # Eight rows show at once, so six steps skip none. Three batches
             # without a new name have shown the whole list: ラズベリー had left
             # and the walk took 30 s, one row a look (g1841 2026-12-25 17:25).
