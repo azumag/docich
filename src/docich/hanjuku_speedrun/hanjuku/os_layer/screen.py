@@ -10,6 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import collections
 import re
+import unicodedata
 
 from docich.hanjuku_speedrun.hanjuku.os_layer.font import UNKNOWN, TextLine, attached_mark_cells, dark, joined, light, read_lines, row_masks, white
 from docich.hanjuku_speedrun.hanjuku.os_layer.pixels import Frame, band_bits, bit_points, near_bits, union_bits
@@ -2025,39 +2026,68 @@ def red_curtain_scene(frame: Frame) -> bool:
         or frame.fraction((32, 80, 224, 150), stage_floor) > .4)
 
 
-_CAMP_MENU = ('いどう', 'ステータス', 'キャンプ', 'きかん')
+# Command windows of the field, one label every 16 px down one column.
+_FIELD_MENUS = (
+    ('いどう', 'ステータス', 'キャンプ', 'きかん'),
+    ('しゅつげき', 'ステータス'),
+    ('しゅつげき', 'こうかん'),
+    ('ステータス', 'しょうぐん', 'しろ', 'きりふだ', 'システム', 'けんのけいこ', 'セーブ'),
+)
 
 
-def _uncovered_camp_menu(lines):
-    """The tent's menu with the one label a marching army covers written back.
+def _covered_label(cells, x, y, label):
+    """How many glyphs of ``label`` still show at (x, y); None when another word does.
 
-    An army that stands on the menu keeps its sprite over a label for as long as
-    the menu is open, because the map waits for it. いどう read い, no reader
-    knew the menu any more, and the open menu got no input for 150 s (local run
-    from g1841's chapter 12 state 2026-12-25). The three other labels, each 16
-    px below the last in one column, are drawn by nothing else.
+    A sprite over the mark above a glyph leaves its plain form (げ reads け).
+    """
+    shown = 0
+    for i, want in enumerate(label):
+        seen = cells.get((x + 8 * i, y), UNKNOWN)
+        if seen == UNKNOWN:
+            continue
+        if unicodedata.normalize('NFD', seen)[0] != unicodedata.normalize('NFD', want)[0]:
+            return None
+        shown += 1
+    return shown
+
+
+def _uncovered_menus(lines):
+    """The field's menus with the labels an army's sprite covers written back.
+
+    An army or a 砦 that stands on a window keeps its sprite over a label for as
+    long as the window is open, because the map waits for it. いどう read い and
+    the tent's menu got no input for 150 s; しゅつげき read しゅつげ, and the
+    general list at ファンゴル was closed and opened again until the end of the
+    run (local runs from g1841's chapter 12 state 2026-12-25). The rows still
+    read exactly, at their fixed distance in one column, name the menu.
     """
     words = {(x, line.y): word for line in lines for x, word in line.spans()}
-    for (x, y), word in words.items():
-        if word not in _CAMP_MENU:
-            continue
-        top = y - 16 * _CAMP_MENU.index(word)
-        missing = [(top + 16 * i, label) for i, label in enumerate(_CAMP_MENU)
-                   if words.get((x, top + 16 * i)) != label]
-        if len(missing) != 1:
-            continue
-        row, label = missing[0]
-        held = next((line for line in lines if line.y == row), TextLine(row, ()))
-        cells = [c for c in held.cells if not x <= c[0] < x + 8 * len(label)]
-        cells += [(x + 8 * i, ch) for i, ch in enumerate(label)]
-        return sorted([line for line in lines if line.y != row]
-                      + [TextLine(row, tuple(sorted(cells)))], key=lambda line: line.y)
+    cells = {(x, line.y): ch for line in lines for x, ch in line.cells}
+    for labels in _FIELD_MENUS:
+        for (x, y), word in words.items():
+            if word not in labels:
+                continue
+            rows = [(y + 16 * (i - labels.index(word)), label) for i, label in enumerate(labels)]
+            covered = [(row, label) for row, label in rows if words.get((x, row)) != label]
+            exact = len(rows) - len(covered)
+            if not covered or exact < len(rows) // 2:
+                continue
+            shown = [_covered_label(cells, x, row, label) for row, label in covered]
+            if None in shown or exact < 3 and 0 in shown:
+                continue
+            fixed = {line.y: line for line in lines}
+            for row, label in covered:
+                kept = [c for c in fixed.get(row, TextLine(row, ())).cells
+                        if not x <= c[0] < x + 8 * len(label)]
+                kept += [(x + 8 * i, ch) for i, ch in enumerate(label)]
+                fixed[row] = TextLine(row, tuple(sorted(kept)))
+            return [fixed[row] for row in sorted(fixed)]
     return lines
 
 
 def parse(frame: Frame, *, phase: str | None = None) -> Screen:
     masks = row_masks(frame, light)
-    lines = _uncovered_camp_menu(read_lines(frame, masks=masks))
+    lines = _uncovered_menus(read_lines(frame, masks=masks))
     text = joined(lines)
     hand = find_hand(frame)
     screen = Screen(lines=lines, hand=hand, text=text)
