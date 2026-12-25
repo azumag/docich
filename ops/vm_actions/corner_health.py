@@ -549,8 +549,10 @@ DEADLINE_MAX_PIECES = 80
 DEADLINE_RENDER_MAX_CHARS = 12000
 DEADLINE_RECENT_RENDER_LIMIT = 4
 DEADLINE_ENCODED_PREFIX = "dzx:"
+RESIDUAL_ENCODED_PREFIX = "srx:"
 # GitHub workflow logs redact even short secret-like numeric substrings. Encode
-# digits reversibly so numeric board evidence is not corrupted in public logs.
+# digits reversibly so numeric board/residual evidence is not corrupted in
+# public logs.
 DEADLINE_DIGIT_ENCODE = str.maketrans("0123456789", "ABCDEFGHIJ")
 DEADLINE_PROJECTION_STATUSES = frozenset({
     "ok", "log_empty_or_unreadable", "no_matching_record",
@@ -1896,7 +1898,10 @@ def run(
         if "stream_history" in snapshot:
             log(f"stream history snapshot: {snapshot['stream_history']}")
         if "soren_residual_breakdown" in snapshot:
-            log(f"soren residual breakdown: {snapshot['soren_residual_breakdown']}")
+            breakdown = snapshot["soren_residual_breakdown"]
+            log(f"soren residual breakdown: {breakdown}")
+            encoded = breakdown.translate(DEADLINE_DIGIT_ENCODE)
+            log(f"soren residual breakdown encoded: {RESIDUAL_ENCODED_PREFIX}{encoded}")
         if "deadline_audit_status" in snapshot:
             log(f"soren deadline audit: {snapshot['deadline_audit_status']}")
         if "deadline_incident" in snapshot:
