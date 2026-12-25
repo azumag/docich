@@ -463,6 +463,44 @@ def test_multi_item_floor_listing_pager_is_a_more_prompt():
     assert obs.prompt == "more"
 
 
+def test_floor_listing_heading_with_map_glyph_prefix_is_a_more_prompt():
+    # Harness baseline r0 2026-12-25: the multi-item floor overlay was written
+    # over the existing dungeon without clearing the cells before its starting
+    # column. The generated heading appeared as ``--- Things that are here:``
+    # and the marker row as ``#|$. --More--``. Because the heading was not an
+    # exact row, prompt stayed non-more and the run idled at inspect_screen.
+    lines = [" " * 80 for _ in range(24)]
+    lines[0] = " " * 41 + "There is a doorway here."
+    lines[2] = " " * 37 + "--- Things that are here:"
+    lines[3] = " " * 37 + "|.. a kobold lord corpse"
+    lines[4] = " " * 37 + "|.. 5 darts"
+    lines[5] = " " * 36 + "#|$. --More--"
+    lines[10] = "     -------#"
+    lines[11] = "     |.....|"
+    lines[12] = "     |..@..|"
+    lines[13] = "     -------"
+    lines[22] = "Bot0 the Skirmisher            St:18/02 Dx:13 Co:18 In:8 Wi:8 Ch:8 Lawful"
+    lines[23] = "Dlvl:5 $:1 HP:27(36) Pw:6(6) AC:6 Xp:3 T:1321"
+    text = "\n".join(line.ljust(80) for line in lines)
+    obs = normalize_tty(text)
+    assert obs.prompt == "more"
+
+
+def test_floor_listing_suffix_does_not_hide_question_text_before_it():
+    # The row-prefix concession is only for non-letter dungeon/overlay glyphs.
+    # If prose containing a real question survives before the heading, the
+    # exact heading suffix must not launder it into a page advance.
+    lines = [" " * 80 for _ in range(24)]
+    lines[0] = ""
+    lines[1] = "Really attack the kitten? Things that are here:"
+    lines[4] = "     |..........+                        --More--"
+    lines[22] = "Bot0 the Stripling             St:16 Dx:15 Co:16 In:12 Wi:9 Ch:7 Lawful"
+    lines[23] = "Dlvl:1 $:0 HP:16(16) Pw:2(2) AC:6 Xp:1 T:21"
+    text = "\n".join(line.ljust(80) for line in lines)
+    obs = normalize_tty(text)
+    assert obs.prompt != "more"
+
+
 def test_floor_listing_pager_does_not_override_a_real_question_row():
     # If any row inside the pager page is a genuine question the frame must
     # stay blocking; the heading alone never authorizes input.

@@ -31,7 +31,19 @@ OPEN_DOOR_GLYPHS = frozenset({"-", "|", "−"})
 WALL_GLYPHS = frozenset({"-", "|", "−"})
 TERRAIN_MEMORY_GLYPHS = PASSABLE | OPEN_DOOR_GLYPHS | frozenset({"+"})
 SEARCH_STAGNATION_TURNS = 80
-SEARCH_ATTEMPTS_PER_POSITION = 12
+# A neutral-luck hero finds a given secret door/passage with roughly
+# probability 1/7 per one-turn search (NetHack 3.6 dosearch0:
+# rnl(7 - bonus)). Twelve covered attempts leave about a 15% miss; twenty
+# cut it to about 5%. The planner makes a twelve-attempt first pass over the
+# reachable search frontier before spending the higher-confidence budget on
+# any one segment: most levels need only one hidden connection, so full-power
+# searching every empty segment in turn wastes the nutrition that exploring
+# the rest of the frontier would have conserved. Coverage is counted per
+# target wall/rock cell rather than per hero tile because adjacent search
+# positions overlap heavily (validation r2: 997 searches covered one wall
+# segment up to 84 times).
+SEARCH_ATTEMPTS_FIRST_PASS = 12
+SEARCH_ATTEMPTS_PER_TARGET = 20
 # A locked door breaks in ~2-3 kicks for a strong early hero (dokick.c:
 # rnl(35) < average ability, roughly 40-45% per kick at neutral luck), so ten
 # bounded kicks per door are generous without risking a whole nutrition
@@ -65,9 +77,12 @@ class LevelMemory:
     doors: set[tuple[int, int]] = field(default_factory=set)
     # Terrain-only memory version. Monsters/items passing over a tile do not
     # count as map discovery; a newly seen corridor or a wall turning into a
-    # secret door does. Search attempts are bounded per hero position.
+    # secret door does. ``searches`` is diagnostic per-hero-position evidence;
+    # the cap itself lives in ``search_coverage`` because every search covers
+    # the eight target cells around the hero and neighbouring positions overlap.
     map_version: int = 0
     searches: dict[tuple[int, int], int] = field(default_factory=dict)
+    search_coverage: dict[tuple[int, int], int] = field(default_factory=dict)
 
 
 class NethackExplorationMemory:
@@ -398,14 +413,76 @@ class NethackExplorer:
         return step
 
     @staticmethod
-    def _searchable_position(obs: NethackObservation, pos: tuple[int, int]) -> bool:
-        # Secret doors look like ordinary walls; secret corridors often look
-        # like unmapped blank rock at a dead end. Both are worth a bounded
-        # manual search once exploration has stagnated.
-        for dx, dy, _key in DIRECTIONS:
-            if _glyph(obs, (pos[0] + dx, pos[1] + dy)) in WALL_GLYPHS | frozenset({" "}):
+    def _search_coverage_targets(
+        obs: NethackObservation,
+        pos: tuple[int, int],
+        memory: LevelMemory | None = None,
+    ) -> frozenset[tuple[int, int]]:
+        """Target cells one manual search can reveal from ``pos``.
+
+        Secret doors hide in wall glyphs. Secret passages hide in apparently
+        solid/unmapped rock, but only where a corridor or known doorway ends;
+        blank rock beside room floor or the middle of a corridor is just rock.
+        Searching those implausible blanks only burns nutrition. Unlike
+        NetHack 3.7, the production 3.6.7 generator can put secret doors and
+        corridors on shallow levels, so depth must not exclude them. The
+        result is deliberately limited to the eight surrounding cells because
+        that is exactly what the ``s`` command scans.
+        """
+        def corridor_link(cell: tuple[int, int]) -> bool:
+            glyph = _glyph(obs, cell)
+            if glyph == "@" and memory is not None:
+                glyph = memory.seen.get(cell, glyph)
+            if glyph == "#":
                 return True
-        return False
+            return (
+                memory is not None
+                and cell in memory.doors
+                and glyph in OPEN_DOOR_GLYPHS
+            )
+
+        standing_terrain = memory.seen.get(pos) if memory is not None else None
+        standing_corridor = standing_terrain == "#" or (
+            memory is not None
+            and pos in memory.doors
+            and standing_terrain in OPEN_DOOR_GLYPHS
+        )
+        links = sum(
+            1
+            for dx, dy, _key in DIRECTIONS
+            if corridor_link((pos[0] + dx, pos[1] + dy))
+        )
+        # A hidden corridor segment makes the visible corridor end at its
+        # boundary. Blank rock is therefore worth scanning only at a corridor
+        # or known doorway endpoint (zero/one visible corridor links); scanning
+        # every blank beside the middle of a corridor, or worse beside room
+        # floor, multiplies the nutrition cost without matching the generator's
+        # structure. The hero's very first tile can predate terrain memory; in
+        # that one unknown case a single adjacent corridor is weak endpoint
+        # evidence, while a tile remembered as room floor remains excluded.
+        corridor_endpoint = (
+            links == 1 if standing_terrain is None
+            else standing_corridor and links <= 1
+        )
+        targets: set[tuple[int, int]] = set()
+        for dx, dy, _key in DIRECTIONS:
+            target = (pos[0] + dx, pos[1] + dy)
+            glyph = _glyph(obs, target)
+            known_door = memory is not None and target in memory.doors
+            if glyph in WALL_GLYPHS and not known_door:
+                targets.add(target)
+            elif corridor_endpoint and glyph == " ":
+                targets.add(target)
+        return frozenset(targets)
+
+    @classmethod
+    def _searchable_position(
+        cls,
+        obs: NethackObservation,
+        pos: tuple[int, int],
+        memory: LevelMemory | None = None,
+    ) -> bool:
+        return bool(cls._search_coverage_targets(obs, pos, memory))
 
     def _search_stagnant(self, obs: NethackObservation, memory: LevelMemory) -> bool:
         depth = obs.vitals.dungeon_level
@@ -431,6 +508,8 @@ class NethackExplorer:
             return
         memory = self.memory.level(depth)
         memory.searches[obs.player] = memory.searches.get(obs.player, 0) + 1
+        for target in self._search_coverage_targets(obs, obs.player, memory):
+            memory.search_coverage[target] = memory.search_coverage.get(target, 0) + 1
 
     def note_kick(self, door: tuple[int, int, int]) -> None:
         self.door_kicks[door] = self.door_kicks.get(door, 0) + 1
@@ -573,25 +652,28 @@ class NethackExplorer:
 
         This planner activates only after terrain discovery has stagnated in a
         much-revisited pocket. It is intentionally systematic rather than a
-        numeric-prefix search macro: each ``s`` is one reviewed game turn, and
-        a position is exhausted after SEARCH_ATTEMPTS_PER_POSITION tries.
+        numeric-prefix search macro: each ``s`` is one reviewed game turn. A
+        target wall/rock cell is exhausted after SEARCH_ATTEMPTS_PER_TARGET
+        scans that covered it, so stepping one tile sideways no longer repeats
+        the same wall segment dozens of extra times.
         """
         memory = self.memory.update(obs)
         if memory is None or obs.player is None or obs.prompt != "none":
             return None
         start = obs.player
 
-        def available(pos: tuple[int, int]) -> bool:
-            return (
-                self._searchable_position(obs, pos)
-                and memory.searches.get(pos, 0) < SEARCH_ATTEMPTS_PER_POSITION
+        def available(pos: tuple[int, int], cap: int) -> bool:
+            targets = self._search_coverage_targets(obs, pos, memory)
+            return any(
+                memory.search_coverage.get(target, 0) < cap
+                for target in targets
             )
 
         depth = obs.vitals.dungeon_level
         preferred = None
         if depth is not None and self._search_target is not None:
             preferred_depth, preferred_pos = self._search_target
-            if preferred_depth == depth and available(preferred_pos):
+            if preferred_depth == depth:
                 preferred = preferred_pos
             else:
                 self._search_target = None
@@ -600,11 +682,15 @@ class NethackExplorer:
         parent: dict[tuple[int, int], tuple[tuple[int, int], str] | None] = {start: None}
         distance = {start: 0}
         candidates: list[tuple[int, int]] = []
+        repeat_candidates: list[tuple[int, int]] = []
         frontier_reachable = 0
         while queue:
             pos = queue.popleft()
-            if pos != start and available(pos):
-                candidates.append(pos)
+            if pos != start:
+                if available(pos, SEARCH_ATTEMPTS_FIRST_PASS):
+                    candidates.append(pos)
+                elif available(pos, SEARCH_ATTEMPTS_PER_TARGET):
+                    repeat_candidates.append(pos)
             if _frontier(obs, pos, self.failed_doors):
                 frontier_reachable += 1
             for nxt, key in self._neighbors(obs, pos, DIRECTIONS):
@@ -626,42 +712,52 @@ class NethackExplorer:
         # the frontier reappears and ordinary exploration resumes by itself.
         if not self._search_stagnant(obs, memory) and frontier_reachable > 0:
             return None
-        if available(start):
+        first_pass = bool(candidates or available(start, SEARCH_ATTEMPTS_FIRST_PASS))
+        cap = SEARCH_ATTEMPTS_FIRST_PASS if first_pass else SEARCH_ATTEMPTS_PER_TARGET
+        if not first_pass:
+            candidates = repeat_candidates
+        if available(start, cap):
             return ExplorationStep(
                 key="s", source=start, target=start,
                 target_glyph="@", reason="search this stagnant wall-adjacent position",
                 destination=start,
             )
         if not candidates:
+            self._search_target = None
             return None
-        def unseen_density(pos: tuple[int, int]) -> int:
-            # Secret passages hide in blank rock beyond dead ends, and secret
-            # doors hide in walls whose far side was never mapped. Neither is
-            # visible from inside the pocket, but both cluster within two
-            # tiles of the position that can discover them. A uniform
-            # wall-adjacent search order wastes the per-position cap on the
-            # interior of fully mapped rooms (validation val8-a/c spent
-            # 600-850 searches across 50-70 positions without discriminating
-            # dead ends from room interiors).
-            count = 0
-            for dx in range(-2, 3):
-                for dy in range(-2, 3):
-                    if dx == 0 and dy == 0:
-                        continue
-                    if _glyph(obs, (pos[0] + dx, pos[1] + dy)) == " ":
-                        count += 1
-            return count
+        def coverage_order(pos: tuple[int, int]) -> tuple[int, int, int, int, int, int, int]:
+            # Prefer scans that cover still-unproven wall cells. Hidden doors
+            # are far more common than hidden corridors, and implausible blank
+            # rock is already excluded structurally. Among equal wall choices prefer
+            # the scan covering the most not-yet-exhausted target cells; this
+            # turns the search into a coarse set-cover pass instead of walking
+            # one tile at a time along the same wall. Target coverage, then
+            # per-position repeats, distance and coordinates only break ties.
+            targets = self._search_coverage_targets(obs, pos, memory)
+            uncovered = [
+                target for target in targets
+                if memory.search_coverage.get(target, 0) < cap
+            ]
+            wall_count = sum(1 for target in uncovered if _glyph(obs, target) in WALL_GLYPHS)
+            blank_count = len(uncovered) - wall_count
+            least_covered = min(
+                (memory.search_coverage.get(target, 0) for target in uncovered),
+                default=cap,
+            )
+            return (
+                0 if wall_count else 1,
+                -(wall_count * 2 + blank_count),
+                least_covered,
+                memory.searches.get(pos, 0),
+                distance[pos],
+                pos[1],
+                pos[0],
+            )
 
         if preferred in candidates:
             target = preferred
         else:
-            target = min(candidates, key=lambda p: (
-                -unseen_density(p),
-                memory.searches.get(p, 0),
-                distance[p],
-                p[1],
-                p[0],
-            ))
+            target = min(candidates, key=coverage_order)
         if depth is not None:
             self._search_target = (depth, target)
         cursor = target

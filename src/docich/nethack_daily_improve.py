@@ -48,7 +48,7 @@ _PROGRESS_INTENTS = frozenset({
     "retreat_step", "bump_creature", "push_boulder", "open_door_start", "open_door_direction",
     "descend_stairs", "unblock_step", "food_acquisition", "food_item_step",
     "food_recovery", "open_inventory", "close_inventory", "eat_start",
-    "eat_select", "quaff_start", "quaff_select", "throw_start",
+    "decline_floor_food", "eat_select", "quaff_start", "quaff_select", "throw_start",
     "throw_select", "throw_direction", "search_hidden", "search_step",
     "kick_door", "kick_step",
 })

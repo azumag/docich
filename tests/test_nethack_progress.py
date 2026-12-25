@@ -7,7 +7,13 @@ import pytest
 from docich.actions import Action
 from docich.adapters.base import Observation
 from docich.agent.brains import NethackPolicyBrain
-from docich.nethack_exploration import DIRECTIONS, NethackExplorer, visible_safe_step
+from docich.nethack_exploration import (
+    DIRECTIONS,
+    SEARCH_ATTEMPTS_FIRST_PASS,
+    SEARCH_ATTEMPTS_PER_TARGET,
+    NethackExplorer,
+    visible_safe_step,
+)
 from docich.nethack_observation import normalize_tty
 from docich.nethack_policy import (
     NethackLayeredPolicy,
@@ -277,7 +283,7 @@ def test_search_mode_waits_for_real_stagnation():
     assert agent.last_progress_decision.intent != "search_hidden"
 
 
-def test_wall_search_is_bounded_per_position():
+def test_wall_search_is_bounded_per_covered_target_cell():
     explorer = NethackExplorer()
     obs = normalize_tty(frame({"k": "-", "h": "-"}, turn=200))
     explorer.memory.update(obs)
@@ -286,10 +292,126 @@ def test_wall_search_is_bounded_per_position():
     explorer.memory.last_change[1] = (memory.map_version, 100)
     step = explorer.plan_search_step(obs)
     assert step is not None and step.key == "s"
-    # After the reviewed per-position budget the planner must not search the
-    # same tile again; with no other reachable candidate it stops entirely
-    # instead of burning the whole nutrition budget on one wall.
-    memory.searches[(40, 14)] = 12
+    # The search budget belongs to the covered wall cells, not the hero tile.
+    # Otherwise stepping one tile sideways multiplies the same stochastic
+    # search by overlapping positions (validation r1: 26 positions x 12 searches
+    # on Dlvl1 ended in starvation). After the twelve-scan first pass a sealed
+    # pocket with no fresher candidate may use the bounded second pass; after
+    # the final per-target budget the planner stops instead of burning the
+    # whole nutrition budget on one wall.
+    assert explorer._search_coverage_targets(obs, (40, 14), memory) == frozenset({(40, 13), (39, 14)})
+    for target in ((40, 13), (39, 14)):
+        memory.search_coverage[target] = SEARCH_ATTEMPTS_FIRST_PASS
+    step = explorer.plan_search_step(obs)
+    assert step is not None and step.key == "s"
+    for target in ((40, 13), (39, 14)):
+        memory.search_coverage[target] = SEARCH_ATTEMPTS_PER_TARGET
+    assert memory.searches.get((40, 14), 0) == 0
+    assert explorer.plan_search_step(obs) is None
+
+
+def test_first_pass_searches_fresh_segments_before_second_pass_repeats():
+    grid = [list(" " * 80) for _ in range(18)]
+    grid[13][38:43] = list("-----")
+    grid[14][38:43] = list("##@##")
+    text = "\n".join([
+        "", *("".join(row) for row in grid),
+        "Dlvl:1 HP:16(16) Pw:2(2) AC:6 Xp:1",
+        "T:200",
+    ])
+    explorer = NethackExplorer()
+    obs = normalize_tty(text)
+    explorer.memory.update(obs)
+    memory = explorer.memory.level(1)
+    memory.visits[(40, 14)] = 5
+    explorer.memory.last_change[1] = (memory.map_version, 100)
+    # The three wall cells covered from the current tile finished their first
+    # pass. The same cells overlap the neighbouring positions, but each side
+    # still has one fresh wall cell at x=38/x=42. Spending the second-pass
+    # budget here before scanning those fresh cells would invert the nutrition
+    # order: prove the rest of the frontier first, then repeat if it all failed.
+    for target in ((39, 13), (40, 13), (41, 13)):
+        memory.search_coverage[target] = SEARCH_ATTEMPTS_FIRST_PASS
+    step = explorer.plan_search_step(obs)
+    assert step is not None
+    assert step.key in {"h", "l"}
+    assert step.target != (40, 14)
+
+
+def test_note_search_counts_every_covered_target_cell():
+    explorer = NethackExplorer()
+    obs = normalize_tty(frame({"k": "-", "h": "-"}, turn=200))
+    explorer.memory.update(obs)
+    memory = explorer.memory.level(1)
+    explorer.note_search(obs)
+    assert memory.searches[(40, 14)] == 1
+    assert memory.search_coverage[(40, 13)] == 1
+    assert memory.search_coverage[(39, 14)] == 1
+
+
+def test_blank_dead_end_is_a_search_target_even_on_shallow_levels():
+    # Production runs NetHack 3.6.7. The 3.7 generator removed secret doors
+    # and corridors from the first two levels, but that invariant must not be
+    # back-ported here: a shallow 3.6 corridor endpoint can hide a passage.
+    for depth in (1, 2):
+        explorer = NethackExplorer()
+        obs = normalize_tty(frame({"h": "#"}, turn=200, depth=depth))
+        explorer.memory.update(obs)
+        memory = explorer.memory.level(depth)
+        memory.seen[(40, 14)] = "#"
+        memory.visits[(40, 14)] = 5
+        explorer.memory.last_change[depth] = (memory.map_version, 100)
+        step = explorer.plan_search_step(obs)
+        assert step is not None and step.key == "s"
+
+
+def test_known_open_doorway_is_not_searched_as_wall_but_can_hide_a_passage():
+    explorer = NethackExplorer()
+    obs = normalize_tty(frame({}, turn=200, depth=3))
+    explorer.memory.update(obs)
+    memory = explorer.memory.level(3)
+    # The hero is standing in a doorway whose open-door glyph is remembered.
+    # '-' is also a wall glyph, so without door memory the planner would burn
+    # its search budget re-scanning a door that is already known open.
+    memory.doors.add((40, 14))
+    memory.seen[(40, 14)] = "-"
+    targets = explorer._search_coverage_targets(obs, (40, 14), memory)
+    assert (40, 14) not in targets
+    assert (40, 13) in targets  # blank rock beyond the doorway endpoint
+    memory.visits[(40, 14)] = 5
+    explorer.memory.last_change[3] = (memory.map_version, 100)
+    step = explorer.plan_search_step(obs)
+    assert step is not None and step.key == "s"
+
+
+def test_open_door_glyph_without_door_memory_is_not_blank_corridor_evidence():
+    explorer = NethackExplorer()
+    obs = normalize_tty(frame({}, turn=200, depth=3))
+    explorer.memory.update(obs)
+    memory = explorer.memory.level(3)
+    memory.seen[(40, 14)] = "-"
+    assert explorer._search_coverage_targets(obs, (40, 14), memory) == frozenset()
+
+
+def test_blank_dead_end_requires_corridor_context():
+    def prepared(depth, neighbors):
+        explorer = NethackExplorer()
+        obs = normalize_tty(frame(neighbors, turn=200, depth=depth))
+        explorer.memory.update(obs)
+        memory = explorer.memory.level(depth)
+        memory.seen[(40, 14)] = "#" if neighbors.get("h") == "#" else "."
+        memory.visits[(40, 14)] = 5
+        explorer.memory.last_change[depth] = (memory.map_version, 100)
+        return explorer, obs
+
+    # In corridor context a blank beyond the endpoint may be a secret passage.
+    explorer, obs = prepared(3, {"h": "#"})
+    step = explorer.plan_search_step(obs)
+    assert step is not None and step.key == "s"
+
+    # The same blank around room floor is only rock; hidden room exits are
+    # secret doors in wall glyphs, not arbitrary blank target cells.
+    explorer, obs = prepared(3, {"h": "."})
     assert explorer.plan_search_step(obs) is None
 
 
@@ -1665,6 +1787,39 @@ def test_hungry_probes_inventory_then_eats_only_the_probed_safe_item():
     for turn in range(14, 18):
         assert act(agent, frame(condition="Hungry", turn=turn)) == ["."]
         assert agent.last_progress_decision.intent == "food_recovery"
+
+
+def test_floor_corpse_offer_is_declined_before_the_probed_inventory_food():
+    agent = brain()
+    assert act(agent, frame(condition="Hungry")) == ["i"]
+    assert act(agent, EAT_LISTING) == ["Escape"]
+    assert act(agent, frame(condition="Hungry", turn=13)) == ["e"]
+    floor_offer = frame(
+        message="There is a giant rat corpse here; eat it? [ynq] (n)",
+        condition="Hungry",
+    )
+    # Harness patched5-r2 reached this exact frame and then spent 100 captures
+    # in prompt_decision: the eat command asks about floor food before the
+    # inventory bracket. Declining is what preserves the conservative food
+    # contract while still reaching the probed food-ration letter.
+    assert act(agent, floor_offer) == ["n"]
+    assert agent.last_progress_decision.intent == "decline_floor_food"
+    assert act(agent, EAT_PROMPT) == ["a"]
+    assert agent.last_progress_decision.intent == "eat_select"
+
+
+def test_generic_yes_no_prompt_is_not_answered_as_floor_food():
+    agent = brain()
+    assert act(agent, frame(condition="Hungry")) == ["i"]
+    assert act(agent, EAT_LISTING) == ["Escape"]
+    assert act(agent, frame(condition="Hungry", turn=13)) == ["e"]
+    generic = frame(
+        message="A mysterious force asks; proceed? [yn] (n)",
+        condition="Hungry",
+    )
+    keys = act(agent, generic)
+    assert keys != ["n"]
+    assert agent.last_progress_decision.intent != "decline_floor_food"
 
 
 def test_compact_inventory_ranges_are_expanded_for_eat_prompt():

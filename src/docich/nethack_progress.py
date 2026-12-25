@@ -130,6 +130,21 @@ def _use_prompt_letters(command: str, obs: NethackObservation) -> frozenset[str]
     return _expand_inventory_letters(match.group(1)) if match else None
 
 
+_FLOOR_EAT_PROMPT_RE = re.compile(
+    r"There (?:is|are) .+ here; eat (?:it|one)\? \[ynq\] \(n\)"
+)
+
+
+def _floor_eat_prompt(obs: NethackObservation) -> bool:
+    raw_lines = obs.raw_text.splitlines()
+    return (
+        obs.prompt == "yes_no"
+        and bool(raw_lines)
+        and raw_lines[0].strip() == obs.message.strip()
+        and _FLOOR_EAT_PROMPT_RE.fullmatch(obs.message.strip()) is not None
+    )
+
+
 @dataclass(frozen=True)
 class _DoorTarget:
     key: DoorKey
@@ -519,6 +534,19 @@ def assert_production_safe(
             and turn_ready(obs)
             and pending_use is not None
             and pending_use[0] == command
+        )
+    elif intent == "decline_floor_food":
+        # The eat command asks about edible floor objects before opening the
+        # inventory selection. Production food selection is intentionally
+        # conservative and only uses the already-probed inventory letter, so
+        # decline the floor offer and let NetHack advance to that inventory
+        # prompt. The exact generated floor-food shape is required; this is
+        # not a generic yes/no answer.
+        allowed = (
+            key == "n"
+            and pending_use is not None
+            and pending_use[0] == "e"
+            and _floor_eat_prompt(obs)
         )
     elif intent in {"eat_select", "quaff_select", "throw_select"}:
         commands = {"eat_select": "e", "quaff_select": "q", "throw_select": "t"}
@@ -955,6 +983,12 @@ class NethackProgressResolver:
                 self._inv_raw_text = obs.raw_text
                 self._inv_unchanged = 0
                 return
+            if decision.intent == "decline_floor_food":
+                if self._inv_stage != "use" or self._use_command != "e":
+                    raise RuntimeError("floor food decline sent outside a pending eat flow")
+                self._inv_raw_text = obs.raw_text
+                self._inv_unchanged = 0
+                return
             if decision.intent in _SELECT_COMMANDS:
                 command = _SELECT_COMMANDS[decision.intent]
                 if (
@@ -1156,6 +1190,12 @@ class NethackProgressResolver:
             )
         if stage == "use":
             command = self._use_command
+            if command == "e" and _floor_eat_prompt(obs):
+                return self._action(
+                    "decline_floor_food",
+                    "decline unpicked floor food so the probed inventory prompt can appear",
+                    "n",
+                )
             letters = _use_prompt_letters(command, obs) if command is not None else None
             if letters is not None and command is not None:
                 letter = self._use_letter
