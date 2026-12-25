@@ -2025,9 +2025,39 @@ def red_curtain_scene(frame: Frame) -> bool:
         or frame.fraction((32, 80, 224, 150), stage_floor) > .4)
 
 
+_CAMP_MENU = ('いどう', 'ステータス', 'キャンプ', 'きかん')
+
+
+def _uncovered_camp_menu(lines):
+    """The tent's menu with the one label a marching army covers written back.
+
+    An army that stands on the menu keeps its sprite over a label for as long as
+    the menu is open, because the map waits for it. いどう read い, no reader
+    knew the menu any more, and the open menu got no input for 150 s (local run
+    from g1841's chapter 12 state 2026-12-25). The three other labels, each 16
+    px below the last in one column, are drawn by nothing else.
+    """
+    words = {(x, line.y): word for line in lines for x, word in line.spans()}
+    for (x, y), word in words.items():
+        if word not in _CAMP_MENU:
+            continue
+        top = y - 16 * _CAMP_MENU.index(word)
+        missing = [(top + 16 * i, label) for i, label in enumerate(_CAMP_MENU)
+                   if words.get((x, top + 16 * i)) != label]
+        if len(missing) != 1:
+            continue
+        row, label = missing[0]
+        held = next((line for line in lines if line.y == row), TextLine(row, ()))
+        cells = [c for c in held.cells if not x <= c[0] < x + 8 * len(label)]
+        cells += [(x + 8 * i, ch) for i, ch in enumerate(label)]
+        return sorted([line for line in lines if line.y != row]
+                      + [TextLine(row, tuple(sorted(cells)))], key=lambda line: line.y)
+    return lines
+
+
 def parse(frame: Frame, *, phase: str | None = None) -> Screen:
     masks = row_masks(frame, light)
-    lines = read_lines(frame, masks=masks)
+    lines = _uncovered_camp_menu(read_lines(frame, masks=masks))
     text = joined(lines)
     hand = find_hand(frame)
     screen = Screen(lines=lines, hand=hand, text=text)
