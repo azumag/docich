@@ -360,12 +360,15 @@ def main(argv=None) -> int:
             stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
             backup_dir = ROOT / "tmp" / "state" / "repair_backups"
             backup_dir.mkdir(parents=True, mode=0o700, exist_ok=True)
-            backup = backup_dir / f"soren_env_improve_chain_{stamp}_{os.getpid()}"
-            fd = os.open(backup, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            fd, backup_name = tempfile.mkstemp(
+                prefix=f"soren_env_improve_chain_{stamp}_{os.getpid()}_",
+                dir=str(backup_dir),
+            )
             with os.fdopen(fd, "wb") as handle:
                 handle.write(raw)
                 handle.flush()
                 os.fsync(handle.fileno())
+            os.chmod(backup_name, 0o600)
             report["backup_created"] = True
             _atomic_write(ENV_PATH, new_raw, stat.S_IMODE(ENV_PATH.stat().st_mode))
             env = _parse_env(new_raw)
