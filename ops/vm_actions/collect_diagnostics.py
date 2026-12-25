@@ -1040,7 +1040,13 @@ def _collect_soren_landing_residuals(soren, now):
             [sys.executable, str(script), str(history), "--json"],
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL, timeout=SOREN_RESIDUAL_TIMEOUT_SECONDS,
-            check=False, cwd="/tmp")
+            check=False, cwd="/tmp",
+            # The helper stays read-only and receives no production environment.
+            env={
+                "PATH": "/usr/local/bin:/usr/bin:/bin",
+                "LANG": "C.UTF-8",
+                "PYTHONDONTWRITEBYTECODE": "1",
+            })
     except subprocess.TimeoutExpired:
         result["status"] = "timeout"
         return result

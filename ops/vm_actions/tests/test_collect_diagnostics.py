@@ -77,6 +77,23 @@ def test_soren_landing_residuals_projects_only_fixed_numeric_stats(tmp_path):
     assert "p99" not in rendered
 
 
+def test_soren_landing_residual_helper_writes_no_bytecode_or_env_leak(tmp_path):
+    module = load_collector()
+    (tmp_path / "game_history").mkdir()
+    (tmp_path / "game_history" / "latest.jsonl").write_text("{}\n", encoding="utf-8")
+    (tmp_path / "helper.py").write_text("VALUE = 1\n", encoding="utf-8")
+    (tmp_path / "analyze_landing_residuals.py").write_text(
+        "import json, os, helper\n"
+        "pairs = 0 if os.environ.get('PRIVATE-ENV') else 1\n"
+        "print(json.dumps({'overall': {'collider': {'n': 0}}, 'pairs': pairs}))\n",
+        encoding="utf-8")
+    with mock.patch.dict(os.environ, {"PRIVATE-ENV": "DO-NOT-PUBLISH"}):
+        output = module._collect_soren_landing_residuals(tmp_path, 1000)
+    assert output["status"] == "ok"
+    assert output["pairs"] == 1
+    assert not (tmp_path / "__pycache__").exists()
+
+
 def test_soren_landing_residual_type_keys_are_fail_closed_and_bounded(tmp_path):
     module = load_collector()
     stats = {"n": 1, "mean": 0.1, "median": 0.1, "p90": 0.1, "max": 0.1}
