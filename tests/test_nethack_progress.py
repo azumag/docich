@@ -1789,6 +1789,39 @@ def test_hungry_probes_inventory_then_eats_only_the_probed_safe_item():
         assert agent.last_progress_decision.intent == "food_recovery"
 
 
+def test_floor_corpse_offer_is_declined_before_the_probed_inventory_food():
+    agent = brain()
+    assert act(agent, frame(condition="Hungry")) == ["i"]
+    assert act(agent, EAT_LISTING) == ["Escape"]
+    assert act(agent, frame(condition="Hungry", turn=13)) == ["e"]
+    floor_offer = frame(
+        message="There is a giant rat corpse here; eat it? [ynq] (n)",
+        condition="Hungry",
+    )
+    # Harness patched5-r2 reached this exact frame and then spent 100 captures
+    # in prompt_decision: the eat command asks about floor food before the
+    # inventory bracket. Declining is what preserves the conservative food
+    # contract while still reaching the probed food-ration letter.
+    assert act(agent, floor_offer) == ["n"]
+    assert agent.last_progress_decision.intent == "decline_floor_food"
+    assert act(agent, EAT_PROMPT) == ["a"]
+    assert agent.last_progress_decision.intent == "eat_select"
+
+
+def test_generic_yes_no_prompt_is_not_answered_as_floor_food():
+    agent = brain()
+    assert act(agent, frame(condition="Hungry")) == ["i"]
+    assert act(agent, EAT_LISTING) == ["Escape"]
+    assert act(agent, frame(condition="Hungry", turn=13)) == ["e"]
+    generic = frame(
+        message="A mysterious force asks; proceed? [yn] (n)",
+        condition="Hungry",
+    )
+    keys = act(agent, generic)
+    assert keys != ["n"]
+    assert agent.last_progress_decision.intent != "decline_floor_food"
+
+
 def test_compact_inventory_ranges_are_expanded_for_eat_prompt():
     agent = brain()
     assert act(agent, frame(condition="Hungry")) == ["i"]
