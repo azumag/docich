@@ -506,6 +506,40 @@ def test_international_produced_record_passes_the_same_contract_as_the_fixture()
     assert fixture_entry["corner"] == INTERNATIONAL_ID
 
 
+def test_english_source_metadata_is_deterministic_not_generated():
+    # The verified-material receipt proves URL/excerpt/hashes only.  Source
+    # title, publication date and citation policy cannot be derived by the
+    # draft model, so they are fixed uncertainty/provenance values rather than
+    # generated fields.  This prevents the recurring invalid_text failure mode
+    # where a model correctly has no evidence but emits empty required strings.
+    for key in ("sourceType", "sourceTitle", "publishedDate", "domainCategory",
+                "citationRange", "quotePolicy"):
+        assert key not in generated_keys(ENGLISH_ID)
+
+    material = _material(
+        url="https://example.org/english/verified-material",
+        excerpt="Verified excerpt containing a short technical English example.",
+    )
+    result = produce_record(
+        ENGLISH_ID, env=_env(), agents=AGENTS, generation=1,
+        collector=_collector(_bundle(items=[material])),
+        generator=_generator(output=_generation_payload(ENGLISH_ID)),
+        clock=lambda: 1000.0,
+    )
+
+    assert result.status == "ok" and result.record is not None
+    topic = result.record["topic"]
+    assert topic["sourceType"] == "verified-web-material"
+    assert topic["sourceTitle"] == "公開Web資料（タイトル未確認）"
+    assert topic["publishedDate"] == "公開日未確認"
+    assert topic["domainCategory"] == "technical-english"
+    assert topic["citationRange"] == "必要な短い引用と出典URLのみ"
+    assert topic["quotePolicy"] == "short-quote-only"
+    assert topic["todayExample"] == "項目 todayExample"
+    entry = validate_record(result.record, ENGLISH_ID)
+    assert entry["corner"] == ENGLISH_ID
+
+
 def test_engineering_adapter_uses_the_catalog_identity_and_flag_gate(tmp_path, monkeypatch):
     g = _global(tmp_path)
     monkeypatch.delenv(ENABLE_ENV, raising=False)
