@@ -161,12 +161,13 @@ SYS_TMP_ROOT_OTHER_FILE_FEATURES = frozenset({
 })
 SYS_TMP_ROOT_FEATURE_RANK_LIMIT = 3
 SYS_TMP_ROOT_CROSSTAB_RANK_LIMIT = 3
-SYS_TMP_RANDOM_TAIL_FEATURES = frozenset({
+SYS_TMP_RANDOM_TAIL_FEATURE_ORDER = (
     "node_mkdtemp_6",
     "python_tempfile_8",
     "other_tail",
     "no_random_tail",
-})
+)
+SYS_TMP_RANDOM_TAIL_FEATURES = frozenset(SYS_TMP_RANDOM_TAIL_FEATURE_ORDER)
 SYS_TMP_RANDOM_TAIL_RANK_LIMIT = 3
 SYS_TMP_TAIL_REFERENCE_FEATURES = frozenset({"python_tempfile_8"})
 SYS_TMP_TAIL_REFERENCE_RANK_LIMIT = 2
@@ -359,7 +360,7 @@ SYS_TMP_ROOT_PREFIX_FEATURES = (
         "other",
     )
 )
-SYS_TMP_ROOT_PREFIX_RANK_LIMIT = 5
+SYS_TMP_ROOT_PREFIX_RANK_LIMIT = 4
 SYS_TMP_ROOT_AGE_BUCKETS = (
     "future",
     "lt_1h",
@@ -893,6 +894,18 @@ def render(data):
             incomplete_trees = _uint(item, "incomplete_trees")
             if trees or allocated:
                 prefix_rows.append((key, trees, allocated, incomplete_trees))
+        # The diagnostics projection already retains leading rows per tail
+        # family. The public monitor has fewer lines, so rank only the leading
+        # row of each fixed family; global byte order alone can hide the
+        # byte-dominant tempfile family when its semantic prefixes fragment.
+        grouped_prefix_rows = {feature: [] for feature in SYS_TMP_RANDOM_TAIL_FEATURE_ORDER}
+        for row in prefix_rows:
+            grouped_prefix_rows[row[0].split("|", 1)[0]].append(row)
+        prefix_rows = []
+        for tail_feature in SYS_TMP_RANDOM_TAIL_FEATURE_ORDER:
+            family_rows = grouped_prefix_rows[tail_feature]
+            family_rows.sort(key=lambda item: (-item[2], -item[1], item[0]))
+            prefix_rows.extend(family_rows[:1])
         prefix_rows.sort(key=lambda item: (-item[2], -item[1], item[0]))
         prefix_distinct = _uint(root_census, "other_dir_root_prefix_crosstab_distinct")
         parts.append(f"sys_tmp_root_prefix_distinct={prefix_distinct}")

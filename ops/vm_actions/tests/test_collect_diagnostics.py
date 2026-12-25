@@ -1923,14 +1923,25 @@ def test_storage_breakdown_hard_ceiling_compacts_instead_of_disappearing():
     original = _headroom_storage_section()
     census = original['sys_tmp_top_level']
     for key in ('other_dir_tree_crosstab', 'other_dir_tree_content_crosstab',
-                'other_dir_root_json_name_crosstab', 'other_dir_root_prefix_crosstab',
-                'other_dir_tail_features',
+                'other_dir_root_json_name_crosstab', 'other_dir_tail_features',
                 'other_dir_tree_signatures', 'other_dir_opencode_session_diff'):
         census[key] = {
             'row%d' % index: {'allocated_bytes': index * 100,
                               'files': index, 'trees': 1, 'count': 1}
             for index in range(5)
         }
+    census['other_dir_root_prefix_crosstab'] = {
+        'python_tempfile_8|token_eval': {'allocated_bytes': 500,
+                                         'files': 0, 'trees': 5, 'count': 5},
+        'python_tempfile_8|kebab_words': {'allocated_bytes': 400,
+                                          'files': 0, 'trees': 4, 'count': 4},
+        'node_mkdtemp_6|kebab_words': {'allocated_bytes': 300,
+                                       'files': 0, 'trees': 3, 'count': 3},
+        'other_tail|kebab_words': {'allocated_bytes': 200,
+                                   'files': 0, 'trees': 2, 'count': 2},
+        'no_random_tail|kebab_words': {'allocated_bytes': 100,
+                                       'files': 0, 'trees': 1, 'count': 1},
+    }
     before = _diagnostics_json_bytes(original)
 
     compacted = module._section_omission_stub(
@@ -1942,12 +1953,16 @@ def test_storage_breakdown_hard_ceiling_compacts_instead_of_disappearing():
     assert compacted['sys_tmp']['scan_complete'] is True
     assert compacted['sys_tmp_top_level']['scan_complete'] is True
     for key in ('other_dir_tree_crosstab', 'other_dir_tree_content_crosstab',
-                'other_dir_root_json_name_crosstab', 'other_dir_root_prefix_crosstab',
-                'other_dir_tail_features',
+                'other_dir_root_json_name_crosstab', 'other_dir_tail_features',
                 'other_dir_tree_signatures', 'other_dir_opencode_session_diff'):
         rows = compacted['sys_tmp_top_level'][key]
         assert len(rows) == 3
         assert list(rows) == ['row4', 'row3', 'row2']
+    prefix_rows = compacted['sys_tmp_top_level']['other_dir_root_prefix_crosstab']
+    assert len(prefix_rows) == 4
+    assert set(prefix_rows) == {
+        'python_tempfile_8|token_eval', 'node_mkdtemp_6|kebab_words',
+        'other_tail|kebab_words', 'no_random_tail|kebab_words'}
     assert _diagnostics_json_bytes(compacted) < before
 
 
