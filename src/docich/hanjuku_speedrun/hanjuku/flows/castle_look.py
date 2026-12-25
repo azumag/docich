@@ -43,6 +43,10 @@ def _plain(text):
     return text.replace(UNKNOWN, '').replace(' ', '')
 
 
+# The panel's cells are joined without blanks; ラ ターシュ is written with one.
+_SPELLED = {name.replace(' ', ''): name for name in reference.GENERAL_STATS}
+
+
 def _castle(row, mem, target):
     """The panel's castle; map pixels can hide the end of its name."""
     label = row.span(120, 180).replace(' ', '')
@@ -69,6 +73,7 @@ def read_page(screen, mem, target):
     for y in ROWS[:int(count[1])]:
         text = rows[y].span(136, 220) if y in rows else ''
         name = _plain(text)
+        name = _SPELLED.get(name, name)
         if reference.general_strength(name) is None:
             return None
         names.append(name)

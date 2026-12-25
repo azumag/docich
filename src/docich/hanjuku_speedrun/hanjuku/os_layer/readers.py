@@ -861,8 +861,12 @@ def world_cursor(frame, chapter=None):
         return None
     # 2. Blue-dotted black dashed ring. The white ring vote cannot see this
     # cursor, and the gold map frame would otherwise be misread as a G.
-    blue_pixels = [(x, y) for x in range(40, 220) for y in range(40, 200)
-                   if _is_blue_pixel(frame.pixel(x, y))]
+    # Chapter 12 has the same blinking lake icon at (129, 126) and a white ring
+    # for its cursor: jumps to ユーフォニア bounced between the two until their
+    # move limit (local run from g1841's state 2026-12-25).
+    blue_pixels = [] if chapter == 12 else [
+        (x, y) for x in range(40, 220) for y in range(40, 200)
+        if _is_blue_pixel(frame.pixel(x, y))]
     blue_set = set(blue_pixels)
     seen = set()
     components = []

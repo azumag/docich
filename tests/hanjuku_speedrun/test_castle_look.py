@@ -139,3 +139,26 @@ def test_brownie_is_fought_without_cards():
     assert battle._card_advantage_conservation({}, cur, 'ファバード') is not None
     weak = {**cur, 'enemy': 'キャンディー', 'enemy_hp': 26}      # an egg worth stopping, however weak he is
     assert battle._card_advantage_conservation({}, weak, 'イッテツーン') is None
+
+
+@pytest.mark.parametrize('number, ring', [(1, (112.5, 135.0)), (2, (66.0, 106.5)), (3, (67.0, 110.5))])
+def test_the_blinking_lake_is_not_the_chapter_12_cursor(number, ring):
+    from docich.hanjuku_speedrun.hanjuku.os_layer.readers import world_cursor
+    frame = read_png(FIXTURES / f'g1841-ch12-world-ring-lake-{number}.png').resized()
+    assert world_cursor(frame, 12) == ring      # (129, 126) is the lake
+
+
+def test_a_name_written_with_a_blank_is_still_a_general():
+    class Line:
+        def __init__(self, y, text):
+            self.y, self.text = y, text
+
+        def span(self, left, right):
+            return self.text
+
+    page = Screen('castle_info')
+    page.lines = [Line(31, 'ファンゴル'), Line(79, 'しょうぐん   2 めい'),
+                  Line(95, 'ラ ターシュ  \ufffd \ufffd'), Line(111, 'グレナデン')]
+    page.text = 'ファンゴル'
+    castle, count, names, eggs = castle_look.read_page(page, {'chapter': 12}, 'ファンゴル')
+    assert (castle, count, names, eggs) == ('ファンゴル', 2, ['ラ ターシュ', 'グレナデン'], ['ラ ターシュ'])

@@ -11793,6 +11793,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2312-speedrun-replan-after-look",
             "hanjuku-chart-v2313-speedrun-replan-after-roster",
             "hanjuku-chart-v2314-speedrun-cards-by-fight-order",
+            "hanjuku-chart-v2315-speedrun-ch12-map-cursor",
             "hanjuku-chart-v2176-recall-arrival-read",
             "hanjuku-chart-v2175-zero-power-skills",
             "hanjuku-chart-v2159-dark-eggman-melee",
