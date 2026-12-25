@@ -566,6 +566,9 @@ DEADLINE_INCIDENT_KEYS = frozenset({
     "best_lower_alternative", "best_merge_alternative", "prev_piece_count",
     "curr_piece_count", "prev_pieces", "curr_pieces", "pieces_truncated",
     "skipped_unusable_records", "decision_had_safety_override",
+    "decision_risk_top_y_after_drop", "decision_top_y_after_drop",
+    "decision_motion_margin", "settle_fast_drop", "settle_awake",
+    "settle_max_speed", "merge_opportunity_outcome",
 })
 DEADLINE_ESTIMATE_KEYS = frozenset({
     "x", "landing_y", "top_y", "contact_gap", "target_x", "target_y",
@@ -711,6 +714,28 @@ def _deadline_incident_render_one(incident):
         out["decision_had_safety_override"] = safety_override
     elif "decision_had_safety_override" in incident:
         return ""
+    for key in ("decision_risk_top_y_after_drop", "decision_top_y_after_drop",
+                "decision_motion_margin", "settle_max_speed"):
+        number = _deadline_number(incident.get(key), 1000.0)
+        if number is not None:
+            out[key] = number
+        elif key in incident:
+            return ""
+    fast_drop = incident.get("settle_fast_drop")
+    if type(fast_drop) is bool:
+        out["settle_fast_drop"] = fast_drop
+    elif "settle_fast_drop" in incident:
+        return ""
+    awake = _deadline_int(incident.get("settle_awake"), 1000)
+    if awake is not None:
+        out["settle_awake"] = awake
+    elif "settle_awake" in incident:
+        return ""
+    outcome = incident.get("merge_opportunity_outcome")
+    if outcome is not None:
+        if outcome not in {"none", "selected", "kept_original", "invalid"}:
+            return ""
+        out["merge_opportunity_outcome"] = outcome
     try:
         rendered = json.dumps(out, sort_keys=True, separators=(",", ":"))
     except (TypeError, ValueError):

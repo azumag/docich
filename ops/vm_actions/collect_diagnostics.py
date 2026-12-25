@@ -950,6 +950,54 @@ def _project_soren_deadline_incident(record, now):
     return out
 
 
+SOREN_DEADLINE_MERGE_OUTCOMES = frozenset({"none", "selected", "kept_original", "invalid"})
+
+
+def _deadline_history_fixed_number(record, key, limit=1000.0):
+    number = _finite_number(record.get(key)) if isinstance(record, dict) else None
+    if number is None or abs(number) > limit:
+        return None
+    return round(float(number), 4)
+
+
+def _deadline_history_decision_context(record):
+    """Fixed numeric/boolean decision inputs from one raw history row.
+
+    The raw row, reason text, trace details, piece ids, paths, and filenames are
+    never projected. Missing fields are simply absent because older history rows
+    predate parts of the instrumentation.
+    """
+    out = {}
+    if not isinstance(record, dict):
+        return out
+    for key in (
+            "decision_risk_top_y_after_drop",
+            "decision_top_y_after_drop",
+            "decision_motion_margin"):
+        number = _deadline_history_fixed_number(record, key)
+        if number is not None:
+            out[key] = number
+    settle = record.get("settle")
+    if isinstance(settle, dict):
+        fast_drop = settle.get("fast_drop")
+        if type(fast_drop) is bool:
+            out["settle_fast_drop"] = fast_drop
+        awake = settle.get("awake")
+        if type(awake) is int and 0 <= awake <= 1000:
+            out["settle_awake"] = awake
+        max_speed = _finite_number(settle.get("max_speed"))
+        if max_speed is not None and 0 <= max_speed <= 1000:
+            out["settle_max_speed"] = round(float(max_speed), 4)
+    trace = record.get("merge_opportunity_trace")
+    if not isinstance(trace, dict):
+        out["merge_opportunity_outcome"] = "none"
+    elif trace.get("outcome") in {"selected", "kept_original"}:
+        out["merge_opportunity_outcome"] = trace["outcome"]
+    else:
+        out["merge_opportunity_outcome"] = "invalid"
+    return out
+
+
 def _deadline_history_safety_override(record):
     """Fixed boolean from one raw history row; the row itself is never projected."""
     if not isinstance(record, dict):
@@ -1122,19 +1170,19 @@ def _deadline_history_candidate_files(soren, incidents):
     return paths[:SOREN_DEADLINE_HISTORY_SCAN_MAX_FILES]
 
 
-def _apply_deadline_history_safety_overrides(soren, incidents):
-    """Backfill old incidents from local history using fixed booleans only.
+def _apply_deadline_history_context(soren, incidents):
+    """Backfill old incidents from local history using fixed values only.
 
     Incident audit rows intentionally omit the merge trace, so their copied
     final reason cannot prove a negative.  This read-only rescan matches the
     numeric turn/score/x/piece-count tuple in bounded game-history files and
     uses the same two reason locations as the upstream monitor.  Raw rows,
-    paths, filenames, reason text, and trace text never enter diagnostics.
+    paths, filenames, reason text, and free-form trace text never enter
+    diagnostics; only bounded numerics, strict booleans, and the fixed merge
+    outcome enum are projected.
     """
     pending = []
     for index, incident in enumerate(incidents):
-        if type(incident.get("decision_had_safety_override")) is bool:
-            continue
         if type(incident.get("turn")) is int and type(incident.get("score")) is int:
             pending.append(index)
     if not pending:
@@ -1143,6 +1191,7 @@ def _apply_deadline_history_safety_overrides(soren, incidents):
     files = _deadline_history_candidate_files(
         soren, [incidents[index] for index in pending])
     matches = {index: set() for index in pending}
+    context_matches = {index: set() for index in pending}
     total_bytes = 0
     for path in files:
         try:
@@ -1171,10 +1220,16 @@ def _apply_deadline_history_safety_overrides(soren, incidents):
             for index in candidate_indexes:
                 if _deadline_history_incident_match(incidents[index], record):
                     matches[index].add(_deadline_history_safety_override(record))
+                    context = _deadline_history_decision_context(record)
+                    context_matches[index].add(json.dumps(
+                        context, sort_keys=True, separators=(",", ":"), ensure_ascii=True))
 
     for index, values in matches.items():
-        if len(values) == 1:
+        if len(values) == 1 and "decision_had_safety_override" not in incidents[index]:
             incidents[index]["decision_had_safety_override"] = next(iter(values))
+    for index, values in context_matches.items():
+        if len(values) == 1:
+            incidents[index].update(json.loads(next(iter(values))))
 
 
 def _recent_soren_deadline_incidents(audit_dir, now):
@@ -1435,7 +1490,7 @@ def _collect_soren_deadline_audit(soren, now):
     result["latest_incident_status"] = incident_status
     result["audit_log_tail_lines"] = min(tail_lines, SOREN_DEADLINE_AUDIT_TAIL_LINES)
     if incidents:
-        _apply_deadline_history_safety_overrides(soren, incidents)
+        _apply_deadline_history_context(soren, incidents)
         result["latest_incident"] = incidents[0]
         if len(incidents) > 1:
             result["recent_incidents"] = incidents[1:]

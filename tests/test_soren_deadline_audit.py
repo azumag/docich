@@ -525,8 +525,13 @@ def test_diagnostics_backfills_safety_override_from_history_merge_trace(tmp_path
             # at a quantization boundary while still describing the same piece.
             {'id': 'high-0.0', 'type': 8, 'x': 0.005, 'y': 2.8, 'r': 0.8005},
         ]},
+        'decision_risk_top_y_after_drop': 3.61,
+        'decision_top_y_after_drop': 3.2,
+        'decision_motion_margin': 0.125,
+        'settle': {'fast_drop': True, 'awake': 3, 'max_speed': 42.125},
         'merge_opportunity_trace': {
             'from_reason': 'RUNTIME_DEADLINE_SAFETY_OVERRIDE original',
+            'outcome': 'selected',
         },
     }
     history.write_text(json.dumps(original_record, separators=(',', ':')) + '\n', encoding='utf-8')
@@ -535,6 +540,13 @@ def test_diagnostics_backfills_safety_override_from_history_merge_trace(tmp_path
     projection = module._collect_soren_deadline_audit(soren, record['created_at'] + 60)
     incident = projection['latest_incident']
     assert incident['decision_had_safety_override'] is True
+    assert incident['decision_risk_top_y_after_drop'] == 3.61
+    assert incident['decision_top_y_after_drop'] == 3.2
+    assert incident['decision_motion_margin'] == 0.125
+    assert incident['settle_fast_drop'] is True
+    assert incident['settle_awake'] == 3
+    assert incident['settle_max_speed'] == 42.125
+    assert incident['merge_opportunity_outcome'] == 'selected'
     assert 'safety_override_rescan' not in projection
     rendered = json.dumps(projection, separators=(',', ':'))
     assert 'RUNTIME_DEADLINE_SAFETY_OVERRIDE' not in rendered
@@ -571,6 +583,9 @@ def test_diagnostics_history_rescan_can_prove_no_safety_override(tmp_path):
     projection = module._collect_soren_deadline_audit(soren, record['created_at'] + 60)
     incident = projection['latest_incident']
     assert incident['decision_had_safety_override'] is False
+    assert incident['merge_opportunity_outcome'] == 'none'
+    assert 'decision_risk_top_y_after_drop' not in incident
+    assert 'settle_fast_drop' not in incident
     assert 'safety_override_rescan' not in projection
     assert 'HEIGHT_CONTROL' not in json.dumps(projection, separators=(',', ':'))
 
