@@ -53,3 +53,9 @@ def test_the_bot_climbs_on_the_real_frame():
     mem = fight(exhausted=True, exhausted_closed=True, exhausted_recloses=6, menu_ticks=13)
     actions, _ = decide(read_png(BOX).resized(), {'policy': {'chapter': 11, **mem}})
     assert actions == UP
+
+
+def test_the_chapter_12_climb_keeps_its_own_box():
+    screen, mem = box(), fight(exhausted=True)
+    mem['battle']['human_command_scroll'] = {'active': True, 'ups': 2}
+    assert battle_menus.summon_box_return(screen, mem, screen.kind, []) == []

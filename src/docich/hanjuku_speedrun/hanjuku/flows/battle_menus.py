@@ -2265,7 +2265,8 @@ def summon_box_return(screen, mem, kind, actions):
     Bs changed nothing, then the bot waited until the run ended.
     """
     battle = mem.get('battle')
-    if not isinstance(battle, dict):
+    if not isinstance(battle, dict) or battle.get('human_command_scroll'):
+        # Chapter 12 climbs the five-row list one row at a time by itself.
         return actions
     if kind != 'battle_menu':
         if kind == 'egg_battle_menu':
