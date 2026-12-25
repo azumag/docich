@@ -254,6 +254,11 @@ def test_handles_with_punctuation_and_schemeless_urls_are_masked():
                            source="twitch", now=1_800_000_000, text_mode="redacted")[0].body
     assert "secret.txt" not in ambiguous
 
+    japanese_adjacent = ii.reports([row("画面 見てwww.example.com/private")],
+                                   source="twitch", now=1_800_000_000, text_mode="redacted")[0].body
+    assert "www.example.com/private" not in japanese_adjacent
+    assert "<url>" in japanese_adjacent
+
 
 def test_safe_body_omits_unscanned_commit_subjects():
     report = ii.reports([row("画面が固まった")], source="twitch",
