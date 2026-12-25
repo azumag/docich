@@ -38,8 +38,13 @@ is_radio_worker "$old_pid"
 kill -TERM "$old_pid"
 
 # Fail closed unless the supervisor replaces the worker with a new live PID
-# whose command line is still the reviewed radio worker.
-for _ in $(seq 1 80); do
+# whose command line is still the reviewed radio worker. Bash defers the TERM
+# trap while a foreground generation command is running, so a 20 second window
+# is a false negative during normal radio generation (docich#8072). The default
+# is 960 x 0.25s = 240s, bounded by the workflow's 20 minute job timeout.
+verify_attempts="${RADIO_WORKER_RESTART_VERIFY_ATTEMPTS:-960}"
+[[ "$verify_attempts" =~ ^[1-9][0-9]*$ ]] || exit 1
+for _ in $(seq 1 "$verify_attempts"); do
   sleep 0.25
   new_pid="$(read_pid 2>/dev/null || true)"
   if [[ -n "$new_pid" && "$new_pid" != "$old_pid" ]] && is_radio_worker "$new_pid"; then

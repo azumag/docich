@@ -60,6 +60,7 @@ class RestartRadioWorkerTests(unittest.TestCase):
 
         def supervise():
             old.wait(timeout=5)
+            time.sleep(0.7)
             new = self.start_worker()
             replacement["pid"] = new.pid
             self.pid_file.write_text(f"{new.pid}\n", encoding="utf-8")
@@ -73,6 +74,7 @@ class RestartRadioWorkerTests(unittest.TestCase):
             text=True,
             timeout=10,
             check=False,
+            env=dict(os.environ, RADIO_WORKER_RESTART_VERIFY_ATTEMPTS="12"),
         )
         thread.join(timeout=5)
 
@@ -80,6 +82,13 @@ class RestartRadioWorkerTests(unittest.TestCase):
         self.assertIn("pid", replacement)
         self.assertNotEqual(old.pid, replacement["pid"])
         os.kill(replacement["pid"], 0)
+
+    def test_default_verify_window_covers_graceful_generation_delay(self):
+        text = HELPER.read_text(encoding="utf-8")
+        self.assertIn('RADIO_WORKER_RESTART_VERIFY_ATTEMPTS:-960', text)
+        self.assertIn('sleep 0.25', text)
+        # 960 x 0.25s = 240s, above the measured roughly 2.5 minute delayed
+        # supervisor replacement while bounded by the 20 minute deploy job.
 
     def test_refuses_pid_that_is_not_radio_worker(self):
         sleeper = subprocess.Popen(["sleep", "10"])
