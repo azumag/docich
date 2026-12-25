@@ -5053,10 +5053,18 @@ def _close_replaced_boss_battle(mem, general):
     the fights. The record of the first stayed open and every panel of the
     second mismatched it: アルテミス lost 49 HP, a full egg and three cards in
     20 s without one input (g1841 2026-12-25 09:07:24-09:07:44).
+
+    The same general can also win a fight and walk straight in. The record of
+    the man he just beat (HP 0) made the boss fight look over: セルリアク opened
+    his cards on エッグママ twice and put them back (2026-12-25 16:59:21-16:59:39).
     """
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
     cur = mem.get('battle')
     if (not isinstance(cur, dict) or _is_boss_entry_seed(cur) or not cur.get('ally')
-            or cur['ally'] == general or general_max_hp(general) is None):
+            or general_max_hp(general) is None):
+        return False
+    if cur['ally'] == general and not (
+            rta_chart.enabled() and type(cur.get('enemy_hp')) is int and cur['enemy_hp'] <= 0):
         return False
     battle_end(mem, 'boss_attack_started', panel_changed=True)
     reset_battle_controls(mem)
