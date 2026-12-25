@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 
 from docich.hanjuku_speedrun import hanjuku_chart as chart, hanjuku_reference as reference
+from docich.hanjuku_speedrun.hanjuku_egg_reference import HARMLESS_EGG_HOLDERS
 from docich.hanjuku_speedrun.hanjuku.decision_log import _record
 from docich.hanjuku_speedrun.hanjuku.os_layer.commands import pad
 from docich.hanjuku_speedrun.hanjuku.os_layer.readers import CASTLE_STATUS, STATUS_NAMES
@@ -71,7 +72,7 @@ def read_page(screen, mem, target):
         if reference.general_strength(name) is None:
             return None
         names.append(name)
-        if UNKNOWN in text:
+        if UNKNOWN in text and name not in HARMLESS_EGG_HOLDERS:
             eggs.append(name)
     return castle, int(count[1]), names, eggs
 

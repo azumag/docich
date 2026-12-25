@@ -450,6 +450,11 @@ def general_debut_chapter(name: str | None) -> int | None:
     return GENERAL_DEBUT.get(name)
 
 
+# His rotten egg only holds a zombie that cannot attack. Owner 2026-12-25: every
+# other holder is worth cards, however weak; ブラウニー alone is simply fought.
+HARMLESS_EGG_HOLDERS = frozenset({'ブラウニー'})
+
+
 def enemy_egg_triggers(enemy: str | None, *,
                        player_castle_defense: bool | None = False) -> EggTriggers:
     """Resolve base facts and the measured defense exception.
@@ -463,7 +468,7 @@ def enemy_egg_triggers(enemy: str | None, *,
     if entry is None:
         return EggTriggers()
     has_egg, thought = entry
-    if not has_egg:
+    if not has_egg or enemy in HARMLESS_EGG_HOLDERS:
         return EggTriggers(False, False, False, False, False)
     base = THOUGHT_TRIGGERS[thought]
     defense = THOUGHT_TRIGGERS[1]
