@@ -11900,6 +11900,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2321-speedrun-move-any-cards",
             "hanjuku-chart-v2322-speedrun-recruit-full",
             "hanjuku-chart-v2323-speedrun-boss-before-gather",
+            "hanjuku-chart-v2324-speedrun-hub-when-taken",
             "hanjuku-chart-v2176-recall-arrival-read",
             "hanjuku-chart-v2175-zero-power-skills",
             "hanjuku-chart-v2159-dark-eggman-melee",
