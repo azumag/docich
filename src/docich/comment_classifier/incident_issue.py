@@ -147,6 +147,7 @@ _SCHEMELESS_URL = re.compile(
 )
 _URL_OPENERS = "([{<（［｛＜「『"
 _URL_CLOSERS = ")]}>）］｝＞」』"
+_URL_BRACKET_CLOSE = dict(zip(_URL_OPENERS, _URL_CLOSERS))
 
 
 def _replace_schemeless_urls(value: str) -> str:
@@ -161,20 +162,24 @@ def _replace_schemeless_urls(value: str) -> str:
             pos -= 1
         # Without a visible opening bracket, a closing bracket may belong to
         # the URL.  Mask the whole token rather than guessing and leaking a
-        # sensitive filename.  Inside brackets, use balance to preserve text
-        # after the closing bracket while still masking balanced path parts.
+        # sensitive filename.  Inside brackets, use typed nesting to preserve
+        # text after the closing bracket while still masking balanced path
+        # parts.  The reinserted suffix is scanned again because it can start
+        # with another schemeless URL consumed by the same broad match.
         if pos < 0 or value[pos] not in _URL_OPENERS:
             return "<url>"
-        depth = 0
+        external_close = _URL_BRACKET_CLOSE.get(value[pos])
+        nested_closes = []
         path_start = len(whole) - len(path)
         for index in range(path_start, len(whole)):
             ch = whole[index]
-            if ch in _URL_OPENERS:
-                depth += 1
+            if ch in _URL_BRACKET_CLOSE:
+                nested_closes.append(_URL_BRACKET_CLOSE[ch])
             elif ch in _URL_CLOSERS:
-                if depth == 0:
-                    return "<url>" + whole[index:]
-                depth -= 1
+                if nested_closes and ch == nested_closes[-1]:
+                    nested_closes.pop()
+                elif ch == external_close:
+                    return "<url>" + _replace_schemeless_urls(whole[index:])
         return "<url>"
 
     return _SCHEMELESS_URL.sub(replace, value)

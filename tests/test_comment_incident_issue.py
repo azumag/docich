@@ -219,6 +219,16 @@ def test_handles_with_punctuation_and_schemeless_urls_are_masked():
     assert "example.org" not in plus_mail
     assert "<mail>" in plus_mail
 
+    adjacent = ii.reports([row("画面 (www.example.com/a)www.example.org/private")],
+                          source="twitch", now=1_800_000_000, text_mode="redacted")[0].body
+    assert "www.example.com" not in adjacent
+    assert "www.example.org" not in adjacent
+
+    mismatched = ii.reports([row("画面 [www.example.com/a(b/secret.txt]画面が固まった")],
+                            source="twitch", now=1_800_000_000, text_mode="redacted")[0].body
+    assert "secret.txt" not in mismatched
+    assert "画面が固まった" in mismatched
+
 
 def test_safe_body_omits_unscanned_commit_subjects():
     report = ii.reports([row("画面が固まった")], source="twitch",
