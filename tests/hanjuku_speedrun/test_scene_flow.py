@@ -7,6 +7,7 @@ import pytest
 
 from docich.game_switch import atomic_write_json
 from docich.hanjuku_speedrun import hanjuku_scene as scene, hanjuku_scene_flow as flow, hanjuku_scene_tactics as more
+from docich.hanjuku_speedrun import hanjuku_scene_details as details
 from docich.hanjuku_speedrun import hanjuku_scene_worker as worker
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -223,3 +224,52 @@ def test_a_record_shows_its_tactic(record, policy, key):
     assert key in shown
     if key == 'boss_latch':
         assert 'all_castles' not in shown
+
+
+def test_every_explanation_can_be_spoken():
+    assert len(flow.TACTICS) >= 900
+    assert [text for text in flow.TACTICS.values() if not flow.text_valid(text, {'points': [text]}, low=5)] == []
+
+
+@pytest.mark.parametrize('record, policy, keys', [
+    ({'decision': 'order_launched', 'general': 'レモン', 'target': 'ジュアム'}, {},
+     {f"gen:{details.GENERALS['レモン']}"}),
+    ({'decision': 'order_launched', 'general': 'レモン', 'target': 'コッカーニュ'}, {}, {'road:10:2'}),
+    ({'decision': 'battle_start', 'side': 'attack', 'ally': 'レモン', 'enemy': 'ヘスティア',
+      'observed_metric': {'ally_hp': 60, 'enemy_hp': 58, 'enemy_soldiers': 6}}, {},
+     {f"foe:{details.GENERALS['ヘスティア']}", 'now:near_even', 'now:soldiers_full'}),
+    ({'decision': 'sortie_confirm', 'observed_metric': ['クースカン', 'ファバード', 'ブラッキー']}, {},
+     {'now:cards_three', 'pair:2-13'}),
+    ({'decision': 'buy', 'card': 'ファバード'}, {}, {f"buy:{details.CARDS['ファバード']}"}),
+    ({'decision': 'garrison_seen', 'observed_metric': ['レモン']}, {}, {'now:thin'}),
+    ({'decision': 'month_seen', 'month': '12-10', 'gold': 3402}, {}, {'now:rich'})])
+def test_a_record_shows_its_details(record, policy, keys):
+    assert keys <= set(details.shown(record, 10, policy))
+
+
+def test_a_move_between_our_castles_is_no_attack_and_a_defender_does_not_show_his_habit():
+    move = {'decision': 'order_launched', 'general': 'レモン', 'target': 'コッカーニュ'}
+    assert details.shown(move, 10, {'captured': ['コッカーニュ']}) == [f"gen:{details.GENERALS['レモン']}"]
+    start = {'decision': 'battle_start', 'side': 'defense', 'ally': 'レモン', 'enemy': 'ヘスティア'}
+    assert f"foe:{details.GENERALS['ヘスティア']}" not in details.shown(start, 10, {})
+
+
+def test_groups_take_turns_and_what_an_earlier_lap_told_comes_last():
+    state, gap = {'policy': {'chapter': 6}}, flow.TACTIC_GAP_S
+    memory = {**flow._fresh(6, 0), 'tactics': ['camp', 'gen:1', 'gen:2'], 'told': {'gen:3': 1}}
+    assert flow.points(memory, state, 1 + gap)[1] == ['camp']
+    memory['earlier'] = ['camp']
+    assert flow.points(memory, state, 1 + gap)[1] == ['gen:2']
+    lap = flow.advance({**memory, 'told': {'gen:2': 5}}, {'policy': {'chapter': 1}}, [], 20)
+    assert lap['told'] == {} and lap['earlier'] == ['camp', 'gen:2']
+
+
+def test_the_memory_of_a_long_run_stays_well_under_the_scene_file_limit():
+    memory = flow._fresh(6, 0)
+    for key in flow.TACTICS:
+        flow._tactic(memory, key)
+    assert len(memory['tactics']) == flow.WAITING
+    # Twelve hours at one explanation per gap, after two earlier laps.
+    memory['told'] = {key: 1798175215.59 for key in list(flow.TACTICS)[:36]}
+    memory['earlier'] = sorted(flow.TACTICS, key=len)[-flow.EARLIER:]
+    assert len(json.dumps(memory, ensure_ascii=False).encode()) < 16384
