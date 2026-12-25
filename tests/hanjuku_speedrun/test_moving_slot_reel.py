@@ -70,3 +70,10 @@ def test_a_general_seen_with_an_elabel_egg_is_never_stopped_as_a_slot():
            'egg_choice': {'mode': 'rising', 'rising': 3}}
     policy.egg_choice_step(parse(reel()), mem)
     assert mem['egg_choice']['mode'] == 'rising'
+
+
+def test_motion_between_presses_counts_even_if_the_last_two_looks_agree():
+    mem = {'battle': {'ally': 'エピィ'}}
+    sent = [policy.egg_choice_step(parse(reel(shift)), mem)
+            for shift in (0, 1, 2, 3, 3, 4, 5, 6, 6)]
+    assert [i for i, actions in enumerate(sent) if actions] == [0, 4, 8]

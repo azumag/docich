@@ -4716,14 +4716,19 @@ def _moving_reel_stop(screen, mem, battle):
     _summon_scene(mem)
     if flow.get('mode') != 'slot':
         flow = mem['egg_choice'] = {'names': [], 'mode': 'slot', 'selected': 0, 'wait': 0}
-    rows = [[line.y, line.text] for line in screen.menu_rows if line.spans()]
-    moved, flow['rows'] = flow.get('rows') != rows, rows
+    # Heights only: a misread letter is not motion. Any change since the last
+    # press counts, for two looks can meet a turning reel at the same height.
+    rows = [line.y for line in screen.menu_rows if line.spans()]
+    if flow.get('rows') not in (None, rows):
+        flow['moved'] = True
+    flow['rows'] = rows
     if flow['selected']:
         flow['wait'] += 1
         if flow['wait'] < SLOT_STOP_LOOKS:
             return []
-        if flow['selected'] >= 2 and not moved:
-            # Stopped, and showing its result: an A here is not a stop.
+        if flow['selected'] >= 2 and not flow.get('moved'):
+            # At rest, an A is not a stop. A reel that turns again is pressed
+            # again, held or not: leaving it turning is what froze the run.
             if not flow.get('held'):
                 flow['held'] = True
                 _record(mem, 'egg_choice_unconfirmed', observed_metric={'rows': rows},
@@ -4731,6 +4736,7 @@ def _moving_reel_stop(screen, mem, battle):
             return []
     flow['selected'] += 1
     flow['wait'] = 0
+    flow['moved'] = False
     _record(mem, 'egg_choice_select', **_battle_labels(battle if isinstance(battle, dict) else {}),
             observed_metric={'mode': 'slot', 'moving': True, 'press': flow['selected'],
                              'rows': rows},
