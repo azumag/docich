@@ -101,6 +101,11 @@ def advance(data, mem, records) -> list:
     readings = []
     if seen and seen.get('tick') != row['boss_tick']:
         readings.append((seen.get('monster'), seen.get('hp'), seen.get('castle')))
+    form = mem.get('final_boss_form')
+    if chapter == 12 and isinstance(form, dict):
+        # Only the panel of the form's own fight names ボイルド; its fall from
+        # 3141 to 650 counted as nothing (g1841 2026-12-25 23:35-23:46).
+        readings.append((form.get('form'), form.get('hp'), None))
     battle = mem.get('battle')
     if chapter == 4 and isinstance(battle, dict) and battle.get('panel') == 'season_king_stack':
         # The fight itself: boss_hp_seen only holds what a king opened with.
@@ -109,6 +114,7 @@ def advance(data, mem, records) -> list:
         # A season king is a boss whose damage stays, like any other (g1841
         # 2026-12-24: two kings beaten and two worn down counted as nothing).
         boss = name in chart.BOSSES.values() or reference.is_boss_target(name) or (
+            chapter == 12 and name in reference.FINAL_BOSS_FORMS) or (
             chapter == 4 and name in SEASON_KINGS)
         # Anyone met inside the boss castle proves the entry; only the boss's
         # own HP is known to stay lost.
