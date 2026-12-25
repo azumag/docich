@@ -388,6 +388,54 @@ def test_diagnostics_projects_only_a_tiny_scan_liveness_summary(tmp_path):
     assert str(tmp_path) not in json.dumps(projection)
 
 
+def test_diagnostics_projects_recent_incident_boards_without_text_or_piece_ids(tmp_path):
+    runtime = scan_one(tmp_path)
+    root = Path(__file__).resolve().parents[1]
+    collector_path = root / 'ops/vm_actions/collect_diagnostics.py'
+    spec = importlib.util.spec_from_file_location('collect_diagnostics', collector_path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    record = month_audit.load_incidents(runtime)[0]
+    soren = tmp_path / 'soren'
+    target = soren / 'tmp/state/soren_deadline_audit'
+    target.mkdir(parents=True)
+    (target / audit.STATE_FILE).write_text((runtime / audit.STATE_FILE).read_text(), encoding='utf-8')
+    (target / f'{month_audit.LOG_NAME}.jsonl').write_text(
+        (runtime / f'{month_audit.LOG_NAME}.jsonl').read_text(), encoding='utf-8')
+
+    projection = module._collect_soren_deadline_audit(soren, record['created_at'] + 60)
+    incident = projection['latest_incident']
+    assert incident['incident_id'] == record['incident_id']
+    assert incident['piece_fields'] == ['index', 'type', 'x', 'y', 'r']
+    assert incident['turn'] == 41
+    assert incident['next_turn'] == 42
+    assert incident['decision_x'] == 0.0
+    assert incident['actual_new_piece']['type'] == 1
+    assert incident['chosen_estimate']['support_index'] == 0
+    assert incident['best_lower_alternative']['top_y'] <= incident['deadline_y']
+    assert len(incident['prev_pieces']) == 1
+    assert len(incident['curr_pieces']) == 2
+    assert all(type(row[0]) is int for row in incident['prev_pieces'] + incident['curr_pieces'])
+    rendered = json.dumps(projection, separators=(',', ':'))
+    assert 'synthetic high-stack choice' not in rendered
+    assert 'high-0.0' not in rendered
+    assert 'new-piece' not in rendered
+    assert str(tmp_path) not in rendered
+    assert len(rendered.encode()) < 12000
+
+    from ops.vm_actions import corner_health
+    monitor_render = corner_health._deadline_incident_render(
+        {'latest_incident': incident})
+    assert monitor_render
+    monitor_incident = json.loads(monitor_render)
+    assert monitor_incident['incident_id'] == record['incident_id']
+    assert monitor_incident['chosen_estimate']['support_index'] == 0
+
+    stale = module._collect_soren_deadline_audit(
+        soren, record['created_at'] + module.SOREN_DEADLINE_INCIDENT_DETAIL_MAX_AGE_SEC + 1)
+    assert 'latest_incident' not in stale
+
+
 def test_systemd_timer_and_deploy_hook_wire_the_fail_open_spawn_scanner():
     root = Path(__file__).resolve().parents[1]
     service = (root / 'scripts/systemd/docich-soren-deadline-audit.service').read_text()
