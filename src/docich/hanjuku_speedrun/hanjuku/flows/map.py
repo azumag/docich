@@ -3345,6 +3345,8 @@ def map_step(screen: Screen, mem, frame):
         mem.setdefault('rare_card_kit', {}).pop(order['step'], None)
         mem.setdefault('strong_card_kit', {}).pop(order['step'], None)
         mem.setdefault('dropper_card_kit', {}).pop(order['step'], None)
+        from docich.hanjuku_speedrun.hanjuku.strategy.orders import retire_kit_ledger
+        retire_kit_ledger(mem, order['step'])
         mem.pop('rare_scan', None)
         mem['y_jumps'] = {k: v for k, v in (mem.get('y_jumps') or {}).items()
                           if not k.startswith(f"{order['step']}:")}

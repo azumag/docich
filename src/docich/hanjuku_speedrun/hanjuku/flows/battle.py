@@ -2979,7 +2979,12 @@ def _melee_step(mem, cur):
     # Owner 2026-12-24: an enemy who checks the clash or the wall keeps his egg
     # as long as he is not pushed all the way. The exchanges go on without A,
     # so this hold is measured per look and does not use up the blind budget.
-    push_risk = None if charted or probe or duel else _egg_push_risk(mem, cur, triggers)
+    # A boss whose panel shows no egg has nothing left to keep from him.
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    eggless_boss = (rta_chart.enabled() and cur.get('enemy') in reference.BOSS_GENERALS
+                    and cur.get('enemy_panel_egg_seen') is False)
+    safe = safe or eggless_boss
+    push_risk = None if charted or probe or duel or eggless_boss else _egg_push_risk(mem, cur, triggers)
     if push_risk is not None:
         zone_holds = int(cur.get('egg_zone_holds') or 0)
         held = bool(push_risk['risk']) and zone_holds < EGG_ZONE_HOLD_LIMIT and not (
@@ -4863,6 +4868,23 @@ def _confirm_boss_probe(mem, step, boss_cell, general):
             reason='実測の突入文と一致した出撃の候補セルを、この章のボス行き先に固定する')
 
 
+def _close_replaced_boss_battle(mem, general):
+    """Another army's boss entry proves that the fight on record is over.
+
+    Two armies can enter one right after the other, with a single frame between
+    the fights. The record of the first stayed open and every panel of the
+    second mismatched it: アルテミス lost 49 HP, a full egg and three cards in
+    20 s without one input (g1841 2026-12-25 09:07:24-09:07:44).
+    """
+    cur = mem.get('battle')
+    if (not isinstance(cur, dict) or _is_boss_entry_seed(cur) or not cur.get('ally')
+            or cur['ally'] == general or general_max_hp(general) is None):
+        return False
+    battle_end(mem, 'boss_attack_started', panel_changed=True)
+    reset_battle_controls(mem)
+    return True
+
+
 def message_step(screen: Screen, mem):
     text = screen.text
     encounter = re.fullmatch(r'([^\ufffd\s]+)しょうぐんがてきとそうぐうしました!!', text)
@@ -4880,6 +4902,7 @@ def message_step(screen: Screen, mem):
     boss_entry = re.fullmatch(r'([^\ufffd\s]+)しょうぐんがボスじょうにせめこんだ!!', text)
     if boss_entry:
         general = boss_entry.group(1)
+        _close_replaced_boss_battle(mem, general)
         boss_cell = _boss_entry_cell(mem, general)
         current = _plan_region(mem).get('attack') or {}
         step, match, matched_sortie = _match_sortie_record(mem, boss_cell, general)

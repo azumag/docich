@@ -5851,6 +5851,23 @@ def _unhurt_with_cards(mem, battle):
         _WEIGHING_UNHURT.pop()
 
 
+def halving_cards_first(mem, battle):
+    """Chapter 9's boss: spend the carried クースカン before the egg.
+
+    The effect pauses the exchanges (キール kept 65 HP through three cards) and
+    also halves the soldiers no melee gets past. ちきゅうちゃん took 33 HP to 15
+    in a minute instead, and ビシソワーズ fell with his cards unused.
+    """
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    if (not rta_chart.enabled() or (mem or {}).get('chapter') != 9 or not isinstance(battle, dict)
+            or battle.get('enemy') != 'せいめいたい' or battle.get('egg_battle')
+            or battle.get('cards_empty_observed') or not _card_usable_here(battle)):
+        return False
+    kit = _confirmed_carried_kit(mem, battle) or battle.get('planned_cards') or []
+    tried = [*(battle.get('cards_selected') or ()), *(battle.get('cards_missing') or ())]
+    return kit.count(rta_chart.BOSS_HALVER) > tried.count(rta_chart.BOSS_HALVER)
+
+
 def _dying_with_egg(mem, battle):
     """この将軍が次の1〜2撃で倒れる見込みで、確定した卵が残っているか。
 
@@ -5861,7 +5878,7 @@ def _dying_with_egg(mem, battle):
     扱わず、未読なら従来の切り札優先のまま残す。
     """
     if (not isinstance(battle, dict) or _copycat_egg_hold(mem, battle) is not None
-            or _unhurt_with_cards(mem, battle)):
+            or halving_cards_first(mem, battle) or _unhurt_with_cards(mem, battle)):
         return False
     hp, enemy = battle.get('ally_hp'), battle.get('enemy_hp')
     if not (type(hp) is int and type(enemy) is int and hp > 0 and enemy > 0):

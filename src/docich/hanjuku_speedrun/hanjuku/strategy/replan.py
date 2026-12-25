@@ -2162,7 +2162,8 @@ def _boss_stock_cards(mem, wanted=None, *, general=None, reserve=None):
     if not avail:
         return [] if reserved else _stock_cards(mem, wanted, general=general)
 
-    chosen = reference.boss_carry_priority_cards(avail, general, slots=CARRY_SLOTS)
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    chosen = rta_chart.boss_carry_cards(mem, avail, general, CARRY_SLOTS)
     if chosen:
         return chosen
     return [] if reserved else _stock_cards(mem, wanted, general=general)

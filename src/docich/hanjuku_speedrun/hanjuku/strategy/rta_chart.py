@@ -400,6 +400,26 @@ def _kit(mem, cards, general):
     return kit
 
 
+def boss_carry_cards(mem, available, general, slots=3):
+    """``boss_carry_priority_cards``, with クースカン first in chapter 9.
+
+    せいめいたい stands behind up to eight soldiers and takes no hit while one
+    is left: nine ゼンマイン and three full armies left him at 4 HP (g1841
+    2026-12-25 09:06-09:08). クースカン halves him and the soldiers together:
+    two of them took him from 500 to 125 and cleared the way for the melee
+    (キール 09:00). It stacks, so all slots carry it.
+    """
+    from docich.hanjuku_speedrun import hanjuku_reference as reference
+    if not enabled() or mem.get('chapter') != 9 or not isinstance(available, dict) or slots <= 0:
+        return reference.boss_carry_priority_cards(available, general, slots)
+    held = available.get(BOSS_HALVER)
+    count = (min(slots, held) if type(held) is int and held > 0
+             and reference.card_carry_allowed(BOSS_HALVER, general) else 0)
+    rest = {card: n for card, n in available.items() if card != BOSS_HALVER}
+    return [*[BOSS_HALVER] * count,
+            *reference.boss_carry_priority_cards(rest, general, slots - count)]
+
+
 def _boss_kit(mem, cards, general):
     """The rule's kit, its empty slots filled with the best stocked boss cards.
 
@@ -410,9 +430,11 @@ def _boss_kit(mem, cards, general):
     """
     from docich.hanjuku_speedrun import hanjuku_reference as reference
     kit, once = _kit(mem, cards, general), {'フットバース', 'ノリウツール', 'クースカン'}
+    if mem.get('chapter') == 9:
+        once.discard(BOSS_HALVER)
     left = {card: count - kit.count(card) for card, count in _stock(mem).items()
             if type(count) is int and count > kit.count(card) and not (card in once and card in kit)}
-    return [*kit, *reference.boss_carry_priority_cards(left, general, CARRY_SLOTS - len(kit))]
+    return [*kit, *boss_carry_cards(mem, left, general, CARRY_SLOTS - len(kit))]
 
 
 def _castle_kit(mem, cards, general, target=None):
@@ -613,6 +635,7 @@ def _filled(mem, order):
 
 
 CARRY_SLOTS = 3
+BOSS_HALVER = 'クースカン'
 # Strongest against a general first; the last two are light enough for any kit.
 SLOT_FILLERS = ('ミックミー', 'クースカン', 'グリンボー', 'ブラッキー')
 # IDs 13+17+17 = 47: one more and the enemy opens with his egg. By the owner's

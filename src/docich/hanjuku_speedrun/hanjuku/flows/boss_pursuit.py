@@ -880,7 +880,10 @@ def step(screen, mem, frame):
         # A menu/battle/shop phase owns the screen now: wait it out without
         # spending the read budget, so the probe resumes on the map instead
         # of starving at read_limit inside someone else's phase.
-        if busy or kind not in ACTIONABLE:
+        # A battle's card list is a 'text' screen too: the pursuit of マフィン
+        # took it for 10 s while ビシソワーズ (10 HP) stood in front of a boss
+        # with 13 HP and three cards in hand (g1841 2026-12-25 09:04:54).
+        if busy or kind not in ACTIONABLE or (kind in ('text', 'unknown') and mem.get('battle')):
             return None
         probe['reads'] += 1
         if probe['reads'] > PURSUIT_READ_LIMIT and probe.get('phase') != BossPursuitPhase.CLOSE:
