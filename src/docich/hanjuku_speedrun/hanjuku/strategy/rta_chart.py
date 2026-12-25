@@ -692,7 +692,12 @@ def _pick(mem, wish, names, used):
     return next(iter(_strongest_first(mem, free)), None)
 
 
-def _wave_guarded(mem, orders, garrison):
+def _wave_stay(names) -> int:
+    """Who a boss wave leaves behind: one, or two beside the hero."""
+    return 3 if chart.HERO in names else 1
+
+
+def _wave_guarded(mem, orders, garrison, leaving=None):
     """The boss wave without the generals who hold a castle.
 
     A lost castle closes the boss again (g1841 11:26: パタゴーヌ fell, fifteen
@@ -702,13 +707,13 @@ def _wave_guarded(mem, orders, garrison):
     the first of the wave who has none and may carry them.
     """
     from docich.hanjuku_speedrun import hanjuku_reference as reference
-    kept, sent, spare = [], {}, []
+    held, sent, spare = [], dict(leaving or {}), []
     for order in orders:
         source = order.get('source')
         if (order.get('purpose') != 'move' and chart.is_boss_castle(order.get('target'))
                 and order.get('source_probe') is not True):
-            names = garrison.get(source) or ()
-            if sent.get(source, 0) >= len(names) - (3 if chart.HERO in names else 1):
+            names = [name for name in garrison.get(source) or () if not kept(name)]
+            if sent.get(source, 0) >= len(names) - _wave_stay(names):
                 if order.get('cards'):
                     spare.append(order['cards'])
                 continue
@@ -718,10 +723,10 @@ def _wave_guarded(mem, orders, garrison):
             if cards is not None:
                 spare.remove(cards)
                 order = {**order, 'cards': cards}
-        kept.append(order)
+        held.append(order)
     from docich.hanjuku_speedrun.hanjuku.strategy.replan import _boss_wave_in_flight
     if sent or _boss_wave_in_flight(mem, chart.boss_castle(mem.get('chapter') or 0)):
-        return kept
+        return held
     return orders
 
 
@@ -992,6 +997,11 @@ def arrange(mem, candidates, request) -> dict:
         """Generals who could still leave this castle, one staying behind."""
         return len(set(garrison.get(source) or ()) - away) - leaving.get(source, 0) - 1
 
+    def waving(source):
+        """Generals a boss wave may take from this castle."""
+        names = set(garrison.get(source) or ()) - away
+        return len(names) - leaving.get(source, 0) - _wave_stay(names)
+
     def room(target):
         if not chart.is_boss_castle(target):
             if follow:      # a second army only behind a first one
@@ -1023,8 +1033,14 @@ def arrange(mem, candidates, request) -> dict:
     passes = (False, *(True,) * (armies - 1))
     for follow, wish, rule, source in ((f, w, r, s) for f in passes for r in found
                                        for w in r.get('send', ())
-                                       # One name per pass: a relay moves everybody spare on.
-                                       for s in sources(w) for _ in range(max(1, spare(s)) if w.get('relay') else 1)):
+                                       # One name per pass: a relay moves everybody spare on,
+                                       # and a boss wave takes everybody who may leave. Seven
+                                       # stood idle at タタール, next to the boss, while the
+                                       # plan named one of them (g1841 2026-12-25 17:26).
+                                       for s in sources(w)
+                                       for _ in range(max(1, spare(s)) if w.get('relay') else
+                                                      max(1, waving(s)) if wave and not f
+                                                      and chart.is_boss_castle(w['target']) else 1)):
         target = wish['target']
         if follow and (chart.is_boss_castle(target) or wish.get('purpose') == 'move'
                        or spare(source) < FOLLOW_SPARE):
@@ -1098,7 +1114,7 @@ def arrange(mem, candidates, request) -> dict:
                      and (not room(o.get('target'))
                           or gates and o.get('source') not in gates and o.get('source_probe') is not True))]
     if wave:
-        rest = _wave_guarded(mem, rest, garrison)
+        rest = _wave_guarded(mem, rest, garrison, leaving)
     if param(mem, 'chart_only', False):
         rest = [o for o in rest if o.get('purpose') == 'move']
     if param(mem, 'bare', False):

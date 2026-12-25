@@ -59,3 +59,16 @@ def test_the_box_is_opened_from_the_first_panel_against_an_egg(monkeypatch, enem
     monkeypatch.setattr(battle, '_resolve_opening_kit', lambda mem, cur: (kit, 'x'))
     panel = SimpleNamespace(ally='グレイ', enemy=enemy, ally_hp=60, enemy_hp=36)
     assert battle._opening_b_preempt_wanted({'chapter': 11}, panel) is early
+
+
+def test_the_boss_wave_names_everybody_who_may_leave():
+    """g1841 2026-12-25 17:26: タタール had seven to spare and the plan named one of them."""
+    from docich.hanjuku_speedrun import hanjuku_chart as chart
+    army = ['グリッシーニ', 'セミヨン', 'ローズマリー', 'デーメーテール', 'ラクレット', 'ギー', 'マサラ', 'ショコラ']
+    mem = memory([chart.HERO, *army])
+    world(mem)['garrison']['アルマムーン'] = []
+    mem['captured'] = [c for c in chart.castles(11) if not chart.is_boss_castle(c)]
+    mem['rta_boss_open'] = 11
+    sent = [o['general'] for o in replan.interim_candidates(mem).values()
+            if o['source'] == 'タタール' and o['target'] == chart.boss_castle(11) and o['general'] in army]
+    assert len(set(sent)) == len(sent) == 5 and 'ショコラ' not in sent      # two guards and the kept egg stay
