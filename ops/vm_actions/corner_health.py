@@ -96,6 +96,17 @@ FAILED_CORNER_REASONS = frozenset({
 PENDING_PHASES = frozenset({"selected", "dispatched", "unknown"})
 PENDING_OWNERS = frozenset({"absent", "none", "unknown", "trpg_corner", *CORNER_STATE_NAMES})
 ROTATION_STATUSES = frozenset({"ready", "waiting", "running", "recovery_required"})
+ROTATION_WAIT_REASONS = frozenset({
+    "all-corners-cooling-down", "clock-gap-quarantine", "clock-regressed",
+    "execution-pending", "manual-capture-profile-expired", "manual-clock-hold-cleared", "manual-execution-pending",
+    "manual-request-needs-resume-or-recovery", "no-enabled-corner", "not-due",
+    "other-corner-needs-finish-or-recovery", "prediction-handoff", "prediction-hold",
+    "queued-manual-disabled-or-paused", "recovery-retry", "scheduled-manual-not-due",
+    "selected-corner-cooling-down", "selected-corner-disabled-or-paused",
+})
+CORNER_BUSY_STATUSES = frozenset({
+    "waiting", "starting", "active", "restoring", "preparing", "recovery_required", "failed",
+})
 LAST_RESULT_STATUSES = frozenset({"completed", "interrupted", "expired", "unverified", "failed"})
 TRPG_RUN_OUTCOMES = frozenset({"completed", "failed", "timeout", "aborted"})
 TRPG_VOTE_SOURCES = frozenset({"twitch-poll", "chat"})
@@ -800,6 +811,8 @@ def _snapshot(corners, rotation, audio_priority=None, now=None,
             if isinstance(rotation.get("status"), str)
             and rotation.get("status") in ROTATION_STATUSES else "unknown"
         ),
+        "rotation_reason": _optional_fixed(rotation.get("reason"), ROTATION_WAIT_REASONS),
+        "busy_states": _busy_corner_summary(corner_states, now) or "none",
         "queued_manual": "present" if rotation.get("queued_manual") is True else "absent",
         "manual_pending": "present" if rotation.get("manual_pending") is True else "absent",
         "pending_corner": _safe_id(rotation.get("pending_corner")) or "none",
@@ -1000,6 +1013,31 @@ def _corner_state_entries(corners, rotation):
         if isinstance(entry, dict) and entry.get("readable") is True:
             entries[name] = entry
     return entries
+
+
+def _busy_corner_summary(corner_states, now):
+    """Fixed corner-name/status/age rows for states rotation treats as busy."""
+    parts = []
+    omitted = 0
+    for name in CORNER_STATE_NAMES:
+        entry = corner_states.get(name)
+        if not isinstance(entry, dict):
+            continue
+        status = entry.get("status")
+        if status not in CORNER_BUSY_STATUSES:
+            continue
+        if len(parts) >= 4:
+            omitted += 1
+            continue
+        started = _epoch(entry.get("started_at"))
+        requested = _epoch(entry.get("requested_at"))
+        basis = started if started is not None else requested
+        age = int(now - basis) if basis is not None and 0 <= basis <= now else -1
+        age = min(age, 30 * 86400) if age >= 0 else -1
+        parts.append(f"{name}:{status}/{age}s")
+    if omitted:
+        parts.append(f"+{omitted}")
+    return ",".join(parts)
 
 
 def _matching_row(rows, corner):
@@ -1271,6 +1309,8 @@ def _rotation_rows(corners, rotation, now):
             "code": "waiting_overdue",
             "overdue_sec": _age(rotation.get("overdue_sec")),
             "reason_age_sec": _age(rotation.get("reason_age_sec")),
+            "rotation_reason": _optional_fixed(rotation.get("reason"), ROTATION_WAIT_REASONS),
+            "busy_states": _busy_corner_summary(_corner_state_entries(corners, rotation), now) or "none",
         })
 
     if (status in {"ready", "waiting"} and not pending and not manual_pending
@@ -1421,6 +1461,10 @@ def render_rotation_body(assessment, *, repo, server=DEFAULT_SERVER):
         lines.append(f"- {_rotation_label(row)} (`{row['code']}`)")
         if row.get("status"):
             lines.append(f"  - 状態: {row['status']}")
+        if row.get("rotation_reason"):
+            lines.append(f"  - 待機理由: `{row['rotation_reason']}`")
+        if row.get("busy_states") and row.get("busy_states") != "none":
+            lines.append(f"  - busy状態: {row['busy_states']}")
         if row.get("error_kind"):
             lines.append(f"  - エラー分類: {row['error_kind']}")
         if row.get("pending_corner"):
@@ -1616,6 +1660,8 @@ def run(
             f"active_game={snapshot['active_game']} "
             f"switch_phase={snapshot['switch_phase']} "
             f"rotation_status={snapshot['rotation_status']} "
+            f"rotation_reason={snapshot['rotation_reason']} "
+            f"busy_states={snapshot['busy_states']} "
             f"queued_manual={snapshot['queued_manual']} "
             f"manual_pending={snapshot['manual_pending']} "
             f"new_corner_status={snapshot['new_corner_status']} "
