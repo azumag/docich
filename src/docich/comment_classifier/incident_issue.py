@@ -205,12 +205,14 @@ def _redacted(text: str, user: object = None) -> str:
     # enough for the regular expressions to miss it.
     value = "".join(ch for ch in text
                     if ch == "\n" or not unicodedata.category(ch).startswith("C"))
+    if isinstance(user, str) and len(user.strip()) >= 2:
+        # Replace the identity before key-boundary repair: a viewer name ending
+        # in "secret"/"token" followed by ':' is still a name, not key=value.
+        value = re.sub(re.escape(user.strip()), "<user>", value, flags=re.IGNORECASE)
     value = _JOINED_SECRET_KEY.sub(" ", value)
     value = "\n".join(redact_log_detail(line) for line in value.splitlines())
     for pattern, label in _CONTACTS:
         value = pattern.sub(label, value)
-    if isinstance(user, str) and len(user.strip()) >= 2:
-        value = re.sub(re.escape(user.strip()), "<user>", value, flags=re.IGNORECASE)
     value = "".join(ch for ch in value
                     if ch == "\n" or not unicodedata.category(ch).startswith("C"))
     value = value.replace("```", "'''")

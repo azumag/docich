@@ -158,6 +158,12 @@ def test_control_characters_cannot_split_secret_or_user_redaction():
     assert "hunter2" not in joined_unicode
     assert "token=<redacted>" in joined_unicode
 
+    named = ii.reports([row("alice_secret: 画面が固まった", user="alice_secret")],
+                       source="twitch", now=1_800_000_000, text_mode="redacted")[0].body
+    assert "alice_secret" not in named
+    assert "alice_" not in named
+    assert "<user>: 画面が固まった" in named
+
 
 def test_handles_with_punctuation_and_schemeless_urls_are_masked():
     shown = ii.reports([row("画面 ping @alice-bob.jp check www.example.com/private or example.org/x")],
