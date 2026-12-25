@@ -3779,6 +3779,20 @@ class CollectorContractTests(CollectorFixture):
         self.assertEqual(ai["queue_acquired_detail_lanes"]["improve"], 1)
         self.assertNotIn("queue_acquired", [e["event"] for e in ai["recent_events"]])
 
+    def test_radio_worker_health_is_present_without_generation_events(self):
+        self.write_required_alive()
+        self.write_stats([])
+        proc = self.run_collector()
+        data = json.loads(proc.stdout)
+        corr = data["ai"]["radio_generation_correlation"]
+        self.assertEqual(corr["tracked_generations"], 0)
+        self.assertEqual(corr["counts"]["generation_started"], 0)
+        self.assertEqual(corr["counts"]["playback_started"], 0)
+        self.assertEqual(corr["radio_worker"]["pid_present"], True)
+        self.assertEqual(corr["radio_worker"]["alive"], True)
+        self.assertEqual(corr["radio_worker"]["paused"], False)
+        self.assertEqual(corr["improvement_overlap"]["tracked_generations"], 0)
+
     def test_radio_generation_correlation_tracks_lifecycle_and_improvement_overlap(self):
         self.write_required_alive()
         rg = "rg12345-678-9"

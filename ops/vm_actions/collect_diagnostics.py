@@ -325,6 +325,27 @@ QUEUE_ACQUIRED_DETAIL_RE = re.compile(
 RADIO_GENERATION_RE = re.compile(r"\Arg[0-9]+-[0-9]+-[0-9]+\Z")
 RADIO_GENERATION_MAX_GROUPS = 512
 RADIO_GENERATION_MAX_STAGE_SEC = 86400
+# Keep in sync with summarize_runtime_queue_attribution's public projection.
+RADIO_CORRELATION_COUNT_KEYS = (
+    "generation_started", "model_attempts", "model_failures", "queue_acquired",
+    "queue_giveups", "gate_giveups", "budget_exhausted", "queued", "render_ready",
+    "playback_started", "playback_completed", "playback_retried", "playback_discarded",
+)
+RADIO_CORRELATION_INCOMPLETE_KEYS = (
+    "started_not_queued", "queued_not_render_ready",
+    "render_ready_not_playback_started", "playback_started_not_completed",
+)
+RADIO_CORRELATION_DURATION_KEYS = (
+    "generation_to_queue_sec", "generation_to_playback_start_sec",
+    "queue_to_playback_start_sec", "render_to_playback_start_sec", "playback_sec",
+)
+RADIO_CORRELATION_WORKER_KEYS = (
+    "pid_present", "alive", "zombie", "stale_pid_file", "paused",
+)
+RADIO_CORRELATION_OVERLAP_KEYS = (
+    "tracked_generations", "playback_started", "playback_completed",
+    "queue_giveups", "gate_giveups",
+)
 BUDGET_EXHAUSTED_DETAIL_COMPONENTS = ("radio_prepass", "radio_main")
 BUDGET_EXHAUSTED_DETAIL_MAX_COUNT = 99
 BUDGET_EXHAUSTED_DETAIL_MAX_LAST_BUDGET_SEC = 240
@@ -7085,34 +7106,9 @@ def _radio_worker_correlation_snapshot(soren):
 
 
 def _summarize_radio_generation_correlation(groups, invalid_ids, id_overflow, soren, now):
-    counts = {
-        "generation_started": 0,
-        "model_attempts": 0,
-        "model_failures": 0,
-        "queue_acquired": 0,
-        "queue_giveups": 0,
-        "gate_giveups": 0,
-        "budget_exhausted": 0,
-        "queued": 0,
-        "render_ready": 0,
-        "playback_started": 0,
-        "playback_completed": 0,
-        "playback_retried": 0,
-        "playback_discarded": 0,
-    }
-    incomplete = {
-        "started_not_queued": 0,
-        "queued_not_render_ready": 0,
-        "render_ready_not_playback_started": 0,
-        "playback_started_not_completed": 0,
-    }
-    durations = {
-        "generation_to_queue_sec": _duration_stats(),
-        "generation_to_playback_start_sec": _duration_stats(),
-        "queue_to_playback_start_sec": _duration_stats(),
-        "render_to_playback_start_sec": _duration_stats(),
-        "playback_sec": _duration_stats(),
-    }
+    counts = {key: 0 for key in RADIO_CORRELATION_COUNT_KEYS}
+    incomplete = {key: 0 for key in RADIO_CORRELATION_INCOMPLETE_KEYS}
+    durations = {key: _duration_stats() for key in RADIO_CORRELATION_DURATION_KEYS}
     improvement = _latest_improvement_run_window(soren, now)
     overlap = {
         "basis": improvement["basis"] if improvement else "none",
@@ -7460,11 +7456,11 @@ def _collect_ai(soren, now):
         "queue_acquired_detail_wait_sum_sec": queue_acquired_detail_wait_sum_sec,
         "queue_acquired_detail_wait_max_sec": queue_acquired_detail_wait_max_sec,
         "queue_acquired_detail_lanes": queue_acquired_detail_lanes,
-        **(
-            {"radio_generation_correlation": radio_generation_correlation}
-            if radio_generation_groups or radio_generation_invalid_ids or radio_generation_id_overflow
-            else {}
-        ),
+        # The worker liveness half of this projection is independent of whether
+        # the 15 minute telemetry window happened to contain a generation.
+        # Keep the fixed zero-count object even then: absent events must not make
+        # a dead/paused radio worker indistinguishable from an idle healthy one.
+        "radio_generation_correlation": radio_generation_correlation,
         "malformed_lines": malformed,
         "anomalous_components": anomalous,
         "recent_events": recent,
@@ -23111,6 +23107,70 @@ def _hard_compact_storage_breakdown(section):
     return compact
 
 
+def _hard_radio_generation_correlation(value):
+    """Small hard-ceiling copy of the fixed radio lifecycle projection.
+
+    The full projection is already aggregate-only, but the improvement window's
+    exact epoch timestamps are not needed by the public storage/corner monitors.
+    Keep counts, fixed booleans and duration maxima so a fat envelope cannot hide
+    whether the radio worker itself was alive or paused. Generation ids, topics,
+    text, paths and provider details are never present in this structure.
+    """
+    if not isinstance(value, dict):
+        return None
+    out = {}
+    for key in ("window_sec", "tracked_generations", "invalid_generation_ids", "id_overflow"):
+        item = value.get(key)
+        if type(item) is int and 0 <= item <= 1_000_000:
+            out[key] = item
+    if value.get("window_scoped") is True:
+        out["window_scoped"] = True
+    counts = value.get("counts")
+    if isinstance(counts, dict):
+        kept = {key: counts[key] for key in RADIO_CORRELATION_COUNT_KEYS
+                if type(counts.get(key)) is int and 0 <= counts[key] <= RADIO_GENERATION_MAX_GROUPS}
+        if kept:
+            out["counts"] = kept
+    incomplete = value.get("incomplete")
+    if isinstance(incomplete, dict):
+        kept = {key: incomplete[key] for key in RADIO_CORRELATION_INCOMPLETE_KEYS
+                if type(incomplete.get(key)) is int and 0 <= incomplete[key] <= RADIO_GENERATION_MAX_GROUPS}
+        if kept:
+            out["incomplete"] = kept
+    durations = value.get("durations")
+    if isinstance(durations, dict):
+        kept_durations = {}
+        for name in RADIO_CORRELATION_DURATION_KEYS:
+            row = durations.get(name)
+            if not isinstance(row, dict):
+                continue
+            kept = {key: row[key] for key in ("count", "sum", "max")
+                    if type(row.get(key)) is int and 0 <= row[key] <= RADIO_GENERATION_MAX_STAGE_SEC * RADIO_GENERATION_MAX_GROUPS}
+            if kept:
+                kept_durations[name] = kept
+        if kept_durations:
+            out["durations"] = kept_durations
+    worker = value.get("radio_worker")
+    if isinstance(worker, dict):
+        kept = {key: worker[key] for key in RADIO_CORRELATION_WORKER_KEYS
+                if type(worker.get(key)) is bool}
+        if kept:
+            out["radio_worker"] = kept
+    overlap = value.get("improvement_overlap")
+    if isinstance(overlap, dict):
+        kept = {}
+        basis = overlap.get("basis")
+        if basis in {"none", "current", "last"}:
+            kept["basis"] = basis
+        for key in RADIO_CORRELATION_OVERLAP_KEYS:
+            item = overlap.get(key)
+            if type(item) is int and 0 <= item <= RADIO_GENERATION_MAX_GROUPS:
+                kept[key] = item
+        if kept:
+            out["improvement_overlap"] = kept
+    return out or None
+
+
 def _section_omission_stub(key, value):
     """Marker that replaces a whole dropped section at the hard ceiling.
 
@@ -23237,6 +23297,10 @@ def _section_omission_stub(key, value):
                 stub[keep] = entry
         if value.get("recent_events_omitted") is True:
             stub["recent_events_omitted"] = True
+        radio_correlation = _hard_radio_generation_correlation(
+            value.get("radio_generation_correlation"))
+        if radio_correlation is not None:
+            stub["radio_generation_correlation"] = radio_correlation
         for keep in _AI_HARD_KEEP_COMPONENTS:
             entry = value.get(keep)
             if not isinstance(entry, dict):

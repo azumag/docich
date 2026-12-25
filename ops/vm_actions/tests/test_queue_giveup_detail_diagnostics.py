@@ -156,6 +156,22 @@ class QueueGiveupDetailDiagnosticsTests(unittest.TestCase):
         self.assertNotIn("SECRET_EXTRA_HOLDER", summary)
         self.assertNotIn("private", summary)
 
+    def test_radio_correlation_fixed_keys_match_the_collector_projection(self):
+        from ops.vm_actions import collect_diagnostics as collector
+
+        self.assertEqual(attribution.RADIO_CORRELATION_COUNT_KEYS,
+                         collector.RADIO_CORRELATION_COUNT_KEYS)
+        self.assertEqual(attribution.RADIO_CORRELATION_INCOMPLETE_KEYS,
+                         collector.RADIO_CORRELATION_INCOMPLETE_KEYS)
+        self.assertEqual(attribution.RADIO_CORRELATION_DURATION_KEYS,
+                         collector.RADIO_CORRELATION_DURATION_KEYS)
+        self.assertEqual(attribution.RADIO_CORRELATION_WORKER_KEYS,
+                         collector.RADIO_CORRELATION_WORKER_KEYS)
+        self.assertEqual(attribution.RADIO_CORRELATION_MAX_GROUPS,
+                         collector.RADIO_GENERATION_MAX_GROUPS)
+        self.assertEqual(attribution.RADIO_CORRELATION_MAX_STAGE_SEC,
+                         collector.RADIO_GENERATION_MAX_STAGE_SEC)
+
     def test_queue_acquired_and_radio_correlation_summary_are_fixed_metrics(self):
         data = {
             "status": "warn",
