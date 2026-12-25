@@ -136,7 +136,7 @@ _EMBEDDED_SECRET_VALUE = re.compile(r"[A-Za-z0-9_+/=.\-]{4,}\Z")
 # masking turns it into ``<url>``, the assignment value must still be hidden;
 # otherwise the key/value association needed by the generic secret pass is lost.
 _MASKED_URL_ASSIGNMENT = re.compile(
-    r"(?P<key><url>)(?P<sep>\s*=\s*)"
+    r"(?P<key><url>)(?P<sep>\s*[:=]\s*)"
     r"(?P<value>\"[^\"]*\"|'[^']*'|\S+)"
 )
 
@@ -162,8 +162,9 @@ def _redact_joined_secret(match, user=None):
 # bypass the URL mask merely because they omit "scheme://".  The path is matched
 # broadly and then split by bracket balance so "(", ")" or Japanese brackets in
 # the URL itself do not either leak the rest of the path or swallow the report.
+_SCHEME_URL = re.compile(r"(?i)\b[a-z][a-z0-9+.\-]*://[^\s\"']+")
 _SCHEMELESS_URL = re.compile(
-    r"(?i)(?<![@A-Za-z0-9_/\-＠])(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+"
+    r"(?i)(?<![@A-Za-z0-9_\-＠])(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+"
     r"(?:com|net|org|jp|io|ai|dev|co|tv|me|info|biz)(?![a-z0-9-])"
     r"(?::\d{1,5})?(?P<path>[/\?#][^\s\"']*)?"
 )
@@ -290,10 +291,11 @@ def _redacted(text: str, user: object = None) -> str:
     # "+example.com" must not be consumed as a URL before the address is masked.
     for pattern, label in _CONTACTS_BEFORE_URL:
         value = pattern.sub(label, value)
-    # Schemeless hosts must be masked before the generic key=value pass:
-    # otherwise a query item such as ``?token=...`` can consume the closing
-    # bracket and the prose after it.  Scheme URLs are left intact here and
-    # are still replaced whole by ``redact_log_detail`` below.
+    # URLs must be masked before the generic key=value pass: otherwise a query
+    # item such as ``?token=...`` can consume the closing bracket and the prose
+    # after it.  Mask scheme URLs first so the schemeless host matcher can also
+    # cover scheme-relative ``//host/path`` without splitting ``https://host``.
+    value = _SCHEME_URL.sub("<url>", value)
     value = _replace_schemeless_urls(value)
     value = _MASKED_URL_ASSIGNMENT.sub(
         lambda match: f"{match['key']}{match['sep']}<redacted>", value)

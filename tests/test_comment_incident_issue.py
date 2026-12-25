@@ -298,6 +298,18 @@ def test_handles_with_punctuation_and_schemeless_urls_are_masked():
     assert "token_user" not in mention
     assert "@<user>: E402" in mention
 
+    colon_source = "画面 " + "token" + ".example.com: " + "synthetic" + "value"
+    colon_key = ii.reports([row(colon_source)],
+                           source="twitch", now=1_800_000_000, text_mode="redacted")[0].body
+    assert "syntheticvalue" not in colon_key
+    assert "token.example.com" not in colon_key
+    assert "<url>: <redacted>" in colon_key
+
+    scheme_relative = ii.reports([row("画面 //example.com/private")],
+                                 source="twitch", now=1_800_000_000, text_mode="redacted")[0].body
+    assert "example.com/private" not in scheme_relative
+    assert "<url>" in scheme_relative
+
 
 def test_safe_body_omits_unscanned_commit_subjects():
     report = ii.reports([row("画面が固まった")], source="twitch",
