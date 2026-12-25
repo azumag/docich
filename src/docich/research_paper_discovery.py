@@ -62,6 +62,9 @@ class DiscoveryResult:
     status: str
     candidates: tuple[PaperCandidate, ...] = field(default=(), repr=False)
     queries_used: tuple[str, ...] = ()
+    search_failures: int = 0
+    empty_results: int = 0
+    rejected_results: int = 0
 
     @property
     def ok(self) -> bool:
@@ -157,23 +160,34 @@ def discover_candidates(
     seen: dict[str, dict[str, object]] = {}
     used: list[str] = []
     sequence = 0
+    search_failures = 0
+    empty_results = 0
+    rejected_results = 0
+    timed_out = False
     for query_index, query in enumerate(planned):
         remaining = deadline - clock()
         if remaining <= 0:
+            timed_out = True
             break
         used.append(query)
         try:
             found = search(query, min(8.0, remaining))
         except Exception:
-            found = ()
-        if not isinstance(found, (list, tuple)):
+            search_failures += 1
             continue
+        if not isinstance(found, (list, tuple)):
+            search_failures += 1
+            continue
+        if not found:
+            empty_results += 1
         for value in found[:MAX_SEARCH_RESULTS]:
             url = canonical_url(value)
             if url is None:
+                rejected_results += 1
                 continue
             source = _source(url)
             if source is None:
+                rejected_results += 1
                 continue
             kind, priority = source
             entry = seen.get(url)
@@ -189,8 +203,13 @@ def discover_candidates(
             entry["queries"].add(query_index)
 
     if not seen:
-        status = "timeout" if clock() >= deadline and not used else "unavailable"
-        return DiscoveryResult(status, (), tuple(used))
+        status = "timeout" if timed_out else "unavailable"
+        return DiscoveryResult(
+            status, (), tuple(used),
+            search_failures=search_failures,
+            empty_results=empty_results,
+            rejected_results=rejected_results,
+        )
 
     ordered = sorted(
         seen.items(),
@@ -210,4 +229,9 @@ def discover_candidates(
         )
         for index, (url, entry) in enumerate(ordered)
     )
-    return DiscoveryResult("ok", candidates, tuple(used))
+    return DiscoveryResult(
+        "ok", candidates, tuple(used),
+        search_failures=search_failures,
+        empty_results=empty_results,
+        rejected_results=rejected_results,
+    )

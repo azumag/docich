@@ -62,6 +62,13 @@ PREPARE_STATUSES = PRODUCTION_STATUSES | frozenset({
     "draft_agents_missing", "record_contract_failed", "record_too_large",
     "record_store_failed", "unknown",
 })
+# Operational failure reasons are fixed vocabulary too. They are deliberately
+# coarse enough that they cannot carry provider names, URLs, snippets, queries,
+# exceptions, or generated text.
+PREPARE_REASONS = INVALID_OUTPUT_REASONS | frozenset({
+    "discovery_timeout", "search_transport_failure", "search_empty",
+    "candidates_rejected", "mixed_discovery_failure",
+})
 # Generation can spend up to the produce_record 60 s cap in preflight: theme
 # generation, verified-web collection, the first draft chain, and one bounded
 # schema repair. Holding the writer lock for that whole span would needlessly
@@ -169,7 +176,7 @@ class NewCornerProgramViewAdapter(ProgramViewAdapter):
                 "stage": stage if stage in PREPARE_STAGES else "production",
                 "recorded_at": time(),
             }
-            if reason in INVALID_OUTPUT_REASONS:
+            if reason in PREPARE_REASONS:
                 entry["reason"] = reason
             # schema_version 2: entries keyed by game.  The file is shared by
             # every new-corner program adapter (ai-civilization-observer and

@@ -145,4 +145,37 @@ def test_failed_search_does_not_fallback_to_another_provider():
 
     result = discover_candidates(["recent HCI research"], env=ENV, searcher=searcher)
     assert result.status == "unavailable"
+    assert result.search_failures == 1
+    assert result.empty_results == 0
+    assert result.rejected_results == 0
     assert calls == ["recent HCI research"]
+
+
+def test_empty_and_rejected_search_outcomes_are_counted_without_content():
+    empty = discover_candidates(
+        ["recent quiet research"], env=ENV,
+        searcher=lambda query, timeout: [],
+    )
+    assert empty.status == "unavailable"
+    assert (empty.search_failures, empty.empty_results, empty.rejected_results) == (0, 1, 0)
+
+    rejected = discover_candidates(
+        ["recent noisy research"], env=ENV,
+        searcher=lambda query, timeout: [
+            "not a url",
+            "https://news.example.org/story",
+        ],
+    )
+    assert rejected.status == "unavailable"
+    assert (rejected.search_failures, rejected.empty_results, rejected.rejected_results) == (0, 0, 2)
+
+
+def test_discovery_timeout_is_distinguished_from_unavailable():
+    ticks = iter([0.0, 0.0, 6.0])
+    result = discover_candidates(
+        ["first query", "second query"], env=ENV, timeout_sec=5.0,
+        searcher=lambda query, timeout: [], clock=lambda: next(ticks),
+    )
+    assert result.status == "timeout"
+    assert result.queries_used == ("first query",)
+    assert (result.search_failures, result.empty_results, result.rejected_results) == (0, 1, 0)
