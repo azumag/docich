@@ -945,6 +945,18 @@ def clear_reflection_body(runtime_dir, run_state=None) -> str:
     dropped (lowest value first) to stay within ``CLEAR_REFLECTION_LIMIT``.
     """
     facts = _clear_facts(runtime_dir)
+    # Owner 2026-12-26: a speedrun's clear is looked back on as a speedrun. The
+    # celebration below stays only for a run the split timer did not measure.
+    try:
+        from docich.hanjuku_speedrun.rta import run_review
+        last = facts['last_battle'] or {}
+        finisher = ((_story_label(last.get('ally')), _story_label(last.get('enemy')))
+                    if last.get('enemy') in FINAL_BOSS_LAST_FORMS and last.get('outcome') == 'win' else None)
+        review = run_review.compose(Path(runtime_dir), finisher=finisher)
+    except Exception:
+        review = None
+    if review:
+        return review[:CLEAR_REFLECTION_LIMIT]
     chapter, hero = facts['chapter'], facts['hero']
     months = [facts['month']] if facts['month'] else []
     wins, losses = facts['wins'], facts['losses']
