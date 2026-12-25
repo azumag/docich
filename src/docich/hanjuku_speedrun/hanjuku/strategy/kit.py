@@ -423,6 +423,15 @@ def _with_extra_card(cards, extra, mem, step, *, enforce_id_limit=True):
     return [*cards, card]
 
 
+def _defender_has_egg(mem, order, enemy):
+    """Whether that defender can still use an egg: his castle's panel, else the table."""
+    from docich.hanjuku_speedrun.hanjuku.strategy import castle_roster, rta_chart
+    row = castle_roster.record(mem, order.get('target')) if rta_chart.enabled() else None
+    if row and enemy in row['names']:
+        return enemy in row['eggs']     # 9 of 121 listed generals had spent theirs (2026-12-25)
+    return enemy_egg_triggers(enemy, player_castle_defense=False).has_egg is True
+
+
 def _sortie_defender(mem, order):
     """The opposing general this sortie's target castle is known to hold.
 
@@ -556,7 +565,7 @@ def select_normal_sortie_cards(mem, order, *, limit=CARRY_SLOTS, fixed=(),
     ally_name = 'しゅじんこう' if general == 'どうし' else general
     ally_max = general_max_hp(ally_name) if isinstance(ally_name, str) else None
     need_denial = bool(enemy and capped_ids(order, mem) and type(enemy_max) is int and enemy_max > 0
-                       and enemy_egg_triggers(enemy, player_castle_defense=False).has_egg is True)
+                       and _defender_has_egg(mem, order, enemy))
     dropper_set = frozenset()
     if need_denial and type(ally_max) is int and ally_max > 0:
         dropper_set = frozenset(reference.egg_droppers(
