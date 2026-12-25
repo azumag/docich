@@ -80,3 +80,28 @@ def test_jiji_briefing_speech_also_drops_game_stop_phrasing():
         "urls": ["https://example.com/news/1"],
     }])
     assert "ゲームの手を止めて" in prompt
+
+
+def _radio_rules(env_prefix: str = "") -> str:
+    return _run_bash(
+        f"source {shlex.quote(str(ROOT / 'scripts/radio/radio_persona.sh'))}\n"
+        "_radio_host_mode() { printf '%s' main; }\n"
+        f"{env_prefix} _radio_output_rules 100 200\n"
+    )
+
+
+def test_radio_rules_require_connected_talk_by_default():
+    rules = _radio_rules()
+    assert "【最重要・話の流れ】" in rules
+    assert "つなぐために理由や結果を作らないこと" in rules
+    # 制御マーカーと出力構造の指示より前に置く。
+    assert rules.index("【最重要・話の流れ】") < rules.index("【出力構造】")
+
+
+def test_radio_flow_rule_can_be_disabled_without_changing_other_rules():
+    rules = _radio_rules()
+    disabled = _radio_rules("RADIO_FLOW_RULE_ENABLED=0")
+    assert "【最重要・話の流れ】" not in disabled
+    removed = [line for line in rules.splitlines() if line not in disabled.splitlines()]
+    assert removed[0].startswith("- 【最重要・話の流れ】")
+    assert [line for line in rules.splitlines() if line not in removed] == disabled.splitlines()
