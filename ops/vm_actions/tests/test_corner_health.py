@@ -75,6 +75,13 @@ def deadline_incident_document():
             "decision_x": -3.0,
             "deadline_y": 3.38,
             "decision_had_safety_override": True,
+            "decision_risk_top_y_after_drop": 3.61,
+            "decision_top_y_after_drop": 3.2,
+            "decision_motion_margin": 0.125,
+            "settle_fast_drop": True,
+            "settle_awake": 3,
+            "settle_max_speed": 42.125,
+            "merge_opportunity_outcome": "selected",
             "actual_new_piece": {"type": 11, "x": -3.0, "y": 2.43, "r": 0.982, "top_y": 3.412},
             "chosen_estimate": {"x": -3.0, "landing_y": 2.43, "top_y": 3.412, "support_index": 0},
             "best_lower_alternative": {"x": -2.0, "landing_y": -4.8, "top_y": -3.8, "support_index": 0},
@@ -1564,6 +1571,10 @@ class RunTests(unittest.TestCase):
         incident = decode_deadline_incident(line.removeprefix("soren deadline incident: "))
         self.assertEqual(incident["incident_id"], "soren-deadline-69d90dc41dd10d885616")
         self.assertEqual(incident["curr_pieces"][1], [1, 11, -3.0, 2.43, 0.982])
+        self.assertEqual(incident["decision_risk_top_y_after_drop"], 3.61)
+        self.assertEqual(incident["settle_fast_drop"], True)
+        self.assertEqual(incident["settle_awake"], 3)
+        self.assertEqual(incident["merge_opportunity_outcome"], "selected")
 
     def test_snapshot_log_includes_fixed_prepare_stage(self):
         path = self._write(base_document(states={
