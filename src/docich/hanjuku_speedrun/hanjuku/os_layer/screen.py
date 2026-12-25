@@ -1928,11 +1928,11 @@ def egg_reel_moving(screen):
     the three rows is usually cut by an edge. The edge also takes a name's
     voicing marks (ぼーぼーどり reads ほーほーとり), so one named monster with
     another label 16 px away is enough. No dialogue is laid out like that.
+    A box at the resting heights is a settled menu, complete or not.
     """
     ys = {line.y: _egg_choice_row(line) for line in screen.menu_rows
           if line.y >= 160 and len(line.spans()) == 1 and line.spans()[0][0] == 176}
-    return (any(name and (y - 16 in ys or y + 16 in ys) for y, name in ys.items())
-            and not egg_choice_names(screen))
+    return any(name and y % 16 and (y - 16 in ys or y + 16 in ys) for y, name in ys.items())
 
 
 def egg_choice_names(screen):

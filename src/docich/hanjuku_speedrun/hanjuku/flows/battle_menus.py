@@ -4707,23 +4707,33 @@ def _moving_reel_stop(screen, mem, battle):
     """
     actor = _egg_choice_actor(screen, battle)
     flow = mem.get('egg_choice') or {}
-    if not (flow.get('mode') == 'slot'
-            or egg_memory.egg_type(mem, actor) == 'スロットエッグ'
-            or (general_profile(actor) or {}).get('egg_type') == 'スロット'
-            or int(flow.get('rising') or 0) >= EGG_CHOICE_RISING_LOOKS):
+    seen_type = egg_memory.egg_type(mem, actor)
+    if flow.get('mode') != 'slot' and (
+            seen_type != 'スロットエッグ' if seen_type else
+            (general_profile(actor) or {}).get('egg_type') != 'スロット'
+            and int(flow.get('rising') or 0) < EGG_CHOICE_RISING_LOOKS):
         return None
     _summon_scene(mem)
     if flow.get('mode') != 'slot':
         flow = mem['egg_choice'] = {'names': [], 'mode': 'slot', 'selected': 0, 'wait': 0}
+    rows = [[line.y, line.text] for line in screen.menu_rows if line.spans()]
+    moved, flow['rows'] = flow.get('rows') != rows, rows
     if flow['selected']:
         flow['wait'] += 1
         if flow['wait'] < SLOT_STOP_LOOKS:
+            return []
+        if flow['selected'] >= 2 and not moved:
+            # Stopped, and showing its result: an A here is not a stop.
+            if not flow.get('held'):
+                flow['held'] = True
+                _record(mem, 'egg_choice_unconfirmed', observed_metric={'rows': rows},
+                        reason='停止を2回要求した後、候補欄が動いていないため、召喚成功とせず保留')
             return []
     flow['selected'] += 1
     flow['wait'] = 0
     _record(mem, 'egg_choice_select', **_battle_labels(battle if isinstance(battle, dict) else {}),
             observed_metric={'mode': 'slot', 'moving': True, 'press': flow['selected'],
-                             'rows': [line.y for line in screen.menu_rows if line.spans()]},
+                             'rows': rows},
             resulting_event='slot_stop_requested_not_yet_confirmed',
             reason='スロットの候補が流れている途中の欄と確認し、Aで停止を要求。流れ続ける間は間隔を空けて押し直す')
     return [pad('a')]

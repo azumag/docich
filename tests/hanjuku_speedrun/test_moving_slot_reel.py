@@ -23,11 +23,17 @@ def reel(shift=0):
     return Frame(256, 224, bytes(rgb))
 
 
-@pytest.mark.parametrize('shift', range(16))
-def test_the_candidate_box_is_read_at_every_height(shift):
+@pytest.mark.parametrize('shift', [n for n in range(16) if n != 8])
+def test_the_candidate_box_is_read_between_the_resting_heights(shift):
     screen = parse(reel(shift))
     assert screen.kind == 'egg_choice_menu'
-    assert egg_reel_moving(screen) or egg_choice_names(screen)
+    assert egg_reel_moving(screen) and not egg_choice_names(screen)
+
+
+def test_an_unread_row_at_the_resting_heights_is_not_a_moving_reel():
+    screen = parse(reel(8))   # y=176/192/208, the first name without its marks
+    assert not egg_reel_moving(screen)
+    assert screen.kind != 'egg_choice_menu'
 
 
 def test_a_known_slot_general_stops_it_at_once_and_keeps_pressing():
@@ -50,3 +56,17 @@ def test_the_bot_presses_a_on_the_real_frame():
         'ally': 'エピィ', 'enemy': 'ガスパチョ', 'summon_scene': True}}})
     assert state['screen_kind'] == 'egg_choice_menu'
     assert actions == [policy.pad('a')]
+
+
+def test_a_reel_that_no_longer_moves_gets_no_third_press():
+    mem = {'battle': {'ally': 'エピィ'}}
+    sent = [policy.egg_choice_step(parse(reel()), mem) for _ in range(16)]
+    assert sum(bool(actions) for actions in sent) == 2
+    assert mem['_records'][-1]['decision'] == 'egg_choice_unconfirmed'
+
+
+def test_a_general_seen_with_an_elabel_egg_is_never_stopped_as_a_slot():
+    mem = {'battle': {'ally': 'エピィ'}, 'egg_types': {'エピィ': 'エラベルエッグ'},
+           'egg_choice': {'mode': 'rising', 'rising': 3}}
+    policy.egg_choice_step(parse(reel()), mem)
+    assert mem['egg_choice']['mode'] == 'rising'
