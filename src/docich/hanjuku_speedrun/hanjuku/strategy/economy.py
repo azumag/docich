@@ -1068,6 +1068,13 @@ def _serving_headcount(mem):
 
 def _recruit_target(mem):
     target, cap = _uncapped_recruit_target(mem), _speedrun_general_cap(mem)
+    if target is not None:
+        # The country holds 32, those not yet arrived or located included. g1841
+        # 14-7 2026-12-25: 31 counted, 28 of them placed, and four hires planned.
+        from docich.hanjuku_speedrun.hanjuku.os_layer.roster import MAX_GENERALS
+        country, here = _recruit_headcount(mem)[0], _serving_headcount(mem)[0]
+        if type(country) is int and type(here) is int and here < country:
+            target = min(target, here + MAX_GENERALS - country)
     if target is None or cap is None:
         return target
     # The generals held back for their eggs never march, so they are hired for
