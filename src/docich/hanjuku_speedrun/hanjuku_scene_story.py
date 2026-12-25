@@ -101,6 +101,9 @@ def points(facts, state, story, finished):
     from docich.hanjuku_speedrun import hanjuku_chart as chart
     policy = state.get('policy') or {}
     boss = chart.BOSSES.get(policy.get('chapter'))
+    form = policy.get('final_boss_form')
+    if policy.get('chapter') == 12 and isinstance(form, dict):
+        boss = form.get('form') or boss             # クーモン is only its first form
     kinds = {value['kind'] for value in facts}
     out, hp, label = [], {}, None
     row = None

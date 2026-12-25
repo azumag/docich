@@ -134,3 +134,18 @@ def test_the_roster_walk_reads_a_page_a_look(monkeypatch, target, looks_max):
     assert look <= looks_max
     if target == 'いない':
         assert mem['general_jump_skip'][target]['absent'] is True
+
+
+@pytest.mark.parametrize('hand, button', [('レオンハルト', 'up'), ('ビーツ', None)])
+def test_a_general_one_row_away_is_not_paged_past(monkeypatch, hand, button):
+    """g1841 2026-12-25 23:39:06: ビーツ stood right above the hand."""
+    rows = ['ビーツ', 'レオンハルト', 'カイン', 'サフラン']
+    monkeypatch.setattr(map_flow, '_global_roster_text', lambda screen: True)
+    monkeypatch.setattr(map_flow, '_options',
+                        lambda screen: [(168, 55 + 16 * i, n) for i, n in enumerate(rows)])
+    mem = memory()
+    mem['general_jump'] = {'general': 'ビーツ', 'phase': 'list', 'age': 0, 'total': 0, 'scrolls': 30}
+    screen = Screen([], (146, 65, 166, 78), '', kind='general_list')
+    screen.selected = hand
+    actions = map_flow.general_jump_step(screen, mem, None)
+    assert [a['buttons'] for a in actions] == [[button or 'select']]
