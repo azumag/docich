@@ -346,6 +346,9 @@ def _finish_event_merchant_exit(mem, shop, header):
 
 
 MERCHANT_SCAN_PRESS_LIMIT = 48
+MERCHANT_WINDOW_ROWS = 8     # every one of 70 recorded catalogues had exactly eight cards
+MERCHANT_PARTIAL_LOOKS = 2   # looks given to a window that is still being drawn
+MERCHANT_CHAIN_STEPS = 4     # the farthest row of eight, going the short way round
 
 
 def _merchant_visible_rows(screen):
@@ -383,7 +386,8 @@ def _merchant_steps(button, rows):
     return actions
 
 
-def _merchant_buy_actions(screen, shop, name, price, rows, listed, gold, button=None):
+def _merchant_buy_actions(screen, shop, name, price, rows, listed, gold, button=None,
+                          wrap=False):
     """Cursor steps, the card's A and the おいくつ A in one look, or None.
 
     The digit editor shows count x price before anything is paid, so a wrong
@@ -395,7 +399,9 @@ def _merchant_buy_actions(screen, shop, name, price, rows, listed, gold, button=
     steps = []
     if button is not None:
         count = _merchant_visible_distance(screen, name, rows)
-        if (count > _merchant_batch() or name not in [row[1] for row in rows]
+        if wrap:
+            count = len(rows) - count
+        if (count > MERCHANT_CHAIN_STEPS or name not in [row[1] for row in rows]
                 or list(listed.values()).count(price) != 1):
             return None
         for _ in range(count):
@@ -435,6 +441,21 @@ def _merchant_listing_scan_step(shop, rows, screen):
     """
     if not isinstance(shop, dict) or shop.get('listing_scan_complete') is True:
         return None
+    if _merchant_batch() > 1:
+        # Every catalogue is one window, so reading it needs no cursor walk
+        # (owner 2026-12-25: the hand went round the list before each purchase).
+        names = [name for _, name, _ in rows]
+        if (len(set(names)) == len(names) == MERCHANT_WINDOW_ROWS
+                and all(name in ALL_CARD_NAMES for name in names)):
+            shop['listing_scan'] = {'order': names, 'seen': {name: price for _, name, price in rows},
+                                    'complete': True, 'no_scroll_wrap': True}
+            shop.pop('partial_looks', None)
+            shop['listing_scan_complete'] = True
+            return None
+        looks = int(shop.get('partial_looks') or 0)
+        if 0 < len(rows) < MERCHANT_WINDOW_ROWS and looks < MERCHANT_PARTIAL_LOOKS:
+            shop['partial_looks'] = looks + 1
+            return []
     existing_scan = shop.get('listing_scan') if isinstance(shop.get('listing_scan'), dict) else None
     if existing_scan is None and len(rows) < 8:
         # Eight rows fill the merchant window. Fewer rows are already the
@@ -730,7 +751,14 @@ def shop_step(screen: Screen, mem):
                 if chained is not None:
                     return chained
                 return _merchant_steps(move['buttons'][0], _merchant_visible_distance(screen, name, rows))
-            return [move]           # the wrap over the end stays a single, watched step
+            if move.get('buttons') in (['up'], ['down']):
+                # The short way over the end. A step the list ignored opens a
+                # row with another price; the quote check leaves it unpaid.
+                chained = _merchant_buy_actions(screen, shop, name, price, rows, listed, gold,
+                                                move['buttons'][0], wrap=True)
+                if chained is not None:
+                    return chained
+            return [move]           # otherwise the wrap stays a single, watched step
         if move is None:
             scanned_move = _scanned_merchant_move(screen, shop, name, rows)
             if scanned_move is not None:

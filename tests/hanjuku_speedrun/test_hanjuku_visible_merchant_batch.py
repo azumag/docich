@@ -262,4 +262,27 @@ def test_the_speedrun_reads_and_reaches_the_row_in_batches(monkeypatch):
     mem['shop'].pop('listing_scan_complete', None)
     looks, row = _drive(mem, monkeypatch)
     assert row == len(NAMES) - 1
-    assert looks <= 6
+    assert looks == 1          # no walk through the list first (v2299)
+
+
+@pytest.mark.parametrize('index', range(1, len(NAMES)))
+def test_the_hand_goes_straight_to_the_card_the_short_way(monkeypatch, index):
+    monkeypatch.setenv('DOCICH_HANJUKU_RTA_CHART', '1')
+    mem = memory(NAMES[index])
+    mem['shop'].pop('listing_scan_complete', None)
+    pads = [a['buttons'][0] for a in shop_step(native(0), mem) if a['type'] == 'pad']
+    expected = ['down'] * index if index <= 4 else ['up'] * (len(NAMES) - index)
+    assert pads == expected + ['a', 'a']
+
+
+def test_a_half_drawn_list_is_read_again_before_it_counts_as_the_catalogue(monkeypatch):
+    monkeypatch.setenv('DOCICH_HANJUKU_RTA_CHART', '1')
+    from docich.hanjuku_speedrun.hanjuku.flows import shop as flow
+    full = flow._merchant_visible_rows(native(0))
+    monkeypatch.setattr(flow, '_merchant_visible_rows', lambda screen: full[:3])
+    mem = memory()
+    mem['shop'].pop('listing_scan_complete', None)
+    assert [shop_step(native(0), mem) for _ in range(2)] == [[], []]
+    monkeypatch.setattr(flow, '_merchant_visible_rows', lambda screen: full)
+    assert shop_step(native(0), mem)
+    assert mem['shop']['listing_scan_complete'] is True
