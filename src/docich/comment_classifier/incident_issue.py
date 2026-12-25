@@ -181,6 +181,12 @@ def _replace_schemeless_urls(value: str) -> str:
         if not path:
             return "<url>"
         pos = match.start() - 1
+        # The host match of a scheme-relative URL excludes its leading "//".
+        # Look through that fixed prefix when deciding whether the URL itself
+        # was bracketed; otherwise the closing bracket looks like URL text and
+        # prose after it is eaten.
+        if match.start() >= 2 and value[match.start() - 2:match.start()] == "//":
+            pos -= 2
         while pos >= 0 and value[pos].isspace():
             pos -= 1
         # Without a visible opening bracket, a closing bracket may belong to
