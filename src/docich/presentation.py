@@ -240,7 +240,30 @@ REPROJECT_RESET_AFTER_S = 10.0
 # extents, so the projection no longer matches the broadcast rectangle and
 # the post-deploy realign fails closed with exit 24 (docich#4051). Force the
 # decoration off after launch instead of trusting the launch-time request.
-MOTIF_HINTS_DECORATIONS_OFF = "2, 0, 0, 0, 0"
+#
+# The property must carry the type _MOTIF_WM_HINTS. ``xprop -f ... 32c`` stores
+# it as CARDINAL, which Xfwm4 does not accept: on 2026-12-25 the title bar stayed
+# on the broadcast although the hint was set, and went away without a remap once
+# the type was right. Xlib exits its process on a vanished window, hence the
+# separate interpreter.
+MOTIF_HINTS_SCRIPT = """
+import ctypes, sys
+x = ctypes.CDLL('libX11.so.6')
+x.XOpenDisplay.restype = ctypes.c_void_p
+x.XInternAtom.restype = ctypes.c_ulong
+display = x.XOpenDisplay(None)
+if not display:
+    sys.exit(1)
+display = ctypes.c_void_p(display)
+window = ctypes.c_ulong(int(sys.argv[1]))
+atom = ctypes.c_ulong(x.XInternAtom(display, b'_MOTIF_WM_HINTS', 0))
+hints = (ctypes.c_ulong * 5)(2, 0, 0, 0, 0)
+x.XDeleteProperty(display, window, atom)
+x.XChangeProperty(display, window, atom, atom, 32, 0, ctypes.byref(hints), 5)
+x.XSync(display, 0)
+"""
+# The window manager can start (or restart) after the player did.
+DECORATION_RECHECK_S = 30.0
 UNDECORATE_WAIT_S = 2.0
 UNDECORATE_POLL_S = 0.1
 
@@ -287,19 +310,12 @@ def _undecorate_window(window_id, env, x, y):
     """Force decorations off and move the window to (x, y). Best effort."""
     try:
         subprocess.run(
-            ['xprop', '-id', window_id, '-f', '_MOTIF_WM_HINTS', '32c',
-             '-set', '_MOTIF_WM_HINTS', MOTIF_HINTS_DECORATIONS_OFF],
+            [sys.executable, '-c', MOTIF_HINTS_SCRIPT, window_id],
             env=env, check=True, stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL, timeout=3)
-        subprocess.run(['xdotool', 'windowunmap', window_id],
-                       env=env, check=True, stdout=subprocess.DEVNULL,
-                       stderr=subprocess.DEVNULL, timeout=3)
-        subprocess.run(['xdotool', 'windowmap', window_id],
-                       env=env, check=True, stdout=subprocess.DEVNULL,
-                       stderr=subprocess.DEVNULL, timeout=3)
-        # Give the window manager a moment to re-read the hint on remap
-        # before placing the now undecorated client area.
-        time.sleep(0.2)
+            stderr=subprocess.DEVNULL, timeout=5)
+        # Give the window manager a moment to drop the frame before placing
+        # the now undecorated client area.
+        time.sleep(0.5)
         subprocess.run(
             ['xdotool', 'windowmove', '--sync', window_id, str(x), str(y)],
             env=env, check=True, stdout=subprocess.DEVNULL,
@@ -586,6 +602,7 @@ def main(argv=None) -> int:
             )
             raise RuntimeError('native game viewer did not appear')
         output_env = dict(os.environ, DISPLAY=args.display)
+        player_x = [args.x]             # where the last projection was placed
         if args.sdl_software_render or args.projection_sdl_software_render:
             output_env.update(SDL_SOFTWARE_RENDER_ENV)
 
@@ -641,6 +658,7 @@ def main(argv=None) -> int:
             # the projection after an output-display recreation (#4051).
             projection_window_id = _ensure_projection_undecorated(
                 args.title, output_env, player_left, args.y, process=process)
+            player_x[0] = player_left
             if require_window and (not projection_window_id
                                    or process.poll() is not None):
                 if process.poll() is None:
@@ -664,7 +682,13 @@ def main(argv=None) -> int:
                                      interval_s=args.reproject_interval_sec)
                      if (args.reproject_on_player_loss and args.runtime_state) else None)
         player_alive_since = time.monotonic()
+        decoration_checked_at = player_alive_since
         while all(process.poll() is None for process in watched):
+            if (time.monotonic() - decoration_checked_at >= DECORATION_RECHECK_S
+                    and player.poll() is None):
+                decoration_checked_at = time.monotonic()
+                _ensure_projection_undecorated(
+                    args.title, output_env, player_x[0], args.y, process=player)
             if args.runtime_state and player.poll() is not None and not projection_failed:
                 _write_state(args.runtime_state, status='presentation_failed',
                              display=f':{number}', window=window, width=width, height=height,
