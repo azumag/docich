@@ -1,7 +1,7 @@
 /** Site-independent, visible-information-only Tsuitate move selection. */
 // Keep src/docich/tsuitate_brain_changelog.json contiguous: the broadcast
 // corner speaks only complete reviewed version-to-version strategy summaries.
-export const BRAIN_VERSION = "tsuitate-brain-v45";
+export const BRAIN_VERSION = "tsuitate-brain-v46";
 const ROLES = new Set(["P", "L", "N", "S", "G", "B", "R", "K", "+P", "+L", "+N", "+S", "+B", "+R"]);
 const HAND_ROLES = ["P", "L", "N", "S", "G", "B", "R"];
 const HAND_LIMITS = { P: 18, L: 4, N: 4, S: 4, G: 4, B: 2, R: 2 };
@@ -406,6 +406,36 @@ function shortRayRetries(observation, candidates, rejected, forbidden) {
   }
   return candidates.filter((candidate) => !forbidden.has(candidate.usi)
     && adjacent.has(candidate.usi.replace(/\+$/, "")));
+}
+
+function shortRayPrefixOfRejected(observation, candidates, rejected, selected) {
+  if (observation.inCheck !== true || !selected || selected.usi[1] === "*") return false;
+  const kings = observation.pieces.filter((piece) => piece.role === "K");
+  if (kings.length !== 1) return false;
+  const king = kings[0].square;
+  const forward = observation.color === "b" ? -1 : 1;
+  const from = selected.usi.slice(0, 2);
+  const to = selected.usi.slice(2, 4);
+  const stepX = file(to) - file(from);
+  const stepY = rank(to) - rank(from);
+  if (Math.max(Math.abs(stepX), Math.abs(stepY)) !== 1) return false;
+  const kingDx = file(from) - file(king);
+  const kingDy = rank(from) - rank(king);
+  if (kingDx === 0 || kingDy === 0 || Math.abs(kingDx) === Math.abs(kingDy)) return false;
+  for (const move of rejected) {
+    if (move[1] === "*") continue;
+    const rejectedCandidate = candidates.find((candidate) => candidate.usi === move);
+    if (!rejectedCandidate || rejectedCandidate.usi.slice(0, 2) !== from) continue;
+    const rejectedTo = rejectedCandidate.usi.slice(2, 4);
+    const dx = file(rejectedTo) - file(from);
+    const dy = rank(rejectedTo) - rank(from);
+    const distance = Math.max(Math.abs(dx), Math.abs(dy));
+    if (distance < 2 || Math.sign(dx) !== stepX || Math.sign(dy) !== stepY) continue;
+    if (!movement(selected.role, forward, false).rays
+      .some(([x, y]) => dx === x * distance && dy === y * distance)) continue;
+    return true;
+  }
+  return false;
 }
 
 
@@ -1064,8 +1094,12 @@ export function chooseMove(rawObservation, { profile = LINEAR_PROFILE, seed = ""
       }));
       const minimumCombinedRisk = Math.min(...fallbackRisk.map((entry) =>
         entry.exposure + KING_ESCAPE_HYPOTHESIS_RISK_WEIGHT * entry.hypothesisRisk));
-      const keepOriginalResponse = selected.coverage.fraction >= FINAL_LOW_COVERAGE_BASE_THRESHOLD
-    && minimumCombinedRisk >= FINAL_LOW_RISK_FALLBACK_LIMIT;
+      const fullyCoveredFallback = fallbackRisk.some((entry) => entry.hypothesisRisk === 0
+        && entry.exposure < ESCAPE_EXPOSURE_LIMIT);
+      const selectedShortRayRetry = shortRayPrefixOfRejected(observation, generated, rejected, selected);
+      const keepOriginalResponse = selectedShortRayRetry
+        || (selected.coverage.fraction >= FINAL_LOW_COVERAGE_BASE_THRESHOLD
+          && minimumCombinedRisk >= FINAL_LOW_RISK_FALLBACK_LIMIT && !fullyCoveredFallback);
       if (!keepOriginalResponse && Math.min(...fallbackRisk.map((entry) => entry.exposure)) < ESCAPE_EXPOSURE_LIMIT) {
         const rankedFallback = fallbackRisk.sort((a, b) => b.evidenceCapture - a.evidenceCapture
           || ((a.exposure + KING_ESCAPE_HYPOTHESIS_RISK_WEIGHT * a.hypothesisRisk)
