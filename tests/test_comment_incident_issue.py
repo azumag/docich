@@ -183,6 +183,15 @@ def test_handles_with_punctuation_and_schemeless_urls_are_masked():
     assert "www.example.com" not in parenthesized
     assert "画面が固まった" in parenthesized
 
+    balanced = ii.reports([row("画面 (www.example.com/a(b/secret.txt)c)画面が固まった")],
+                          source="twitch", now=1_800_000_000, text_mode="redacted")[0].body
+    assert "secret.txt" not in balanced
+    assert "画面が固まった" in balanced
+
+    unbalanced = ii.reports([row("画面 www.example.com/a)secret.txt")],
+                            source="twitch", now=1_800_000_000, text_mode="redacted")[0].body
+    assert "secret.txt" not in unbalanced
+
 
 def test_safe_body_omits_unscanned_commit_subjects():
     report = ii.reports([row("画面が固まった")], source="twitch",

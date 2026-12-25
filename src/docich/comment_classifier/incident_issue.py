@@ -130,16 +130,53 @@ _JOINED_SECRET_KEY = re.compile(
 )
 
 
+# Viewer text is quoted by default, so schemeless host references must not
+# bypass the URL mask merely because they omit "scheme://".  The path is matched
+# broadly and then split by bracket balance so "(", ")" or Japanese brackets in
+# the URL itself do not either leak the rest of the path or swallow the report.
+_SCHEMELESS_URL = re.compile(
+    r"(?i)(?<![@\w＠])(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+"
+    r"(?:com|net|org|jp|io|ai|dev|co|tv|me|info|biz)(?![a-z0-9-])"
+    r"(?::\d{1,5})?(?P<path>/[^\s\"']*)?"
+)
+_URL_OPENERS = "([{<（［｛＜「『"
+_URL_CLOSERS = ")]}>）］｝＞」』"
+
+
+def _replace_schemeless_urls(value: str) -> str:
+    """Mask schemeless URLs without eating text after an enclosing bracket."""
+    def replace(match):
+        whole = match.group(0)
+        path = match.group("path")
+        if not path:
+            return "<url>"
+        pos = match.start() - 1
+        while pos >= 0 and value[pos].isspace():
+            pos -= 1
+        # Without a visible opening bracket, a closing bracket may belong to
+        # the URL.  Mask the whole token rather than guessing and leaking a
+        # sensitive filename.  Inside brackets, use balance to preserve text
+        # after the closing bracket while still masking balanced path parts.
+        if pos < 0 or value[pos] not in _URL_OPENERS:
+            return "<url>"
+        depth = 0
+        path_start = len(whole) - len(path)
+        for index in range(path_start, len(whole)):
+            ch = whole[index]
+            if ch in _URL_OPENERS:
+                depth += 1
+            elif ch in _URL_CLOSERS:
+                if depth == 0:
+                    return "<url>" + whole[index:]
+                depth -= 1
+        return "<url>"
+
+    return _SCHEMELESS_URL.sub(replace, value)
+
+
 _CONTACTS = (
     (re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+"), "<mail>"),
     (re.compile(r"(?<!\d)(?:\+81[- ]?|0)\d{1,4}[- ]?\d{1,4}[- ]?\d{3,4}(?!\d)"), "<phone>"),
-    # Viewer text is quoted by default, so schemeless host references must not
-    # bypass the URL mask merely because they omit "scheme://".  Apply this
-    # before handle masking so a handle inside a URL path cannot break the URL
-    # match and leave its host visible.
-    (re.compile(r"(?i)(?<![@\w＠])(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+"
-                r"(?:com|net|org|jp|io|ai|dev|co|tv|me|info|biz)(?![a-z0-9-])"
-                r"(?::\d{1,5})?(?:/[^\s\"'<>()\[\]{}]*)?"), "<url>"),
     # Handles commonly contain '-' or '.'.  Keep terminal punctuation outside
     # the mask while still hiding the whole handle.
     (re.compile(r"[@＠][\w](?:[\w.-]*[\w])?"), "@<user>"),
@@ -211,6 +248,7 @@ def _redacted(text: str, user: object = None) -> str:
         value = re.sub(re.escape(user.strip()), "<user>", value, flags=re.IGNORECASE)
     value = _JOINED_SECRET_KEY.sub(" ", value)
     value = "\n".join(redact_log_detail(line) for line in value.splitlines())
+    value = _replace_schemeless_urls(value)
     for pattern, label in _CONTACTS:
         value = pattern.sub(label, value)
     value = "".join(ch for ch in value
