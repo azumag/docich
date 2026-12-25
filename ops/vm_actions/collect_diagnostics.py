@@ -689,10 +689,17 @@ SOREN_DEADLINE_INCIDENT_ID_RE = re.compile(r"soren-deadline-[0-9a-f]{8,64}\Z")
 SOREN_RESIDUAL_TIMEOUT_SECONDS = 8
 SOREN_RESIDUAL_OUTPUT_MAX_BYTES = 32768
 SOREN_RESIDUAL_STAT_KEYS = ("n", "mean", "median", "p90", "max")
-SOREN_RESIDUAL_OVERALL_MEASURES = ("collider", "bbox", "risk_collider")
-SOREN_RESIDUAL_TYPE_MEASURES = ("collider", "bbox")
+SOREN_RESIDUAL_OVERALL_MEASURES = ("center", "collider", "bbox", "risk_collider")
+SOREN_RESIDUAL_TYPE_MEASURES = ("center", "collider", "bbox")
+SOREN_RESIDUAL_GROUP_MEASURES = ("center", "collider")
+SOREN_RESIDUAL_GROUPS = {
+    "by_fast_drop": ("true", "false"),
+    "by_crowding": ("sparse", "mid", "crowded"),
+    "by_lane": ("edge", "center"),
+}
 SOREN_RESIDUAL_SKIP_REASONS = frozenset({
     "missing_prediction", "no_added_piece", "merged_on_contact", "ambiguous_added_piece",
+    "observation_in_motion",
 })
 SOREN_RESIDUAL_MAX_TYPES = 20
 
@@ -1008,6 +1015,26 @@ def _project_soren_landing_residuals(data):
             result["by_type"] = by_type
         if truncated:
             result["by_type_truncated"] = True
+
+    for group_name, labels in SOREN_RESIDUAL_GROUPS.items():
+        group_raw = data.get(group_name)
+        if not isinstance(group_raw, dict):
+            continue
+        projected_group = {}
+        truncated = set(group_raw) - set(labels)
+        for label in labels:
+            if label not in group_raw:
+                continue
+            projected = _project_soren_residual_measurements(
+                group_raw.get(label), SOREN_RESIDUAL_GROUP_MEASURES)
+            if projected is None:
+                truncated.add(label)
+                continue
+            projected_group[label] = projected
+        if projected_group:
+            result[group_name] = projected_group
+        if truncated:
+            result[f"{group_name}_truncated"] = True
     return result
 
 

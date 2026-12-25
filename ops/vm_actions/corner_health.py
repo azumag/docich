@@ -786,6 +786,64 @@ def _residual_finite(value, limit=1000.0):
     return round(float(number), 4)
 
 
+def _residual_n_median(stats, measure):
+    if not isinstance(stats, dict):
+        return None
+    measure_stats = stats.get(measure)
+    if not isinstance(measure_stats, dict):
+        return None
+    n = measure_stats.get("n")
+    median = _residual_finite(measure_stats.get("median"))
+    if type(n) is not int or not 0 <= n <= 1_000_000 or median is None:
+        return None
+    return f"{n}/{median}"
+
+
+def _soren_residual_breakdown(value):
+    """Compact fixed numeric residual decomposition for public monitor logs."""
+    parts = []
+    overall = value.get("overall")
+    center = _residual_n_median(overall, "center") if isinstance(overall, dict) else None
+    if center:
+        parts.append(f"center={center}")
+
+    by_type = value.get("by_type")
+    type_parts = []
+    if isinstance(by_type, dict):
+        rows = []
+        for type_name, stats in by_type.items():
+            if not isinstance(type_name, str) or not type_name.isdigit():
+                continue
+            summary = _residual_n_median(stats, "collider")
+            if summary is None:
+                continue
+            n = int(summary.split("/", 1)[0])
+            rows.append((-n, type_name, summary))
+        for _n, type_name, summary in sorted(rows)[:6]:
+            type_parts.append(f"{type_name}:{summary}")
+        omitted = len(rows) - len(type_parts)
+        if omitted > 0:
+            type_parts.append(f"+{omitted}")
+    if type_parts:
+        parts.append("types_collider=" + ",".join(type_parts))
+
+    for source, label, order in (
+            ("by_fast_drop", "fast_center", ("true", "false")),
+            ("by_crowding", "crowd_center", ("sparse", "mid", "crowded")),
+            ("by_lane", "lane_center", ("edge", "center"))):
+        group = value.get(source)
+        if not isinstance(group, dict):
+            continue
+        values = []
+        for key in order:
+            summary = _residual_n_median(group.get(key), "center")
+            if summary is not None:
+                values.append(f"{key}:{summary}")
+        if values:
+            parts.append(label + "=" + ",".join(values))
+    return " ".join(parts)
+
+
 def _soren_residual_fields(value):
     """Fixed overall residual summary from the collector's numeric projection."""
     if not isinstance(value, dict):
@@ -816,6 +874,9 @@ def _soren_residual_fields(value):
     age = value.get("history_age_sec")
     if type(age) is int and 0 <= age <= 30 * 86400:
         fields["soren_residual_history_age_sec"] = age
+    breakdown = _soren_residual_breakdown(value)
+    if breakdown:
+        fields["soren_residual_breakdown"] = breakdown
     return fields
 
 
@@ -1792,6 +1853,8 @@ def run(
             log(f"host metrics sampler: {snapshot['host_metrics_sampler']}")
         if "stream_history" in snapshot:
             log(f"stream history snapshot: {snapshot['stream_history']}")
+        if "soren_residual_breakdown" in snapshot:
+            log(f"soren residual breakdown: {snapshot['soren_residual_breakdown']}")
         if "deadline_audit_status" in snapshot:
             log(f"soren deadline audit: {snapshot['deadline_audit_status']}")
         if "deadline_incident" in snapshot:

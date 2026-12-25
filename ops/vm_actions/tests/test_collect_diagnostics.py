@@ -37,6 +37,8 @@ def test_soren_landing_residuals_projects_only_fixed_numeric_stats(tmp_path):
     (tmp_path / "game_history" / "latest.jsonl").write_text("{}\n", encoding="utf-8")
     payload = {
         "overall": {
+            "center": {"n": 10, "mean": 0.1, "median": 0.05, "p90": 0.2, "p99": 0.3,
+                       "max": 0.4, "min": -0.1},
             "collider": {"n": 10, "mean": 0.2, "median": 0.1, "p90": 0.4, "p99": 0.5,
                          "max": 0.6, "min": -0.1},
             "bbox": {"n": 10, "mean": 0.3, "median": 0.2, "p90": 0.5, "p99": 0.6,
@@ -45,13 +47,28 @@ def test_soren_landing_residuals_projects_only_fixed_numeric_stats(tmp_path):
                               "max": 0.5, "min": -0.2},
         },
         "by_type": {
-            "11": {"collider": {"n": 3, "mean": 0.2, "median": 0.2, "p90": 0.3, "p99": 0.3,
+            "11": {"center": {"n": 3, "mean": 0.1, "median": 0.1, "p90": 0.2, "p99": 0.2,
+                              "max": 0.2, "min": 0.0},
+                   "collider": {"n": 3, "mean": 0.2, "median": 0.2, "p90": 0.3, "p99": 0.3,
                                 "max": 0.3, "min": 0.1},
                    "bbox": {"n": 3, "mean": 0.4, "median": 0.4, "p90": 0.5, "p99": 0.5,
                             "max": 0.5, "min": 0.3}},
             "bad-key": {"collider": {"n": 1}},
         },
-        "skipped": {"missing_prediction": 2, "future_reason": 3},
+        "by_fast_drop": {
+            "true": {"center": {"n": 2, "mean": -0.1, "median": -0.1, "p90": 0.0,
+                                "p99": 0.0, "max": 0.0, "min": -0.2},
+                     "collider": {"n": 2, "mean": -0.2, "median": -0.2, "p90": -0.1,
+                                  "p99": -0.1, "max": -0.1, "min": -0.3}},
+            "false": {"center": {"n": 8, "mean": 0.1, "median": 0.1, "p90": 0.2,
+                                 "p99": 0.2, "max": 0.2, "min": 0.0}},
+        },
+        "by_crowding": {
+            "crowded": {"center": {"n": 4, "mean": -0.3, "median": -0.3, "p90": -0.1,
+                                   "p99": -0.1, "max": -0.1, "min": -0.4}},
+            "unexpected-private-label": {"center": {"n": 1}},
+        },
+        "skipped": {"missing_prediction": 2, "observation_in_motion": 4, "future_reason": 3},
         "pairs": 15,
         "samples": [{"turn": "DO-NOT-PUBLISH"}],
         "noise_notes": ["DO-NOT-PUBLISH"],
@@ -63,15 +80,24 @@ def test_soren_landing_residuals_projects_only_fixed_numeric_stats(tmp_path):
     assert "soren_landing_residuals" in module._HARD_KEEP
     assert output["status"] == "ok"
     assert output["pairs"] == 15
+    assert output["overall"]["center"] == {
+        "n": 10, "mean": 0.1, "median": 0.05, "p90": 0.2, "max": 0.4}
     assert output["overall"]["collider"] == {
         "n": 10, "mean": 0.2, "median": 0.1, "p90": 0.4, "max": 0.6}
     assert output["overall"]["bbox"]["median"] == 0.2
     assert output["overall"]["risk_collider"]["n"] == 8
+    assert output["by_type"]["11"]["center"]["median"] == 0.1
     assert output["by_type"]["11"]["collider"]["max"] == 0.3
     assert output["by_type_truncated"] is True
-    assert output["skipped"] == {"missing_prediction": 2, "other": 3}
+    assert output["by_fast_drop"]["true"]["center"]["median"] == -0.1
+    assert output["by_fast_drop"]["false"]["center"]["n"] == 8
+    assert output["by_crowding"]["crowded"]["center"]["median"] == -0.3
+    assert output["by_crowding_truncated"] is True
+    assert output["skipped"] == {
+        "missing_prediction": 2, "observation_in_motion": 4, "other": 3}
     rendered = json.dumps(output)
     assert "DO-NOT-PUBLISH" not in rendered
+    assert "unexpected-private-label" not in rendered
     assert "samples" not in rendered
     assert "noise_notes" not in rendered
     assert "p99" not in rendered
