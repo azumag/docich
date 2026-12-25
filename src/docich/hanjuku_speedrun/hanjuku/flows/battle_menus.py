@@ -1113,8 +1113,19 @@ def chain_confirm(step, screen, mem, actions):
     the cursor on the row the run reaches, so its own bookkeeping books the
     choice; ``moves`` go out before that A. Anything but one A puts ``mem``
     back and keeps the plain move.
+
+    A box that did not answer the last press, or that opened with the fight, may
+    drop the move and take the A: グレイ's card was chosen twice in a row and the
+    second A hatched the egg on the first row (g1841 15:46:31 2026-12-25, and
+    キッシュ 15:11:57). There the cursor is seen on the row before the A.
     """
     from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    tick, seen = int(mem.get('tick') or 0), mem.get('command_box_tick')
+    mem['command_box_tick'] = tick
+    cur = mem.get('battle') if isinstance(mem.get('battle'), dict) else {}
+    if (type(seen) is int and 0 < tick - seen <= 2
+            or cur.pop('opening_box_fresh', None) is True):
+        return [], actions
     pads = [a for a in actions or () if isinstance(a, dict) and a.get('type') == 'pad']
     ways = {tuple(a.get('buttons') or ()) for a in pads}
     rows = sorted({line.y for line in screen.menu_rows or ()})

@@ -60,7 +60,7 @@ def test_anything_but_a_keeps_the_plain_move_and_the_memory(second):
         return second
     mem = {'n': 1, 'row': {'x': 1}}
     assert menus.chain_confirm(step, box(), mem, [pad('down')]) == ([], [pad('down')])
-    assert mem == {'n': 1, 'row': {'x': 1}}
+    assert mem == {'n': 1, 'row': {'x': 1}, 'command_box_tick': 0}
 
 
 @pytest.mark.parametrize('screen,moves,flag', [
@@ -69,3 +69,21 @@ def test_anything_but_a_keeps_the_plain_move_and_the_memory(second):
 def test_an_unknown_landing_row_is_looked_at_first(monkeypatch, screen, moves, flag):
     monkeypatch.setenv('DOCICH_HANJUKU_RTA_CHART', flag)
     assert menus.chain_confirm(lambda *_: [pad('a')], screen, {}, moves) == ([], moves)
+
+
+def test_a_box_that_did_not_answer_is_looked_at_before_the_a():
+    """g1841 15:46:31 2026-12-25: the second blind run hatched グレイ's egg instead of playing his card."""
+    mem, step = {'tick': 5}, lambda *_: [pad('a')]
+    assert menus.chain_confirm(step, box(), mem, [pad('down')])[1] == [pad('a')]
+    mem['tick'] = 6
+    assert menus.chain_confirm(step, box(), mem, [pad('down')]) == ([], [pad('down')])
+    mem['tick'] = 20
+    assert menus.chain_confirm(step, box(), mem, [pad('down')])[1] == [pad('a')]
+
+
+def test_the_box_that_opened_with_the_fight_is_looked_at_once():
+    mem = {'tick': 5, 'battle': {'opening_box_fresh': True}}
+    step = lambda *_: [pad('a')]
+    assert menus.chain_confirm(step, box(), mem, [pad('down')]) == ([], [pad('down')])
+    mem['tick'] = 20
+    assert menus.chain_confirm(step, box(), mem, [pad('down')])[1] == [pad('a')]
