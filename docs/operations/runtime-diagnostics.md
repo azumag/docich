@@ -949,7 +949,7 @@ cooldown付き guard（`ops/vm_actions/shared_overlay_memory_guard.py`）が担�
   「再起動後に直近の指標が取得できる」をこの 1 field で確認できる。
   投影は最新 8 点に加えて**直前 boot の最終点を最大 2 点まで必ず含める**。
   再起動後に sampler が窓を埋めても、障害直前の点が隠れないようにするため。
-  さらに `stream_recent` として、最新最大6点の encoder/relay 判別子だけを
+  さらに `stream_recent` として、最新最大15点の encoder/relay 判別子だけを
   positional compact copy で残す。full sampleがhard ceilingで畳まれても、
   さらにsection全体が落ちたomission markerでも、deploy中やviewer報告直前の
   bitrate/fps/speed/drop/txq/retr を読める。

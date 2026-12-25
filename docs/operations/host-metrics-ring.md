@@ -159,9 +159,10 @@ owner-only `diagnostics` に固定 field の投影を追加する。生ログ・
 - `points` は投影した点数（通常は最大 8 + boot 境界で最大 10）、`points_available` は
   保持している点数（最大 240）、`samples_omitted` は headroom compaction または
   hard ceiling 対応で落とした点数。
-- `stream_recent` は最新最大 6 点の encoder/relay 判別子だけを複写した positional
+- `stream_recent` は最新最大 15 点の encoder/relay 判別子だけを複写した positional
   配列（`age_sec` + fixed 9 要素 `stream`）。full sample が hard ceiling で最新 1 点へ
-  畳まれても、deploy中やviewer報告直前の数分を corner monitor から読めるようにする。
+  畳まれても、GitHub scheduler が数分遅れた後でも deploy中やviewer報告直前の
+  quarter-hour を corner monitor から読めるようにする。
   counter は 99999999 で saturating capし、整数化できるfloatはintへ正規化する。
   これは exact counter の代替ではなく、劣化判別用の compact copyである。
 - `down_units` は**inactive または failed** の固定 unit 名だけ。`unknown`（起動直後の
@@ -187,7 +188,7 @@ owner-only `diagnostics` に固定 field の投影を追加する。生ログ・
   分母が 0 の interval は `null`、disk の逆転（カウンタリセット）は 0 に clamp する。
 - 出力は**最新 8 点 + 直前 boot の最終点（最大 2 boot 分）**。再起動後に sampler が
   窓を埋めると「最新 N 点」だけでは障害直前の点が消えるため、boot 境界の最終点を
-  必ず残す。`stream_recent` を含む worst case でも合計 9 KiB 未満に抑える。
+  必ず残す。`stream_recent` を含む worst case でも合計 10 KiB 未満に抑える。
 - 縮小は 2 段ある。compact envelope が hard ceiling 手前の headroom 帯（43 KiB超）に
   入った時は、whole-section drop を避けるため最新 5 点 + boot 境界点へ一度だけ畳む。
   それでも **hard ceiling（56 KiB）** に触れた時は、従来どおり古い点から 1 点ずつ落とす。

@@ -202,6 +202,24 @@ class HardCeilingTests(unittest.TestCase):
         self.assertEqual(stub["status"], "ok")
         self.assertEqual(stub["stream_recent"], stream_recent)
 
+    def test_stream_recent_hard_ceiling_copy_is_capped_at_the_reviewed_window(self):
+        stream_recent = [
+            [(20 - index) * 60, "o", 20, 3600, 15, 13, 1, "o", 7000, 0]
+            for index in range(20)
+        ]
+        host_metrics = {
+            "status": "ok",
+            "samples": [],
+            "stream_recent": stream_recent,
+            "padding": "x" * 60000,
+        }
+        payload = self._assert_bounded(production_scale_payload(
+            host_metrics=host_metrics,
+        ))
+        rows = payload["host_metrics"]["stream_recent"]
+        self.assertEqual(len(rows), self.module.HOST_METRICS_STREAM_RECENT_MAX)
+        self.assertEqual(rows, stream_recent[-self.module.HOST_METRICS_STREAM_RECENT_MAX:])
+
     def test_a_normal_envelope_is_left_alone(self):
         # The guarantee must not fire on the production envelope: measured
         # 50,280 B, it sits under the 56 KiB ceiling and every corner

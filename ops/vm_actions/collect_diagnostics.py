@@ -3237,6 +3237,10 @@ INTERVAL_SEC = 60                 # systemd timer OnCalendar=*:*:00
 MAX_POINTS = 240                  # 4 hours of history
 MAX_BYTES = 256 * 1024
 SAMPLES_MAX = 8
+# Scheduler-backed monitors can arrive several minutes after a viewer report.
+# Keep a compact quarter-hour encoder/relay window without enlarging the full
+# host sample projection.
+HOST_METRICS_STREAM_RECENT_MAX = 15
 STALE_SEC = 3 * INTERVAL_SEC
 SCHEMA_VERSION = 1
 UNIT_ORDER = (
@@ -3932,6 +3936,7 @@ def _collect_host_metrics(home_root=None, now=None):
             "down_units": _host_metrics_down_units(record["units"]),
             "stream": _host_metrics_stream_projection(record),
         })
+    stream_samples = list(samples)
     samples = _host_metrics_trim_samples(samples, SAMPLES_MAX)
 
     newest = records[-1]
@@ -3954,7 +3959,7 @@ def _collect_host_metrics(home_root=None, now=None):
     # gateway_busy/deploy diagnostics gap. This duplicates only fixed numbers
     # and one-letter statuses, never paths or text.
     stream_recent = []
-    for sample in samples[-6:]:
+    for sample in stream_samples[-HOST_METRICS_STREAM_RECENT_MAX:]:
         stream = sample.get("stream")
         if isinstance(stream, list) and len(stream) == 9:
             compact = list(stream)
@@ -22567,7 +22572,7 @@ def _section_omission_stub(key, value):
             stub["runtime"] = runtime_floor
         stream_recent = value.get("stream_recent")
         if isinstance(stream_recent, list):
-            rows = [item for item in stream_recent[-6:]
+            rows = [item for item in stream_recent[-HOST_METRICS_STREAM_RECENT_MAX:]
                     if isinstance(item, list) and len(item) == 10
                     and type(item[0]) is int]
             if rows:

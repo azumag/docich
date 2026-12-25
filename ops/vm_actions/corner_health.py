@@ -42,6 +42,10 @@ DEFAULT_SERVER = "https://github.com"
 EXIT_OK = 0
 EXIT_UNAVAILABLE = 2
 EXIT_PUBLISH_FAILED = 3
+# Keep in sync with collect_diagnostics.HOST_METRICS_STREAM_RECENT_MAX: fifteen one-minute
+# rows cover ordinary GitHub scheduler delay without making the monitor line
+# unbounded.
+STREAM_HISTORY_LIMIT = 15
 
 Runner = Callable[[Sequence[str]], str]
 
@@ -501,7 +505,7 @@ def _stream_history(host_metrics):
     # point on production envelopes.
     recent = host_metrics.get("stream_recent")
     if isinstance(recent, list):
-        for item in reversed(recent[-6:]):
+        for item in reversed(recent[-STREAM_HISTORY_LIMIT:]):
             if not isinstance(item, list) or len(item) != 10:
                 continue
             rendered = _stream_history_entry(item[0], item[1:])
@@ -513,7 +517,7 @@ def _stream_history(host_metrics):
     samples = host_metrics.get("samples")
     if not isinstance(samples, list):
         return ""
-    for sample in reversed(samples[-6:]):
+    for sample in reversed(samples[-STREAM_HISTORY_LIMIT:]):
         if not isinstance(sample, dict):
             continue
         rendered = _stream_history_entry(sample.get("age_sec"), sample.get("stream"))
