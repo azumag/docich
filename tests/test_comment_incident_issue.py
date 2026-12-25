@@ -244,6 +244,12 @@ def test_handles_with_punctuation_and_schemeless_urls_are_masked():
     assert "secret.txt" not in mismatched
     assert "画面が固まった" in mismatched
 
+    numeric_host = ii.reports([row("画面 www.01234567890.com/private")],
+                              source="twitch", now=1_800_000_000, text_mode="redacted")[0].body
+    assert "www.01234567890.com/private" not in numeric_host
+    assert "/private" not in numeric_host
+    assert "<url>" in numeric_host
+
 
 def test_safe_body_omits_unscanned_commit_subjects():
     report = ii.reports([row("画面が固まった")], source="twitch",

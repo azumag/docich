@@ -197,9 +197,11 @@ def _replace_schemeless_urls(value: str) -> str:
 
 _CONTACTS_BEFORE_URL = (
     (re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+"), "<mail>"),
-    (re.compile(r"(?<!\d)(?:\+81[- ]?|0)\d{1,4}[- ]?\d{1,4}[- ]?\d{3,4}(?!\d)"), "<phone>"),
 )
 _CONTACTS_AFTER_URL = (
+    # A digits-only host can look like a phone number.  URL masking therefore
+    # wins first; remaining phone-shaped text is masked here.
+    (re.compile(r"(?<!\d)(?:\+81[- ]?|0)\d{1,4}[- ]?\d{1,4}[- ]?\d{3,4}(?!\d)"), "<phone>"),
     # Handles commonly contain '-' or '.'.  Keep terminal punctuation outside
     # the mask while still hiding the whole handle.
     (re.compile(r"[@＠][\w](?:[\w.-]*[\w])?"), "@<user>"),
