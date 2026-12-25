@@ -1,0 +1,67 @@
+"""A boss met only on the summon menu leaves a fight record (g1841 2026-12-26)."""
+import json
+
+import pytest
+
+from docich.hanjuku_speedrun import hanjuku_commentary as commentary
+from docich.hanjuku_speedrun.hanjuku.flows import battle
+from docich.hanjuku_speedrun.hanjuku.os_layer.screen import EggRow, Screen
+
+
+@pytest.fixture(autouse=True)
+def chart(monkeypatch):
+    monkeypatch.setenv('DOCICH_HANJUKU_RTA_CHART', '1')
+
+
+def seeded(chapter=12):
+    mem = {'chapter': chapter, 'tick': 5, '_records': []}
+    battle._boss_entry_seed(mem, 'ラクレット', 'ボス', 'A:1')
+    return mem
+
+
+def see(mem, foe, hp, ally=('ラクレット', 36)):
+    screen = Screen([], None, '', kind='egg_battle_menu')
+    screen.egg_rows = [EggRow(*ally, 'ally', 191), EggRow(foe, hp, 'enemy', 207)]
+    battle.observe_boss_monster(screen, mem)
+
+
+def rows(mem):
+    return [(r['decision'], r['enemy'], r.get('outcome'), r['observed_metric']['enemy_hp'])
+            for r in mem['_records'] if r['decision'] in ('battle_start', 'battle_result')]
+
+
+def test_one_start_and_the_last_hp_at_the_end():
+    mem = seeded()
+    see(mem, 'ボイルド', 793)
+    see(mem, 'ボイルド', 411, ally=('あけまつ', 478))      # our monster is out
+    see(mem, 'ボイルド', 29, ally=('ラクレット', 18))
+    assert mem['battle']['enemy'] is None                  # no decision input changed
+    battle._close_boss_entry_seed(mem, mem['battle'], 'text', 'test')
+    assert rows(mem) == [('battle_start', 'ボイルド', None, 793),
+                         ('battle_result', 'ボイルド', 'unclassified', 29)]
+
+
+def test_the_next_form_proves_the_one_before_fell():
+    mem = seeded()
+    see(mem, 'クーモン', 90)
+    see(mem, 'スーモン', 1585)
+    assert rows(mem) == [('battle_start', 'クーモン', None, 90), ('battle_result', 'クーモン', 'win', 0),
+                         ('battle_start', 'スーモン', None, 1585)]
+
+
+def test_an_ordinary_summon_is_not_the_boss():
+    mem = seeded()
+    see(mem, 'キングエッグマン', 999)
+    assert not rows(mem)
+
+
+def test_the_clear_reflection_names_the_last_boss(tmp_path):
+    log = [{'decision': 'boss_battle_seeded', 'chapter': 12, 'ally': 'ラクレット', 'castle': 'ボス'},
+           {'decision': 'battle_result', 'chapter': 12, 'outcome': 'win', 'side': 'defense',
+            'ally': 'ピオーネ', 'enemy': 'ソーピニヨン'}]
+    (tmp_path / 'hanjuku_decisions.jsonl').write_text(
+        ''.join(json.dumps({'event': 'decision', **row}, ensure_ascii=False) + '\n' for row in log))
+    (tmp_path / 'hanjuku_bot.json').write_text(json.dumps(
+        {'policy': {'chapter': 12, 'final_boss_form': {'form': 'ボイルド', 'hp': 29}}}))
+    text = commentary.clear_reflection_body(tmp_path)
+    assert 'ラクレット将軍がボイルドを打ち破っています' in text

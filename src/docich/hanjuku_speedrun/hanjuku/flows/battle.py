@@ -2059,6 +2059,7 @@ def _open_battle_record(mem, b, field_soldiers, *, identity=None, candidate=None
             and successor_cards_empty.get('castle') == cur.get('castle')):
         cur['cards_empty_observed'] = True
     if seed_handoff is not None:
+        _record_boss_fight_end(mem, dict(seed_handoff))   # the panel opens a record of its own
         cur['panel'] = 'boss_entry_measured'
         cur['precombat'] = False
         cur['summon_scene'] = True
@@ -3874,6 +3875,61 @@ def _pop_boss_entry_hold_for(mem, general):
     return False
 
 
+def observe_boss_monster(screen, mem):
+    """Keep the fight record of a boss that is met on the summon menu only.
+
+    From chapter 5 on the boss is a monster: no two-general panel is ever
+    drawn, the pre-combat seed is never handed off, and every such fight left
+    neither battle_start nor battle_result (g1841 2026-12-26: beating ボイルド
+    was missing from the clear reflection). Evidence only: the seed keeps
+    ``enemy`` empty, so no battle decision changes.
+    """
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    cur = mem.get('battle')
+    if not rta_chart.enabled() or mem.get('chapter') == 4 or not _is_boss_entry_seed(cur):
+        return
+    rows = getattr(screen, 'egg_rows', None) or ()
+    allies = [r for r in rows if r.side == 'ally']
+    foes = [r for r in rows if r.side == 'enemy' and (
+        r.name in reference.FINAL_BOSS_FORMS or r.name == chart.BOSSES.get(mem.get('chapter') or 0)
+        or reference.is_boss_target(r.name))]
+    if len(foes) != 1 or type(foes[0].hp) is not int:
+        return
+    foe, fight = foes[0], cur.get('boss_fight')
+    own = allies[0].hp if len(allies) == 1 and allies[0].name == cur.get('ally') else None
+    if fight and fight['enemy'] != foe.name:
+        if foe.name not in reference.FINAL_BOSS_FORMS:
+            return
+        # The last boss takes its next form only when the one before it falls.
+        _record_boss_fight_end(mem, cur, 'win')
+        fight = None
+    if not fight:
+        if type(own) is not int or own <= 0:
+            return
+        cur['boss_fight'] = {'enemy': foe.name, 'enemy_hp': foe.hp, 'ally_hp': own}
+        _record(mem, 'battle_start', **_battle_labels(cur), enemy=foe.name, ally=cur.get('ally'),
+                observed_metric={'enemy_hp': foe.hp, 'ally_hp': own, 'panel': 'boss_monster_menu'},
+                enemy_hp=foe.hp, ally_hp=own, castle=cur.get('castle'), side='attack',
+                reason='召喚戦のメニューだけで進むボス戦の、相手の名前とHPを確認')
+        _tally(mem, 'battles_started')
+        return
+    fight['enemy_hp'] = foe.hp
+    if type(own) is int:
+        fight['ally_hp'] = own
+
+
+def _record_boss_fight_end(mem, cur, outcome=None):
+    fight = cur.pop('boss_fight', None)
+    if not isinstance(fight, dict):
+        return
+    outcome = outcome or ('loss' if fight['ally_hp'] == 0 else 'unclassified')
+    _record(mem, 'battle_result', **_battle_labels(cur), enemy=fight['enemy'], ally=cur.get('ally'),
+            castle=cur.get('castle'), side='attack', outcome=outcome,
+            observed_metric={'enemy_hp': 0 if outcome == 'win' else fight['enemy_hp'],
+                             'ally_hp': fight['ally_hp'], 'panel': 'boss_monster_menu'},
+            reason='召喚戦のメニューだけで進んだボス戦の、最後に見えたHPを残す')
+
+
 def _close_boss_entry_seed(mem, cur, screen_kind, reason, *, preserve_attack=False):
     # A boss_attack_started frame while this general's entry hold is still
     # alive must not close the pre-seed created for that hold (U3): the same
@@ -3883,6 +3939,7 @@ def _close_boss_entry_seed(mem, cur, screen_kind, reason, *, preserve_attack=Fal
             and cur.get('ally')
             and _boss_entry_hold_general(mem) == cur.get('ally')):
         return
+    _record_boss_fight_end(mem, cur)
     mem['battle_seen'] = None
     mem.pop('melee_opening_candidate', None)
     mem.pop('boss_seed_handoff', None)

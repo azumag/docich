@@ -850,6 +850,10 @@ def _clear_cards_total(policy):
     return sum(stock[name] for name in ALL_CARD_IDS)
 
 
+#: Same set as hanjuku_finale.LAST_FORMS.
+FINAL_BOSS_LAST_FORMS = frozenset({'ボイルド', 'シリアスボイルド', 'ハイパーボイルド'})
+
+
 def _clear_facts(runtime_dir):
     """Facts for the clear ending, each read from this run's own records.
 
@@ -861,7 +865,7 @@ def _clear_facts(runtime_dir):
     months = []
     wins = losses = 0
     win_counts = {}
-    last_battle = None
+    last_battle = last_entry = None
     captured = []
     for rec in _decisions(runtime_dir):
         kind = rec.get('decision')
@@ -873,6 +877,8 @@ def _clear_facts(runtime_dir):
             if isinstance(key, str) and re.fullmatch(r'[1-9][0-9]?-(?:[1-9]|1[0-2])', key):
                 year, month = key.split('-', 1)
                 months.append((int(year), int(month)))
+        elif kind == 'boss_battle_seeded':
+            last_entry = rec
         elif kind == 'battle_result' and rec.get('outcome') in {'win', 'loss'}:
             last_battle = rec
             if rec['outcome'] == 'win':
@@ -887,6 +893,13 @@ def _clear_facts(runtime_dir):
                 # 'ボス' is the boss's map label, not a castle name (#7026).
                 if event_kind == 'captured' and castle != 'ボス' and castle not in captured:
                     captured.append(castle)
+
+    # The last blow is never read as HP 0: the ending itself is the proof that
+    # the general who entered last beat the form seen last (g1841 2026-12-26).
+    form = policy.get('final_boss_form')
+    form = form.get('form') if isinstance(form, dict) else None
+    if last_entry and last_entry.get('chapter') == 12 and form in FINAL_BOSS_LAST_FORMS:
+        last_battle = {'ally': last_entry.get('ally'), 'enemy': form, 'outcome': 'win'}
 
     chapter = policy.get('chapter')
     if not (type(chapter) is int and 1 <= chapter <= 99):
