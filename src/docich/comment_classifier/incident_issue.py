@@ -139,7 +139,7 @@ _CONTACTS = (
     # match and leave its host visible.
     (re.compile(r"(?i)(?<![@\w＠])(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+"
                 r"(?:com|net|org|jp|io|ai|dev|co|tv|me|info|biz)(?![a-z0-9-])"
-                r"(?::\d{1,5})?(?:/[^\s\"']*)?"), "<url>"),
+                r"(?::\d{1,5})?(?:/[^\s\"'<>()\[\]{}]*)?"), "<url>"),
     # Handles commonly contain '-' or '.'.  Keep terminal punctuation outside
     # the mask while still hiding the whole handle.
     (re.compile(r"[@＠][\w](?:[\w.-]*[\w])?"), "@<user>"),
