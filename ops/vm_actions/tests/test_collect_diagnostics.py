@@ -3494,6 +3494,10 @@ def test_semantic_decision_comment_classifier_backend_is_length_capped():
     assert result['comment_classifier_backend'] == 'x' * module.COMMENT_CLASSIFIER_BACKEND_STR_MAX
 
 
+def module_mask(name):
+    return load_collector().RADIO_PLAYBACK_BLOCKER_MASKS[name]
+
+
 class CollectorFixture(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(prefix="vmops-diag-")
@@ -3809,6 +3813,34 @@ class CollectorContractTests(CollectorFixture):
         })
         self.assertEqual(scheduler["queue_scan_state"], "ok")
         self.assertEqual(scheduler["gate_mask"], 15)
+        self.assertEqual(
+            scheduler["playback_blocker_mask"],
+            module_mask("rendering_stale") | module_mask("scan_incomplete"),
+        )
+
+    def test_radio_scheduler_playback_blockers_are_compact_fixed_bits(self):
+        self.write_required_alive(skip=("audio_worker",))
+        self.write_stats([])
+        comments = self.soren / "tmp" / ".comment_queue"
+        queue = self.soren / "tmp" / ".radio_deferred_queue"
+        comments.mkdir(parents=True)
+        queue.mkdir(parents=True)
+        (comments / "comment_secret.txt").write_text("PRIVATE COMMENT")
+        (queue / "radio_secret.txt").write_text("PRIVATE RADIO")
+        (queue / "radio_secret.render_retry").write_text(f"2 {self.now - 1}\n")
+
+        proc = self.run_collector()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertNotIn("PRIVATE COMMENT", proc.stdout)
+        self.assertNotIn("PRIVATE RADIO", proc.stdout)
+        data = json.loads(proc.stdout)
+        scheduler = data["ai"]["radio_generation_correlation"]["scheduler"]
+        self.assertEqual(
+            scheduler["playback_blocker_mask"],
+            module_mask("comment_backlog_present")
+            | module_mask("audio_worker_unavailable")
+            | module_mask("render_retry_due"),
+        )
 
     def test_radio_scheduler_age_ignores_the_timed_interval_control_file(self):
         self.write_required_alive()
@@ -3967,7 +3999,7 @@ class CollectorContractTests(CollectorFixture):
         # ~300MB telemetry input. It is not the gateway cap itself (65,536 per
         # #2537): the fixed attribution sections (storage breakdown version 2
         # adds the #2583 roots) sit below it with a wide margin.
-        self.assertLessEqual(len(proc.stdout.encode()), 40960)
+        self.assertLessEqual(len(proc.stdout.encode()), 41472)
         data = json.loads(proc.stdout)
         self.assertLessEqual(len(data["ai"]["recent_events"]), 20)
         # The scanned tail is real telemetry, not the sparse hole.
