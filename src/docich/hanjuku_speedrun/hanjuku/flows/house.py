@@ -929,7 +929,7 @@ def _view_move(screen, mem, frame, target, next_phase, tolerance=0.6):
     state = house_state(mem)
     if screen.kind != 'world_map':
         return []
-    cursor = world_cursor(frame)
+    cursor = world_cursor(frame, 12) if mem.get('chapter') == 12 else world_cursor(frame)
     if cursor is None:
         return []
     flags = world_flags(frame, mem.get('chapter'), cursor)

@@ -36,6 +36,7 @@ WORLD_VIEWS = {
     'g1075-ch3-y-view-face-over-boss-skull.png',
     'g1075-ch4-y-view-season-skulls.png',
     'g1133-ch6-y-view-grey-sea.png',
+    'g1841-ch12-world-ring-lake-1.png', 'g1841-ch12-world-ring-lake-2.png', 'g1841-ch12-world-ring-lake-3.png',
     'g1163-ch4-y-view-cleared-sites.png',
     # g1342 production Y views (21:20 after the 北東 fight, 23:50 survey).
     'g1342-ch4-y-view-northeast-defeated-camp.png', 'g1342-ch4-y-view-2350-live.png',
