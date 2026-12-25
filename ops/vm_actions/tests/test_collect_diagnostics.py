@@ -4172,6 +4172,81 @@ class ProgramCornerStateTests(CollectorFixture):
         self.assertNotIn("a" * 40, rendered)
         self.assertNotIn("b" * 40, rendered)
 
+    def test_ab_rejection_streak_is_projected_without_paths_or_hashes(self):
+        module = load_collector()
+        path = self.soren / "tmp" / "state" / "ab_rejection_streak.json"
+        path.write_text(json.dumps({
+            "streak": 3,
+            "updated_at": self.now - 20,
+            "path": "/home/ubuntu/secret/ab_rejection_streak.json",
+            "hash": "a" * 40,
+            "strategy": "SECRET-STRATEGY-BODY",
+        }))
+        os.utime(path, (self.now - 20, self.now - 20))
+
+        output = module._collect_ab_rejection_streak(self.soren, self.now)
+
+        self.assertEqual(output, {
+            "present": True, "readable": True, "streak": 3, "age_sec": 20})
+        rendered = json.dumps(output)
+        for private in ("secret", "a" * 40, "SECRET-STRATEGY-BODY",
+                        "updated_at", "ab_rejection_streak.json"):
+            self.assertNotIn(private, rendered)
+        # A recorded zero is a real value, distinct from absent/invalid state.
+        path.write_text(json.dumps({"streak": 0, "updated_at": self.now}))
+        os.utime(path, (self.now, self.now))
+        zero = module._collect_ab_rejection_streak(self.soren, self.now)
+        self.assertEqual(zero["streak"], 0)
+        self.assertTrue(zero["present"] and zero["readable"])
+
+    def test_ab_rejection_streak_missing_and_corrupt_are_distinct(self):
+        module = load_collector()
+        path = self.soren / "tmp" / "state" / "ab_rejection_streak.json"
+
+        missing = module._collect_ab_rejection_streak(self.soren, self.now)
+        self.assertEqual(missing, {
+            "present": False, "readable": False, "streak": None,
+            "age_sec": -1})
+
+        path.write_text("{not-json")
+        os.utime(path, (self.now - 7, self.now - 7))
+        corrupt = module._collect_ab_rejection_streak(self.soren, self.now)
+        self.assertEqual(corrupt, {
+            "present": True, "readable": False, "streak": None, "age_sec": 7})
+
+        # A JSON array is not the fixed object shape either.
+        path.write_text("[3]")
+        os.utime(path, (self.now - 4, self.now - 4))
+        array = module._collect_ab_rejection_streak(self.soren, self.now)
+        self.assertEqual(array, {
+            "present": True, "readable": False, "streak": None, "age_sec": 4})
+
+    def test_ab_rejection_streak_invalid_types_and_range_stay_null(self):
+        module = load_collector()
+        path = self.soren / "tmp" / "state" / "ab_rejection_streak.json"
+        for raw in (True, False, -1, 3.0, "3", None, [3], {"n": 3},
+                    module.AB_REJECTION_STREAK_MAX + 1, 10 ** 12):
+            with self.subTest(streak=raw):
+                path.write_text(json.dumps({"streak": raw}))
+                os.utime(path, (self.now - 1, self.now - 1))
+                output = module._collect_ab_rejection_streak(
+                    self.soren, self.now)
+                self.assertEqual(output, {
+                    "present": True, "readable": True, "streak": None,
+                    "age_sec": 1})
+
+        path.write_text(json.dumps(
+            {"streak": module.AB_REJECTION_STREAK_MAX}))
+        os.utime(path, (self.now, self.now))
+        upper = module._collect_ab_rejection_streak(self.soren, self.now)
+        self.assertEqual(upper["streak"], module.AB_REJECTION_STREAK_MAX)
+
+        path.write_text(json.dumps({"other": 3}))
+        os.utime(path, (self.now, self.now))
+        missing_key = module._collect_ab_rejection_streak(
+            self.soren, self.now)
+        self.assertIsNone(missing_key["streak"])
+
     def test_corner_state_corrupt_is_not_fatal(self):
         module = load_collector()
         directory = self.state_dir()
@@ -8691,6 +8766,9 @@ class TestHanjukuSpeedrunDiagnostics(unittest.TestCase):
         self.assertNotIn('hanjuku_speedrun', module._HARD_KEEP)
         self.assertNotIn('hanjuku_speedrun', module._HARD_DROP_ORDER)
         self.assertIn('hanjuku_speedrun', captured['payload'])
+        self.assertIn('ab_rejection_streak', output)
+        self.assertEqual(output['ab_rejection_streak'], {})
+        self.assertIn('ab_rejection_streak', module._HARD_KEEP)
 
     def test_t14_recent_segments_are_the_two_newest_ended_attempts(self):
         ids = [f'a{index:04d}-g7-deadbeef' for index in range(1, 5)]

@@ -108,8 +108,8 @@ Observed sources (all read-only):
     process arguments, filesystem paths and raw failure details stay private.
   - Soren boundary/A-B wait markers the corners gate on
     (tmp/state/corner_boundary_*.json, ab_state.json, ab_games.jsonl,
-    ab_candidate/): only presence, counts, enums and mtimes; strategy/hash
-    bodies and environment values are never read out.
+    ab_candidate/, ab_rejection_streak.json): only presence, counts, enums and
+    mtimes; strategy/hash bodies and environment values are never read out.
   - the shared comment/audio queue the corners also gate on
     (${COMMENT_QUEUE_DIR:-tmp/.comment_queue}): only comment_*.txt /
     comment_*.playing counts, a fixed reason enum and the oldest item's age.
@@ -252,7 +252,11 @@ _HARD_DROP_ORDER = ("corners", "ai", "workers", "nethack_history",
 # the production envelope stays above the ceiling the 予想王 ledger can only be
 # observed from a run that happened to fit. ``prediction`` duplicates the same
 # already-bounded dicts under a key the whole-section drops never take away.
-_HARD_KEEP = ("meta", "prediction", "lawsim", "severity_triggers", "worker_severity_summary")
+# ``ab_rejection_streak`` is the tiny fixed-shape counter that triggers the
+# next WILDCARD trial; keeping it here prevents a hard-ceiling drop from
+# hiding how many consecutive B candidates were rejected.
+_HARD_KEEP = ("meta", "prediction", "lawsim", "severity_triggers",
+              "worker_severity_summary", "ab_rejection_streak")
 # Fixed tokens that let a reduced ``hanjuku_tactical`` section still say why
 # its detail is missing (live status otherwise collapses every cause into
 # ``output_omitted``: g1163 2026-11-14 13:38 could not tell a stopped game
@@ -9617,6 +9621,36 @@ def _collect_ab(soren, now):
     entry["games_tainted"] = tainted
     entry["last_arm"] = _bounded_str(last_arm, 8)
     return entry
+
+
+AB_REJECTION_STREAK_MAX = 1_000_000
+
+
+def _collect_ab_rejection_streak(soren, now):
+    """Consecutive A/B candidate-B rejections, outside ``corners``.
+
+    The shell A/B gate triggers a WILDCARD trial once this streak reaches
+    ``AB_REJECTION_TRIGGER_STREAK`` (default 3), and production envelopes
+    routinely drop ``corners`` at the hard ceiling. This top-level projection
+    is tiny and exempt from both the soft stub and the hard-ceiling fallback.
+    Only presence, readability, a bounded non-negative integer and the state
+    file's age are emitted; paths, hashes and free text never leave here.
+    Missing, corrupt, boolean, negative and out-of-range values stay ``null``
+    so they are never mistaken for a real zero streak.
+    """
+    path = Path(soren) / "tmp" / "state" / "ab_rejection_streak.json"
+    present, readable, data = _load_state_file(path)
+    streak = None
+    if readable:
+        value = _bounded_int(data.get("streak"))
+        if value is not None and 0 <= value <= AB_REJECTION_STREAK_MAX:
+            streak = value
+    return {
+        "present": present,
+        "readable": readable,
+        "streak": streak,
+        "age_sec": _file_age_sec(path, now),
+    }
 
 
 # Fixed game set whose match-end records back the broadcast score-stats panel.
@@ -23924,6 +23958,7 @@ def main(argv):
         "corners": corners,
         "prediction": _prediction_projection(corners, now),
         "lawsim": _lawsim_projection(corners, now),
+        "ab_rejection_streak": _collect_ab_rejection_streak(soren, now),
         "hanjuku_resume": hanjuku_resume,
         "hanjuku_tactical": _collect_hanjuku_tactical(
             program_state_dir, time.time(), decision_plans=decision_plans),

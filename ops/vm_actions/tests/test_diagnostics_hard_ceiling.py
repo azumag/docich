@@ -184,6 +184,35 @@ class HardCeilingTests(unittest.TestCase):
         self.assertEqual(payload["workers"]["status"], "output_omitted")
         self.assertEqual(payload["worker_severity_summary"], summary)
 
+    def test_ab_rejection_streak_survives_the_hard_ceiling(self):
+        # The counter gates the next WILDCARD trial and must not disappear with
+        # ``corners`` or the largest-first fallback. It is the largest
+        # non-exempt section here, so a missing _HARD_KEEP entry would drop it
+        # before the tiny slices.
+        streak = {"present": True, "readable": True, "streak": 3,
+                  "age_sec": 12}
+        payload = production_scale_payload(
+            corners={"state_dir_found": True,
+                     "rotation_evidence": {"corners": [
+                         {"corner": f"corner-{index}", "detail": "x" * 64}
+                         for index in range(300)
+                     ]}},
+            ab_rejection_streak=streak,
+        )
+        for index in range(1500):
+            payload[f"slice_{index:04d}"] = {"p": "x" * 30}
+        before = len(json.dumps(payload, sort_keys=True,
+                                ensure_ascii=False).encode("utf-8"))
+        self.assertGreater(before, self.module.HARD_JSON_BYTES)
+
+        text = self.module._diagnostics_budget(payload)
+
+        self.assertLessEqual(len(text.encode("utf-8")),
+                             self.module.HARD_JSON_BYTES)
+        decoded = json.loads(text)
+        self.assertEqual(decoded["corners"]["status"], "output_omitted")
+        self.assertEqual(decoded["ab_rejection_streak"], streak)
+
     def test_stream_recent_survives_host_metrics_whole_section_drop(self):
         stream_recent = [
             [120, "o", 20, 3600, 15, 13, 1, "o", 7000, 0],

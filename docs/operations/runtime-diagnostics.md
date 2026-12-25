@@ -103,6 +103,8 @@ cleanup の成功・対象の不存在・すべての読み取りの成功を保
               "chat_worker": {"pid": 1234, "alive": true, "stale_pid_file": false}},
   "worker_severity_summary": {"required_down_categories": {"radio": 0},
                               "required_stale_categories": {"radio": 0}},
+  "ab_rejection_streak": {"present": true, "readable": true, "streak": 2,
+                          "age_sec": 42},
   "semantic_decision": {"present": true, "readable": true,
                         "comment_classifier_backend": "jev", "backend": "jev",
                         "route": "direct", "requested_model": "jev-1.13.0",
@@ -891,6 +893,14 @@ cooldown付き guard（`ops/vm_actions/shared_overlay_memory_guard.py`）が担�
   `ab_games.jsonl`（行数・tainted 数・最終 arm）、`ab_candidate/`（有無）。
   hash・env 文字列・戦略本文は読まない・出さない。A/B 中は improvement
   boundary が保留されるため、コーナー遅延の直接原因になる。
+- `ab_rejection_streak`: Soren `tmp/state/ab_rejection_streak.json` の
+  `present` / `readable` / `streak`（0〜1,000,000 の整数）/ `age_sec`
+  （state ファイルの mtime からの経過秒）だけを top-level に投影する。
+  `streak` は B 候補が連続で棄却された回数で、3回以上で次の改善が
+  WILDCARD になる。欠損・破損・bool・負数・範囲外は `0` ではなく `null`
+  として区別する。path・hash・自由文は出さない。`corners` は soft stub と
+  hard ceiling の削減で落ち得るため、この section は soft 縮小の対象外とし、
+  hard ceiling では `_HARD_KEEP` で常に残す。
 - meta: デプロイ済み docich HEAD と soviet_now gitlink（検証用。secret ではない）。
 - `supervisor_identity`: 固定system unit `soren-runtime.service` のMainPIDと
   `tmp/state/start_all.pid` が一致し、同じuserの生存中Bashである場合だけ、
