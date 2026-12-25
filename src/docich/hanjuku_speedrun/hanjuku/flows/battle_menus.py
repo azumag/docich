@@ -2573,6 +2573,7 @@ def _disabled_defense_pending(screen, mem, cur):
 
 CARD_ROW_WALK_TOPDOWN = 2    # ups that reach the command box's top row
 CARD_ROW_WALK_AFTER = 2      # held observations before the deterministic walk
+CARD_ROW_GREY_READS = 3      # menu reads with the egg row white and no card row
 CARD_MENU_TICK_LIMIT = 8     # same bound as before: the walk finishes by tick 5
 
 def _card_usable_in_battle(mem, cur, card):
@@ -3030,6 +3031,13 @@ def battle_menu_step(screen: Screen, mem):
         walk = _card_row_walk(flow, screen, flow['command_menu_ticks'])
         if walk is not None:
             return walk
+        if (not flow.get('boss_kit_probe') and not flow.get('card_row_walk')
+                and flow['command_menu_ticks'] >= CARD_ROW_GREY_READS
+                and _white_egg_available(screen) and 'きりふだ' not in (screen.text or '')):
+            # g1841 2026-12-25 10:57 チコリ: the row was grey (no card carried)
+            # and the defence stood still for eight observations.
+            _defense_kit_read_unread(mem, cur, '切り札行が灰色のため携行札なし')
+            return [pad('b')]
         if flow['command_menu_ticks'] > CARD_MENU_TICK_LIMIT:
             if flow.get('boss_kit_probe'):
                 _boss_kit_probe_failed(mem, cur, '切り札行へ到達できず上限')
