@@ -583,8 +583,11 @@ def card_goals(mem) -> list:
     return goals
 
 
-def _drop_card(mem, general, defender):
-    """The stocked card with which this general knocks the defender's egg out."""
+def _drop_card(mem, general, defender, target=None):
+    """The stocked card with which this general knocks the defender's egg out.
+
+    With several egg holders on the list of ``target``, the one good for most.
+    """
     from docich.hanjuku_speedrun import hanjuku_reference as reference
     total = reference.egg_drop_prediction(defender, 'しゅじんこう' if general == chart.HERO else general)['max_hp_sum']
     if total is None:
@@ -593,7 +596,18 @@ def _drop_card(mem, general, defender):
     held = [card for card in DROP_CARDS if type(stock.get(card)) is int and stock[card] > 0
             and reference.card_carry_allowed(card, general)]
     # Whatever drops it does; the smaller 卵落 leaves the rarer card in stock.
-    return next(iter(sorted(reference.egg_droppers(held, total), key=lambda card: -stock[card])), None)
+    return next(iter(sorted(reference.egg_droppers(held, total), key=lambda card: (
+        -_eggs_dropped(mem, general, card, target), -stock[card]))), None)
+
+
+def _eggs_dropped(mem, general, card, target) -> int:
+    """How many of the egg holders listed at ``target`` this card would disarm."""
+    from docich.hanjuku_speedrun import hanjuku_reference as reference
+    from docich.hanjuku_speedrun.hanjuku.strategy import castle_roster
+    name = 'しゅじんこう' if general == chart.HERO else general
+    totals = [reference.egg_drop_prediction(foe, name)['max_hp_sum']
+              for foe in (castle_roster.record(mem, target) or {}).get('eggs') or ()]
+    return sum(bool(reference.egg_droppers([card], total)) for total in totals if total is not None)
 
 
 # What goes with the dropping card, strongest against a general first.
@@ -603,7 +617,7 @@ DROP_CARDS = ('イッテツーン', 'フットバース', 'グリンボー', '�
               'ミックミー', 'ダイチスイム')
 
 
-def _egg_drop_senders(mem, names, defender):
+def _egg_drop_senders(mem, names, defender, target=None):
     """The generals who can drop his egg and are at least his equal without it.
 
     The drop needs 卵落 > (both max HP) mod 16, so the general decides it: no
@@ -612,15 +626,18 @@ def _egg_drop_senders(mem, names, defender):
     """
     from docich.hanjuku_speedrun import hanjuku_reference as reference
     foe = reference.general_strength(defender)
-    able = []
+    able, count = [], {}
     for name in names:
         ours = reference.general_strength(name)
-        if foe and ours and ours[0] * ours[1] >= foe[0] * foe[1] and _drop_card(mem, name, defender):
+        card = _drop_card(mem, name, defender, target)
+        if foe and ours and ours[0] * ours[1] >= foe[0] * foe[1] and card:
             able.append(name)
-    return able
+            count[name] = _eggs_dropped(mem, name, card, target)
+    # Only those whose card is good for the most of the listed eggs.
+    return [name for name in able if count[name] == max(count.values())]
 
 
-def _with_drop_card(mem, kit, general, defender):
+def _with_drop_card(mem, kit, general, defender, target=None):
     """His egg goes first: the dropping card leads, the ID sum stays under 48.
 
     The strongest cards that still fit follow it. Cutting the rule's kit from
@@ -629,7 +646,7 @@ def _with_drop_card(mem, kit, general, defender):
     ファバード in stock (g1841 14:03 and 14:20 2026-12-25).
     """
     from docich.hanjuku_speedrun import hanjuku_reference as reference
-    card = _drop_card(mem, general, defender) if defender else None
+    card = _drop_card(mem, general, defender, target) if defender else None
     if card is None:
         return kit
     keep = boss_need(mem) if _stock(mem) else {}
@@ -1071,7 +1088,9 @@ def arrange(mem, candidates, request) -> dict:
         if wish['general'] == ANY and not chart.is_boss_castle(target):
             names = [name for name in names if name not in stay]
         foe = _egg_defender(mem, target) if purpose != 'move' else None
-        general = (_pick(mem, ANY, _egg_drop_senders(mem, names, foe), used)
+        free = [name for name in names if name not in used]
+        general = (_pick(mem, ANY, _egg_drop_senders(mem, free, foe, target), used)
+                   or _pick(mem, ANY, _egg_drop_senders(mem, free, foe), used)
                    if foe and wish['general'] == ANY else None) or _pick(mem, wish['general'], names, used)
         if general is None:
             continue
@@ -1090,7 +1109,7 @@ def arrange(mem, candidates, request) -> dict:
                  'cards': _with_drop_card(
                      mem, (_boss_kit(mem, cards, general) if chart.is_boss_castle(target)
                            else _castle_kit(mem, cards, general, target if purpose != 'move' else None)),
-                     general, foe if purpose != 'move' else None),
+                     general, foe if purpose != 'move' else None, target),
                  'after': None,
                  'purpose': purpose,
                  'note': f"チャート{rule['id']}: {general}で{target}へ"}
