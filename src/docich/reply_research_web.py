@@ -567,14 +567,22 @@ class WebBroker:
                 emit(self._diagnostic, {'stage': 'web_fetch', 'web_reason': reason})
 
 
-def search_public(query, timeout, *, env=None):
+def search_public_with_status(query, timeout, *, env=None):
+    """Search public candidates and report only a fixed operational status.
+
+    ``ok`` means the search transport completed, including when it completed
+    with zero results.  No provider name, URL, query, response text or exception
+    detail is returned in the status.
+    """
     from .reply_routing import _has_private_route_input
-    if not isinstance(query, str) or _has_private_route_input(query) or not 0 < timeout <= FETCH_TIMEOUT:
-        return []
+    if (not isinstance(query, str) or not 1 <= len(query) <= 256
+            or any(ord(c) < 32 or ord(c) == 127 for c in query)
+            or _has_private_route_input(query) or not 0 < timeout <= FETCH_TIMEOUT):
+        return [], "invalid_input"
     effective = os.environ if env is None else env
     backend = effective.get("DOCICH_REPLY_WEB_SEARCH_BACKEND", "exa")
     if backend not in SEARCH_BACKENDS:
-        return []
+        return [], "invalid_config"
     child_env = {'PATH': os.defpath, 'LANG': 'C.UTF-8', 'LC_ALL': 'C.UTF-8'}
     mode = '--search'
     if backend == "cloudflare":
@@ -589,7 +597,7 @@ def search_public(query, timeout, *, env=None):
                 or not _CF_GATEWAY_ID_RE.fullmatch(gateway or "")
                 or provider not in CLOUDFLARE_SEARCH_PROVIDERS
                 or (byok and not _CF_BYOK_ALIAS_RE.fullmatch(byok))):
-            return []
+            return [], "invalid_config"
         mode = '--search-cloudflare'
         child_env.update({
             'DOCICH_REPLY_WEB_SEARCH_CLOUDFLARE_ACCOUNT_ID': account,
@@ -599,19 +607,29 @@ def search_public(query, timeout, *, env=None):
         })
         if byok:
             child_env['DOCICH_REPLY_WEB_SEARCH_CLOUDFLARE_BYOK_ALIAS'] = byok
-    proc = subprocess.Popen([sys.executable, '-I', '-B', str(Path(__file__).resolve()), mode, query, str(timeout)],
-                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                            env=child_env, close_fds=True, start_new_session=True)
+    proc = None
     try:
+        proc = subprocess.Popen([sys.executable, '-I', '-B', str(Path(__file__).resolve()), mode, query, str(timeout)],
+                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                env=child_env, close_fds=True, start_new_session=True)
         raw = _bounded_output(proc, time.monotonic() + timeout)
         if proc.returncode != 0:
-            return []
+            return [], "transport_failure"
         value = json.loads(raw)
-        return value['urls'] if type(value) is dict and type(value.get('urls')) is list else []
+        if type(value) is dict and type(value.get('urls')) is list:
+            return value['urls'], "ok"
+        return [], "transport_failure"
     except (OSError, ValueError, subprocess.TimeoutExpired):
-        return []
+        return [], "transport_failure"
     finally:
-        _kill(proc); proc.communicate()
+        if proc is not None:
+            _kill(proc)
+            proc.communicate()
+
+
+def search_public(query, timeout, *, env=None):
+    urls, _status = search_public_with_status(query, timeout, env=env)
+    return urls
 
 
 def main():

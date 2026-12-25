@@ -600,6 +600,25 @@ def test_discovery_that_fails_every_round_is_a_discovery_stage_failure(tmp_path,
     assert entry["reason"] == "search_transport_failure"
 
 
+def test_discovery_invalid_config_is_not_mislabeled_as_mixed_failure(tmp_path, monkeypatch):
+    import docich.adapters.research_paper_program as program
+
+    monkeypatch.setattr(
+        program,
+        "discover_candidates",
+        lambda *args, **kwargs: SimpleNamespace(
+            ok=False, status="invalid_config", candidates=(), queries_used=(),
+            search_failures=0, empty_results=0, rejected_results=0,
+        ),
+    )
+    adapter = ResearchPaperProgramViewAdapter(_global(tmp_path), _spec(tmp_path))
+    with pytest.raises(AdapterError, match=r"discovery unavailable \(invalid_config; discovery_rounds=3\)"):
+        adapter.build_session_payload()
+    entry = _prepare_entry(adapter)
+    assert entry["status"] == "invalid_config" and entry["stage"] == "discovery"
+    assert "reason" not in entry
+
+
 def test_discovery_failure_reason_uses_only_fixed_operational_classes():
     import docich.adapters.research_paper_program as program
 
