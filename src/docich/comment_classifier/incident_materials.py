@@ -30,6 +30,10 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[3]
+if str(ROOT / "src") not in sys.path:  # also started directly by ``spawn``
+    sys.path.insert(0, str(ROOT / "src"))
+from docich import hanjuku_family  # noqa: E402
+
 REPO_URL = "https://github.com/azumag/docich"
 GIT_TIMEOUT_SECONDS = 3
 COLLECT_TIMEOUT_SECONDS = 60
@@ -62,16 +66,16 @@ SYMPTOM_PATHS = {
 }
 # Games whose sources do not follow the ``<stem>*`` naming.
 GAME_PATHS = {
-    "hanjuku-hero": ("src/docich/hanjuku", "src/docich/hanjuku_policy.py",
+    hanjuku_family.ORIGINAL: ("src/docich/hanjuku", "src/docich/hanjuku_policy.py",
                      "src/docich/hanjuku_bot.py", "brains/hanjuku",
                      "config/games/hanjuku-hero.toml"),
-    "hanjuku-speedrun": ("src/docich/hanjuku_speedrun", "brains/hanjuku_speedrun",
+    hanjuku_family.SPEEDRUN: ("src/docich/hanjuku_speedrun", "brains/hanjuku_speedrun",
                          "tests/hanjuku_speedrun", "config/games/hanjuku-speedrun.toml"),
     "sorengame": ("games/soviet_now", "src/docich/adapters/soren.py",
                   "config/games/sorengame.toml"),
 }
 GAME_NOTES = {
-    "hanjuku-hero": ("通常版の戦略コードは `config/hanjuku_freeze.json` で凍結中の場合がある。"
+    hanjuku_family.ORIGINAL: ("通常版の戦略コードは `config/hanjuku_freeze.json` で凍結中の場合がある。"
                      "`frozen: true` なら戦略は変更せず、配信・復旧側だけを直す（AGENTS.md §13）。"),
     "sorengame": ("ゲーム本体は submodule `games/soviet_now`（azumag/soviet_now）。"
                   "そちらで修正・マージしてから docich の参照を更新する。"),
@@ -232,7 +236,7 @@ def diagnostics_body(document: dict, *, captured: str) -> str | None:
 
 
 def _hanjuku_lines(document: dict, game) -> list[str]:
-    if game not in {"hanjuku-hero", "hanjuku-speedrun"}:
+    if not hanjuku_family.is_hanjuku(game):
         return []
     status = _load("hanjuku_live_status")
     try:
