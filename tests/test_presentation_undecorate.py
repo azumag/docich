@@ -43,7 +43,7 @@ class FrameExtentsTests(unittest.TestCase):
 
 
 class UndecorateWindowTests(unittest.TestCase):
-    def test_runs_hint_unmap_map_move_in_order(self):
+    def test_sets_the_typed_hint_then_moves(self):
         calls = []
 
         def fake_run(argv, **kwargs):
@@ -53,15 +53,13 @@ class UndecorateWindowTests(unittest.TestCase):
         with patch("subprocess.run", side_effect=fake_run), \
              patch("time.sleep") as sleep:
             mod._undecorate_window("4242", ENV, 239, 90)
-        self.assertEqual(len(calls), 4)
-        self.assertEqual(calls[0][:6],
-                         ["xprop", "-id", "4242", "-f", "_MOTIF_WM_HINTS", "32c"])
-        self.assertIn("2, 0, 0, 0, 0", calls[0])
-        self.assertEqual(calls[1], ["xdotool", "windowunmap", "4242"])
-        self.assertEqual(calls[2], ["xdotool", "windowmap", "4242"])
-        self.assertEqual(calls[3],
-                         ["xdotool", "windowmove", "--sync", "4242", "239", "90"])
-        sleep.assert_called_once_with(0.2)
+        self.assertEqual(calls, [
+            [sys.executable, "-c", mod.MOTIF_HINTS_SCRIPT, "4242"],
+            ["xdotool", "windowmove", "--sync", "4242", "239", "90"]])
+        # xprop stores the property as CARDINAL, which Xfwm4 ignores.
+        self.assertIn("window, atom, atom, 32", mod.MOTIF_HINTS_SCRIPT)
+        compile(mod.MOTIF_HINTS_SCRIPT, "hints", "exec")
+        sleep.assert_called_once_with(0.5)
 
     def test_tool_failure_is_swallowed(self):
         # Best effort: a failed hint change must never stop the projection.
