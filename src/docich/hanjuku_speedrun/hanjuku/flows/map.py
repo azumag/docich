@@ -21,7 +21,7 @@ from docich.hanjuku_speedrun.hanjuku.flows.deploy import _cancel_broken_hero_sor
 from docich.hanjuku_speedrun.hanjuku.strategy.bargains import forget_picked
 from docich.hanjuku_speedrun.hanjuku.state.recall_phases import RecallStage
 from docich.hanjuku_speedrun.hanjuku.flows.recall import MENU_HOLD_LIMIT, MOVE_MODE_STAGES, RECALL_LIMIT, _hold_after_picker, _recall_dispatch_step, _request_recall, is_awaiting_dispatch, RELAY_MENU_WAIT, _relay_target, _y_route_step, rebind_recall_goal_from_view, relay_from_picker, camp_recall_step
-from docich.hanjuku_speedrun.hanjuku.os_layer.commands import VISIBLE_LIST_RELEASE_MS, castle_list_batch, menu_move, menu_to, move_actions, pad, roster_list_batch
+from docich.hanjuku_speedrun.hanjuku.os_layer.commands import VISIBLE_LIST_BATCH_MAX, VISIBLE_LIST_RELEASE_MS, castle_list_batch, menu_move, menu_to, move_actions, pad, roster_list_batch
 from docich.hanjuku_speedrun.hanjuku.os_layer.navigation import ALIGN_RADIUS, Y_JUMP_LIMIT, Y_JUMP_OFFSET, Y_JUMP_TOL, _align_on_roof, _drop_stale_y_jump, _start_y_jump, _forget_failed_jump, _want_y_jump, _y_jump_step, _cell_pair, boss_probe_cell, forget_target_placement, nav_step, target_roof_walk_evidence, y_jump_unreachable
 from docich.hanjuku_speedrun.hanjuku.os_layer.readers import STATUS_NAMES, UNDER_CURSOR_PX, WORLD_MAP_OFFSET, _canonical_general, _cursor, _options, _roof_under_cursor, season_sites, world_cursor, world_flags, world_markers
 from docich.hanjuku_speedrun.hanjuku.os_layer.world import CAPTURE_READ_DELAY, NAME, _apply_season_sites, _apply_skull_boss, _apply_world_flags, _hero_castle, _note_attack_successor_capture, _owned, observed_cursor_cell, update_world
@@ -2398,6 +2398,7 @@ BATTLE_INTERRUPT_KINDS = frozenset({
 })
 
 GENERAL_JUMP_LIMIT = 96          # observations across the whole roster trip
+GENERAL_JUMP_STALE_BATCHES = 3   # looks without a new name that end the walk
 GENERAL_JUMP_SCROLL_LIMIT = 40   # the all-general roster outgrows the castle list's 16
 # A roster jump used to re-arm per general as soon as that general's 200-tick
 # skip expired; two or three overdue generals then rotated forever. Bound the
@@ -2913,9 +2914,11 @@ def general_jump_step(screen, mem, frame):
         # general_missing failure can prove whether the target was absent
         # from the panel or merely never reached (bounded to 240 entries).
         seen = jump.setdefault('seen', [])
+        known = len(seen)
         for _x, _y, word in _options(screen):
             if _x == 168 and word not in seen and len(seen) < 240:
                 seen.append(word)
+        jump['stale'] = 0 if len(seen) > known else int(jump.get('stale') or 0) + 1
         if _canonical_general(screen.selected or '') == target:
             jump['phase'] = 'confirm'
             jump['age'] = 0
@@ -2926,7 +2929,18 @@ def general_jump_step(screen, mem, frame):
             batch = roster_list_batch(screen, target)
             if batch:
                 return batch
-            return [pad('down')]
+            if not rta_chart.enabled():
+                return [pad('down')]
+            # Eight rows show at once, so six steps skip none. Three batches
+            # without a new name have shown the whole list: ラズベリー had left
+            # and the walk took 30 s, one row a look (g1841 2026-12-25 17:25).
+            if jump['stale'] < GENERAL_JUMP_STALE_BATCHES:
+                jump['scrolls'] += VISIBLE_LIST_BATCH_MAX - 1
+                steps = [pad('down')]
+                for _ in range(VISIBLE_LIST_BATCH_MAX - 1):
+                    steps += [{'type': 'wait', 'ms': VISIBLE_LIST_RELEASE_MS}, pad('down')]
+                return steps
+            jump['scrolls'] = GENERAL_JUMP_SCROLL_LIMIT   # read to the end: he is absent
         return _end_general_jump(screen, mem, 'general_missing')
 
     if phase == 'confirm':

@@ -106,3 +106,31 @@ def test_the_roster_is_opened_on_the_look_that_starts_the_trip():
         mem['tick'] += 1
     assert looks[0] and looks[0][0]['buttons'] == ['x']
     assert looks[1:] == [[], []]        # a second X would close the menu being drawn
+
+
+@pytest.mark.parametrize('target, looks_max', [('じい17', 6), ('いない', 9)])
+def test_the_roster_walk_reads_a_page_a_look(monkeypatch, target, looks_max):
+    names = [f'じい{n}' for n in range(20)]
+    monkeypatch.setattr(map_flow, '_global_roster_text', lambda screen: True)
+    monkeypatch.setattr(map_flow, 'roster_list_batch', lambda screen, label: None)
+    monkeypatch.setattr(map_flow, '_canonical_general', lambda name: name)
+    mem = memory()
+    mem['general_jump'] = {'general': target, 'phase': 'list', 'age': 0, 'total': 0, 'scrolls': 0}
+    at = 0
+    for look in range(1, 40):
+        top = max(0, at - 7)
+        rows = names[top:top + 8]
+        monkeypatch.setattr(map_flow, '_options',
+                            lambda screen, rows=rows: [(168, 39 + 16 * i, n) for i, n in enumerate(rows)])
+        screen = Screen([], (146, 33 + 16 * (at - top), 166, 46), '', kind='general_list')
+        screen.selected = names[at]
+        if target in rows:
+            break
+        downs = [a for a in map_flow.general_jump_step(screen, mem, None) if a['type'] == 'pad']
+        if 'general_jump' not in mem:
+            break
+        assert {a['buttons'][0] for a in downs} == {'down'} and len(downs) < 8
+        at = min(at + len(downs), len(names) - 1)
+    assert look <= looks_max
+    if target == 'いない':
+        assert mem['general_jump_skip'][target]['absent'] is True
