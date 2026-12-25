@@ -315,6 +315,11 @@ def test_handles_with_punctuation_and_schemeless_urls_are_masked():
     assert "example.com/private" not in bracketed_relative
     assert "画面が固まった" in bracketed_relative
 
+    relative_path_close = ii.reports([row("画面 (//example.com/a)secret.txt")],
+                                     source="twitch", now=1_800_000_000, text_mode="redacted")[0].body
+    assert "secret.txt" not in relative_path_close
+    assert "example.com" not in relative_path_close
+
 
 def test_safe_body_omits_unscanned_commit_subjects():
     report = ii.reports([row("画面が固まった")], source="twitch",

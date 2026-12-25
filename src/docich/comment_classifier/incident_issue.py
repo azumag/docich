@@ -213,7 +213,7 @@ def _replace_schemeless_urls(value: str) -> str:
                     # secrecy and keep it inside the URL mask; Japanese/prose
                     # text after the closer can still be preserved.
                     following = whole[index + 1:index + 2]
-                    if nested_closes and following and ord(following) < 128:
+                    if following and ord(following) < 128:
                         continue
                     return "<url>" + _replace_schemeless_urls(whole[index:])
         return "<url>"
