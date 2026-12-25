@@ -192,6 +192,8 @@ KEY_OWNERSHIP = {
     # 印を立て、ledger_migration の全量読みを1回だけ予約する。ラン寿命。
     'card_ledger_v': {'region': JOURNAL, 'lifetime': 'run', 'migrated': False},
     'castle_defenders': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # 城防衛者観測
+    'castle_rosters': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # 敵城の情報画面で読んだ守備将軍と卵 (v2309)
+    'castle_look': {'region': FLOW, 'lifetime': 'procedure', 'migrated': True},  # 出撃直後に敵城の情報を読む手順 (v2309)
     'castle_income': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # 城収入観測
     'castle_level': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # 城ステータスのレベル観測
     'castle_ownership': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # 城所有観測

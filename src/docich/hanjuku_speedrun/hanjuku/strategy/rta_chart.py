@@ -496,6 +496,11 @@ def _egg_defender(mem, target):
     # Chapters 1-2: general and cards of every fight are measured, egg included.
     if chart.is_boss_castle(target) or mem.get('chapter') in FIGHTS:
         return None
+    from docich.hanjuku_speedrun.hanjuku.strategy import castle_roster
+    listed = castle_roster.record(mem, target)
+    if listed is not None and listed['names']:
+        foe = castle_roster.expected(mem, target)
+        return foe if foe in listed['eggs'] else None
     row = (mem.get('castle_defenders') or {}).get(target)
     if isinstance(row, dict) and row.get('chapter') == mem.get('chapter'):
         names = (row.get('general'),)
@@ -518,6 +523,10 @@ def eggless_castle(mem, target) -> bool:
     chapter = mem.get('chapter')
     if not enabled() or chapter in FIGHTS or not isinstance(target, str) or chart.is_boss_castle(target):
         return False
+    from docich.hanjuku_speedrun.hanjuku.strategy import castle_roster
+    listed = castle_roster.eggless(mem, target)
+    if listed is not None:
+        return listed
     names = []
     row = (mem.get('castle_defenders') or {}).get(target)
     if isinstance(row, dict) and row.get('chapter') == chapter:

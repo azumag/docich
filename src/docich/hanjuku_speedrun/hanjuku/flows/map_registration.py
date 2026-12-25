@@ -179,6 +179,7 @@ def _ownership(mem, name, kind):
             from docich.hanjuku_speedrun.hanjuku.os_layer.world import garrison_lost
             garrison_lost(mem, name)
             (mem.get('castle_defenders') or {}).pop(name, None)
+            (mem.get('castle_rosters') or {}).pop(name, None)
 
 
 def _candidate(mem, state, known):

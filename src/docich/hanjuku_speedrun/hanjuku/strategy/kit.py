@@ -432,6 +432,12 @@ def _sortie_defender(mem, order):
     """
     if _is_boss_order(order, mem):
         return None
+    from docich.hanjuku_speedrun.hanjuku.strategy import castle_roster, rta_chart
+    if rta_chart.enabled():
+        # The castle's own panel, read at the last launch, beats one battle's memory.
+        listed = castle_roster.expected(mem, order.get('target'))
+        if listed is not None and general_max_hp(listed) is not None:
+            return listed
     record = (mem.get('castle_defenders') or {}).get(order.get('target'))
     if not isinstance(record, dict) or record.get('chapter') != (mem.get('chapter') or 0):
         return None
@@ -549,7 +555,7 @@ def select_normal_sortie_cards(mem, order, *, limit=CARRY_SLOTS, fixed=(),
     enemy_max = general_max_hp(enemy) if enemy else None
     ally_name = 'しゅじんこう' if general == 'どうし' else general
     ally_max = general_max_hp(ally_name) if isinstance(ally_name, str) else None
-    need_denial = bool(enemy and type(enemy_max) is int and enemy_max > 0
+    need_denial = bool(enemy and capped_ids(order, mem) and type(enemy_max) is int and enemy_max > 0
                        and enemy_egg_triggers(enemy, player_castle_defense=False).has_egg is True)
     dropper_set = frozenset()
     if need_denial and type(ally_max) is int and ally_max > 0:

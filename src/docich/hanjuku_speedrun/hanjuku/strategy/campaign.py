@@ -298,7 +298,7 @@ def normalize_castle_names(mem):
     merge_roster_group('garrison_partial', ('garrison_partial_tick',))
     merge_map(world.get('castle_level'))
     for key in ('roster_read_due', 'route_probe_read_tick', 'castle_ownership',
-                'castle_income', 'castle_defenders', 'owner_streak',
+                'castle_income', 'castle_defenders', 'castle_rosters', 'owner_streak',
                 'world_flags', 'world_map_flags'):
         merge_map(mem.get(key))
 

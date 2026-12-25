@@ -625,8 +625,8 @@ def _dropper_card_inventory(mem, order, inventory, wanted) -> bool:
     if mem.get('picked') or inventory['remaining'] - len(wanted) < 1:
         return False                     # 残り枠は予定札で埋まる
     enemy = _sortie_defender(mem, order)
-    if enemy is None:
-        return False
+    if enemy is None or not capped_ids(order, mem):
+        return False                     # 不明、または城に卵持ちが居ない
     enemy_max = general_max_hp(enemy)
     general = _sortie_general(order, mem)
     ally_max = general_max_hp('しゅじんこう' if general == NAME else general)
