@@ -2623,7 +2623,11 @@ class RetroCornerManager:
         if extra_state:
             state.update(extra_state)
         self._prepare_start_state(state, scheduled=scheduled)
-        self._write_state(state)
+        from .corner_ownership import owner_start_lock
+        with owner_start_lock(self.state_path) as owner_start_exclusive:
+            if not owner_start_exclusive:
+                raise RetroCornerError("corner owner start lockを取得できません")
+            self._write_state(state)
         if not self._start_budget_sufficient(
             target, self._remaining_start_timeout_s(state, now)
         ):

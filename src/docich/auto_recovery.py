@@ -18,9 +18,7 @@ from __future__ import annotations
 import argparse
 from dataclasses import dataclass
 import json
-import os
 from pathlib import Path
-import signal
 import subprocess
 import sys
 import time
@@ -63,6 +61,9 @@ POLL_LABELS = {
 FROZEN_BOARD_S = {"STOP": 600.0, "GAMEOVER": 600.0, "MOVE": 1800.0}
 # recover_soren_yield.py の「この corner は対象外」。再試行しても変わらない。
 YIELD_NOT_APPLICABLE = frozenset({81, 82, 83})
+# systemd の既定 TimeoutStopSec 90秒を待てる上限。stop job の完了までは
+# owner-start lock を保持し、停止途中の owner 作成競合を開かない。
+SYSTEMCTL_STOP_TIMEOUT_S = 120
 # Only these manager families are reviewed write-ahead owners: their state row,
 # including rotation_request_id, is written before any game-switch request or
 # corner-owned runtime start. Shared ``cmd_up`` preparation may run first, but it
@@ -277,6 +278,20 @@ class AutoRecovery:
         last = max(receipts, key=lambda r: str(r.get("updated_at") or ""))
         return last.get("operation") != "stop" and last.get("status") in {"failed", "rolled_back"}
 
+    def _trusted_owner_state_path(self, corner: object) -> Path | None:
+        """state_dir 直下の固定 owner JSON だけを返す。symlink は信用しない。"""
+        if not isinstance(corner, str) or not corner:
+            return None
+        try:
+            path = self._owner_state_file(corner)
+        except Exception:
+            return None
+        if not isinstance(path, Path):
+            return None
+        if path.parent != self.state_dir or path.is_symlink():
+            return None
+        return path
+
     def _fresh_rotation_slot_heartbeat(self, pending: dict) -> int | None:
         """この予約を実行中の rotation プロセスの pid だけを返す。
 
@@ -327,15 +342,8 @@ class AutoRecovery:
         heartbeat_pid = self._fresh_rotation_slot_heartbeat(pending)
         if heartbeat_pid is None:
             return None
-        try:
-            path = self._owner_state_file(corner)
-        except Exception:
-            return None
-        if not isinstance(path, Path):
-            return None
-        # owner state は state_dir 直下の固定 JSON だけを信用する。adapter の設定事故や
-        # symlink 先のファイルを根拠に service を止めない。
-        if path.parent != self.state_dir or path.is_symlink():
+        path = self._trusted_owner_state_path(corner)
+        if path is None:
             return None
         signature = f"{request_id}:{heartbeat_pid}"
         if not path.exists():
@@ -356,48 +364,6 @@ class AutoRecovery:
         if owner.get("status") not in {"idle", "completed", "interrupted"}:
             return None
         return signature
-
-    def _process_state(self, pid: int) -> str | None:
-        """Linux procfs の state 1文字だけを返す。comm の括弧は無視する。"""
-        try:
-            raw = (self.proc_root / str(pid) / "stat").read_text(encoding="utf-8")
-        except (OSError, UnicodeError):
-            return None
-        if len(raw) > 4096:
-            return None
-        close = raw.rfind(")")
-        if close < 0 or close + 2 >= len(raw):
-            return None
-        state = raw[close + 2]
-        return state if state.isalpha() else None
-
-    def _signal_rotation_process(self, pid: int, signum: int) -> bool:
-        try:
-            os.kill(pid, signum)
-        except OSError:
-            return False
-        return True
-
-    def _freeze_rotation_process(self, pid: int) -> bool:
-        """owner 作成へ進めないよう、検証と停止信号の間だけプロセスを止める。"""
-        if not self._signal_rotation_process(pid, signal.SIGSTOP):
-            return False
-
-        def cancel_pending_stop() -> bool:
-            # D-state 等で SIGSTOP がまだ効いていなくても、SIGCONT は保留中の
-            # stop signal を相殺する。失敗時に途中まで止まったプロセスを残さない。
-            self._signal_rotation_process(pid, signal.SIGCONT)
-            return False
-
-        deadline = time.monotonic() + 1.0
-        while time.monotonic() < deadline:
-            state = self._process_state(pid)
-            if state in {"T", "t"}:
-                return True
-            if state is None or state == "Z":
-                return cancel_pending_stop()
-            time.sleep(0.05)
-        return cancel_pending_stop()
 
     def _rotation_unit_name(self, pid: int) -> str | None:
         """pid が属する reviewed rotation unit だけを cgroup から返す。"""
@@ -424,9 +390,10 @@ class AutoRecovery:
         env = procs.user_bus_env({"PATH": "/usr/local/bin:/usr/bin:/bin"})
         try:
             done = subprocess.run(
-                ["systemctl", "--user", "--no-block", "stop", unit],
+                ["systemctl", "--user", "stop", unit],
                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL, timeout=10, env=env, check=False)
+                stderr=subprocess.DEVNULL, timeout=SYSTEMCTL_STOP_TIMEOUT_S,
+                env=env, check=False)
         except (OSError, subprocess.TimeoutExpired):
             return -1
         return done.returncode
@@ -449,28 +416,27 @@ class AutoRecovery:
         unit = self._rotation_unit_name(pid)
         if unit is None:
             return "refused:unit-unproven"
-        # 検証後に詰まりが解消し、owner 作成や game-switch へ進む競合を閉じる。
-        # まず SIGSTOP で実行を止め、owner 未作成を取り直してから SIGTERM を queued
-        # signal として積む。unit が active な間に stop job を enqueue し、最後に
-        # SIGCONT する。再開した瞬間には保留 SIGTERM が先に配達されるため、
-        # プロセスは owner 作成へ戻らず、systemd 側は残った child を畳める。
-        if not self._freeze_rotation_process(pid):
-            return "refused:freeze-failed"
-        if self._rotation_unit_name(pid) != unit:
-            self._signal_rotation_process(pid, signal.SIGCONT)
-            return "refused:unit-unproven"
-        rotation = _read(self.state_dir / "corner_rotation.json")
-        if self._unowned_rotation_prestart(rotation) != signature:
-            self._signal_rotation_process(pid, signal.SIGCONT)
+        pending = rotation.get("pending") if isinstance(rotation, dict) else None
+        corner = pending.get("corner") if isinstance(pending, dict) else None
+        owner_path = self._trusted_owner_state_path(corner)
+        if owner_path is None:
             return "refused:proof-lost"
-        if not self._signal_rotation_process(pid, signal.SIGTERM):
-            self._signal_rotation_process(pid, signal.SIGCONT)
-            return "refused:signal-failed"
-        try:
-            result = self._rotation_unit_stopper(unit)
-        finally:
-            self._signal_rotation_process(pid, signal.SIGCONT)
-        return f"stop:{result}"
+
+        # owner の初回作成とこの停止を同じ flock で直列化する。lock をこちらが
+        # 持つ間は起動側が owner state を書けない。systemctl stop は完了まで待つ
+        # ため、lock を外す前に対象プロセスと残った child は systemd が畳んでいる。
+        # こちらが落ちれば kernel が lock を外すが、既に登録された stop job は
+        # systemd 側で続き、rotation が永久停止状態で残ることはない。
+        from .corner_ownership import owner_start_lock
+        with owner_start_lock(owner_path) as start_exclusive:
+            if not start_exclusive:
+                return "refused:owner-lock-busy"
+            rotation = _read(self.state_dir / "corner_rotation.json")
+            if self._unowned_rotation_prestart(rotation) != signature:
+                return "refused:proof-lost"
+            if self._rotation_unit_name(pid) != unit:
+                return "refused:unit-unproven"
+            return f"stop:{self._rotation_unit_stopper(unit)}"
 
     # -- 実行 ----------------------------------------------------------------
 
@@ -629,6 +595,13 @@ class AutoRecovery:
         record = records.setdefault(
             record_key, {"attempts": 0, "next_attempt_at": 0.0, "last_result": None})
         base = {"rule": fault.rule, "attempts": record["attempts"]}
+        # 上限に達した後でも、別プロセスの起動 grace や backoff が残る間は
+        # 投票を出さない。新しい実行世代が正常に owner を作る時間を奪わない。
+        if (now - since < fault.grace
+                or (record["attempts"] < ATTEMPT_LIMIT
+                    and now < record["next_attempt_at"])):
+            save()
+            return {**base, "status": "waiting"}
         if record["attempts"] >= ATTEMPT_LIMIT:
             answer = self._ask_viewers(fault, record, now, save, polls)
             if answer != "retry":
@@ -636,9 +609,6 @@ class AutoRecovery:
                 return {**base, "status": "polling" if answer == "polling" else "exhausted",
                         "last_result": record["last_result"]}
             record.update(attempts=ATTEMPT_LIMIT - 1, next_attempt_at=now)
-        if now - since < fault.grace or now < record["next_attempt_at"]:
-            save()
-            return {**base, "status": "waiting"}
         # 実行前に保存する。途中で落ちても試行回数は戻らない。
         attempt = record["attempts"] + 1
         record.update(attempts=attempt, last_result="started",

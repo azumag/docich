@@ -1,5 +1,51 @@
 """Fail-closed runtime generation binding for common rotation executions."""
 
+from contextlib import contextmanager
+import fcntl
+import os
+from pathlib import Path
+import time
+
+
+def owner_start_lock_path(state_path):
+    """owner state 1件に対応する start 仲裁 lock の固定 path。"""
+    state_path = Path(state_path)
+    return state_path.parent / "locks" / f"{state_path.stem}-owner-start.lock"
+
+
+@contextmanager
+def owner_start_lock(state_path, *, timeout_s=2.0, sleep=time.sleep, clock=time.monotonic):
+    """owner state の初回作成と外部復旧を直列化する。
+
+    flock は保持プロセスが死ねば kernel が外す。したがって復旧側が lock を
+    持ったまま落ちても、corner 起動側を永久に止めない。lock file 自体は
+    空で、状態は保持しない。
+    """
+    path = owner_start_lock_path(state_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    os.chmod(path.parent, 0o700)
+    handle = path.open("a+", encoding="utf-8")
+    acquired = False
+    deadline = clock() + timeout_s
+    try:
+        while True:
+            try:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                if clock() >= deadline:
+                    break
+                sleep(0.05)
+            else:
+                acquired = True
+                break
+        try:
+            yield acquired
+        finally:
+            if acquired:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+    finally:
+        handle.close()
+
 
 def bind_runtime(store, state, target):
     if not state.get("rotation_request_id"):

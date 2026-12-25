@@ -4,8 +4,6 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
-import signal
-import subprocess
 from types import SimpleNamespace
 
 import pytest
@@ -99,10 +97,6 @@ class Harness:
             "corner": "meriken", "phase": "dispatched", "request_id": request_id})
         self.rotation_heartbeat(request_id=request_id)
         self.worker._rotation_unit_name = lambda pid: "docich-corner-rotation.service"
-        self.worker._freeze_rotation_process = lambda pid: (
-            self.rotation_signals.append((pid, "freeze")) or True)
-        self.worker._signal_rotation_process = lambda pid, signum: (
-            self.rotation_signals.append((pid, signum)) or True)
 
 
 @pytest.fixture
@@ -189,8 +183,7 @@ def test_unowned_dispatched_rotation_is_stopped_only_after_grace(h):
     assert result["rule"] == "rotation-unowned"
     assert result["last_result"] == "stop:0"
     assert h.stopped_units == ["docich-corner-rotation.service"]
-    assert h.rotation_signals == [
-        (4321, "freeze"), (4321, signal.SIGTERM), (4321, signal.SIGCONT)]
+    assert h.rotation_signals == []
 
 
 @pytest.mark.parametrize("owner, stopped", [
@@ -253,6 +246,24 @@ def test_unowned_rotation_attempts_accumulate_across_process_retries(h):
     assert list(records) == ["rotation-unowned|r1"]
 
 
+def test_rotation_poll_waits_for_a_new_process_start_grace(h):
+    h.plane = {"phase": "ready", "active": {"game": "sorengame"}, "retiring": []}
+    h.unowned_meriken_rotation()
+    key = "rotation-unowned|r1"
+    (h.state_dir / "auto_recovery.json").write_text(json.dumps({
+        "current": "rotation-unowned|r1:4321", "since": h.now,
+        "records": {key: {"attempts": ar.ATTEMPT_LIMIT,
+                          "next_attempt_at": 0.0, "last_result": "stop:0"}},
+        "polls": []}))
+    assert h.tick()["status"] == "waiting"
+    h.now += 899
+    h.rotation_heartbeat()
+    assert h.tick()["status"] == "waiting"
+    h.now += 1
+    h.rotation_heartbeat()
+    assert h.tick()["status"] == "exhausted"
+
+
 def test_unowned_rotation_retry_with_a_new_process_is_a_new_fault(h):
     h.plane = {"phase": "ready", "active": {"game": "sorengame"}, "retiring": []}
     h.unowned_meriken_rotation()
@@ -283,30 +294,6 @@ def test_old_reservation_still_gives_each_process_the_full_grace(h):
     (h.state_dir / "corner_rotation.json").write_text(json.dumps(state))
     assert h.tick()["status"] == "waiting"
     assert h.stopped_units == []
-
-
-def test_freeze_queues_termination_before_the_process_resumes(h):
-    h.worker.proc_root = Path("/proc")
-    proc = subprocess.Popen(["sleep", "10"])
-    try:
-        assert h.worker._freeze_rotation_process(proc.pid) is True
-        assert h.worker._process_state(proc.pid) in {"T", "t"}
-        assert h.worker._signal_rotation_process(proc.pid, signal.SIGTERM) is True
-        assert h.worker._signal_rotation_process(proc.pid, signal.SIGCONT) is True
-        assert proc.wait(timeout=2) == -signal.SIGTERM
-    finally:
-        if proc.poll() is None:
-            proc.kill()
-            proc.wait()
-
-
-def test_process_state_reads_the_letter_after_the_process_name(h):
-    proc = h.proc / "4321"
-    proc.mkdir()
-    (proc / "stat").write_text("4321 (python) S 1 2 3\n")
-    assert h.worker._process_state(4321) == "S"
-    (proc / "stat").write_text("4321 (name-with-(paren)) T 1 2 3\n")
-    assert h.worker._process_state(4321) == "T"
 
 
 @pytest.mark.parametrize("unit", [
@@ -343,21 +330,27 @@ def test_unowned_rotation_revalidates_before_stopping(h):
     assert h.stopped_units == []
 
 
-def test_unowned_rotation_revalidates_after_freezing_the_process(h):
+def test_unowned_rotation_revalidates_inside_the_owner_start_lock(h):
     h.plane = {"phase": "ready", "active": {"game": "sorengame"}, "retiring": []}
     h.unowned_meriken_rotation()
-
-    def write_owner_when_frozen(pid):
-        h.rotation_signals.append((pid, "freeze"))
-        (h.state_dir / "soren91_corner.json").write_text(json.dumps({
-            "rotation_request_id": "r1", "status": "starting"}))
-        return True
-
-    h.worker._freeze_rotation_process = write_owner_when_frozen
+    proofs = iter(["r1:4321", None])
+    h.worker._unowned_rotation_prestart = lambda rotation: next(proofs)
     assert h.worker._stop_unowned_rotation("r1:4321") == "refused:proof-lost"
-    assert h.rotation_signals == [
-        (4321, "freeze"), (4321, signal.SIGCONT)]
+    assert h.rotation_signals == []
     assert h.stopped_units == []
+
+
+def test_owner_start_lock_excludes_overlapping_writers_and_releases(tmp_path):
+    from docich.corner_ownership import owner_start_lock
+
+    state_path = tmp_path / "run" / "soren91_corner.json"
+    fast_sleep = lambda _: None
+    with owner_start_lock(state_path, timeout_s=0.01, sleep=fast_sleep) as first:
+        assert first is True
+        with owner_start_lock(state_path, timeout_s=0.01, sleep=fast_sleep) as second:
+            assert second is False
+    with owner_start_lock(state_path, timeout_s=0.01, sleep=fast_sleep) as after_release:
+        assert after_release is True
 
 
 def test_owner_state_resolver_is_limited_to_write_ahead_adapters(tmp_path):
@@ -401,8 +394,8 @@ def test_systemctl_stop_uses_fixed_command_and_minimal_environment(h, monkeypatc
     monkeypatch.setenv("UNIT_TEST_ONLY", "unit-test-value")
     assert h.worker._systemctl_stop_rotation_unit("docich-corner-rotation.service") == 0
     args, kwargs = calls[0]
-    assert args[0] == ["systemctl", "--user", "--no-block", "stop", "docich-corner-rotation.service"]
-    assert kwargs["timeout"] == 10
+    assert args[0] == ["systemctl", "--user", "stop", "docich-corner-rotation.service"]
+    assert kwargs["timeout"] == ar.SYSTEMCTL_STOP_TIMEOUT_S
     assert kwargs["env"]["PATH"] == "/usr/local/bin:/usr/bin:/bin"
     assert "UNIT_TEST_ONLY" not in kwargs["env"]
 
