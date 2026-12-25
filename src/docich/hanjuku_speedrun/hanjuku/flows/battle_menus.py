@@ -2912,6 +2912,20 @@ def _carried_card_left(mem, cur):
     return left[0] if left else None
 
 
+def _card_row_grey(screen, ticks) -> bool:
+    """The command box is open and its きりふだ row is disabled.
+
+    A fight whose side was not read may be a defence, where no card can be used:
+    グレイ stood still for eight looks at the white egg row alone, three times
+    over (g1841 15:48:32-15:49:13 2026-12-25). Two looks rule out a row still
+    being drawn; the fully grey box is read by name.
+    """
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    if not rta_chart.enabled() or 'きりふだ' in (screen.text or ''):
+        return False
+    return bool(screen.hidden_battle_commands) or ticks >= 2 and _white_egg_available(screen)
+
+
 def _card_row_walk(flow, screen, ticks):
     '''docich#4673: reach きりふだ without a readable command-box cursor.
 
@@ -3157,6 +3171,11 @@ def battle_menu_step(screen: Screen, mem):
         walk = _card_row_walk(flow, screen, flow['command_menu_ticks'])
         if walk is not None:
             return walk
+        if _card_row_grey(screen, flow['command_menu_ticks']):
+            cur['card_row_grey'] = True         # no card is opened again in this fight
+            _card_use_unclassified(mem, cur, '切り札行が灰色で選べないためメニューを閉じる')
+            cur.pop('card_open_retry_pending', None)
+            return [pad('b')]
         if flow['command_menu_ticks'] > CARD_MENU_TICK_LIMIT:
             _card_use_unclassified(mem, cur, '切り札行とカーソルの確認が観測上限に達したため保留')
             return [pad('b')]

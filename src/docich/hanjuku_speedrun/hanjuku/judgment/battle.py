@@ -2549,6 +2549,11 @@ def _defense_kit_read_window(mem, cur):
     """
     if cur.get('side') != 'defense' or cur.get('step'):
         return None
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    if rta_chart.enabled():
+        # きりふだ is disabled in every fight on our own castle: six of six reads
+        # (g1841 2026-12-25) ended on the grey row, up to 14 seconds each.
+        return None
     if (_defender_egg_window(mem, cur) or _defender_summon_preempt(mem, cur)
             or _defender_last_resort(mem, cur)
             or any((cur.get(k) or {}).get('exhausted') for k in
@@ -5458,6 +5463,7 @@ def _card_usable_here(cur):
     """
     return not (isinstance(cur, dict)
                 and (cur.get('side') == 'defense' or cur.get('cards_empty_observed')
+                     or cur.get('card_row_grey')      # the box itself showed the row disabled
                      # Owner 2026-12-17: ゾンビなどの0ダメージ召喚獣には切り札も使わず、
                      # こうげきだけで処理する。
                      or cur.get('melee_only_summon')))
