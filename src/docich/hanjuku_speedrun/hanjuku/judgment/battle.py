@@ -3060,6 +3060,40 @@ EGGLESS_TRIAL_MIN_HP = 25
 EGGLESS_TRIAL_RATIO_TENTHS = 5
 
 
+CRUSHING_RATIO = 3      # our HP x combat over his
+
+
+def _eggless_duel(cur) -> bool:
+    """A plain fight of two generals, every number read, whose enemy has no egg."""
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    hp = cur.get('ally_hp')
+    return not (not rta_chart.enabled() or cur.get('ally') in (NAME, 'しゅじんこう', 'しじんこう')
+                or any(type(n) is not int or n <= 0
+                       for n in (hp, cur.get('enemy_hp'), general_max_hp(cur.get('ally'))))
+                or hp <= GENERAL_CRITICAL_RETREAT_HP
+                or enemy_egg_triggers(cur.get('enemy')).has_egg is not False
+                or cur.get('enemy_panel_egg_seen') is True
+                or cur.get('card_hp_unread') or cur.get('card_context_unclassified') or cur.get('event_duel')
+                or cur.get('egg_battle') or cur.get('card_summon_observed') or cur.get('enemy_transform_observed')
+                or cur.get('enemy') in chart.BOSSES.values() or cur.get('enemy') in reference.BOSS_GENERALS
+                or _summon_class_enemy(cur) or _ally_burst_danger(cur, hp)
+                or (_front_shift(cur) or 0) <= -MELEE_FRONT_SHIFT)
+
+
+def _crushing_melee(cur) -> bool:
+    """Far stronger than an enemy without an egg: no card is worth it.
+
+    Owner 2026-12-25: ローズマリー 49x14 met リースリング 37x5 on the road, spent
+    イッテツーン and クースカン on him, and had nothing left for ハバティー and
+    アクアビット, who beat her (g1841 18:10-18:13). Read again every frame: once
+    enough HP is lost, the cards are open as before.
+    """
+    ours, theirs = (reference.general_strength(cur.get(side)) for side in ('ally', 'enemy'))
+    return bool(ours and theirs and _eggless_duel(cur)
+                and cur['ally_hp'] > cur['enemy_hp']
+                and cur['ally_hp'] * ours[1] >= CRUSHING_RATIO * cur['enemy_hp'] * theirs[1])
+
+
 def _even_eggless_melee(cur):
     """Level with an enemy who has no egg, and still healthy: fight first.
 
@@ -3073,23 +3107,16 @@ def _even_eggless_melee(cur):
     above ``EGGLESS_TRIAL_MIN_HP`` the egg can still follow a losing melee.
     Without an egg of his own nothing would follow it: the old bounds stay.
     """
-    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    if not _eggless_duel(cur):
+        return False
+    if _crushing_melee(cur):
+        return True
     hp = cur.get('ally_hp')
     maximum = general_max_hp(cur.get('ally'))
     stats = reference.general_strength(cur.get('ally'))
     trial = (type(hp) is int and hp >= EGGLESS_TRIAL_MIN_HP and bool(stats) and stats[3] != '－'
              and cur.get('own_egg_zero_observed') is not True)
-    if (not rta_chart.enabled() or cur.get('ally') in (NAME, 'しゅじんこう', 'しじんこう')
-            or any(type(n) is not int or n <= 0 for n in (hp, cur.get('enemy_hp'), maximum))
-            or hp <= GENERAL_CRITICAL_RETREAT_HP
-            or not trial
-            and hp * 10 <= maximum * EARLY_RESOURCE_RESCUE_REMAINING_TENTHS
-            or enemy_egg_triggers(cur.get('enemy')).has_egg is not False or cur.get('enemy_panel_egg_seen') is True
-            or cur.get('card_hp_unread') or cur.get('card_context_unclassified') or cur.get('event_duel')
-            or cur.get('egg_battle') or cur.get('card_summon_observed') or cur.get('enemy_transform_observed')
-            or cur.get('enemy') in chart.BOSSES.values() or cur.get('enemy') in reference.BOSS_GENERALS
-            or _summon_class_enemy(cur) or _ally_burst_danger(cur, hp)
-            or (_front_shift(cur) or 0) <= -MELEE_FRONT_SHIFT):
+    if not trial and hp * 10 <= maximum * EARLY_RESOURCE_RESCUE_REMAINING_TENTHS:
         return False
     balance = _melee_balance(cur)
     ours, theirs = balance['ally_melee_score'], balance['enemy_melee_score']
@@ -3978,6 +4005,8 @@ def _card_advantage_conservation(mem, cur, card, *, gate=None):
     bosses, summons, duels and critical survival stay fail-closed. Explicit
     egg capture/drop tactics and the owner-specified egg race still win.
     """
+    if isinstance(cur, dict) and _crushing_melee(cur):
+        return {'card': card, 'rule': 'crushing_eggless_melee', **_melee_balance(cur)}
     if card not in CARD_ADVANTAGE_CONSERVE_CARDS or not isinstance(cur, dict):
         return None
     if any(type(cur.get(key)) is int and cur[key] <= 0
