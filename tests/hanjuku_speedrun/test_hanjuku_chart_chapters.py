@@ -405,6 +405,9 @@ def test_chapter_12_boss_cell_is_the_wram_record_with_the_ordinary_anchor():
         assert chart.CASTLES[12][name] == tuple(8 * (v + d) for v, d in zip(record, anchor))
     cell = tuple(8 * (v + d) for v, d in zip(CH12_BOSS_RECORD, anchor))
     assert cell == (504, 272)
+    # One row above the record: a landing one view px low must still miss the
+    # camp tile (508, 280) at the door (2026-12-25).
+    cell = (cell[0], cell[1] - 8)
     assert chart.CASTLES[12]['ボス'] == cell
     assert 12 not in chart.APPROX_BOSS_CELLS
     # Measured, so no probe ring rotates waves off it and no skull reading
@@ -420,7 +423,7 @@ def test_chapter_12_skull_reading_never_replaces_the_temple_cell():
     try:
         assert chart.set_boss_cell(12, (498, 253)) is None
         assert 12 not in chart.DYNAMIC_BOSS_CELLS
-        assert chart.castles(12)['ボス'] == (504, 272)
+        assert chart.castles(12)['ボス'] == (504, 264)
     finally:
         chart.DYNAMIC_BOSS_CELLS.pop(12, None)
 
