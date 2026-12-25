@@ -24,7 +24,7 @@ RETRY_S = 90             # after a request that was never spoken
 # Fourteen tactics came round every two hours (whole-map jump and L+R twelve
 # times each on g1841) and "逆転勝ち" stood in 123 of 243 recaps. Owner,
 # 2026-12-25: each tactic once a run, and more of them.
-TACTIC_GAP_S = 600       # between two explanations
+TACTIC_GAP_S = 1200      # between two explanations
 UPSET_REST_S = 1800      # between two told upsets
 TRIES = 6
 SENT = 4
