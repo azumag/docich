@@ -902,6 +902,39 @@ FOLLOW_FROM = 5         # the first chapter with an army to spare
 FOLLOW_SPARE = 3        # idle generals at the source before one follows
 
 
+def hero_follows(mem) -> bool:
+    """Whether the chapter's hub holds enough generals for the hero to join them.
+
+    Recruits join the hero's castle, so from home every new army walks to the
+    front first (g1841 2026-12-25: タタール and クラボニア fell while four recruits
+    a month were on that road). The guards are counted there, not sent ahead
+    and waited for: that wait once kept seven generals at home.
+    """
+    from docich.hanjuku_speedrun.hanjuku.state.regions import world as _world
+    from docich.hanjuku_speedrun.hanjuku.strategy import replan
+    hub, want = chart.hero_hub(mem.get('chapter') or 0), param(mem, 'hero_follows', 0)
+    if not want or hub not in replan._owned(mem):
+        return False
+    there = replan._known_residents(mem, _world(mem).get('garrison') or {}, hub) or ()
+    return len(set(there) - _away(mem) - {chart.HERO}) >= want
+
+
+def _hero_move(mem, garrison, owned):
+    """The hero's own order to the hub, in front of everything else."""
+    from docich.hanjuku_speedrun.hanjuku.strategy import routes
+    hub = chart.hero_hub(mem.get('chapter') or 0)
+    source = routes.hero_confirmed_castle(mem, owned)
+    if (source in (None, hub) or not hero_follows(mem) or routes.source_unlisted(mem, source)
+            or _pick(mem, chart.HERO, garrison.get(source) or (), _away(mem)) is None):
+        return None
+    hop = routes.transfer_hop(mem, source, hub, owned)
+    if hop is None:
+        return None
+    return {'general': chart.HERO, 'source': source, 'target': hop, 'cards': [], 'after': None,
+            'purpose': 'move', 'hero_hub_move': True, 'hub_first': True,
+            'note': f'チャート11-hero: 主人公を{hub}へ移して将軍募集の拠点にする'}
+
+
 def arrange(mem, candidates, request) -> dict:
     """The mechanical candidates with the matching rules' sorties in front."""
     found = matched(mem)
@@ -1028,6 +1061,9 @@ def arrange(mem, candidates, request) -> dict:
         aimed.append(target)
         leaving[source] = leaving.get(source, 0) + 1
         sends.append(order)
+    hero = _hero_move(mem, garrison, owned)
+    if hero is not None:
+        sends.insert(0, hero)
     rest = [o for o in candidates.values()
             if o.get('general') not in used
             # The first chapter's chart is measured as a whole; elsewhere the
