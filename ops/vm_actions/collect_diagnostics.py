@@ -11776,6 +11776,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2295-speedrun-grey-card-row",
             "hanjuku-chart-v2296-speedrun-nearest-recall",
             "hanjuku-chart-v2297-speedrun-kept-eggs",
+            "hanjuku-chart-v2298-speedrun-flag-under-cursor",
             "hanjuku-chart-v2176-recall-arrival-read",
             "hanjuku-chart-v2175-zero-power-skills",
             "hanjuku-chart-v2159-dark-eggman-melee",

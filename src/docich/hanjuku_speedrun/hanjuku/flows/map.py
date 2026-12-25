@@ -997,6 +997,13 @@ def world_map_step(screen, mem, frame):
         mem['world_map_wait'] = waited
         return [] if waited < WORLD_MAP_WAIT else _close_world_map(mem)
     mem.pop('world_map_wait', None)
+    y_cursor = world_cursor(frame, mem.get('chapter') or 0) if hasattr(frame, 'pixel') else None
+    if y_cursor:
+        # The G cursor is as blue as an enemy flag and opens on the castle the
+        # hero stands in: タタール read as lost at 16:24:26 (g1841 2026-12-25) and
+        # an army marched to retake it. Red under the cursor is still ours.
+        clear = world_flags(frame, mem.get('chapter') or 0, y_cursor)
+        flags = {name: kind for name, kind in flags.items() if kind == 'own' or name in clear}
     _apply_world_flags(mem, flags)
     # The Y view holds the player's own position (the gold G cursor). When the
     # field estimate is uncertain (a restored state, a missed roof) this is
@@ -1004,7 +1011,6 @@ def world_map_step(screen, mem, frame):
     # relation the recall picker uses. g1190 2026-11-16: the field roofs could
     # not be read at all, the uncertain flag never cleared and every sortie
     # destination was aimed off-screen until this anchor was taken.
-    y_cursor = world_cursor(frame, mem.get('chapter') or 0) if hasattr(frame, 'pixel') else None
     y_offset = WORLD_MAP_OFFSET.get(mem.get('chapter') or 0)
     settled = False
     if y_cursor and y_offset:
