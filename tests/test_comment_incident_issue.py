@@ -268,6 +268,12 @@ def test_handles_with_punctuation_and_schemeless_urls_are_masked():
     assert "www.example.com/private" not in japanese_adjacent
     assert "<url>" in japanese_adjacent
 
+    query_only = ii.reports([row("画面 www.example.com?token=secret-value")],
+                            source="twitch", now=1_800_000_000, text_mode="redacted")[0].body
+    assert "secret-value" not in query_only
+    assert "?token" not in query_only
+    assert "<url>" in query_only
+
 
 def test_safe_body_omits_unscanned_commit_subjects():
     report = ii.reports([row("画面が固まった")], source="twitch",
