@@ -5753,8 +5753,9 @@ def egg_battle_step(screen: Screen, mem):
             '敵コマンド表示の再観測上限。味方の卵や攻撃を推測入力せず、無害な間欠キャンセルで入力待ちを確認する')
     mem.pop('enemy_general_menu', None)
     if not mem.get('battle'):
-        from docich.hanjuku_speedrun.hanjuku.flows.battle import adopt_opening_panel
-        adopt_opening_panel(screen, mem)
+        from docich.hanjuku_speedrun.hanjuku.flows.battle import adopt_opening_panel, adopt_summon_menu
+        if adopt_opening_panel(screen, mem) is None:
+            adopt_summon_menu(screen, mem)
     observe_summon_state(screen, mem)
     _summon_scene(mem)
     # 将軍HPをこの召喚戦のメニュー行から最新化してから、勝てそうかを判定する。

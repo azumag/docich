@@ -1925,6 +1925,40 @@ def adopt_opening_panel(screen, mem):
     return cur
 
 
+def adopt_summon_menu(screen, mem):
+    """Open the record of a fight whose first readable screen is the summon menu.
+
+    g1841 2026-12-25 23:51:21: the enemy met ブリオッシュ on the road and spent
+    his egg at once, so no panel was ever read. Without a record the menu knew
+    no general and no kit: he attacked ラビットサタン eight times over 90 s and
+    fell with his ファバード unused. The menu itself names him and his HP.
+    """
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    if mem.get('battle') or not rta_chart.enabled():
+        return None
+    rows = getattr(screen, 'egg_rows', None) or ()
+    allies = [r for r in rows if r.side == 'ally']
+    enemies = [r for r in rows if r.side == 'enemy']
+    if len(allies) != 1 or len(enemies) != 1 or 'こうげき' not in (screen.text or ''):
+        return None
+    name, hp = allies[0].name, allies[0].hp
+    maximum = general_max_hp('しゅじんこう' if name == NAME else name)
+    if maximum is None or type(hp) is not int or not 0 < hp <= maximum:
+        return None
+    from docich.hanjuku_speedrun.hanjuku.os_layer.screen import Battle
+    # Only the monster is on the menu; its general stays unread until his panel.
+    foe = enemies[0] if general_max_hp(enemies[0].name) is not None else None
+    b = Battle(foe.name if foe else None, foe.hp if foe else None, name, hp)
+    cur = _open_battle_record(mem, b, None)
+    cur['enemy_hp'], cur['ally_hp'], cur['ally_hp_positive_seen'] = b.enemy_hp, hp, True
+    _record(mem, 'battle_summon_menu_adopted', **_battle_labels(cur), ally=name, enemy=b.enemy,
+            castle=cur.get('castle'), side=cur.get('side'),
+            observed_metric={'ally_hp': hp, 'monster': enemies[0].name, 'monster_hp': enemies[0].hp,
+                             'planned_cards': list(cur.get('planned_cards') or ())},
+            reason='戦闘パネルを一度も読めないまま敵が召喚したため、召喚戦のメニューの将軍名から戦闘記録を開く')
+    return cur
+
+
 OPENING_MENU_TICKS = 5
 
 
