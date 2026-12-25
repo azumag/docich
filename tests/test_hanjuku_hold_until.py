@@ -2,8 +2,11 @@
 import pytest
 
 from docich.actions import ActionError, parse_actions
-from docich.hold_until import (INPUT_WAIT_S, LOOK_AFTER_S, LOOK_TIMEOUT_S, MAX_HOLD_S, cursor_blinks,
-                                hold_until_command)
+from pathlib import Path
+
+from docich.hanjuku_pixels import read_png
+from docich.hold_until import (INPUT_WAIT_S, LOOK_AFTER_S, LOOK_TIMEOUT_S, MAX_HOLD_S, command_marks_blink,
+                                cursor_blinks, hold_until_command)
 
 W, H = 256, 224
 
@@ -30,6 +33,29 @@ BOX, LIT = picture(), picture(True)
     ([BOX, LIT, BOX, picture(mark=100)], False)])
 def test_only_a_toggling_cursor_is_a_waiting_command(frames, blinks):
     assert cursor_blinks(frames, W) is blinks
+
+
+# ラクレット対ボイルドの同じコマンド欄。カーソルと「続きあり」の▼が別々に点滅する。
+FIXTURES = Path(__file__).parent / 'fixtures/hanjuku'
+MENU = [read_png(FIXTURES / f'g1841-boiled-menu-blink-{name}.png').rgb for name in 'abc']
+
+
+def test_a_menu_whose_scroll_arrow_blinks_too_is_a_waiting_command():
+    assert not cursor_blinks([MENU[0], MENU[1], MENU[2], MENU[1]], W)
+    assert command_marks_blink(MENU, W)
+    assert command_marks_blink([MENU[1], MENU[1], MENU[2]], W)
+    assert not command_marks_blink([MENU[1]] * 3, W)        # nothing has blinked yet
+    assert not command_marks_blink(MENU[:2], W)
+
+
+def test_a_change_outside_the_marks_is_still_the_animation():
+    moved = bytearray(MENU[2])
+    moved[(100 * W + 80) * 3:(100 * W + 90) * 3] = b'\xff' * 30
+    assert not command_marks_blink([MENU[0], MENU[1], moved], W)
+    text = [bytearray(frame) for frame in MENU]
+    for frame in text:      # no HP panel beside it: a text window, not a command box
+        frame[(170 * W + 60) * 3:(170 * W + 61) * 3] = bytes((16, 72, 57))
+    assert not command_marks_blink(text, W)
 
 
 class Keys:
@@ -63,6 +89,13 @@ def test_the_button_is_released_soon_after_the_command_opens():
     held = run(lambda now: picture(mark=int(now * 20)) if now < opened
                else (LIT if int(now * 2) % 2 else BOX))
     assert opened < held < opened + 2.2
+
+
+def test_the_button_is_released_soon_after_a_scrolling_menu_opens():
+    opened = 5.0
+    held = run(lambda now: picture(mark=int(now * 20)) if now < opened
+               else bytes(MENU[int(now * 2) % 3]))
+    assert opened < held < opened + 2
 
 
 def test_a_long_animation_keeps_the_button_down_to_the_bound():

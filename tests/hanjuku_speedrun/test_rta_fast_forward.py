@@ -66,6 +66,43 @@ def test_the_wait_stays_held_until_another_button_is_pressed(monkeypatch):
     assert keys.log == [('tap', ('l', 'r'))]
 
 
+def test_a_text_hold_stays_down_while_the_next_frame_is_read(monkeypatch):
+    from docich.actions import Action
+    from docich.adapters import retroarch
+    adapter = object.__new__(retroarch.RetroArchAdapter)
+    keys, slept = _Keys(), []
+    adapter.ctx = SimpleNamespace(xkit=keys, game=SimpleNamespace(name='hanjuku-speedrun'))
+    monkeypatch.setattr(adapter, '_ensure_focus', lambda: None)
+    monkeypatch.setattr(adapter, '_resolved_buttons', lambda: {b: (b, b) for b in 'lrab'})
+    monkeypatch.setattr(retroarch, 'time', SimpleNamespace(sleep=slept.append))
+    text = Action(type='pad', buttons=['a'], hold_ms=1500)
+    adapter._act(text)
+    adapter._act(text)
+    # The held A must not be left down under the field's L+R wait.
+    adapter._act(Action(type='pad', buttons=['l', 'r'], hold_ms=2000))
+    adapter._act(Action(type='pad', buttons=['b'], hold_ms=1000))
+    assert keys.log == [('hold', ('a',), 2500), ('cancel', True), ('hold', ('a',), 2500), ('cancel', True),
+                        ('hold', ('l', 'r'), 2500), ('cancel', True), ('tap', ('b',))]
+    assert slept == [1.5, 1.5]          # the cadence of observations is unchanged
+    keys.log.clear()
+    adapter.ctx.game.name = 'hanjuku-hero'
+    adapter._act(text)
+    assert keys.log == [('tap', ('a',))]
+
+
+def test_a_released_hold_is_seen_as_released_before_the_next_press(monkeypatch):
+    from docich.actions import Action
+    from docich.adapters import retroarch
+    adapter = object.__new__(retroarch.RetroArchAdapter)
+    slept = []
+    adapter.ctx = SimpleNamespace(xkit=_Keys(), game=SimpleNamespace(name='hanjuku-speedrun'))
+    monkeypatch.setattr(retroarch, 'time', SimpleNamespace(sleep=slept.append))
+    for still_held in (True, False):
+        adapter._background_hold = (SimpleNamespace(cancel=lambda *, release: still_held), ('a',))
+        adapter._act(Action(type='wait'))
+    assert slept == [retroarch.RELEASE_GAP_S]
+
+
 def test_a_background_hold_releases_only_what_is_still_held(monkeypatch):
     from docich.xkit import BackgroundHold
     released = []
@@ -73,7 +110,7 @@ def test_a_background_hold_releases_only_what_is_still_held(monkeypatch):
 
     def process(code):
         return SimpleNamespace(poll=lambda: code, kill=lambda: None, wait=lambda: 0)
-    BackgroundHold(xkit, ['q', 'w'], process(None)).cancel(release=True)
+    assert BackgroundHold(xkit, ['q', 'w'], process(None)).cancel(release=True) is True
     BackgroundHold(xkit, ['q', 'w'], process(None)).cancel(release=False)
-    BackgroundHold(xkit, ['q', 'w'], process(0)).cancel(release=True)     # already released itself
+    assert BackgroundHold(xkit, ['q', 'w'], process(0)).cancel(release=True) is False     # already released itself
     assert released == [['w', 'q']]

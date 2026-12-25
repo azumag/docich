@@ -211,10 +211,15 @@ class BackgroundHold:
     def __init__(self, xkit, keys, process):
         self._xkit, self._keys, self._process = xkit, list(keys), process
 
-    def cancel(self, *, release: bool) -> None:
-        """End the timer; ``release=False`` leaves the keys down for a next hold."""
-        if self._process.poll() is None:
-            self._process.kill()
-            self._process.wait()
-            if release:
-                self._xkit.keyup(list(reversed(self._keys)))
+    def cancel(self, *, release: bool) -> bool:
+        """End the timer; ``release=False`` leaves the keys down for a next hold.
+
+        Returns whether the keys were still held.
+        """
+        if self._process.poll() is not None:
+            return False
+        self._process.kill()
+        self._process.wait()
+        if release:
+            self._xkit.keyup(list(reversed(self._keys)))
+        return True
