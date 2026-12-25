@@ -1945,6 +1945,8 @@ def adopt_summon_menu(screen, mem):
     maximum = general_max_hp('しゅじんこう' if name == NAME else name)
     if maximum is None or type(hp) is not int or not 0 < hp <= maximum:
         return None
+    if _season_king_rows(screen):
+        return None    # observe_season_king_panel owns this fight and its defeat evidence
     from docich.hanjuku_speedrun.hanjuku.os_layer.screen import Battle
     # Only the monster is on the menu; its general stays unread until his panel.
     foe = enemies[0] if general_max_hp(enemies[0].name) is not None else None
