@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import time
 from pathlib import Path
 
@@ -463,6 +464,145 @@ def test_diagnostics_projects_recent_incident_boards_without_text_or_piece_ids(t
         soren, record['created_at'] + module.SOREN_DEADLINE_INCIDENT_DETAIL_MAX_AGE_SEC + 1)
     assert 'latest_incident' not in stale
     assert stale['latest_incident_status'] == 'stale_record'
+
+
+def _deadline_collector_module():
+    root = Path(__file__).resolve().parents[1]
+    collector_path = root / 'ops/vm_actions/collect_diagnostics.py'
+    spec = importlib.util.spec_from_file_location('collect_diagnostics', collector_path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _copy_deadline_runtime(runtime, soren):
+    target = soren / 'tmp/state/soren_deadline_audit'
+    target.mkdir(parents=True)
+    (target / audit.STATE_FILE).write_text((runtime / audit.STATE_FILE).read_text(), encoding='utf-8')
+    return target
+
+
+def test_diagnostics_backfills_positive_safety_override_from_copied_reason(tmp_path):
+    runtime = scan_one(tmp_path)
+    module = _deadline_collector_module()
+    record = month_audit.load_incidents(runtime)[0]
+    record['soren_event'].pop('decision_had_safety_override', None)
+    record['soren_event']['decision_reason'] = 'RUNTIME_DEADLINE_SAFETY_OVERRIDE synthetic'
+    soren = tmp_path / 'soren'
+    target = _copy_deadline_runtime(runtime, soren)
+    (target / f'{month_audit.LOG_NAME}.jsonl').write_text(
+        json.dumps(record, separators=(',', ':')) + '\n', encoding='utf-8')
+
+    projection = module._collect_soren_deadline_audit(soren, record['created_at'] + 60)
+    incident = projection['latest_incident']
+    assert incident['decision_had_safety_override'] is True
+    assert 'safety_override_rescan' not in projection
+    rendered = json.dumps(projection, separators=(',', ':'))
+    assert 'RUNTIME_DEADLINE_SAFETY_OVERRIDE' not in rendered
+    assert 'synthetic' not in rendered
+
+
+def test_diagnostics_backfills_safety_override_from_history_merge_trace(tmp_path):
+    runtime = scan_one(tmp_path)
+    module = _deadline_collector_module()
+    record = month_audit.load_incidents(runtime)[0]
+    record['soren_event'].pop('decision_had_safety_override', None)
+    soren = tmp_path / 'soren'
+    target = _copy_deadline_runtime(runtime, soren)
+    (target / f'{month_audit.LOG_NAME}.jsonl').write_text(
+        json.dumps(record, separators=(',', ':')) + '\n', encoding='utf-8')
+    history_dir = soren / 'game_history'
+    history_dir.mkdir(parents=True)
+    history = history_dir / '20261226_010000_score0200.jsonl'
+    original_record = {
+        'turn': 41,
+        'score': 123,
+        'piece_count': 1,
+        'decision_x': 0.0,
+        'decision_reason': 'MERGE_POLICY_REDIRECT',
+        'state_snapshot': {'pieces': [
+            # Two-decimal history rows and four-decimal audit rows can differ
+            # at a quantization boundary while still describing the same piece.
+            {'id': 'high-0.0', 'type': 8, 'x': 0.005, 'y': 2.8, 'r': 0.8005},
+        ]},
+        'merge_opportunity_trace': {
+            'from_reason': 'RUNTIME_DEADLINE_SAFETY_OVERRIDE original',
+        },
+    }
+    history.write_text(json.dumps(original_record, separators=(',', ':')) + '\n', encoding='utf-8')
+    os.utime(history, (record['created_at'] + 30, record['created_at'] + 30))
+
+    projection = module._collect_soren_deadline_audit(soren, record['created_at'] + 60)
+    incident = projection['latest_incident']
+    assert incident['decision_had_safety_override'] is True
+    assert 'safety_override_rescan' not in projection
+    rendered = json.dumps(projection, separators=(',', ':'))
+    assert 'RUNTIME_DEADLINE_SAFETY_OVERRIDE' not in rendered
+    assert 'MERGE_POLICY_REDIRECT' not in rendered
+    assert '20261226' not in rendered
+    assert str(tmp_path) not in rendered
+
+
+def test_diagnostics_history_rescan_can_prove_no_safety_override(tmp_path):
+    runtime = scan_one(tmp_path)
+    module = _deadline_collector_module()
+    record = month_audit.load_incidents(runtime)[0]
+    record['soren_event'].pop('decision_had_safety_override', None)
+    soren = tmp_path / 'soren'
+    target = _copy_deadline_runtime(runtime, soren)
+    (target / f'{month_audit.LOG_NAME}.jsonl').write_text(
+        json.dumps(record, separators=(',', ':')) + '\n', encoding='utf-8')
+    history_dir = soren / 'game_history'
+    history_dir.mkdir(parents=True)
+    history = history_dir / '20261226_010000_score0200.jsonl'
+    original_record = {
+        'turn': 41,
+        'score': 123,
+        'piece_count': 1,
+        'decision_x': 0.0,
+        'decision_reason': 'HEIGHT_CONTROL',
+        'state_snapshot': {'pieces': [
+            {'id': 'high-0.0', 'type': 8, 'x': 0.0, 'y': 2.8, 'r': 0.8},
+        ]},
+    }
+    history.write_text(json.dumps(original_record, separators=(',', ':')) + '\n', encoding='utf-8')
+    os.utime(history, (record['created_at'] + 30, record['created_at'] + 30))
+
+    projection = module._collect_soren_deadline_audit(soren, record['created_at'] + 60)
+    incident = projection['latest_incident']
+    assert incident['decision_had_safety_override'] is False
+    assert 'safety_override_rescan' not in projection
+    assert 'HEIGHT_CONTROL' not in json.dumps(projection, separators=(',', ':'))
+
+
+def test_diagnostics_history_rescan_rejects_same_numbers_on_a_different_board(tmp_path):
+    runtime = scan_one(tmp_path)
+    module = _deadline_collector_module()
+    record = month_audit.load_incidents(runtime)[0]
+    record['soren_event'].pop('decision_had_safety_override', None)
+    soren = tmp_path / 'soren'
+    target = _copy_deadline_runtime(runtime, soren)
+    (target / f'{month_audit.LOG_NAME}.jsonl').write_text(
+        json.dumps(record, separators=(',', ':')) + '\n', encoding='utf-8')
+    history_dir = soren / 'game_history'
+    history_dir.mkdir(parents=True)
+    history = history_dir / '20261226_010000_score0200.jsonl'
+    original_record = {
+        'turn': 41,
+        'score': 123,
+        'piece_count': 1,
+        'decision_x': 0.0,
+        'decision_reason': 'RUNTIME_DEADLINE_SAFETY_OVERRIDE wrong board',
+        'state_snapshot': {'pieces': [
+            {'id': 'other', 'type': 8, 'x': 1.0, 'y': 2.8, 'r': 0.8},
+        ]},
+    }
+    history.write_text(json.dumps(original_record, separators=(',', ':')) + '\n', encoding='utf-8')
+    os.utime(history, (record['created_at'] + 30, record['created_at'] + 30))
+
+    projection = module._collect_soren_deadline_audit(soren, record['created_at'] + 60)
+    incident = projection['latest_incident']
+    assert 'decision_had_safety_override' not in incident
 
 
 def test_diagnostics_skips_unusable_newer_incident_to_find_valid_board(tmp_path):
