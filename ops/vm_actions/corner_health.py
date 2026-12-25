@@ -532,6 +532,10 @@ DEADLINE_PIECE_FIELDS = ["index", "type", "x", "y", "r"]
 DEADLINE_VERIFICATIONS = frozenset({"independent_geometry", "monitor_status"})
 DEADLINE_MAX_PIECES = 80
 DEADLINE_RENDER_MAX_CHARS = 12000
+DEADLINE_ENCODED_PREFIX = "dzx:"
+# GitHub workflow logs redact even short secret-like numeric substrings. Encode
+# digits reversibly so numeric board evidence is not corrupted in public logs.
+DEADLINE_DIGIT_ENCODE = str.maketrans("0123456789", "ABCDEFGHIJ")
 DEADLINE_PROJECTION_STATUSES = frozenset({
     "ok", "log_empty_or_unreadable", "no_matching_record",
     "malformed_record", "stale_record", "invalid_record",
@@ -543,6 +547,7 @@ DEADLINE_INCIDENT_KEYS = frozenset({
     "decision_x", "deadline_y", "actual_new_piece", "chosen_estimate",
     "best_lower_alternative", "best_merge_alternative", "prev_piece_count",
     "curr_piece_count", "prev_pieces", "curr_pieces", "pieces_truncated",
+    "skipped_unusable_records",
 })
 DEADLINE_ESTIMATE_KEYS = frozenset({
     "x", "landing_y", "top_y", "contact_gap", "target_x", "target_y",
@@ -654,7 +659,7 @@ def _deadline_incident_render(deadline_audit):
         "curr_pieces": curr_rows,
     }
     for key in ("prev_piece_count", "curr_piece_count", "turn", "next_turn", "score",
-                "candidate_count", "lower_candidate_count"):
+                "candidate_count", "lower_candidate_count", "skipped_unusable_records"):
         number = _deadline_int(incident.get(key), 1000000)
         if number is not None:
             out[key] = number
@@ -690,9 +695,10 @@ def _deadline_incident_render(deadline_audit):
         rendered = json.dumps(out, sort_keys=True, separators=(",", ":"))
     except (TypeError, ValueError):
         return ""
-    if len(rendered) > DEADLINE_RENDER_MAX_CHARS:
+    encoded = DEADLINE_ENCODED_PREFIX + rendered.translate(DEADLINE_DIGIT_ENCODE)
+    if len(encoded) > DEADLINE_RENDER_MAX_CHARS:
         return ""
-    return rendered
+    return encoded
 
 
 def _deadline_audit_status_render(deadline_audit, incident_rendered):

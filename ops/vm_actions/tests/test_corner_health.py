@@ -48,6 +48,12 @@ def base_document(*, rotation=None, timer=None, states=None):
     return {"diagnostics": {"meta": {"generated_at": NOW}, "corners": corners}}
 
 
+def decode_deadline_incident(payload):
+    assert payload.startswith(health.DEADLINE_ENCODED_PREFIX)
+    decode_digits = str.maketrans("ABCDEFGHIJ", "0123456789")
+    return json.loads(payload[len(health.DEADLINE_ENCODED_PREFIX):].translate(decode_digits))
+
+
 def deadline_incident_document():
     document = base_document()
     document["diagnostics"]["soren_deadline_audit"] = {
@@ -269,7 +275,8 @@ class AssessTests(unittest.TestCase):
     def test_deadline_incident_is_numeric_bounded_and_rejects_extra_text(self):
         document = deadline_incident_document()
         snapshot = health.assess(document)["snapshot"]
-        incident = json.loads(snapshot["deadline_incident"])
+        self.assertFalse(any(ch.isdigit() for ch in snapshot["deadline_incident"]))
+        incident = decode_deadline_incident(snapshot["deadline_incident"])
         self.assertEqual(incident["incident_id"], "soren-deadline-69d90dc41dd10d885616")
         self.assertEqual(incident["turn"], 64)
         self.assertEqual(incident["piece_fields"], ["index", "type", "x", "y", "r"])
@@ -281,6 +288,10 @@ class AssessTests(unittest.TestCase):
             snapshot["deadline_audit_status"],
             "present=yes readable=yes tracked=1 tail_lines=1 projection=ok scan=ok/30s incident=present render=ok",
         )
+
+        document["diagnostics"]["soren_deadline_audit"]["latest_incident"]["skipped_unusable_records"] = 1
+        snapshot = health.assess(document)["snapshot"]
+        self.assertEqual(decode_deadline_incident(snapshot["deadline_incident"])["skipped_unusable_records"], 1)
 
         document["diagnostics"]["soren_deadline_audit"]["latest_incident"]["decision_reason"] = "SECRET text"
         snapshot = health.assess(document)["snapshot"]
@@ -1510,7 +1521,7 @@ class RunTests(unittest.TestCase):
             health.EXIT_OK,
         )
         line = next(line for line in logs if line.startswith("soren deadline incident: "))
-        incident = json.loads(line.removeprefix("soren deadline incident: "))
+        incident = decode_deadline_incident(line.removeprefix("soren deadline incident: "))
         self.assertEqual(incident["incident_id"], "soren-deadline-69d90dc41dd10d885616")
         self.assertEqual(incident["curr_pieces"][1], [1, 11, -3.0, 2.43, 0.982])
 
