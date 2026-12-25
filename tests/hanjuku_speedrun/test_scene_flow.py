@@ -110,7 +110,7 @@ def test_a_tactic_is_explained_only_when_used_and_not_repeated(run):
     # No news and no other tactic was used: silence.
     assert run.see(after=600)['request'] is None
     run.see({'decision': 'battle_angel_egg_restored'})
-    assert run.see()['request']['points'][-1].endswith(flow.TACTICS['angel'])
+    assert run.see(after=flow.TACTIC_GAP_S)['request']['points'][-1].endswith(flow.TACTICS['angel'])
 
 
 def test_every_tactic_fits_one_point():
@@ -146,12 +146,37 @@ def test_output_is_bound_to_the_points(run, text, ok):
             worker.parse_output(output, snapshot)
 
 
-def test_the_hero_rule_is_told_once_a_run_and_others_rest():
+def test_a_tactic_is_told_once_a_run_and_never_two_close_together():
     state = {'policy': {'chapter': 6}}
-    memory = {**flow._fresh(6, 0), 'tactics': ['hero_home', 'camp']}
+    memory = {**flow._fresh(6, 0), 'tactics': ['hero_home', 'camp', 'mash']}
     assert flow.points(memory, state, 10)[1] == ['camp']
-    memory['told'] = {'hero_home': 10, 'camp': 10}
-    assert flow.points(memory, state, 3000)[1] == []
-    assert flow.points(memory, state, 10 + flow.TACTIC_REST_S)[1] == ['camp']
-    memory['tactics'] = ['hero_home']
+    memory['told'] = {'camp': 10}
+    assert flow.points(memory, state, 10 + flow.TACTIC_GAP_S - 1)[1] == []
+    assert flow.points(memory, state, 10 + flow.TACTIC_GAP_S)[1] == ['mash']
+    memory['tactics'] = ['camp']
     assert flow.points(memory, state, 10**9)[1] == []
+    # The next chapter remembers, the next lap starts over.
+    assert 'camp' in flow.advance(memory, {'policy': {'chapter': 7}}, [], 20)['told']
+    assert flow.advance(memory, {'policy': {'chapter': 1}}, [], 20)['told'] == {}
+
+
+@pytest.mark.parametrize('record, key', [
+    ({'decision': 'battle_card_selected', 'card': 'クースカン'}, 'halve'),
+    ({'decision': 'battle_melee', 'observed_metric': {'egg_push': {'risk': 'clash'}}}, 'push_line'),
+    ({'decision': 'order_start', 'reason': 'チャート10-relay: レモンでトルストリアへ'}, 'gather'),
+    ({'decision': 'castle_lost_observed', 'castle': 'ファルゲ'}, 'all_castles'),
+    ({'decision': 'boss_battle_seeded'}, 'boss_chip'),
+    ({'decision': 'battle_okunote_select'}, 'okunote')])
+def test_new_tactics_need_their_own_evidence(record, key):
+    state = {'policy': {'chapter': 10}}
+    assert key in flow.advance(flow._fresh(10, 0), state, [record], 5)['tactics']
+    assert key not in flow.advance(flow._fresh(10, 0), state, [{'decision': 'battle_melee'}], 5)['tactics']
+
+
+def test_an_upset_is_not_the_news_of_every_recap():
+    state, records = {'policy': {'chapter': 6}}, fight('ピオーネ', 'タピオカ', 99, 0, 'win', 'defense')
+    fresh = flow._fresh(6, 0)
+    assert flow.advance(fresh, state, records, 5000)['upset'] == ['ピオーネ', 'タピオカ']
+    told = {**fresh, 'told': {'upset': 4000}}
+    assert flow.advance(told, state, records, 5000)['upset'] is None
+    assert flow.advance(told, state, records, 4000 + flow.UPSET_REST_S)['upset']
