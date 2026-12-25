@@ -17,7 +17,7 @@ _comment_weather_audio_managed() {
 
 _comment_weather_audio_finish() {
 	local target="$1" outcome="${2:-failure}" result
-	result=$(python3 "${ELOOP_LIB_DIR:-.}/lib/weather_audio_consumer.py" finish \
+	result=$(python3 "${_COMMENT_DOCICH_ROOT:-.}/src/docich/weather_audio_consumer.py" finish \
 		--queue-dir "$COMMENT_QUEUE_DIR" "$target" "$outcome" 2>/dev/null) || return 1
 	printf '%s' "$result" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("status", ""), end="")' 2>/dev/null
 }
@@ -32,7 +32,7 @@ _comment_runtime_fence_path() {
 _comment_runtime_fence_valid() {
 	local target="$1" fence
 	if _comment_weather_audio_managed "$target"; then
-		python3 "${ELOOP_LIB_DIR:-.}/lib/weather_audio_consumer.py" check \
+		python3 "${_COMMENT_DOCICH_ROOT:-.}/src/docich/weather_audio_consumer.py" check \
 			--queue-dir "$COMMENT_QUEUE_DIR" "$target" >/dev/null 2>&1
 		return $?
 	fi
@@ -40,7 +40,7 @@ _comment_runtime_fence_valid() {
 	case "$target" in *_hanjuku_commentary.txt|*_hanjuku_commentary.playing|*_hanjuku:commentary.txt|*_hanjuku:commentary.playing|*_trpg:*.txt|*_trpg:*.playing|*_chart:chart-659.txt|*_chart:chart-659.playing) ;; *)
 		[ -e "$fence" ] || [ -L "$fence" ] || return 0 ;;
 	esac
-	python3 "$_COMMENT_DOCICH_ROOT/src/docich/runtime_audio_fence.py" check \
+	python3 "${_COMMENT_DOCICH_ROOT:-.}/src/docich/runtime_audio_fence.py" check \
 		"${SOREN_ACTIVE_GAME_CONTEXT_FILE:-/home/ubuntu/docich/run-soren-live/game_switch.json}" "$target"
 }
 
@@ -60,7 +60,7 @@ _recover_orphan_comment_playing_file() {
 	if _comment_weather_audio_managed "$orphan"; then
 		# Once claimed, a worker crash leaves playback uncertain. Preserve the
 		# at-most-once contract: write interrupted and never put it back in FIFO.
-		if python3 "${ELOOP_LIB_DIR:-.}/lib/weather_audio_consumer.py" recover \
+		if python3 "${_COMMENT_DOCICH_ROOT:-.}/src/docich/weather_audio_consumer.py" recover \
 			--queue-dir "${COMMENT_QUEUE_DIR:-tmp/.comment_queue}" "$orphan" >/dev/null 2>&1; then
 			rm -f "$orphan" "$(_comment_weather_audio_sidecar_path "$orphan")"
 			echo "[_play_comment_queue $(date '+%H:%M:%S') PID=${_cp_my_pid:-$$}] weather_corner孤児をinterruptedとして確定: $(basename "$orphan")" >> tmp/.say_queue/debug.log

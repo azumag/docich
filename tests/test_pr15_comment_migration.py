@@ -443,7 +443,7 @@ def test_comment_scripts_have_no_legacy_paths() -> None:
 def test_comment_docich_root_literals_exist_in_repo() -> None:
     literals: set[str] = set()
     for path in COMMENT_DIR.glob("*.sh"):
-        literals.update(re.findall(r"\$_COMMENT_DOCICH_ROOT/([A-Za-z0-9_./-]+)", path.read_text(encoding="utf-8")))
+        literals.update(re.findall(r"\$(?:\{_COMMENT_DOCICH_ROOT:-\.\}|_COMMENT_DOCICH_ROOT)/([A-Za-z0-9_./-]+)", path.read_text(encoding="utf-8")))
     assert literals
     for relative in literals:
         target = REPO_ROOT / relative
@@ -458,6 +458,7 @@ def test_comment_docich_root_literals_exist_in_repo() -> None:
         "src/docich/comment/viewer_memory.py",
         "scripts/comment/comment_semantic_quality.py",
         "src/docich/runtime_audio_fence.py",
+        "src/docich/weather_audio_consumer.py",
         "scripts/audio/say_enqueue.sh",
         "scripts/audio/bilingual_comment_tts.sh",
     }

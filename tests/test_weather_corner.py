@@ -243,16 +243,6 @@ class FakeWeatherAudioPort:
         self.receipts[item_key] = receipt
 
 
-def _pinned_soren_root():
-    configured = os.environ.get("SOVIET_NOW_ROOT")
-    candidates = [Path(configured).expanduser() if configured else None,
-                  ROOT / "games" / "soviet_now"]
-    for candidate in candidates:
-        if candidate is not None and (candidate / "lib" / "weather_audio_consumer.py").is_file():
-            return candidate.resolve()
-    pytest.skip("pinned soviet_now submodule is not available in this checkout")
-
-
 def _gated_real_consumer_wrapper(tmp_path):
     wrapper = tmp_path / "soren-wrapper" / "lib" / "weather_audio_consumer.py"
     wrapper.parent.mkdir(parents=True)
@@ -728,8 +718,8 @@ def test_restore_waits_for_pinned_consumer_stop_ack_after_lost_response_and_resu
     import docich.weather_corner as weather_corner
     from docich.soren_weather_audio import SharedWeatherAudioError, SorenWeatherAudioPort
 
-    soren_root = _pinned_soren_root()
-    helper = soren_root / "lib" / "weather_audio_consumer.py"
+    soren_root = ROOT
+    helper = ROOT / "src" / "docich" / "weather_audio_consumer.py"
     monkeypatch.setenv("DOCICH_ROOT", str(ROOT))
     wrapper = _gated_real_consumer_wrapper(tmp_path)
     queue = tmp_path / "shared-queue"
@@ -748,9 +738,9 @@ def test_restore_waits_for_pinned_consumer_stop_ack_after_lost_response_and_resu
     permission_marker = tmp_path / "consumer-stop-permission.marker"
     monkeypatch.setenv("WEATHER_TEST_PERMISSION_MARKER", str(permission_marker))
     port = SorenWeatherAudioPort(
-        wrapper.parent.parent, g.state_dir, queue_dir=queue,
+        soren_root, g.state_dir, queue_dir=queue,
         timeout_s=2, interrupt_wait_s=0.12,
-        clock=lambda: now[0],
+        clock=lambda: now[0], helper_path=wrapper,
     )
     manager = WeatherCornerManager(
         g, duration_minutes=1, coordinator=switch, audio_enabled=True,
