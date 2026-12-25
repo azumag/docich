@@ -4000,6 +4000,39 @@ CARD_ADVANTAGE_CONSERVE_CARDS = frozenset({
 })
 
 
+def _saved_for_egg_holders(mem, cur, card) -> bool:
+    """An eggless enemy first, egg holders behind him: ファバード and the dropping card wait.
+
+    Owner 2026-12-25: one card for each holder. Two ファバード (31+31) would do for
+    the first fight too, but the list read at the launch named the general met
+    first in two of nine marches, and at IDs of 48 the wrong one opens with his
+    egg (リディア with 65 against サフラン 20:22). So the melee, helped by the
+    other cards, takes the eggless one while we are at least his equal.
+    """
+    if cur.get('side') == 'defense' or not _eggless_duel(cur):
+        return False
+    from docich.hanjuku_speedrun.hanjuku.strategy import castle_roster
+    from docich.hanjuku_speedrun.hanjuku.strategy.orders import _order_for_step
+    order = _order_for_step(mem, cur.get('step')) if cur.get('step') else None
+    listed = castle_roster.record(mem, (order or {}).get('target'))
+    foes = [name for name in (listed or {}).get('eggs') or () if name != cur.get('enemy')]
+    if not foes or card != 'ファバード' and not any(
+            reference.egg_droppers([card], total) for total in
+            (reference.egg_drop_prediction(foe, cur.get('ally'))['max_hp_sum'] for foe in foes)
+            if total is not None):
+        return False
+    balance = _melee_balance(cur)
+    ours, theirs = balance['ally_melee_score'], balance['enemy_melee_score']
+    if ours is None or theirs is None or ours < theirs:
+        return False
+    if not cur.get('cards_saved_for_eggs'):
+        cur['cards_saved_for_eggs'] = True
+        _record(mem, 'battle_cards_saved_for_eggs', enemy=cur.get('enemy'), general=cur.get('ally'),
+                observed_metric={'card': card, 'egg_holders': foes},
+                reason='卵のない相手は白兵で倒し、後ろに控える卵持ちのために強い札と卵を落とす札を残す')
+    return True
+
+
 def _card_advantage_conservation(mem, cur, card, *, gate=None):
     """Measured overwhelming melee evidence for conserving a strong card.
 
@@ -4010,6 +4043,8 @@ def _card_advantage_conservation(mem, cur, card, *, gate=None):
     """
     if isinstance(cur, dict) and _crushing_melee(cur):
         return {'card': card, 'rule': 'crushing_eggless_melee', **_melee_balance(cur)}
+    if isinstance(cur, dict) and isinstance(mem, dict) and _saved_for_egg_holders(mem, cur, card):
+        return {'card': card, 'rule': 'saved_for_egg_holders', **_melee_balance(cur)}
     if card not in CARD_ADVANTAGE_CONSERVE_CARDS or not isinstance(cur, dict):
         return None
     if any(type(cur.get(key)) is int and cur[key] <= 0
