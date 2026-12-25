@@ -1921,6 +1921,20 @@ def egg_choice_rising(screen):
             and all(_egg_choice_row(line) for line in rows))
 
 
+def egg_reel_moving(screen):
+    """The slot egg's candidates between two resting heights.
+
+    A reel scrolls down the box, so its names are drawn at any height and one of
+    the three rows is usually cut by an edge. The edge also takes a name's
+    voicing marks (ぼーぼーどり reads ほーほーとり), so one named monster with
+    another label 16 px away is enough. No dialogue is laid out like that.
+    """
+    ys = {line.y: _egg_choice_row(line) for line in screen.menu_rows
+          if line.y >= 160 and len(line.spans()) == 1 and line.spans()[0][0] == 176}
+    return (any(name and (y - 16 in ys or y + 16 in ys) for y, name in ys.items())
+            and not egg_choice_names(screen))
+
+
 def egg_choice_names(screen):
     """Complete Elabel candidates or slot reels, not skills or HP panels.
 
@@ -2499,7 +2513,7 @@ def classify_text(s: Screen) -> str:
             word in OKUNOTE_CHOICES for line in s.menu_rows for _,word in line.spans()) and not any(
             'もどれ' in r.known.replace(' ', '') for r in s.menu_rows):
         return 'okunote_menu'
-    if egg_choice_names(s) or egg_choice_rising(s):
+    if egg_choice_names(s) or egg_choice_rising(s) or egg_reel_moving(s):
         return 'egg_choice_menu'
     if (s.egg_rows and any(r.spans() == [(176, 'もうこうげき')] for r in s.menu_rows)
             and any(r.spans() == [(176, 'おくのて')] for r in s.menu_rows)):

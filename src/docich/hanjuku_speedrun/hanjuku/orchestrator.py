@@ -2796,7 +2796,7 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
     battle_flow.observe_boss_monster(screen, mem)
     # A spinning reel can be unreadable between full glyphs. Such a frame
     # must not refill its bounded stop allowance or lose proven slot mode.
-    slot_drawing = ((mem.get('egg_choice') or {}).get('mode') == 'slot'
+    slot_drawing = ((mem.get('egg_choice') or {}).get('mode') in ('slot', 'rising')
                     and kind in {'unknown', 'text', 'battle_menu_pending', 'monster_menu_pending', 'egg_battle_menu_pending'})
     if kind != 'egg_choice_menu' and not slot_drawing:
         mem.pop('egg_choice', None)
