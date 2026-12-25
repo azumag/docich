@@ -1633,6 +1633,8 @@ jobs:
               f"- status={status} reason={reason} rc={repair_rc} changed_keys={num('changed_keys')} backup={boolean('backup_created')}",
               f"- env offpeak_match={boolean('offpeak_matches')} peak_match={boolean('peak_matches')} peak_enabled={boolean('peak_enabled')}",
               f"- effective offpeak_match={boolean('effective_offpeak_matches')} peak_match={boolean('effective_peak_matches')}",
+              f"- env stagnation timeout={boolean('analyze_timeout_matches')} ab_rebase={boolean('ab_drift_rebase_matches')} archive_restart={boolean('archive_restart_matches')} escape_toggles={boolean('escape_toggles_match')} rollback_min={boolean('rollback_min_games_matches')} all={boolean('stagnation_settings_match')}",
+              f"- effective stagnation timeout={boolean('effective_analyze_timeout_matches')} ab_rebase={boolean('effective_ab_drift_rebase_matches')} archive_restart={boolean('effective_archive_restart_matches')} escape_toggles={boolean('effective_escape_toggles_match')} rollback_min={boolean('effective_rollback_min_games_matches')} all={boolean('effective_stagnation_settings_match')}",
               f"- deepseek probe={probe} present={boolean('deepseek_model_present')} 1214_observed={boolean('deepseek_1214_observed')} count={num('deepseek_model_count')} ids={','.join(model_ids)}",
           ]
           for line in lines:
@@ -1645,6 +1647,18 @@ jobs:
               and boolean("peak_enabled")
               and boolean("effective_offpeak_matches")
               and boolean("effective_peak_matches")
+              and boolean("stagnation_settings_match")
+              and boolean("effective_stagnation_settings_match")
+              and boolean("analyze_timeout_matches")
+              and boolean("ab_drift_rebase_matches")
+              and boolean("archive_restart_matches")
+              and boolean("escape_toggles_match")
+              and boolean("rollback_min_games_matches")
+              and boolean("effective_analyze_timeout_matches")
+              and boolean("effective_ab_drift_rebase_matches")
+              and boolean("effective_archive_restart_matches")
+              and boolean("effective_escape_toggles_match")
+              and boolean("effective_rollback_min_games_matches")
           )
           if not ok:
               raise SystemExit(1)
