@@ -1252,6 +1252,36 @@ def test_overdue_wait_flags_the_wedged_reason(setup):
     assert probe["overdue_sec"] >= OVERDUE_WAIT_WARN_S
 
 
+def test_overdue_wait_uses_bounded_prediction_thresholds():
+    from docich.corner_rotation import (
+        overdue_wait,
+        PREDICTION_HANDOFF_OVERDUE_WARN_S,
+        PREDICTION_HOLD_OVERDUE_WARN_S,
+    )
+
+    now = 100000.0
+
+    def ledger(reason, age):
+        return {
+            "status": "waiting",
+            "reason": reason,
+            "next_due_at": now - age,
+            "reason_since": now - age,
+        }
+
+    # A 24-minute prediction hold is inside the designed 90-180 minute bound.
+    assert overdue_wait(ledger("prediction-hold", 24 * 60), now) is None
+    edge = PREDICTION_HOLD_OVERDUE_WARN_S - 1
+    assert overdue_wait(ledger("prediction-hold", edge), now) is None
+    probe = overdue_wait(ledger("prediction-hold", PREDICTION_HOLD_OVERDUE_WARN_S), now)
+    assert probe["reason_age_sec"] == int(PREDICTION_HOLD_OVERDUE_WARN_S)
+
+    # The post-corner handoff is shorter, but still bounded beyond ten minutes.
+    assert overdue_wait(ledger("prediction-handoff", 20 * 60), now) is None
+    probe = overdue_wait(ledger("prediction-handoff", PREDICTION_HANDOFF_OVERDUE_WARN_S), now)
+    assert probe["reason_age_sec"] == int(PREDICTION_HANDOFF_OVERDUE_WARN_S)
+
+
 def test_overdue_wait_requires_both_due_and_unchanged_reason():
     from docich.corner_rotation import overdue_wait, OVERDUE_WAIT_WARN_S
 
