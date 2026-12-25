@@ -180,9 +180,11 @@ def _replace_schemeless_urls(value: str) -> str:
     return _SCHEMELESS_URL.sub(replace, value)
 
 
-_CONTACTS = (
+_CONTACTS_BEFORE_URL = (
     (re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+"), "<mail>"),
     (re.compile(r"(?<!\d)(?:\+81[- ]?|0)\d{1,4}[- ]?\d{1,4}[- ]?\d{3,4}(?!\d)"), "<phone>"),
+)
+_CONTACTS_AFTER_URL = (
     # Handles commonly contain '-' or '.'.  Keep terminal punctuation outside
     # the mask while still hiding the whole handle.
     (re.compile(r"[@＠][\w](?:[\w.-]*[\w])?"), "@<user>"),
@@ -249,8 +251,12 @@ def _redacted(text: str, user: object = None) -> str:
     value = "".join(ch for ch in text
                     if ch == "\n" or not unicodedata.category(ch).startswith("C"))
     value = "\n".join(redact_log_detail(line) for line in value.splitlines())
+    # Mailboxes are more specific than schemeless hosts: a plus tag such as
+    # "+example.com" must not be consumed as a URL before the address is masked.
+    for pattern, label in _CONTACTS_BEFORE_URL:
+        value = pattern.sub(label, value)
     value = _replace_schemeless_urls(value)
-    for pattern, label in _CONTACTS:
+    for pattern, label in _CONTACTS_AFTER_URL:
         value = pattern.sub(label, value)
     # Run the conservative key=value pass before identity replacement.  It only
     # hides the value, so a viewer name embedded in the key remains intact for

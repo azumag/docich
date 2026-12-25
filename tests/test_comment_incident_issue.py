@@ -213,6 +213,12 @@ def test_handles_with_punctuation_and_schemeless_urls_are_masked():
                             source="twitch", now=1_800_000_000, text_mode="redacted")[0].body
     assert "secret.txt" not in unbalanced
 
+    plus_mail = ii.reports([row("画面 alice+example.com@example.org")],
+                           source="twitch", now=1_800_000_000, text_mode="redacted")[0].body
+    assert "alice" not in plus_mail
+    assert "example.org" not in plus_mail
+    assert "<mail>" in plus_mail
+
 
 def test_safe_body_omits_unscanned_commit_subjects():
     report = ii.reports([row("画面が固まった")], source="twitch",
