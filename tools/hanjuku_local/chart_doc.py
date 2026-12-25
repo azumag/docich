@@ -169,7 +169,7 @@ def rule_table(chapter):
 def fight_table(chapter):
     rows = data.FIGHTS.get(chapter, ())
     if not rows:
-        return ['この話の戦い方はまだ決めていません（従来の判断のまま）。']
+        return ['この話だけの戦い方はありません。どの話でも同じ [共通の戦い方](common.md) で戦います。']
     out = ['| 敵 | 使う札（順番どおり） | 白兵 | ねらい |', '|---|---|---|---|']
     for row in rows:
         enemy = 'そのほか（表に無い敵）' if row['enemy'] == '*' else row['enemy']
@@ -189,7 +189,7 @@ def goal_table(chapter):
     return ['商人が売っている札のうち、足りないものだけを下の順で、この枚数になるまで買います。',
             'クースカンとミックミーの最初の6枚とボス用を先にそろえます。ボス用の枚数は城攻めに持ち出しません。', '',
             '| 順 | 札 | この枚数まで | うちボス用に残す |', '|---|---|---|---|',
-            *(f"| {n} | {card} | {best[card]} | {boss.get(card) or '—'} |" for n, card in enumerate(order, 1))]
+            *(f"| {n} | {card} | {'上限なし' if best[card] >= 99 else best[card]} | {boss.get(card) or '—'} |" for n, card in enumerate(order, 1))]
 
 
 def month_table(chapter):
@@ -213,7 +213,7 @@ def render(chapter):
         START, '', '## 進軍の順番', '',
         *(['城の「放置」「連打」は白兵のやり方です（下の「戦い方」）。'] if data.FIGHTS.get(chapter) else []),
         '番号はおおよその順番です。出せない出撃は飛ばして次を見るので、状況によって前後します。', '', *route_diagram(chapter),
-        *(['', f"規則が無く、機械計画に任せている城: {'、'.join(silent)}"] if silent else []),
+        *(['', f"規則が無く、機械計画に任せている城: {'、'.join(castle(c) for c in silent)}"] if silent else []),
         '', '## 状況ごとの規則', '', '出撃を決めるたびに、下の規則を上から全部見て、合うものをすべて使います。',
         '動き方が食い違うときは上の規則が勝ちます。どの規則も決めないことは、従来の機械計画に任せます。', '',
         *rule_table(chapter),
