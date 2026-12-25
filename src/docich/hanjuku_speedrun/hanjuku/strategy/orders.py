@@ -960,6 +960,9 @@ def _hero_hub_sequence_gate(order, mem) -> bool:
     """
     if not _hero_home_hub_order(order, mem):
         return False
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    if rta_chart.hero_follows(mem):
+        return False    # his guards already stand at the hub
     chapter = mem.get('chapter') or 0
     home = chart.home_castle(chapter)
     state = routes.hero_hub_sequence(mem)
@@ -1010,6 +1013,9 @@ def _hero_keep_hold(order, mem):
             if (hero_home and valid and effective + len(confirmed) >= 4
                     and len(confirmed) < 2):
                 return None
+        from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+        if order.get('hero_hub_move') is True and rta_chart.hero_follows(mem):
+            return None
         if order.get('hero_hub_move') is True:
             nonhero = ({n for n in residents if n != NAME}
                        if isinstance(residents, set) else {n for n in uniq if n != NAME})

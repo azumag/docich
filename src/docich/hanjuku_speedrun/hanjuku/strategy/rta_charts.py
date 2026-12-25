@@ -40,6 +40,8 @@ PARAMS = {
     'focus': tuple,
     # The hero does not move to the chapter's hub.
     'hero_home': bool,
+    # ... until this many others stand there (owner 2026-12-25).
+    'hero_follows': int,
     # Armies under way to one castle at the same time (2 from chapter 5 on).
     'armies': int,
     # The castles a boss march arrives from; nobody marches on the boss from another.
@@ -711,7 +713,8 @@ RULES[10] = _with_gates(10, ('アルマムーン',), (
 # 第11話: 敵城は最初から3人ずつ。奥の4城へはタタールからしか行けない。
 # It was held by one man at a time - 40 sorties and twelve lost defences in 14000
 # observations while seven generals waited at home for the hero's move there. So
-# everybody spare walks to タタール, and the hero stays. Three castles attacked at
+# everybody spare walks to タタール, and the hero follows once three stand there
+# (recruits join his castle; owner 2026-12-25) - nobody waits for him. Three castles attacked at
 # once got one general each, who beat two or three and fell (no new castle in 7000
 # observations), so the back half falls one castle at a time.
 RULES[11] = _road(11, 'アルマムーン', ('エンジェリン', 'マグネガキン', 'ファバード'),
@@ -726,7 +729,8 @@ RULES[11] = (*RULES[11][:-1],
                             for source in ('アルマムーン', 'タプロベイン', 'チリベット', 'ゴンダル', 'マランマ',
                                            'ジャンセニア')),
               'set': {'boss_gates': ('タタール',), 'focus': ('クラボニア', 'アエンタール', 'トリフェ', 'ネペンテ')}},
-             {**RULES[11][-1], 'set': {**RULES[11][-1]['set'], 'armies': 5, 'hero_home': True}})
+             {**RULES[11][-1], 'set': {**RULES[11][-1]['set'], 'armies': 5, 'hero_home': True,
+                                                     'hero_follows': 3}})
 
 # 第12話: 手前の城から始め、攻め落とした城の隣へ順に進む。
 # ボスは既存のハブ集結（ヘリオポリス）に任せる。
