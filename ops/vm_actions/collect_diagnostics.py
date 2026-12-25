@@ -482,6 +482,15 @@ SOREN_IMPROVE_CHAIN_INT_KEYS = ("changed_keys", "deepseek_model_count")
 SOREN_IMPROVE_CHAIN_BOOL_KEYS = (
     "apply", "backup_created", "offpeak_matches", "peak_matches",
     "peak_enabled", "effective_peak_matches", "effective_offpeak_matches",
+    "stagnation_settings_match", "effective_stagnation_settings_match",
+    "analyze_timeout_matches", "ab_drift_rebase_matches",
+    "archive_restart_matches", "escape_toggles_match",
+    "rollback_min_games_matches",
+    "effective_analyze_timeout_matches",
+    "effective_ab_drift_rebase_matches",
+    "effective_archive_restart_matches",
+    "effective_escape_toggles_match",
+    "effective_rollback_min_games_matches",
     "deepseek_model_present", "deepseek_1214_observed",
 )
 SOREN_WILDCARD_PARALLEL_REPORT = Path("/tmp/docich-soren-wildcard-parallel.json")

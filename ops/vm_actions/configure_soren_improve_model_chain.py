@@ -4,11 +4,12 @@
 Peak:     opencode-go:muse-ember-1.1 -> opencode-go:deepseek-v4.1-flash -> opencode-go:subq-savant-free
 Off-peak: opencode-go:deepseek-v4.1-flash -> opencode-go:muse-ember-1.1 -> opencode-go:subq-savant-free
 
-The helper updates only MODEL_IMPROVE_LIST, MODEL_IMPROVE_PEAK_LIST and
-IMPROVE_PEAK_CHAIN_ENABLED in /home/ubuntu/soren/.env, creates a private
-backup, verifies the effective chains at peak/off-peak test times, and
-best-effort probes the OpenCode Go model list for the DeepSeek 1214 release.
-No arbitrary input is accepted.
+The helper updates only the reviewed improvement chain and stagnation
+settings in /home/ubuntu/soren/.env, creates a private backup, verifies the
+effective chains at peak/off-peak test times and the effective stagnation
+settings after sourcing config.sh/helpers.sh, and best-effort probes the
+OpenCode Go model list for the DeepSeek 1214 release. No arbitrary input is
+accepted.
 """
 from __future__ import annotations
 
@@ -43,6 +44,20 @@ KEYS = (
     ("MODEL_IMPROVE_LIST", OFFPEAK_CHAIN),
     ("MODEL_IMPROVE_PEAK_LIST", PEAK_CHAIN),
     ("IMPROVE_PEAK_CHAIN_ENABLED", "1"),
+    ("IMPROVE_ANALYZE_CMD_TIMEOUT_SEC", "1100"),
+    ("AB_ON_ROOT_DRIFT", "rebase"),
+    ("ARCHIVE_RESTART_ENABLED", "1"),
+    ("WILDCARD_AI_ESCALATE_ENABLED", "1"),
+    ("WILDCARD_ESCAPE_AI_SEED_ENABLED", "1"),
+    ("MIN_GAMES_FOR_BEST_ROLLBACK", "30"),
+)
+KEY_VALUES = dict(KEYS)
+STAGNATION_MATCH_KEYS = (
+    "analyze_timeout_matches",
+    "ab_drift_rebase_matches",
+    "archive_restart_matches",
+    "escape_toggles_match",
+    "rollback_min_games_matches",
 )
 MAX_ENV_BYTES = 4 * 1024 * 1024
 MODELS_URL = "https://opencode.ai/zen/go/v1/models"
@@ -116,7 +131,43 @@ def _rewrite_env(raw: bytes) -> bytes:
     return ("\n".join(out) + "\n").encode("utf-8")
 
 
-def _effective_chains() -> tuple[str, str, bool]:
+def _env_matches(env: dict) -> dict:
+    return {
+        "offpeak_matches": env.get("MODEL_IMPROVE_LIST") == OFFPEAK_CHAIN,
+        "peak_matches": env.get("MODEL_IMPROVE_PEAK_LIST") == PEAK_CHAIN,
+        "peak_enabled": env.get("IMPROVE_PEAK_CHAIN_ENABLED") == "1",
+        "analyze_timeout_matches": (
+            env.get("IMPROVE_ANALYZE_CMD_TIMEOUT_SEC")
+            == KEY_VALUES["IMPROVE_ANALYZE_CMD_TIMEOUT_SEC"]
+        ),
+        "ab_drift_rebase_matches": (
+            env.get("AB_ON_ROOT_DRIFT") == KEY_VALUES["AB_ON_ROOT_DRIFT"]
+        ),
+        "archive_restart_matches": (
+            env.get("ARCHIVE_RESTART_ENABLED")
+            == KEY_VALUES["ARCHIVE_RESTART_ENABLED"]
+        ),
+        "escape_toggles_match": (
+            env.get("WILDCARD_AI_ESCALATE_ENABLED")
+            == KEY_VALUES["WILDCARD_AI_ESCALATE_ENABLED"]
+            and env.get("WILDCARD_ESCAPE_AI_SEED_ENABLED")
+            == KEY_VALUES["WILDCARD_ESCAPE_AI_SEED_ENABLED"]
+        ),
+        "rollback_min_games_matches": (
+            env.get("MIN_GAMES_FOR_BEST_ROLLBACK")
+            == KEY_VALUES["MIN_GAMES_FOR_BEST_ROLLBACK"]
+        ),
+    }
+
+
+def _apply_matches(report: dict, env: dict) -> None:
+    report.update(_env_matches(env))
+    report["stagnation_settings_match"] = all(
+        report[key] for key in STAGNATION_MATCH_KEYS
+    )
+
+
+def _effective_chains() -> tuple:
     script = r'''
 set -euo pipefail
 cd /home/ubuntu/soren
@@ -131,6 +182,12 @@ source ./core/helpers.sh >/dev/null 2>&1
 printf 'PEAK=%s\n' "$(PEAK_HOURS_TEST_NOW=1200 _get_improve_agents)"
 printf 'OFFPEAK=%s\n' "$(PEAK_HOURS_TEST_NOW=0300 _get_improve_agents)"
 printf 'ENABLED=%s\n' "${IMPROVE_PEAK_CHAIN_ENABLED:-}"
+printf 'ANALYZE_TIMEOUT=%s\n' "${IMPROVE_ANALYZE_CMD_TIMEOUT_SEC:-}"
+printf 'AB_DRIFT=%s\n' "${AB_ON_ROOT_DRIFT:-}"
+printf 'ARCHIVE_RESTART=%s\n' "${ARCHIVE_RESTART_ENABLED:-}"
+printf 'AI_ESCALATE=%s\n' "${WILDCARD_AI_ESCALATE_ENABLED:-}"
+printf 'ESCAPE_SEED=%s\n' "${WILDCARD_ESCAPE_AI_SEED_ENABLED:-}"
+printf 'ROLLBACK_MIN_GAMES=%s\n' "${MIN_GAMES_FOR_BEST_ROLLBACK:-}"
 '''
     result = subprocess.run(
         ["/bin/bash", "--noprofile", "--norc", "-c", script],
@@ -144,6 +201,8 @@ printf 'ENABLED=%s\n' "${IMPROVE_PEAK_CHAIN_ENABLED:-}"
         raise ValueError("effective_check_failed")
     peak = offpeak = ""
     enabled = False
+    analyze_timeout = ab_drift = archive_restart = ""
+    ai_escalate = escape_seed = rollback_min_games = ""
     for line in result.stdout.splitlines():
         if line.startswith("PEAK="):
             peak = line[5:]
@@ -151,7 +210,23 @@ printf 'ENABLED=%s\n' "${IMPROVE_PEAK_CHAIN_ENABLED:-}"
             offpeak = line[8:]
         elif line.startswith("ENABLED="):
             enabled = line[8:] == "1"
-    return peak, offpeak, enabled
+        elif line.startswith("ANALYZE_TIMEOUT="):
+            analyze_timeout = line[16:]
+        elif line.startswith("AB_DRIFT="):
+            ab_drift = line[9:]
+        elif line.startswith("ARCHIVE_RESTART="):
+            archive_restart = line[16:]
+        elif line.startswith("AI_ESCALATE="):
+            ai_escalate = line[12:]
+        elif line.startswith("ESCAPE_SEED="):
+            escape_seed = line[12:]
+        elif line.startswith("ROLLBACK_MIN_GAMES="):
+            rollback_min_games = line[19:]
+    return (
+        peak, offpeak, enabled,
+        analyze_timeout, ab_drift, archive_restart,
+        ai_escalate, escape_seed, rollback_min_games,
+    )
 
 
 def _probe_deepseek(env: dict) -> dict:
@@ -226,6 +301,18 @@ def _empty_report(apply=False):
         "peak_enabled": False,
         "effective_peak_matches": False,
         "effective_offpeak_matches": False,
+        "stagnation_settings_match": False,
+        "effective_stagnation_settings_match": False,
+        "analyze_timeout_matches": False,
+        "ab_drift_rebase_matches": False,
+        "archive_restart_matches": False,
+        "escape_toggles_match": False,
+        "rollback_min_games_matches": False,
+        "effective_analyze_timeout_matches": False,
+        "effective_ab_drift_rebase_matches": False,
+        "effective_archive_restart_matches": False,
+        "effective_escape_toggles_match": False,
+        "effective_rollback_min_games_matches": False,
         "models_probe_status": "no_key",
         "deepseek_model_present": False,
         "deepseek_1214_observed": False,
@@ -268,9 +355,7 @@ def main(argv=None) -> int:
         report["changed_keys"] = sum(
             1 for key, value in KEYS if env.get(key) != value
         )
-        report["offpeak_matches"] = env.get("MODEL_IMPROVE_LIST") == OFFPEAK_CHAIN
-        report["peak_matches"] = env.get("MODEL_IMPROVE_PEAK_LIST") == PEAK_CHAIN
-        report["peak_enabled"] = env.get("IMPROVE_PEAK_CHAIN_ENABLED") == "1"
+        _apply_matches(report, env)
         if changed:
             stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
             backup_dir = ROOT / "tmp" / "state" / "repair_backups"
@@ -284,17 +369,47 @@ def main(argv=None) -> int:
             report["backup_created"] = True
             _atomic_write(ENV_PATH, new_raw, stat.S_IMODE(ENV_PATH.stat().st_mode))
             env = _parse_env(new_raw)
-            report["offpeak_matches"] = env.get("MODEL_IMPROVE_LIST") == OFFPEAK_CHAIN
-            report["peak_matches"] = env.get("MODEL_IMPROVE_PEAK_LIST") == PEAK_CHAIN
-            report["peak_enabled"] = env.get("IMPROVE_PEAK_CHAIN_ENABLED") == "1"
-        if not (report["offpeak_matches"] and report["peak_matches"] and report["peak_enabled"]):
+            _apply_matches(report, env)
+        if not (
+            report["offpeak_matches"]
+            and report["peak_matches"]
+            and report["peak_enabled"]
+            and report["stagnation_settings_match"]
+        ):
             report["status"] = "refused"
             report["reason"] = "invalid_state"
         else:
-            peak, offpeak, enabled = _effective_chains()
+            (
+                peak, offpeak, enabled,
+                analyze_timeout, ab_drift, archive_restart,
+                ai_escalate, escape_seed, rollback_min_games,
+            ) = _effective_chains()
             report["effective_peak_matches"] = peak == PEAK_CHAIN and enabled
             report["effective_offpeak_matches"] = offpeak == OFFPEAK_CHAIN
-            if not (report["effective_peak_matches"] and report["effective_offpeak_matches"]):
+            report["effective_analyze_timeout_matches"] = (
+                analyze_timeout == KEY_VALUES["IMPROVE_ANALYZE_CMD_TIMEOUT_SEC"]
+            )
+            report["effective_ab_drift_rebase_matches"] = (
+                ab_drift == KEY_VALUES["AB_ON_ROOT_DRIFT"]
+            )
+            report["effective_archive_restart_matches"] = (
+                archive_restart == KEY_VALUES["ARCHIVE_RESTART_ENABLED"]
+            )
+            report["effective_escape_toggles_match"] = (
+                ai_escalate == KEY_VALUES["WILDCARD_AI_ESCALATE_ENABLED"]
+                and escape_seed == KEY_VALUES["WILDCARD_ESCAPE_AI_SEED_ENABLED"]
+            )
+            report["effective_rollback_min_games_matches"] = (
+                rollback_min_games == KEY_VALUES["MIN_GAMES_FOR_BEST_ROLLBACK"]
+            )
+            report["effective_stagnation_settings_match"] = all(
+                report[f"effective_{key}"] for key in STAGNATION_MATCH_KEYS
+            )
+            if not (
+                report["effective_peak_matches"]
+                and report["effective_offpeak_matches"]
+                and report["effective_stagnation_settings_match"]
+            ):
                 report["status"] = "refused"
                 report["reason"] = "effective_mismatch"
             else:
