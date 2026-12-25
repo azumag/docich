@@ -147,6 +147,23 @@ class HardCeilingTests(unittest.TestCase):
             "all_failed_components": all_failed,
             "queue_giveup_components": queue_giveups,
             "budget_exhausted_components": budget_exhausted,
+            "radio_generation_correlation": {
+                "window_sec": 900,
+                "window_scoped": True,
+                "tracked_generations": 2,
+                "invalid_generation_ids": 0,
+                "id_overflow": 0,
+                "counts": {"generation_started": 2, "playback_started": 1},
+                "incomplete": {"started_not_queued": 1},
+                "durations": {"queue_to_playback_start_sec": {"count": 1, "sum": 120, "max": 120}},
+                "radio_worker": {"pid_present": True, "alive": True, "zombie": False,
+                                 "stale_pid_file": False, "paused": False},
+                "improvement_overlap": {
+                    "basis": "last", "started_at": 100, "ended_at": 200,
+                    "tracked_generations": 2, "playback_started": 1,
+                    "playback_completed": 1, "queue_giveups": 0, "gate_giveups": 0,
+                },
+            },
             "unreduced_detail": "x" * 60000,
         }
         payload = self._assert_bounded(production_scale_payload(ai=ai))
@@ -163,6 +180,13 @@ class HardCeilingTests(unittest.TestCase):
             "improvement": 0,
             "other": 0,
         })
+        correlation = stub["radio_generation_correlation"]
+        self.assertEqual(correlation["tracked_generations"], 2)
+        self.assertEqual(correlation["radio_worker"]["alive"], True)
+        self.assertEqual(correlation["durations"]["queue_to_playback_start_sec"]["max"], 120)
+        self.assertEqual(correlation["improvement_overlap"]["basis"], "last")
+        self.assertNotIn("started_at", correlation["improvement_overlap"])
+        self.assertNotIn("ended_at", correlation["improvement_overlap"])
         self.assertEqual(stub["queue_giveup_components"]["comment"], 2)
         self.assertEqual(stub["budget_exhausted_components"]["radio_prepass"], 3)
         self.assertNotIn("unreduced_detail", stub)
