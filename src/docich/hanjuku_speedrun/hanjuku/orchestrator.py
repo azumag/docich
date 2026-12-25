@@ -1660,6 +1660,9 @@ def y_jump_unknown_hold_step(screen, mem, previous_kind, generic):
 # the generic A closed the view unread; at 15:42:44 that hid パタゴーヌ's new
 # enemy flag. Hold that A only for the first observations after the survey Y.
 WORLD_SURVEY_UNKNOWN_HOLD_TICKS = 3
+# The speedrun's faster observations still see the closing fade at the fourth one;
+# its A then opened the castle under the cursor (g1841 2026-12-25 18:27:19).
+RTA_SURVEY_UNKNOWN_HOLD_TICKS = 6
 
 
 def world_survey_unknown_hold_step(screen, mem, generic):
@@ -1668,14 +1671,16 @@ def world_survey_unknown_hold_step(screen, mem, generic):
                 and isinstance(generic[0], dict) and generic[0].get('type') == 'pad'
                 and generic[0].get('buttons') == ['a'])
     opened, tick = mem.get('world_map_tick'), mem.get('tick')
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    limit = RTA_SURVEY_UNKNOWN_HOLD_TICKS if rta_chart.enabled() else WORLD_SURVEY_UNKNOWN_HOLD_TICKS
     if (screen.kind != 'unknown' or not confirms or isinstance(mem.get('y_jump'), dict)
             or isinstance(mem.get('y_jump_target_confirmed'), dict)
             or type(opened) is not int or type(tick) is not int
-            or not 0 < tick - opened <= WORLD_SURVEY_UNKNOWN_HOLD_TICKS):
+            or not 0 < tick - opened <= limit):
         return None
     decision_log._record(mem, 'world_map_unknown_hold', screen=screen.kind,
                          observed_metric={'after_y': tick - opened,
-                                          'limit': WORLD_SURVEY_UNKNOWN_HOLD_TICKS},
+                                          'limit': limit},
                          reason='全城確認のYの直後の読めない画面で既定のAを押すと全体マップを読まずに閉じるため保留する')
     return []
 
