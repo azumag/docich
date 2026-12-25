@@ -6158,6 +6158,7 @@ def _track_card_miss(runtime, state, after, records, now, on_sealed):
             'ally_hp_at_open': _bounded_int(metric.get('ally_hp_at_open'), 0, 10 ** 6),
             'enemy_hp_at_open': _bounded_int(metric.get('enemy_hp_at_open'), 0, 10 ** 6),
             'ally_hp_at_end': _bounded_int(metric.get('ally_hp_at_end'), 0, 10 ** 6),
+            'end_tick': _bounded_int(metric.get('end_tick'), 0, 10 ** 9),
             'enemy_hp_at_end': _bounded_int(metric.get('enemy_hp_at_end'), 0, 10 ** 6),
             'start_ally_hp': _bounded_int(metric.get('start_ally_hp'), 0, 10 ** 6),
             'start_enemy_hp': _bounded_int(metric.get('start_enemy_hp'), 0, 10 ** 6),
@@ -8257,13 +8258,26 @@ def _render_card_miss(record):
                     if isinstance(row, dict) and row.get('card') == record.get('card')), {})
     provenance = ','.join(carried.get('provenance') or []) or '不明'
     events = []
+    previous_tick = None
     for row in (battle.get('card_flow_history') or [])[-6:]:
         if not isinstance(row, dict):
             continue
         detail = row.get('role') or row.get('cause') or row.get('source') or ''
+        tick = row.get('tick')
+        delta = ''
+        if type(tick) is int and type(previous_tick) is int:
+            delta = f"+{max(0, tick - previous_tick)}t"
+        if type(tick) is int:
+            previous_tick = tick
         events.append(f"{row.get('seq')}:{row.get('event')}:{row.get('card') or '-'}"
-                      f"{'/' + detail if detail else ''}")
+                      f"{'/' + detail if detail else ''}{delta}")
     flow_history = ' / '.join(events) or '未記録'
+    open_ticks = [row.get('tick') for row in (battle.get('card_flow_history') or [])
+                  if isinstance(row, dict) and row.get('event') == 'open'
+                  and type(row.get('tick')) is int]
+    end_tick = battle.get('end_tick')
+    open_end_ticks = (max(0, end_tick - open_ticks[-1])
+                      if open_ticks and type(end_tick) is int else None)
     return '\n'.join([
         *_issue_markers(record),
         f"## {_issue_title(record)}",
@@ -8297,6 +8311,7 @@ def _render_card_miss(record):
         f" / source={BT}{gate.get('source') or '不明'}{BT}",
         f"- 携行 provenance: {BT}{provenance}{BT} / state={BT}{carried.get('state') or '不明'}{BT}",
         f"- card_flow履歴: {BT}{flow_history}{BT}",
+        f"- 最後の開放から戦闘終了まで: {str(open_end_ticks) + ' tick' if open_end_ticks is not None else '不明（開放なしまたはtick未記録）'}",
         f"- 切り札行揭示: rearms={battle.get('rearms') if type(battle.get('rearms')) is int else '不明'}"
         f" / scroll_out={_card_miss_bool(battle.get('summon_card_scroll_out'))}"
         f" / exhausted_tick={battle.get('summon_card_exhausted_tick') if type(battle.get('summon_card_exhausted_tick')) is int else '不明'}",
