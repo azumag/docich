@@ -251,6 +251,7 @@ class QueueGiveupDetailDiagnosticsTests(unittest.TestCase):
                         "queue_scan_state": "ok",
                         # backpressure=1 + cpu=4; peak/program are clear.
                         "gate_mask": 5,
+                        "playback_blocker_mask": 0,
                     },
                     "improvement_overlap": {
                         "basis": "last",

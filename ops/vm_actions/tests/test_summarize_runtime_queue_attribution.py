@@ -164,5 +164,66 @@ class QueueGiveupAttributionTests(unittest.TestCase):
         self.assertIn("ai_queue_giveup_component_unknown=1", summary)
 
 
+    def test_render_projects_radio_playback_blocker_bits(self):
+        corr = {
+            "tracked_generations": 0,
+            "invalid_generation_ids": 0,
+            "id_overflow": 0,
+            "counts": {key: 0 for key in attribution.RADIO_CORRELATION_COUNT_KEYS},
+            "incomplete": {key: 0 for key in attribution.RADIO_CORRELATION_INCOMPLETE_KEYS},
+            "durations": {
+                key: {"count": 0, "sum": 0, "max": 0}
+                for key in attribution.RADIO_CORRELATION_DURATION_KEYS
+            },
+            "radio_worker": {key: False for key in attribution.RADIO_CORRELATION_WORKER_KEYS},
+            "scheduler": {
+                "last_run_age_sec": -1,
+                "queue_counts": {key: 0 for key in attribution.RADIO_CORRELATION_QUEUE_COUNT_KEYS},
+                "queue_scan_state": "ok",
+                "gate_mask": 0,
+                "playback_blocker_mask": 7,
+            },
+            "improvement_overlap": {
+                "tracked_generations": 0,
+                "playback_started": 0,
+                "playback_completed": 0,
+                "queue_giveups": 0,
+                "gate_giveups": 0,
+                "basis": "none",
+            },
+        }
+        data = {
+            "status": "ok",
+            "workers": {},
+            "queues": {"queue_giveups_15m": 0},
+            "ai": {"recent_events": [], "radio_generation_correlation": corr},
+            "improvement": {},
+            "corners": {},
+            "storage_artifacts": {},
+            "bundle_storage": {},
+        }
+        metrics = attribution.radio_generation_correlation_metrics(data)
+        self.assertEqual(metrics["consistent"], 1)
+        self.assertEqual(metrics["scheduler"]["playback_blocker_mask"], 7)
+        _severity, summary = attribution.render(data)
+        self.assertIn("ai_radio_corr_scheduler_playback_blocker_mask=7", summary)
+        self.assertIn("ai_radio_corr_scheduler_playback_comment_backlog_present=1", summary)
+        self.assertIn("ai_radio_corr_scheduler_playback_audio_worker_unavailable=1", summary)
+        self.assertIn("ai_radio_corr_scheduler_playback_render_retry_due=1", summary)
+        self.assertIn("ai_radio_corr_scheduler_playback_rendering_stale=0", summary)
+        self.assertIn("ai_radio_corr_scheduler_playback_scan_incomplete=0", summary)
+
+        corr["scheduler"]["playback_blocker_mask"] = 99
+        metrics = attribution.radio_generation_correlation_metrics(data)
+        self.assertEqual(metrics["consistent"], 0)
+        self.assertEqual(metrics["scheduler"]["playback_blocker_mask"], 0)
+
+        corr["scheduler"]["playback_blocker_mask"] = 7
+        del corr["scheduler"]["playback_blocker_mask"]
+        metrics = attribution.radio_generation_correlation_metrics(data)
+        self.assertEqual(metrics["consistent"], 0)
+        self.assertEqual(metrics["scheduler"]["playback_blocker_mask"], 0)
+
+
 if __name__ == "__main__":
     unittest.main()

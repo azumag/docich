@@ -363,6 +363,19 @@ RADIO_CPU_GATE_MARKER_NAMES = (
     ".radio_cpu_load_shed_active", ".radio_cpu_shed_active",
     ".radio_high_cpu_active", ".radio_cpu_load_active", ".radio_cpu_active",
 )
+# Compact playback blocker bits.  These are orthogonal to generation gates:
+# a generated deferred item can stay silent because comments are ahead of it,
+# the audio worker is unavailable, rendering is waiting for a due retry, a
+# render marker is stale, or the queue scan itself is incomplete.
+RADIO_PLAYBACK_BLOCKER_MASKS = {
+    "comment_backlog_present": 1,
+    "audio_worker_unavailable": 2,
+    "render_retry_due": 4,
+    "rendering_stale": 8,
+    "scan_incomplete": 16,
+}
+RADIO_PLAYBACK_STALE_SEC = 600
+RADIO_COMMENT_QUEUE_SCAN_LIMIT = 512
 BUDGET_EXHAUSTED_DETAIL_COMPONENTS = ("radio_prepass", "radio_main")
 BUDGET_EXHAUSTED_DETAIL_MAX_COUNT = 99
 BUDGET_EXHAUSTED_DETAIL_MAX_LAST_BUDGET_SEC = 240
@@ -7373,6 +7386,77 @@ def _radio_worker_correlation_snapshot(soren):
     }
 
 
+def _radio_comment_backlog_scan(soren):
+    """Fixed comment-backlog boolean and scan state; never filenames/content."""
+    queue_dir = soren / "tmp" / ".comment_queue"
+    present = False
+    scanned = 0
+    capped = False
+    try:
+        with os.scandir(queue_dir) as entries:
+            for entry in entries:
+                if scanned >= RADIO_COMMENT_QUEUE_SCAN_LIMIT:
+                    capped = True
+                    break
+                scanned += 1
+                try:
+                    if not entry.is_file(follow_symlinks=False):
+                        continue
+                except OSError:
+                    continue
+                if entry.name.startswith("comment_") and (
+                        entry.name.endswith(".txt") or entry.name.endswith(".playing")):
+                    present = True
+    except FileNotFoundError:
+        pass
+    except OSError:
+        return False, "error"
+    return present, "capped" if capped else "ok"
+
+
+def _read_radio_sidecar(path):
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as handle:
+            return handle.read(64), False
+    except FileNotFoundError:
+        return None, True
+    except OSError:
+        return None, False
+
+
+def _radio_rendering_marker_stale(path, now):
+    raw, missing = _read_radio_sidecar(path)
+    if missing:
+        # A vanishing marker means the render cleanup already won the race.
+        return False
+    if raw is None:
+        return True
+    parts = raw.strip().split()
+    if len(parts) != 2 or not parts[0].isdigit() or not parts[1].isdigit():
+        return True
+    pid = int(parts[0])
+    if not 1 <= pid <= 2**31 - 1:
+        return True
+    marker_at = int(parts[1])
+    age = now - marker_at
+    if age < 0 or age > RADIO_PLAYBACK_STALE_SEC:
+        return True
+    return not _pid_is_active(pid)
+
+
+def _radio_render_retry_due(path, now):
+    """Return (due, malformed); retry content shape is fixed ``count retry_at``."""
+    raw, missing = _read_radio_sidecar(path)
+    if missing:
+        return False, False
+    if raw is None:
+        return False, True
+    parts = raw.strip().split()
+    if len(parts) != 2 or not parts[0].isdigit() or not parts[1].isdigit():
+        return False, True
+    return int(parts[1]) <= now, False
+
+
 def _radio_scheduler_health_snapshot(soren, now):
     """Compact fixed scheduler/gate health from reviewed marker files.
 
@@ -7397,6 +7481,9 @@ def _radio_scheduler_health_snapshot(soren, now):
     scanned = 0
     scan_capped = False
     scan_error = False
+    render_retry_due = False
+    rendering_stale = False
+    sidecar_malformed = False
     queue_dir = soren / "tmp" / ".radio_deferred_queue"
     try:
         with os.scandir(queue_dir) as entries:
@@ -7421,8 +7508,13 @@ def _radio_scheduler_health_snapshot(soren, now):
                     counts["ready"] += 1
                 elif name.endswith(".rendering"):
                     counts["rendering"] += 1
+                    if _radio_rendering_marker_stale(Path(entry.path), now):
+                        rendering_stale = True
                 elif name.endswith(".render_retry"):
                     counts["retry"] += 1
+                    due, malformed = _radio_render_retry_due(Path(entry.path), now)
+                    render_retry_due = render_retry_due or due
+                    sidecar_malformed = sidecar_malformed or malformed
     except FileNotFoundError:
         pass
     except OSError:
@@ -7444,11 +7536,30 @@ def _radio_scheduler_health_snapshot(soren, now):
         scan_state = "capped"
     else:
         scan_state = "ok"
+
+    playback_mask = 0
+    comment_backlog, comment_scan_state = _radio_comment_backlog_scan(soren)
+    if comment_backlog:
+        playback_mask |= RADIO_PLAYBACK_BLOCKER_MASKS["comment_backlog_present"]
+    audio_pid, _audio_pid_stale = _parse_pid_file(soren / default_pid_relpath("audio_worker"))
+    audio_alive = audio_pid is not None and _pid_is_active(audio_pid)
+    audio_zombie = audio_pid is not None and _process_is_zombie(audio_pid)
+    audio_paused = (state_dir / "audio_worker.paused").is_file()
+    if not audio_alive or audio_zombie or audio_paused:
+        playback_mask |= RADIO_PLAYBACK_BLOCKER_MASKS["audio_worker_unavailable"]
+    if render_retry_due:
+        playback_mask |= RADIO_PLAYBACK_BLOCKER_MASKS["render_retry_due"]
+    if rendering_stale:
+        playback_mask |= RADIO_PLAYBACK_BLOCKER_MASKS["rendering_stale"]
+    if scan_state != "ok" or comment_scan_state != "ok" or sidecar_malformed:
+        playback_mask |= RADIO_PLAYBACK_BLOCKER_MASKS["scan_incomplete"]
+
     return {
         "last_run_age_sec": last_run_age,
         "queue_counts": counts,
         "queue_scan_state": scan_state,
         "gate_mask": gate_mask,
+        "playback_blocker_mask": playback_mask,
     }
 
 

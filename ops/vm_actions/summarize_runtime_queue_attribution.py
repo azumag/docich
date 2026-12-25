@@ -95,6 +95,13 @@ RADIO_SCHEDULER_GATE_MASKS = {
     "cpu_load_gate_marker": 4,
     "program_corner_gate_marker": 8,
 }
+RADIO_PLAYBACK_BLOCKER_MASKS = {
+    "comment_backlog_present": 1,
+    "audio_worker_unavailable": 2,
+    "render_retry_due": 4,
+    "rendering_stale": 8,
+    "scan_incomplete": 16,
+}
 RADIO_CORRELATION_MAX_GROUPS = 512
 RADIO_CORRELATION_MAX_STAGE_SEC = 86400
 RADIO_CORRELATION_SCHEDULER_MAX_AGE_SEC = 30 * 86400
@@ -491,11 +498,18 @@ def radio_generation_correlation_metrics(data):
     if scan_state not in RADIO_CORRELATION_QUEUE_SCAN_STATES:
         scheduler_valid = False
         scan_state = "ok"
+    playback_mask = raw_scheduler.get("playback_blocker_mask")
+    max_playback_mask = sum(RADIO_PLAYBACK_BLOCKER_MASKS.values())
+    if (isinstance(playback_mask, bool) or not isinstance(playback_mask, int)
+            or not 0 <= playback_mask <= max_playback_mask):
+        scheduler_valid = False
+        playback_mask = 0
     scheduler = {
         "last_run_age_sec": last_run_age,
         "queue_counts": queue_counts,
         "queue_scan_state": scan_state,
         "gate_mask": gate_mask,
+        "playback_blocker_mask": playback_mask,
     }
     if scheduler_present and not scheduler_valid:
         consistent = False
@@ -514,6 +528,7 @@ def radio_generation_correlation_metrics(data):
         "queue_counts": {key: 0 for key in RADIO_CORRELATION_QUEUE_COUNT_KEYS},
         "queue_scan_state": "ok",
         "gate_mask": 0,
+        "playback_blocker_mask": 0,
     }
     zero_durations = {
         name: {"count": 0, "sum": 0, "max": 0}
@@ -654,6 +669,12 @@ def render(data):
     )
     for key, bit in RADIO_SCHEDULER_GATE_MASKS.items():
         summary += f",ai_radio_corr_scheduler_{key}={int(bool(scheduler['gate_mask'] & bit))}"
+    summary += f",ai_radio_corr_scheduler_playback_blocker_mask={scheduler['playback_blocker_mask']}"
+    for key, bit in RADIO_PLAYBACK_BLOCKER_MASKS.items():
+        summary += (
+            f",ai_radio_corr_scheduler_playback_{key}="
+            f"{int(bool(scheduler['playback_blocker_mask'] & bit))}"
+        )
     for key, value in radio_corr["overlap"].items():
         summary += f",ai_radio_corr_improvement_overlap_{key}={value}"
     for basis in ("none", "current", "last"):
