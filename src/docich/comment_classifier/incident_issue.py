@@ -119,14 +119,17 @@ FIX_TARGETS = {
 # say nothing about the state of the stream.
 _PROMPT_ONLY_LINES = ("- 返答の話題は", "- 【半熟英雄BOTの仕組み】", "  ・",
                       "- このコーナーは、BOTが", "- 直近の裏側の改修")
-# Control-character stripping can join a secret key to the preceding word
-# ("x\x07token=..." -> "xtoken=...").  Reinsert a word boundary before a
-# recognized key when it is embedded in a longer token so value redaction still
-# applies; leaking the surrounding prose is preferable to leaking the value.
-_JOINED_SECRET_KEY = re.compile(
-    r"(?i)(?<=[\w.-])(?=(?:token|api[_-]?key|password|passwd|pwd|secret|"
-    r"stream[_-]?key|auth|authorization|bearer|session[_-]?key|"
-    r"private[_-]?key|client[_-]?secret)\s*[:=])"
+# Control-character stripping can join a secret key to surrounding word
+# fragments ("x\x07token=..." -> "xtoken=...", or "token\x07x=..." ->
+# "tokenx=...").  The ordinary key=value redaction requires an exact key, so
+# viewer text gets one additional conservative pass for a bounded key-like token
+# which merely contains a secret keyword.  Only the value is hidden.
+_JOINED_SECRET_KEY_VALUE = re.compile(
+    r"(?i)(?P<key>[\w.-]{0,40}"
+    r"(?:token|api[_-]?key|password|passwd|pwd|secret|stream[_-]?key|auth|"
+    r"authorization|bearer|session[_-]?key|private[_-]?key|client[_-]?secret)"
+    r"[\w.-]{0,20})(?P<sep>\s*[:=]\s*)"
+    r"(?P<value>\"[^\"]*\"|'[^']*'|\S+)"
 )
 
 
@@ -247,14 +250,11 @@ def _redacted(text: str, user: object = None) -> str:
     for pattern, label in _CONTACTS:
         value = pattern.sub(label, value)
     if isinstance(user, str) and len(user.strip()) >= 2:
-        # Replace the identity before key-boundary repair: a viewer name ending
-        # in "secret"/"token" followed by ':' is still a name, not key=value.
+        # Replace the identity before the conservative key=value pass: a viewer
+        # name ending in "secret"/"token" followed by ':' is a name, not a key.
         value = re.sub(re.escape(user.strip()), "<user>", value, flags=re.IGNORECASE)
-    value = _JOINED_SECRET_KEY.sub(" ", value)
-    # The boundary repair intentionally runs after identity replacement.  It
-    # can expose a key shape which was not present in the first pass, so apply
-    # the idempotent secret redaction once more before publishing.
-    value = "\n".join(redact_log_detail(line) for line in value.splitlines())
+    value = _JOINED_SECRET_KEY_VALUE.sub(
+        lambda match: f"{match['key']}{match['sep']}<redacted>", value)
     value = "".join(ch for ch in value
                     if ch == "\n" or not unicodedata.category(ch).startswith("C"))
     value = value.replace("```", "'''")

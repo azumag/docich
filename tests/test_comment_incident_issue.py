@@ -158,6 +158,16 @@ def test_control_characters_cannot_split_secret_or_user_redaction():
     assert "hunter2" not in joined_unicode
     assert "token=<redacted>" in joined_unicode
 
+    trailing = ii.reports([row("画面 abc\x07token\x07xyz=hunter2")], source="twitch",
+                          now=1_800_000_000, text_mode="redacted")[0].body
+    assert "hunter2" not in trailing
+    assert "tokenxyz=<redacted>" in trailing
+
+    unicode_trailing = ii.reports([row("画面 token\x07あ=hunter2")], source="twitch",
+                                  now=1_800_000_000, text_mode="redacted")[0].body
+    assert "hunter2" not in unicode_trailing
+    assert "tokenあ=<redacted>" in unicode_trailing
+
     named = ii.reports([row("alice_secret: 画面が固まった", user="alice_secret")],
                        source="twitch", now=1_800_000_000, text_mode="redacted")[0].body
     assert "alice_secret" not in named
