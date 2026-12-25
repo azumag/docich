@@ -31,3 +31,16 @@ def test_two_armies_leave_home_while_another_marches(monkeypatch):
 def test_no_supply_while_two_castles_stand(monkeypatch):
     monkeypatch.setenv('DOCICH_HANJUKU_RTA_CHART', '1')
     assert not _moves(_state(('ジュアム', 'ケントルム')))
+
+
+def test_everybody_spare_gathers_for_the_boss(monkeypatch):
+    monkeypatch.setenv('DOCICH_HANJUKU_RTA_CHART', '1')
+    mem = _state(())
+    mem['rta_boss_open'] = 10
+    mem['garrison'].update({'アルマムーン': ['どうし'], 'ジュアム': ['セミヨン', 'レモン', 'ランプータン'],
+                            'ファルゲ': ['キャラウェイ', 'アンディーブ']})
+    relays = [o for o in replan.interim_candidates(mem).values()
+              if str(o.get('note')).startswith('チャート10-relay')]
+    assert sorted((o['source'], o['target']) for o in relays) == [
+        ('ジュアム', 'ケントルム'), ('ジュアム', 'ケントルム'), ('ファルゲ', 'アルマムーン')]
+    assert all(orders._ready(dict(o, step='x'), mem) for o in relays)
