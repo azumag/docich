@@ -900,6 +900,9 @@ class StorageBreakdownTests(unittest.TestCase):
         self.assertNotIn("python_tempfile_8|token_docich", rows)
         self.assertEqual(census["other_dir_root_prefix_crosstab_distinct"], 4)
         self.assertEqual(rows["no_random_tail|single_token"]["trees"], 1)
+        python_tail = census["other_dir_tail_features"]["python_tempfile_8"]
+        self.assertEqual(python_tail["root_prefix_feature"], "token_tsuitate")
+        self.assertGreaterEqual(python_tail["root_prefix_allocated_bytes"], 16384)
         encoded = json.dumps(census)
         for name, _shape, _size in roots:
             self.assertNotIn(name, encoded)
@@ -2128,6 +2131,8 @@ class StorageSummaryTests(unittest.TestCase):
                         "exact_json_depth1_allocated_bytes": 100000,
                         "exact_json_deeper_files": 0,
                         "exact_json_deeper_allocated_bytes": 0,
+                        "root_prefix_feature": "token_eval",
+                        "root_prefix_allocated_bytes": 600000,
                         "age_buckets": {
                             "lt_1h": {"trees": 3, "allocated_bytes": 500000},
                             "1d_2d": {"trees": 1, "allocated_bytes": 200000},
@@ -2145,6 +2150,8 @@ class StorageSummaryTests(unittest.TestCase):
                         "exact_json_depth1_allocated_bytes": 150000,
                         "exact_json_deeper_files": 1,
                         "exact_json_deeper_allocated_bytes": 150000,
+                        "root_prefix_feature": "token_docich",
+                        "root_prefix_allocated_bytes": 400000,
                     },
                     "not-a-tail-feature": {
                         "trees": 99, "allocated_bytes": 999999999,
@@ -2326,6 +2333,8 @@ class StorageSummaryTests(unittest.TestCase):
         self.assertIn("sys_tmp_tail_feature1_incomplete=1", context)
         self.assertIn("sys_tmp_tail_feature1_same_user_trees=3", context)
         self.assertIn("sys_tmp_tail_feature1_same_user_bytes=600000", context)
+        self.assertIn("sys_tmp_tail_feature1_root_prefix=token_eval", context)
+        self.assertIn("sys_tmp_tail_feature1_root_prefix_bytes=600000", context)
         self.assertIn("sys_tmp_tail_feature1_exact_json_root_files=6", context)
         self.assertIn("sys_tmp_tail_feature1_exact_json_root_bytes=500000", context)
         self.assertIn("sys_tmp_tail_feature1_exact_json_depth1_files=2", context)
@@ -2357,6 +2366,8 @@ class StorageSummaryTests(unittest.TestCase):
         self.assertIn("sys_tmp_root_prefix_omitted=2", context)
         self.assertNotIn("not-a-prefix", context)
         self.assertIn("sys_tmp_tail_feature2_json_bytes=450000", context)
+        self.assertIn("sys_tmp_tail_feature2_root_prefix=token_docich", context)
+        self.assertIn("sys_tmp_tail_feature2_root_prefix_bytes=400000", context)
         self.assertIn("sys_tmp_tail_feature_ranked=2", context)
         self.assertIn("sys_tmp_tail_feature_omitted=0", context)
         self.assertIn("sys_tmp_tail_reference1=python_tempfile_8", context)

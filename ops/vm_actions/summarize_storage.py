@@ -780,13 +780,18 @@ def render(data):
                         continue
                     fixed_age_buckets[age_bucket] = (
                         _uint(age_item, "trees"), _uint(age_item, "allocated_bytes"))
+            root_prefix_feature = item.get("root_prefix_feature")
+            if root_prefix_feature not in SYS_TMP_ROOT_PREFIX_FEATURES:
+                root_prefix_feature = None
+            root_prefix_allocated = _uint(item, "root_prefix_allocated_bytes")
             if trees or allocated or json_files or json_allocated:
                 tail_rows.append((feature, trees, allocated, json_files, json_allocated,
                                   incomplete_trees, same_user_trees, same_user_allocated,
-                                  depth_stats, fixed_age_buckets))
+                                  depth_stats, fixed_age_buckets,
+                                  root_prefix_feature, root_prefix_allocated))
         tail_rows.sort(key=lambda item: (-item[2], -item[4], -item[1], item[0]))
         rank = 0
-        for feature, trees, allocated, json_files, json_allocated, incomplete_trees, same_user_trees, same_user_allocated, depth_stats, age_buckets in tail_rows[:SYS_TMP_RANDOM_TAIL_RANK_LIMIT]:
+        for feature, trees, allocated, json_files, json_allocated, incomplete_trees, same_user_trees, same_user_allocated, depth_stats, age_buckets, root_prefix_feature, root_prefix_allocated in tail_rows[:SYS_TMP_RANDOM_TAIL_RANK_LIMIT]:
             rank += 1
             parts.append(f"sys_tmp_tail_feature{rank}={feature}")
             parts.append(f"sys_tmp_tail_feature{rank}_trees={trees}")
@@ -796,6 +801,9 @@ def render(data):
             parts.append(f"sys_tmp_tail_feature{rank}_incomplete={incomplete_trees}")
             parts.append(f"sys_tmp_tail_feature{rank}_same_user_trees={same_user_trees}")
             parts.append(f"sys_tmp_tail_feature{rank}_same_user_bytes={same_user_allocated}")
+            if root_prefix_feature is not None:
+                parts.append(f"sys_tmp_tail_feature{rank}_root_prefix={root_prefix_feature}")
+                parts.append(f"sys_tmp_tail_feature{rank}_root_prefix_bytes={root_prefix_allocated}")
             for depth in SYS_TMP_JSON_DEPTH_KEYS:
                 depth_files, depth_allocated = depth_stats[depth]
                 parts.append(f"sys_tmp_tail_feature{rank}_exact_json_{depth}_files={depth_files}")
