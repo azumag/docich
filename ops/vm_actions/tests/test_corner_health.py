@@ -1574,6 +1574,32 @@ class RunTests(unittest.TestCase):
             "120s/eo/ro/br3600/fps20/sp1/dup15/drop13/txq7000/retr0",
         )
 
+    def test_stream_history_renders_the_reviewed_quarter_hour_window(self):
+        document = base_document()
+        document["diagnostics"]["host_metrics"] = {
+            "stream_recent": [
+                [(20 - index) * 60, "o", 20.0, 3600.0, 15, 13, 1.0, "o", 7000, 0]
+                for index in range(20)
+            ],
+            "samples": [],
+        }
+        path = self._write(document)
+        logs = []
+        self.assertEqual(
+            health.run(FakeGh(), repo="azumag/docich", diagnostics_path=path, log=logs.append),
+            health.EXIT_OK,
+        )
+        line = next(line for line in logs if line.startswith("stream history snapshot: "))
+        parts = line.removeprefix("stream history snapshot: ").split(",")
+        self.assertEqual(len(parts), health.STREAM_HISTORY_LIMIT)
+        self.assertTrue(parts[0].startswith("60s/"))
+        self.assertTrue(parts[-1].startswith("900s/"))
+
+    def test_stream_history_limit_matches_the_diagnostics_projection(self):
+        source = (ROOT / "ops/vm_actions/collect_diagnostics.py").read_text(encoding="utf-8")
+        self.assertIn("HOST_METRICS_STREAM_RECENT_MAX = 15", source)
+        self.assertEqual(health.STREAM_HISTORY_LIMIT, 15)
+
     def test_stream_history_prefers_hard_ceiling_resilient_recent_rows(self):
         document = base_document()
         document["diagnostics"]["host_metrics"] = {

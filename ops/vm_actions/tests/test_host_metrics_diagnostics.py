@@ -288,6 +288,30 @@ class FreshRingProjectionTests(HostMetricsFixture):
         output = self.project([sample_record(NOW - 60, encoder=malformed, relay=relay)])
         self.assertEqual(output["status"], "invalid")
 
+    def test_stream_recent_keeps_a_quarter_hour_without_expanding_full_samples(self):
+        encoder = {
+            "status": "ok", "state": "running", "progress_age_sec": 0,
+            "fps": 20.0, "output_bytes": 1000, "bitrate_kbps": 3600.0,
+            "dup_frames": 0, "drop_frames": 0, "speed": 1.0,
+        }
+        relay = {
+            "status": "ok", "scan_complete": True, "connections": 1,
+            "established": 1, "connecting": 0, "closing": 0, "other_state": 0,
+            "tx_queue_bytes_total": 100, "tx_queue_bytes_max": 100,
+            "rx_queue_bytes_total": 0, "rx_queue_bytes_max": 0,
+            "retransmissions_total": 0, "retransmissions_max": 0,
+        }
+        records = [
+            sample_record(NOW - 60 * (19 - index), encoder=encoder, relay=relay)
+            for index in range(20)
+        ]
+        output = self.project(records)
+
+        self.assertEqual(len(output["samples"]), collector.SAMPLES_MAX)
+        self.assertEqual(len(output["stream_recent"]), collector.HOST_METRICS_STREAM_RECENT_MAX)
+        self.assertEqual(output["stream_recent"][0][0], 14 * 60)
+        self.assertEqual(output["stream_recent"][-1][0], 0)
+
     def test_malformed_lines_are_skipped_without_losing_valid_points(self):
         records = self.fresh_records(3)
         self.write_ring(records, raw_lines=[
@@ -1034,7 +1058,7 @@ class RebootBoundaryTests(HostMetricsFixture):
         self.assertEqual(len(output["samples"][-1]["down_units"]),
                          len(collector.UNIT_ORDER))
         encoded = json.dumps(output, sort_keys=True, ensure_ascii=False)
-        self.assertLess(len(encoded.encode("utf-8")), 9216)
+        self.assertLess(len(encoded.encode("utf-8")), 10240)
 
 
 class RuntimeHealthTests(unittest.TestCase):
@@ -1281,6 +1305,7 @@ class ConstantParityTests(unittest.TestCase):
         # SAMPLES_MAX / STALE_SEC are projection-side bounds, so they are not
         # in the sampler; they must still derive from the one cadence constant.
         self.assertEqual(collector.SAMPLES_MAX, 8)
+        self.assertEqual(collector.HOST_METRICS_STREAM_RECENT_MAX, 15)
         self.assertEqual(collector.STALE_SEC, 3 * collector.INTERVAL_SEC)
 
 

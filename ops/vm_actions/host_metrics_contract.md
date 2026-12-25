@@ -154,8 +154,8 @@ records, keeps the newest `SAMPLES_MAX = 8` for output **plus the last point of
 up to `HOST_METRICS_BOUNDARY_BOOTS = 2` older boots** (a post-reboot run must
 never hide the last point before the hang), and computes per-interval deltas only
 between consecutive records of the same boot (first record of a boot has `null`
-deltas). Output cap: `(SAMPLES_MAX + 2)` x ~700 B plus ~700 B metadata, kept
-under 9 KiB by a regression test. Each sample's `stream` field is one fixed
+deltas). Output cap: `(SAMPLES_MAX + 2)` x ~700 B plus `HOST_METRICS_STREAM_RECENT_MAX = 15`
+compact positional rows and metadata, kept under 10 KiB by a regression test. Each sample's `stream` field is one fixed
 9-position array rather than the verbose ring objects: one-letter encoder status
 (`a` absent, `u` unreadable, `i` invalid, `s` stale, `o` ok),
 fps/bitrate/dup/drop/speed, one-letter relay status (`u` user missing,
