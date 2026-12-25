@@ -3787,7 +3787,7 @@ class CollectorContractTests(CollectorFixture):
         queue = self.soren / "tmp" / ".radio_deferred_queue"
         markers.mkdir(parents=True)
         queue.mkdir(parents=True)
-        (state / ".last_scheduler_run").write_text(f"{self.now - 120}\n")
+        (state / ".last_scheduler_invocation").write_text(f"{self.now - 120}\n")
         (queue / "radio_secret_topic.txt").write_text("PRIVATE TEXT")
         (queue / "radio_secret_topic.ready.wav").write_bytes(b"ready")
         (queue / "radio_secret_topic.rendering").write_text("1 2")
@@ -3809,6 +3809,16 @@ class CollectorContractTests(CollectorFixture):
         })
         self.assertEqual(scheduler["queue_scan_state"], "ok")
         self.assertEqual(scheduler["gate_mask"], 15)
+
+    def test_radio_scheduler_age_ignores_the_timed_interval_control_file(self):
+        self.write_required_alive()
+        self.write_stats([])
+        state = self.soren / "tmp" / "state"
+        (state / ".last_scheduler_run").write_text(f"{self.now - 120}\n")
+        proc = self.run_collector()
+        data = json.loads(proc.stdout)
+        scheduler = data["ai"]["radio_generation_correlation"]["scheduler"]
+        self.assertEqual(scheduler["last_run_age_sec"], -1)
 
     def test_radio_worker_health_is_present_without_generation_events(self):
         self.write_required_alive()

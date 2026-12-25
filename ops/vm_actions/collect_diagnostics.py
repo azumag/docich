@@ -7135,7 +7135,7 @@ def _radio_scheduler_health_snapshot(soren, now):
     marker_dir = soren / "tmp" / "markers"
 
     last_run_age = -1
-    raw_last_run = _read_text_capped(state_dir / ".last_scheduler_run", 64)
+    raw_last_run = _read_text_capped(state_dir / ".last_scheduler_invocation", 64)
     if raw_last_run is not None:
         first = raw_last_run.strip().split()
         last_run_at = _parse_epoch(first[0]) if first else None

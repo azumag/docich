@@ -509,6 +509,8 @@ schedule_nonessential_audio_jobs() {
     assert values["pidfile"] == str(pid_holder[0])
     assert values["heartbeat"].isdigit()
     assert not (soren / "tmp" / "state" / "radio_worker.pid").exists()
+    invocation = (soren / "tmp" / "state" / ".last_scheduler_invocation").read_text(encoding="utf-8").strip()
+    assert invocation.isdigit()
     assert not (caller / "tmp").exists()
 
 
@@ -668,6 +670,20 @@ def test_radio_quality_check_disabled_short_skipped_and_non_japanese(tmp_path: P
     res = check(japanese, "theme")
     assert res.returncode == 0, res.stderr
     assert res.stdout.strip() == "OK"
+
+
+def test_radio_worker_records_every_scheduler_invocation_separately() -> None:
+    text = (RADIO_SCRIPTS_DIR / "radio_worker.sh").read_text(encoding="utf-8")
+    assert "_LAST_SCHEDULER_INVOCATION_FILE" in text
+    helper_start = text.index("_run_audio_scheduler() {")
+    helper_end = text.index("\n}\n", helper_start)
+    helper = text[helper_start:helper_end]
+    assert "printf '%s\\n' \"$invoked_at\"" in helper
+    assert "schedule_nonessential_audio_jobs" in helper
+    iteration_start = text.index("_run_iteration() {")
+    iteration = text[iteration_start:]
+    assert iteration.count('_run_audio_scheduler "$current_game_num" "$score"') == 2
+    assert 'schedule_nonessential_audio_jobs "$current_game_num"' not in iteration
 
 
 def test_radio_worker_static_header_contract() -> None:
