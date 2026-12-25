@@ -322,6 +322,28 @@ class TestExternalDisplay(unittest.TestCase):
             tmux_class.return_value.new_window.assert_not_called()
             self.assertIn("外部所有ディスプレイ :99 へ接続", output.getvalue())
 
+
+    def test_up_uses_bounded_tmux_probes_before_corner_owner_write(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cfg = root / "live.toml"
+            cfg.write_text(
+                "[display]\nnumber=99\nmanaged=false\n"
+                "[audio]\nenabled=false\n"
+                "[stream]\nmode=\"null\"\n",
+                encoding="utf-8",
+            )
+            g = cli.load_global(root, config_path=cfg)
+            with (
+                mock.patch("docich.cli.Tmux") as tmux_class,
+                mock.patch("docich.cli.XKit") as xkit_class,
+            ):
+                xkit_class.return_value.display_ready.return_value = True
+                xkit_class.return_value.wait_display.return_value = True
+                with redirect_stdout(io.StringIO()):
+                    self.assertEqual(cli.cmd_up(g), 0)
+            tmux_class.assert_called_once_with(command_timeout_s=3)
+
     def test_up_rejects_missing_external_display(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

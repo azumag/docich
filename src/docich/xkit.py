@@ -21,7 +21,14 @@ class XKit:
         return {"DISPLAY": self.display}
 
     def display_ready(self) -> bool:
-        r = procs.run(["xdpyinfo", "-display", self.display], env_extra=self._env())
+        # xdpyinfo usually answers in milliseconds.  The probe itself must be
+        # bounded: wait_display's outer deadline cannot fire while one probe is
+        # stuck on a dead X socket, and corner startup uses this path before it
+        # writes its owner state.
+        try:
+            r = procs.run(["xdpyinfo", "-display", self.display], env_extra=self._env(), timeout=3)
+        except subprocess.TimeoutExpired:
+            return False
         return r.returncode == 0
 
     def wait_display(self, timeout_s: float = 15) -> bool:
