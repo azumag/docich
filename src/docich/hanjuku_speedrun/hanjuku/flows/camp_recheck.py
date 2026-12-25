@@ -7,6 +7,7 @@ No game/provider I/O lives here. Only the existing recall sender owns dispatch.
 from docich.hanjuku_speedrun.hanjuku.os_layer import roster as roster_receipts
 from docich.hanjuku_speedrun import hanjuku_chart as chart
 from docich.hanjuku_speedrun.hanjuku_egg_stock import observed_uses
+from docich.hanjuku_speedrun.hanjuku_reference import GENERAL_STATS
 from docich.hanjuku_speedrun.hanjuku.state import egg_memory
 from docich.hanjuku_speedrun.hanjuku.state.recall_phases import CampRecheckStage, RecallStage, coerce_camp_recheck_stage, coerce_recall_stage, RecallVerificationStatus
 from docich.hanjuku_speedrun.hanjuku.state.regions import flow as _flow, journal as _journal, plan as _plan_region, owned_value, sorties as _sorties
@@ -94,8 +95,8 @@ def _move_to_recall(mem, state):
 
 
 def _clean_name(name):
-    return (isinstance(name, str) and 1 <= len(name) <= 32
-            and '\ufffd' not in name and not any(ch.isspace() for ch in name))
+    return (isinstance(name, str) and 1 <= len(name) <= 32 and '\ufffd' not in name
+            and (name in GENERAL_STATS or not any(ch.isspace() for ch in name)))   # ラ ターシュ
 
 
 _ALLOWED_KINDS = {

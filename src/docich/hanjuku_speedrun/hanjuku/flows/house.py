@@ -3268,7 +3268,7 @@ def _return_step(screen, mem, frame):
     from docich.hanjuku_speedrun.hanjuku.os_layer.readers import WORLD_MAP_OFFSET, world_cursor, world_flags
     state = house_state(mem)
     if screen.kind == 'world_map':
-        cursor = world_cursor(frame)
+        cursor = world_cursor(frame, 12) if mem.get('chapter') == 12 else world_cursor(frame)
         if cursor is None:
             return []
         # きかん uses a castle picker with an R ring, not the movable Y/G
