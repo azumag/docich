@@ -855,7 +855,9 @@ def _latest_soren_deadline_incident(audit_dir, now):
                                    SOREN_DEADLINE_AUDIT_TAIL_LINES)
     if not lines:
         return None, "log_empty_or_unreadable", 0
+    skipped_unusable = 0
     saw_malformed_match = False
+    saw_invalid_match = False
     for line in reversed(lines):
         if '"soren_deadline_misplacement"' not in line:
             continue
@@ -863,15 +865,21 @@ def _latest_soren_deadline_incident(audit_dir, now):
             record = json.loads(line)
         except ValueError:
             saw_malformed_match = True
+            skipped_unusable += 1
             continue
         if not isinstance(record, dict) or record.get("kind") != "soren_deadline_misplacement":
             continue
         incident = _project_soren_deadline_incident(record, now)
         if incident is not None:
+            if skipped_unusable:
+                incident["skipped_unusable_records"] = min(skipped_unusable, 1000)
             return incident, "ok", len(lines)
         created = _finite_number(record.get("created_at"))
         if created is not None and now - created > SOREN_DEADLINE_INCIDENT_DETAIL_MAX_AGE_SEC:
             return None, "stale_record", len(lines)
+        saw_invalid_match = True
+        skipped_unusable += 1
+    if saw_invalid_match:
         return None, "invalid_record", len(lines)
     if saw_malformed_match:
         return None, "malformed_record", len(lines)
