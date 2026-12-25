@@ -1491,6 +1491,16 @@ SYS_TMP_ROOT_JSON_ARTIFACT_TOKENS = (
     "task",
     "plan",
     "code",
+    "tmp",
+    "temp",
+    "harness",
+    "workspace",
+    "worktree",
+    "build",
+    "batch",
+    "compare",
+    "comparison",
+    "look",
 )
 SYS_TMP_ROOT_JSON_NAME_FEATURES = (
     tuple(f"token_{token}" for token in SYS_TMP_ROOT_JSON_ARTIFACT_TOKENS)
@@ -1508,6 +1518,17 @@ SYS_TMP_ROOT_JSON_NAME_FEATURES = (
     )
 )
 SYS_TMP_ROOT_JSON_NAME_CROSSTAB_KEEP = 12
+SYS_TMP_ROOT_PREFIX_FEATURES = (
+    tuple(f"token_{token}" for token in SYS_TMP_ROOT_JSON_ARTIFACT_TOKENS)
+    + (
+        "snake_words",
+        "kebab_words",
+        "single_token",
+        "separated_mixed",
+        "other",
+    )
+)
+SYS_TMP_ROOT_PREFIX_CROSSTAB_KEEP = 8
 SYS_TMP_ROOT_DIR_ENTRY_BUCKETS = (
     "empty",
     "one",
@@ -1623,6 +1644,36 @@ def _sys_tmp_root_json_name_feature(filename):
     random_tail = _SYS_TMP_RANDOM_TAIL_RE.fullmatch(stem)
     if random_tail is not None and re.fullmatch(r"[a-z]+", random_tail.group(1)) is None:
         return "random_tail"
+    if _SYS_TMP_JSON_SNAKE_RE.fullmatch(stem):
+        return "snake_words"
+    if _SYS_TMP_JSON_KEBAB_RE.fullmatch(stem):
+        return "kebab_words"
+    if _SYS_TMP_ALNUM_RE.fullmatch(stem):
+        return "single_token"
+    if _SYS_TMP_SIMPLE_SEPARATOR_RE.fullmatch(stem):
+        return "separated_mixed"
+    return "other"
+
+
+def _sys_tmp_root_dir_prefix_feature(name):
+    """Fixed first-token shape of a root directory's non-random prefix.
+
+    The random generator suffix itself carries no attribution. The prefix may
+    carry a semantic generator name, but it is still reduced to the reviewed
+    artifact vocabulary or a fixed lexical shape; arbitrary prefix text never
+    leaves the scan.
+    """
+    stem = name
+    random_tail = _SYS_TMP_RANDOM_TAIL_RE.fullmatch(name)
+    if random_tail is not None:
+        stem = name[:max(0, random_tail.start(1) - 1)]
+    if not stem:
+        return "other"
+    first_token_match = re.match(r"[a-z0-9]+", stem.lower())
+    if first_token_match is not None:
+        token = first_token_match.group(0)
+        if token in SYS_TMP_ROOT_JSON_ARTIFACT_TOKENS:
+            return f"token_{token}"
     if _SYS_TMP_JSON_SNAKE_RE.fullmatch(stem):
         return "snake_words"
     if _SYS_TMP_JSON_KEBAB_RE.fullmatch(stem):
@@ -1928,6 +1979,8 @@ def _scan_sys_tmp_root_census(path, *, now=None, proc_root=None):
               "other_dir_tail_references": {},
               "other_dir_root_json_name_crosstab": {},
               "other_dir_root_json_name_crosstab_distinct": 0,
+              "other_dir_root_prefix_crosstab": {},
+              "other_dir_root_prefix_crosstab_distinct": 0,
               "other_dir_opencode_session_diff": {},
               "other_dir_tree_signatures": {},
               "tree_scan_entries": 0}
@@ -2038,6 +2091,17 @@ def _scan_sys_tmp_root_census(path, *, now=None, proc_root=None):
                             tail_item[f"exact_json_{depth}_allocated_bytes"] = (
                                 tail_item.get(f"exact_json_{depth}_allocated_bytes", 0)
                                 + depth_content.get("allocated_bytes", 0))
+                    root_prefix_feature = _sys_tmp_root_dir_prefix_feature(entry.name)
+                    if root_prefix_feature in SYS_TMP_ROOT_PREFIX_FEATURES:
+                        key = f"{tail_feature}|{root_prefix_feature}"
+                        rows = result["other_dir_root_prefix_crosstab"]
+                        aggregate = rows.setdefault(
+                            key, {"trees": 0, "allocated_bytes": 0,
+                                  "incomplete_trees": 0})
+                        aggregate["trees"] += 1
+                        aggregate["allocated_bytes"] += tree_allocated
+                        if not tree_complete:
+                            aggregate["incomplete_trees"] += 1
                     for name_feature, name_content in tree_root_json_names.items():
                         if name_feature not in SYS_TMP_ROOT_JSON_NAME_FEATURES or not isinstance(name_content, dict):
                             continue
@@ -2178,6 +2242,13 @@ def _scan_sys_tmp_root_census(path, *, now=None, proc_root=None):
     result["other_dir_root_json_name_crosstab_distinct"] = len(name_ranked)
     result["other_dir_root_json_name_crosstab"] = dict(
         name_ranked[:SYS_TMP_ROOT_JSON_NAME_CROSSTAB_KEEP])
+    prefix_crosstab = result["other_dir_root_prefix_crosstab"]
+    prefix_ranked = sorted(
+        prefix_crosstab.items(),
+        key=lambda item: (-item[1]["allocated_bytes"], -item[1]["trees"], item[0]))
+    result["other_dir_root_prefix_crosstab_distinct"] = len(prefix_ranked)
+    result["other_dir_root_prefix_crosstab"] = dict(
+        prefix_ranked[:SYS_TMP_ROOT_PREFIX_CROSSTAB_KEEP])
     return result
 
 
@@ -22475,6 +22546,7 @@ def _hard_compact_storage_breakdown(section):
         for key in ("other_dir_tree_crosstab",
                     "other_dir_tree_content_crosstab",
                     "other_dir_root_json_name_crosstab",
+                    "other_dir_root_prefix_crosstab",
                     "other_dir_tail_features",
                     "other_dir_tail_references",
                     "other_dir_tree_signatures",
