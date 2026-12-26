@@ -303,6 +303,39 @@ class StorageBreakdownTests(unittest.TestCase):
         self.assertNotIn(str(self.base), encoded)
         self.assertNotIn("soren_loop.log", encoded)
 
+
+    def test_tsuitate_reclaim_gate_explains_fixed_rejections_without_identities(self):
+        sys_tmp = self.base / "tmp"
+        sys_tmp.mkdir()
+        idle = sys_tmp / "tsuitate-idle-gate"
+        not_idle = sys_tmp / "tsuitate-not-idle-gate"
+        checkout = sys_tmp / "tsuitate-checkout-gate"
+        for directory in (idle, not_idle, checkout):
+            directory.mkdir()
+            (directory / "result.json").write_bytes(b"x" * 100)
+        (checkout / ".git").write_text("gitdir: elsewhere")
+        old = collector.time.time() - 4 * 86400
+        for directory in (idle, not_idle, checkout):
+            for child in directory.iterdir():
+                os.utime(child, (old, old))
+            os.utime(directory, (old, old))
+        os.utime(not_idle / "result.json", None)
+
+        result = self.collect()
+
+        gate = result["sys_tmp_tsuitate_reclaim_gate"]
+        self.assertTrue(gate["scan_complete"])
+        self.assertEqual(gate["reference_gate"], "required")
+        self.assertEqual(gate["idle_seconds"], artifact_scanner.TSUITATE_WORK_IDLE_SECONDS)
+        self.assertEqual(gate["seen_count"], 3)
+        self.assertEqual(gate["pre_reference_candidate_count"], 1)
+        self.assertEqual(gate["reject_not_idle_count"], 1)
+        self.assertEqual(gate["reject_git_present_count"], 1)
+        self.assertNotIn("reject_owner_count", gate)
+        encoded = json.dumps(result)
+        for identity in (str(sys_tmp), idle.name, not_idle.name, checkout.name, "result.json"):
+            self.assertNotIn(identity, encoded)
+
     def test_symlink_root_is_not_followed_and_fails_closed(self):
         outside = self.base / "outside"
         outside.mkdir()
@@ -2468,6 +2501,48 @@ class StorageSummaryTests(unittest.TestCase):
         self.assertIn("sys_tmp_reclaim_pre_family_ranked=2", context)
         self.assertIn("sys_tmp_reclaim_pre_family_omitted=1", context)
         self.assertNotIn("not-a-fixed-family", context)
+
+
+    def test_sys_tmp_tsuitate_reclaim_gate_renders_fixed_rejection_counts(self):
+        breakdown = self._complete_v2_breakdown()
+        breakdown["sys_tmp_tsuitate_reclaim_gate"] = {
+            "scan_complete": True,
+            "reference_gate": "required",
+            "idle_seconds": 259200,
+            "seen_count": 7,
+            "pre_reference_candidate_count": 1,
+            "reject_git_present_count": 2,
+            "reject_not_idle_count": 3,
+            "reject_hardlink_count": 1,
+            "unexpected_identity": "tsuitate-secret-name",
+        }
+
+        available, incomplete, context = summary.render({"storage_breakdown": breakdown})
+
+        self.assertEqual(available, 1)
+        self.assertEqual(incomplete, 0)
+        self.assertIn("sys_tmp_tsuitate_gate_complete=1", context)
+        self.assertIn("sys_tmp_tsuitate_gate_reference=required", context)
+        self.assertIn("sys_tmp_tsuitate_gate_idle_sec=259200", context)
+        self.assertIn("sys_tmp_tsuitate_gate_seen_count=7", context)
+        self.assertIn("sys_tmp_tsuitate_gate_pre_reference_candidate_count=1", context)
+        self.assertIn("sys_tmp_tsuitate_gate_reject_git_present_count=2", context)
+        self.assertIn("sys_tmp_tsuitate_gate_reject_not_idle_count=3", context)
+        self.assertIn("sys_tmp_tsuitate_gate_reject_hardlink_count=1", context)
+        self.assertIn("sys_tmp_tsuitate_gate_reject_owner_count=0", context)
+        self.assertNotIn("tsuitate-secret-name", context)
+
+    def test_sys_tmp_tsuitate_reclaim_gate_incomplete_flags_storage_incomplete(self):
+        breakdown = self._complete_v2_breakdown()
+        breakdown["sys_tmp_tsuitate_reclaim_gate"] = {
+            "scan_complete": False,
+            "reference_gate": "required",
+        }
+
+        _available, incomplete, context = summary.render({"storage_breakdown": breakdown})
+
+        self.assertEqual(incomplete, 1)
+        self.assertIn("sys_tmp_tsuitate_gate_complete=0", context)
 
     def test_sys_tmp_reclaim_precandidate_incomplete_flags_storage_incomplete(self):
         breakdown = self._complete_v2_breakdown()
