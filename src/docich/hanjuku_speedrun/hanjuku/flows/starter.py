@@ -62,6 +62,11 @@ def _sortie_key(name, scan_index):
     return (dead, unknown, 2 * eggless + one_shot, *strength)
 
 
+def _selectable(name):
+    """A kept egg holder never sorties, so he is no advance-party pick."""
+    return not (rta_chart.enabled() and rta_chart.kept(name))
+
+
 def _ordered_candidates(episode, upper):
     ordered = []
     for name in list(episode.get('scanned') or ()) + [w for _, _, w in upper]:
@@ -76,7 +81,7 @@ def _everyone_selected(episode, selected):
     The game asks for confirmation by itself only at three; with two it waits
     for B (real ROM, 2026-12-23: three of eight trials stopped here).
     """
-    listed = set(episode.get('scanned') or ())
+    listed = {name for name in episode.get('scanned') or () if _selectable(name)}
     return bool(selected and episode.get('scan_done') and listed and listed <= set(selected))
 
 
@@ -338,10 +343,26 @@ def step(screen, mem, frame):
             episode['waits'] = 0
     ordered = _ordered_candidates(episode, upper)
     choices = [name for name in ordered
-               if name not in selected and episode['attempts'].get(name, 0) < MAX_RETRIES]
+               if name not in selected and _selectable(name)
+               and episode['attempts'].get(name, 0) < MAX_RETRIES]
+    if not choices and not selected and not any(map(_selectable, ordered)):
+        # Every candidate is kept: pick one only so the run can still depart.
+        choices = [name for name in ordered
+                   if name not in selected
+                   and episode['attempts'].get(name, 0) < MAX_RETRIES]
     if not choices and _everyone_selected(episode, selected):
         _record(mem, 'starter_everyone_selected', observed_metric={'selected': selected},
                 reason='一覧の全員を選び終え3人目がいないため、Bで出発の確認へ進む')
+        return [pad('b')]
+    if (not choices and selected and episode.get('scan_done') and ordered
+            and any(not _selectable(name) for name in ordered)
+            and all(name in selected or not _selectable(name) for name in ordered)):
+        episode['depart_forced'] = True
+        _record(mem, 'starter_everyone_selected',
+                observed_metric={'selected': selected,
+                                 'skipped_kept': [n for n in ordered
+                                                  if not _selectable(n) and n not in selected]},
+                reason='特殊エッグの将軍は先発隊に入れず、選択済みの将軍で出発の確認へ進む')
         return [pad('b')]
     if not choices:
         # docich#7776: 候補を読めない保留には出口がなく、画面が無変化のまま
