@@ -1,0 +1,33 @@
+name: Twitch integration contracts
+
+on:
+  pull_request:
+    paths:
+      - 'twitch_polls.sh'
+      - 'lib/curl_secure.sh'
+      - 'tests/test_twitch_polls.sh'
+      - '.github/workflows/twitch-integration.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'twitch_polls.sh'
+      - 'lib/curl_secure.sh'
+      - 'tests/test_twitch_polls.sh'
+      - '.github/workflows/twitch-integration.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  contracts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - run: bash -n twitch_polls.sh lib/curl_secure.sh tests/test_twitch_polls.sh
+      - run: bash tests/test_twitch_polls.sh
