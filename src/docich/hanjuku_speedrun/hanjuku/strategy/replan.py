@@ -4181,6 +4181,7 @@ def _stale_boss_roster_probe(mem, chapter, castles, owned, busy_sources):
     garrison_tick = _world(mem).get('garrison_tick') or {}
     now = int(mem.get('tick') or 0)
     eligible = []
+    reading = rta_chart.roster_read_under_way(mem)
     for castle in owned:
         if (castle in busy_sources or routes.source_unlisted(mem, castle)
                 or roster_probe_blocked(mem, castle)
@@ -4190,8 +4191,9 @@ def _stale_boss_roster_probe(mem, chapter, castles, owned, busy_sources):
         if type(last_tick) is int and 0 <= now - last_tick < STALE_ROSTER_PROBE_INTERVAL:
             continue
         # A read that closed without a roster leaves only this mark.
+        # Its own start sets the mark too, so the read under way is let through.
         asked = (mem.get('arrival_probe_tick') or {}).get(castle)
-        if (rta_chart.active(mem) and type(asked) is int
+        if (rta_chart.active(mem) and type(asked) is int and castle != reading
                 and 0 <= now - asked < rta_chart.PROBE_RETRY):
             continue
         reachable = [t for t in boss_targets

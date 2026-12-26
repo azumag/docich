@@ -581,6 +581,14 @@ def arrivals_unread(mem, castle) -> int:
     return sum(target == castle and (type(read) is not int or sent > read) for sent, target in last.values())
 
 
+def roster_read_under_way(mem):
+    """The castle whose general list the active order is opening, or None."""
+    from docich.hanjuku_speedrun.hanjuku.strategy import orders
+    step = (mem.get('plan') or {}).get('active')
+    order = orders._order_for_step(mem, step) if step else None
+    return order.get('source') if isinstance(order, dict) and order.get('roster_probe') is True else None
+
+
 def _toward_kings(mem, order) -> bool:
     """Chapter 4: a general leaves a castle no king can be reached from.
 
@@ -1243,10 +1251,7 @@ def hidden_army(mem):
     # The read under way stays in the plan: its own start used to count as a
     # finished read, so the next replan dropped it (chapter 5 seed 1
     # 2026-12-24: started five times in 1300 observations, never read).
-    active_step = (mem.get('plan') or {}).get('active')
-    reading = orders._order_for_step(mem, active_step) if active_step else None
-    if (isinstance(reading, dict) and reading.get('roster_probe') is True
-            and reading.get('source') == castle):
+    if roster_read_under_way(mem) == castle:
         return castle
     read = (world.get('garrison_tick') or {}).get(castle)
     asked = (mem.get('arrival_probe_tick') or {}).get(castle)
@@ -1305,7 +1310,9 @@ def _king_wave(mem, garrison, beside_hero=2) -> list:
             heading[site] += 1
             wave.append({'general': general, 'source': castle, 'target': site, 'cards': cards,
                          'after': None, 'purpose': 'attack', 'note': f'暫定: {general}で{site}へ波状攻撃'})
-    if not wave and beside_hero > 1 and not any(replan._boss_wave_in_flight(mem, site) for site in kings):
+    # The road to a king is longer than _boss_wave_in_flight counts.
+    if (not wave and beside_hero > 1 and not any(heading.values())
+            and not set(kings) & set(replan._en_route(mem)[1])):
         # Nobody else can go and nobody is on the way: one guard beside him will do.
         return _king_wave(mem, garrison, 1)
     return wave

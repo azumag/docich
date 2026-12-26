@@ -490,7 +490,10 @@ def observe_season_king_panel(screen, mem):
         entry = attack
     unread = None
     if rows and not cur and (not isinstance(entry, dict) or entry.get('entry_evidence') != 'measured_boss_entry'):
-        entry = unread = _king_entry_unread(mem, rows[0].name) or entry
+        # A 0 is the picture a finished fight leaves behind; it opens nothing.
+        if rows[0].hp > 0 and rows[1].hp > 0 and rows[1].name not in (mem.get('boss_victories') or {}):
+            unread = _king_entry_unread(mem, rows[0].name)
+        entry = unread or entry
     if (not rows or not isinstance(entry, dict) or entry.get('side') != 'attack'
             or entry.get('entry_evidence') != 'measured_boss_entry'
             or rows[0].name != entry.get('general')):

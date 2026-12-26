@@ -1,6 +1,9 @@
 """A king's panel opens the fight although its entry message was never read (g1874 2026-12-26 16:43, v2368)."""
+from dataclasses import replace
+
 import pytest
 
+from docich.hanjuku_speedrun.hanjuku.flows import battle
 from docich.hanjuku_speedrun.hanjuku.state.regions import world as _world
 from .test_hanjuku_season_king_panel import NW, decisions, feed
 
@@ -33,3 +36,20 @@ def test_the_one_march_on_a_king_is_his_entry():
 def test_without_one_clear_march_no_entry_is_guessed(targets):
     st = feed(_state(*targets), NW[0], NW[0])
     assert not decisions(st, 'king_entry_from_panel') and not decisions(st, 'battle_start')
+
+
+def test_a_king_already_beaten_opens_nothing():
+    st = _state('四季王城(北西)')
+    st['policy']['boss_victories'] = {'スプリミョーネ': {'castle': '四季王城(南東)'}}
+    assert not decisions(feed(st, NW[0], NW[0]), 'king_entry_from_panel')
+
+
+@pytest.mark.parametrize('row', [0, 1])
+def test_the_panel_a_finished_fight_leaves_opens_nothing(monkeypatch, row):
+    rows = battle._season_king_rows
+
+    def ended(screen):
+        found = rows(screen)
+        return found and tuple(replace(r, hp=0) if n == row else r for n, r in enumerate(found))
+    monkeypatch.setattr(battle, '_season_king_rows', ended)
+    assert not decisions(feed(_state('四季王城(北西)'), NW[0], NW[0]), 'king_entry_from_panel')

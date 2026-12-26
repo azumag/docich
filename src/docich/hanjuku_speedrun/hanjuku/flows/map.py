@@ -3845,7 +3845,10 @@ def target_step(screen: Screen, mem, frame):
                     target=order['target'], screen=screen.kind,
                     observed_metric={'rejump_count': rejump_count},
                     reason='戦闘割り込みで出撃先マーカーが復元されたため、割り込み前の到達記録を捨ててYジャンプをやり直す')
-            if rejump_count >= SORTIE_REJUMP_ABANDON:
+            # A march on a boss is the only work left: giving it up only had the
+            # same general pick the same cards again (g1874 2026-12-26 16:55).
+            if (rejump_count >= SORTIE_REJUMP_ABANDON
+                    and not (rta_chart.active(mem) and _is_boss_order(order, mem))):
                 # docich#7562: 係争地では防衛戦が出撃先選択を繰り返し中断し、そのたびに
                 # 振り出しへ戻る。ch12 13-9→13-10 では勝ち越しながら34分間進捗が止まり、
                 # 他の pending 計画に一切着手できなかった。上限で今月の注文を諦め、
