@@ -257,3 +257,23 @@ def test_every_static_appearance_name_resolves_to_monster_reference_data():
         names.update(row)
     missing = [name for name in sorted(names) if reference.monster_reference(name) is None]
     assert missing == []
+
+
+def test_overlay_does_not_call_the_enemy_egg_used_after_our_own_summon():
+    mem = {'tick': 5, 'chapter': 5,
+           'plan': {'attack': {'step': 's', 'general': 'ココット'}}, 'sorties': {}}
+    cur = {'step': 's', 'ally': 'ココット', 'enemy': 'キッシュ', 'side': 'attack',
+           'ally_hp': 24, 'enemy_hp': 26, 'start_ally_hp': 24, 'start_enemy_hp': 26,
+           'ref_ally_hp': 24, 'enemy_panel_egg_seen': True,
+           'card_summon_observed': True, 'ally_egg_summoned': True,
+           'cards_selected': []}
+    plan = judgment_battle._egg_plan(mem, cur)
+    assert plan['egg_state'] == 'available'
+    battle = {'enemy': 'キッシュ', 'ally': 'ココット', 'side': 'attack',
+              'egg_plan': plan}
+    duel = _hanjuku_duel(battle)
+    lines = text_render.render_hanjuku_status(
+        {'availability': 'fresh', 'chapter': 5, 'duel': duel})
+    egg_line = next(line for line in lines if line.startswith('  卵落:'))
+    assert '敵卵は使用済み' not in egg_line
+    assert '敵卵 保有' in egg_line

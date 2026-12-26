@@ -2374,8 +2374,7 @@ def _egg_plan(mem, cur):
         egg_state = 'dropped_confirmed'
     elif cur.get('enemy_egg_drop_expected') is True:
         egg_state = 'dropped_unconfirmed'
-    elif (cur.get('egg_battle') or cur.get('card_summon_observed')
-          or _enemy_panel_egg_gone(cur)):
+    elif _enemy_egg_used_observed(cur) or _enemy_panel_egg_gone(cur):
         egg_state = 'used'
     else:
         egg_state = 'available'
@@ -2682,6 +2681,18 @@ def _enemy_panel_egg_gone(cur):
     """The live panel draws no usable egg for the enemy: nothing left to drop."""
     from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
     return rta_chart.enabled() and cur.get('enemy_panel_egg_seen') is False
+
+
+def _enemy_egg_used_observed(cur):
+    """Enemy-side evidence that the enemy spent its own egg this battle.
+
+    ``card_summon_observed`` is also set while our own egg monster is on the
+    field against the enemy general, so it cannot prove the enemy egg was
+    used. Only enemy-side summon/transform observations count here.
+    """
+    return bool(cur.get('egg_battle') or cur.get('enemy_summon_observed')
+                or cur.get('enemy_transform_observed')
+                or cur.get('enemy_monster'))
 
 
 def _observe_panel_egg_drop(mem, cur):
