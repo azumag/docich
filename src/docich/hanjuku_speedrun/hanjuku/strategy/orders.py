@@ -1759,6 +1759,36 @@ def _boss_entry_closed(sortie, now):
             and now - closed >= BOSS_ENTRY_CLOSED_GRACE)
 
 
+def _settle_marches_to_fallen_kings(mem):
+    """An army still walking to a king another general beat has nowhere to enter.
+
+    g1874 2026-12-26: ラズベリー beat ウイナッツォ at 17:12 while ゼウス was on the way
+    there. He stood beside the closed site as "marching" until the arrival limit
+    called it a failed march at 17:17:50. End the march with the king, and let
+    the camp recall and his own status say where he is.
+    """
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    if mem.get('chapter') != 4 or not rta_chart.enabled():
+        return
+    for step, sortie in _sorties(mem).items():
+        target = sortie.get('target') or sortie.get('planned_target')
+        if (sortie.get('status') not in ('en_route', 'launched_unconfirmed')
+                or target not in chart.boss_sites(4) or not _site_king_down(mem, target)
+                or _boss_fight_live(mem, step)):
+            continue
+        general = sortie.get('general')
+        transition_sortie_status(sortie, SortieStatus.OVERDUE,
+                                 reason='king_already_down', strict=True)
+        _queue_overdue_location_recheck(mem, sortie)
+        _drop_spent_sortie_attempt(mem, step)
+        if general in rta_chart.marches(mem):
+            mem['rta_marches'] = {g: march for g, march in rta_chart.marches(mem).items() if g != general}
+        (_world(mem).get('launched_orders') or {}).pop(step, None)
+        _plan_region(mem).setdefault('orders', {})[step] = 'done'
+        _record(mem, 'boss_march_king_down', chart_step=step, general=general, castle=target,
+                reason='行き先の四季王はもう倒れているため、行軍の記録を終えて所在の確認と帰還に回す')
+
+
 def _relaunch_overdue_boss(mem):
     """Send a boss order again when its march never entered the boss castle,
     or when its entry ended without a measured result.
@@ -3351,6 +3381,7 @@ def next_order(mem, skip=()):
     _rearm_failed_site_steps(mem)
     _rearm_phantom_boss_steps(mem)
     _rearm_phantom_campaign_steps(mem)
+    _settle_marches_to_fallen_kings(mem)
     _relaunch_overdue_boss(mem)
     _relaunch_overdue_march(mem)
     _expire_spent_sorties(mem)
