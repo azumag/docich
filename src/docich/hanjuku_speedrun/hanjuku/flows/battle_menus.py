@@ -3154,6 +3154,14 @@ def battle_menu_step(screen: Screen, mem):
     flow = cur.get('card_flow')
     if screen.kind != 'battle_menu':
         return []
+    if isinstance(cur, dict):
+        enemy_rows = [r for r in getattr(screen, 'egg_rows', ()) or ()
+                      if getattr(r, 'side', None) == 'enemy']
+        if note_egg_lost_retreat(cur, enemy_rows,
+                                 boss_fight=_summon_boss_fight(mem, cur, enemy_rows)):
+            retreat = _hero_retreat_menu(screen, mem, cur)
+            if retreat is not None:
+                return retreat
     from docich.hanjuku_speedrun.hanjuku.flows import rta_battle
     charted = rta_battle.entry(mem, cur)
     if not flow and charted is not None:

@@ -575,12 +575,36 @@ DEADLINE_INCIDENT_KEYS = frozenset({
     "decision_risk_top_y_after_drop", "decision_top_y_after_drop",
     "decision_motion_margin", "decision_wall_hang_top_y", "settle_fast_drop",
     "settle_awake", "settle_max_speed", "merge_opportunity_outcome",
+    "deadline_candidate_count", "deadline_safe_candidate_count",
+    "deadline_clean_candidate_count", "reactor_reactive_pairs",
+    "danger_piece_count", "deadline_crossed", "merge_available",
+    "decision_crosses_deadline", "decision_strategy_deadline_risk",
+    "decision_merge_result_crosses_deadline", "danger_merge_available",
+    "danger_direct_merge_available", "best_merge_grade", "reason_tags",
 })
 DEADLINE_ESTIMATE_KEYS = frozenset({
     "x", "landing_y", "top_y", "contact_gap", "target_x", "target_y",
     "support_index", "target_index",
 })
 DEADLINE_PIECE_SUMMARY_KEYS = frozenset({"type", "x", "y", "r", "top_y"})
+DEADLINE_REASON_TAG_RE = re.compile(r"\A[a-z0-9_]{1,80}\Z")
+DEADLINE_MERGE_GRADES = frozenset({"no", "far", "near", "direct"})
+
+
+def _deadline_reason_tags(value):
+    if not isinstance(value, dict):
+        return None
+    main = value.get("main")
+    aux = value.get("aux")
+    if not isinstance(main, str) or not DEADLINE_REASON_TAG_RE.fullmatch(main):
+        return None
+    if not isinstance(aux, list) or len(aux) > 16:
+        return None
+    if any(not isinstance(tag, str) or not DEADLINE_REASON_TAG_RE.fullmatch(tag) for tag in aux):
+        return None
+    if len(main) + sum(len(tag) for tag in aux) > 240:
+        return None
+    return {"main": main, "aux": list(aux)}
 
 
 def _deadline_number(value, limit):
@@ -683,7 +707,10 @@ def _deadline_incident_render_one(incident):
         "curr_pieces": curr_rows,
     }
     for key in ("prev_piece_count", "curr_piece_count", "turn", "next_turn", "score",
-                "candidate_count", "lower_candidate_count", "skipped_unusable_records"):
+                "candidate_count", "lower_candidate_count", "skipped_unusable_records",
+                "deadline_candidate_count", "deadline_safe_candidate_count",
+                "deadline_clean_candidate_count", "reactor_reactive_pairs",
+                "danger_piece_count"):
         number = _deadline_int(incident.get(key), 1000000)
         if number is not None:
             out[key] = number
@@ -720,6 +747,25 @@ def _deadline_incident_render_one(incident):
         out["decision_had_safety_override"] = safety_override
     elif "decision_had_safety_override" in incident:
         return ""
+    for key in ("deadline_crossed", "merge_available",
+                "decision_crosses_deadline", "decision_strategy_deadline_risk",
+                "decision_merge_result_crosses_deadline", "danger_merge_available",
+                "danger_direct_merge_available"):
+        value = incident.get(key)
+        if type(value) is bool:
+            out[key] = value
+        elif key in incident:
+            return ""
+    grade = incident.get("best_merge_grade")
+    if grade is not None:
+        if grade not in DEADLINE_MERGE_GRADES:
+            return ""
+        out["best_merge_grade"] = grade
+    if "reason_tags" in incident:
+        tags = _deadline_reason_tags(incident.get("reason_tags"))
+        if tags is None:
+            return ""
+        out["reason_tags"] = tags
     for key in ("decision_risk_top_y_after_drop", "decision_top_y_after_drop",
                 "decision_motion_margin", "decision_wall_hang_top_y", "settle_max_speed"):
         number = _deadline_number(incident.get(key), 1000.0)
