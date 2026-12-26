@@ -98,7 +98,9 @@ def test_the_general_beside_the_one_who_stays_walks_back_to_the_front():
     assert _arranged(_stranded(), walk, ['ヴィーナス', 'アテナ']) == [('アテナ', 'ドンダム', 'イーピヨル')]
     assert walk['general'] == 'ヴィーナス'                                   # the planner's own order is untouched
     assert _arranged(_stranded(), walk, ['ヴィーナス', 'ココット']) == []       # both stay
-    assert _arranged(_stranded(lost=()), walk, ['ヴィーナス', 'アテナ']) == []  # on its chart: as before
+    assert _arranged(_stranded(lost=()), walk, ['ヴィーナス', 'アテナ']) == [('アテナ', 'ドンダム', 'イーピヨル')]
+    boss = _relay('ヴィーナス', note='暫定: ボスへの中継としてイーピヨルへ移動')
+    assert _arranged(_stranded(), boss, ['ヴィーナス', 'アテナ']) == []
 
 
 def test_a_walk_back_does_not_wait_for_the_other_armies_while_a_castle_is_lost():

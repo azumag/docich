@@ -407,18 +407,23 @@ def _gathers(mem, order) -> bool:
     return routes.staging_phase(mem) is not None and order.get('target') != chart.home_castle(chapter)
 
 
+def _walks_up(order) -> bool:
+    """A named general's relay step towards a castle to be taken, not the boss."""
+    # The plan keeps the note of an order, not the planner's ``interim_relay``.
+    front = re.match(r'暫定: (.+)への中継として.+へ移動$', str(order.get('note') or ''))
+    return (front is not None and not chart.is_boss_castle(front.group(1))
+            and order.get('purpose') == 'move' and order.get('source_probe') is not True
+            and order.get('general') != chart_adjust.PROBE_GENERAL)
+
+
 def _relays_back(mem, order) -> bool:
-    """A named general walking up to a front he cannot march on from here.
+    """A walk to the front that does not wait for the armies on other roads.
 
     Only while a castle is lost: the run is off its chart then, and somebody is
     always on the road. g1874 2026-12-26 14:01-14:24: アテナ stood at ドンダム,
     four castles from the fighting, while single armies fought for グリン.
     """
-    # The plan keeps the note of an order, not the planner's ``interim_relay``.
-    front = re.match(r'暫定: (.+)への中継として.+へ移動$', str(order.get('note') or ''))
-    return (front is not None and not chart.is_boss_castle(front.group(1))
-            and order.get('purpose') == 'move' and order.get('source_probe') is not True
-            and order.get('general') != chart_adjust.PROBE_GENERAL and bool(mem.get('lost')) and mem.get('rta_boss_open') != mem.get('chapter'))
+    return _walks_up(order) and bool(mem.get('lost')) and mem.get('rta_boss_open') != mem.get('chapter')
 
 
 def _march_ended(mem, castle) -> bool:
@@ -1140,7 +1145,7 @@ def hero_follows(mem) -> bool:
     return len(set(there) - _away(mem) - {chart.HERO}) >= want
 
 
-def _stand_ins(mem, candidates, garrison, stay, used) -> dict:
+def _stand_ins(candidates, garrison, stay, used) -> dict:
     """A relay planned for a general who stays, given to the one beside him.
 
     The planner names the first general of the list, and a stay-put name dropped
@@ -1148,7 +1153,7 @@ def _stand_ins(mem, candidates, garrison, stay, used) -> dict:
     """
     taken, out = {*used, *(o.get('general') for o in candidates.values())}, {}
     for key, order in candidates.items():
-        if order.get('general') in stay and _relays_back(mem, order):
+        if order.get('general') in stay and _walks_up(order):
             name = next((g for g in garrison.get(order.get('source')) or ()
                          if g not in stay and g not in taken and not kept(g)), None)
             if name is not None:
@@ -1317,7 +1322,7 @@ def arrange(mem, candidates, request) -> dict:
     hero = _hero_move(mem, garrison, owned)
     if hero is not None:
         sends.insert(0, hero)
-    candidates = _stand_ins(mem, candidates, garrison, stay, used)
+    candidates = _stand_ins(candidates, garrison, stay, used)
     rest = [o for o in candidates.values()
             if o.get('general') not in used and not kept(o.get('general'))
             # The first chapter's chart is measured as a whole; elsewhere the
