@@ -51,6 +51,7 @@ def test_a_menu_still_open_is_read_again_before_the_second_a():
     mem = _jump('list')
     mem['castle_jump']['age'] = 2
     assert _presses(M.castle_jump_step(_screen('x-menu-awake'), mem, None)) == ['down', 'a']
+    assert mem['castle_jump']['age'] == 0 and mem['castle_jump']['menu_presses'] == 2
 
 
 @pytest.mark.parametrize('source, downs', [('アルマムーン', 0), ('マラコビア', 1), ('ビクトリア', 4), ('アルカ', 6)])

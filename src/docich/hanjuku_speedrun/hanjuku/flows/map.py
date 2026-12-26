@@ -2231,10 +2231,17 @@ def castle_jump_step(screen, mem, frame):
     if phase == 'list':
         if screen.kind == 'main_menu':
             if jump['age'] >= 2 and int(jump.get('menu_presses') or 0) < 3:
-                jump['menu_presses'] = int(jump.get('menu_presses') or 0) + 1
                 if rta_chart.enabled():
                     # A dropped move leaves the hand on another row: read it again.
-                    return main_menu_choose(screen, 'しろ', mem)[0] or []
+                    actions, sent = main_menu_choose(screen, 'しろ', mem)
+                    if actions:
+                        jump['menu_presses'] = int(jump.get('menu_presses') or 0) + 1
+                    if sent:
+                        jump['age'] = 0
+                    if actions or jump['age'] < CASTLE_JUMP_MENU_WAIT:
+                        return actions or []
+                    return _end_castle_jump(screen, mem, 'list_not_open')
+                jump['menu_presses'] = int(jump.get('menu_presses') or 0) + 1
                 return [pad('a')]
             if jump['age'] < 3:
                 return []
@@ -2981,10 +2988,17 @@ def general_jump_step(screen, mem, frame):
     if phase == 'list':
         if screen.kind == 'main_menu':
             if jump['age'] >= 2 and int(jump.get('menu_presses') or 0) < 3:
-                jump['menu_presses'] = int(jump.get('menu_presses') or 0) + 1
                 if rta_chart.enabled():
                     # A dropped move leaves the hand on another row: read it again.
-                    return main_menu_choose(screen, 'しょうぐん', mem)[0] or []
+                    actions, sent = main_menu_choose(screen, 'しょうぐん', mem)
+                    if actions:
+                        jump['menu_presses'] = int(jump.get('menu_presses') or 0) + 1
+                    if sent:
+                        jump['age'] = 0
+                    if actions or jump['age'] < CASTLE_JUMP_MENU_WAIT:
+                        return actions or []
+                    return _end_general_jump(screen, mem, 'list_not_open')
+                jump['menu_presses'] = int(jump.get('menu_presses') or 0) + 1
                 return [pad('a')]
             if jump['age'] < 3:
                 return []

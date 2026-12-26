@@ -4269,7 +4269,7 @@ def _spent_row_proven(screen, flow, names):
         return False
     left = list(before)
     left.remove(flow['card'])
-    rows = [y for _x, y, word in _options(screen) if word in ALL_CARD_NAMES]
+    rows = [y for x, y, word in _options(screen) if x == 176 and word in ALL_CARD_NAMES]
     # A later row has to stand where the spent one was: a last row that is only
     # unread leaves the same names (Devin, #8295).
     return (names == left and rows == [176 + 16 * i for i in range(len(names))]
