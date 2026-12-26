@@ -2792,6 +2792,41 @@ class StorageSummaryTests(unittest.TestCase):
         self.assertIn("retention_timer_active=unknown", context)
         self.assertIn("retention_timer_enabled=unknown", context)
 
+    def test_opencode_retention_files_render_bounded_shape(self):
+        leaf = {"present": True, "scan_complete": True, "count": 1, "allocated_bytes": 10}
+        breakdown = {"version": 2}
+        for category in summary.TREE_CATEGORIES + summary.V2_TREE_CATEGORIES:
+            breakdown[category] = leaf
+        data = {
+            "storage_breakdown": breakdown,
+            "opencode_retention": {
+                "attempt": {
+                    "present": True,
+                    "readable": True,
+                    "status": "deferred",
+                    "reason": "gate_timeout",
+                    "age_sec": 123,
+                },
+                "default": {"present": True, "readable": False},
+                "worker": {"present": False, "readable": False},
+            },
+        }
+        _available, _incomplete, context = summary.render(data)
+        self.assertIn("retention_attempt=deferred", context)
+        self.assertIn("retention_attempt_present=1", context)
+        self.assertIn("retention_attempt_readable=1", context)
+        self.assertIn("retention_attempt_age_sec=123", context)
+        self.assertIn("retention_attempt_reason=gate_timeout", context)
+        self.assertIn("retention_default_readable=0", context)
+        self.assertIn("retention_worker_present=0", context)
+        self.assertIn("retention_worker_reason=unknown", context)
+
+        data.pop("opencode_retention")
+        _a, _i, context = summary.render(data)
+        self.assertIn("retention_attempt_present=0", context)
+        self.assertIn("retention_attempt_readable=0", context)
+        self.assertIn("retention_attempt_reason=unknown", context)
+
     def test_session_file_retention_renders_fixed_fields_only(self):
         leaf = {"present": True, "scan_complete": True, "count": 1, "allocated_bytes": 10}
         breakdown = {"version": 2}

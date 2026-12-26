@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Render fixed-category storage metrics from sanitized production diagnostics."""
 import json
+import re
 import sys
 
 DB_FAMILIES = ("opencode_default", "opencode_worker")
@@ -1105,7 +1106,14 @@ def render(data):
         state = item.get("status")
         if state not in {"running", "completed", "gate_timeout", "disabled", "deferred", "failed"}:
             state = "unknown"
+        reason = item.get("reason")
+        if not isinstance(reason, str) or not re.fullmatch(r"[a-z0-9_]{1,80}", reason):
+            reason = "unknown"
         parts.append(f"retention_{label}={state}")
+        parts.append(f"retention_{label}_present={int(item.get('present') is True)}")
+        parts.append(f"retention_{label}_readable={int(item.get('readable') is True)}")
+        parts.append(f"retention_{label}_age_sec={_uint(item, 'age_sec')}")
+        parts.append(f"retention_{label}_reason={reason}")
 
     timer = retention.get("timer") or {}
     active = timer.get("active")
