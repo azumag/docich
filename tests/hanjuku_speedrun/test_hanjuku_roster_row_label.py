@@ -19,11 +19,11 @@ def memory():
 def test_the_scan_asks_the_roster_row_by_prefix(monkeypatch):
     calls = []
 
-    def fake_menu_to(screen, label, **kw):
+    def fake_choose(screen, label, mem, **kw):
         calls.append((label, kw))
-        return 'here'
+        return [post.pad('a')], True
 
-    monkeypatch.setattr(post, 'menu_move', fake_menu_to)
+    monkeypatch.setattr(post, 'main_menu_choose', fake_choose)
     mem = memory()
     state = _flow(mem)['post_month_status']
     state.update(stage='open_menu', phase_reads=3)
