@@ -43,6 +43,7 @@ RADIO_CANONICAL_LIB_NAMES = [
     "radio_theme_history.py",
     "radio_parser.py",
     "radio_mixed_language.py",
+    "radio_game_context.py",
 ]
 
 
@@ -344,7 +345,9 @@ def test_radio_scripts_have_no_legacy_say_or_grounding_paths() -> None:
     engine = shell_texts["radio_engine.sh"]
     assert '"$_RADIO_ENGINE_DOCICH_ROOT/lib/radio_parser.py"' in engine
     assert 'printf \'%s/lib/radio_mixed_language.py\' "$_RADIO_ENGINE_DOCICH_ROOT"' in engine
+    assert '"$_RADIO_ENGINE_DOCICH_ROOT/lib/radio_game_context.py"' in engine
     assert '"${ELOOP_LIB_DIR:-.}/lib/radio_parser.py"' not in engine
+    assert '"${ELOOP_LIB_DIR:-.}/lib/radio_game_context.py"' not in engine
     assert '"$root"' not in engine[engine.index("_radio_mixed_language_helper()"):engine.index("_radio_mixed_language_spans()")]
 
 
