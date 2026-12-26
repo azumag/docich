@@ -1435,12 +1435,20 @@ def arrange(mem, candidates, request) -> dict:
         walked = walked | {o.get('general') for o in candidates.values() if _walks_up(o)}
     away = _away(mem) | {g for names in garrison.values() for g in names or () if kept(g)}
 
+    def strands(source):
+        """Whether the next one out leaves a kept general alone, to be lost."""
+        there = garrison.get(source) or ()
+        return (spare(source) < 1 and any(map(kept, there))
+                and chart.guard_free(chapter) and not chart.guard_free(chapter, measured=False))
+
     def can_leave(source):
         """One general stays; an army still counted as marching is not there."""
         there = set(garrison.get(source) or ()) - away
         here = len(there) - leaving.get(source, 0)
         heroes, keep = there & {chart.HERO, NAME}, param(mem, 'home_keep', 0)
         if keep and heroes and here - len(heroes) <= keep:
+            return False
+        if strands(source):
             return False
         return here >= chart.sender_min(chapter)
 
@@ -1570,6 +1578,7 @@ def arrange(mem, candidates, request) -> dict:
         # left リグア alone and it fell four minutes later (g1874 2026-12-26 14:43).
         candidates = {key: o for key, o in candidates.items() if not (
             _walks_up(o) and spare(o.get('source')) < 1)}
+    candidates = {key: o for key, o in candidates.items() if not strands(o.get('source'))}
     candidates = _stand_ins(candidates, garrison, stay, used, away | set(marches(mem)), leaving)
     _note_walked_back(mem, candidates.values())
     rest = [o for o in candidates.values()

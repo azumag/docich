@@ -2376,7 +2376,8 @@ def _hero_hub_move(mem, owned, garrison, busy, hub, home, existing_moves=()):
                         source=source, available=len(available),
                         confirmed_escorts=confirmed_count,
                         escort_pool=len(escort_pool), escort_need=sequence_need)
-    guard_free = chart.guard_free(mem.get('chapter'))
+    # The hero alone in a castle is the game: his escort is checked as before.
+    guard_free = chart.guard_free(mem.get('chapter'), measured=False)
     escort_test = _escort_backup_qualified if sequence_move else _escort_qualified
     planned_escort = any(
         isinstance(order, dict) and order.get('target') == hub
