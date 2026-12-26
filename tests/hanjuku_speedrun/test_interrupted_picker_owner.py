@@ -1,4 +1,4 @@
-"""The picker a battle gives back belongs to the general it was opened for (v2342)."""
+"""The picker a battle gives back belongs to the general it was opened for (v2341)."""
 
 import pytest
 
