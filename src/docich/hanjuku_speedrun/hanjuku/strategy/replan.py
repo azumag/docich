@@ -4789,6 +4789,48 @@ def _carry_hero_permission(stored, orders):
     return changed
 
 
+def _refresh_stored_order_cards(mem, stored, orders):
+    """Give a kept mechanical plan cards the rebuild now finds in stock.
+
+    The early return keeps a stored plan while its local steps match, so a
+    plan adopted during a partial card ledger stayed empty after the full list
+    was read (g1874 2026-12-26 ch8: アルテミス marched on しまばら with no
+    cards). Only pending rows are refreshed; launched or settled rows keep
+    their launch-time evidence.
+    """
+    by_local, by_step, by_trip = {}, {}, {}
+    for order in orders:
+        if not isinstance(order, dict):
+            continue
+        if order.get('local_step'):
+            by_local[order['local_step']] = order
+        by_step[order.get('step')] = order
+        by_trip[(order.get('general'), order.get('source'), order.get('target'),
+                 order.get('purpose'))] = order
+    statuses = _plan_region(mem).get('orders') or {}
+    changed = False
+    for row in stored.get('orders') or ():
+        if not isinstance(row, dict):
+            continue
+        fresh = (by_local.get(row.get('local_step')) if row.get('local_step') else None)
+        if fresh is None:
+            fresh = by_step.get(row.get('step'))
+        if fresh is None:
+            fresh = by_trip.get((row.get('general'), row.get('source'),
+                                 row.get('target'), row.get('purpose')))
+        if (not isinstance(fresh, dict) or row.get('cards') or not fresh.get('cards')
+                or row.get('purpose') == 'move' or row.get('source_probe')
+                or row.get('roster_probe')):
+            continue
+        if statuses.get(row.get('step')) not in (None, 'pending'):
+            continue
+        row['cards'] = list(fresh['cards'])
+        if fresh.get('stock_wanted_cards') is not None:
+            row['stock_wanted_cards'] = list(fresh['stock_wanted_cards'])
+        changed = True
+    return changed
+
+
 def _grant_stored_hero_permission(mem, stored):
     """Restore the hero-hub permission on a plan adopted before it existed.
 
@@ -5439,6 +5481,7 @@ def _mechanical_chart(mem, state, rid, digest, *, force_boss_replan=False):
             and None not in previous_local
             and [o['step'] for o in orders] == previous_local):
         _carry_hero_permission(stored, orders)
+        _refresh_stored_order_cards(mem, stored, orders)
         _plan_region(mem)['chart_plan'] = stored
         _clear_stale_pending_overrides(mem)
         if any(o.get('hero_hub_move') is True for o in stored.get('orders') or ()):
