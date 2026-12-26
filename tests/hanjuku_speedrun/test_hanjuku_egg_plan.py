@@ -323,6 +323,22 @@ def test_boss_battles_are_excluded_and_eggless_or_used_eggs_do_not_fire():
     assert policy._egg_drop_tactics(confirmed, confirmed['battle'], 'キッシュ') == []
 
 
+def test_own_summon_observation_does_not_mark_the_enemy_egg_used():
+    state = mem('1-C2', ally='ココット')
+    opening(state, 'キッシュ', 26, 'ココット', 24)
+    cur = state['battle']
+    cur.update(card_summon_observed=True, ally_egg_summoned=True,
+               enemy_panel_egg_seen=True)
+    plan = policy._egg_plan(state, cur)
+    assert plan['egg_state'] == 'available'
+    assert plan['verdict'] != 'used'
+    assert plan['dropper'] == 'ブラッキー'
+    # An enemy-side summon observation still means the enemy spent its egg.
+    cur['enemy_summon_observed'] = True
+    assert policy._egg_plan(state, cur)['verdict'] == 'used'
+    assert policy._egg_plan(state, cur)['dropper'] is None
+
+
 def test_used_and_uncarried_cards_are_not_offered_even_when_they_would_drop():
     state = mem('1-C2', ally='ココット')
     state['card_stock'] = {'ダイチスイム': 2, 'ブラッキー': 1, 'イッテツーン': 1}

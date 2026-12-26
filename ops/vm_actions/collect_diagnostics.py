@@ -13253,6 +13253,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2410-speedrun-attack-egg-retreat",
             "hanjuku-chart-v2411-speedrun-ch8-one-guard-hero-hub",
             "hanjuku-chart-v2412-speedrun-recall-owner-kept",
+            "hanjuku-chart-v2413-speedrun-enemy-egg-used-status",
             "hanjuku-chart-v2176-recall-arrival-read",
             "hanjuku-chart-v2175-zero-power-skills",
             "hanjuku-chart-v2159-dark-eggman-melee",
