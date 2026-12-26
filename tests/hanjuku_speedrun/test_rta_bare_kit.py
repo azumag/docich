@@ -21,8 +21,8 @@ def arranged(monkeypatch):
     from docich.hanjuku_speedrun.hanjuku.strategy import routes
     monkeypatch.setattr(routes, 'order_allowed', lambda *a: True)
 
-    def run(stock, *orders):
-        mem = memory(chapter=3, card_stock=stock)
+    def run(stock, *orders, chapter=3):
+        mem = memory(chapter=chapter, card_stock=stock)
         out = rta_chart.arrange(mem, {str(n): o for n, o in enumerate(orders)}, request(GARRISON))
         return mem, {o['general']: o for o in out.values()}
     return run
@@ -40,3 +40,23 @@ def test_the_boss_cards_stay_and_moves_and_probes_carry_nothing(arranged):
     assert out['アテナ']['cards'] == []
     _, out = arranged(STOCK, _side('アテナ', 'グリン', source_probe=True), _side('アルテミス', HOME, purpose='move'))
     assert out['アテナ']['cards'] == [] and out['アルテミス']['cards'] == []
+
+
+def test_only_the_named_cards_are_taken_and_each_order_counts_the_last(arranged):
+    _, out = arranged({'イッテツーン': 3, 'グリンボー': 1, 'ミックミー': 3, 'ブラッキー': 9, 'ファバード': 1},
+                      _side('アテナ', 'コラダイン'), _side('アルテミス', 'グリン'))
+    assert out['アテナ']['cards'] == ['イッテツーン', 'イッテツーン', 'グリンボー']
+    assert out['アルテミス']['cards'] == ['イッテツーン']
+
+
+def test_the_charts_own_orders_are_served_first(arranged):
+    # ヴィーナス goes by 3-open with one イッテツーン and two グリンボー.
+    _, out = arranged({'イッテツーン': 2, 'グリンボー': 2}, _side('アテナ', 'グリン'))
+    assert out['ヴィーナス']['cards'] == ['イッテツーン', 'グリンボー', 'グリンボー']
+    assert out['アテナ']['cards'] == ['イッテツーン']
+
+
+def test_an_unread_stock_and_the_first_chapters_send_nothing(arranged):
+    _, out = arranged({}, _side('アテナ', 'グリン'))
+    assert out['アテナ']['cards'] == []
+    assert rta_chart._bare(memory(chapter=1, card_stock=dict(STOCK)), [], [_side('アテナ', 'ゴーメン')])[0]['cards'] == []
