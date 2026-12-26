@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 import time
 from pathlib import Path
@@ -37,7 +38,7 @@ def purge_expired(spool_dir: Path, *, now: int | None = None, dry_run: bool = Fa
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
             expires_at = data.get("expires_at")
-            if not isinstance(expires_at, (int, float)):
+            if type(expires_at) not in (int, float) or not math.isfinite(expires_at):
                 corrupt = True
         except Exception:
             corrupt = True

@@ -19,9 +19,9 @@ RATE_LIMIT = re.compile(r'\b429\b|rate[ _-]*limit|too many requests|FreeUsageLim
 def run(timeout, command):
     process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=None,
                                stderr=subprocess.PIPE, start_new_session=True)
-    selector = selectors.DefaultSelector()
-    selector.register(process.stderr, selectors.EVENT_READ)
+    selector = None
     pending = b''
+    discarding_line = False
     deadline = time.monotonic() + timeout
     interrupted = [False]
     previous = {}
@@ -39,6 +39,8 @@ def run(timeout, command):
         return False
 
     try:
+        selector = selectors.DefaultSelector()
+        selector.register(process.stderr, selectors.EVENT_READ)
         while selector.get_map():
             if interrupted[0]:
                 return 143
@@ -51,14 +53,23 @@ def run(timeout, command):
                         return 79
                     selector.unregister(key.fileobj)
                     break
+                if discarding_line:
+                    if b'\n' in chunk:
+                        _discarded, chunk = chunk.split(b'\n', 1)
+                        discarding_line = False
+                    else:
+                        continue
                 pending += chunk
                 while b'\n' in pending:
                     line, pending = pending.split(b'\n', 1)
                     if line_received(line + b'\n'):
                         return 79
-                # Bound malformed log lines. Discard oversized records, not stdout.
+                # Bound malformed log lines. Discard the rest of an oversized
+                # record through its newline; a later chunk of the same logical
+                # line is not a safe plaintext record either.
                 if len(pending) > 262144:
                     pending = b''
+                    discarding_line = True
         while process.poll() is None:
             if interrupted[0]:
                 return 143
@@ -67,7 +78,8 @@ def run(timeout, command):
             time.sleep(0.05)
         return process.returncode if process.returncode >= 0 else 128-process.returncode
     finally:
-        selector.close()
+        if selector is not None:
+            selector.close()
         # Also stop grandchildren after the CLI exits or closes its stderr.
         try:
             os.killpg(process.pid, signal.SIGTERM)

@@ -85,8 +85,23 @@ rm_batch() {
 }
 
 gzip_batch() {
+  # Keep this helper inline: the staged script is streamed through the VM
+  # gateway and must not depend on this gzip companion file existing in production.
   [[ $# -eq 0 ]] && return 0
-  bash ops/vm_actions/gzip_batch_preserve_mtime.sh "$@"
+  local path dir mtime gzip_rc
+  declare -A mtimes=()
+  for path in "$@"; do
+    dir="${path%/*}"
+    [[ -v 'mtimes[$dir]' ]] && continue
+    mtime="$(mtime_of "$dir")" || continue
+    mtimes[$dir]="$mtime"
+  done
+  nice -n 19 gzip -q -- "$@" 2>/dev/null; gzip_rc=$?
+  for dir in "${!mtimes[@]}"; do
+    [[ -d "$dir" && ! -L "$dir" ]] || continue
+    touch -d "@${mtimes[$dir]}" -- "$dir" 2>/dev/null || true
+  done
+  return "$gzip_rc"
 }
 
 should_run() {
@@ -310,27 +325,27 @@ if should_run sys_tmp_test_artifacts; then
   if [[ ! -f "$scanner" ]]; then
     rc_all=1; reason="command_failed"
   elif scan_out="$(sudo -n python3 "$scanner" --sys-tmp "$sys_tmp" --scan-ready --owner-uid "$(id -u)" 2>/dev/null)"; then
-    delete_re='^((vmops-gw|vmops-config|playwright_chromiumdev_profile)-[A-Za-z0-9_.=-]+|(broadcast-yield-test|burial-evidence(-cli)?|docich-((browser|stage)-owner|context|owned-broadcast|shared-overlay|speedrun-timer|visibility)|evaluate-deadline(-(jev|ok))?|game-(lifecycle-node(-(identity|invalid))?|observation)|paper-improve-overlay|s91-(profile|report)|soren-(((no-)?ab|direct)-overlay|broadcast-(improve|nethack|overlay|system-metrics)|docich-state|overlay-selection|vis)|soren91-(audio-admission|bootstrap|calibration|comment-variation|critical-shots(-(fallback|reset|skip|duplicate))?|history-(report|session(-evidence)?)|jev-(follow|queue|rename)|latency|mute|old-anchor|outside|reject-frames|retention(-outside)?|session-shots)|soviet-static-(build|external)|stage-docich|stale-mute-e2e|twica-(legacy|policy|roles|real)|yield-startup)-[A-Za-z0-9]{6}|(legacy-soviet-now|golden-docich-shadow)-[a-z0-9_]{8}|(soren-(english|bilingual)-tts\.[A-Za-z0-9]{6}|eloop_(radio_factcheck|news_self|jiji_result|radio_mixed_repair|radio_candidate|radio_parse)_[A-Za-z0-9]{8}|(docich-(free-strategy-smoke|tts|chat|radio|overlay|comment-canary|web-(material|batch|direct)|bot-weights|paper-(primary|ai-canary)|ninvaders-cand|research|say-text)|soren(91-launcher|-repair-model)|vm-repair-broker|hanjuku-(preview|recipient)|n04b-repro)-[a-z0-9_]{8})|(tsuitate[A-Za-z0-9_.=-]*|sudachi-venv|pytest-[A-Za-z0-9_.=-]*venv[A-Za-z0-9_.=-]*|docich-pr[0-9]+-inspect|(feat[0-9]+_cache|ohlcv[0-9]+_cache)\.pkl|(bitbank_jpy_[0-9]+m_[0-9]+d|free_strategy_[A-Za-z0-9_.=-]*ohlcv_cache)\.json))$'
-    compress_re='^((ab|exp|lab|devin-(eval|lab)|dsh-(ab|v[0-9]+-lab|verify-lab)|eval-(v[0-9]+-(final|current)|time-test))[A-Za-z0-9_.=-]*\.(json|pkl)|((decisions|events)(-window)?-[0-9]+r?(-(full|after|cur|previous))?\.jsonl|decisions-[0-9]+r?(-[0-9]+-window|-window|-previous)?\.json|ev[0-9]+_hanjuku_(decisions|events)\.jsonl|(ev|dec)(-(prev|cur))?-[0-9]+\.jsonl|audit-[0-9]+\.jsonl|evidence-[0-9]+-decisions\.jsonl|issue[0-9]+-runtime-evidence\.txt|g[0-9]+-final-timeline\.txt)|(remote\.log\.[A-Za-z0-9_.=-]+|vmops_watch\.log|pytest-extra\.err|(vmops|deploy|diag|run|storage|vmrun)-?[0-9]{5,}([-_a-z0-9]+)?\.log|vmops-diagnostics-[0-9]+\.log|diag-post-[0-9]+\.log|diag(-job)?\.log|deploy-fail\.log|vmops-success-full\.log|watch-main-ci\.log|ci-watch-[0-9]+\.log|vmopsci[0-9]+-watch\.log|(j|op)[0-9]+\.log))$'
-    while IFS= read -r path; do
-      [[ -n "$path" ]] || continue
-      rel=""
-      [[ "$path" == "$sys_tmp/"* ]] && rel="${path#$sys_tmp/}"
-      valid=0; compress=0
-      if [[ -n "$rel" && "$rel" != */* ]]; then
-        if [[ "$rel" =~ $delete_re ]]; then valid=1
-        elif [[ "$rel" =~ $compress_re ]]; then valid=1; compress=1; fi
-      elif [[ "$rel" =~ ^devin-overflows-[A-Za-z0-9_.=-]+/[A-Za-z0-9_.=-]+$ ]]; then
-        valid=1
-      elif [[ "$rel" =~ ^(tsuitate-exp|tsuitate-variant-labs|tsuitate-independent-eval|tsuitate-ab|tsuitate-eval-[0-9]{8}(-verify)?)/[A-Za-z0-9_.=-]+\.(json|pkl)$ ]]; then
-        valid=1; compress=1
-      fi
-      if [[ $valid -ne 1 ]]; then
-        rc_all=1; reason="command_failed"; continue
-      fi
-      found=1
-      if [[ $compress -eq 1 ]]; then ready_compress+=("$path"); else ready+=("$path"); fi
-    done <<< "$scan_out"
+    # Reuse the scanner's single fixed-shape classifier rather than duplicating
+    # its large regex contract here; the stdin payload has a hard gateway cap.
+    classify_out="$(printf '%s\n' "$scan_out" | python3 -c $'import importlib.util,sys\nspec=importlib.util.spec_from_file_location("artifact_scanner",sys.argv[1])\nmod=importlib.util.module_from_spec(spec)\nspec.loader.exec_module(mod)\nfor line in sys.stdin:\n    path=line.rstrip("\\n")\n    if not path:\n        continue\n    classified=mod.classify_candidate(sys.argv[2],path)\n    if classified is None:\n        raise SystemExit(2)\n    print(classified[1]+"\\t"+path)' "$scanner" "$sys_tmp" 2>/dev/null)"
+    classify_rc=$?
+    if [[ $classify_rc -ne 0 ]]; then
+      rc_all=1; reason="command_failed"
+    else
+      while IFS=$'\t' read -r action path; do
+        if [[ -z "$path" ]]; then
+          [[ -z "$action" ]] || { rc_all=1; reason="command_failed"; }
+          continue
+        fi
+        case "$action" in
+          delete) compress=0 ;;
+          compress) compress=1 ;;
+          *) rc_all=1; reason="command_failed"; continue ;;
+        esac
+        found=1
+        if [[ $compress -eq 1 ]]; then ready_compress+=("$path"); else ready+=("$path"); fi
+      done <<< "$classify_out"
+    fi
     if [[ $rc_all -eq 0 ]]; then
       for path in "${ready[@]}"; do
         targeted=$(( targeted + 1 ))

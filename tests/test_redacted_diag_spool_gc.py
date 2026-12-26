@@ -47,6 +47,18 @@ class SpoolGcTests(unittest.TestCase):
         self.assertEqual(result["corrupt_purged"], 1)
         self.assertFalse((self.spool_dir / "e1.json").exists())
 
+    def test_non_finite_and_bool_expiry_is_purged_fail_safe(self):
+        for name, raw in (
+            ("inf.json", '{"expires_at": Infinity}'),
+            ("nan.json", '{"expires_at": NaN}'),
+            ("bool.json", '{"expires_at": true}'),
+        ):
+            (self.spool_dir / name).write_text(raw, encoding="utf-8")
+        result = gc.purge_expired(self.spool_dir, now=2000)
+        self.assertEqual(result["purged"], 3)
+        self.assertEqual(result["corrupt_purged"], 3)
+        self.assertEqual(list(self.spool_dir.glob("*.json")), [])
+
     def test_corrupt_json_is_purged_fail_safe(self):
         (self.spool_dir / "e1.json").write_text("{not valid json", encoding="utf-8")
         result = gc.purge_expired(self.spool_dir, now=2000)
