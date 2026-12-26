@@ -39,12 +39,12 @@ from docich.hanjuku_speedrun.hanjuku.flows.result import FlowResult
 # closes it before the target is committed. Record that cause apart from every
 # other picker close so the monthly audit can count interruptions and their
 # same-month relaunch rate (4h live g1288 ch10: 6 of 9 sorties unconfirmed).
-# The field or a menu opened from it: the destination picker is not up any more.
-PICKER_GONE_KINDS = frozenset({
-    'map', 'main_menu', 'castle_menu', 'castle_info', 'general_list', 'card_select', 'sortie_confirm'})
 SORTIE_INTERRUPTING_BATTLE_KINDS = frozenset({
     'attack_started', 'defense_started', 'field_encounter_started',
     'boss_attack_started', 'battle', 'battle_intro'})
+# The field or a menu opened from it: the destination picker is not up any more.
+PICKER_GONE_KINDS = frozenset({
+    'map', 'main_menu', 'castle_menu', 'castle_info', 'general_list', 'card_select', 'sortie_confirm'})
 
 
 def _aimed_probe(mem, target, step, exact_cell=None):
