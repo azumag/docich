@@ -423,7 +423,10 @@ def _relays_back(mem, order) -> bool:
     and somebody is always on the road. g1874 2026-12-26 14:01-14:24: アテナ stood at ドンダム,
     four castles from the fighting, while single armies fought for グリン.
     """
-    return (mem.get('chapter') == 3 and _walks_up(order) and bool(mem.get('lost'))
+    from docich.hanjuku_speedrun.hanjuku.state.regions import world as _world
+    # The last general of a castle waits as before: his castle falls behind him.
+    there = set((_world(mem).get('garrison') or {}).get(order.get('source')) or ()) - _away(mem)
+    return (mem.get('chapter') == 3 and _walks_up(order) and bool(mem.get('lost')) and len(there) > 1
             and mem.get('rta_boss_open') != 3)
 
 
@@ -626,6 +629,9 @@ def _castle_kit(mem, cards, general, target=None):
 
 # Two egg droppers and the card the first chapters' castle kits share.
 BARE_KIT = ('イッテツーン', 'イッテツーン', ('グリンボー', 'イッテツーン'))
+# Only when none of those is left: ミント and ポセイドン marched with nothing while
+# these lay in stock (g1874 2026-12-26 14:40).
+BARE_LAST = ('ダイチスイム', 'ダイチスイム', 'フットバース')
 
 
 def _bare(mem, sends, rest) -> list:
@@ -653,7 +659,8 @@ def _bare(mem, sends, rest) -> list:
             continue
         kit = []
         if left and order.get('purpose') != 'move' and order.get('source_probe') is not True:
-            for wish in BARE_KIT:
+            common = any(left[c] > 0 for wish in BARE_KIT for c in (wish if isinstance(wish, tuple) else (wish,)))
+            for wish in BARE_KIT if common else BARE_LAST:
                 card = next((c for c in (wish if isinstance(wish, tuple) else (wish,)) if left[c] > 0
                              and reference.card_carry_allowed(c, order.get('general'))), None)
                 if card is not None:

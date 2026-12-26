@@ -3262,7 +3262,12 @@ def interim_candidates(mem, allow_sole=False) -> dict:
                     options.append((len(route), probe, donor, route, free, spares))
             if not options:
                 continue
-            _, probe, donor, route, free, spares = min(options, key=lambda v: (v[0], v[1], v[2]))
+            from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+            # Of two roads as short, the castle that keeps somebody sends. By name
+            # alone グリン gave up its only general while two stood idle at ドンダム
+            # (g1874 2026-12-26 14:41).
+            _, probe, donor, route, free, spares = min(
+                options, key=lambda v: (v[0], v[1], rta_chart.active(mem) and len(set(v[4])) < 2, v[2]))
             leg = (donor, route[1])
             if leg in seen_legs:
                 continue

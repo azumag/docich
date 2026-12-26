@@ -883,7 +883,9 @@ def path(mem, source, target, owned):
         graph = legs(mem.get('chapter'))
     # Retrace an existing segment only into our own castle; this is a return
     # along the same terrain, never a new diagonal attack on an enemy castle.
-    graph |= {(b, a) for a, b in graph if a in owned}
+    # Chapter 3's roads carry an attack both ways (``allowed``), so the way back to
+    # a lost castle is a route too: イーピヨル -> コラダイン (g1874 2026-12-26 14:41).
+    graph |= {(b, a) for a, b in graph if a in owned or mem.get('chapter') == 3}
     cells = chart.castles(mem.get('chapter'))
     queue = deque([(source,)])
     seen = {source}
