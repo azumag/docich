@@ -3105,8 +3105,7 @@ def battle_menu_step(screen: Screen, mem):
     if not flow and charted is not None:
         return [pad('b')]       # the chart's fight never opens an egg of its own
     if rta_battle.chain_goes_on(mem, cur):
-        rta_battle.next_in_open_box(mem, cur)
-        flow = cur.get('card_flow')
+        rta_battle.reopen_in_box(cur)
     _labels = {word for _, _, word in _options(screen)}
     # A measured five-item scroll owns this box even before the B fallback:
     # its きりふだ/たいきゃく-only bottom page is not a modal overlay.  An
@@ -4313,6 +4312,12 @@ def card_list_step(screen: Screen, mem):
         # 実の札行が読めるのに帳簿が移動途中のまま残る開きずれがある。可視の
         # 一覧を現段として扱い、保持している選択手順へ合流させる。
         flow['stage'] = 'list'
+    if flow['stage'] == 'list' and flow.get('proving'):
+        from docich.hanjuku_speedrun.hanjuku.flows import rta_battle
+        rta_battle.prove_last_card(mem, cur, names)
+        flow = cur.get('card_flow')
+        if not flow:
+            return [pad('b')]
     if flow['stage'] == 'list' and flow.get('survival'):
         return _survival_card_list(screen, mem, cur, flow, names)
     if flow['stage'] == 'list':

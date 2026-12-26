@@ -24,6 +24,7 @@ END_TAPS = 8
 IDLE_MS = 500
 CARD_TRIES = 2
 EFFECT_A_FRAMES, EFFECT_B_FRAMES = 20, 60
+COVERED_LOOKS = 2
 STALL_LOOKS = 15                 # about 13 s; a whole measured fight takes 10-14 s
 
 
@@ -121,10 +122,12 @@ def _next_card(mem, cur, row):
 def chain_goes_on(mem, cur):
     """A selected card's effect is playing and the chart plays another one next."""
     flow = cur.get('card_flow') if isinstance(cur, dict) else None
-    if not isinstance(flow, dict) or flow.get('stage') != 'announce' or flow.get('selection_planned') is not True:
+    if (not isinstance(flow, dict) or flow.get('stage') != 'announce' or flow.get('selection_planned') is not True
+            or not str(flow.get('tactic_id')).startswith('rta:') or flow.get('announce_retried')
+            or not cur.get('rta_chain') or mem.get('egg_battle')):
         return False
     row = entry(mem, cur)
-    return bool(row and row['cards'] and row['cards'] != 'drop_egg' and _next_card(mem, cur, row))
+    return bool(row and _next_card(mem, cur, row))
 
 
 def effect_hold():
@@ -137,14 +140,40 @@ def effect_hold():
     return [pad('a', EFFECT_A_FRAMES), pad('b', EFFECT_B_FRAMES)]
 
 
-def next_in_open_box(mem, cur):
-    """The held B opened the command box: the card before it is spent."""
-    row = entry(mem, cur)
-    _confirm_card_effect(mem, cur, cur['card_flow'],
-                         observed={'evidence': 'command_box_after_effect'},
-                         expected='切り札効果の後に戦闘コマンドが開くこと',
-                         reason='演出の後に戦闘コマンドが開いたため、切り札の使用を確定して次の札へ進む')
-    step(mem, cur, row)             # its B is not needed, the box is open
+def covered_panel(mem, cur):
+    """B for a fight whose HP panel is covered right after the effect, or None."""
+    if not chain_goes_on(mem, cur) or cur['card_flow'].get('covered_looks', 0) >= COVERED_LOOKS:
+        return None
+    cur['card_flow']['covered_looks'] = cur['card_flow'].get('covered_looks', 0) + 1
+    return [pad('b', EFFECT_B_FRAMES)]
+
+
+def reopen_in_box(cur):
+    """The held B opened the command box: read the list before booking the card."""
+    cur['card_flow'].update(stage='menu', selection_planned=False, announce_ticks=0, command_menu_ticks=0,
+                            cursor_ticks=0, proving=True)
+
+
+def prove_last_card(mem, cur, names):
+    """The list tells whether the last card was spent: its row is gone.
+
+    A card still listed never fired; it is selected again before the next one.
+    """
+    flow = cur['card_flow']
+    card = flow['card']
+    if card in names:
+        flow.pop('proving')
+        flow.update(announce_retried=True, announce_retry_card=card)
+    elif names and set(names) == set(flow.get('names_at_select') or ()) - {card}:
+        row = entry(mem, cur)
+        _confirm_card_effect(mem, cur, flow,
+                             observed={'evidence': 'card_row_absent', 'listed_cards': list(names)},
+                             expected='選択した札の行が一覧から消えること',
+                             reason='演出の後に開いた一覧から選択した札の行が消えたため、使用を確定して次の札へ進む')
+        if row is not None:
+            step(mem, cur, row)     # its B is not needed, the list is open
+        if cur.get('card_flow'):
+            cur['card_flow']['stage'] = 'list'
 
 
 def _stalled(mem, cur):

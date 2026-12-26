@@ -3168,9 +3168,10 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
                 mem['cursor']=list(castles[home])
     elif card_list:
         actions=battle_menus_flow.card_list_step(screen,mem)
-    elif kind=='unknown' and phase=='battle' and rta_battle.chain_goes_on(mem, mem.get('battle')):
+    elif (kind=='unknown' and phase=='battle'
+            and (reopen := rta_battle.covered_panel(mem, mem.get('battle'))) is not None):
         # A soldier over the HP panel: the effect is over, the next card is due.
-        actions=[pad('b', rta_battle.EFFECT_B_FRAMES)]
+        actions=reopen
     elif kind=='battle':
         actions=hold_battle_open(battle_flow.battle_step(screen,mem), screen)
     elif kind=='egg_choice_menu':
