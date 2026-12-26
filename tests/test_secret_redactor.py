@@ -24,11 +24,11 @@ class SecretRedactorTest(unittest.TestCase):
             clear=True,
         ):
             result = secret_redactor.redact(
-                "token=synthetic-token-value public=synthetic-public-value"
+                "token synthetic-token-value public synthetic-public-value"
             )
         self.assertEqual(
             result,
-            "token=[REDACTED:TEST_TOKEN] public=synthetic-public-value",
+            "token [REDACTED:TEST_TOKEN] public synthetic-public-value",
         )
 
     def test_longer_secret_wins_when_values_overlap(self):

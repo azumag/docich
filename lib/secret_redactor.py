@@ -49,11 +49,10 @@ def _candidate_secrets():
 
 
 def redact(text, secrets=None):
-    if secrets is None:
-        secrets = _candidate_secrets()
+    candidates = _candidate_secrets() if secrets is None else secrets
     # 長い値から先に置換する (短い値が長い値の部分文字列になっているケースで
     # 二重置換/中途半端な置換を避けるため)。
-    for name, value in sorted(secrets.items(), key=lambda kv: len(kv[1]), reverse=True):
+    for name, value in sorted(candidates.items(), key=lambda kv: len(kv[1]), reverse=True):
         if value in text:
             text = text.replace(value, f"[REDACTED:{name}]")
     return text
