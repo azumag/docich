@@ -15,7 +15,10 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 RUNTIME_ROOT="${ELOOP_LIB_DIR:-${SOREN_ROOT:-$ROOT}}"
 export ELOOP_LIB_DIR="$RUNTIME_ROOT"
 # shellcheck source=opencode_db_retention.sh
-source "$ROOT/lib/opencode_db_retention.sh"
+if ! source "$ROOT/lib/opencode_db_retention.sh"; then
+	echo "lib/opencode_rotation_gate_exec.sh: retention gate implementation unavailable" >&2
+	exit 78
+fi
 
 case "${OPENCODE_ROTATION_GATE_ENABLED:-1}" in
 1) ;;
