@@ -391,13 +391,32 @@ def _cells(chapter, a, b):
     return ((ax - bx) ** 2 + (ay - by) ** 2) ** .5
 
 
-def note_departure(mem, general, source, target):
+def _clock(mem, general, source, target):
+    """The field time a walk between two castles takes, or None without a chart."""
     cells = chart.castles(mem.get('chapter') or 0)
     if (not rules(mem.get('chapter')) or not isinstance(general, str)
             or source not in cells or target not in cells):
-        return
-    mem['rta_marches'] = {**marches(mem), general: {
-        'target': target, 'due': round(_cells(mem.get('chapter') or 0, source, target) * OBSERVATIONS_PER_CELL) + MARCH_MARGIN}}
+        return None
+    return {'target': target,
+            'due': round(_cells(mem.get('chapter') or 0, source, target) * OBSERVATIONS_PER_CELL) + MARCH_MARGIN}
+
+
+def note_departure(mem, general, source, target):
+    row = _clock(mem, general, source, target)
+    if row is not None:
+        mem['rta_marches'] = {**marches(mem), general: row}
+
+
+def moves(mem) -> dict:
+    """Chapter 3's walks between our own castles. Nobody waits for these."""
+    book = mem.get('rta_moves')
+    return book if isinstance(book, dict) and mem.get('chapter') == 3 else {}
+
+
+def note_move(mem, general, source, target):
+    row = _clock(mem, general, source, target) if mem.get('chapter') == 3 else None
+    if row is not None:
+        mem['rta_moves'] = {**moves(mem), general: row}
 
 
 QUIET_OBSERVATIONS = 2      # a settle wait after a press is shorter than this
@@ -422,10 +441,33 @@ def still_walking(mem, sortie) -> bool:
 
 def tick(mem):
     """One free-map observation: menus stop the field clock, so only these count."""
-    if marches(mem):
-        passed = 2 if waiting(mem) else 1      # L+R doubles the field clock
-        mem['rta_marches'] = {g: {**row, 'due': row['due'] - passed}
-                              for g, row in marches(mem).items() if row['due'] > passed}
+    passed = 2 if waiting(mem) else 1      # L+R doubles the field clock
+    for key, book in (('rta_marches', marches(mem)), ('rta_moves', moves(mem))):
+        if not book:
+            continue
+        mem[key] = {g: {**row, 'due': row['due'] - passed} for g, row in book.items() if row['due'] > passed}
+        if key == 'rta_moves':
+            for general in book.keys() - mem[key].keys():
+                _read_arrival(mem, general, book[general]['target'])
+
+
+def _walked_to(sortie, castle) -> bool:
+    return castle in (sortie.get('target'), sortie.get('planned_target')) and sortie.get('status') == 'en_route'
+
+
+def _read_arrival(mem, general, castle):
+    """A move whose time is up shows only in the list of the castle it went to.
+
+    カシュー walked リグア -> グリン at 14:43 and stood there unknown until his record
+    was dropped at 15:00, while the plan sent a guard to the same castle
+    (g1874 2026-12-26).
+    """
+    from docich.hanjuku_speedrun.hanjuku.state.regions import world as _world
+    from docich.hanjuku_speedrun.hanjuku.strategy import orders
+    if (active(mem) and castle in orders._owned(mem)
+            and any(isinstance(s, dict) and s.get('general') == general and s.get('purpose') == 'move'
+                    and _walked_to(s, castle) for s in (_world(mem).get('sorties') or {}).values())):
+        mem.setdefault('roster_read_due', {}).setdefault(castle, int(mem.get('tick') or 0))
 
 
 def _gathers(mem, order) -> bool:
@@ -458,17 +500,24 @@ def _walks_up(order) -> bool:
             and order.get('general') != chart_adjust.PROBE_GENERAL)
 
 
+# More than this many at a castle with no enemy in reach stand idle for good:
+# three at コラダイン waited eleven minutes while there was always an army on the
+# road from home (g1874 2026-12-26 14:55-15:06).
+CROWDED = 2
+
+
 def _relays_back(mem, order) -> bool:
     """A walk to the front that does not wait for the armies on other roads.
 
-    Chapter 3, and only while a castle is lost: the run is off its chart then,
-    and somebody is always on the road. g1874 2026-12-26 14:01-14:24: アテナ stood at ドンダム,
+    Chapter 3, and only while a castle is lost or the castle is crowded: the run
+    is off its chart then, and somebody is always on the road. g1874 2026-12-26 14:01-14:24: アテナ stood at ドンダム,
     four castles from the fighting, while single armies fought for グリン.
     """
     from docich.hanjuku_speedrun.hanjuku.state.regions import world as _world
     # The last general of a castle waits as before: his castle falls behind him.
     there = set((_world(mem).get('garrison') or {}).get(order.get('source')) or ()) - _away(mem)
-    return (mem.get('chapter') == 3 and _walks_up(order) and bool(mem.get('lost')) and len(there) > 1
+    return (mem.get('chapter') == 3 and _walks_up(order)
+            and len(there) > (1 if mem.get('lost') else CROWDED)
             and mem.get('rta_boss_open') != 3)
 
 
@@ -482,8 +531,8 @@ def _march_ended(mem, castle) -> bool:
     from docich.hanjuku_speedrun.hanjuku.state.regions import world as _world
     from docich.hanjuku_speedrun.hanjuku.strategy import orders, routes
     return castle in orders._owned(mem) and castle in routes.roster_read_due(mem) and any(
-        isinstance(s, dict) and s.get('target') == castle and s.get('purpose') != 'house'
-        and s.get('status') == 'en_route' and s.get('general') not in marches(mem)
+        isinstance(s, dict) and _walked_to(s, castle) and s.get('purpose') != 'house'
+        and s.get('general') not in marches(mem) and s.get('general') not in moves(mem)
         for s in (_world(mem).get('sorties') or {}).values())
 
 

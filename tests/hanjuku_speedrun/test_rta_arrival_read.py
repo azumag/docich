@@ -107,6 +107,8 @@ def test_the_general_beside_the_one_who_stays_walks_back_to_the_front():
 def test_a_walk_back_does_not_wait_for_the_other_armies_while_a_castle_is_lost():
     assert not rta_chart.hands_off(_stranded(), _relay('アテナ'))
     assert rta_chart.hands_off(_stranded(lost=()), _relay('アテナ'))
+    crowd = {'garrison': {'ドンダム': ['ヴィーナス', 'アテナ', 'ライム']}}
+    assert not rta_chart.hands_off(_stranded(lost=(), world=crowd), _relay('アテナ'))
     assert rta_chart.hands_off(_stranded(rta_boss_open=3), _relay('アテナ'))
     assert rta_chart.hands_off(_stranded(), _relay('—', source_probe=True))
     assert rta_chart.hands_off(_stranded(), _relay('アテナ', note='暫定: ボスへの中継としてイーピヨルへ移動'))
@@ -241,3 +243,51 @@ def test_an_attack_by_whoever_is_listed_takes_cards_too():
         return rta_chart._bare(memory(chapter=3, card_stock=dict(stock)), [], [{**order, **extra}])[0]['cards']
     assert kit() == ['イッテツーン', 'イッテツーン', 'グリンボー']
     assert kit(roster_probe=True) == [] and kit(purpose='move') == []
+
+
+def _walking(purpose='move', captured=('グリン', 'リグア'), chapter=3):
+    """g1874 2026-12-26 14:43: カシュー walks to グリン while ゼウス marches on メガパタ."""
+    mem = memory(chapter=chapter, tick=7400, gold=11, captured=list(captured), roster_read_due={'リグア': 7300}, world={
+        'garrison': {'アルマムーン': ['どうし'], 'グリン': [], 'リグア': ['アルテミス']},
+        'sorties': {'k': {'general': 'カシュー', 'source': 'リグア', 'target': None, 'planned_target': 'グリン',
+                          'purpose': purpose, 'status': 'en_route', 'tick': 7304},
+                    'z': {'general': 'ゼウス', 'source': 'アルマムーン', 'target': 'メガパタ',
+                          'purpose': 'attack', 'status': 'en_route', 'tick': 7390}}},
+        plan={'active': 'k', 'orders': {}, 'sortie_general': {'k': 'カシュー'}, 'chart_plan': {'orders': [
+            {'step': 'k', 'general': '—', 'source': 'リグア', 'target': 'グリン', 'purpose': purpose, 'cards': []}]}})
+    orders._finish_order(mem, 'launched')
+    rta_chart.note_departure(mem, 'ゼウス', 'アルマムーン', 'メガパタ')
+    return mem
+
+
+def test_the_list_of_the_castle_a_move_went_to_is_read_when_its_time_is_up():
+    from docich.hanjuku_speedrun import hanjuku_chart as chart
+    mem = _walking()
+    assert list(rta_chart.moves(mem)) == ['カシュー'] and list(rta_chart.marches(mem)) == ['ゼウス']
+    mem['roster_read_due']['グリン'] = 7300
+    assert not rta_chart._march_ended(mem, 'グリン')          # still on the road
+    del mem['roster_read_due']['グリン']
+    mem['rta_marches']['ゼウス']['due'] = 9999
+    for _ in range(mem['rta_moves']['カシュー']['due'] - 1):
+        rta_chart.tick(mem)
+    assert 'グリン' not in mem['roster_read_due']
+    rta_chart.tick(mem)
+    assert mem['roster_read_due']['グリン'] == 7400 and not rta_chart.moves(mem)
+    with chart.map_context(mem):
+        reads = [o for o in replan.interim_candidates(mem).values() if o.get('roster_probe') is True]
+    assert [o['source'] for o in reads] == ['グリン']          # not behind リグア, which waits for ゼウス
+    assert not rta_chart.hands_off(mem, {'step': 'p', **reads[0]})
+
+
+@pytest.mark.parametrize('purpose, captured', [('attack', ('グリン', 'リグア')), ('move', ('リグア',))])
+def test_no_list_is_asked_for_an_attack_or_a_castle_not_ours(purpose, captured):
+    mem = _walking(purpose, captured)
+    for _ in range(400):
+        rta_chart.tick(mem)
+    assert 'グリン' not in mem['roster_read_due']
+
+
+def test_moves_of_other_chapters_have_no_clock():
+    mem = memory(chapter=4)
+    rta_chart.note_move(mem, 'カシュー', 'アルマムーン', 'ビクトリア')
+    assert 'rta_moves' not in mem

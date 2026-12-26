@@ -3658,7 +3658,10 @@ def interim_candidates(mem, allow_sole=False) -> dict:
     due_sources = sorted((c for c in routes.roster_read_due(mem)
                           if c in owned and c not in opened
                           and not roster_probe_blocked(mem, c)),
-                         key=lambda c: ((mem.get('route_probe_read_tick') or {}).get(c, 0), c))
+                         # A castle whose march has had its time is read at once
+                         # (``hands_off``); one that must wait would hold it up.
+                         key=lambda c: (not (rta_chart.active(mem) and rta_chart._march_ended(mem, c)),
+                                        (mem.get('route_probe_read_tick') or {}).get(c, 0), c))
     if due_sources:
         source = due_sources[0]
         # The probe never launches: the boss castle label is legal from every

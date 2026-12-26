@@ -4396,10 +4396,9 @@ def _finish_order(mem, state, **fields):
         if state == 'launched':
             from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
             sent = _order_for_step(mem, step) or {}
-            if sent.get('purpose') != 'move':
-                rta_chart.note_departure(
-                    mem, (_plan_region(mem).get('sortie_general') or {}).get(step) or sent.get('general'),
-                    _source(sent, mem) if sent else None, sent.get('target'))
+            note = rta_chart.note_move if sent.get('purpose') == 'move' else rta_chart.note_departure
+            note(mem, (_plan_region(mem).get('sortie_general') or {}).get(step) or sent.get('general'),
+                 _source(sent, mem) if sent else None, sent.get('target'))
             _sortie_resume_outcome(mem, step, 'established',
                 reason='出撃の発射が確定したため、割り込み再開の帰結を成立として記録')
             # A new sortie carries a fresh kit: attempted uses from the
