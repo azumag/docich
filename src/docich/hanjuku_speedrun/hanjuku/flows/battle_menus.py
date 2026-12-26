@@ -5830,6 +5830,60 @@ def _summon_boss_fight(mem, battle, enemy_rows):
                for r in enemy_rows))
 
 
+def _open_summon_card_list(mem, battle, cards_left, resume):
+    """Book the A that opens the card list from a summon box."""
+    card = resume['card'] if resume else cards_left[0]
+    reconcile = bool(resume and resume.get('selected_interrupted'))
+    reconcile_flow = {}
+    if reconcile:
+        reconcile_flow = {'announce_retried': True,
+                          'announce_retry_card': resume.get('announce_retry_card') or card,
+                          'summon_reconcile': True,
+                          'tactic_id': resume.get('tactic_id')}
+        names_at_select = resume.get('names_at_select')
+        if isinstance(names_at_select, list):
+            reconcile_flow['names_at_select'] = list(names_at_select)
+    _begin_card_flow(mem, battle, {'card': card, 'stage': 'list',
+                                   'note': ('召喚会話で中断された携行切り札を再開'
+                                            if resume else '敵召喚獣戦の携行切り札を開幕使用'),
+                                   'enemy_hp_at_open': battle.get('enemy_hp'),
+                                   **reconcile_flow},
+                     source='summon_menu')
+    # A later card in the same fight needs its own bounded look at
+    # the box, which returns to the top page after the list closes
+    # (owner 2026-11-24: 2枚目以降の切り札も開く).
+    _reset_summon_card_reveal(battle)
+    if not reconcile:
+        battle['summon_card_opens'] = int(battle.get('summon_card_opens') or 0) + 1
+    _note_summon_card_open(battle, card)
+    battle.pop('summon_card_resume', None)
+    _record(mem, 'battle_summon_card_open', **_battle_labels(battle),
+            card=card,
+            observed_metric={'enemy': battle.get('enemy'),
+                             'cards_left': list(cards_left),
+                             'resumed_pending_flow': bool(resume),
+                             'resumed_tactic_id': resume.get('tactic_id') if resume else None},
+            reason=('召喚会話で中断された未選択の切り札を実一覧から再開する'
+                    if resume else '敵が召喚獣でこちらが将軍のため、通常攻撃より先に切り札を開く'))
+
+
+def _card_row_run(screen, mem, battle):
+    """The presses from the top of a boss's summon box to its きりふだ row, or None.
+
+    The four rows こうげき / もうこうげき / たまごをつかう / きりふだ never change
+    outside a defence, and a grey egg row is still one step. One observation per
+    step cost about 4 s for every card (owner 2026-12-26: 選ぶのが遅すぎる).
+    """
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    if (not rta_chart.enabled() or not _boss_battle(battle) or not _card_usable_here(battle)
+            or getattr(screen, 'hand', None) or _cursor_exact_label(screen) != 'こうげき'
+            or not any(word == 'もうこうげき' and y == screen.menu_cursor + 16
+                       for _x, y, word in _options(screen))):
+        return None
+    release = {'type': 'wait', 'ms': MENU_MOVE_RELEASE_MS}
+    return [pad('down'), release, pad('down'), release, pad('down')]
+
+
 def egg_battle_step(screen: Screen, mem):
     """Summoned-monster battle: a turn menu that waits for a command.
 
@@ -6374,9 +6428,11 @@ def egg_battle_step(screen: Screen, mem):
                             and stall.get('scope') == scope else 1)
             battle['summon_card_flow_stall'] = {'scope': scope,
                                                 'observations': observations}
-            if observations >= SUMMON_CARD_FLOW_STALL_LIMIT:
+            from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+            # The box is back, so the card's turn is over. The list opened next
+            # proves whether it was spent; two more looks at the box prove nothing.
+            if observations >= (1 if rta_chart.enabled() and boss_fight else SUMMON_CARD_FLOW_STALL_LIMIT):
                 battle.pop('summon_card_flow_stall', None)
-                from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
                 if rta_chart.enabled():
                     # The selection proves the row was reached, through
                     # whichever owner opened it. The spent scroll budget made
@@ -6502,6 +6558,26 @@ def egg_battle_step(screen: Screen, mem):
                                          'text': (screen.text or '')[:60]},
                         reason='切り札揭示スクロールの再開前に、下端に残ったカーソルを上端へ戻して同じ下行入力を空転させない')
                 return [pad('up')]
+            run = _card_row_run(screen, mem, battle) if not scrolls else None
+            if run:
+                # A box that did not answer the last press, or that opened with
+                # the fight, may drop one: there the row is seen before the A.
+                seen = mem.get('command_box_tick')
+                sure = (battle.get('opening_box_fresh') is not True
+                        and not (type(seen) is int and 0 < int(mem.get('tick') or 0) - seen <= 2))
+                # One more single step stays in hand for a dropped press.
+                battle['summon_card_scroll'] = SUMMON_CARD_SCROLL_LIMIT - 1
+                _record(mem, 'battle_summon_card_run', **_battle_labels(battle),
+                        observed_metric={'cards_left': list(cards_left), 'confirm': sure},
+                        reason='ボス戦のコマンド欄は並びが決まっているため、こうげきからきりふだまでまとめて下げる')
+                if not sure:
+                    return run
+                resume = battle.get('summon_card_resume')
+                if not isinstance(resume, dict) or resume.get('card') not in cards_left:
+                    resume = None
+                    battle.pop('summon_card_resume', None)
+                _open_summon_card_list(mem, battle, cards_left, resume)
+                return [*run, {'type': 'wait', 'ms': MENU_MOVE_RELEASE_MS}, pad('a')]
             if scrolls < SUMMON_CARD_SCROLL_LIMIT:
                 battle['summon_card_scroll'] = scrolls + 1
                 _record(mem, 'battle_summon_card_scroll', **_battle_labels(battle),
@@ -6567,39 +6643,7 @@ def egg_battle_step(screen: Screen, mem):
             target = _battle_menu_to(screen, 'きりふだ')
             move = _menu_move_batch(screen, 'きりふだ', target) if target is not None else None
             if move == 'here':
-                card = resume['card'] if resume else cards_left[0]
-                reconcile = bool(resume and resume.get('selected_interrupted'))
-                reconcile_flow = {}
-                if reconcile:
-                    reconcile_flow = {'announce_retried': True,
-                                      'announce_retry_card': resume.get('announce_retry_card') or card,
-                                      'summon_reconcile': True,
-                                      'tactic_id': resume.get('tactic_id')}
-                    names_at_select = resume.get('names_at_select')
-                    if isinstance(names_at_select, list):
-                        reconcile_flow['names_at_select'] = list(names_at_select)
-                _begin_card_flow(mem, battle, {'card': card, 'stage': 'list',
-                                               'note': ('召喚会話で中断された携行切り札を再開'
-                                                        if resume else '敵召喚獣戦の携行切り札を開幕使用'),
-                                               'enemy_hp_at_open': battle.get('enemy_hp'),
-                                               **reconcile_flow},
-                                 source='summon_menu')
-                # A later card in the same fight needs its own bounded look at
-                # the box, which returns to the top page after the list closes
-                # (owner 2026-11-24: 2枚目以降の切り札も開く).
-                _reset_summon_card_reveal(battle)
-                if not reconcile:
-                    battle['summon_card_opens'] = int(battle.get('summon_card_opens') or 0) + 1
-                _note_summon_card_open(battle, card)
-                battle.pop('summon_card_resume', None)
-                _record(mem, 'battle_summon_card_open', **_battle_labels(battle),
-                        card=card,
-                        observed_metric={'enemy': battle.get('enemy'),
-                                         'cards_left': list(cards_left),
-                                         'resumed_pending_flow': bool(resume),
-                                         'resumed_tactic_id': resume.get('tactic_id') if resume else None},
-                        reason=('召喚会話で中断された未選択の切り札を実一覧から再開する'
-                                if resume else '敵が召喚獣でこちらが将軍のため、通常攻撃より先に切り札を開く'))
+                _open_summon_card_list(mem, battle, cards_left, resume)
                 return [pad('a')]
             if move is not None:
                 battle.pop('summon_card_row_unread_stall', None)
@@ -6873,7 +6917,9 @@ def egg_battle_step(screen: Screen, mem):
             mem.pop('egg_menu_stage', None)
             return [pad('a')]
         if move is not None:
-            return _emit_moves(move)
+            from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+            return _emit_moves(_menu_move_batch(screen, 'たまごをつかう', move)
+                               if rta_chart.enabled() else move)
         if _cursor_exact_label(screen) in ('こうげき', 'もうこうげき'):
             return [pad('down')]
     # No hand/cursor (or unreadable row): walk down twice from こうげき to たまご.

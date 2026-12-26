@@ -3189,7 +3189,10 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
     elif kind=='egg_battle_menu_pending':
         actions=battle_menus_flow.egg_battle_menu_pending_step(screen,mem)
     elif kind=='egg_battle_menu' or (mem.get('egg_battle') and kind=='text'):
-        actions=battle_menus_flow.egg_battle_step(screen,mem)
+        menu_moves, actions = [], battle_menus_flow.egg_battle_step(screen, mem)
+        if kind == 'egg_battle_menu':
+            menu_moves, actions = battle_menus_flow.chain_confirm(
+                battle_menus_flow.egg_battle_step, screen, mem, actions)
     elif kind=='okunote_menu':
         actions=battle_menus_flow.okunote_step(screen,mem)
     elif kind=='battle_menu_pending':
