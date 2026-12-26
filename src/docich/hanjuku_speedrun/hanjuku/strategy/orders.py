@@ -171,7 +171,9 @@ def _boss_companion_unfit(mem, name):
     # Owner 2026-12-12: only a measured spent egg is unfit. Eggless, broken
     # and low-HP generals remain boss-wave candidates; the weak-first key
     # decides their order instead of excluding them.
-    return (status.get('uses') == 0 or measured.get('uses') == 0
+    # Owner 2026-12-26: a general worth retreating stays away once his egg broke.
+    from docich.hanjuku_speedrun.hanjuku.strategy.rta_chart import kept_from_boss
+    return (kept_from_boss(mem, name) or status.get('uses') == 0 or measured.get('uses') == 0
             or egg_memory.current_uses(mem, name) == 0)
 
 

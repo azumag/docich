@@ -2815,6 +2815,7 @@ def boss_door_candidate(mem):
     wherever he stopped, and the recall's boss move sends him in from there.
     """
     from docich.hanjuku_speedrun.hanjuku.flows import recall
+    from docich.hanjuku_speedrun.hanjuku.strategy.rta_chart import kept_from_boss
     from docich.hanjuku_speedrun.hanjuku.state import egg_memory
     from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
     chapter = mem.get('chapter') or 0
@@ -2837,6 +2838,7 @@ def boss_door_candidate(mem):
                 or boss not in (sortie.get('target'), sortie.get('planned_target'))
                 or sortie.get('status') not in ('en_route', 'launched_unconfirmed', 'overdue')
                 or sortie.get('fell') is True
+                or kept_from_boss(mem, _canonical_general(sortie['general']))
                 or type(sortie.get('tick')) is not int
                 or tick - sortie['tick'] < BOSS_DOOR_AFTER):
             continue

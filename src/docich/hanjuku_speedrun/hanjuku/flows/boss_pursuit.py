@@ -736,6 +736,7 @@ def _fell_after(mem, general, launched):
 def _candidate(mem):
     """The oldest boss-bound general that has marched long enough to re-aim."""
     now = int(mem.get('tick') or 0)
+    from docich.hanjuku_speedrun.hanjuku.strategy.rta_chart import kept_from_boss
     from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
     march_min = CORNER_MARCH if rta_chart.active(mem) else PURSUIT_MARCH_MIN
     wave = mem.get(LIST_KEY) or {}
@@ -747,7 +748,7 @@ def _candidate(mem):
         launched = e.get('launched')
         if type(launched) is int and now - launched < march_min:
             continue
-        if _fell_after(mem, general, launched):
+        if _fell_after(mem, general, launched) or kept_from_boss(mem, general):
             continue
         # A fresh wave must not be queued behind the abandoned ones: the oldest
         # entry used to win the pick, so the new sortie waited while the stale
