@@ -47,6 +47,7 @@ class CcTranslationAdapterTest(unittest.TestCase):
 
     def tearDown(self):
         self.server.shutdown()
+        self.thread.join(timeout=5)
         self.server.server_close()
 
     def _payload(self, content="hello"):
@@ -154,6 +155,7 @@ class CcTranslationAdapterTest(unittest.TestCase):
             self.assertEqual(health["last_failure_kind"], "rate_limit")
         finally:
             server.shutdown()
+            thread.join(timeout=5)
             server.server_close()
 
     def test_bind_is_loopback_only(self):
@@ -200,6 +202,7 @@ class CcAdapterHealthProbeTest(unittest.TestCase):
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         self.addCleanup(server.server_close)
+        self.addCleanup(thread.join, timeout=5)
         self.addCleanup(server.shutdown)
         return server.server_address[1]
 
@@ -251,6 +254,7 @@ class CcTranslationDispatchIntegrationTest(unittest.TestCase):
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         self.addCleanup(server.server_close)
+        self.addCleanup(thread.join, timeout=5)
         self.addCleanup(server.shutdown)
         return f"http://127.0.0.1:{server.server_address[1]}/v1/chat/completions"
 
