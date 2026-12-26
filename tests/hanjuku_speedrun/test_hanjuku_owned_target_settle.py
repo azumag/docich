@@ -52,3 +52,18 @@ def test_an_enemy_target_is_not_retired():
     orders._relaunch_overdue_march(mem)
     assert not settled(mem, 'sortie_target_owned_settled')
     assert _plan_region(mem)['orders'][STEP] == 'launched'
+
+
+def test_a_withdrawn_sortie_ages_out_without_the_overdue_limit_decision():
+    """g1874 2026-12-26 21:21:11: トレビス's ユージア sortie was withdrawn at
+    20:52:41 because the castle was already ours; the kept march record aged
+    out 2442 ticks later and recorded sortie_march_overdue_settled (limit)."""
+    mem = memory(purpose='attack', status='launched_unconfirmed', tick=100)
+    orders._relaunch_overdue_march(mem)
+    assert settled(mem, 'sortie_target_owned_settled')
+    mem['tick'] = 100000
+    orders._relaunch_overdue_march(mem)
+    assert not settled(mem, 'sortie_march_overdue_settled')
+    assert settled(mem, 'sortie_march_withdrawn_settled')
+    assert settled(mem, 'sortie_location_recheck_queued')
+    assert (_world(mem).get('sorties') or {})[STEP]['status'] == 'overdue'
