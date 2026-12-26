@@ -5478,7 +5478,7 @@ def _decision_rows(rows, limit):
             bounded_nav = _bounded_nav_target_metric(metric)
             if bounded_nav:
                 item['observed_metric'] = bounded_nav
-        if row.get('decision') == 'order_start_blocked':
+        if row.get('decision') in ('order_start_blocked', 'boss_order_no_start'):
             # docich#6038: keep the per-order gate evidence in the bounded
             # row window so the audit record names the blocker, not only
             # the aggregate counts.
@@ -5489,6 +5489,9 @@ def _decision_rows(rows, limit):
                  'blocker': _bounded_text(entry.get('blocker'), 48),
                  'status': _bounded_text(entry.get('status'), 24)}
                 for entry in (blocked or ())[:8] if isinstance(entry, dict)]
+            blocked_count = metric.get('blocked_count') if isinstance(metric, dict) else None
+            if type(blocked_count) is int:
+                item['blocked_count'] = blocked_count
         out.append(item)
     return out
 
@@ -8193,6 +8196,43 @@ def _cell(value):
     return f'{BT}{text}{BT}' if text else ''
 
 
+def _metric_compact(row):
+    """Compact projection of blocker-gate entries for blocker-class rows.
+
+    ``order_start_blocked`` / ``boss_order_no_start`` records carry the first
+    startability gate per step. Bounded decision rows keep them at top level
+    in ``row['blocked']`` (see the conversion near ``_decision_rows``), while
+    raw journal rows carry them in ``observed_metric['blocked']``; accept
+    both shapes. Render at most four ``step:blocker`` pairs inline.
+    """
+    metric = row.get('observed_metric')
+    metric = metric if isinstance(metric, dict) else {}
+    blocked = row.get('blocked')
+    if not isinstance(blocked, list) or not blocked:
+        blocked = metric.get('blocked')
+    if not isinstance(blocked, list) or not blocked:
+        return ''
+    parts = []
+    for entry in blocked[:4]:
+        if isinstance(entry, dict) and entry.get('step') and entry.get('blocker'):
+            parts.append(f"{entry.get('step')}:{entry.get('blocker')}")
+    if not parts:
+        return ''
+    total = row.get('blocked_count')
+    if type(total) is not int:
+        total = metric.get('blocked_count')
+    if type(total) is not int:
+        total = len(blocked)
+    extra = f"+{total - len(parts)}" if total > len(parts) else ''
+    return f"blocked({','.join(parts)}{extra})"
+
+
+def _reason_with_metric(row):
+    reason = _md(row.get('reason'))
+    compact = _metric_compact(row)
+    return f"{reason} [{compact}]" if compact else reason
+
+
 def _card_miss_bool(value):
     if value is True:
         return 'true'
@@ -9116,7 +9156,7 @@ def render(record):
         '| --- | --- | --- | --- | --- | --- |',
     ]
     for row in rows:
-        body.append(f"| {_clock(row.get('at'))} | {_cell(row.get('decision'))} | {_cell(row.get('chart_step'))} | {_md(row.get('general'))} | {_md(row.get('target'))} | {_md(row.get('reason'))} |")
+        body.append(f"| {_clock(row.get('at'))} | {_cell(row.get('decision'))} | {_cell(row.get('chart_step'))} | {_md(row.get('general'))} | {_md(row.get('target'))} | {_reason_with_metric(row)} |")
     body += ['', '### 現在の計画' if (camp or sortie or battle or stay or chikujou or recall
                                      or stall or stalemate or battle_menu or sortie_cards or boss_month
                                      or kind == 'boss_phase_no_battle')
