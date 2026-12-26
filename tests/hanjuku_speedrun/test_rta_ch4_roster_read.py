@@ -84,3 +84,21 @@ def test_with_nobody_else_to_send_one_guard_beside_the_hero_is_enough():
     mem['world']['general_location_unknown'] = []
     wave = rta_chart._king_wave(mem, {**garrison, 'マラコビア': ['ポセイドン', 'リースリング']})
     assert [order['source'] for order in wave] == ['マラコビア']          # somebody else can: two stay as before
+
+
+def test_the_read_under_way_is_not_dropped_by_its_own_mark():
+    mem = _mem()
+    probe = {**_probe(mem), 'step': 'P1'}
+    mem.setdefault('plan', {}).update(active='P1', chart_plan={'orders': [probe]})
+    mem['arrival_probe_tick'] = {'マラコビア': 12916}
+    assert _probe(mem)['source'] == 'マラコビア'
+
+
+@pytest.mark.parametrize('tick, count', [(12466, 0), (9000, 1)])
+def test_a_long_march_on_a_king_keeps_two_guards_beside_the_hero(tick, count):
+    mem = _mem()
+    mem['world']['sorties'] = {'K1': {'general': 'ピオーネ', 'source': 'アルカ', 'target': '四季王城(北東)',
+                                      'status': 'en_route', 'purpose': 'attack', 'tick': tick}}
+    garrison = {**ALONE, 'ビクトリア': ['どうし', 'ゼウス', 'ラズベリー']}
+    assert replan._boss_wave_in_flight(mem, '四季王城(北東)') == 0
+    assert len(rta_chart._king_wave(mem, garrison)) == count
