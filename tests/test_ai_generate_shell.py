@@ -1,0 +1,178 @@
+from __future__ import annotations
+
+import subprocess
+import tempfile
+import textwrap
+from pathlib import Path
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+HELPER = ROOT / "lib" / "ai_generate.sh"
+
+
+class AiGenerateShellTests(unittest.TestCase):
+    def run_bash(self, body: str, timeout: int = 10) -> subprocess.CompletedProcess[str]:
+        with tempfile.TemporaryDirectory() as tmp:
+            script = textwrap.dedent(body).format(helper=HELPER, tmp=tmp, root=ROOT)
+            return subprocess.run(
+                ["bash", "-c", script], text=True, capture_output=True, timeout=timeout, check=False
+            )
+
+    def test_return_codes_and_explicit_rate_limit_detection_are_fixed(self):
+        result = self.run_bash(
+            """
+            set -u
+            log() {{ :; }}
+            source '{helper}'
+            printf 'rc=%s,%s,%s\n' "$AI_RATE_LIMIT_RC" "$AI_GATE_GIVEUP_RC" "$AI_QUEUE_GIVEUP_RC"
+            _ai_rate_limit_text_detected '429 Too Many Requests'; printf 'r429=%s\n' "$?"
+            _ai_rate_limit_text_detected 'ordinary provider failure'; printf 'rnormal=%s\n' "$?"
+            _contains_provider_error_text 'UnknownError unexpected server error'; printf 'perr=%s\n' "$?"
+            _contains_provider_error_text 'ordinary output'; printf 'pnormal=%s\n' "$?"
+            """
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), ["rc=79,91,92", "r429=0", "rnormal=1", "perr=0", "pnormal=1"])
+
+    def test_lane_scopes_and_queue_wait_caps_are_fixed(self):
+        result = self.run_bash(
+            """
+            set -u
+            log() {{ :; }}
+            source '{helper}'
+            printf '%s\n' \
+              "$(_ai_queue_lock_scope 'RADIO:weather:prepass:remote:vercel:m')" \
+              "$(_ai_queue_lock_scope 'JIJI:research')" \
+              "$(_ai_queue_lock_scope 'COMMENT:chat')" \
+              "$(_ai_queue_lock_scope 'IMPROVE:strategy')" \
+              "$(_ai_generation_queue_max_wait_sec 'RADIO:weather')" \
+              "$(_ai_generation_queue_max_wait_sec 'IMPROVE:strategy')" \
+              "$(_ai_generation_queue_max_wait_sec 'COMMENT:chat')"
+            """
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            result.stdout.splitlines(),
+            ["radio", "radio", "comment", "improve", "300", "300", "0"],
+        )
+
+    def test_agent_spec_validation_and_model_resolution_are_fixed(self):
+        result = self.run_bash(
+            """
+            set -u
+            log() {{ :; }}
+            export VERCEL_FREE_AGENTS='vercel:zai/glm-5.3-flash'
+            source '{helper}'
+            for agent in codex codex:model opencode:model opencode-go:model openrouter:model vercel:zai/glm-5.3-flash amd:model local local:model minimax unknown; do
+              _ai_agent_spec_valid "$agent"; printf '%s=%s\n' "$agent" "$?"
+            done
+            printf 'resolved=%s,%s,%s\n' \
+              "$(_ai_resolved_model_from_agent 'opencode:muse')" \
+              "$(_ai_resolved_model_from_agent 'amd:deepseek')" \
+              "$(_ai_resolved_model_from_agent 'local')"
+            """
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            result.stdout.splitlines(),
+            [
+                "codex=0",
+                "codex:model=0",
+                "opencode:model=0",
+                "opencode-go:model=0",
+                "openrouter:model=0",
+                "vercel:zai/glm-5.3-flash=0",
+                "amd:model=0",
+                "local=0",
+                "local:model=0",
+                "minimax=1",
+                "unknown=1",
+                "resolved=opencode/muse,amd-token-factory/deepseek,gemma4:12b",
+            ],
+        )
+
+
+
+    def test_output_guard_falls_back_to_canonical_python_implementation(self):
+        result = self.run_bash(
+            r"""
+            set -u
+            log() {{ :; }}
+            source '{helper}'
+            output="$(printf '<think>hidden</think>本文です。\n' | DOCICH_BIN=/nonexistent _ai_guard_model_output)"
+            printf 'guard=%s\n' "$output"
+            """
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "guard=本文です。")
+
+    def test_shell_helper_composes_with_policy_budget_and_queue_shims(self):
+        result = self.run_bash(
+            """
+            set -u
+            log() {{ :; }}
+            source '{helper}'
+            source '{root}/lib/ai_generate_policy.sh'
+            source '{root}/lib/ai_prepass_budget.sh'
+            source '{root}/lib/ai_queue_observability.sh'
+            declare -F ai_generate_list >/dev/null
+            declare -F _ai_dispatch >/dev/null
+            declare -F _ai_generation_queue_enter >/dev/null
+            printf 'compose=ok\n'
+            """
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "compose=ok")
+
+    def test_opencode_timeout_with_rate_limit_text_is_not_explicit_rate_limit(self):
+        result = self.run_bash(
+            r"""
+            set -u
+            log() {{ :; }}
+            mkdir -p '{tmp}/bin' '{tmp}/stats' '{tmp}/backoff' '{tmp}/streak'
+            cat >'{tmp}/bin/opencode' <<'EOF'
+            #!/usr/bin/env bash
+            printf 'Error: OpenCode upstream rate limit (429); stopped internal retry\n' >&2
+            sleep 30
+            EOF
+            chmod +x '{tmp}/bin/opencode'
+            printf 'prompt\n' >'{tmp}/prompt'
+            export OPENCODE_BIN='{tmp}/bin/opencode' AI_GENERATION_QUEUE_ENABLED=0 OPENCODE_ABORT_RETRY_WAIT_SEC=0
+            export AI_STATS_DIR='{tmp}/stats' AI_BACKOFF_DIR='{tmp}/backoff' AI_FAIL_STREAK_DIR='{tmp}/streak' ELOOP_LIB_DIR='{tmp}'
+            source '{helper}'
+            _ai_call_opencode_unqueued 'TEST:timeout429' 'opencode:x-timeout-f-free' '{tmp}/prompt' 1 >/dev/null 2>/dev/null
+            rc=$?
+            printf 'rc=%s\n' "$rc"
+            """,
+            timeout=8,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "rc=1")
+
+    def test_opencode_explicit_rate_limit_returns_dedicated_rc(self):
+        result = self.run_bash(
+            r"""
+            set -u
+            log() {{ :; }}
+            mkdir -p '{tmp}/bin' '{tmp}/stats' '{tmp}/backoff' '{tmp}/streak'
+            cat >'{tmp}/bin/opencode' <<'EOF'
+            #!/usr/bin/env bash
+            printf 'Error: {{"name":"ProviderError","message":"429 Too Many Requests"}}\n' >&2
+            exit 1
+            EOF
+            chmod +x '{tmp}/bin/opencode'
+            printf 'prompt\n' >'{tmp}/prompt'
+            export OPENCODE_BIN='{tmp}/bin/opencode' AI_GENERATION_QUEUE_ENABLED=0 OPENCODE_ABORT_RETRY_WAIT_SEC=0
+            export AI_STATS_DIR='{tmp}/stats' AI_BACKOFF_DIR='{tmp}/backoff' AI_FAIL_STREAK_DIR='{tmp}/streak' ELOOP_LIB_DIR='{tmp}'
+            source '{helper}'
+            _ai_call_opencode_unqueued 'TEST:real429' 'opencode:x-real429-f' '{tmp}/prompt' 30 >/dev/null 2>/dev/null
+            rc=$?
+            printf 'rc=%s\n' "$rc"
+            """
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "rc=79")
+
+
+if __name__ == "__main__":
+    unittest.main()
