@@ -57,6 +57,7 @@ if ! source "$SOREN_ROOT/eloop_lib.sh"; then
 	exit 78
 fi
 source "$_RADIO_DOCICH_ROOT/lib/poll_wait.sh" 2>/dev/null || source ./lib/poll_wait.sh 2>/dev/null || docich_poll_sleep() { sleep "${1:-1}" 2>/dev/null || true; }
+declare -F docich_poll_trap >/dev/null 2>&1 || docich_poll_trap() { "$@"; }
 
 WORKER_NAME="radio_worker"
 PID_FILE="tmp/state/${WORKER_NAME}.pid"
@@ -357,12 +358,12 @@ _start_pid_heartbeat() {
 	_HEARTBEAT_PID=$!
 }
 trap '_cleanup' EXIT
-trap '_handle_signal INT' INT
-trap '_handle_signal TERM' TERM
-trap '_request_reload HUP' HUP
+trap 'docich_poll_trap _handle_signal INT' INT
+trap 'docich_poll_trap _handle_signal TERM' TERM
+trap 'docich_poll_trap _request_reload HUP' HUP
 trap ':' PIPE
-trap '_request_reload USR1' USR1
-trap '_request_reload USR2' USR2
+trap 'docich_poll_trap _request_reload USR1' USR1
+trap 'docich_poll_trap _request_reload USR2' USR2
 
 # --- 多重起動防止 ---
 if [ -f "$PID_FILE" ]; then
