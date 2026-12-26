@@ -108,6 +108,7 @@ def test_server_serves_page_snapshot_live_feed_and_is_read_only(tmp_path):
             assert exc.code == 404
     finally:
         httpd.shutdown()
+        thread.join(timeout=5)
         httpd.server_close()
 
 
@@ -135,6 +136,7 @@ def test_dashboard_mode_defaults_to_corner_state_and_query_override(tmp_path):
         assert live["mode"] == "live"
     finally:
         httpd.shutdown()
+        thread.join(timeout=5)
         httpd.server_close()
 
 
@@ -182,6 +184,7 @@ def test_manual_corner_state_controls_mode_and_falls_back_safely(tmp_path):
         assert mode() == "live"
     finally:
         httpd.shutdown()
+        thread.join(timeout=5)
         httpd.server_close()
 
 
@@ -335,4 +338,5 @@ def test_server_serves_multi_timeframe_endpoint_and_asset(tmp_path):
             assert exc.code == 405
     finally:
         httpd.shutdown()
+        thread.join(timeout=5)
         httpd.server_close()
