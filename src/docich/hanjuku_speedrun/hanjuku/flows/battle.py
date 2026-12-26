@@ -501,7 +501,13 @@ def observe_season_king_panel(screen, mem):
         return
     ally, king = rows
     reading = [king.name, ally.name]
-    if mem.get('season_king_seen') != reading:
+    # The entry message named this general already: one panel is the second proof.
+    # g1874 2026-12-26 16:59 リースリング hit フォーリシア (1 HP) once and the panel
+    # never came back, so 「たおした」 was read without a record to close.
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    proved = (rta_chart.enabled() and seed and seed.get('ally') == ally.name
+              and screen.kind == 'egg_battle_menu' and ally.hp > 0 and king.hp > 0)
+    if not proved and mem.get('season_king_seen') != reading:
         mem['season_king_seen'] = reading
         return
     mem.pop('season_king_seen', None)
