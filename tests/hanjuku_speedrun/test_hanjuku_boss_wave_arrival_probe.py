@@ -77,3 +77,51 @@ def test_boss_wave_pick_prefers_known_two_general_castle_over_arrival_probe():
     assert boss_orders
     assert boss_orders[0]['source'] == other
     assert boss_orders[0]['general'] != replan.MOVE_ANY_GENERAL
+
+
+def _ch6_mem(tick):
+    castles = chart.castles(6)
+    non_boss = [c for c in castles if not chart.is_boss_castle(c)]
+    garrison = {c: [] for c in non_boss}
+    garrison[chart.home_castle(6)] = ['どうし']
+    garrison['カバルッサ'] = ['ランプータン', 'キャンディー']
+    garrison['トウトウ'] = ['レモン']
+    garrison['アブダレ'] = ['タピオカ']
+    return {
+        'chapter': 6, 'tick': tick, 'captured': list(non_boss), 'lost': [],
+        'world': {
+            'garrison': garrison,
+            'sorties': {'M:1': {'general': 'タピオカ', 'source': 'アブダレ',
+                                'target': 'トウトウ', 'purpose': 'move',
+                                'status': 'en_route', 'tick': 1000}},
+            'launched_orders': {'M:1': {
+                'purpose': 'move', 'source': 'アブダレ', 'target': 'トウトウ',
+                'general': 'タピオカ'}},
+        },
+        'plan': {'orders': {'M:1': 'launched'}},
+        'route_probe_read_tick': {'トウトウ': 1050},   # read inside the busy window
+        'arrival_probe_tick': {'トウトウ': 1050},
+    }
+
+
+def test_boss_wave_pick_probes_an_unread_move_before_its_overdue_limit():
+    """g1874 2026-12-26 21:45:45: タピオカ's アブダレ→トウトウ move stayed
+    unread because boss waves always picked known staffed カバルッサ; the move
+    was settled overdue 1078 ticks after launch."""
+    from docich.hanjuku_speedrun.hanjuku.os_layer.world import march_arrival_limit
+    sample = {'source': 'アブダレ', 'target': 'トウトウ'}
+    limit = march_arrival_limit({'chapter': 6}, sample)
+    mem = _ch6_mem(1000 + limit - 10)
+    cands = replan.interim_candidates(mem, allow_sole=False)
+    boss = chart.boss_castle(6)
+    boss_orders = [o for o in cands.values() if o.get('target') == boss]
+    assert boss_orders
+    assert boss_orders[0]['source'] == 'トウトウ'
+    assert boss_orders[0]['general'] == replan.MOVE_ANY_GENERAL
+    # Before the urgent window the known two-general castle still goes first.
+    mem = _ch6_mem(1000 + 300)
+    cands = replan.interim_candidates(mem, allow_sole=False)
+    boss_orders = [o for o in cands.values() if o.get('target') == boss]
+    assert boss_orders
+    assert boss_orders[0]['source'] == 'カバルッサ'
+    assert boss_orders[0]['general'] != replan.MOVE_ANY_GENERAL
