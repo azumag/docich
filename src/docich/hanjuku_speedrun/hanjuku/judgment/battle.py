@@ -5966,10 +5966,11 @@ _WEIGHING_UNHURT = []      # a card gate is being asked on behalf of _unhurt_wit
 def _unhurt_with_cards(mem, battle):
     """Whether an attacker still at his starting HP has cards left to spend.
 
-    Nothing has hit him yet, so the cards come first and the egg is kept for
-    the first loss (owner 2026-12-25: ココット 24 against シュガー 49 opened the
-    egg with ゼンマイン and ハリケーン unused). The hero keeps the egg first:
-    his defeat ends the game.
+    Nothing has hit him yet and he is still at full HP, so the cards come
+    first and the egg is kept for the first loss (owner 2026-12-25: ココット 24
+    against シュガー 49 opened the egg with ゼンマイン and ハリケーン unused). A
+    successor fight that starts below max HP is not unhurt. The hero keeps the
+    egg first: his defeat ends the game.
     The card gate asks ``_dying_with_egg`` through ``_score_pressure``, which
     asks this again: the inner question gets the answer without the exception
     (RecursionError 2026-12-25, up to 13 observations a run without an input).
@@ -5984,6 +5985,9 @@ def _unhurt_with_cards(mem, battle):
         return False
     hp, start = battle.get('ally_hp'), battle.get('start_ally_hp')
     if type(hp) is not int or type(start) is not int or hp < start or battle.get('card_hp_unread'):
+        return False
+    maximum = general_max_hp(battle.get('ally'))
+    if type(maximum) is int and hp < maximum:
         return False
     rescue = battle.get('survival') or {}
     if rescue.get('cards_exhausted') or int(rescue.get('cards_checked') or 0) >= 3:
