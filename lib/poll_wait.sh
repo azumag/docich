@@ -138,6 +138,12 @@ docich_poll_sleep() {
 	# used to return immediately and let callers spin on python3/state reads.
 	[ "$secs" -ge 1 ] 2>/dev/null || secs=1
 
+	# A worker can intentionally kill its background jobs during runtime
+	# reload. A coprocess is one of those jobs, so rebuild a dead ticker
+	# before the next wait instead of degrading the rest of the process.
+	if [ -n "$_DOCICH_POLL_WAIT_READY" ] && ! _docich_poll_ticker_alive; then
+		_docich_poll_close_ticker
+	fi
 	if ! docich_poll_wait_open; then
 		sleep "$secs" 2>/dev/null || true
 		return 0
@@ -157,7 +163,8 @@ docich_poll_sleep() {
 	while [ "$_remaining" -gt 0 ]; do
 		_DOCICH_POLL_TICKER_SEQ=$(( ${_DOCICH_POLL_TICKER_SEQ:-0} + 1 ))
 		_tick_ok=0
-		if printf '%s\n' "$_DOCICH_POLL_TICKER_SEQ" >&"$_request_fd"; then
+		# shellcheck disable=SC2261 # coproc fds are above stderr; write failures are handled as EOF.
+		if printf '%s\n' "$_DOCICH_POLL_TICKER_SEQ" >&"$_request_fd" 2>/dev/null; then
 			while IFS= read -r -u "$_tick_fd" _line 2>/dev/null; do
 				# A response can be stale when a trapped signal interrupted an
 				# earlier read. Its number is lower than the current request;

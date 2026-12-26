@@ -130,6 +130,24 @@ class PollWaitTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), "python3")
 
+    def test_killed_ticker_is_rebuilt_before_the_next_wait(self) -> None:
+        result = run_bash(
+            "source ./lib/poll_wait.sh; "
+            "docich_poll_wait_open; "
+            "first=$_DOCICH_POLL_TICKER_PID; "
+            "kill \"$first\"; "
+            "docich_poll_sleep 1; "
+            "echo first:$first second:${_DOCICH_POLL_TICKER_PID:-none} "
+            "ready:${_DOCICH_POLL_WAIT_READY:-empty}",
+            timeout=6.0,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("Bad file descriptor", result.stderr)
+        fields = dict(item.split(":", 1) for item in result.stdout.strip().split())
+        self.assertEqual(fields["ready"], "1")
+        self.assertNotEqual(fields["second"], "none")
+        self.assertNotEqual(fields["second"], fields["first"])
+
     @unittest.skipUnless(os.path.isdir("/proc"), "procfs is required for process-exit inspection")
     def test_ticker_exits_even_if_a_subshell_holds_pipe_descriptors(self) -> None:
         result = run_bash(
