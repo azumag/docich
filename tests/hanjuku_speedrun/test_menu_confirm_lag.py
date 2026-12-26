@@ -81,6 +81,15 @@ def test_a_list_that_misses_another_row_waits_for_a_second_look():
     assert mem['battle']['cards_used'] == []
 
 
+@pytest.mark.parametrize('before, spent', [
+    (['クースカン', 'グリンボー', 'フットバース'], 'フットバース'),       # only the last row is gone
+    (['クースカン', 'グリンボー', 'グリンボー'], 'グリンボー')])
+def test_a_last_row_that_may_be_unread_waits_for_a_second_look(before, spent):
+    mem = _reopened(before, spent)
+    assert battle_menus.card_list_step(_screen('card-list-one-spent'), mem) == []
+    assert mem['battle']['cards_used'] == []
+
+
 def test_the_normal_game_keeps_its_presses(monkeypatch):
     monkeypatch.setenv('DOCICH_HANJUKU_RTA_CHART', '0')
     screen = _screen('x-menu-greeting')

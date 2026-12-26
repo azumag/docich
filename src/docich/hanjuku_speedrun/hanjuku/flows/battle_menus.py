@@ -4258,8 +4258,8 @@ def _spent_row_proven(screen, flow, names):
     """Whether one look shows the selected list less exactly the spent card.
 
     The list waited for a second agreeing look because its rows may still be
-    drawing. Every other row, in order and packed from the top line, is a whole
-    list already: the wait cost 1.1-1.6 s for each card (g1874 2026-12-26
+    drawing. Every other row, in order and moved up over the spent one, is a
+    whole list already: the wait cost 1.1-1.6 s for each card (g1874 2026-12-26
     17:23:24 and 17:23:42; owner: 決定までに変なラグがある).
     """
     from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
@@ -4270,7 +4270,10 @@ def _spent_row_proven(screen, flow, names):
     left = list(before)
     left.remove(flow['card'])
     rows = [y for _x, y, word in _options(screen) if word in ALL_CARD_NAMES]
-    return names == left and rows == [176 + 16 * i for i in range(len(names))]
+    # A later row has to stand where the spent one was: a last row that is only
+    # unread leaves the same names (Devin, #8295).
+    return (names == left and rows == [176 + 16 * i for i in range(len(names))]
+            and any(now != then for now, then in zip(names, before)))
 
 
 def _retry_copy_count_reading(flow, screen, names, card):
