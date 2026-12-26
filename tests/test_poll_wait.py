@@ -29,6 +29,8 @@ class PollWaitTest(unittest.TestCase):
         source = POLL_WAIT.read_text(encoding="utf-8")
         self.assertNotIn("read -r -t", source)
         self.assertIn("eval 'coproc _DOCICH_POLL_TICKER", source)
+        self.assertIn("trap ':' PIPE", source)
+        self.assertNotIn("trap '' PIPE", source)
 
     def test_named_coproc_syntax_is_not_exposed_to_the_file_parser(self) -> None:
         source = POLL_WAIT.read_text(encoding="utf-8")

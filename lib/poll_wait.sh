@@ -112,6 +112,15 @@ docich_poll_wait_open() {
 	# bash 3.2 can still parse this file even though it never executes that branch.
 	case "${BASH_VERSINFO[0]:-0}" in 4 | 5 | 6 | 7 | 8 | 9) ;; *) return 1 ;; esac
 
+	# A runtime reload can kill the ticker just before the next request write.
+	# Without a PIPE handler that race can terminate the whole worker before the
+	# write failure is recoverable. A caught no-op trap is reset on exec, unlike
+	# an ignored trap, so external pipeline behavior is preserved. Installing it
+	# only when no PIPE trap exists keeps caller-owned handlers authoritative.
+	if [ -z "$(trap -p PIPE 2>/dev/null)" ]; then
+		trap ':' PIPE
+	fi
+
 	local _ticker_script
 	if command -v perl >/dev/null 2>&1; then
 		_ticker_script='$|=1; while (defined(my $line = <STDIN>)) { chomp $line; sleep 1; print "$line\n" }'
