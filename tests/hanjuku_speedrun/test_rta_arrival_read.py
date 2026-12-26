@@ -81,7 +81,8 @@ def _relay(general, **extra):
 
 def _stranded(lost=('グリン',), **extra):
     """g1874 2026-12-26 14:24: ヴィーナス and アテナ at ドンダム, the fighting four castles away."""
-    mem = memory(chapter=3, tick=6000, captured=['ドンダム', 'コラダイン', 'イーピヨル'], lost=list(lost), **extra)
+    mem = memory(chapter=3, tick=6000, captured=['ドンダム', 'コラダイン', 'イーピヨル'], lost=list(lost),
+                 **{'world': {'garrison': {'ドンダム': ['ヴィーナス', 'アテナ']}}, **extra})
     rta_chart.note_departure(mem, 'ポセイドン', 'アルマムーン', 'グリン')
     return mem
 
@@ -147,3 +148,39 @@ def test_other_chapters_still_wait_for_their_armies():
     mem = _stranded()
     mem['chapter'] = 4
     assert not rta_chart._relays_back(mem, _relay('アテナ'))
+
+
+def test_the_way_back_to_a_lost_castle_is_a_route():
+    """g1874 2026-12-26 14:41: コラダイン fell between ドンダム and the front."""
+    from docich.hanjuku_speedrun.hanjuku.strategy import routes
+    owned = {'アルマムーン', 'イーピヨル', 'グリン', 'ドンダム', 'リグア'}
+    mem = memory(chapter=3)
+    assert routes.path(mem, 'ドンダム', 'コラダイン', owned) == ('ドンダム', 'イーピヨル', 'コラダイン')
+    assert routes.path(mem, 'ドンダム', 'メガパタ', owned) is None             # never through an enemy castle
+
+
+def test_the_castle_that_keeps_somebody_sends_the_relay():
+    from docich.hanjuku_speedrun import hanjuku_chart as chart
+    mem = memory(chapter=3, tick=6851, gold=31, captured=['ドンダム', 'リグア', 'イーピヨル', 'グリン'],
+                 lost=['コラダイン'], world={'garrison': {
+                     'アルマムーン': ['どうし'], 'イーピヨル': [], 'グリン': ['ミュスカデ'],
+                     'ドンダム': ['ヴィーナス', 'アテナ'], 'リグア': ['カシュー']}, 'sorties': {}})
+    with chart.map_context(mem):
+        moves = [(o['general'], o['source'], o['target']) for o in replan.interim_candidates(mem).values()
+                 if 'コラダインへの中継' in str(o.get('note'))]
+    assert moves == [('アテナ', 'ドンダム', 'イーピヨル')]
+
+
+def test_the_last_general_of_a_castle_still_waits():
+    mem = _stranded(world={'garrison': {'ドンダム': ['アテナ']}})
+    assert rta_chart.hands_off(mem, _relay('アテナ'))
+
+
+def test_leftover_cards_go_along_only_when_the_common_ones_are_gone():
+    order = {'general': 'ミント', 'source': 'アルマムーン', 'target': 'メガパタ', 'purpose': 'attack', 'cards': []}
+    left = {'ダイチスイム': 2, 'フットバース': 1, 'クースカン': 1}
+
+    def kit(**stock):
+        return rta_chart._bare(memory(chapter=3, card_stock={**left, **stock}), [], [order])[0]['cards']
+    assert kit() == ['ダイチスイム', 'ダイチスイム', 'フットバース']           # never the boss's クースカン
+    assert kit(イッテツーン=1) == ['イッテツーン']
