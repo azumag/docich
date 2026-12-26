@@ -233,13 +233,13 @@ def test_two_digit_enemy_finishable_by_card_uses_the_card_before_retreat():
     }
     mem = {'chapter': 8, 'tick': 10, 'card_stock': {'ミックミー': 1}, '_records': []}
     row = type('Row', (), {'hp': 60})()
-    assert retreat._egg_lost_lethal_card(mem, cur, 60) == 'ミックミー'
-    assert not retreat.note_egg_lost_retreat(mem, cur, [row])
+    assert battle_menus._egg_lost_lethal_card(mem, cur, 60) == 'ミックミー'
+    assert not battle_menus._note_egg_lost_retreat(mem, cur, [row])
     assert not retreat.egg_lost_retreat(cur)
 
     cur['enemy_soldiers'] = 6
-    assert retreat._egg_lost_lethal_card(mem, cur, 60) is None
-    assert retreat.note_egg_lost_retreat(mem, cur, [row])
+    assert battle_menus._egg_lost_lethal_card(mem, cur, 60) is None
+    assert battle_menus._note_egg_lost_retreat(mem, cur, [row])
 
 
 def test_battle_menu_opens_the_lethal_card_for_a_two_digit_enemy():

@@ -2432,7 +2432,7 @@ def battle_step(screen: Screen, mem):
             and not cur.get('card_flow') and not cur.get('command_open_pending')
             and not _one_hit_lethal(cur) and not _hp1_resource_hold(cur)
             and _single_digit_eggless_melee_finish(mem, cur) is None):
-        from docich.hanjuku_speedrun.hanjuku.judgment.retreat import _egg_lost_lethal_card
+        from docich.hanjuku_speedrun.hanjuku.flows.battle_menus import _egg_lost_lethal_card
         from docich.hanjuku_speedrun.hanjuku.judgment.battle import _boss_battle
         lethal = None if _boss_battle(cur) else _egg_lost_lethal_card(mem, cur, b.enemy_hp)
         if lethal:

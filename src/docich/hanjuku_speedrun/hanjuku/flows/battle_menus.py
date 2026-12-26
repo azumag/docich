@@ -22,7 +22,7 @@ from docich.hanjuku_speedrun.hanjuku.state.regions import plan as _plan_region
 from docich.hanjuku_speedrun.hanjuku.flows import egg_bait
 from docich.hanjuku_speedrun.hanjuku.flows.battle import _card_battle_reading, _card_gate_close, _egg_available_unused, _hero_retreat_open, _remember_general_for_summon, consume_boss_entry_hold
 from docich.hanjuku_speedrun.hanjuku.judgment.battle import BEHIND_EGG_RATIO_TENTHS, CARD_ANNOUNCE_LIMIT, CARD_LIST_CURSOR_LIMIT, CARD_SPEND_ATTEMPT_LIMIT, _card_refusal_retired, _card_selection_copy_entries, _card_spend_attempts, _note_card_spend_attempt, OKUNOTE_MAX_SELF_DAMAGE, SURVIVAL_CARDS, _available_rare_tactic, _battle_labels, _card_actor_labels, _begin_card_flow, _book_card_spent, _card_damage_context, _card_miss_evidence, _card_usable_here, _confirm_card_effect, _note_card_flow_event, _note_angel_used, _note_card_used, _behind, _boss_battle, _boss_tactics_allowed, _card_advantage_conservation, _card_damage_gate, _card_damage_key, _card_gate_alternatives, _card_gate_choice, _card_gate_refused, _card_menu_open_retry_step, _card_menu_open_transition_active, _read_kit_menu_open_retry_step, _read_kit_menu_open_transition_active, _card_use_unclassified, _command_open_wait, COMMAND_OPEN_CONFIRM_SECONDS, COMMAND_OPEN_CRITICAL_RETRY_SECONDS, COMMAND_OPEN_RETRY, _confirmed_carried_kit, _critical_safe_card, _release_interrupted_card_flow, _measured_boss_kit, _remember_egg_preempted_card, DEFENDER_EGG_OPEN_LIMIT, DEFENDER_SUMMON_SCROLL_LIMIT, DEFENSE_MENU_READ_LIMIT, EGG_WALL_DAMAGE, SUMMON_OKUNOTE_LOW_HP_LIMIT, SUMMON_SCROLL_BATCH, _critical_survival_needed, _defender_egg_window, _defender_last_resort, _defender_summon_preempt, _defender_summon_last_resort, _defense_kit_read_unread, _egg_drop_trace, EGG_CAPTURE_CARDS, EGG_LETHAL_CARDS, _egg_capture_card, _egg_lethal_card, _egg_lethal_flow, _kit_has_no_dropper, _egg_attempt_spent, _egg_before_retreat, _egg_rescue_pending, _egg_drop_evidence, _hero_retreat_needed, _is_hero_general, _hold_melee_egg, _melee_balance, _retreat_cards_to_spend, _retreat_immediate_loss, _retreat_remaining_cards, _healthy_melee_margin_evidence, _melee_ahead_eggless, _melee_continuation_evidence, _monster_only_eggless_card_allowed, _melee_not_losing_for_okunote, _melee_winning_for_okunote, OKUNOTE_LAST_STAND_DRAWS, okunote_last_stand, okunote_summon_draws_spent, okunote_place_possible, _stale_army_melee_hold, _single_digit_eggless_melee_finish, _summon_low_hp_safe_for_attack, _copycat_egg_hold, _thought_zero_egg_conservation, _command_open_dying_egg, _dying_with_egg, halving_cards_first, _unhurt_with_cards, _migrate_card_evidence, _one_hit_lethal, _hp1_resource_hold, _own_egg_empty, _own_egg_needed, _own_egg_positive, _survival_needed, _survival_state, _watch_card_melee, _watch_egg_drop, _wounded_summoner, _summoner_return_risk, _rescue_rearm
-from docich.hanjuku_speedrun.hanjuku.judgment.retreat import _egg_lost_lethal_card, egg_lost_retreat, note_egg_lost_retreat, retreat_allowed_general, retreat_walk
+from docich.hanjuku_speedrun.hanjuku.judgment.retreat import egg_lost_retreat, note_egg_lost_retreat, retreat_allowed_general, retreat_walk
 from docich.hanjuku_speedrun.hanjuku.judgment.events import BALLOON_FINCH_MAX_HP, _MONSTER_DISPLAY_ALIASES, _MONSTER_SKILLS, _monster_effectful, _monster_heal, _monster_owner, _monster_damage_second, _monster_damage_first, _monster_chikyu_choice, _self_destruct_choice, _is_monster_opponent, _monster_lampkin_choice, _lampkin_menu, _lampkin_forced_kind, _monster_attack_policy_default, _monster_menu_attackless, _monster_status_repeat_slots
 from docich.hanjuku_speedrun.hanjuku.judgment.balloon import balloon_assessment, balloon_command_selected
 from docich.hanjuku_speedrun.hanjuku.judgment.akematsu import akematsu_assessment, akematsu_command_selected
@@ -3094,6 +3094,35 @@ def _carried_card_left(mem, cur):
     return left[0] if left else None
 
 
+def _egg_lost_lethal_card(mem, cur, enemy_hp):
+    """A carried card that finishes a two-digit enemy after our egg falls."""
+    if (not isinstance(mem, dict) or not isinstance(cur, dict)
+            or cur.get('ally_egg_lost') is not True
+            or type(enemy_hp) is not int or not 10 <= enemy_hp <= 99):
+        return None
+    cards = list(_carried_cards_for_reopen(mem, cur) or ())
+    if not cards:
+        return None
+    # The egg battle flag can stay latched on the first general panel after
+    # the egg falls; the enemy is a general again, so judge that panel.
+    probe = {**cur, 'enemy_hp': enemy_hp, 'egg_battle': False}
+    probe_mem = {**mem, 'egg_battle': False}
+    for card in cards:
+        gate = _card_damage_gate(probe_mem, probe, card, listed_cards=cards)
+        if (gate.get('allowed')
+                and gate.get('role') in ('single_card_lethal', 'egg_capture_lethal')):
+            return card
+    return None
+
+
+def _note_egg_lost_retreat(mem, cur, enemy_rows):
+    hp = (enemy_rows[0].hp if len(enemy_rows) == 1
+          and type(enemy_rows[0].hp) is int else None)
+    return note_egg_lost_retreat(
+        mem, cur, enemy_rows,
+        lethal_card=_egg_lost_lethal_card(mem, cur, hp) is not None)
+
+
 def _card_row_grey(screen, ticks) -> bool:
     """The command box is open and its きりふだ row is disabled.
 
@@ -3157,7 +3186,7 @@ def battle_menu_step(screen: Screen, mem):
     if isinstance(cur, dict):
         enemy_rows = [r for r in getattr(screen, 'egg_rows', ()) or ()
                       if getattr(r, 'side', None) == 'enemy']
-        if note_egg_lost_retreat(mem, cur, enemy_rows):
+        if _note_egg_lost_retreat(mem, cur, enemy_rows):
             retreat = _hero_retreat_menu(screen, mem, cur)
             if retreat is not None:
                 return retreat
@@ -6060,7 +6089,7 @@ def egg_battle_step(screen: Screen, mem):
                                _allied_egg_monster_rows(screen, _battle_ctx))
             _enemies = [r for r in screen.egg_rows if r.side == 'enemy']
             if _egg_general_reading(screen, mem, _battle_ctx):
-                note_egg_lost_retreat(mem, _battle_ctx, _enemies)
+                _note_egg_lost_retreat(mem, _battle_ctx, _enemies)
         retreat = _hero_retreat_menu(screen, mem, _battle_ctx)
         if retreat is not None:
             return retreat
@@ -6142,7 +6171,7 @@ def egg_battle_step(screen: Screen, mem):
                           or r.name == 'ダークエッグマン')
                           and type(r.hp) is int and r.hp > 0)]
     boss_fight = _summon_boss_fight(mem, battle, enemy_rows)
-    if general_reading and note_egg_lost_retreat(mem, battle, enemy_rows):
+    if general_reading and _note_egg_lost_retreat(mem, battle, enemy_rows):
         retreat = _hero_retreat_menu(screen, mem, battle)
         if retreat is not None:
             return retreat
