@@ -11,6 +11,7 @@ import math
 import subprocess
 import sys
 import time
+import uuid
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -23,6 +24,22 @@ from ..common.timeutil import Caller, DeadlineExceeded
 JST = ZoneInfo("Asia/Tokyo")
 MAX_KABU_REGISTRATIONS = 50
 MAX_SCANNER_CANDIDATES = 100
+
+
+def mint_generation(clock: Callable[[], float]) -> int:
+    """Time-derived generation for one bridge process.
+
+    The wire contract requires a restart to produce a *larger* generation.
+    Millisecond precision keeps restarts strictly increasing in practice; a
+    backwards system clock fails closed (the provider rejects the smaller
+    generation) rather than reusing an old one.
+    """
+    return int(clock() * 1000)
+
+
+def mint_epoch(prefix: str) -> str:
+    """Unique terminal-session epoch for one bridge process."""
+    return f"{prefix}-{uuid.uuid4().hex[:12]}"
 
 
 @dataclass(frozen=True)
@@ -75,22 +92,38 @@ class KabuAdapter:
     source = "kabu-station"
 
     def __init__(self, client: Any, *, held_symbols: tuple[str, ...] = (),
-                 source_epoch: str = "kabu-win-01", generation: int = 1,
+                 source_epoch: str | None = None, generation: int | None = None,
                  clock: Callable[[], float] = time.time,
                  max_registrations: int = MAX_KABU_REGISTRATIONS,
-                 preopen_end_hour: int = 9) -> None:
+                 preopen_end_hour: int = 9, preopen_grace_minutes: float = 5.0) -> None:
         self.client = client
         self.held_symbols = tuple(held_symbols)
-        self.source_epoch = source_epoch
-        self.generation = generation
         self.clock = clock
+        self.source_epoch = source_epoch if source_epoch is not None else mint_epoch("kabu-win")
+        self.generation = generation if generation is not None else mint_generation(clock)
         self.max_registrations = max_registrations
         self.preopen_end_hour = preopen_end_hour
+        self.preopen_grace_minutes = float(preopen_grace_minutes)
+        if not 0 <= self.preopen_grace_minutes <= 60:
+            raise ValueError("invalid_preopen_grace")
         self._sequence = 0
         self._registered: tuple[str, ...] = ()
 
     def _jst_hour(self, now: float) -> int:
         return datetime.fromtimestamp(now, JST).hour
+
+    def _preopen(self, now: float) -> bool:
+        """True while an empty ranking is a legitimate warm-up state.
+
+        kabu clears rankings overnight and they only appear 'just after 09:00'
+        (kabu API documentation).  An hour-resolution check turns the first
+        minutes of the session into a false data failure that skips the whole
+        day, so the warm-up window extends a small configurable grace past the
+        opening hour.  After the grace, an empty ranking is a real failure.
+        """
+        local = datetime.fromtimestamp(now, JST)
+        minutes = local.hour * 60 + local.minute + local.second / 60.0
+        return minutes < self.preopen_end_hour * 60 + self.preopen_grace_minutes
 
     def set_subscriptions(self, symbols: tuple[str, ...], *, focused: tuple[str, ...] = ()) -> tuple[str, ...]:
         if not isinstance(symbols, (tuple, list)):
@@ -125,7 +158,7 @@ class KabuAdapter:
         except Exception:
             return empty
 
-        preopen = self._jst_hour(now) < self.preopen_end_hour
+        preopen = self._preopen(now)
         if not rows and preopen:
             # Rankings are cleared overnight and stay empty until just after 09:00.
             # This is a warm-up state, explicitly NOT a connection failure.
@@ -138,15 +171,21 @@ class KabuAdapter:
             limit=self.max_registrations)
         quotes: list[Quote] = []
         newest = 0.0
+        failures = 0
+        invalid = 0
         for symbol in symbols:
             try:
                 item = self.client.quote(symbol, now)
             except Exception:
-                return empty
+                # One broken symbol must not silence the rest of the board:
+                # exit monitoring for healthy symbols continues on the quotes
+                # that did arrive.  The missing symbol fails closed downstream
+                # (absent quote == no action for that symbol).
+                failures += 1
+                continue
             if not isinstance(item, dict) or not _numbers(item):
-                return AdapterReading(status="unavailable", reason="upstream_error",
-                                      market_state="unknown", source_ts=0.0,
-                                      received_ts=received, sequence=self._sequence)
+                invalid += 1
+                continue
             source_ts = float(item["source_ts"])
             newest = max(newest, source_ts)
             quotes.append(Quote(symbol=symbol, bid=float(item["bid"]), ask=float(item["ask"]),
@@ -154,6 +193,16 @@ class KabuAdapter:
                                 ask_size=float(item.get("ask_size", 0.0)),
                                 source_ts=source_ts, received_ts=received,
                                 sequence=self._sequence))
+        if symbols and not quotes:
+            # Total failure keeps the systemic reason codes: exceptions mean the
+            # upstream is probably down, uniformly malformed payloads mean the
+            # upstream contract broke.  Neither is invented quote data.
+            if failures:
+                return empty
+            if invalid:
+                return AdapterReading(status="unavailable", reason="upstream_error",
+                                      market_state="unknown", source_ts=0.0,
+                                      received_ts=received, sequence=self._sequence)
         candidates: list[Candidate] = []
         for i, row in enumerate(rows[:MAX_SCANNER_CANDIDATES]):
             if not isinstance(row, dict) or not symbol_ok(row.get("symbol"), "stocks"):
@@ -177,8 +226,16 @@ class KabuAdapter:
             except (TypeError, ValueError, OverflowError):
                 continue
         candidates = tuple(candidates)
+        if not quotes and not candidates:
+            # Nothing at all arrived after the warm-up window: publishing a
+            # 'ready' reading with a zero source_ts would be invented data.
+            return AdapterReading(status="unavailable", reason="upstream_unavailable",
+                                  market_state="unknown", source_ts=0.0,
+                                  received_ts=received, sequence=self._sequence)
+        # market_state labels the actual session time; the post-open grace is
+        # only a tolerance for empty rankings, not a session-state extension.
         return AdapterReading(status="ready", reason="ok",
-                              market_state="preopen" if preopen else "open",
+                              market_state="preopen" if self._jst_hour(now) < self.preopen_end_hour else "open",
                               source_ts=newest, received_ts=received,
                               sequence=self._sequence, quotes=tuple(quotes),
                               candidates=candidates)
@@ -237,18 +294,18 @@ class Mt5Adapter:
     source = "oanda-mt5-demo"
 
     def __init__(self, *, symbols: tuple[str, ...], expected_server: str,
-                 expected_login: int, source_epoch: str = "mt5-win-01",
-                 generation: int = 1, launcher: Callable[[], dict] | None = None,
+                 expected_login: int, source_epoch: str | None = None,
+                 generation: int | None = None, launcher: Callable[[], dict] | None = None,
                  deadline_s: float = 3.0, clock: Callable[[], float] = time.time,
                  caller: Caller | None = None, terminal_path: str = "") -> None:
         self.symbols = tuple(symbols)
         self.expected_server = expected_server
         self.expected_login = expected_login
-        self.source_epoch = source_epoch
-        self.generation = generation
+        self.clock = clock
+        self.source_epoch = source_epoch if source_epoch is not None else mint_epoch("mt5-win")
+        self.generation = generation if generation is not None else mint_generation(clock)
         self.launcher = launcher
         self.deadline_s = deadline_s
-        self.clock = clock
         self._caller = caller or Caller(workers=2, name="mbridge-mt5")
         self._owns_caller = caller is None
         self.terminal_path = terminal_path

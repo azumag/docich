@@ -166,6 +166,31 @@ class PublishedEnvelopeReaderTests(unittest.TestCase):
             self.assertEqual(reason, "ok")
             self.assertEqual([q.symbol for q in quotes], ["USD_JPY"])
 
+    def test_fx_sizeless_mt5_quote_uses_nominal_paper_liquidity(self):
+        # MT5 ticks carry no top-of-book depth, so the wire honestly reports
+        # zero sizes.  At the paper boundary, FX quotes receive the documented
+        # fill-model liquidity instead of becoming permanently untradeable.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            sizeless = WireQuote("USDJPY", 150.0, 150.01, 0.0, 0.0, NOW - 1, NOW, 1)
+            path = publish_envelope(root, "fx", quotes=(sizeless,), source_epoch="mt5-win-01")
+            reader = PublishedEnvelopeReader("fx", path, clock=lambda: NOW, host_epoch="host-1")
+            quotes, reason = reader.paper_quotes()
+            self.assertEqual(reason, "ok")
+            self.assertTrue(quotes[0].tradeable)
+            self.assertEqual(float(quotes[0].bid_size), 1_000_000.0)
+            self.assertEqual(float(quotes[0].ask_size), 1_000_000.0)
+
+    def test_fx_reported_sizes_are_not_overwritten(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            sized = WireQuote("USDJPY", 150.0, 150.01, 500.0, 700.0, NOW - 1, NOW, 1)
+            path = publish_envelope(root, "fx", quotes=(sized,), source_epoch="mt5-win-01")
+            reader = PublishedEnvelopeReader("fx", path, clock=lambda: NOW, host_epoch="host-1")
+            quotes, reason = reader.paper_quotes()
+            self.assertEqual(reason, "ok")
+            self.assertEqual((float(quotes[0].bid_size), float(quotes[0].ask_size)), (500.0, 700.0))
+
     def test_empty_board_size_does_not_become_tradeable(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

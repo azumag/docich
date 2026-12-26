@@ -18,6 +18,11 @@ from .lab import write_json
 WIRE_ENVELOPE_NAMES = {"stocks": "market-stocks-envelope.json", "fx": "market-fx-envelope.json"}
 SUBSCRIPTION_NAMES = {"stocks": "market-stocks-subscriptions.json"}
 FX_WORKER_SYMBOL = re.compile(r"([A-Z]{3})_JPY\Z")
+# Fill-model input for size-less FX feeds (MT5): units assumed executable at
+# the quoted price for paper fills.  Far above any paper position size, far
+# below real interbank depth; paper results remain optimistic by design and
+# this constant is part of the model, not a measurement.
+FX_NOMINAL_LIQUIDITY = 1_000_000.0
 
 
 def envelope_path(data_root: Path, market: str) -> Path:
@@ -68,7 +73,7 @@ class PublishedEnvelopeReader:
 
     def __init__(self, market: str, path: Path, *, clock=time.time,
                  host_epoch: str | None = None, max_source_age_s: float = 15.0,
-                 max_lease_age_s: float = 5.0) -> None:
+                 max_lease_age_s: float = 15.0) -> None:
         if market not in WIRE_ENVELOPE_NAMES:
             raise ValueError("invalid market")
         self.market = market
@@ -141,11 +146,26 @@ def paper_quote_from_wire(quote, market: str) -> PaperQuote | None:
     symbol = wire_to_worker_symbol(getattr(quote, "symbol", None), market)
     if symbol is None:
         return None
+    bid_size = float(getattr(quote, "bid_size", 0.0))
+    ask_size = float(getattr(quote, "ask_size", 0.0))
+    if market == "fx":
+        # MT5 ticks carry no top-of-book depth at all (the fields do not
+        # exist), so the honest wire value is zero.  The PAPER fill model still
+        # needs a liquidity number: retail-size FX paper fills assume the
+        # quoted price is executable for small unit counts, exactly like the
+        # broker-side demo fill the feed mirrors.  This substitution is a
+        # documented fill-model input at the paper boundary, never market
+        # data; stocks never substitute because kabu publishes a real board
+        # where zero size is a halt/one-sided book.
+        if bid_size <= 0:
+            bid_size = FX_NOMINAL_LIQUIDITY
+        if ask_size <= 0:
+            ask_size = FX_NOMINAL_LIQUIDITY
     # The wire schema has no per-quote tradeable flag.  Do not invent one for a
     # one-sided/empty board; positive displayed size is the minimum execution gate.
-    tradeable = float(getattr(quote, "bid_size", 0.0)) > 0 and float(getattr(quote, "ask_size", 0.0)) > 0
+    tradeable = bid_size > 0 and ask_size > 0
     return PaperQuote(symbol=symbol, ts=float(quote.source_ts), bid=str(quote.bid), ask=str(quote.ask),
-                      bid_size=str(quote.bid_size), ask_size=str(quote.ask_size),
+                      bid_size=str(bid_size), ask_size=str(ask_size),
                       tradeable=tradeable, source="market-bridge")
 
 

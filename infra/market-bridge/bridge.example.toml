@@ -18,8 +18,13 @@
 [bridge]
 market = "stocks"              # stocks | fx
 source = "kabu-station"        # kabu-station | oanda-mt5-demo
-source_epoch = "<replace-with-windows-session-epoch>"
-generation = 1
+# generation/source_epoch may be omitted: the adapter then mints a unique
+# epoch per process and a millisecond time-derived generation, so a bridge
+# restart is a strictly newer generation the provider can adopt.  Pinning
+# fixed values here means YOU must increase generation on every restart;
+# reusing a generation after restart is rejected as sequence_regressed.
+# source_epoch = "<replace-with-windows-session-epoch>"
+# generation = 1
 bind = "127.0.0.1"             # loopback only; Tailscale Serve terminates TLS
 port = 18781                   # stocks 18781 / fx 18782 (reserved plan)
 request_deadline_s = 3.0
@@ -28,6 +33,7 @@ max_registrations = 50
 [kabu]
 held_symbols = []
 preopen_end_hour = 9
+preopen_grace_minutes = 5.0    # empty ranking stays warm-up this long past the open
 
 [mt5]
 symbols = ["EURUSD"]
@@ -38,7 +44,7 @@ initialize_deadline_s = 3.0
 [provider]
 url = "https://<stocks-windows-fqdn>:8443"
 credential_file = "<owner-private-config>/market-bridge-stocks.key"
-lease_ttl_s = 5.0
+lease_ttl_s = 15.0             # >= 3 poll cycles; consumer max_lease_age_s matches
 max_source_age_s = 15.0
 state_dir = "<state-dir>/market-data"
 snapshot_name = "market-stocks-envelope.json"
