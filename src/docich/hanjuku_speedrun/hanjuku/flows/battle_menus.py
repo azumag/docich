@@ -5736,6 +5736,47 @@ def _lone_attack_box_words(screen):
     return bool(words) and set(words) == {'こうげき'}
 
 
+def _note_ally_egg_end(screen, mem, battle, allied_monster_rows):
+    """Our egg was out and our general commands again: that egg has fallen."""
+    egg_rows = getattr(screen, 'egg_rows', ()) or ()
+    general_visible = any(getattr(row, 'side', None) == 'ally'
+                          and getattr(row, 'name', None) == battle.get('ally')
+                          for row in egg_rows)
+    if not general_visible and not allied_monster_rows:
+        general_visible = any(
+            getattr(row, 'side', None) == 'ally'
+            and _MONSTER_DISPLAY_ALIASES.get(getattr(row, 'name', None), getattr(row, 'name', None)) not in _MONSTER_SKILLS
+            for row in egg_rows)
+    if (battle.get('ally_egg_summoned') and not battle.get('ally_egg_lost')
+            and not allied_monster_rows and general_visible):
+        battle['ally_egg_lost'] = True
+        battle['ally_egg_lost_tick'] = int(mem.get('tick') or 0)
+        rescue = battle.get('survival')
+        if isinstance(rescue, dict):
+            rescue['egg_pending'] = False
+            rescue.pop('egg_wait', None)
+        from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+        if rta_chart.enabled():
+            # The box reopens on its top page: the downs spent before the egg
+            # say nothing about this menu (g1841 2026-12-25 23:46:19, 8 s of
+            # waiting over ボイルド at 550 with two ファバード left).
+            _reset_summon_card_reveal(battle)
+        _record(mem, 'battle_ally_egg_ended', **_battle_labels(battle),
+                observed_metric={'ally': battle.get('ally'), 'enemy': battle.get('enemy'),
+                                 'tick': battle['ally_egg_lost_tick']},
+                reason='味方卵モンスターの召喚後に将軍のコマンドメニューへ戻ったため、卵段階の終了として切り札優先へ進む')
+
+
+def _summon_boss_fight(mem, battle, enemy_rows):
+    attack = _plan_region(mem).get('attack') or {}
+    return bool(
+        _boss_battle(battle)
+        or chart.is_boss_castle(attack.get('castle'))
+        or any(isinstance(r.name, str)
+               and (r.name in chart.BOSSES.values() or reference.is_boss_target(r.name))
+               for r in enemy_rows))
+
+
 def egg_battle_step(screen: Screen, mem):
     """Summoned-monster battle: a turn menu that waits for a command.
 
@@ -5844,6 +5885,15 @@ def egg_battle_step(screen: Screen, mem):
         # merely classified as an egg-battle menu by its visible rows.  The
         # hero's retreat owner therefore gets the same precedence here as in
         # battle_menu_step; a real summon menu never enters this branch.
+        # An egg that fell just now is judged first: this page may be the first
+        # one read after it, and the scroll below would go up and attack.
+        if not _stale_row:
+            _note_ally_egg_end(screen, mem, _battle_ctx,
+                               _allied_egg_monster_rows(screen, _battle_ctx))
+            _enemies = [r for r in screen.egg_rows if r.side == 'enemy']
+            if _egg_general_reading(screen, mem, _battle_ctx):
+                note_egg_lost_retreat(_battle_ctx, _enemies,
+                                      boss_fight=_summon_boss_fight(mem, _battle_ctx, _enemies))
         retreat = _hero_retreat_menu(screen, mem, _battle_ctx)
         if retreat is not None:
             return retreat
@@ -5907,33 +5957,7 @@ def egg_battle_step(screen: Screen, mem):
             battle['ally_egg_lost'] = False
             battle.pop('ally_egg_lost_tick', None)
             battle.pop('resource_menu_after_egg', None)
-        egg_rows = getattr(screen, 'egg_rows', ()) or ()
-        general_visible = any(getattr(row, 'side', None) == 'ally'
-                              and getattr(row, 'name', None) == battle.get('ally')
-                              for row in egg_rows)
-        if not general_visible and not allied_monster_rows:
-            general_visible = any(
-                getattr(row, 'side', None) == 'ally'
-                and _MONSTER_DISPLAY_ALIASES.get(getattr(row, 'name', None), getattr(row, 'name', None)) not in _MONSTER_SKILLS
-                for row in egg_rows)
-        if (battle.get('ally_egg_summoned') and not battle.get('ally_egg_lost')
-                and not allied_monster_rows and general_visible):
-            battle['ally_egg_lost'] = True
-            battle['ally_egg_lost_tick'] = int(mem.get('tick') or 0)
-            rescue = battle.get('survival')
-            if isinstance(rescue, dict):
-                rescue['egg_pending'] = False
-                rescue.pop('egg_wait', None)
-            from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
-            if rta_chart.enabled():
-                # The box reopens on its top page: the downs spent before the egg
-                # say nothing about this menu (g1841 2026-12-25 23:46:19, 8 s of
-                # waiting over ボイルド at 550 with two ファバード left).
-                _reset_summon_card_reveal(battle)
-            _record(mem, 'battle_ally_egg_ended', **_battle_labels(battle),
-                    observed_metric={'ally': battle.get('ally'), 'enemy': battle.get('enemy'),
-                                     'tick': battle['ally_egg_lost_tick']},
-                    reason='味方卵モンスターの召喚後に将軍のコマンドメニューへ戻ったため、卵段階の終了として切り札優先へ進む')
+        _note_ally_egg_end(screen, mem, battle, allied_monster_rows)
     general_reading = _egg_general_reading(screen, mem, battle)
     if egg_bait.observe_summon(screen, mem, battle):
         returning = _egg_retreat_return(screen, mem, battle)
@@ -5950,13 +5974,7 @@ def egg_battle_step(screen: Screen, mem):
                       if (r.name in reference.MONSTER_SKILLS
                           or r.name == 'ダークエッグマン')
                       and type(r.hp) is int and r.hp > 0]
-    boss_fight = (
-        _boss_battle(battle)
-        or chart.is_boss_castle(attack.get('castle'))
-        or any(isinstance(r.name, str)
-               and (r.name in chart.BOSSES.values() or reference.is_boss_target(r.name))
-               for r in enemy_rows)
-    )
+    boss_fight = _summon_boss_fight(mem, battle, enemy_rows)
     if general_reading and note_egg_lost_retreat(battle, enemy_rows, boss_fight=boss_fight):
         retreat = _hero_retreat_menu(screen, mem, battle)
         if retreat is not None:

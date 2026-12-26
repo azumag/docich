@@ -64,6 +64,19 @@ def test_zeus_walks_past_the_grey_egg_row_and_the_cards_to_the_retreat(monkeypat
     assert state['policy']['battle']['hero_retreat']['selected'] == 1
 
 
+@pytest.mark.parametrize('scrolling', [None, {'active': True, 'ups': 0}])
+def test_chapter_12_judges_the_egg_before_its_own_scroll_attacks(scrolling):
+    # The first page read after the egg fell shows no egg row: the ch12 command
+    # scroll owned it and went up to こうげき.
+    state = _fight(human_command_scroll=scrolling)
+    state['policy']['chapter'] = 12
+    sent, state = _walk(state, [PAGES[3]])
+    assert sent == [[['down']]]
+    battle = state['policy']['battle']
+    assert battle['ally_egg_lost'] and retreat.egg_lost_retreat(battle)
+    assert battle['hero_retreat']['scrolls'] == 1
+
+
 def test_only_who_may_retreat_and_only_on_a_boss():
     row = type('Row', (), {'hp': 396})()
     lost = {'ally': 'ゼウス', 'ally_egg_lost': True, 'ally_egg_lost_tick': 7, 'side': 'attack'}
