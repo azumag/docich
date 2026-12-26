@@ -301,3 +301,8 @@ def test_prefetch_timeout_uses_fallback_without_another_ai_attempt(tmp_path, mon
     assert saved["reports"]["script:2"]["source"] == "fallback"
     assert saved["generation_failures"]["news"] == "prefetch-timeout"
     assert calls.count("news") == 1
+
+    stale = mgr._stale_prefetch
+    release.set()
+    stale["thread"].join(5)
+    assert not stale["thread"].is_alive()
