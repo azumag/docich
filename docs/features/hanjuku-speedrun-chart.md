@@ -1549,3 +1549,11 @@ SELECT後の確認待ちで、読めない画面（暗転）以外の別の画�
 
 - 指示がすでに `failed` の行軍記録が期限切れになったときは、`sortie_march_overdue_settled` ではなく
   `sortie_march_withdrawn_settled` として記録し、所在の再確認に回す。行軍記録の状態遷移と所在の再確認は変えない。
+
+## v2393: 取り下げた行軍記録だけを期限切れの別記録にする
+
+v2392 では、指示が `failed` の行軍記録すべてを `sortie_march_withdrawn_settled` にしたため、
+目標が自軍になって取り下げたものではない失敗（`test_hanjuku_boss_sortie_overdue.py` の
+「指示なしで閉じた行軍」）の既存の期待を壊した。取り下げの印（`settled_target_owned`）が付いた
+行軍記録だけを `sortie_march_withdrawn_settled` にし、ほかの `failed` はこれまでどおり
+`sortie_march_overdue_settled` とする。

@@ -2077,6 +2077,7 @@ def _relaunch_overdue_march(mem):
                     observed_metric={'target': settle_target, 'purpose': purpose,
                                      'status': sortie.get('status')},
                     reason='目標の城がすでに自軍のため、敵城への出撃を取り下げる')
+            sortie['settled_target_owned'] = True
             continue
         if sortie.get('status') == 'overdue':
             # Already settled: still drop a spent attempt that claims the
@@ -2106,7 +2107,7 @@ def _relaunch_overdue_march(mem):
                     'relaunches': relaunches.get(step, 0),
                     **({'road_defeat': True} if road_defeat else {})}
         if status.get(step) not in ('launched', 'launched_unconfirmed'):
-            if status.get(step) == 'failed':
+            if status.get(step) == 'failed' and sortie.get('settled_target_owned'):
                 # The order was already withdrawn (its target became ours) but
                 # the march record stayed to track the general still out there
                 # (test_boss_phase_idle). Ageing out is expected, not a pending
