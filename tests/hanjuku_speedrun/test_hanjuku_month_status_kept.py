@@ -11,6 +11,9 @@ from docich.hanjuku_speedrun import hanjuku_chart as chart
 from docich.hanjuku_speedrun.hanjuku.flows import post_month_status as post
 from docich.hanjuku_speedrun.hanjuku.os_layer import roster
 from docich.hanjuku_speedrun.hanjuku.state.regions import flow
+# ``arm`` imports it on first use: under the patched ``world._owned`` below it would
+# keep the patched function for every later test of the process.
+from docich.hanjuku_speedrun.hanjuku.strategy import corridor as _corridor  # noqa: F401
 
 HUB = chart.hero_hub(12)
 IDENTITY = {'runtime_id': 'g1-a', 'game': 'hanjuku-speedrun', 'generation': 1, 'lease_id': 'x'}

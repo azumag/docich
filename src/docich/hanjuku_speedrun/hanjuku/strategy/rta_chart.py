@@ -14,7 +14,7 @@ from collections import Counter
 from docich.hanjuku_speedrun import hanjuku_chart as chart
 from docich.hanjuku_speedrun import hanjuku_chart_adjust as chart_adjust
 from docich.hanjuku_speedrun.hanjuku.decision_log import _record
-from docich.hanjuku_speedrun.hanjuku.strategy.rta_charts import CORE, FIGHTS, FIRST_DEFENDERS, PARAMS, RULES
+from docich.hanjuku_speedrun.hanjuku.strategy.rta_charts import BOSS_CARDS_2, CORE, FIGHTS, FIRST_DEFENDERS, PARAMS, RULES, WEAK_KIT_2
 
 ENV = 'DOCICH_HANJUKU_RTA_CHART'
 ANY = '*'
@@ -499,6 +499,10 @@ def boss_carry_cards(mem, available, general, slots=3):
     (キール 09:00). It stacks, so all slots carry it.
     """
     from docich.hanjuku_speedrun import hanjuku_reference as reference
+    if enabled() and mem.get('chapter') == 2 and slots == CARRY_SLOTS:
+        kit = boss_kit_2(available, general)
+        if kit:
+            return kit
     if not enabled() or mem.get('chapter') != 9 or not isinstance(available, dict) or slots <= 0:
         return reference.boss_carry_priority_cards(available, general, slots)
     held = available.get(BOSS_HALVER)
@@ -507,6 +511,45 @@ def boss_carry_cards(mem, available, general, slots=3):
     rest = {card: n for card, n in available.items() if card != BOSS_HALVER}
     return [*[BOSS_HALVER] * count,
             *reference.boss_carry_priority_cards(rest, general, slots - count)]
+
+
+def boss_kit_2(available, general):
+    """The held kit that beats にせヒーロー, else the one that takes most from him."""
+    from docich.hanjuku_speedrun import hanjuku_reference as reference
+    if not isinstance(available, dict):
+        return []
+
+    def resolve(cards):
+        kit = []
+        for step in cards:
+            card = next((c for c in (step if isinstance(step, tuple) else (step,))
+                         if type(available.get(c)) is int and available[c] > kit.count(c)
+                         and reference.card_carry_allowed(c, general)), None)
+            if card is None:
+                return []
+            kit.append(card)
+        return kit
+    return resolve(BOSS_CARDS_2) or resolve(WEAK_KIT_2)
+
+
+def boss_kit_short(mem) -> dict:
+    """Chapter 2: the total copies the shop must bring us to for its boss kits.
+
+    One light card and one finisher go with each クースカン. Without クースカン, which
+    the chapter does not sell, two armies with the next best kit do it together.
+    """
+    stock = _stock(mem)
+    if mem.get('chapter') != 2 or not enabled() or not stock or mem.get('boss_defeated') == 2:
+        return {}
+
+    def held(cards):
+        return sum(n for n in (stock.get(card) for card in cards) if type(n) is int and n > 0)
+    halvers = min(BOSS_NEED_2[BOSS_HALVER], held((BOSS_HALVER,)))
+    if not halvers:
+        return {card: 2 * WEAK_KIT_2.count(card) for card in dict.fromkeys(WEAK_KIT_2)}
+    need = {'グリンボー': (BOSS_CARDS_2[1], halvers), 'ノリウツール': (BOSS_CARDS_2[2], halvers)}
+    return {card: held((card,)) + count - held(cards)
+            for card, (cards, count) in need.items() if held(cards) < count}
 
 
 def _boss_kit(mem, cards, general):
@@ -574,7 +617,7 @@ def _bare(mem, sends, rest) -> list:
 
     Only ``BARE_KIT`` is taken, so ミックミー and the like stay for the chart's
     own orders, and every order counts what the ones before it carry. Chapters
-    1 and 2 keep nothing back for their boss, so there the kit stays empty.
+    1 and 2 name the cards of every sortie themselves, so there the kit stays empty.
     """
     from docich.hanjuku_speedrun import hanjuku_reference as reference
     left = {} if mem.get('chapter') in FIGHTS else Counter(
@@ -649,12 +692,17 @@ def eggless_castle(mem, target) -> bool:
 
 
 BOSS_ARMIES = 4         # boss kits kept in stock
+# Chapter 2, also without its plan: アルテミス and ヴィーナス each took all three クースカン
+# to a side castle, and ココット met にせヒーロー with one イッテツーン (g1874 2026-12-26).
+BOSS_NEED_2 = {'クースカン': 3, 'ゼンマイン': 3, 'ノリウツール': 3, 'イッテツーン': 3, 'ダイチスイム': 2}
 CASTLE_STOCK = {'クースカン': 6, 'ミックミー': 6}
 
 
 def boss_need(mem) -> dict:
     """Copies of the chapter's boss cards that no castle sortie may take."""
     chapter = mem.get('chapter')
+    if chapter == 2 and enabled() and mem.get('boss_defeated') != chapter:
+        return dict(BOSS_NEED_2)
     if not active(mem) or chapter in FIGHTS:
         return {}
     kits = [wish['cards'] for rule in rules(chapter) or () for wish in rule.get('send', ())

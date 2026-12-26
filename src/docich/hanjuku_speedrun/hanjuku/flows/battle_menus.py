@@ -4638,7 +4638,7 @@ def card_list_step(screen: Screen, mem):
             _record(mem, 'battle_card_fast_forward', **_battle_labels(cur), card=flow['card'],
                     reason='切り札の演出をA長押しで早送りする')
             from docich.hanjuku_speedrun.hanjuku.flows import rta_battle
-            if flow['announce_ticks'] >= 2 and rta_battle.chain_goes_on(mem, cur):
+            if rta_battle.chain_goes_on(mem, cur):
                 return rta_battle.effect_hold()
             return [hold_a(BATTLE_TEXT_HOLD_A_FRAMES)]
     return []

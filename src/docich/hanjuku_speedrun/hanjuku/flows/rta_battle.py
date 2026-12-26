@@ -13,7 +13,7 @@ from collections import Counter
 from docich.hanjuku_speedrun import hanjuku_reference as reference
 from docich.hanjuku_speedrun.hanjuku_egg_reference import GENERAL_EGGS
 from docich.hanjuku_speedrun.hanjuku.decision_log import _record
-from docich.hanjuku_speedrun.hanjuku.judgment.battle import _battle_context, _begin_card_flow, _card_use_unclassified, _confirm_card_effect, _confirmed_carried_kit
+from docich.hanjuku_speedrun.hanjuku.judgment.battle import _battle_context, _begin_card_flow, _card_selection_copy_entries, _card_use_unclassified, _confirm_card_effect, _confirmed_carried_kit
 from docich.hanjuku_speedrun.hanjuku.os_layer.commands import pad
 from docich.hanjuku_speedrun.hanjuku.os_layer.world import NAME
 from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
@@ -25,7 +25,8 @@ OPENING_TAPS = 6                # one exchange before a card chain
 END_TAPS = 8
 IDLE_MS = 500
 CARD_TRIES = 2
-EFFECT_A_FRAMES, EFFECT_B_FRAMES = 20, 60
+EFFECT_HOLD_FRAMES = 300        # when the box cannot be watched; the effect took 246
+EFFECT_B_FRAMES = 60
 COVERED_LOOKS = 2
 PROVING_LOOKS = 3
 STALL_LOOKS = 15                 # about 13 s; a whole measured fight takes 10-14 s
@@ -45,10 +46,11 @@ def _losing(cur):
     return ours is None or theirs is None or ours < theirs
 
 
-def entry(mem, cur):
+def entry(mem, cur, *, panel_only=False):
     """The chart's entry for this fight, or None for the usual flow."""
-    if not rta_chart.active(mem) or not isinstance(cur, dict) or cur.get('egg_battle') or cur.get('event_duel'):
+    if not rta_chart.enabled() or not isinstance(cur, dict) or cur.get('egg_battle') or cur.get('event_duel'):
         return None
+    planned = rta_chart.active(mem)
     # An attacker at our gate fights with thinking pattern 1: he uses his egg
     # once his soldiers run low. Mashing him down invites exactly that and left
     # our own egg unused (g1841 ココット, 2026-12-24), so defences and fights
@@ -58,6 +60,8 @@ def entry(mem, cur):
     for row in FIGHTS.get(mem.get('chapter'), ()):
         if row['enemy'] not in ('*', cur.get('enemy')):
             continue
+        if not planned and not (row.get('boss_kit') and (panel_only or _full_chain(mem, cur, row))):
+            return None                 # without the chapter's plan only the boss's whole kit
         if row['style'] == 'idle':      # nothing pressed: only for the stronger side
             ours = _force(cur.get('ally'), cur.get('start_ally_hp'))
             theirs = _force(cur.get('enemy'), cur.get('start_enemy_hp'))
@@ -70,7 +74,7 @@ def entry(mem, cur):
 def opening(mem, battle):
     """The entry for a panel whose battle record is not open yet."""
     return entry(mem, {'side': _battle_context(mem, battle.ally).get('side'), 'enemy': battle.enemy, 'ally': battle.ally,
-                       'start_ally_hp': battle.ally_hp, 'start_enemy_hp': battle.enemy_hp})
+                       'start_ally_hp': battle.ally_hp, 'start_enemy_hp': battle.enemy_hp}, panel_only=True)
 
 
 def finish(mem):
@@ -100,23 +104,49 @@ def _egg_dropper(cur, carried):
     return sorted(cards, key=lambda card: reference.ALL_CARD_IDS.get(card, 99))[:1]
 
 
-def _next_card(mem, cur, row):
+def _carried(mem, cur):
     from docich.hanjuku_speedrun.hanjuku.flows.battle_menus import _carried_cards_with_reconcile
     # The usual list only holds cards the static chart has a tactic for.
-    carried = list(_confirmed_carried_kit(mem, cur) or _carried_cards_with_reconcile(mem, cur) or ())
-    if row['cards'] == 'drop_egg':
+    return list(_confirmed_carried_kit(mem, cur) or _carried_cards_with_reconcile(mem, cur) or ())
+
+
+def _boss_chain(carried, row):
+    """The first measured kit held in full, else what there is of the best one."""
+    chains = []
+    for cards in row['boss_kit']:
+        chain = []
+        for step in cards:
+            chain.append(next((c for c in (step if isinstance(step, tuple) else (step,))
+                               if carried.count(c) > chain.count(c)), None))
+        chains.append(chain)
+    return next((chain for chain in chains if all(chain)), chains[0])
+
+
+def _full_chain(mem, cur, row):
+    """Whether this fight began with every card of the boss's kit in hand."""
+    return all(cur.get('rta_chain') or _boss_chain(_carried(mem, cur), row))
+
+
+def _next_card(mem, cur, row):
+    carried = _carried(mem, cur)
+    if row.get('boss_kit'):
+        chain = cur.setdefault('rta_chain', _boss_chain(carried, row))
+    elif row['cards'] == 'drop_egg':
         chain = cur.setdefault('rta_chain', _egg_dropper(cur, carried))
     else:
         chain = cur.setdefault('rta_chain', [
             next((c for c in (step if isinstance(step, tuple) else (step,)) if c in carried), None)
             for step in row['cards']])
     tries = cur.setdefault('rta_tries', {})
+    # A copy selected again because it never fired counts once.
+    selected = Counter(_card_selection_copy_entries(cur) if row.get('boss_kit') else cur.get('cards_selected') or ())
     for index, card in enumerate(chain):
         if card is None:
             if index == 0 and not cur.get('clashed'):
                 return None             # one exchange replaces the light first card
             continue
-        if card in (cur.get('cards_selected') or ()) or tries.get(card, 0) >= CARD_TRIES:
+        copies = chain[:index + 1].count(card) if row.get('boss_kit') else 1
+        if selected[card] >= copies or tries.get(card, 0) >= CARD_TRIES * copies:
             continue
         return card
     return None
@@ -134,18 +164,20 @@ def chain_goes_on(mem, cur):
 
 
 def effect_hold():
-    """A hurries the effect, then B is down when the fight returns.
+    """A and B stay down together until the command box is open.
 
-    2026-12-26 12:33 and 12:40: クイーン used her egg 2 s after ブラッキー, twice.
-    The A held through the end of the effect and the look after it cost the
-    time the command box needed.
+    A hurries the effect (246 frames instead of 492) and B, held as the fight
+    returns, opens the box 12-18 frames later. Neither confirms a row or closes
+    the box while it stays down. With A alone the box never opened, and a second
+    without input between two holds cost up to three (replays, 2026-12-26):
+    クイーン used her egg in 8 of 8 fights with A 0.3 s then B 1 s, 2 looks in.
     """
-    return [pad('a', EFFECT_A_FRAMES), pad('b', EFFECT_B_FRAMES)]
+    return [{**pad('a', EFFECT_HOLD_FRAMES), 'buttons': ['a', 'b'], 'until': 'command'}]
 
 
 def covered_panel(mem, cur):
     """B for a fight whose HP panel is covered right after the effect, or None."""
-    if (not chain_goes_on(mem, cur) or cur['card_flow'].get('announce_ticks', 0) < 2
+    if (not chain_goes_on(mem, cur) or cur['card_flow'].get('announce_ticks', 0) < 1
             or cur['card_flow'].get('covered_looks', 0) >= COVERED_LOOKS):
         return None
     cur['card_flow']['covered_looks'] = cur['card_flow'].get('covered_looks', 0) + 1

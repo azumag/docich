@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 
+from docich.actions import parse_actions
 from docich.hanjuku_speedrun.hanjuku.flows import rta_battle
 from docich.hanjuku_speedrun.hanjuku.os_layer.pixels import read_png
 from docich.hanjuku_speedrun import hanjuku_policy as policy
@@ -33,12 +34,14 @@ def look(name, selected=('ブラッキー',), ticks=1, **over):
     return [(a['buttons'], a['hold_ms']) for a in actions if a['type'] == 'pad'], state['policy']['battle']
 
 
-def test_b_is_down_when_the_effect_ends():
-    assert look('effect')[0] == [(['a'], 333), (['b'], 1000)]
+@pytest.mark.parametrize('ticks', [0, 1])
+def test_a_and_b_stay_down_from_the_first_look_until_the_box_opens(ticks):
+    assert look('effect', ticks=ticks)[0] == [(['a', 'b'], 5000)]
+    [action] = parse_actions(rta_battle.effect_hold())
+    assert action.until == 'command'
 
 
-def test_the_first_look_and_the_last_card_keep_the_plain_hurry():
-    assert look('effect', ticks=0)[0] == [(['a'], 1000)]
+def test_the_last_card_keeps_the_plain_hurry():
     assert look('effect', selected=CHAIN)[0] == [(['a'], 1000)]
 
 
