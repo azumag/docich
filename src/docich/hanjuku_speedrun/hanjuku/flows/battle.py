@@ -3944,7 +3944,7 @@ def _pop_boss_entry_hold_for(mem, general):
     return False
 
 
-def observe_boss_monster(screen, mem):
+def observe_boss_monster(screen, mem, phase=None):
     """Keep the fight record of a boss that is met on the summon menu only.
 
     From chapter 5 on the boss is a monster: no two-general panel is ever
@@ -3956,6 +3956,19 @@ def observe_boss_monster(screen, mem):
     from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
     cur = mem.get('battle')
     if not rta_chart.enabled() or mem.get('chapter') == 4 or not _is_boss_entry_seed(cur):
+        return
+    fight = cur.get('boss_fight')
+    if (isinstance(fight, dict) and screen.kind == 'text'
+            and (phase == 'concert'
+                 or (screen.text or '').lstrip().startswith(f"{fight['enemy']}「"))):
+        # The last blow never draws HP 0 (v2333); the boss's defeat stage
+        # (red curtain dialogue) follows the attack. Closing here keeps the
+        # record from lingering through the ending narration until the
+        # 80-frame stale-text bound (g1874 2026-12-26 19:57:13 だいまおう
+        # 「おのれ……, closed at 19:58:20 as boss_battle_seed_closed with the
+        # limit reason).
+        _close_boss_entry_seed(mem, cur, screen.kind,
+                               'ボスのとどめの後に敗北の舞台や台詞が始まったため、最後に見えたHPで戦闘の記録を閉じる')
         return
     rows = getattr(screen, 'egg_rows', None) or ()
     allies = [r for r in rows if r.side == 'ally']
