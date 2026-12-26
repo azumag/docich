@@ -222,6 +222,8 @@ class DiagnosticsEnvelopeBudgetInvariantTest(unittest.TestCase):
         self.assertTrue(aux.issubset(payload_keys))
         self.assertIn("meta", hard_keep)
         self.assertIn("severity_triggers", hard_keep)
+        self.assertIn("opencode_retention", hard_keep)
+        self.assertIn("opencode_session_file", hard_keep)
         self.assertEqual(col["_HARD_DROP_ORDER"][0], "corners")
         self.assertEqual(col["_HARD_DROP_ORDER"][-1], "host_metrics")
 

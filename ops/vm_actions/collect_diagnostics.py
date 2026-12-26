@@ -266,10 +266,13 @@ _HARD_DROP_ORDER = ("corners", "ai", "workers", "nethack_history",
 # section is likewise bounded and is the only post-incident board evidence,
 # so the pathological fallback must not hide it either. The landing-residual
 # section is the fixed aggregate calibration input for that same deadline
-# investigation and is likewise small enough to retain.
+# investigation and is likewise small enough to retain. The OpenCode retention
+# sections are also bounded fixed-shape health contracts; dropping them turns
+# a diagnostics budget reduction into a false "retention state missing" signal.
 _HARD_KEEP = ("meta", "prediction", "lawsim", "severity_triggers",
               "worker_severity_summary", "ab_rejection_streak",
-              "soren_deadline_audit", "soren_landing_residuals")
+              "soren_deadline_audit", "soren_landing_residuals",
+              "opencode_retention", "opencode_session_file")
 # Fixed tokens that let a reduced ``hanjuku_tactical`` section still say why
 # its detail is missing (live status otherwise collapses every cause into
 # ``output_omitted``: g1163 2026-11-14 13:38 could not tell a stopped game
