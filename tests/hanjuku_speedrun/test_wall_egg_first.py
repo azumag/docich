@@ -62,7 +62,7 @@ def test_the_panel_sets_and_clears_it(monkeypatch):
         panel = SimpleNamespace(enemy='アテナ', ally='ヴィーナス', enemy_hp=hp, ally_hp=82, enemy_egg=True, ally_egg=True)
         screen = SimpleNamespace(kind='battle', battle=panel, melee_fronts=(30, 145), field_soldiers=(1, 0))
         flow._card_battle_reading(screen, cur, mem)
-        return cur['wall_egg_due']
+        return cur.get('wall_egg_due', False)
     assert [look(36), look(26), look(16)] == [False, True, True]
     assert seen.count('battle_wall_egg_first') == 1
 
@@ -86,4 +86,4 @@ def test_the_open_menu_picks_our_egg():
 def test_an_unread_panel_forgets_it():
     mem, cur = _mem(), _fight(wall_egg_due=True)
     flow._card_battle_reading(Screen([], None, '', kind='battle'), cur, mem)
-    assert cur['wall_egg_due'] is False
+    assert 'wall_egg_due' not in cur

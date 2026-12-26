@@ -964,7 +964,7 @@ def _card_battle_reading(screen, cur, mem=None):
         cur['card_combatants_changed'] = (b is not None and (b.enemy != cur.get('enemy')
                                                              or b.ally != cur.get('ally')))
         cur['card_soldiers_current'] = False
-        cur['wall_egg_due'] = False
+        cur.pop('wall_egg_due', None)
         if mem is not None:
             egg_bait.cancel(mem, cur, '本人HPまたは戦闘パネルが未確認になったため召喚待ちを終了')
         return
@@ -1089,7 +1089,9 @@ def _card_battle_reading(screen, cur, mem=None):
         _record(mem, 'battle_wall_egg_first', **_battle_labels(cur), enemy=cur.get('enemy'),
                 enemy_hp=cur.get('enemy_hp'), ally_hp=cur.get('ally_hp'),
                 reason='次の2回以内の衝突で敵が壁際の瀕死になり卵を使うため、先に救済メニューを開く')
-    cur['wall_egg_due'] = due
+    cur.pop('wall_egg_due', None)
+    if due:
+        cur['wall_egg_due'] = True
 
 
 def _card_gate_close(mem, cur, names):
