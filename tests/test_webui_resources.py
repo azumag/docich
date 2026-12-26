@@ -520,7 +520,7 @@ def test_canonical_chain_defaults_are_valid_and_match_packaged_defaults():
         assert ",".join(raws) == value, key
     assert counts == {
         "AI_COMMON_AGENTS": 6,
-        "MODEL_IMPROVE_LIST": 3,
+        "MODEL_IMPROVE_LIST": 2,
         "PEAK_HOURS_AGENT_PREFERENCE": 4,
     }
     with pytest.raises(TypeError):
