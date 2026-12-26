@@ -2432,6 +2432,28 @@ def battle_step(screen: Screen, mem):
             and not cur.get('card_flow') and not cur.get('command_open_pending')
             and not _one_hit_lethal(cur) and not _hp1_resource_hold(cur)
             and _single_digit_eggless_melee_finish(mem, cur) is None):
+        from docich.hanjuku_speedrun.hanjuku.judgment.retreat import _egg_lost_lethal_card
+        from docich.hanjuku_speedrun.hanjuku.judgment.battle import _boss_battle
+        lethal = None if _boss_battle(cur) else _egg_lost_lethal_card(mem, cur, b.enemy_hp)
+        if lethal:
+            rescue = cur.get('survival')
+            if isinstance(rescue, dict):
+                rescue['egg_pending'] = False
+                rescue['egg_priority'] = False
+            _begin_card_flow(mem, cur, {'card': lethal, 'stage': 'menu',
+                                        'note': '敵HPが二桁で携行切り札の一撃で倒せるため、卵敗北後の退却より先に切り札を使う',
+                                        'enemy_hp_at_open': b.enemy_hp,
+                                        'enemy_soldiers_at_open': cur.get('enemy_soldiers'),
+                                        'tactic_id': f"egg-lost-lethal:{cur.get('step')}:{lethal}"},
+                             source='egg_lost_lethal_card')
+            _record(mem, 'battle_card', **_card_actor_labels(cur), card=lethal,
+                    enemy=cur.get('enemy'), enemy_hp=b.enemy_hp, ally_hp=b.ally_hp,
+                    expected_metric='選択後の実使用告知と敵HP減少',
+                    observed_metric={'enemy_hp': b.enemy_hp, 'ally_hp': b.ally_hp,
+                                     'card': lethal, 'trigger': 'egg_lost_two_digit_lethal'},
+                    reason='敵HPが二桁で携行切り札の一撃で倒せるため、卵敗北後の退却より先に切り札を使う',
+                    resulting_event='card_planned')
+            return [pad('b')]
         # Owner 2026-12-08: the boss egg keeps the general alive first, but the
         # carried boss kit belongs to the first general panel after that egg
         # stage ends.  Do not spend the short post-summon window re-entering

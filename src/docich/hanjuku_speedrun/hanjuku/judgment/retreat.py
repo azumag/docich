@@ -196,12 +196,36 @@ def _hopeless_attack_melee(cur, balance):
 EGG_LOST_FINISH_HP = 10     # a summon below this falls to one ordinary attack
 
 
-def note_egg_lost_retreat(cur, enemy_rows):
+def _egg_lost_lethal_card(mem, cur, enemy_hp):
+    """A carried card that finishes a two-digit enemy, so use it before retreat."""
+    if (not isinstance(mem, dict) or not isinstance(cur, dict)
+            or type(enemy_hp) is not int or not 10 <= enemy_hp <= 99):
+        return None
+    from docich.hanjuku_speedrun.hanjuku.flows.battle_menus import _carried_cards_for_reopen
+    from docich.hanjuku_speedrun.hanjuku.judgment.battle import _card_damage_gate
+    cards = list(_carried_cards_for_reopen(mem, cur) or ())
+    if not cards:
+        return None
+    # The egg battle flag can stay latched on the first general panel after
+    # the egg falls; the enemy is a general again, so judge that panel.
+    probe = {**cur, 'enemy_hp': enemy_hp, 'egg_battle': False}
+    probe_mem = {**mem, 'egg_battle': False}
+    for card in cards:
+        gate = _card_damage_gate(probe_mem, probe, card, listed_cards=cards)
+        if (gate.get('allowed')
+                and gate.get('role') in ('single_card_lethal', 'egg_capture_lethal')):
+            return card
+    return None
+
+
+def note_egg_lost_retreat(mem, cur, enemy_rows):
     """Latch the owner's retreat once the egg is gone and its enemy still stands.
 
     Owner 2026-12-27: every general who may retreat leaves an attack battle as
     soon as his own egg has lost, with or without cards left. A normal castle
     attack now follows the same rule as a boss fight.
+    When the enemy is at two-digit HP and a carried card can finish it, the
+    card is used instead of retreating.
 
     g1874 2026-12-26 12:34:39: ゼウス 85/85 stood before クイーン's ヒュドラ 396
     after his egg fell, played his last two cards and died.
@@ -216,6 +240,9 @@ def note_egg_lost_retreat(cur, enemy_rows):
     if len(enemy_rows) != 1 or type(enemy_rows[0].hp) is not int:
         return egg_lost_retreat(cur)        # an unread panel decides nothing
     if enemy_rows[0].hp < EGG_LOST_FINISH_HP:
+        cur.pop('egg_lost_retreat', None)
+        return False
+    if _egg_lost_lethal_card(mem, cur, enemy_rows[0].hp) is not None:
         cur.pop('egg_lost_retreat', None)
         return False
     cur['egg_lost_retreat'] = lost
