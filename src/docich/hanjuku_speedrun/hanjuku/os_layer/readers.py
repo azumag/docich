@@ -1195,17 +1195,34 @@ def _card_with_hidden_stock(row):
     the panel under the counts of the first two rows. The whole list was refused
     and no sortie left that castle for months. The name is still whole there;
     depleted cards are not listed, so the row proves one copy or more.
+
+    The same castle can also cover the last glyph of a name (g1874 2026-12-27
+    01:06:50: フットバース was read as フットバー with x=200 UNKNOWN). Accept a
+    visible prefix only when it identifies exactly one card name and every
+    remaining glyph cell of that name is UNKNOWN.
     """
     row = tuple(row)
-    while row and (row[-1][1] == UNKNOWN or (row[-1][0] >= 224 and row[-1][1].isdigit())):
-        row = row[:-1]
-    name = ''.join(ch for _, ch in row)
-    if name not in ALL_CARD_NAMES or tuple(x for x, _ in row) != tuple(
-            160 + 8 * i for i in range(len(name))):
+    cells = dict(row)
+    trimmed = row
+    while trimmed and (trimmed[-1][1] == UNKNOWN or (trimmed[-1][0] >= 224 and trimmed[-1][1].isdigit())):
+        trimmed = trimmed[:-1]
+    name = ''.join(ch for _, ch in trimmed)
+    if tuple(x for x, _ in trimmed) != tuple(160 + 8 * i for i in range(len(name))):
         return None
-    if any(other != name and other.startswith(name) for other in ALL_CARD_NAMES):
+    if name in ALL_CARD_NAMES:
+        if any(other != name and other.startswith(name) for other in ALL_CARD_NAMES):
+            return None
+        return name
+    if len(name) < 4:
         return None
-    return name
+    matches = [other for other in ALL_CARD_NAMES if other.startswith(name)]
+    if len(matches) != 1:
+        return None
+    full = matches[0]
+    for index in range(len(name), len(full)):
+        if cells.get(160 + 8 * index) != UNKNOWN:
+            return None
+    return full
 
 
 def _measured_card_select(screen, frame=None, hidden_counts=False):
