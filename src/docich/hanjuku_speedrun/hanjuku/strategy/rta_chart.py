@@ -577,6 +577,7 @@ def hands_off(mem, order) -> bool:
                          and (order.get('source') == hidden_army(mem)
                               or reads_stops(mem) and str(order.get('note') or '').endswith(ARRIVAL_NOTE))))
     return (order.get('purpose') == 'move' and param(mem, 'hold_moves', False)
+            and order.get('hero_hub_move') is not True      # his move to the hub is the plan itself
             and not ((mem.get('chapter') or 0) >= FOLLOW_FROM
                      and str(order.get('note') or '').startswith('チャート')))
 
