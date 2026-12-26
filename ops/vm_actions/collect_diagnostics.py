@@ -13187,6 +13187,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2396-speedrun-legacy-withdrawn-march",
             "hanjuku-chart-v2397-speedrun-urgent-arrival-probe",
             "hanjuku-chart-v2398-speedrun-duel-guard-concert",
+            "hanjuku-chart-v2399-speedrun-duel-concert-settle40",
             "hanjuku-chart-v2176-recall-arrival-read",
             "hanjuku-chart-v2175-zero-power-skills",
             "hanjuku-chart-v2159-dark-eggman-melee",
