@@ -37,21 +37,18 @@ def test_unmeasured_chapters_gate_orders_and_unlock_after_castles(chapter, monke
     assert encoded, f'chapter {chapter} must encode orders'
     # Plant a full castle map: every order's source/target must appear.
     planted = {name: (10 + i, 20) for i, name in enumerate(chart.CASTLE_NAMES[chapter])}
-    chart.CASTLES[chapter] = planted
-    try:
-        gated = chart.orders(chapter)
-        assert gated and all(o['source'] in planted and o['target'] in planted for o in gated)
-        assert {o['step'] for o in gated} <= {o['step'] for o in encoded}
-        # Partial map: drop one non-home castle → orders referencing it vanish.
-        drop = next(n for n in planted if n not in (chart.home_castle(chapter),
-                                                    chart.boss_castle(chapter)))
-        partial = {k: v for k, v in planted.items() if k != drop}
-        chart.CASTLES[chapter] = partial
-        still = chart.orders(chapter)
-        assert all(drop not in (o['source'], o['target']) for o in still)
-        assert len(still) < len(encoded)
-    finally:
-        chart.CASTLES.pop(chapter, None)
+    monkeypatch.setitem(chart.CASTLES, chapter, planted)
+    gated = chart.orders(chapter)
+    assert gated and all(o['source'] in planted and o['target'] in planted for o in gated)
+    assert {o['step'] for o in gated} <= {o['step'] for o in encoded}
+    # Partial map: drop one non-home castle → orders referencing it vanish.
+    drop = next(n for n in planted if n not in (chart.home_castle(chapter),
+                                                chart.boss_castle(chapter)))
+    partial = {k: v for k, v in planted.items() if k != drop}
+    monkeypatch.setitem(chart.CASTLES, chapter, partial)
+    still = chart.orders(chapter)
+    assert all(drop not in (o['source'], o['target']) for o in still)
+    assert len(still) < len(encoded)
 
 
 def test_chapter_three_initial_routes_unlock_only_from_measured_castles(monkeypatch):
