@@ -407,6 +407,20 @@ def _gathers(mem, order) -> bool:
     return routes.staging_phase(mem) is not None and order.get('target') != chart.home_castle(chapter)
 
 
+def _relays_back(mem, order) -> bool:
+    """A named general walking up to a front he cannot march on from here.
+
+    Only while a castle is lost: the run is off its chart then, and somebody is
+    always on the road. g1874 2026-12-26 14:01-14:24: アテナ stood at ドンダム,
+    four castles from the fighting, while single armies fought for グリン.
+    """
+    # The plan keeps the note of an order, not the planner's ``interim_relay``.
+    front = re.match(r'暫定: (.+)への中継として.+へ移動$', str(order.get('note') or ''))
+    return (front is not None and not chart.is_boss_castle(front.group(1))
+            and order.get('purpose') == 'move' and order.get('source_probe') is not True
+            and order.get('general') != chart_adjust.PROBE_GENERAL and bool(mem.get('lost')) and mem.get('rta_boss_open') != mem.get('chapter'))
+
+
 def _march_ended(mem, castle) -> bool:
     """A march on this castle has had its time, and the castle is ours.
 
@@ -432,7 +446,7 @@ def hands_off(mem, order) -> bool:
         # g1841 04:26-04:57 2026-12-25: 主人公 stood at ハヤク while タオ and
         # サヌト fell, his move refused as long as any army was on the road.
         return False
-    if _gathers(mem, order):
+    if _gathers(mem, order) or _relays_back(mem, order):
         return False
     status = ((mem.get('plan') or {}).get('orders') or {}).get(order.get('step'))
     check = (order.get('roster_probe') is True or status == 'launched_unconfirmed'
@@ -1126,6 +1140,24 @@ def hero_follows(mem) -> bool:
     return len(set(there) - _away(mem) - {chart.HERO}) >= want
 
 
+def _stand_ins(mem, candidates, garrison, stay, used) -> dict:
+    """A relay planned for a general who stays, given to the one beside him.
+
+    The planner names the first general of the list, and a stay-put name dropped
+    the walk itself (g1874 2026-12-26 14:24: ヴィーナス named, アテナ idle).
+    """
+    taken, out = {*used, *(o.get('general') for o in candidates.values())}, {}
+    for key, order in candidates.items():
+        if order.get('general') in stay and _relays_back(mem, order):
+            name = next((g for g in garrison.get(order.get('source')) or ()
+                         if g not in stay and g not in taken and not kept(g)), None)
+            if name is not None:
+                taken.add(name)
+                order = {**order, 'general': name}
+        out[key] = order
+    return out
+
+
 def _hero_move(mem, garrison, owned):
     """The hero's own order to the hub, in front of everything else."""
     from docich.hanjuku_speedrun.hanjuku.strategy import routes
@@ -1285,6 +1317,7 @@ def arrange(mem, candidates, request) -> dict:
     hero = _hero_move(mem, garrison, owned)
     if hero is not None:
         sends.insert(0, hero)
+    candidates = _stand_ins(mem, candidates, garrison, stay, used)
     rest = [o for o in candidates.values()
             if o.get('general') not in used and not kept(o.get('general'))
             # The first chapter's chart is measured as a whole; elsewhere the
