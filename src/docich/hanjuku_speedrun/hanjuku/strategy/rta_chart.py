@@ -828,12 +828,16 @@ def _castle_kit(mem, cards, general, target=None):
     spare = [card for card in CASTLE_FILLERS if card not in kit and (held.get(card) or 0) > 0
              and reference.card_carry_allowed(card, general)]
     filled = [*kit, *spare[:max(0, CARRY_SLOTS - len(kit))]]
-    if filled or not cards:
+    if not cards:
         return filled
-    # The written and filler cards are all absent from the ledger, but other
-    # egg-safe stock may be held (partial census or a restock). A chart rule
-    # order is fixed_kit at launch and would otherwise skip auto-carry and
-    # march with no cards (g1874 2026-12-26 ch8 Artemis to しまばら).
+    if len(filled) >= CARRY_SLOTS:
+        return filled
+    # The written and filler cards are all absent from the ledger, or do not
+    # fill every slot, but other egg-safe stock may be held (partial census or
+    # a restock). A chart rule order is fixed_kit at launch and would otherwise
+    # skip auto-carry and march with no cards (g1874 2026-12-26 ch8 Artemis to
+    # しまばら), or leave slots empty after one filler (g1874 2026-12-27 ch8
+    # Sugar had only ミックミー and met ブリオッシュ with nothing left).
     usable = [(card, count) for card, count in held.items()
               if type(count) is int and count > 0
               and card not in reference.BOSS_ONLY_CARDS
@@ -841,9 +845,14 @@ def _castle_kit(mem, cards, general, target=None):
               and reference.card_carry_allowed(card, general)]
     safe = [(card, count) for card, count in usable
             if (reference.CARDS.get(card) or {}).get('egg_drop') == 0]
-    ranked = sorted(safe or usable, key=lambda row: (-row[1], row[0]))
-    out, total = [], 0
+    # Once the charted cards/fillers have taken slots, only egg-safe cards
+    # fill the rest; the broader fallback is for a completely empty kit.
+    ranked = sorted(safe if filled else (safe or usable), key=lambda row: (-row[1], row[0]))
+    out = list(filled)
+    total = sum(reference.ALL_CARD_IDS.get(card, 0) for card in out)
     for card, _count in ranked:
+        if card in out:
+            continue
         card_id = reference.ALL_CARD_IDS.get(card)
         if (len(out) >= CARRY_SLOTS or card_id is None
                 or total + card_id >= reference.ENEMY_EGG_CARD_ID_SUM):
