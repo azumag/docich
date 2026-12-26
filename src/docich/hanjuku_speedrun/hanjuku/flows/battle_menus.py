@@ -22,7 +22,7 @@ from docich.hanjuku_speedrun.hanjuku.state.regions import plan as _plan_region
 from docich.hanjuku_speedrun.hanjuku.flows import egg_bait
 from docich.hanjuku_speedrun.hanjuku.flows.battle import _card_battle_reading, _card_gate_close, _egg_available_unused, _hero_retreat_open, _remember_general_for_summon, consume_boss_entry_hold
 from docich.hanjuku_speedrun.hanjuku.judgment.battle import BEHIND_EGG_RATIO_TENTHS, CARD_ANNOUNCE_LIMIT, CARD_LIST_CURSOR_LIMIT, CARD_SPEND_ATTEMPT_LIMIT, _card_refusal_retired, _card_selection_copy_entries, _card_spend_attempts, _note_card_spend_attempt, OKUNOTE_MAX_SELF_DAMAGE, SURVIVAL_CARDS, _available_rare_tactic, _battle_labels, _card_actor_labels, _begin_card_flow, _book_card_spent, _card_damage_context, _card_miss_evidence, _card_usable_here, _confirm_card_effect, _note_card_flow_event, _note_angel_used, _note_card_used, _behind, _boss_battle, _boss_tactics_allowed, _card_advantage_conservation, _card_damage_gate, _card_damage_key, _card_gate_alternatives, _card_gate_choice, _card_gate_refused, _card_menu_open_retry_step, _card_menu_open_transition_active, _read_kit_menu_open_retry_step, _read_kit_menu_open_transition_active, _card_use_unclassified, _command_open_wait, COMMAND_OPEN_CONFIRM_SECONDS, COMMAND_OPEN_CRITICAL_RETRY_SECONDS, COMMAND_OPEN_RETRY, _confirmed_carried_kit, _critical_safe_card, _release_interrupted_card_flow, _measured_boss_kit, _remember_egg_preempted_card, DEFENDER_EGG_OPEN_LIMIT, DEFENDER_SUMMON_SCROLL_LIMIT, DEFENSE_MENU_READ_LIMIT, EGG_WALL_DAMAGE, SUMMON_OKUNOTE_LOW_HP_LIMIT, SUMMON_SCROLL_BATCH, _critical_survival_needed, _defender_egg_window, _defender_last_resort, _defender_summon_preempt, _defender_summon_last_resort, _defense_kit_read_unread, _egg_drop_trace, EGG_CAPTURE_CARDS, EGG_LETHAL_CARDS, _egg_capture_card, _egg_lethal_card, _egg_lethal_flow, _kit_has_no_dropper, _egg_attempt_spent, _egg_before_retreat, _egg_rescue_pending, _egg_drop_evidence, _hero_retreat_needed, _is_hero_general, _hold_melee_egg, _melee_balance, _retreat_cards_to_spend, _retreat_immediate_loss, _retreat_remaining_cards, _healthy_melee_margin_evidence, _melee_ahead_eggless, _melee_continuation_evidence, _monster_only_eggless_card_allowed, _melee_not_losing_for_okunote, _melee_winning_for_okunote, OKUNOTE_LAST_STAND_DRAWS, okunote_last_stand, okunote_summon_draws_spent, okunote_place_possible, _stale_army_melee_hold, _single_digit_eggless_melee_finish, _summon_low_hp_safe_for_attack, _copycat_egg_hold, _thought_zero_egg_conservation, _command_open_dying_egg, _dying_with_egg, halving_cards_first, _unhurt_with_cards, _migrate_card_evidence, _one_hit_lethal, _hp1_resource_hold, _own_egg_empty, _own_egg_needed, _own_egg_positive, _survival_needed, _survival_state, _watch_card_melee, _watch_egg_drop, _wounded_summoner, _summoner_return_risk, _rescue_rearm
-from docich.hanjuku_speedrun.hanjuku.judgment.retreat import retreat_allowed_general
+from docich.hanjuku_speedrun.hanjuku.judgment.retreat import egg_lost_retreat, note_egg_lost_retreat, retreat_allowed_general
 from docich.hanjuku_speedrun.hanjuku.judgment.events import BALLOON_FINCH_MAX_HP, _MONSTER_DISPLAY_ALIASES, _MONSTER_SKILLS, _monster_effectful, _monster_heal, _monster_owner, _monster_damage_second, _monster_damage_first, _monster_chikyu_choice, _self_destruct_choice, _is_monster_opponent, _monster_lampkin_choice, _lampkin_menu, _lampkin_forced_kind, _monster_attack_policy_default, _monster_menu_attackless, _monster_status_repeat_slots
 from docich.hanjuku_speedrun.hanjuku.judgment.balloon import balloon_assessment, balloon_command_selected
 from docich.hanjuku_speedrun.hanjuku.judgment.akematsu import akematsu_assessment, akematsu_command_selected
@@ -1259,9 +1259,15 @@ def _retreat_hidden_row_move(screen, flow):
     """
     if screen.kind not in ('battle_menu', 'egg_battle_menu'):
         return None
-    if screen.menu_cursor not in (176, 192, 196, 208, 212) or not _human_menu_column(screen):
-        return None
     labels = {word for _, _, word in _options(screen)}
+    # The cursor on a grey たまごをつかう row reads as none. One down from the
+    # second row is the only way there, and たいきゃく is two rows further
+    # (emulator 2026-12-26: all eight summon retreats gave up here and died).
+    on_grey_egg = (screen.menu_cursor is None and flow.get('scroll_cursor') == 192
+                   and {'こうげき', 'もうこうげき'} <= labels)
+    if (not on_grey_egg and screen.menu_cursor not in (176, 192, 196, 208, 212)
+            or not _human_menu_column(screen)):
+        return None
     if not labels or labels.intersection({'おくのて'}):
         return None
     commands = {'こうげき', 'もうこうげき', 'たまごをつかう', 'きりふだ'}
@@ -1322,10 +1328,11 @@ def _hero_retreat_menu(screen, mem, cur):
         return None
     if _egg_rescue_pending(cur):
         return []
-    if ('きりふだ' in labels
+    leaving = egg_lost_retreat(cur)   # the owner's order: no card or egg detour
+    if (not leaving and 'きりふだ' in labels
             and _critical_safe_card(mem, cur, cur.get('survival') or {}, for_retreat=True)):
         return _survival_menu(screen, mem, cur)
-    if (_single_digit_eggless_melee_finish(mem, cur) is None
+    if (not leaving and _single_digit_eggless_melee_finish(mem, cur) is None
             and _egg_before_retreat(mem, cur, menu=True)
             and ('たまごをつかう' in labels or _white_egg_available(screen))):
         interrupted_card = cur.get('card_flow') or {}
@@ -1349,7 +1356,8 @@ def _hero_retreat_menu(screen, mem, cur):
         _card_use_unclassified(mem, cur, '実使用告知がないまま戦闘メニューへ戻ったため未分類として保持')
     else:
         cur['card_flow'] = None
-    if not summon_plain_box and not _retreat_immediate_loss(cur) and _retreat_cards_to_spend(cur):
+    if (not leaving and not summon_plain_box and not _retreat_immediate_loss(cur)
+            and _retreat_cards_to_spend(cur)):
         return _survival_menu(screen, mem, cur)
     if flow.get('selected'):
         flow['wait'] = flow.get('wait', 0) + 1
@@ -1418,6 +1426,7 @@ def _hero_retreat_menu(screen, mem, cur):
             general=cur.get('ally'), enemy=cur.get('enemy'),
             castle=cur.get('castle'), side=cur.get('side'), choice='たいきゃく',
             observed_metric={'ally_hp': cur.get('ally_hp'), 'enemy_hp': cur.get('enemy_hp'),
+                             'egg_lost_retreat': leaving,
                              'egg_uses': (mem.get('egg_uses') or {}).get(cur.get('ally')),
                              'egg_uses_source': 'ledger',
                              'egg_selected': max(int(cur.get('egg_selected') or 0),
@@ -5934,6 +5943,10 @@ def egg_battle_step(screen: Screen, mem):
                and (r.name in chart.BOSSES.values() or reference.is_boss_target(r.name))
                for r in enemy_rows)
     )
+    if isinstance(mem.get('battle'), dict) and note_egg_lost_retreat(battle, enemy_rows):
+        retreat = _hero_retreat_menu(screen, mem, battle)
+        if retreat is not None:
+            return retreat
     # Owner 2026-11-24: 相手がゾンビなら卵を使わず白兵で対処する。HP比や
     # 経験則より優先するが、実画面で敵召喚獣が1体だけ読めて名前が一致した
     # ときだけ適用する (未知・複数・未読の敵へは広げない)。

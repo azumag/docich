@@ -193,6 +193,33 @@ def _hopeless_attack_melee(cur, balance):
             and ours > 0 and theirs >= HOPELESS_MELEE_RATIO * ours)
 
 
+# Owner 2026-12-26: ゼウス leaves as soon as his own egg has lost, cards or not.
+LEAVES_AFTER_EGG = frozenset({'ゼウス'})
+EGG_LOST_FINISH_HP = 10     # a summon below this falls to one ordinary attack
+
+
+def note_egg_lost_retreat(cur, enemy_rows):
+    """Latch the owner's retreat once the egg is gone and its enemy still stands.
+
+    g1874 2026-12-26 12:34:39: ゼウス 85/85 stood before クイーン's ヒュドラ 396
+    after his egg fell, played his last two cards and died.
+    """
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    if (rta_chart.enabled() and cur.get('ally') in LEAVES_AFTER_EGG
+            and cur.get('ally_egg_lost') is True and cur.get('side') == 'attack'
+            and not cur.get('event_duel') and len(enemy_rows) == 1
+            and type(enemy_rows[0].hp) is int and enemy_rows[0].hp >= EGG_LOST_FINISH_HP):
+        cur['egg_lost_retreat'] = True
+        return True
+    cur.pop('egg_lost_retreat', None)
+    return False
+
+
+def egg_lost_retreat(cur):
+    """The latch above; a new egg on the field ends it."""
+    return cur.get('egg_lost_retreat') is True and cur.get('ally_egg_lost') is True
+
+
 def _result(cur, profile, needed, reason, *, active=False, hp_floor=None, percent=None):
     # A fresh assessment is diagnostic state, never a cached permission.
     # All values are bounded policy labels/numbers; no new input/log channel.
@@ -209,6 +236,8 @@ def retreat_needed(cur):
     from docich.hanjuku_speedrun.hanjuku.judgment import battle as rules
 
     profile = retreat_profile(cur)
+    if egg_lost_retreat(cur):
+        return _result(cur, profile, True, 'own_egg_lost', active=True)
     baseline = rules._default_retreat_needed(cur)
     if _hopeless_attack_melee(cur, rules._melee_balance(cur)):
         return _result(cur, profile, True, 'hopeless_attack_melee', active=True)
