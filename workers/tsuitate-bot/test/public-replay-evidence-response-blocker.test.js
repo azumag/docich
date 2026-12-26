@@ -38,7 +38,7 @@ const state = {
 };
 
 test("v27 keeps capture-evidence occupancy consistent in check responses", () => {
-  assert.equal(BRAIN_VERSION, "tsuitate-brain-v47");
+  assert.equal(BRAIN_VERSION, "tsuitate-brain-v48");
   const choice = chooseMove(state, { profile, seed: "fixture:40" });
   assert.equal(choice.usi, "5a6a");
   assert.equal(choice.features.kingMove, 1);

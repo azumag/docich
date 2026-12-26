@@ -31,7 +31,7 @@ const state = {
 };
 
 test("v30 does not force a low-coverage capture-evidence response ahead of other responses", () => {
-  assert.equal(BRAIN_VERSION, "tsuitate-brain-v47");
+  assert.equal(BRAIN_VERSION, "tsuitate-brain-v48");
   const choice = chooseMove(state, { profile, seed: "fixture:48", recentMoves: [], pastFoulMoves: [] });
   assert.equal(choice.usi, "8b6b");
   assert.notEqual(choice.usi, "5b5c");

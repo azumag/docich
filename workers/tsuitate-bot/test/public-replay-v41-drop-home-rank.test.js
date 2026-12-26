@@ -62,7 +62,7 @@ const recentMoves = [
 const pastFoulMoves = ["5g5h", "6i7i", "6i7h", "6h7i", "G*4i", "G*7h"];
 
 test("v41 orders an already-selected drop toward the home side", () => {
-  assert.equal(BRAIN_VERSION, "tsuitate-brain-v47");
+  assert.equal(BRAIN_VERSION, "tsuitate-brain-v48");
   const choice = chooseMove(dropHomeRank, {
     profile,
     seed: "fixture:v41-drop-home-rank",

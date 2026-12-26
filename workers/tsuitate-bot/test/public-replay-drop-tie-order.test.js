@@ -34,7 +34,7 @@ const recentMoves = [
 ];
 
 test("v25 breaks an all-drop tie toward the home-side square", () => {
-  assert.equal(BRAIN_VERSION, "tsuitate-brain-v47");
+  assert.equal(BRAIN_VERSION, "tsuitate-brain-v48");
   const choice = chooseMove(state, {
     profile,
     seed: "UJnLMoHoJICP:42",

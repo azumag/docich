@@ -32,7 +32,7 @@ const state = {
 };
 
 test("v30 replaces a coverageless final close response with the evidence-backed king capture", () => {
-  assert.equal(BRAIN_VERSION, "tsuitate-brain-v47");
+  assert.equal(BRAIN_VERSION, "tsuitate-brain-v48");
   const choice = chooseMove(state, { profile, seed: "fixture:81", recentMoves: [], pastFoulMoves: [] });
   assert.equal(choice.usi, "3h4h");
   assert.notEqual(choice.usi, "2g2f");

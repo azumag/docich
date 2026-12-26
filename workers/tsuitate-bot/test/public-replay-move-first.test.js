@@ -25,7 +25,7 @@ const state = {
 };
 
 test("uses king responses first, then a final drop when no king response remains", () => {
-  assert.equal(BRAIN_VERSION, "tsuitate-brain-v47");
+  assert.equal(BRAIN_VERSION, "tsuitate-brain-v48");
   const choice = chooseMove(state, { profile, seed: "fixture:42" });
   assert.equal(choice.usi, "6a7a");
   assert.equal(choice.features.kingMove, 1);
