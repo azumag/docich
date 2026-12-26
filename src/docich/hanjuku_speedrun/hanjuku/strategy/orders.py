@@ -2867,6 +2867,12 @@ def boss_sole_starved(mem) -> bool:
     chapter = mem.get('chapter') or 0
     if not boss_only_phase(mem) or chart.guard_free(chapter):
         return False
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    if rta_chart.active(mem) and rta_chart.marches(mem):
+        # Every castle is down to one because the others march on the boss. The
+        # move waited for them anyway, and the plan was rebuilt around it at
+        # every observation (g1874 2026-12-26 17:06:33).
+        return False
     owned = _owned(mem) & set(chart.castles(chapter) or ())
     if not owned:
         return False
