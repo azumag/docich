@@ -13248,6 +13248,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2402-speedrun-cardless-fixed-kit",
             "hanjuku-chart-v2403-speedrun-boss-egg-retreat-menu",
             "hanjuku-chart-v2405-speedrun-duel-accept-ch8",
+            "hanjuku-chart-v2408-speedrun-preempt-speech-reopen",
             "hanjuku-chart-v2176-recall-arrival-read",
             "hanjuku-chart-v2175-zero-power-skills",
             "hanjuku-chart-v2159-dark-eggman-melee",

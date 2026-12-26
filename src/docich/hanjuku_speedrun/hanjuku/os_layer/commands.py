@@ -663,9 +663,11 @@ def kana_cell(ch):
 
 def _human_menu_open(cur, owner, mem=None):
     pre_b = None
+    pre_speech = None
     if isinstance(cur, dict):
         raw_b = cur.pop('opening_menu_b_issued_at', None)
         pre_tick = cur.pop('opening_menu_b_tick', None)
+        pre_speech = cur.pop('opening_menu_b_speech', None)
         cur_tick = mem.get('tick') if isinstance(mem, dict) else None
         if (type(raw_b) in (int, float)
                 and 0.0 <= time.monotonic() - float(raw_b) <= 5.0
@@ -676,6 +678,8 @@ def _human_menu_open(cur, owner, mem=None):
         cur['command_open_pending'] = {'owner': owner, 'waits': 0,
                                        'issued_at': pre_b if pre_b is not None else time.monotonic(),
                                        'ally_hp': cur.get('ally_hp'), 'enemy_hp': cur.get('enemy_hp')}
+        if pre_b is not None and pre_speech is True:
+            cur['command_open_pending']['speech_after_b'] = True
         if mem is not None:
             _record(mem, 'battle_command_open_requested',
                     ally=cur.get('ally'), enemy=cur.get('enemy'),
