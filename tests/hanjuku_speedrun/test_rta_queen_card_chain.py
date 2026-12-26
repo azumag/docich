@@ -24,7 +24,7 @@ def look(name, selected=('ブラッキー',), ticks=1, **over):
     cur = {'ally': 'ゼウス', 'enemy': 'クイーン', 'castle': 'けっかい', 'side': 'attack',
            'ally_hp': 85, 'enemy_hp': 70, 'start_ally_hp': 85, 'start_enemy_hp': 70,
            'rta_chain': list(CHAIN), 'rta_tries': {card: 1 for card in selected},
-           'cards_selected': list(selected),
+           'cards_selected': list(selected), 'card_evidence_version': 1,
            'card_flow': {'card': selected[-1], 'stage': 'announce', 'selection_planned': True,
                          'announce_ticks': ticks, 'names_at_select': list(CHAIN), 'note': '',
                          'tactic_id': f'rta:クイーン:{selected[-1]}'}, **over}
