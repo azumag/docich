@@ -3127,6 +3127,20 @@ def _card_row_walk(flow, screen, ticks):
     return [pad('a')]
 
 
+def _card_put_him_in_a_plain_box(cur, flow, labels) -> bool:
+    """The turn came back after a boss-fight card with a box that has no list.
+
+    g1874 2026-12-26 17:41:18: ダイチスイム brought the soldiers and put リースリング
+    in ナチュラルハイ!, whose box is こうげき / たいきゃく only. The proof of the
+    card was looked for in a list that box cannot open, for 8 s.
+    """
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    return bool(rta_chart.enabled() and _boss_battle(cur) and isinstance(flow, dict)
+                and flow.get('stage') == 'announce' and flow.get('selection_planned') is True
+                and {'こうげき', 'たいきゃく'} <= labels
+                and not labels & {'おくのて', 'たまごをつかう', 'きりふだ', 'もうこうげき'})
+
+
 def battle_menu_step(screen: Screen, mem):
     _migrate_card_evidence(mem)
     cur = mem.get('battle') or {}
@@ -3140,6 +3154,12 @@ def battle_menu_step(screen: Screen, mem):
     if rta_battle.chain_goes_on(mem, cur):
         rta_battle.reopen_in_box(cur)
     _labels = {word for _, _, word in _options(screen)}
+    if _card_put_him_in_a_plain_box(cur, flow, _labels):
+        _confirm_card_effect(mem, cur, flow,
+                             observed={'evidence': 'plain_command_box_after_card', 'labels': sorted(_labels)},
+                             expected='札を使った後の手番に戻ること',
+                             reason='札を選んだ後の欄がこうげき・たいきゃくだけになったため、一覧を探さず使用済みとする')
+        flow = cur.get('card_flow')
     # A measured five-item scroll owns this box even before the B fallback:
     # its きりふだ/たいきゃく-only bottom page is not a modal overlay.  An
     # active card flow still owns the menu, and a usable carried card keeps
