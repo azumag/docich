@@ -204,7 +204,8 @@ trap 'docich_poll_trap _request_reload USR1' USR1
 # --- 多重起動防止 ---
 if [ -f "$PID_FILE" ]; then
 	old_pid=$(cat "$PID_FILE" 2>/dev/null)
-	if _pid_alive "$old_pid"; then
+	# The supervisor records our PID before we get here; that is not a rival.
+	if [ "$old_pid" != "$$" ] && _pid_alive "$old_pid"; then
 		_log "already running (PID=$old_pid) -> no-op"
 		exit 0
 	fi
