@@ -30,6 +30,12 @@ class DiagnosticsHeadroomMonitorContractTest(unittest.TestCase):
         self.assertIn("WARN_PERCENT: '80'", self.text)
         self.assertIn("percent >= warn", self.text)
 
+    def test_alerts_when_the_drop_cascade_hides_saturation(self):
+        # #8446: the cascade pins the byte usage just under WARN_PERCENT.
+        self.assertIn("WARN_SHED_SECTIONS: '30'", self.text)
+        self.assertIn("or len(shed) >= int(sys.argv[3])", self.text)
+        self.assertIn("- shed_sections: ${SHED_COUNT} (${SHED_SECTIONS:-none})", self.text)
+
     def test_alert_includes_the_validated_section_breakdown(self):
         self.assertIn("SECTION_BYTES_SUMMARY: ${{ steps.diagnostics.outputs.section_bytes_summary }}", self.text)
         self.assertGreaterEqual(self.text.count("- section_bytes: ${SECTION_BYTES_SUMMARY:-unavailable}"), 2)
@@ -113,6 +119,21 @@ class DiagnosticsHeadroomSummaryTest(unittest.TestCase):
             if line.startswith("  - section_")
         ]
         self.assertEqual(len(section_rows), 32)
+
+    def test_shed_sections_counts_only_hard_ceiling_drops(self):
+        omitted = {"status": "output_omitted", "reason": "hard_ceiling"}
+        self.assertEqual(_HEADROOM.shed_sections({"diagnostics": {
+            "workers": omitted,
+            "corners": {**omitted, "game_switch": {"present": True}},
+            "bad\nname": omitted,
+            "stream_title_attempts": {"status": "output_omitted",
+                                      "reason": "headroom_compact"},
+            "storage_breakdown": {"version": 2, "detail_omitted": "hard_ceiling"},
+            "ai": {"attempts_15m": 1}, "status": "ok",
+        }}), ["?", "corners", "workers"])
+        for document in (None, {}, {"diagnostics": None}, {"diagnostics": []}):
+            with self.subTest(document=document):
+                self.assertEqual(_HEADROOM.shed_sections(document), [])
 
     def test_unserializable_section_is_zeroed(self):
         compact, _ = _HEADROOM.summarize_section_bytes({

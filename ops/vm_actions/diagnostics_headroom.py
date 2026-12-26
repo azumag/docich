@@ -17,6 +17,23 @@ def _safe_bytes(value):
     return 0
 
 
+def shed_sections(document):
+    """Return the names of the sections the collector dropped to fit its budget.
+
+    The collector's drop cascade pins the envelope just under the size alert, so
+    a saturated envelope looks healthy by bytes alone while most of its evidence
+    is gone (#8446). Only validated names are returned.
+    """
+    diagnostics = document.get("diagnostics") if isinstance(document, dict) else None
+    if not isinstance(diagnostics, dict):
+        return []
+    return sorted(
+        name if isinstance(name, str) and _SECTION_NAME.fullmatch(name) else "?"
+        for name, value in diagnostics.items()
+        if isinstance(value, dict) and value.get("status") == "output_omitted"
+        and value.get("reason") == "hard_ceiling")
+
+
 def summarize_section_bytes(document):
     """Return up to 32 largest gateway-visible sections, without their values.
 
