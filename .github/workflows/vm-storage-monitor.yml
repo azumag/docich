@@ -215,6 +215,12 @@ jobs:
               print('drift_detected=0')
               print('drift_context=tracked_drift_missing=1')
               raise SystemExit(0)
+          if drift.get('status') == 'output_omitted':
+              # Shed to fit the diagnostics budget: not evidence of "no drift".
+              print('available=0')
+              print('drift_detected=0')
+              print('drift_context=tracked_drift_omitted=1')
+              raise SystemExit(0)
           keys=('parent_tracked_dirty', 'owned_submodule_head_mismatch',
                 'owned_submodule_tracked_dirty', 'owned_submodule_missing_or_invalid',
                 'scan_complete', 'unknown')
@@ -482,13 +488,17 @@ jobs:
           status = oauth.get('status')
           if not isinstance(status, str):
               status = 'unknown'
-          alert = 1 if status not in {'ok', 'not_configured', 'unknown'} else 0
-          print('available=1')
+          # Not observed: the collector shed this section to fit its budget, or
+          # the status record was unreadable. Neither opens nor closes an alert.
+          observed = status not in {'unknown', 'output_omitted'}
+          alert = 1 if observed and status not in {'ok', 'not_configured'} else 0
+          print(f'available={int(observed)}')
           print(f'alert={alert}')
           print(f'status={status}')
           PY
 
       - name: Update deduplicated Twitch OAuth alert
+        if: ${{ steps.twitch_oauth.outputs.available == '1' }}
         env:
           TWITCH_OAUTH_ALERT: ${{ steps.twitch_oauth.outputs.alert }}
           TWITCH_OAUTH_STATUS: ${{ steps.twitch_oauth.outputs.status }}
@@ -555,13 +565,17 @@ jobs:
           status = oauth.get('status')
           if not isinstance(status, str):
               status = 'unknown'
-          alert = 1 if status not in {'ok', 'not_configured', 'unknown'} else 0
-          print('available=1')
+          # Not observed: the collector shed this section to fit its budget, or
+          # the status record was unreadable. Neither opens nor closes an alert.
+          observed = status not in {'unknown', 'output_omitted'}
+          alert = 1 if observed and status not in {'ok', 'not_configured'} else 0
+          print(f'available={int(observed)}')
           print(f'alert={alert}')
           print(f'status={status}')
           PY
 
       - name: Update deduplicated Kick OAuth alert
+        if: ${{ steps.kick_oauth.outputs.available == '1' }}
         env:
           KICK_OAUTH_ALERT: ${{ steps.kick_oauth.outputs.alert }}
           KICK_OAUTH_STATUS: ${{ steps.kick_oauth.outputs.status }}

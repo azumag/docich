@@ -1530,7 +1530,10 @@ expiryを保持しないため、nullを失効と解釈しない。未来のchec
 login、token、secret、認可URL、任意文字列・pathは出力しない。OAuth moduleの操作や外部API、
 認証ファイル、unit照会・設定、通知、全体severityは変更しない。#2636のdiagnostics投影のみで、
 owner通知・連続一時障害の実失効判定・本番受入は別途残る。出力は1KiB未満、既存の56KiB
-hard ceilingを維持し、極端な過大envelopeでは既存のoutput_omitted規則に従う。
+hard ceilingを維持する。`twitch_oauth` / `kick_oauth` / `tracked_drift` は
+`vm-storage-monitor.yml` がアラートIssueの起票・クローズに使うため `_HARD_KEEP` とし、
+hard ceilingでも省略しない（#8440/#8441）。監視側は `output_omitted` とOAuthの `unknown` を
+「未観測」として扱い、アラートを新しく開かず、既存のアラートも閉じない。
 
 ## OpenCode retention health
 

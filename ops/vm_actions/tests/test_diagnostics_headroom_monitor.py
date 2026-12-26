@@ -224,6 +224,8 @@ class DiagnosticsEnvelopeBudgetInvariantTest(unittest.TestCase):
         self.assertIn("severity_triggers", hard_keep)
         self.assertIn("opencode_retention", hard_keep)
         self.assertIn("opencode_session_file", hard_keep)
+        # vm-storage-monitor.yml opens and closes alerts from these (#8440, #8441).
+        self.assertLessEqual({"twitch_oauth", "kick_oauth", "tracked_drift"}, hard_keep)
         self.assertEqual(col["_HARD_DROP_ORDER"][0], "corners")
         self.assertEqual(col["_HARD_DROP_ORDER"][-1], "host_metrics")
 
