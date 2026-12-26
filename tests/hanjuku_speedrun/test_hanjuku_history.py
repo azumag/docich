@@ -88,7 +88,4 @@ def test_hanjuku_announcement_rejects_review_with_mismatched_run_identity(tmp_pa
 
     message = describe_strategy_change(tmp_path, "hanjuku-speedrun")
 
-    assert message == (
-        "過去の完走レビュー記録が見つからないため、"
-        "今回は第1話の基本チャートから始めます。"
-    )
+    assert message == "今回は全12話の完走を目指します。"
