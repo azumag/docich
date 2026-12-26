@@ -470,6 +470,11 @@ class ScanSysTmpTestArtifactsTest(unittest.TestCase):
             self.assertEqual(summary['seen_count'], 5)
             self.assertEqual(summary['pre_reference_candidate_count'], 1)
             self.assertEqual(summary['reject_not_idle_count'], 1)
+            self.assertEqual(summary['reject_not_idle_root_count'], 0)
+            self.assertEqual(summary['reject_not_idle_descendant_count'], 1)
+            self.assertEqual(summary['first_not_idle_probe_age_1d_3d_count'], 1)
+            self.assertEqual(summary['first_not_idle_probe_age_lt1h_count'], 0)
+            self.assertEqual(summary['first_not_idle_probe_age_future_count'], 0)
             self.assertEqual(summary['reject_git_present_count'], 1)
             self.assertEqual(summary['reject_hardlink_count'], 1)
             self.assertEqual(summary['reject_type_count'], 1)
@@ -479,6 +484,33 @@ class ScanSysTmpTestArtifactsTest(unittest.TestCase):
             for path in (idle, not_idle, checkout, hardlinked, symlink):
                 self.assertNotIn(str(path), rendered)
                 self.assertNotIn(path.name, rendered)
+
+    def test_tsuitate_work_gate_summary_splits_root_and_descendant_idle_probes(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            recent_root = root / 'tsuitate-recent-root'
+            future_child = root / 'tsuitate-future-child'
+            for directory in (recent_root, future_child):
+                directory.mkdir()
+                child = directory / 'result.json'
+                child.write_text('x')
+                age(child, 4)
+                age(directory, 4)
+            os.utime(recent_root, None)
+            future_stamp = time.time() + 3600
+            os.utime(future_child / 'result.json', (future_stamp, future_stamp))
+
+            summary = scanner.summarize_tsuitate_work_gate(root, os.geteuid())
+
+            self.assertTrue(summary['scan_complete'])
+            self.assertEqual(summary['seen_count'], 2)
+            self.assertEqual(summary['reject_not_idle_count'], 2)
+            self.assertEqual(summary['reject_not_idle_root_count'], 1)
+            self.assertEqual(summary['reject_not_idle_descendant_count'], 1)
+            self.assertEqual(summary['first_not_idle_probe_age_lt1h_count'], 1)
+            self.assertEqual(summary['first_not_idle_probe_age_future_count'], 1)
+            self.assertEqual(summary['first_not_idle_probe_age_1h_1d_count'], 0)
+            self.assertEqual(summary['first_not_idle_probe_age_1d_3d_count'], 0)
 
 
     def test_tsuitate_work_gate_summary_marks_oversized_tree_scan_incomplete(self):
