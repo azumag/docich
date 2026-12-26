@@ -9256,3 +9256,39 @@ def test_live_toml_beyond_the_cap_falls_back_safely(tmp_path):
     with mock.patch.object(module, "PROD_ROOT", prod):
         assert module._program_state_dir() == prod / "run-soren-live"
         assert module._rotation_policy() == (None, None)
+
+
+def test_soren_landing_residual_samples_use_fixed_encoded_rotating_window():
+    module = load_collector()
+    stats = {"n": 1, "mean": 0.0, "median": 0.0, "p90": 0.0, "max": 0.0}
+    row = [-0.653, -2.31, 11, 1.216, 2.557, 1.347, False, 27]
+    payload = {
+        "overall": {"collider": dict(stats)},
+        "pairs": 61,
+        "sample_fields": list(module.SOREN_RESIDUAL_SAMPLE_FIELDS),
+        "sample_rows": [list(row) for _ in range(61)],
+    }
+    output = module._project_soren_landing_residuals(payload, now=600)
+    assert output["sample_rows_total"] == 61
+    assert output["sample_window_count"] == 2
+    assert output["sample_window_index"] == 1
+    assert output["sample_row_start"] == 60
+    assert output["sample_row_count"] == 1
+    encoded = output["sample_rows_encoded"]
+    assert len(encoded) == module.SOREN_RESIDUAL_SAMPLE_ROW_CHARS
+    assert not re.search(r"[0-9]", encoded)
+    assert encoded.startswith("nAAGFnACDBBBABCC")
+
+
+def test_soren_landing_residual_malformed_sample_rows_do_not_poison_aggregate():
+    module = load_collector()
+    stats = {"n": 1, "mean": 0.0, "median": 0.0, "p90": 0.0, "max": 0.0}
+    output = module._project_soren_landing_residuals({
+        "overall": {"collider": dict(stats)},
+        "pairs": 1,
+        "sample_fields": list(module.SOREN_RESIDUAL_SAMPLE_FIELDS),
+        "sample_rows": [["PRIVATE-SAMPLE"]],
+    }, now=0)
+    assert output["overall"]["collider"]["n"] == 1
+    assert "sample_rows_encoded" not in output
+    assert "PRIVATE-SAMPLE" not in json.dumps(output)

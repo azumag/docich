@@ -770,6 +770,16 @@ SOREN_RESIDUAL_SKIP_REASONS = frozenset({
     "observation_in_motion",
 })
 SOREN_RESIDUAL_MAX_TYPES = 20
+SOREN_RESIDUAL_SAMPLE_TOTAL = 240
+SOREN_RESIDUAL_SAMPLE_WINDOW_ROWS = 60
+SOREN_RESIDUAL_SAMPLE_MAX_WINDOWS = 4
+SOREN_RESIDUAL_SAMPLE_WINDOW_SECONDS = 600
+SOREN_RESIDUAL_SAMPLE_FIELDS = [
+    "residual", "x", "piece_type", "piece_r", "predicted_landing_y",
+    "support_height_proxy", "fast_drop", "piece_count",
+]
+SOREN_RESIDUAL_SAMPLE_ROW_CHARS = 30
+SOREN_RESIDUAL_DIGIT_ENCODE = str.maketrans("0123456789", "ABCDEFGHIJ")
 
 
 def _read_jsonl_tail_lines(path, max_bytes, max_lines):
@@ -1315,8 +1325,113 @@ def _project_soren_residual_measurements(value, measures):
     return out or None
 
 
-def _project_soren_landing_residuals(data):
-    """Copy only the analyzer's fixed numeric distribution; never samples."""
+def _soren_residual_sample_number(value, minimum, maximum):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        number = float(value)
+    except (OverflowError, ValueError, TypeError):
+        return None
+    if not math.isfinite(number) or not minimum <= number <= maximum:
+        return None
+    return number
+
+
+def _soren_residual_encode_centi(value, signed=True):
+    scaled = int(round(float(value) * 100))
+    if signed:
+        sign = "p" if scaled >= 0 else "n"
+        return sign + f"{abs(scaled):04d}".translate(SOREN_RESIDUAL_DIGIT_ENCODE)
+    return f"{scaled:04d}".translate(SOREN_RESIDUAL_DIGIT_ENCODE)
+
+
+def _soren_residual_encode_sample_row(row):
+    """Encode one fixed numeric sample row as fixed-width redaction-safe text.
+
+    Field widths in ``SAMPLE_FIELDS`` order are 5/5/2/4/5/5/1/3 characters:
+    signed centi values carry ``p``/``n`` plus four encoded digits, type and
+    count are fixed unsigned decimal widths, and ``fast_drop`` is 0/1 before
+    digit encoding. The fixed widths make separators unnecessary.
+    """
+    if not isinstance(row, list) or len(row) != len(SOREN_RESIDUAL_SAMPLE_FIELDS):
+        return None
+    residual, x, piece_type, piece_r, predicted_y, support_y, fast_drop, piece_count = row
+    residual = _soren_residual_sample_number(residual, -20.0, 20.0)
+    x = _soren_residual_sample_number(x, -4.0, 4.0)
+    piece_r = _soren_residual_sample_number(piece_r, 0.01, 3.0)
+    predicted_y = _soren_residual_sample_number(predicted_y, -20.0, 20.0)
+    support_y = _soren_residual_sample_number(support_y, -20.0, 20.0)
+    if (
+        residual is None or x is None or piece_r is None
+        or predicted_y is None or support_y is None
+        or type(piece_type) is not int or not 1 <= piece_type <= 99
+        or type(fast_drop) is not bool
+        or type(piece_count) is not int or not 0 <= piece_count <= 999
+    ):
+        return None
+    encoded = (
+        _soren_residual_encode_centi(residual)
+        + _soren_residual_encode_centi(x)
+        + f"{piece_type:02d}".translate(SOREN_RESIDUAL_DIGIT_ENCODE)
+        + _soren_residual_encode_centi(piece_r, signed=False)
+        + _soren_residual_encode_centi(predicted_y)
+        + _soren_residual_encode_centi(support_y)
+        + ("B" if fast_drop else "A")
+        + f"{piece_count:03d}".translate(SOREN_RESIDUAL_DIGIT_ENCODE)
+    )
+    if len(encoded) != SOREN_RESIDUAL_SAMPLE_ROW_CHARS:
+        return None
+    return encoded
+
+
+def _project_soren_residual_samples(data, now):
+    """Validate newest rows and emit one small rotating encoded window."""
+    if data.get("sample_fields") != SOREN_RESIDUAL_SAMPLE_FIELDS:
+        return None
+    rows = data.get("sample_rows")
+    if not isinstance(rows, list) or len(rows) > 500:
+        return None
+    validated = []
+    for row in rows:
+        encoded = _soren_residual_encode_sample_row(row)
+        if encoded is None:
+            return None
+        validated.append(encoded)
+    total = len(validated)
+    if total == 0:
+        return {
+            "sample_rows_total": 0,
+            "sample_window_count": 0,
+            "sample_window_index": 0,
+            "sample_row_start": 0,
+            "sample_row_count": 0,
+            "sample_rows_encoded": "",
+        }
+    newest = validated[-SOREN_RESIDUAL_SAMPLE_TOTAL:]
+    total = len(newest)
+    window_count = min(
+        SOREN_RESIDUAL_SAMPLE_MAX_WINDOWS,
+        max(1, (total + SOREN_RESIDUAL_SAMPLE_WINDOW_ROWS - 1) // SOREN_RESIDUAL_SAMPLE_WINDOW_ROWS),
+    )
+    try:
+        tick = int(float(now) // SOREN_RESIDUAL_SAMPLE_WINDOW_SECONDS)
+    except (OverflowError, ValueError, TypeError):
+        tick = 0
+    window_index = tick % window_count
+    start = window_index * SOREN_RESIDUAL_SAMPLE_WINDOW_ROWS
+    selected = newest[start:start + SOREN_RESIDUAL_SAMPLE_WINDOW_ROWS]
+    return {
+        "sample_rows_total": total,
+        "sample_window_count": window_count,
+        "sample_window_index": window_index,
+        "sample_row_start": start,
+        "sample_row_count": len(selected),
+        "sample_rows_encoded": "".join(selected),
+    }
+
+
+def _project_soren_landing_residuals(data, now=None):
+    """Copy only the analyzer's fixed numeric distribution and encoded rows."""
     if not isinstance(data, dict):
         return None
     overall = _project_soren_residual_measurements(
@@ -1392,17 +1507,23 @@ def _project_soren_landing_residuals(data):
             result[group_name] = projected_group
         if truncated:
             result[f"{group_name}_truncated"] = True
+    sample_projection = _project_soren_residual_samples(
+        data, time.time() if now is None else now)
+    if sample_projection is not None:
+        result.update(sample_projection)
     return result
 
 
 def _collect_soren_landing_residuals(soren, now):
-    """Run the reviewed residual summarizer and project fixed statistics only.
+    """Run the reviewed residual summarizer and project fixed numeric shape only.
 
-    ``analyze_landing_residuals.py`` reads the local game history and already
-    emits aggregate counts/statistics. The collector treats that output as
-    untrusted input anyway: raw boards, turn ids, sample rows, paths, stderr and
-    any unexpected keys are dropped before diagnostics. The probe is bounded by
-    a short timeout and output cap, and it never writes game or production state.
+    ``analyze_landing_residuals.py`` reads the local game history and emits
+    aggregate statistics plus optional fixed numeric sample rows. The collector
+    treats that output as untrusted input anyway: raw boards, turn ids, object
+    sample rows, paths, stderr and unexpected keys are dropped before
+    diagnostics. Only quantized digit-encoded fixed-width sample windows survive.
+    The probe is bounded by a short timeout and output cap, and it never writes
+    game or production state.
     """
     root = Path(soren)
     script = root / "analyze_landing_residuals.py"
@@ -1424,7 +1545,10 @@ def _collect_soren_landing_residuals(soren, now):
     started = time.monotonic()
     try:
         done = subprocess.run(
-            [sys.executable, str(script), str(history), "--json"],
+            [
+                sys.executable, str(script), str(history), "--json",
+                "--samples", str(SOREN_RESIDUAL_SAMPLE_TOTAL),
+            ],
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL, timeout=SOREN_RESIDUAL_TIMEOUT_SECONDS,
             check=False, cwd="/tmp",
@@ -1453,7 +1577,7 @@ def _collect_soren_landing_residuals(soren, now):
     except (UnicodeError, ValueError):
         result["status"] = "invalid_output"
         return result
-    projected = _project_soren_landing_residuals(raw)
+    projected = _project_soren_landing_residuals(raw, now)
     if projected is None:
         result["status"] = "invalid_output"
         return result
