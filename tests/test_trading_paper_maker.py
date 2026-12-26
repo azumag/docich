@@ -16,6 +16,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from docich.trading import paper as paper_module  # noqa: E402
+from docich.trading.depth import DepthBook, DepthLevel  # noqa: E402
 from docich.trading.ledger import PaperLedger  # noqa: E402
 from docich.trading.market_data import MarketFrame  # noqa: E402
 from docich.trading.models import AllocationDecision, MarketInfo  # noqa: E402
@@ -88,6 +89,40 @@ def test_a_buy_rests_at_the_best_bid_and_reserves_its_notional(g):
         ledger.close()
     summary = _summary(g)
     assert summary["resting_order_count"] == 1 and summary["maker_placed"] == 1
+
+
+def test_a_deep_full_depth_book_still_places_the_maker_order(g):
+    book = DepthBook(
+        "BTC/JPY",
+        bids=(DepthLevel(D(BID), D("1000000")),),
+        asks=(DepthLevel(D(ASK), D("1000000")),),
+        as_of=NOW,
+    )
+    result = run_worker_cycle(
+        g, gateway=OneSymbolGateway(book=book, frame=_frame("104")), cycle_index=1,
+        now=NOW, observation_now_fn=lambda: NOW,
+    )
+    assert result.new_fill_count == 0
+    assert len(_rows(g)) == 1
+    assert _summary(g)["maker_placed"] == 1
+
+
+def test_thin_bid_depth_blocks_a_new_maker_entry(g):
+    book = DepthBook(
+        "BTC/JPY",
+        bids=(DepthLevel(D(BID), D("1")), DepthLevel(D("80"), D("1000000"))),
+        asks=(DepthLevel(D(ASK), D("1000000")),),
+        as_of=NOW,
+    )
+    result = run_worker_cycle(
+        g, gateway=OneSymbolGateway(book=book, frame=_frame("104")), cycle_index=1,
+        now=NOW, observation_now_fn=lambda: NOW,
+    )
+    assert result.new_fill_count == 0
+    assert _rows(g) == []
+    status = json.loads((g.state_dir / "trading" / "status.json").read_text(encoding="utf-8"))
+    assert "depth_cost_too_high" in status["skipped_reason_codes"]
+    assert _summary(g)["maker_placed"] == 0
 
 
 def test_one_resting_order_per_symbol(g):

@@ -974,6 +974,15 @@ def run_worker_cycle(
                             fill_skip_codes.append(SkipReason(
                                 cap_reason or "below_min_amount", symbol=decision.symbol, side="buy"))
                             continue
+                        sell_fee, _fee_source = paper_module.resolve_fee_rate(
+                            markets.get(decision.symbol), "sell")
+                        round_trip_cost = paper_module.paper_maker_round_trip_cost_bps(
+                            placed.amount, book=book, taker_fee_rate=sell_fee)
+                        if (round_trip_cost is not None
+                                and round_trip_cost > paper_module.MAX_ENTRY_ROUND_TRIP_COST_BPS):
+                            fill_skip_codes.append(SkipReason(
+                                "depth_cost_too_high", symbol=decision.symbol, side="buy"))
+                            continue
                         placed_frame = frames.get(decision.symbol)
                         order = ledger.place_resting_order(
                             placed, experiment_key=experiment_key(gate_step.active),
