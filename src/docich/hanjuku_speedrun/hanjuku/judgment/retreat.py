@@ -209,15 +209,20 @@ def note_egg_lost_retreat(cur, enemy_rows):
             and cur.get('ally_egg_lost') is True and cur.get('side') == 'attack'
             and not cur.get('event_duel') and len(enemy_rows) == 1
             and type(enemy_rows[0].hp) is int and enemy_rows[0].hp >= EGG_LOST_FINISH_HP):
-        cur['egg_lost_retreat'] = True
-        return True
+        lost = cur.get('ally_egg_lost_tick')
+        if cur.get('egg_lost_retreat') != lost:
+            cur.pop('hero_retreat', None)      # the walk of an earlier egg proves nothing
+        cur['egg_lost_retreat'] = lost
+        return egg_lost_retreat(cur)
     cur.pop('egg_lost_retreat', None)
     return False
 
 
 def egg_lost_retreat(cur):
-    """The latch above; a new egg on the field ends it."""
-    return cur.get('egg_lost_retreat') is True and cur.get('ally_egg_lost') is True
+    """The latch above, for that one egg only: it holds the tick the egg fell."""
+    return (type(cur.get('egg_lost_retreat')) is int and cur.get('ally_egg_lost') is True
+            and cur['egg_lost_retreat'] == cur.get('ally_egg_lost_tick')
+            and cur.get('side') == 'attack' and not cur.get('event_duel'))
 
 
 def _result(cur, profile, needed, reason, *, active=False, hp_floor=None, percent=None):

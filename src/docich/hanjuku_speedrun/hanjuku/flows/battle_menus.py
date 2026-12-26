@@ -1390,7 +1390,13 @@ def _hero_retreat_menu(screen, mem, cur):
             reason = '五項目メニューで下移動が受け付けられないため、確定せず通常行動へ戻る'
         elif int(flow.get('scrolls') or 0) >= HERO_RETREAT_SCROLL_LIMIT:
             reason = '五項目メニューの有界スクロールでも退却行へ到達できないため、通常行動へ戻る'
-        return _hero_retreat_unavailable(mem, cur, flow, reason, observed=observed)
+        _hero_retreat_unavailable(mem, cur, flow, reason, observed=observed)
+        if (int(flow.get('scrolls') or 0) >= HERO_RETREAT_SCROLL_LIMIT and screen.menu_cursor is None
+                and {row.side for row in (getattr(screen, 'egg_rows', None) or ())} == {'ally', 'enemy'}):
+            # On a grey たいきゃく the summon box shows no cursor and B never closes
+            # it: back to the top page, where the cards and the attack are chosen.
+            return [pad('up')] * HERO_RETREAT_SCROLL_LIMIT
+        return None
     flow['menu_ticks'] = flow.get('menu_ticks', 0) + 1
     if flow['menu_ticks'] > 8:
         flow['exhausted'] = True
@@ -5943,7 +5949,7 @@ def egg_battle_step(screen: Screen, mem):
                and (r.name in chart.BOSSES.values() or reference.is_boss_target(r.name))
                for r in enemy_rows)
     )
-    if isinstance(mem.get('battle'), dict) and note_egg_lost_retreat(battle, enemy_rows):
+    if general_reading and note_egg_lost_retreat(battle, enemy_rows):
         retreat = _hero_retreat_menu(screen, mem, battle)
         if retreat is not None:
             return retreat
