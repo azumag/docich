@@ -480,6 +480,28 @@ class ScanSysTmpTestArtifactsTest(unittest.TestCase):
                 self.assertNotIn(str(path), rendered)
                 self.assertNotIn(path.name, rendered)
 
+
+    def test_tsuitate_work_gate_summary_marks_oversized_tree_scan_incomplete(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            large = root / 'tsuitate-large'
+            large.mkdir()
+            for index in range(4):
+                (large / str(index)).write_text('x')
+                age(large / str(index), 4)
+            age(large, 4)
+            limit = scanner.MAX_ENTRIES_PER_CANDIDATE
+            self.addCleanup(setattr, scanner, 'MAX_ENTRIES_PER_CANDIDATE', limit)
+            scanner.MAX_ENTRIES_PER_CANDIDATE = 3
+
+            summary = scanner.summarize_tsuitate_work_gate(root, os.geteuid())
+
+            self.assertFalse(summary['scan_complete'])
+            self.assertEqual(summary['seen_count'], 1)
+            self.assertEqual(summary['reject_scan_incomplete_count'], 1)
+            self.assertEqual(summary['reject_not_idle_count'], 0)
+            self.assertEqual(summary['pre_reference_candidate_count'], 0)
+
     def test_tsuitate_work_gate_summary_counts_wrong_owner_before_idle_scan(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)

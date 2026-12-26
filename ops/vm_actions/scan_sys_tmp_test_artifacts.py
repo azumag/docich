@@ -511,10 +511,16 @@ def summarize_tsuitate_work_gate(sys_tmp, owner_uid, now=None):
                 elif info.st_nlink != 1:
                     result["reject_hardlink_count"] += 1
                     continue
+                idle_seconds = _candidate_idle_seconds(sys_tmp, os.path.realpath(path))
                 try:
-                    idle = _idle_candidate(
-                        path, now, budget,
-                        _candidate_idle_seconds(sys_tmp, os.path.realpath(path)))
+                    # Deliberately do not use _idle_candidate here: deletion
+                    # scanning suppresses CandidateTooLarge as a keep decision,
+                    # while this diagnostic must distinguish that scan bound
+                    # from a genuinely recent descendant.
+                    if stat.S_ISREG(info.st_mode):
+                        idle = _idle_file(path, now, idle_seconds)
+                    else:
+                        idle = _idle_tree(path, now, budget, idle_seconds)
                 except ScanIncomplete:
                     scan_incomplete()
                     continue
