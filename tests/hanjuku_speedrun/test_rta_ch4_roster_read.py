@@ -49,3 +49,14 @@ def test_a_list_just_read_is_not_opened_again():
     mem = _mem()
     mem['world']['garrison_tick'] = {castle: 12900 for castle in ALONE}
     assert _probe(mem) is None
+
+
+def test_the_hero_is_not_sent_again_while_he_walks():
+    mem = _mem()
+    move = {'step': '4-H1', 'general': 'どうし', 'source': 'アルマムーン', 'target': 'ビクトリア', 'purpose': 'move',
+            'cards': [], 'after': None, 'hero_hub_move': True, 'note': ''}
+    assert not rta_chart.hands_off(mem, move)
+    mem['world']['sorties'] = {'A:1:M3': {'general': 'どうし', 'purpose': 'move', 'source': 'アルマムーン',
+                                          'target': 'ビクトリア', 'status': 'en_route', 'tick': 12325}}
+    assert rta_chart.hands_off(mem, move)
+    assert not rta_chart.hands_off(mem, {**move, 'target': 'ミヒラギアン'})

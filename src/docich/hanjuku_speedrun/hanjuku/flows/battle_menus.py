@@ -1604,7 +1604,8 @@ def _survival_menu(screen, mem, cur):
                         if thought_zero is not None else
                         '実HP・戦闘力と観測兵数または未読兵数の不利側境界で白兵優位のため卵を温存して戻る'))
         return [pad('b')]
-    stale = _stale_army_melee_hold(mem, cur) if 'たまごをつかう' in labels else None
+    stale = (_stale_army_melee_hold(mem, cur)
+             if 'たまごをつかう' in labels and not cur.get('wall_egg_due') else None)
     if (stale is not None and type(rescue.get('stale_conserved', 0)) is int
             and rescue.get('stale_conserved', 0) < 2):
         # The live panel is covered but the last panel was healthy and clearly

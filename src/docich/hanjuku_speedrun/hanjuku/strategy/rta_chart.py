@@ -601,6 +601,12 @@ def hands_off(mem, order) -> bool:
             and kept_from_boss(mem, (plan.get('general_override') or {}).get(order.get('step'))
                                or order.get('general'))):
         return True         # planned before his egg broke
+    if isinstance(order, dict) and order.get('general') == chart.HERO and order.get('purpose') == 'move':
+        # g1874 2026-12-26 16:38:58: sent to ビクトリア again while already on the way.
+        from docich.hanjuku_speedrun.hanjuku.state.regions import world as _world
+        if any(isinstance(s, dict) and s.get('general') == chart.HERO and s.get('purpose') == 'move'
+               and _walked_to(s, order.get('target')) for s in (_world(mem).get('sorties') or {}).values()):
+            return True
     if not marches(mem) or not isinstance(order, dict):
         return False
     if order.get('corridor') is True and order.get('purpose') == 'move':
