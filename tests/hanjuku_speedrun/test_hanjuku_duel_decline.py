@@ -7,7 +7,7 @@ Covered rules (owner 2026-11-25 + insurance 2026-12-15):
 - gold >= 500G -> decline_duel_funded
 - generals >= 20 -> decline_duel_army
 - opponent combat >= hero combat (14) -> decline_duel_strong_opponent
-- chapter 7 or later -> decline_duel_chapter7
+- chapter 9 or later -> decline_duel_chapter9
 - betrayal (うらぎ) has no choice and is never a decline target
 - a monthly owner (month_sub / month_exit / merchant confirm) must not
   swallow the duel yes/no and answer うむッ! on its own.
@@ -213,13 +213,14 @@ def test_gold_boundary_in_yes_no(gold, expected_variant, expected_choice):
 
 @pytest.mark.parametrize('chapter,expected_variant,expected_choice', [
     (6, 'accept_duel', 'うむッ!'),
-    (7, 'decline_duel_chapter7', 'いかんッ!'),
-    (9, 'decline_duel_chapter7', 'いかんッ!'),
+    (7, 'accept_duel', 'うむッ!'),
+    (8, 'accept_duel', 'うむッ!'),
+    (9, 'decline_duel_chapter9', 'いかんッ!'),
     (None, 'accept_duel', 'うむッ!'),
 ])
-def test_chapter_seven_and_later_always_decline_duels(chapter, expected_variant, expected_choice):
+def test_chapter_nine_and_later_always_decline_duels(chapter, expected_variant, expected_choice):
     mem = {} if chapter is None else {'chapter': chapter}
-    if type(chapter) is int and chapter >= 7:
+    if type(chapter) is int and chapter >= 9:
         mem['duel_event'] = {'opponent': 'ポセイドン'}
     screen = yes_no_screen('はたしあいか?', header={'gold': 100})
     policy.yes_no_step(screen, mem)
@@ -227,14 +228,14 @@ def test_chapter_seven_and_later_always_decline_duels(chapter, expected_variant,
     assert variant == expected_variant
     assert record['choice'] == expected_choice
     assert record['observed_metric']['chapter'] == chapter
-    if variant == 'decline_duel_chapter7':
+    if variant == 'decline_duel_chapter9':
         assert 'duel_event' not in mem
 
 
-def test_chapter7_uses_the_fresh_duel_event_when_the_confirmation_text_is_degraded():
+def test_chapter9_uses_the_fresh_duel_event_when_the_confirmation_text_is_degraded():
     # 実画面の確認文は選択行だけ残り、果たし合い固有語が欠けることがある。
     # 直前の挑戦文が同じ章・run内で観測済みなら、未分類の既定承諾へ落とさない。
-    mem = {'chapter': 7, 'tick': 100, '_run_identity': IDENT}
+    mem = {'chapter': 9, 'tick': 100, '_run_identity': IDENT}
     policy.note_duel_event(_duel_text_screen('せっしゃ ゼウス ぶげいしゃです',
                                               opponent_line='せっしゃ ゼウス'), mem)
     mem['tick'] = 120
@@ -242,7 +243,7 @@ def test_chapter7_uses_the_fresh_duel_event_when_the_confirmation_text_is_degrad
 
     policy.yes_no_step(screen, mem)
     variant, record = variant_of(mem)
-    assert variant == 'decline_duel_chapter7'
+    assert variant == 'decline_duel_chapter9'
     assert record['choice'] == 'いかんッ!'
     assert record['observed_metric']['event_context'] is True
     assert 'duel_event' not in mem
@@ -250,7 +251,7 @@ def test_chapter7_uses_the_fresh_duel_event_when_the_confirmation_text_is_degrad
 
 @pytest.mark.parametrize('mutate', ['stale', 'foreign_chapter', 'foreign_identity', 'betrayal'])
 def test_degraded_confirmation_without_a_fresh_duel_event_stays_unclassified(mutate):
-    mem = {'chapter': 7, 'tick': 100, '_run_identity': IDENT}
+    mem = {'chapter': 9, 'tick': 100, '_run_identity': IDENT}
     policy.note_duel_event(_duel_text_screen('せっしゃ ゼウス ぶげいしゃです',
                                               opponent_line='せっしゃ ゼウス'), mem)
     if mutate == 'stale':
@@ -884,7 +885,7 @@ def test_betrayal_surviving_month_menu_keeps_month_owner():
                    for r in mem.get('_records', []))
 
 
-# ------------------------------------------------------ chapter 7+ duel_guard
+# ------------------------------------------------------ chapter 9+ duel_guard
 
 def test_duel_guard_holds_text_then_moves_down_before_confirming():
     from docich.hanjuku_speedrun.hanjuku.flows import prompts as prompts_flow
@@ -915,7 +916,7 @@ def test_duel_guard_holds_text_then_moves_down_before_confirming():
     assert prompts_flow.duel_guard_step(next_screen, mem, phase='dialogue') == [policy.pad('down')]
 
 
-def test_duel_guard_holds_unknown_frames_in_chapter7_plus():
+def test_duel_guard_holds_unknown_frames_in_chapter9_plus():
     from docich.hanjuku_speedrun.hanjuku.flows import prompts as prompts_flow
 
     mem = {'chapter': 9, 'tick': 100, '_run_identity': IDENT, '_records': []}
@@ -931,7 +932,7 @@ def test_duel_guard_waits_out_concert_pages_before_moving_down():
     auto-advancing concert text; each page persisted 3-5 observations and
     DUEL_GUARD_SETTLE=3 forced down moves twice before the yes/no appeared."""
     from docich.hanjuku_speedrun.hanjuku.flows import prompts as prompts_flow
-    mem = {'chapter': 7, 'tick': 100, '_run_identity': IDENT, '_records': []}
+    mem = {'chapter': 9, 'tick': 100, '_run_identity': IDENT, '_records': []}
     page1 = _duel_text_screen('4ねん12のつき0Gせっしゃかくちをへんれきしいまだかつてまけたことのないぶげいしゃヘーゼルともうすもの。')
     page2 = _duel_text_screen('4ねん12のつき0Gわたしとはたしあいをしてそなたがかてばはいかにくわわろう。')
     policy.note_duel_event(page2, mem)
@@ -949,7 +950,7 @@ def test_duel_guard_concert_page_survives_thirteen_observations():
     """g1874 2026-12-26 23:43:37-23:43:54: the chapter-8 duel intro page
     persisted 13 observations (17 s) and forced down even at a 12 bound."""
     from docich.hanjuku_speedrun.hanjuku.flows import prompts as prompts_flow
-    mem = {'chapter': 8, 'tick': 100, '_run_identity': IDENT, '_records': []}
+    mem = {'chapter': 9, 'tick': 100, '_run_identity': IDENT, '_records': []}
     page = _duel_text_screen('5ねん3のつき2Gせっしゃかくちをへんれきしいまだかつてまけたことのないぶげいしゃアポロンともうすもの。')
     policy.note_duel_event(page, mem)
     for _ in range(13):
@@ -966,7 +967,7 @@ def test_duel_guard_declines_partial_choice_when_ikan_and_hand_are_readable():
     lines = [_line(167, 24, 'いってごあいて'), _line(199, 184, 'いかんッ!')]
     screen = Screen(lines, (162, 195, 182, 208), 'いってごあいていかんッ!', kind='text')
     assert prompts_flow.duel_guard_step(screen, mem, phase='dialogue') == [policy.pad('a')]
-    assert mem['_records'][-1]['strategy_variant'] == 'decline_duel_chapter7'
+    assert mem['_records'][-1]['strategy_variant'] == 'decline_duel_chapter9'
     assert 'duel_event' not in mem
     assert 'duel_guard' not in mem
 
@@ -1076,7 +1077,7 @@ def test_duel_guard_page3_yes_no_is_declined_by_yes_no_step():
     assert 'duel_guard' not in mem
     actions = policy.yes_no_step(page3, mem)
     assert actions == move_confirm('down')
-    records = [r for r in mem['_records'] if r.get('strategy_variant') == 'decline_duel_chapter7']
+    records = [r for r in mem['_records'] if r.get('strategy_variant') == 'decline_duel_chapter9']
     assert len(records) == 1
     assert records[0]['choice'] == 'いかんッ!'
     assert 'duel_event' not in mem
@@ -1181,7 +1182,7 @@ def test_early_chapter_degraded_choice_decline_uses_actual_variant(condition, ex
     screen = Screen(lines, (162, 195, 182, 208), 'いってごあいていかんッ!', kind='text')
     assert prompts_flow.duel_guard_step(screen, mem, phase='dialogue') == [policy.pad('a')]
     assert mem['_records'][-1]['strategy_variant'] == expected_variant
-    assert mem['_records'][-1]['strategy_variant'] != 'decline_duel_chapter7'
+    assert mem['_records'][-1]['strategy_variant'] != 'decline_duel_chapter9'
     assert 'duel_event' not in mem
 
 
@@ -1274,7 +1275,7 @@ def test_stale_duel_event_does_not_decline_monthly_confirmation_after_cleanup():
     control = fresh_mem()
     screen = yes_no_screen('しょうぐんをぼしゅうしますか?', header={'gold': 600})
     policy.yes_no_step(screen, control)
-    assert any(r.get('strategy_variant') == 'decline_duel_chapter7' for r in control['_records'])
+    assert any(r.get('strategy_variant') == 'decline_duel_chapter9' for r in control['_records'])
 
     cleaned = fresh_mem()
     policy.note_duel_event(_duel_text_screen('しつれいつかまつる'), cleaned)
