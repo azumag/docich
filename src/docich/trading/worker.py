@@ -960,7 +960,7 @@ def run_worker_cycle(
                     now=decision_now,
                     book_top_store=book_top_store,
                 ))
-                rejected: dict[str, tuple[str, str]] = {}
+                rejected: tuple[str, str, str] | None = None
                 for item in allocation.decisions:
                     if item.side != "buy":
                         continue
@@ -972,17 +972,22 @@ def run_worker_cycle(
                         broker=broker,
                     )
                     if reject_reason is not None:
-                        rejected[item.opportunity_id] = (item.symbol, reject_reason)
-                if not rejected:
+                        # A lower-ranked rejection can itself depend on the capital
+                        # temporarily reserved by this candidate (for example a
+                        # minimum-lot failure after book-price rounding).  Remove
+                        # only the first failure, then let the next allocation
+                        # re-evaluate lower candidates with the released budget.
+                        rejected = (item.opportunity_id, item.symbol, reject_reason)
+                        break
+                if rejected is None:
                     break
-                for opportunity_id, (symbol, reason) in rejected.items():
-                    if opportunity_id not in blocked_opportunity_ids:
-                        fill_skip_codes.append(SkipReason(reason, symbol=symbol, side="buy"))
-                    blocked_opportunity_ids.add(opportunity_id)
-                rejected_ids = set(rejected)
+                opportunity_id, symbol, reason = rejected
+                if opportunity_id not in blocked_opportunity_ids:
+                    fill_skip_codes.append(SkipReason(reason, symbol=symbol, side="buy"))
+                blocked_opportunity_ids.add(opportunity_id)
                 entry_candidates = [
                     opportunity for opportunity in entry_candidates
-                    if opportunity.opportunity_id not in rejected_ids
+                    if opportunity.opportunity_id != opportunity_id
                 ]
             checked_entry_gate = False
             # Realized losses become known on exits. Recheck before any buys,
