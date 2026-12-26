@@ -267,6 +267,7 @@ KEY_OWNERSHIP = {
     'world_flags': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # 観測世界フラグ(os_layer/world)
     'world_map_flags': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # 全体マップで観測した城別所有フラグ累積 (v700 #3992)
     'world_map_signature': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # 全体マップ観測署名
+    'pending_surveys': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # 2回目の旗待ちで早めた全城確認の回数
     'world_map_pending': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # 所有フラグの2回一致待ち(v705)
     'previous_stats': {'region': WORLD, 'lifetime': 'run', 'migrated': False},  # new_game時に退避される前ランstats (mem.update経由)
     # --- PLAN: 戦略層の計画・ホールド ---

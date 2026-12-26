@@ -55,3 +55,26 @@ def test_a_battle_message_ends_the_wait_for_the_castle_menu():
         **_memory(), 'expect_menu': True, 'expect_menu_reads': 1, 'menu_miss': 1}})
     assert updated['screen_kind'] == 'defense_started'
     assert 'expect_menu' not in updated['policy'] and updated['policy'].get('menu_miss') == 1
+
+
+def test_a_castle_that_was_fought_for_or_reads_ours_needs_two_readings_again():
+    mem = _memory()
+    _entry(mem)
+    world._apply_world_flags(mem, dict(OWNERS))                  # still ours
+    assert not mem['defense_unfought']
+    _entry(mem)
+    mem['battle'] = {'castle': 'スペランザ', 'side': 'defense', 'enemy': 'カシュー', 'enemy_hp': 0,
+                     'ally': 'フーリック', 'ally_hp': 20, 'away': 1}
+    battle.battle_end(mem, 'map')
+    assert not mem['defense_unfought']
+    _plan_region(mem)['attack'] = {'castle': 'スペランザ', 'side': 'defense', 'fought': True}
+    battle.observe_entry_return(Screen([], None, '', kind='castle_menu'), mem)
+    assert not mem['defense_unfought']                           # the next defender's turn
+
+
+def test_a_flag_the_early_surveys_cannot_settle_returns_to_the_ordinary_pace():
+    mem = _memory(world_map_tick=4037 - M.PENDING_SURVEY_TICKS, pending_surveys=M.PENDING_SURVEY_LIMIT,
+                  world_map_pending={'スペランザ': 'enemy'})
+    assert not M._world_map_wanted(mem)
+    world._apply_world_flags(mem, dict(OWNERS))
+    assert 'pending_surveys' not in mem

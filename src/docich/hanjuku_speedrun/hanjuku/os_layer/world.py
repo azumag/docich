@@ -547,6 +547,8 @@ def _confirmed_flags(mem, flags):
             still_pending[castle] = owner
     for castle, owner in flags.items():
         previous = known.get(castle)
+        if owner == 'own':
+            (mem.get('defense_unfought') or {}).pop(castle, None)
         # The home castle has its own loss/recovery rules below; it is never
         # held back here.
         if castle == home or chart.is_boss_castle(castle):
@@ -567,6 +569,8 @@ def _confirmed_flags(mem, flags):
         else:
             still_pending[castle] = owner
     mem['world_map_pending'] = still_pending
+    if not still_pending:
+        mem.pop('pending_surveys', None)
     return confirmed
 
 
