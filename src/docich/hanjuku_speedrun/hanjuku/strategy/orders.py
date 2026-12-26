@@ -136,8 +136,13 @@ def _order_hero_alternatives(order, mem, names, relaxed=True):
     weak = _sortie_ordered(mem, fit, weakest_first=True)
     unavailable = _en_route(mem)[0] | set(_world(mem).get('general_location_unknown') or ())
     present = set(names or ()) - unavailable
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    # Rebuilding this list from the raw roster put kept generals back in, so a
+    # castle showing only a kept general still got a boss order. Unmeasured
+    # generals (no table stats) stay valid as the attrition last seat.
     unknown = [g for g in names or ()
                if g not in weak and g != NAME and g not in unavailable
+               and not rta_chart.kept(g)
                and not _boss_companion_unfit(mem, g)
                and (not site or (not chart_adjust.hero_guard_short(names, g, unavailable)
                                  and (NAME in present or len(present - {g}) >= 1)))]

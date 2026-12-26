@@ -99,3 +99,55 @@ def test_the_boss_wave_names_everybody_who_may_leave():
     sent = [o['general'] for o in replan.interim_candidates(mem).values()
             if o['source'] == 'タタール' and o['target'] == chart.boss_castle(11) and o['general'] in army]
     assert len(set(sent)) == len(sent) == 5 and 'ショコラ' not in sent      # two guards and the kept egg stay
+
+
+def test_boss_alternatives_never_name_a_kept_general():
+    """A boss roster read must not put ランプータン back into the candidate list."""
+    from docich.hanjuku_speedrun import hanjuku_chart as chart
+    mem = memory(['ランプータン', 'ショコラ'])
+    boss = {'target': chart.boss_castle(11), 'source': 'タタール', 'purpose': 'attack'}
+    assert orders._order_hero_alternatives(boss, mem, ['ランプータン', 'ショコラ']) == []
+    assert orders._order_hero_alternatives(boss, mem, ['ランプータン', 'ヴィーナス']) == ['ヴィーナス']
+    assert orders._boss_companion_source(boss, mem) is None
+
+
+def test_a_boss_roster_probe_never_selects_a_kept_general():
+    """The read-only boss probe's list can show only a kept general; hold, do not send."""
+    from docich.hanjuku_speedrun import hanjuku_chart as chart
+    from docich.hanjuku_speedrun.hanjuku_font import TextLine
+    from docich.hanjuku_speedrun.hanjuku_screen import Screen
+    from docich.hanjuku_speedrun.hanjuku.state.regions import plan as _plan_region
+    names = ['ランプータン', 'どうし']
+    order = {'step': 'I:boss-probe:1', 'general': replan.MOVE_ANY_GENERAL,
+             'source': 'タタール', 'target': chart.boss_castle(11),
+             'purpose': 'attack', 'cards': [], 'after': None,
+             'source_probe': True, 'note': 'test'}
+    mem = memory(names)
+    mem.update(active=order['step'], orders={}, launched_orders={order['step']: order},
+               tick=100, house_eggs={}, general_location_unknown=[])
+    screen = Screen(lines=[TextLine(39 + 16 * i, tuple((144 + 8 * j, c) for j, c in enumerate(name)))
+                           for i, name in enumerate(names)],
+                    hand=(122, 33, 139, 45), text=''.join(names), kind='general_list')
+    assert p.deploy_step(screen, mem) == [p.pad('b'), p.pad('b')]
+    assert not (_plan_region(mem).get('sortie_general') or {})
+    assert mem['_records'][-1]['decision'] == 'boss_companion_required'
+
+
+def test_a_stale_boss_order_naming_a_kept_general_is_held():
+    from docich.hanjuku_speedrun import hanjuku_chart as chart
+    from docich.hanjuku_speedrun.hanjuku_font import TextLine
+    from docich.hanjuku_speedrun.hanjuku_screen import Screen
+    from docich.hanjuku_speedrun.hanjuku.state.regions import plan as _plan_region
+    names = ['ランプータン', 'どうし']
+    order = {'step': 'I:boss-stale:1', 'general': 'ランプータン',
+             'source': 'タタール', 'target': chart.boss_castle(11),
+             'purpose': 'attack', 'cards': [], 'after': None, 'note': 'test'}
+    mem = memory(names)
+    mem.update(active=order['step'], orders={}, launched_orders={order['step']: order},
+               tick=100, house_eggs={}, general_location_unknown=[])
+    screen = Screen(lines=[TextLine(39 + 16 * i, tuple((144 + 8 * j, c) for j, c in enumerate(name)))
+                           for i, name in enumerate(names)],
+                    hand=(122, 33, 139, 45), text=''.join(names), kind='general_list')
+    assert p.deploy_step(screen, mem) == [p.pad('b'), p.pad('b')]
+    assert not (_plan_region(mem).get('sortie_general') or {})
+    assert mem['_records'][-1]['decision'] == 'kept_egg_general_hold'
