@@ -50,12 +50,13 @@
 
 - **通常運用目標**: gateway envelope **≤ 44 KiB (≤ 67%)**（2026-12-14 実測 44,116 B = 67% で達成済み）。
 - **要注意帯**: **48 KiB (73%) 超**（80% アラート 52,429 B まで残り約 4 KiB）。
-- **アラート発火**: **80% (52,429 B) 以上**（`vm-diagnostics-headroom-monitor.yml`）。
+- **アラート発火**: **80% (52,429 B) 以上**、または hard ceiling で省略された section が **30 以上**（`vm-diagnostics-headroom-monitor.yml`）。省略カスケードは envelope を 80% のすぐ下に収めるため、バイト数だけでは飽和を検知できない（#8446）。
 
 ## 4. 段階導入の進捗と今後のトリガ
 
 - **Phase 0（計測・完了）**: `meta.section_bytes`（PR #3342, #3421）、monitor summary 出力（PR #3428）、gateway 側上位 32 section 集計 `diagnostics_headroom.summarize_section_bytes`（PR #5178, #5526, #5550）。
 - **Phase 1（大物の headroom compaction と hard 保全・完了）**: `HEADROOM_COMPACT_BYTES = 43 KiB` と 4 大 section の compaction・`HEADROOM_AUX_SECTIONS`（PR #5929）、配列 cap 引き締め（PR #6055）、hard cascade 後の再 compaction（#6269）、hard ceiling 時の `hanjuku_tactical` / `corners` 完了証拠保全（PR #4205, #6674）。本番 envelope は 81–82%（53–54 KiB）から **67–68%（44–45 KiB）** へ低下し、headroom アラートの反復発火は解消した。
-- **Phase 2 / Phase 3（必要時のみ実施・現時点では不要）**:
+- **#8446（2026-12-27・hard ceiling 飽和の緩和）**: 本番の予算適用前 payload は 204 KB（`storage_breakdown` 69.9 KB / `corners` 35.6 KB / `soren91_drop_profile` 19.9 KB / `soren_deadline_audit` 12.4 KB）で、毎回 41〜44 section が省略されていた。原因は (1) `_hard_compact_storage_breakdown` が `root_census` の1階層上を見ていて空振りしていた、(2) `soren_deadline_audit` が過去3件の盤面を常に保持していた、の2点。hard ceiling 超過時は、section を丸ごと落とす前に両者を縮める。過去インシデントの盤面は1時間ごとに1件ずつ交代で載せ（`pieces_truncated`）、最新1件の盤面と全件のスカラー証拠は常に残す。同じ実測 payload での再計算では省略が 51 → 23 section になった。
+- **Phase 2 / Phase 3（必要時のみ実施）**:
   - 実施トリガ: 新規 section 追加や固定 skeleton 増加により、compaction 後の通常 envelope が継続的に **48 KiB (73%)** を超える場合。
   - 候補施策: 汎用 per-section ladder のテーブル駆動化、top-level 複製（`prediction`/`lawsim`）や固定 skeleton 群（`others`）の棚卸し。

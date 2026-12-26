@@ -25,6 +25,9 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       WARN_PERCENT: '80'
+      # Sections shed at the hard ceiling. A saturated production run sheds
+      # about 23 after #8446 and shed 41-44 before it.
+      WARN_SHED_SECTIONS: '30'
     steps:
       - name: Checkout trusted control plane
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
@@ -87,6 +90,7 @@ jobs:
               echo 'envelope_bytes=0'
               echo 'cap_bytes=0'
               echo 'usage_percent=0'
+              echo 'shed_count=0'
               echo 'alert=1'
               echo "diagnostics_reason=$reason"
               echo "deploy_race=$deploy_race"
@@ -99,13 +103,16 @@ jobs:
             echo 'deploy_race=0'
           } >> "$GITHUB_OUTPUT"
           printf '%s' "$diagnostics_json" > "$RUNNER_TEMP/diagnostics-headroom.json"
-          python3 - "$RUNNER_TEMP/diagnostics-headroom.json" "$WARN_PERCENT" >> "$GITHUB_OUTPUT" <<'PY'
+          python3 - "$RUNNER_TEMP/diagnostics-headroom.json" "$WARN_PERCENT" "$WARN_SHED_SECTIONS" >> "$GITHUB_OUTPUT" <<'PY'
+          import json
           import sys
           from pathlib import Path
           from ops.vm_actions import gateway
+          from ops.vm_actions.diagnostics_headroom import shed_sections
 
           raw = Path(sys.argv[1]).read_bytes()
           warn = int(sys.argv[2])
+          shed = shed_sections(json.loads(raw))
           cap = int(gateway.DIAGNOSTICS_JSON_MAX)
           used = len(raw)
           percent = (used * 100) // cap if cap > 0 else 100
@@ -113,7 +120,9 @@ jobs:
           print(f'envelope_bytes={used}')
           print(f'cap_bytes={cap}')
           print(f'usage_percent={percent}')
-          print(f'alert={int(percent >= warn)}')
+          print(f'shed_count={len(shed)}')
+          print(f"shed_sections={','.join(shed)}")
+          print(f'alert={int(percent >= warn or len(shed) >= int(sys.argv[3]))}')
           PY
           # #3341: expose only validated section names and byte counts to the alert.
           # The helper never publishes section values or arbitrary collector text.
@@ -140,11 +149,13 @@ jobs:
           ENVELOPE_BYTES: ${{ steps.diagnostics.outputs.envelope_bytes }}
           CAP_BYTES: ${{ steps.diagnostics.outputs.cap_bytes }}
           USAGE_PERCENT: ${{ steps.diagnostics.outputs.usage_percent }}
+          SHED_COUNT: ${{ steps.diagnostics.outputs.shed_count }}
+          SHED_SECTIONS: ${{ steps.diagnostics.outputs.shed_sections }}
         run: |
           set -euo pipefail
           if [[ "$AVAILABLE" == '1' ]]; then
-            echo "::notice::diagnostics envelope=${ENVELOPE_BYTES}B cap=${CAP_BYTES}B usage=${USAGE_PERCENT}%"
-            printf '### VM diagnostics headroom\n\n- available: yes\n- envelope: %s B\n- cap: %s B\n- usage: %s%%\n' "$ENVELOPE_BYTES" "$CAP_BYTES" "$USAGE_PERCENT" >> "$GITHUB_STEP_SUMMARY"
+            echo "::notice::diagnostics envelope=${ENVELOPE_BYTES}B cap=${CAP_BYTES}B usage=${USAGE_PERCENT}% shed=${SHED_COUNT}"
+            printf '### VM diagnostics headroom\n\n- available: yes\n- envelope: %s B\n- cap: %s B\n- usage: %s%%\n- shed sections: %s (%s)\n' "$ENVELOPE_BYTES" "$CAP_BYTES" "$USAGE_PERCENT" "$SHED_COUNT" "${SHED_SECTIONS:-none}" >> "$GITHUB_STEP_SUMMARY"
           else
             echo '::warning::diagnostics availability=0'
             printf '### VM diagnostics headroom\n\n- available: no\n' >> "$GITHUB_STEP_SUMMARY"
@@ -158,6 +169,8 @@ jobs:
           CAP_BYTES: ${{ steps.diagnostics.outputs.cap_bytes }}
           USAGE_PERCENT: ${{ steps.diagnostics.outputs.usage_percent }}
           SECTION_BYTES_SUMMARY: ${{ steps.diagnostics.outputs.section_bytes_summary }}
+          SHED_COUNT: ${{ steps.diagnostics.outputs.shed_count }}
+          SHED_SECTIONS: ${{ steps.diagnostics.outputs.shed_sections }}
           DIAGNOSTICS_REASON: ${{ steps.diagnostics.outputs.diagnostics_reason }}
           DEPLOY_RACE: ${{ steps.diagnostics.outputs.deploy_race }}
         run: |
@@ -170,18 +183,18 @@ jobs:
           mapfile -t alerts < <(gh issue list --repo "$GITHUB_REPOSITORY" --state open --limit 100 --json number,title --jq '.[] | select(.title == "[VM diagnostics] availability/headroom alert") | .number')
           if [[ "$ALERT" != '1' ]]; then
             for number in "${alerts[@]}"; do
-              gh issue close "$number" --repo "$GITHUB_REPOSITORY" --comment "Diagnostics recovered with usage below ${WARN_PERCENT}% (current: ${USAGE_PERCENT}%)."
+              gh issue close "$number" --repo "$GITHUB_REPOSITORY" --comment "Diagnostics recovered with usage below ${WARN_PERCENT}% (current: ${USAGE_PERCENT}%) and fewer than ${WARN_SHED_SECTIONS} shed sections (current: ${SHED_COUNT})."
             done
             exit 0
           fi
           if [[ "$AVAILABLE" == '1' ]]; then
             state="headroom_low"
-            detail="- envelope_bytes: ${ENVELOPE_BYTES}\n- cap_bytes: ${CAP_BYTES}\n- usage_percent: ${USAGE_PERCENT}\n- section_bytes: ${SECTION_BYTES_SUMMARY:-unavailable}"
+            detail="- envelope_bytes: ${ENVELOPE_BYTES}\n- cap_bytes: ${CAP_BYTES}\n- usage_percent: ${USAGE_PERCENT}\n- shed_sections: ${SHED_COUNT} (${SHED_SECTIONS:-none})\n- section_bytes: ${SECTION_BYTES_SUMMARY:-unavailable}"
           else
             state="unavailable"
             detail="- envelope_bytes: unavailable\n- cap_bytes: unavailable\n- usage_percent: unavailable\n- diagnostics_reason: ${DIAGNOSTICS_REASON:-unknown}\n- section_bytes: ${SECTION_BYTES_SUMMARY:-unavailable}"
           fi
-          body="$(printf 'Production diagnostics health needs attention.\n\n- state: %s\n%b\n- warning threshold: %s%%\n- Workflow: %s/%s/actions/runs/%s\n\nOnly fixed status, numeric headroom fields, a fixed diagnostics reason code, and validated section names with byte counts are published. Section values, raw diagnostics, stderr, paths, credentials, and command output are never published. This monitor is read-only.\n' "$state" "$detail" "$WARN_PERCENT" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID")"
+          body="$(printf 'Production diagnostics health needs attention.\n\n- state: %s\n%b\n- warning threshold: %s%% or %s shed sections\n- Workflow: %s/%s/actions/runs/%s\n\nOnly fixed status, numeric headroom fields, a fixed diagnostics reason code, and validated section names with byte counts are published. Section values, raw diagnostics, stderr, paths, credentials, and command output are never published. This monitor is read-only.\n' "$state" "$detail" "$WARN_PERCENT" "$WARN_SHED_SECTIONS" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID")"
           for number in "${alerts[@]}"; do
             gh issue edit "$number" --repo "$GITHUB_REPOSITORY" --body "$body"
             exit 0

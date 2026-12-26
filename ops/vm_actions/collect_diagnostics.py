@@ -23940,7 +23940,10 @@ def _hard_compact_storage_breakdown(section):
     if not isinstance(compact, dict):
         return compact
     top_level = compact.get("sys_tmp_top_level")
-    if isinstance(top_level, dict):
+    # The histograms live in the root census (#8446): looking for them one
+    # level up left every long tail in place at the hard ceiling.
+    census = top_level.get("root_census") if isinstance(top_level, dict) else None
+    if isinstance(census, dict):
         for key in ("other_dir_tree_crosstab",
                     "other_dir_tree_content_crosstab",
                     "other_dir_root_json_name_crosstab",
@@ -23949,7 +23952,7 @@ def _hard_compact_storage_breakdown(section):
                     "other_dir_tail_references",
                     "other_dir_tree_signatures",
                     "other_dir_opencode_session_diff"):
-            rows = top_level.get(key)
+            rows = census.get(key)
             per_tail_prefix = key == "other_dir_root_prefix_crosstab"
             limit = 4 if per_tail_prefix else 3
             if not isinstance(rows, dict) or len(rows) <= limit:
@@ -23962,11 +23965,47 @@ def _hard_compact_storage_breakdown(section):
                                   -int(item[1].get("trees") or item[1].get("count") or 0),
                                   item[0]))
             if per_tail_prefix:
-                top_level[key] = _sys_tmp_root_prefix_keep_rows(
+                census[key] = _sys_tmp_root_prefix_keep_rows(
                     dict(ranked), SYS_TMP_ROOT_PREFIX_HARD_KEEP_PER_TAIL)
             else:
-                top_level[key] = dict(ranked[:3])
+                census[key] = dict(ranked[:3])
+        # summarize_storage.py publishes the age histogram of the heaviest tail
+        # family only.
+        features = census.get("other_dir_tail_features")
+        if isinstance(features, dict):
+            for row in list(features.values())[1:]:
+                if isinstance(row, dict):
+                    row.pop("age_buckets", None)
     return compact
+
+
+def _hard_compact_deadline_audit(section, now):
+    """Shed the boards of older deadline incidents at the hard ceiling (#8446).
+
+    The latest incident keeps both boards and every incident keeps its scalar
+    evidence. The older boards take turns, one incident per hour, so the hourly
+    monitors still publish each of them instead of ~5 KiB of repeated
+    coordinates evicting dozens of other sections from every run. A shed board
+    is an empty list with ``pieces_truncated``; ``*_piece_count`` keeps its size.
+    """
+    recent = section.get("recent_incidents") if isinstance(section, dict) else None
+    if not isinstance(recent, list) or len(recent) < 2:
+        return section
+    keep = int(now // 3600) % len(recent) if type(now) is int else 0
+    incidents = []
+    for index, incident in enumerate(recent):
+        if index != keep and isinstance(incident, dict):
+            incident = {**incident, "prev_pieces": [], "curr_pieces": [],
+                        "pieces_truncated": True}
+            for name in ("chosen_estimate", "best_lower_alternative",
+                         "best_merge_alternative"):
+                estimate = incident.get(name)
+                if isinstance(estimate, dict):
+                    # These index into the board that was just shed.
+                    incident[name] = {key: value for key, value in estimate.items()
+                                      if key not in ("support_index", "target_index")}
+        incidents.append(incident)
+    return {**section, "recent_incidents": incidents}
 
 
 def _hard_radio_generation_correlation(value):
@@ -24816,6 +24855,21 @@ def _diagnostics_budget(payload):
     if len(text.encode("utf-8")) > HARD_JSON_BYTES:
         payload = _nethack_xlog_drop(payload)
     text = _nethack_history_budget(payload)
+    # #8446: shed the long tails of the two heaviest sections before any whole
+    # section goes. Left to the drop cascade, they stayed near 27 KiB together
+    # while 40-odd small sections were dropped from every production run.
+    if len(text.encode("utf-8")) > HARD_JSON_BYTES:
+        compact = _section_omission_stub(
+            "storage_breakdown", payload.get("storage_breakdown"))
+        if compact.get("detail_omitted") == "hard_ceiling":
+            payload["storage_breakdown"] = compact
+            text = _nethack_history_budget(payload)
+    if (len(text.encode("utf-8")) > HARD_JSON_BYTES
+            and "soren_deadline_audit" in payload):
+        payload["soren_deadline_audit"] = _hard_compact_deadline_audit(
+            payload["soren_deadline_audit"],
+            (payload.get("meta") or {}).get("generated_at"))
+        text = _nethack_history_budget(payload)
     # #2578: the ring samples are the only evidence of the hour before a
     # guest-OS hang and cannot be recreated after the reboot. Trim only against
     # the hard ceiling (and only the oldest samples) before any whole section is
