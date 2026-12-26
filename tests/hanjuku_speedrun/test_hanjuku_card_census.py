@@ -494,6 +494,27 @@ def test_a_real_in_flight_sortie_still_blocks_the_read():
     assert census_flow.start_step(map_screen(), mem) == [pad('x')]
 
 
+def test_an_active_sortie_launch_latch_keeps_the_read_for_the_next_free_map():
+    """g1874 2026-12-26 23:53:15: バタール's おかざき attack started one second
+    after the census opened the X menu, so the census aborted interrupted.
+    The in-flight launch latch must defer the read like the other launch keys."""
+    order = {'step': 'S1', 'purpose': 'attack', 'general': 'バタール',
+             'source': 'ながはま', 'target': 'おかざき'}
+    mem = {'chapter': 8, 'month': '5-4', 'tick': 100,
+           'shop': {'key': '5-4', 'closed': True},
+           'sortie_launch_pending': 'S1',
+           'plan': {'active': 'S1', 'orders': {'S1': 'pending'},
+                    'chart_plan': {'orders': [order]}},
+           'world': {'launched_orders': {'S1': order}}}
+    booking.book(mem, 'forget_picked', month='5-4')
+    assert census_flow.start_step(map_screen(), mem) is None
+    census_flow.wait_step(map_screen(), mem)
+    waits = [r for r in mem['_records'] if r['decision'] == 'card_census_wait']
+    assert waits and waits[0]['observed_metric']['blockers'] == ['sortie_launch_pending']
+    mem.pop('sortie_launch_pending')
+    assert census_flow.start_step(map_screen(), mem) == [pad('x')]
+
+
 def test_the_due_census_runs_before_boss_pursuit_registration_and_house(monkeypatch):
     """S3 ordering: on the post-month map the census starts before the later
     owners, so a due read is not starved behind boss pursuit / house."""

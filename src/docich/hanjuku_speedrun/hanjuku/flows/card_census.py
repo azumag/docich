@@ -112,6 +112,13 @@ def _busy(mem):
                 busy.append(key)
         elif value:
             busy.append(key)
+    # g1874 2026-12-26 23:53:15: the census opened the X menu while バタール's
+    # おかざき attack was one second from starting; the battle interrupted it
+    # (card_census_abort interrupted). The in-flight launch latch covers the
+    # start-to-launch window that the sortie_attempt/departure keys miss.
+    from docich.hanjuku_speedrun.hanjuku.strategy.orders import active_sortie_launch_priority
+    if active_sortie_launch_priority(mem):
+        busy.append('sortie_launch_pending')
     return busy
 
 
