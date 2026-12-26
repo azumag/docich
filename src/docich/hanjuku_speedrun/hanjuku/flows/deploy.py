@@ -2088,7 +2088,8 @@ def _corridor_list_end(screen, mem, order):
     if present is None:
         return _hold_general_list_bounded(screen, mem, order,
             '第9話の出撃一覧を読めないため保留', 'cursor_unreadable')
-    others = [g for g in present if g != NAME]   # listed here means here (see _cursor_order_pick)
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    others = [g for g in present if g != NAME and not rta_chart.kept(g)]
     if others and not _keeps_hero_company(order, present):
         # Generals are listed but the hand/cursor could not be read: never
         # record the castle as drained from an unread frame.
@@ -2258,11 +2259,29 @@ def _cursor_order_pick(screen, mem, order):
     downs = mem.setdefault('cursor_pick_downs', {})
     if order.get('corridor_hero') is True:
         return _corridor_hero_pick(screen, mem, order, present, cur)
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    selectable = [g for g in present if not rta_chart.kept(g)]
+    if rta_chart.kept(name):
+        target = next((g for g in selectable if g != NAME), None)
+        if target is None:
+            return None
+        move = menu_to(screen, target)
+        if (move and move != 'here'
+                and int(downs.get(step) or 0) < CURSOR_PICK_DOWNS):
+            downs[step] = int(downs.get(step) or 0) + 1
+            _record(mem, 'kept_general_cursor_skip', chart_step=step,
+                    observed_metric={'present': present[:8], 'cursor': name,
+                                     'chosen': target},
+                    reason='特殊エッグの将軍は第9話では出撃させないため、カーソルを次の将軍へ送る')
+            return _deploy_input(screen, mem, order,
+                                 _general_selection_actions(screen, target, move),
+                                 '第9話では特殊エッグの将軍を選ばない')
+        return None
     if _keeps_hero_company(order, present):
         downs.pop(step, None)
         return None                     # see _corridor_list_end
     if order.get('purpose') == 'move' and order.get('corridor') is True:
-        healthy = _healthier_mover(mem, present, name)
+        healthy = _healthier_mover(mem, selectable, name)
         if healthy is not None:
             move = menu_to(screen, healthy)
             if move and move != 'here' and int(downs.get(step) or 0) < CURSOR_PICK_DOWNS:
@@ -2275,7 +2294,7 @@ def _cursor_order_pick(screen, mem, order):
                                      _general_selection_actions(screen, healthy, move),
                                      '増援は元気な将軍へカーソルを送る')
     if order.get('purpose') != 'move' and order.get('corridor') is True:
-        leader = _full_hp_leader(mem, present, name,
+        leader = _full_hp_leader(mem, selectable, name,
                                  keep_best=_source_defended(mem, order))
         if leader is not None:
             move = menu_to(screen, leader)
@@ -2288,7 +2307,7 @@ def _cursor_order_pick(screen, mem, order):
                                      _general_selection_actions(screen, leader, move),
                                      '攻撃は満タンの将軍へカーソルを送る')
     if name == NAME or name in busy:
-        others = [g for g in present if g != NAME and g not in busy]
+        others = [g for g in selectable if g != NAME and g not in busy]
         whole = len(present) < GENERAL_LIST_FULL
         if others or (not whole and int(downs.get(step) or 0) < CURSOR_PICK_DOWNS):
             downs[step] = int(downs.get(step) or 0) + 1
@@ -2332,6 +2351,7 @@ def _healthier_mover(mem, present, current):
     forward spends a march and delivers nothing. Only measured HP counts, and
     the hero is never offered.
     """
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
     hp = (_world(mem).get('general_hp') or {}) if isinstance(_world(mem), dict) else {}
     if not isinstance(hp, dict):
         return None
@@ -2355,14 +2375,14 @@ def _healthier_mover(mem, present, current):
     hurt = type(maximum) is int and maximum > 0 and current_hp < maximum * 8 // 10
     if hurt:
         for general in present:
-            if general == NAME or general == current:
+            if general == NAME or general == current or rta_chart.kept(general):
                 continue
             if (row(general).get('hp') is None
                     and general_max_hp('しゅじんこう' if general == NAME else general) is not None):
                 return general
     best, best_hp = None, current_hp
     for general in present:
-        if general == NAME:
+        if general == NAME or rta_chart.kept(general):
             continue
         got = value(general)
         if got is not None and got - best_hp >= MOVE_HP_MARGIN:
@@ -2400,6 +2420,7 @@ def _full_hp_leader(mem, present, current, keep_best=False):
     g1163 2026-11-13 15:3x-16:1x lost several defences at enemy 1-8 HP while
     the healthiest resident had already marched out.
     """
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
     hp = _world(mem).get('general_hp') or {}
     if not isinstance(hp, dict):
         return None
@@ -2414,7 +2435,7 @@ def _full_hp_leader(mem, present, current, keep_best=False):
         return None
     whole = []
     for general in present:
-        if general == NAME:
+        if general == NAME or rta_chart.kept(general):
             continue
         got = row(general)
         if (type(got.get('hp')) is int and type(got.get('max')) is int
@@ -2435,7 +2456,8 @@ def _keeps_hero_company(order, present) -> bool:
     last one would leave him alone in the castle the enemy retakes first.
     Only a whole list (every general visible) can prove "the last one".
     """
-    others = [g for g in present if g != NAME]
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    others = [g for g in present if g != NAME and not rta_chart.kept(g)]
     return (order.get('corridor') is True and order.get('purpose') != 'move' and NAME in present
             and len(present) < GENERAL_LIST_FULL and len(others) <= 1)
 
@@ -2467,6 +2489,9 @@ def _corridor_hero_pick(screen, mem, order, present, cur):
 
 
 def _cursor_take(screen, mem, order, name, present):
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    if rta_chart.kept(name):
+        return None
     step = order['step']
     _observe_garrison(screen, mem, order, complete=len(present) < GENERAL_LIST_FULL)
     _plan_region(mem).setdefault('general_override', {})[step] = name
@@ -3585,10 +3610,13 @@ def deploy_step(screen: Screen, mem, *, frame=None):
     if (rta_chart.kept(order.get('general'))
             or rta_chart.kept(_sortie_general(order, mem))):
         status = (_plan_region(mem).get('orders') or {}).get(order['step'])
-        if status not in ('launched', 'launched_unconfirmed'):
+        selected = _sortie_general(order, mem)
+        hub_transfer = (selected == order.get('general')
+                        and rta_chart.kept_hub_transfer(mem, order, source=_source(order, mem)))
+        if status not in ('launched', 'launched_unconfirmed') and not hub_transfer:
             return _hold_guarded_sortie(mem, order, 'kept_egg_general_hold',
                 '特殊エッグの将軍は出撃させないため、この出撃指示を保留する',
-                {'general': order.get('general'), 'selected': _sortie_general(order, mem)})
+                {'general': order.get('general'), 'selected': selected})
     if kind in {'card_select', 'sortie_confirm'}:
         # Reaching the cards/confirmation is the evidence that the list's last
         # A moved the flow. It also separates a normal re-entry from a stuck

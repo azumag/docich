@@ -52,6 +52,33 @@ def kept(general) -> bool:
     return bool(stats) and stats[3] in KEPT_EGGS
 
 
+def kept_hub_transfer(mem, order, *, source=None) -> bool:
+    """Whether a kept general's move is the hero-hub exception.
+
+    Owner 2026-12-27: the blanket kept-general hold does not apply to the
+    hero's hub pipeline.  A generated escort/follow row may send him toward
+    this chapter's hub (directly, or along the first transfer hop); every
+    other kept-general sortie or transfer remains forbidden.
+    """
+    if not enabled() or not isinstance(order, dict) or order.get('purpose') != 'move':
+        return False
+    if order.get('hero_escort_move') is not True and order.get('hero_hub_follow') is not True:
+        return False
+    if not kept(order.get('general')):
+        return False
+    chapter = mem.get('chapter') or 0
+    if chapter == 9:
+        return False        # chapter 9 keeps its special-egg generals home for good
+    hub = chart.hero_hub(chapter)
+    source = source or order.get('source')
+    target = order.get('target')
+    if not all(isinstance(v, str) and v for v in (hub, source, target)) or source == target:
+        return False
+    from docich.hanjuku_speedrun.hanjuku.os_layer.world import _owned
+    owned = _owned(mem) & set(chart.castles(chapter))
+    return target == hub or target in owned
+
+
 def kept_count(mem) -> int:
     """Ours among them, as far as our castles' lists show."""
     return sum(map(kept, placed_generals(mem))) if enabled() else 0
@@ -615,6 +642,7 @@ def last_beside_kept(mem, order) -> bool:
     chapter = mem.get('chapter') or 0
     if (not isinstance(order, dict) or order.get('roster_probe') is True
             or order.get('purpose') == 'move' and order.get('general') in (chart.HERO, NAME)
+            or kept_hub_transfer(mem, order)
             or ((mem.get('plan') or {}).get('orders') or {}).get(order.get('step')) == 'launched_unconfirmed'
             or not chart.guard_free(chapter) or chart.guard_free(chapter, measured=False)):
         return False
@@ -673,6 +701,8 @@ def hands_off(mem, order) -> bool:
                               or reads_stops(mem) and str(order.get('note') or '').endswith(ARRIVAL_NOTE))))
     return (order.get('purpose') == 'move' and param(mem, 'hold_moves', False)
             and order.get('hero_hub_move') is not True      # his move to the hub is the plan itself
+            and order.get('hero_escort_move') is not True   # its escorts move before him
+            and order.get('hero_hub_follow') is not True    # kept generals follow him later
             and not _toward_kings(mem, order)
             and not ((mem.get('chapter') or 0) >= FOLLOW_FROM
                      and str(order.get('note') or '').startswith('チャート')))
@@ -838,6 +868,12 @@ def _castle_kit(mem, cards, general, target=None):
     # skip auto-carry and march with no cards (g1874 2026-12-26 ch8 Artemis to
     # しまばら), or leave slots empty after one filler (g1874 2026-12-27 ch8
     # Sugar had only ミックミー and met ブリオッシュ with nothing left).
+    return _stock_fallback_kit(held, general, filled)
+
+
+def _stock_fallback_kit(held, general, filled=()):
+    """The safest castle kit the remaining stock can carry (egg_drop 0 first)."""
+    from docich.hanjuku_speedrun import hanjuku_reference as reference
     usable = [(card, count) for card, count in held.items()
               if type(count) is int and count > 0
               and card not in reference.BOSS_ONLY_CARDS
@@ -860,6 +896,20 @@ def _castle_kit(mem, cards, general, target=None):
         out.append(card)
         total += card_id
     return out
+
+def stock_castle_kit(mem, general) -> list:
+    """A non-boss castle kit from the current card ledger.
+
+    The launch-side counterpart of ``_castle_kit``'s stock fallback: a chart
+    rule order planned while the ledger was unread or empty (cards snapped to
+    []) can be restocked from the stock observed at the card list, respecting
+    the boss reserve and the enemy-egg ID limit (g1874 2026-12-27 ch8:
+    グリッシーニ launched on まつやま with no cards).
+    """
+    keep = boss_need(mem) if _stock(mem) else {}
+    held = {card: count - keep.get(card, 0) for card, count in _stock(mem).items()
+            if type(count) is int}
+    return _stock_fallback_kit(held, general)
 
 
 def kit_from(mem, order, general, stock) -> list:
@@ -1650,11 +1700,13 @@ def arrange(mem, candidates, request) -> dict:
             _walks_up(o) and spare(o.get('source')) < 1)}
     # A roster probe only reads the list and backs out; it sends nobody.
     candidates = {key: o for key, o in candidates.items()
-                  if o.get('roster_probe') is True or not strands(o.get('source'))}
+                  if o.get('roster_probe') is True or not strands(o.get('source'))
+                  or kept_hub_transfer(mem, o)}
     candidates = _stand_ins(candidates, garrison, stay, used, away | set(marches(mem)), leaving)
     _note_walked_back(mem, candidates.values())
     rest = [o for o in candidates.values()
-            if o.get('general') not in used and not kept(o.get('general'))
+            if o.get('general') not in used
+            and (not kept(o.get('general')) or kept_hub_transfer(mem, o))
             # The first chapter's chart is measured as a whole; elsewhere the
             # generals it leaves over follow to the same castle.
             and (chapter != 1 or o.get('purpose') == 'move' or o.get('target') not in aimed)

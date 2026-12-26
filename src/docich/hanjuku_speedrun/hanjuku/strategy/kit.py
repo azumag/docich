@@ -111,26 +111,35 @@ def _restock_empty_kit(order, mem, cards, *, rare_kit=None):
     if state in ('launched', 'launched_unconfirmed'):
         return cards
     wanted = order.get('stock_wanted_cards')
-    if not isinstance(wanted, list) or not all(isinstance(c, str) for c in wanted):
-        return cards
     stock = mem.get('card_stock')
     if not isinstance(stock, dict) or not stock:
         return cards
     general = _order_general(order, mem)
-    held = []
-    for card in wanted:
-        if (type(stock.get(card)) is int and stock[card] > held.count(card)
-                and reference.card_carry_allowed(card, general)):
-            held.append(card)
-    refreshed = held
-    if not refreshed:
-        ranked = sorted(((name, count) for name, count in stock.items()
-                         if type(count) is int and count > 0
-                         and isinstance(name, str) and name not in reference.BOSS_ONLY_CARDS
-                         and name not in reference.AUTO_CARRY_EXCLUDED_CARDS
-                         and reference.card_carry_allowed(name, general)),
-                        key=lambda row: _fallback_card_key(mem, row))
-        refreshed = [name for name, _ in ranked[:2]]
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    if rta_chart.rule_order(order) and (mem.get('chapter') or 0) not in (1, 3):
+        # Chart rule orders are fixed_kit at launch, so auto-carry never runs.
+        # A rule order that snapped to [] while the ledger was unread is
+        # restocked from the stock observed at the card list; chapter 1/3
+        # rule sends with cards () are intentionally cardless.
+        wanted = wanted if isinstance(wanted, list) else []
+        refreshed = rta_chart.stock_castle_kit(mem, general)
+    else:
+        if not isinstance(wanted, list) or not all(isinstance(c, str) for c in wanted):
+            return cards
+        held = []
+        for card in wanted:
+            if (type(stock.get(card)) is int and stock[card] > held.count(card)
+                    and reference.card_carry_allowed(card, general)):
+                held.append(card)
+        refreshed = held
+        if not refreshed:
+            ranked = sorted(((name, count) for name, count in stock.items()
+                             if type(count) is int and count > 0
+                             and isinstance(name, str) and name not in reference.BOSS_ONLY_CARDS
+                             and name not in reference.AUTO_CARRY_EXCLUDED_CARDS
+                             and reference.card_carry_allowed(name, general)),
+                            key=lambda row: _fallback_card_key(mem, row))
+            refreshed = [name for name, _ in ranked[:2]]
     if refreshed:
         logged = mem.setdefault('cards_restocked_log', {})
         signature = (tuple(wanted), tuple(refreshed))
