@@ -39,9 +39,19 @@ def test_the_card_row_is_looked_for_before_the_egg(monkeypatch):
 
 @pytest.mark.parametrize('case', [
     {'hp': 36}, {'monster': 'ダークエルフ'}, {'kit': ('エンジェリン',), 'card_flow': None}, {'flag': '0'},
-    {'side': 'defense'}, {'ally_egg_summoned': True}, {'summon_card_reveal_failed': True},
+    {'side': 'defense'}, {'summon_card_reveal_failed': True},
     {'cards_selected': ['ファバード'], 'card_flow': None}])
 def test_the_egg_comes_first_otherwise(monkeypatch, case):
     _, mem, seen = play(monkeypatch, **case)
     assert 'battle_summon_card_before_egg' not in seen and 'battle_summon_card_scroll' not in seen
     assert mem['egg_action'] == 'use_egg'
+
+
+def test_a_lost_ally_egg_in_an_ordinary_attack_retreats_instead_of_summoning_again(monkeypatch):
+    # Owner 2026-12-27: ordinary castle attacks retreat as soon as the allied
+    # egg falls. The general panel with ally_egg_summoned still set is that
+    # first post-egg frame.
+    _, mem, seen = play(monkeypatch, ally_egg_summoned=True)
+    assert 'battle_summon_card_before_egg' not in seen
+    assert mem['battle'].get('ally_egg_lost') is True
+    assert mem['battle'].get('egg_lost_retreat') is not None

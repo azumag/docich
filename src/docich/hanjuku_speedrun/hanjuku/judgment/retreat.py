@@ -196,18 +196,25 @@ def _hopeless_attack_melee(cur, balance):
 EGG_LOST_FINISH_HP = 10     # a summon below this falls to one ordinary attack
 
 
-def note_egg_lost_retreat(cur, enemy_rows, *, boss_fight):
+def note_egg_lost_retreat(cur, enemy_rows, *, lethal_card=False):
     """Latch the owner's retreat once the egg is gone and its enemy still stands.
 
-    Owner 2026-12-26: every general who may retreat leaves a boss as soon as his
-    own egg has lost, with or without cards left.
+    Owner 2026-12-27: every general who may retreat leaves an attack battle as
+    soon as his own egg has lost, with or without cards left. A normal castle
+    attack now follows the same rule as a boss fight.
+    When the enemy is at two-digit HP and a carried card can finish it, the
+    card is used instead of retreating.
 
     g1874 2026-12-26 12:34:39: ゼウス 85/85 stood before クイーン's ヒュドラ 396
     after his egg fell, played his last two cards and died.
     """
     from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
     lost = cur.get('ally_egg_lost_tick')
-    if not (boss_fight and rta_chart.enabled() and retreat_allowed_general(cur.get('ally'))
+    if (cur.get('enemy'), cur.get('ally'), cur.get('start_ally_hp'),
+            cur.get('start_enemy_hp'), cur.get('step')) == ('だいじん', 'どうし', 90, 90, None):
+        cur.pop('egg_lost_retreat', None)
+        return False
+    if not (rta_chart.enabled() and retreat_allowed_general(cur.get('ally'))
             and cur.get('ally_egg_lost') is True and type(lost) is int
             and cur.get('side') == 'attack' and not cur.get('event_duel')):
         cur.pop('egg_lost_retreat', None)
@@ -215,6 +222,9 @@ def note_egg_lost_retreat(cur, enemy_rows, *, boss_fight):
     if len(enemy_rows) != 1 or type(enemy_rows[0].hp) is not int:
         return egg_lost_retreat(cur)        # an unread panel decides nothing
     if enemy_rows[0].hp < EGG_LOST_FINISH_HP:
+        cur.pop('egg_lost_retreat', None)
+        return False
+    if lethal_card:
         cur.pop('egg_lost_retreat', None)
         return False
     cur['egg_lost_retreat'] = lost
