@@ -49,6 +49,7 @@ RECOVER_LIMIT = 10
 CLOSE_LIMIT = 6
 UNREADABLE_LIMIT = 3
 YIELD_LIMIT = 4
+FADE_LOOKS = 2         # a menu fade is one or two looks
 
 FOREGROUND_KINDS = frozenset({'map', 'main_menu', 'field_card_list'})
 
@@ -259,6 +260,19 @@ def resume_step(screen, mem, frame=None):
         # blindly and never hold input. Yield to the owner; a census that was
         # interrupted for good is abandoned without touching the ledger.
         state['yields'] = int(state.get('yields') or 0) + 1
+        from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+        if rta_chart.enabled():
+            closing = state.get('stage') in (CardCensusStage.CLOSE, CardCensusStage.ABORT_CLOSE)
+            if (screen.kind == 'unknown' and state['yields'] <= FADE_LOOKS
+                    and (closing or state.get('stage') == CardCensusStage.MENU)):
+                # The menu fades in and out. The generic A of an unreadable
+                # screen landed on the map behind it and opened the king's
+                # castle under the cursor (g1874 2026-12-26 17:33:11, 5 s).
+                return []
+            if closing and (screen.kind != 'unknown' or state['yields'] >= YIELD_LIMIT):
+                # The read is over either way: leaving the menu is no abort.
+                _flow(mem).pop('card_census', None)
+                return None
         if state['yields'] >= YIELD_LIMIT:
             return _abort(mem, state, 'interrupted', close=False)
         return None

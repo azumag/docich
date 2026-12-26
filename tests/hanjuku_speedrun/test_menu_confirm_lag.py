@@ -1,4 +1,4 @@
-"""The A follows the cursor in one look: X menu, castle list, card list (owner 2026-12-26, v2377)."""
+"""The A follows the cursor in one look: X menu, castle list, card list (owner 2026-12-26, v2378)."""
 import pytest
 
 from docich.hanjuku_speedrun.hanjuku.flows import battle_menus, map as M
