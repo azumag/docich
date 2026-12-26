@@ -437,6 +437,33 @@ def _king_entry_unread(mem, general):
             'entry_evidence': 'measured_boss_entry'}
 
 
+def _bind_boss_entry_unread(mem, general, enemy):
+    """Bind the one march of this general on the boss when the boss himself is on screen.
+
+    The first army at a boss gets his curtain scene instead of the entry message:
+    g1874 2026-12-26 19:49:22 ゼウス met だいまおう with side and castle unknown. So
+    the retreat after a lost egg (attackers only) never came, and バルムンク, which
+    is for a proved boss only, stayed in hand while two ミックミー were played.
+    """
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    chapter = mem.get('chapter')
+    if (not rta_chart.enabled() or chapter == 4 or not enemy or enemy != chart.BOSSES.get(chapter)
+            or mem.get('boss_defeated') == chapter
+            or _battle_context(mem, general).get('side') is not None):
+        return False
+    castle = _boss_entry_cell(mem, general)
+    step, match, sortie = _match_sortie_record(mem, castle, general)
+    if match != 'matched' or (sortie or {}).get('target') != castle:
+        return False
+    _bind_sortie(mem, step, castle, general, preferred=sortie)
+    _plan_region(mem)['attack'] = {'general': general, 'castle': castle, 'side': 'attack', 'step': step,
+                                   'entry_evidence': 'measured_boss_entry'}
+    _remember_boss_entry(mem, general, castle, step)
+    _record(mem, 'boss_entry_from_panel', chart_step=step, general=general, castle=castle,
+            reason='突入文を読めなかったが、章のボス本人が画面にいて、ボスへの行軍が1つなので突入とみなす')
+    return True
+
+
 #: The game spells the spring king スプリミョーネ on the panel and map but
 #: スプリミリョーネ in the defeat line (g1874 2026-12-26 18:11:33).
 SEASON_KING_DEFEAT_ALIASES = {'スプリミョーネ': ('スプリミリョーネ',)}
@@ -2018,6 +2045,14 @@ def adopt_summon_menu(screen, mem):
         return None    # observe_season_king_panel owns this fight and its defeat evidence
     from docich.hanjuku_speedrun.hanjuku.os_layer.screen import Battle
     # Only the monster is on the menu; its general stays unread until his panel.
+    if (_bind_boss_entry_unread(mem, name, enemies[0].name)
+            and general_max_hp(enemies[0].name) is None):
+        # A monster boss never shows a panel: the record its entry message
+        # would have opened also follows his HP and his defeat.
+        entry = _plan_region(mem)['attack']
+        cur = _boss_entry_seed(mem, name, entry['castle'], entry['step'])
+        observe_boss_monster(screen, mem)
+        return cur
     foe = enemies[0] if general_max_hp(enemies[0].name) is not None else None
     b = Battle(foe.name if foe else None, foe.hp if foe else None, name, hp)
     cur = _open_battle_record(mem, b, None)
@@ -2082,6 +2117,7 @@ def _open_battle_record(mem, b, field_soldiers, *, identity=None, candidate=None
     # ヘラ after the chapter 1 boss). This resets the chapter state, so it
     # runs before the new battle record is built.
     observe_chapter_general(mem, b.enemy)
+    _bind_boss_entry_unread(mem, b.ally, b.enemy)
     context = _battle_context(mem, b.ally)
     # A battle always opens above zero HP, so a panel reading of 0 is a
     # failed read, not a wounded general (docich#5983: カシュー read ally_hp=0
