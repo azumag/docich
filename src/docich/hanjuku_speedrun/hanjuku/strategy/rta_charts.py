@@ -184,7 +184,7 @@ FIGHTS = {
          'note': '最大HPの合計から必ず卵が落ちる札だけを先に使い、白兵で倒す'},
     ),
     2: (
-        # Played whatever became of the chapter's plan: the kit wins with anybody.
+        # Played whatever became of the chapter's plan.
         {'enemy': 'にせヒーロー', 'cards': BOSS_CARDS_2, 'style': 'mash', 'boss_kit': True,
          'note': 'クースカンから始めて切り札3枚を続けて使い、卵を使う前に倒す'},
 
