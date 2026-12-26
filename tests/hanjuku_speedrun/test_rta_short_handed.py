@@ -8,6 +8,12 @@ from .test_rta_chart import memory
 HOME = 'アルマムーン'
 
 
+@pytest.fixture(autouse=True)
+def production_plan(monkeypatch):
+    # The runtime leaves the old chart off; the test environment turns it on.
+    monkeypatch.delenv(chart.SPEEDRUN_CHART_ENV, raising=False)
+
+
 def _last_castle(**garrison):
     """アバロン alone is left; ココット, whom the chart names for it, fell in chapter 2."""
     mem = memory(chapter=3, tick=8467, gold=11, generals_lost=['ココット'],
