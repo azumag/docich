@@ -91,6 +91,9 @@ class _ShadowJob:
     queued_at: float
 
 
+_SHADOW_STOP = object()
+
+
 def _bounded_number(
     raw: object,
     *,
@@ -353,6 +356,30 @@ class NethackCandidateShadowController:
         """Test/diagnostic helper; gameplay never waits on this."""
         return self._idle.wait(timeout=max(0.0, timeout))
 
+    def close(self, timeout: float = 2.0) -> None:
+        """Stop the sidecar worker after already queued work drains.
+
+        Gameplay never depends on this worker, but tests and embedding runtimes
+        need a deterministic shutdown hook.  A full queue means one job is still
+        waiting; because the queue is FIFO the stop marker is processed only
+        after that job.  If an un-stoppable provider call is still running,
+        close remains bounded by ``timeout`` and leaves the daemon worker
+        abandoned rather than blocking the caller forever.
+        """
+        worker = self._worker
+        if worker is None or not worker.is_alive():
+            return
+        deadline = time.monotonic() + max(0.0, timeout)
+        while True:
+            try:
+                self._queue.put_nowait(_SHADOW_STOP)
+                break
+            except queue.Full:
+                if time.monotonic() >= deadline:
+                    break
+                time.sleep(0.01)
+        worker.join(max(0.0, deadline - time.monotonic()))
+
     def _set_completed(self, outcome: CandidateShadowOutcome) -> None:
         with self._state_lock:
             self._last_completed = outcome
@@ -438,6 +465,8 @@ class NethackCandidateShadowController:
         while True:
             job = self._queue.get()
             try:
+                if job is _SHADOW_STOP:
+                    return
                 self._evaluate_job(job)
             except Exception as exc:
                 outcome = CandidateShadowOutcome(

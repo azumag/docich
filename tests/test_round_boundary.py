@@ -1616,12 +1616,15 @@ def test_hung_boundary_cancel_is_short_and_keeps_input_unlocked():
         coordinator.cancel_grace_s = 0.05
         _assert_started(coordinator)
         old = factory.adapters[("nethack", 1)]
-        entered, release = threading.Event(), threading.Event()
+        entered, release, finished = threading.Event(), threading.Event(), threading.Event()
 
         def hung_cancel(request_id, deadline, cancel):
-            entered.set()
-            release.wait(3.0)
-            return False
+            try:
+                entered.set()
+                release.wait(3.0)
+                return False
+            finally:
+                finished.set()
 
         old.cancel_round_boundary = hung_cancel
         results = []
@@ -1652,6 +1655,8 @@ def test_hung_boundary_cancel_is_short_and_keeps_input_unlocked():
         finally:
             release.set()
             old.boundary_release.set()
+            if entered.is_set():
+                assert finished.wait(2.0)
             worker.join(2.0)
 
 

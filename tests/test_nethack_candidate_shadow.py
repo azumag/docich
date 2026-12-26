@@ -222,7 +222,7 @@ class TestCandidateShadowController(unittest.TestCase):
         )
 
     def _controller(self, strategist, *, cooldown=0.0, max_calls=24):
-        return NethackCandidateShadowController(
+        controller = NethackCandidateShadowController(
             self.g,
             self.game,
             config=self._cfg(cooldown=cooldown, max_calls=max_calls),
@@ -230,6 +230,8 @@ class TestCandidateShadowController(unittest.TestCase):
             monotonic=lambda: self.clock[0],
             wall_time=lambda: 1234.5,
         )
+        self.addCleanup(controller.close)
+        return controller
 
     def _persisted_log_text(self) -> str:
         base = (
@@ -304,6 +306,8 @@ class TestCandidateShadowController(unittest.TestCase):
         self.assertFalse(ctl.wait_for_idle(timeout=0.01))
         blocker.release.set()
         self.assertTrue(ctl.wait_for_idle(timeout=1.0))
+        ctl.close()
+        self.assertFalse(ctl._worker.is_alive())
         completed = ctl.last_completed
         self.assertEqual(completed.status, "proposed")
         self.assertEqual(completed.proposal_kind, "descend")

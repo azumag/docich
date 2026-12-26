@@ -57,6 +57,7 @@ def served(tmp_path):
         ("127.0.0.1", 0),
         handler_for(payload, "g4-view", generation=4, lease_id=lease),
     )
+    server.daemon_threads = False
     worker = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05})
     worker.start()
     try:
@@ -286,6 +287,7 @@ def test_handler_serves_the_current_body_of_a_callable_provider():
             "participants": ["たろう"]}
     handler = handler_for(lambda: live, "g4-view", generation=4, lease_id=lease)
     server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    server.daemon_threads = False
     worker = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05})
     worker.start()
     try:
@@ -308,6 +310,7 @@ def test_handler_reports_a_fixed_body_when_the_provider_fails():
     server = ThreadingHTTPServer(("127.0.0.1", 0),
                                  handler_for(lambda: (_ for _ in ()).throw(RuntimeError("x")),
                                              "g4-view"))
+    server.daemon_threads = False
     worker = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05})
     worker.start()
     try:

@@ -44,6 +44,7 @@ def test_server_serves_page_snapshot_live_feed_and_is_read_only(tmp_path):
     live_sampler = FakeLiveSampler()
     handler = dashboard_server.make_handler(trading_dir, live_sampler=live_sampler)
     httpd = dashboard_server._ReusableServer(("127.0.0.1", 0), handler)
+    httpd.daemon_threads = False
     port = httpd.server_address[1]
     thread = threading.Thread(target=httpd.serve_forever, daemon=True)
     thread.start()
@@ -120,6 +121,7 @@ def test_dashboard_mode_defaults_to_corner_state_and_query_override(tmp_path):
     }), encoding="utf-8")
     handler = dashboard_server.make_handler(trading_dir, live_sampler=FakeLiveSampler())
     httpd = dashboard_server._ReusableServer(("127.0.0.1", 0), handler)
+    httpd.daemon_threads = False
     port = httpd.server_address[1]
     thread = threading.Thread(target=httpd.serve_forever, daemon=True)
     thread.start()
@@ -145,6 +147,7 @@ def test_manual_corner_state_controls_mode_and_falls_back_safely(tmp_path):
     trading_dir.mkdir(parents=True)
     handler = dashboard_server.make_handler(trading_dir, live_sampler=FakeLiveSampler())
     httpd = dashboard_server._ReusableServer(("127.0.0.1", 0), handler)
+    httpd.daemon_threads = False
     port = httpd.server_address[1]
     thread = threading.Thread(target=httpd.serve_forever, daemon=True)
     thread.start()
@@ -310,6 +313,7 @@ def test_server_serves_multi_timeframe_endpoint_and_asset(tmp_path):
     timeframe_sampler = FakeTimeframeSampler()
     handler = dashboard_server.make_handler(trading_dir, timeframe_sampler=timeframe_sampler)
     httpd = dashboard_server._ReusableServer(("127.0.0.1", 0), handler)
+    httpd.daemon_threads = False
     port = httpd.server_address[1]
     thread = threading.Thread(target=httpd.serve_forever, daemon=True)
     thread.start()
