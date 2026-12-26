@@ -2706,13 +2706,17 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
         mem['uncertain']=True
         for key in ('nav_last','nav_pressed','nav_still'):
             mem.pop(key,None)
-    if kind in {'castle_menu','general_list'}:
+    # A battle message over the field ends the wait for a castle menu as well:
+    # its scene used to be counted as the menu's opening frames and got no
+    # input (g1874 2026-12-26 13:36:06-13:36:13).
+    if kind in {'castle_menu','general_list'} or kind in map_flow.BATTLE_INTERRUPT_KINDS:
         mem.pop('expect_menu',None)
         mem.pop('expect_menu_reads',None)
         mem.pop('expect_menu_count_tick',None)
         mem.pop('expect_menu_retried',None)
         mem.pop('expect_menu_select_step',None)
-        mem.pop('menu_miss',None)   # a real menu proves the cell was correct
+        if kind in {'castle_menu','general_list'}:
+            mem.pop('menu_miss',None)   # a real menu proves the cell was correct
     elif mem.get('expect_menu'):
         # The open sequence crosses text/unknown/fade frames before either the
         # menu or the field returns. Count the whole transaction, not only map

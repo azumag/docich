@@ -1,4 +1,4 @@
-"""にせヒーロー is beaten with cards also after the chapter's plan stood down (g1874 2026-12-26, v2345)."""
+"""にせヒーロー is beaten with cards also after the chapter's plan stood down (g1874 2026-12-26, v2346)."""
 import pytest
 
 from docich.hanjuku_speedrun.hanjuku.flows import rta_battle
