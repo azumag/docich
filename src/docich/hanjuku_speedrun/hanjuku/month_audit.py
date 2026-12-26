@@ -1836,6 +1836,8 @@ def _battle_resource_event(record):
         hp = _hp_value(metric.get('ally_hp'))
         if hp is not None and 0 < hp <= SAFETY_FLOOR_HP:
             return None
+        if metric.get('egg_lost_retreat') is True:
+            return None   # owner 2026-12-26: ゼウス leaves with his cards
     resources = _battle_resources(record)
     if not resources['resources']:
         return None
