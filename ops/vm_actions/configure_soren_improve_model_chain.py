@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Set the reviewed Soren improvement model chains in production .env.
 
-Peak:     opencode-go:muse-ember-1.1 -> opencode-go:deepseek-v4.1-flash -> opencode-go:subq-savant-free
-Off-peak: opencode-go:deepseek-v4.1-flash -> opencode-go:muse-ember-1.1 -> opencode-go:subq-savant-free
+Peak:     opencode-go:muse-ember-1.1 -> opencode-go:deepseek-v4.1-flash
+Off-peak: opencode-go:deepseek-v4.1-flash -> opencode-go:muse-ember-1.1
 
 The helper updates only the reviewed improvement chain and stagnation
 settings in /home/ubuntu/soren/.env, creates a private backup, verifies the
@@ -32,13 +32,11 @@ REPORT = Path("/tmp/docich-soren-improve-chain.json")
 
 OFFPEAK_CHAIN = (
     "opencode-go:deepseek-v4.1-flash,"
-    "opencode-go:muse-ember-1.1,"
-    "opencode-go:subq-savant-free"
+    "opencode-go:muse-ember-1.1"
 )
 PEAK_CHAIN = (
     "opencode-go:muse-ember-1.1,"
-    "opencode-go:deepseek-v4.1-flash,"
-    "opencode-go:subq-savant-free"
+    "opencode-go:deepseek-v4.1-flash"
 )
 KEYS = (
     ("MODEL_IMPROVE_LIST", OFFPEAK_CHAIN),
