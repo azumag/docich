@@ -229,3 +229,15 @@ def test_a_guard_does_not_leave_a_castle_empty_while_castles_fall():
         return [(o['general'], o['target']) for o in rta_chart.arrange(mem, {}, request).values()
                 if o['source'] == 'コラダイン' and o['purpose'] == 'move']
     assert guards([]) == [('ピオーネ', 'イーピヨル')] and guards(['リグア']) == []
+
+
+def test_an_attack_by_whoever_is_listed_takes_cards_too():
+    """g1874 2026-12-26 14:58: ゼウス went to メガパタ with nothing for 「一覧の余剰でメガパタを攻撃」."""
+    order = {'general': '—', 'source': 'アルマムーン', 'target': 'メガパタ', 'purpose': 'attack', 'cards': [],
+             'source_probe': True}
+    stock = {'イッテツーン': 2, 'グリンボー': 2, 'クースカン': 1}
+
+    def kit(**extra):
+        return rta_chart._bare(memory(chapter=3, card_stock=dict(stock)), [], [{**order, **extra}])[0]['cards']
+    assert kit() == ['イッテツーン', 'イッテツーン', 'グリンボー']
+    assert kit(roster_probe=True) == [] and kit(purpose='move') == []
