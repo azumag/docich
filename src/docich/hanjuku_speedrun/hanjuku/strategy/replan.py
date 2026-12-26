@@ -689,26 +689,30 @@ def _corridor_forward_moves(mem, owned, garrison, busy, road_next, nearest_first
             # (g1190 22-x: イソ kept 17 generals while イデ！ stood empty
             # because the front-adjacent move was skipped).
             continue
+        receipt_probe = None
+        if ((donor in routes.roster_read_due(mem)
+                or _status_resident_unlisted(mem, donor)
+                or routes.arrival_probe_due(mem, donor))
+                and not roster_probe_blocked(mem, donor)):
+            # Somebody was sent or recalled there, whatever the cached roster
+            # says. The destination list is the only receipt, and a relay move
+            # generated from the stale roster cannot prove who arrived.
+            receipt_probe = {
+                'general': MOVE_ANY_GENERAL, 'source': donor, 'target': route[1],
+                'cards': [], 'after': None, 'purpose': 'move',
+                'source_probe': True, 'roster_probe': True, 'arrival_receipt': True,
+                'note': f'暫定: {donor}の将軍一覧を読んで到着を確認する'}
+            (rest if lead else lead).append(receipt_probe)
         names = _freshest_residents(mem, garrison, donor)
         if names is None:
-            # An unread rear list: open it with one probe move, as before.
-            (rest if lead else lead).append({
-                'general': MOVE_ANY_GENERAL, 'source': donor, 'target': route[1], 'cards': [],
-                'after': None, 'purpose': 'move', 'source_probe': True,
-                'note': f'暫定: {road_next}への中継として{route[1]}へ移動'})
+            if receipt_probe is None:
+                # An unread rear list: open it with one probe move, as before.
+                (rest if lead else lead).append({
+                    'general': MOVE_ANY_GENERAL, 'source': donor, 'target': route[1], 'cards': [],
+                    'after': None, 'purpose': 'move', 'source_probe': True,
+                    'note': f'暫定: {road_next}への中継として{route[1]}へ移動'})
             continue
         if not names:
-            # Recorded empty, yet somebody was sent or recalled there: only a
-            # read-only look at its list can notice him.
-            if ((donor in routes.roster_read_due(mem)
-                    or _status_resident_unlisted(mem, donor)
-                    or routes.probe_due(mem, donor))
-                    and not roster_probe_blocked(mem, donor)):
-                (rest if lead else lead).append({
-                    'general': MOVE_ANY_GENERAL, 'source': donor, 'target': route[1],
-                    'cards': [], 'after': None, 'purpose': 'move',
-                    'source_probe': True, 'roster_probe': True,
-                    'note': f'暫定: {donor}の将軍一覧を読んで到着を確認する'})
             continue
         free = [g for g in names if g not in busy and g not in unknown and g not in staged]
         others = _strongest_first(mem, [g for g in free if g != NAME])
@@ -3181,7 +3185,9 @@ def interim_candidates(mem, allow_sole=False) -> dict:
             'after': None, 'purpose': purpose, 'note': note, **marker,
             **({'stock_wanted_cards': list(wanted)} if wanted is not None and not cards else {}),
             **({'source_probe': True} if general == MOVE_ANY_GENERAL else {}),
-            **({'roster_probe': True} if roster_probe else {})})
+            **({'roster_probe': True} if roster_probe else {}),
+            **({'arrival_receipt': True}
+               if roster_probe and source in (mem.get('roster_read_due') or {}) else {})})
     # Owner 2026-11-05: keep throwing the known spares at the boss inside one
     # plan, from as many castles as possible. Strength does not matter (a
     # half-ripe egg removes about the same HP whoever carries it), so this
@@ -3233,7 +3239,9 @@ def interim_candidates(mem, allow_sole=False) -> dict:
                           else f'暫定: {source2}の将軍一覧を読んでボスへ送る' if probe
                           else f'暫定: {_general_label(general2)}でボスへ波状攻撃')),
                 **({'source_probe': True} if probe else {}),
-                **({'roster_probe': True} if roster_probe else {})})
+                **({'roster_probe': True} if roster_probe else {}),
+                **({'arrival_receipt': True}
+                   if roster_probe and source2 in (mem.get('roster_read_due') or {}) else {})})
             used_sources.add(source2)
             if not probe:
                 wave_busy = wave_busy | {general2}
@@ -3884,7 +3892,7 @@ def interim_candidates(mem, allow_sole=False) -> dict:
         due_orders.append({
             'general': MOVE_ANY_GENERAL, 'source': source, 'target': target,
             'cards': [], 'after': None, 'purpose': 'move',
-            'source_probe': True, 'roster_probe': True,
+            'source_probe': True, 'roster_probe': True, 'arrival_receipt': True,
             'note': f'暫定: 帰還の到着確認として{source}の将軍一覧を読む'})
     # Every candidate must be startable from the recorded garrisons, so a
     # chart general named in another castle never reaches the castle menu.
@@ -4108,6 +4116,7 @@ def interim_candidates(mem, allow_sole=False) -> dict:
             # The list may now hold the arrival, but the recorded garrison is
             # still one general: open it read-only and replan from the receipt.
             order['roster_probe'] = True
+            order['arrival_receipt'] = True
             order['note'] = (f"暫定: {order['source']}の将軍一覧を読んで"
                              "増援の到着を確認する")
         if (routes.legs_constrained(chapter)
@@ -5546,6 +5555,7 @@ def _mechanical_chart(mem, state, rid, digest, *, force_boss_replan=False):
             'note': order.get('note') or '',
             **({'source_probe': True} if order.get('source_probe') is True else {}),
             **({'roster_probe': True} if order.get('roster_probe') is True else {}),
+            **({'arrival_receipt': True} if order.get('arrival_receipt') is True else {}),
             # The plan's order dict only copies known fields; the hero-hub
             # move permission has to survive this rebuild or startable()
             # rejects the move as hero_not_dispatchable (g1190 2026-11-18:

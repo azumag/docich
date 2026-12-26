@@ -1,6 +1,8 @@
 """Marches of the speedrun chart that stop on the way, and the road of chapter 9."""
+import pytest
+
 from docich.hanjuku_speedrun import hanjuku_chart as chart
-from docich.hanjuku_speedrun.hanjuku.strategy import routes, rta_chart
+from docich.hanjuku_speedrun.hanjuku.strategy import replan, routes, rta_chart
 from .test_rta_chart import memory, request
 
 
@@ -65,42 +67,49 @@ def test_the_ninth_boss_phase_only_moves_generals_towards_its_gate():
     assert len([o for o in orders if (o['source'], o['target']) == ('シマウ', 'カラ')]) == 3
 
 
-def test_a_chapter_nine_arrival_receipt_precedes_relay_moves_in_the_boss_phase(monkeypatch):
+@pytest.mark.parametrize('residents', [[], ['バラクーダ'], None])
+def test_a_chapter_nine_arrival_receipt_precedes_relay_moves_in_the_boss_phase(residents):
     """g1874 2026-12-27: アンディーブ's オオキク→ナッテ move hit its limit unread.
 
-    The boss phase always had another relay move ready. The read-only receipt for
-    ナッテ was in the mechanical tail, so it started only after the move had been
-    settled overdue. Boss attacks still lead; the receipt comes before relay moves.
+    The boss phase always had another relay move ready. Whether ナッテ's cached
+    roster is empty, unread, or holds one defender, the real replan producer
+    must mint a marked read-only receipt and place it after boss attacks but
+    before relay moves.
     """
-    monkeypatch.setattr(rta_chart.chart_adjust, 'startable', lambda order, request: None)
     road = chart.corridor(9)
     step = 'I:c9:オオキク>ナッテ:12'
-    mem = memory(chapter=9, tick=5000, rta_boss_open=9, rta_shopped=9,
+    garrison = {castle: [] for castle in road}
+    garrison['イデ！'] = ['カシス', 'ヴィーナス', 'ジェラート']
+    garrison['オオキク'] = ['フェットチーネ', 'マーマレード']
+    garrison['ナッテ'] = residents
+    mem = memory(chapter=9, tick=5000, month='7-6', rta_boss_open=9, rta_shopped=9,
                  captured=list(road[1:]),
-                 country_general_count={'count': 25, 'scope': [9, '7-6']},
                  world={'sorties': {step: {
                      'general': 'アンディーブ', 'source': 'オオキク', 'target': 'ナッテ',
                      'purpose': 'move', 'status': 'en_route', 'tick': 4600}},
                      'launched_orders': {step: {
                          'general': 'アンディーブ', 'source': 'オオキク', 'target': 'ナッテ',
                          'purpose': 'move'}},
-                     'garrison': {}},
+                     'garrison': garrison},
                  plan={'orders': {step: 'launched'}})
-    assert routes.probe_due(mem, 'ナッテ')
-    garrison = {castle: [] for castle in road}
-    garrison['イデ！'] = ['カシス', 'ヴィーナス', 'ジェラート']
-    garrison['オオキク'] = ['フェットチーネ', 'マーマレード']
-    probe = {'step': 'A:test:probe', 'general': '—', 'source': 'ナッテ', 'target': 'シマウ',
-             'cards': [], 'after': None, 'purpose': 'move', 'source_probe': True,
-             'roster_probe': True, 'note': '暫定: ナッテの将軍一覧を読んで到着を確認する'}
-    out = list(rta_chart.arrange(mem, {'probe': probe}, request(garrison, chapter=9)).values())
+    assert routes.arrival_probe_due(mem, 'ナッテ')
+    chart.set_boss_cell(9, (674, 285))
+    try:
+        with chart.map_context(mem):
+            out = list(replan.interim_candidates(mem).values())
+    finally:
+        chart.set_boss_cell(9, None)
+    receipt_at, receipt = next((n, o) for n, o in enumerate(out)
+                               if o.get('source') == 'ナッテ' and o.get('roster_probe') is True)
+    assert receipt.get('arrival_receipt') is True
+    assert receipt.get('source_probe') is True
+    assert receipt.get('target') == 'シマウ'
     boss_at = next(n for n, o in enumerate(out)
                    if o.get('purpose') == 'attack' and chart.is_boss_castle(o.get('target')))
-    probe_at = next(n for n, o in enumerate(out) if o.get('step') == probe['step'])
     relay_at = next(n for n, o in enumerate(out)
                     if o.get('purpose') == 'move' and o.get('source') == 'オオキク'
                     and o.get('target') == 'ナッテ' and str(o.get('note') or '').startswith('チャート9-relay'))
-    assert boss_at < probe_at < relay_at
+    assert boss_at < receipt_at < relay_at
 
 
 def test_the_boss_is_marched_on_from_the_gates_and_the_others_move_up_to_them():

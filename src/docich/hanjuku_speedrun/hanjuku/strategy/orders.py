@@ -2144,11 +2144,6 @@ def _relaunch_overdue_march(mem):
             # castle stays off the move list via routes.unread_dispatches
             # until its own general list is read. An unconfirmed launch
             # still retries through the normal relaunch budget.
-            last_read = (mem.get('route_probe_read_tick') or {}).get(target)
-            launch_tick = sortie.get('tick')
-            if (type(last_read) is not int or type(launch_tick) is not int
-                    or last_read < launch_tick + SORTIE_BUSY_TICKS):
-                mem.setdefault('roster_read_due', {}).setdefault(target, now)
             _mark_order_failed(mem, step)
             _record(mem, 'sortie_move_overdue_settled', chart_step=step,
                     general=sortie.get('general'), observed_metric=observed,
@@ -2217,8 +2212,6 @@ def _overdue_retired(mem, step, sortie, now) -> bool:
             or chart.is_boss_castle(sortie.get('target'))):
         return False                       # the order may still settle this step
     if (_flow(mem).get('location_recheck') or {}).get(step):
-        return False
-    if sortie.get('target') in routes.roster_read_due(mem):
         return False
     _sorties(mem).pop(step, None)
     _record(mem, 'sortie_overdue_retired', chart_step=step,

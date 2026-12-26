@@ -1831,6 +1831,9 @@ v2267 の「無傷のうちは切り札を卵より先に使う」判定は、�
 
 - 攻撃波の間も、未読の移動 receipt は `_due_probe` で mint する。ready な前線攻撃よりは後ろ、
   通常の増援移動よりは前へ置く。capture/recall の receipt は従来どおり最優先する。
+- `_due_probe` の receipt は `arrival_receipt` で明示し、攻撃波の間はこのマーカーか
+  `read_request_receipt` を持つ mint 済み指示だけを再利用する。月次巡回・drained 城の
+  probe は receipt ではないので、wave の枠を横取りしない。
 - mint 済みで未開始の receipt は TTL の間再利用し、攻撃波が続く観測で同じ確認指示を
   毎フレーム増発しない。
 
@@ -1840,6 +1843,10 @@ v2267 の「無傷のうちは切り札を卵より先に使う」判定は、�
 read-only probe は機械計画の後尾に残っていた。
 
 - 第9話のボスフェーズでは、ボスへの攻撃は先頭に残しつつ、到着確認の read-only probe を
-  relay move より前へ並べる。
-- それでも上限へ達した移動は、行先一覧が busy window 終了後にまだ読まれていないときだけ
-  `roster_read_due` を残し、確認待ちの間は行軍記録の retire も遅らせる。
+  relay move より前へ並べる。判定は note の文言ではなく、producer が付ける
+  `arrival_receipt` を使う。
+- `_corridor_forward_moves` は、行先の cached roster が未読・空・非空のどれでも、
+  移送/帰還の receipt が要る城には read-only probe を出す。非空の cached roster だけを見て
+  relay move へ委ねない。機械計画への採用時も `arrival_receipt` を保持する。
+- overdue 後の行軍記録は従来どおり `unread_dispatches` が receipt probe の根拠にする。
+  今回は `roster_read_due` への二重登録や retire 遅延は入れない。

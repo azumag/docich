@@ -1299,6 +1299,7 @@ def _arrival_probe(mem, owned):
         return {'general': chart_adjust.PROBE_GENERAL, 'source': castle,
                 'target': site, 'cards': [], 'after': None,
                 'purpose': 'attack', 'source_probe': True, 'roster_probe': True,
+                'arrival_receipt': True,
                 'note': f'暫定: {castle}{ARRIVAL_NOTE}'}
     return None
 
@@ -1755,14 +1756,17 @@ def arrange(mem, candidates, request) -> dict:
                              or o.get('roster_probe') is not True)]
     ordered_sends = list(sends)
     if chapter == 9 and boss_only:
-        receipts = [o for o in rest if o.get('roster_probe') is True
-                    and str(o.get('note') or '').endswith(ARRIVAL_NOTE)]
+        receipts = [o for o in rest if o.get('arrival_receipt') is True]
         if receipts:
             receipt_ids = {id(o) for o in receipts}
             rest = [o for o in rest if id(o) not in receipt_ids]
             first_move = next((n for n, o in enumerate(sends)
                                if o.get('purpose') == 'move'), len(sends))
-            ordered_sends[first_move:first_move] = receipts
+            first_relay = next((n for n, o in enumerate(sends)
+                                if o.get('purpose') == 'move'
+                                and str(o.get('note') or '').startswith('チャート9-relay')),
+                               first_move)
+            ordered_sends[first_relay:first_relay] = receipts
     ids = [rule['id'] for rule in found]
     key = [ids, [[o['general'], o['source'], o['target']] for o in sends]]
     if mem.get('rta_chart_seen') != key:

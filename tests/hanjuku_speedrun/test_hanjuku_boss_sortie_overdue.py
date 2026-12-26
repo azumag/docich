@@ -204,20 +204,6 @@ def test_a_confirmed_move_to_an_own_castle_is_settled_not_relaunched():
     (record,) = decisions(mem, 'sortie_move_overdue_settled')
     assert record['chart_step'] == '3-B1' and record['general'] == 'アポロン'
     assert record['observed_metric']['target'] == 'パタゴーヌ'
-    assert mem['roster_read_due']['パタゴーヌ'] == mem['tick']
-    assert not O._overdue_retired(mem, '3-B1', _sorties(mem)['3-B1'], mem['tick'])
-    mem['roster_read_due'].clear()
-    assert O._overdue_retired(mem, '3-B1', _sorties(mem)['3-B1'], mem['tick'])
-
-
-def test_a_settled_move_already_covered_by_a_late_roster_read_stays_closed():
-    mem = memory(79599, target='パタゴーヌ')
-    mem['route_probe_read_tick'] = {'パタゴーヌ': LAUNCH + O.SORTIE_BUSY_TICKS}
-    _world(mem).setdefault('sorties', {})['3-B1']['purpose'] = 'move'
-    O.next_order(mem)
-    assert _plan_region(mem)['orders']['3-B1'] == 'failed'
-    assert decisions(mem, 'sortie_move_overdue_settled')
-    assert 'roster_read_due' not in mem
 
 
 def test_a_move_into_lost_or_enemy_ground_still_relaunches():
