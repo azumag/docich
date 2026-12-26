@@ -8,10 +8,12 @@ measured not to touch the enemy's own egg conditions. The data is ``FIGHTS`` in
 """
 from __future__ import annotations
 
+from collections import Counter
+
 from docich.hanjuku_speedrun import hanjuku_reference as reference
 from docich.hanjuku_speedrun.hanjuku_egg_reference import GENERAL_EGGS
 from docich.hanjuku_speedrun.hanjuku.decision_log import _record
-from docich.hanjuku_speedrun.hanjuku.judgment.battle import _battle_context, _begin_card_flow, _confirmed_carried_kit
+from docich.hanjuku_speedrun.hanjuku.judgment.battle import _battle_context, _begin_card_flow, _card_use_unclassified, _confirm_card_effect, _confirmed_carried_kit
 from docich.hanjuku_speedrun.hanjuku.os_layer.commands import pad
 from docich.hanjuku_speedrun.hanjuku.os_layer.world import NAME
 from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
@@ -23,6 +25,9 @@ OPENING_TAPS = 6                # one exchange before a card chain
 END_TAPS = 8
 IDLE_MS = 500
 CARD_TRIES = 2
+EFFECT_A_FRAMES, EFFECT_B_FRAMES = 20, 60
+COVERED_LOOKS = 2
+PROVING_LOOKS = 3
 STALL_LOOKS = 15                 # about 13 s; a whole measured fight takes 10-14 s
 
 
@@ -114,6 +119,76 @@ def _next_card(mem, cur, row):
         if card in (cur.get('cards_selected') or ()) or tries.get(card, 0) >= CARD_TRIES:
             continue
         return card
+    return None
+
+
+def chain_goes_on(mem, cur):
+    """A selected card's effect is playing and the chart plays another one next."""
+    flow = cur.get('card_flow') if isinstance(cur, dict) else None
+    if (not isinstance(flow, dict) or flow.get('stage') != 'announce' or flow.get('selection_planned') is not True
+            or not str(flow.get('tactic_id')).startswith('rta:') or flow.get('announce_retried')
+            or not cur.get('rta_chain') or mem.get('egg_battle')):
+        return False
+    row = entry(mem, cur)
+    return bool(row and _next_card(mem, cur, row))
+
+
+def effect_hold():
+    """A hurries the effect, then B is down when the fight returns.
+
+    2026-12-26 12:33 and 12:40: クイーン used her egg 2 s after ブラッキー, twice.
+    The A held through the end of the effect and the look after it cost the
+    time the command box needed.
+    """
+    return [pad('a', EFFECT_A_FRAMES), pad('b', EFFECT_B_FRAMES)]
+
+
+def covered_panel(mem, cur):
+    """B for a fight whose HP panel is covered right after the effect, or None."""
+    if (not chain_goes_on(mem, cur) or cur['card_flow'].get('announce_ticks', 0) < 2
+            or cur['card_flow'].get('covered_looks', 0) >= COVERED_LOOKS):
+        return None
+    cur['card_flow']['covered_looks'] = cur['card_flow'].get('covered_looks', 0) + 1
+    return [pad('b', EFFECT_B_FRAMES)]
+
+
+def reopen_in_box(cur):
+    """The held B opened the command box: read the list before booking the card."""
+    cur['card_flow'].update(stage='menu', selection_planned=False, announce_ticks=0, command_menu_ticks=0,
+                            cursor_ticks=0, proving=True)
+
+
+def prove_last_card(mem, cur, names, empty):
+    """The list tells whether the last card was spent: one copy of it is gone.
+
+    Returns the input while the list is still undecided, else None: the flow
+    then holds the next card, or this card again when it never fired.
+    """
+    flow = cur['card_flow']
+    card, before = flow['card'], Counter(flow.get('names_at_select') or ())
+    if names and names.count(card) >= max(1, before[card]):
+        flow.pop('proving')
+        flow.update(announce_retried=True, announce_retry_card=card, announce_absent_frames=[],
+                    list_observations=0, list_same_observations=0, list_obs_sha=None)
+        return None
+    # Without the card in the list it was picked from, its absence now says nothing.
+    one_gone = Counter(names) == before - Counter([card])
+    if card not in before or not (one_gone or (empty and not names)):
+        flow['proving_looks'] = flow.get('proving_looks', 0) + 1
+        if flow['proving_looks'] < PROVING_LOOKS:
+            return []
+        _card_use_unclassified(mem, cur, '演出の後の一覧を読み切れず、選択した札の消費を確かめられないため閉じる',
+                               selected_interrupted=True)
+        return [pad('b')]
+    row = entry(mem, cur)
+    _confirm_card_effect(mem, cur, flow,
+                         observed={'evidence': 'card_row_absent', 'listed_cards': list(names)},
+                         expected='選択した札の行が一覧から消えること',
+                         reason='演出の後に開いた一覧から選択した札の行が消えたため、使用を確定して次の札へ進む')
+    if row is None or _next_card(mem, cur, row) is None:
+        return [pad('b')]
+    step(mem, cur, row)             # its B is not needed, the list is open
+    cur['card_flow']['stage'] = 'list'
     return None
 
 

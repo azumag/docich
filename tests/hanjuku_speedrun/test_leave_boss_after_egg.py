@@ -1,4 +1,4 @@
-"""Owner 2026-12-26: whoever may retreat leaves a boss once his egg has lost (v2340, v2341)."""
+"""Owner 2026-12-26: whoever may retreat leaves a boss once his egg has lost (v2340, v2342)."""
 from pathlib import Path
 from types import SimpleNamespace
 
