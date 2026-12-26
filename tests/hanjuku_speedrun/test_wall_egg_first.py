@@ -1,4 +1,4 @@
-"""Owner 2026-12-26: our egg goes before his check at the wall (v2365).
+"""Owner 2026-12-26: our egg goes before his check at the wall (v2367).
 
 g1874 16:31 ミヒラギアン: ヴィーナス 82 against アテナ 66, thought 1.
 """
@@ -81,3 +81,9 @@ def test_the_open_menu_picks_our_egg():
     cur = _fight(wall_egg_due=True)
     actions = battle_menus._survival_menu(menu(('たまごをつかう',)), _mem(battle=cur), cur)
     assert actions == [flow.pad('a')]
+
+
+def test_an_unread_panel_forgets_it():
+    mem, cur = _mem(), _fight(wall_egg_due=True)
+    flow._card_battle_reading(Screen([], None, '', kind='battle'), cur, mem)
+    assert cur['wall_egg_due'] is False

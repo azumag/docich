@@ -1680,6 +1680,12 @@ class RunTests(unittest.TestCase):
                 "center": {"center": {"n": 5, "median": 0.02}},
             },
             "samples": ["PRIVATE-SAMPLE"],
+            "sample_rows_total": 1,
+            "sample_window_count": 1,
+            "sample_window_index": 0,
+            "sample_row_start": 0,
+            "sample_row_count": 1,
+            "sample_rows_encoded": "nAAGFnACDBBBABCCpACFGpABDFAACH",
         }
         path = self._write(document)
         logs = []
@@ -1719,8 +1725,15 @@ class RunTests(unittest.TestCase):
             + plain_breakdown.translate(health.DEADLINE_DIGIT_ENCODE),
         )
         self.assertNotRegex(encoded, r"[0-9]")
+        sample_line = next(line for line in logs if line.startswith("soren residual samples encoded: "))
+        self.assertEqual(
+            sample_line,
+            "soren residual samples encoded: srs1 1/1 start=0 rows=1 total=1 "
+            "data=nAAGFnACDBBBABCCpACFGpABDFAACH",
+        )
         self.assertNotIn("PRIVATE-SAMPLE", snapshot)
         self.assertNotIn("PRIVATE-SAMPLE", breakdown)
+        self.assertNotIn("PRIVATE-SAMPLE", sample_line)
 
     def test_host_metrics_sampler_log_uses_only_fixed_runtime_fields(self):
         document = base_document()

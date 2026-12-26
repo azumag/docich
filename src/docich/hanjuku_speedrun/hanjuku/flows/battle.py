@@ -964,6 +964,7 @@ def _card_battle_reading(screen, cur, mem=None):
         cur['card_combatants_changed'] = (b is not None and (b.enemy != cur.get('enemy')
                                                              or b.ally != cur.get('ally')))
         cur['card_soldiers_current'] = False
+        cur['wall_egg_due'] = False
         if mem is not None:
             egg_bait.cancel(mem, cur, '本人HPまたは戦闘パネルが未確認になったため召喚待ちを終了')
         return
