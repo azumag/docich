@@ -330,6 +330,8 @@ class StorageBreakdownTests(unittest.TestCase):
         self.assertEqual(gate["seen_count"], 3)
         self.assertEqual(gate["pre_reference_candidate_count"], 1)
         self.assertEqual(gate["reject_not_idle_count"], 1)
+        self.assertEqual(gate["reject_not_idle_descendant_count"], 1)
+        self.assertEqual(gate["first_not_idle_probe_age_lt1h_count"], 1)
         self.assertEqual(gate["reject_git_present_count"], 1)
         self.assertNotIn("reject_owner_count", gate)
         encoded = json.dumps(result)
@@ -2513,6 +2515,12 @@ class StorageSummaryTests(unittest.TestCase):
             "pre_reference_candidate_count": 1,
             "reject_git_present_count": 2,
             "reject_not_idle_count": 3,
+            "reject_not_idle_root_count": 1,
+            "reject_not_idle_descendant_count": 2,
+            "first_not_idle_probe_age_future_count": 1,
+            "first_not_idle_probe_age_lt1h_count": 1,
+            "first_not_idle_probe_age_1h_1d_count": 1,
+            "first_not_idle_probe_age_1d_3d_count": 0,
             "reject_hardlink_count": 1,
             "unexpected_identity": "tsuitate-secret-name",
         }
@@ -2528,6 +2536,12 @@ class StorageSummaryTests(unittest.TestCase):
         self.assertIn("sys_tmp_tsuitate_gate_pre_reference_candidate_count=1", context)
         self.assertIn("sys_tmp_tsuitate_gate_reject_git_present_count=2", context)
         self.assertIn("sys_tmp_tsuitate_gate_reject_not_idle_count=3", context)
+        self.assertIn("sys_tmp_tsuitate_gate_reject_not_idle_root_count=1", context)
+        self.assertIn("sys_tmp_tsuitate_gate_reject_not_idle_descendant_count=2", context)
+        self.assertIn("sys_tmp_tsuitate_gate_first_not_idle_probe_age_future_count=1", context)
+        self.assertIn("sys_tmp_tsuitate_gate_first_not_idle_probe_age_lt1h_count=1", context)
+        self.assertIn("sys_tmp_tsuitate_gate_first_not_idle_probe_age_1h_1d_count=1", context)
+        self.assertIn("sys_tmp_tsuitate_gate_first_not_idle_probe_age_1d_3d_count=0", context)
         self.assertIn("sys_tmp_tsuitate_gate_reject_hardlink_count=1", context)
         self.assertIn("sys_tmp_tsuitate_gate_reject_owner_count=0", context)
         self.assertNotIn("tsuitate-secret-name", context)

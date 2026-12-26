@@ -2,6 +2,7 @@
 """Enumerate fixed-shape idle test/runtime artifacts under /tmp without shell fan-out."""
 
 import argparse
+import math
 import os
 import re
 import stat
@@ -112,11 +113,14 @@ def _valid_name(name):
     return bool(NAME_RE.fullmatch(name))
 
 
-def _idle_tree(path, now, budget, idle_seconds=IDLE_SECONDS):
-    """True when path and every bounded descendant are idle for the required age."""
+def _idle_tree_probe(path, now, budget, idle_seconds=IDLE_SECONDS):
+    """Return ``(idle, first_non_idle_probe)`` without exposing any path."""
     info = _lstat(path)
-    if info is None or now - info.st_mtime <= idle_seconds:
-        return False
+    if info is None:
+        return False, {}
+    age = now - info.st_mtime
+    if age <= idle_seconds:
+        return False, {"site": "root", "age": age}
     stack = [path]
     scanned = 0
     while stack:
@@ -136,17 +140,24 @@ def _idle_tree(path, now, budget, idle_seconds=IDLE_SECONDS):
                         continue
                     except OSError as exc:
                         raise ScanIncomplete() from exc
-                    if now - child_info.st_mtime <= idle_seconds:
-                        return False
+                    child_age = now - child_info.st_mtime
+                    if child_age <= idle_seconds:
+                        return False, {"site": "descendant", "age": child_age}
                     if entry.is_dir(follow_symlinks=False):
                         stack.append(Path(entry.path))
         except NotADirectoryError:
-            return False
+            return False, {}
         except FileNotFoundError:
-            return False
+            return False, {}
         except OSError as exc:
             raise ScanIncomplete() from exc
-    return True
+    return True, {}
+
+
+def _idle_tree(path, now, budget, idle_seconds=IDLE_SECONDS):
+    """True when path and every bounded descendant are idle for the required age."""
+    idle, _probe = _idle_tree_probe(path, now, budget, idle_seconds)
+    return idle
 
 
 def _idle_file(path, now, idle_seconds):
@@ -430,7 +441,9 @@ def summarize_tsuitate_work_gate(sys_tmp, owner_uid, now=None):
 
     The result is fixed-shape and identity-free: counts and gate names only,
     never paths.  It is a pre-reference explanation, so the authoritative
-    process-reference scan remains required before any deletion.
+    process-reference scan remains required before any deletion.  Probe age
+    buckets describe the first non-idle filesystem entry encountered by the
+    bounded scan, not a newest-descendant percentile distribution.
     """
     import time
 
@@ -446,6 +459,12 @@ def summarize_tsuitate_work_gate(sys_tmp, owner_uid, now=None):
         "reject_git_present_count": 0,
         "reject_hardlink_count": 0,
         "reject_not_idle_count": 0,
+        "reject_not_idle_root_count": 0,
+        "reject_not_idle_descendant_count": 0,
+        "first_not_idle_probe_age_future_count": 0,
+        "first_not_idle_probe_age_lt1h_count": 0,
+        "first_not_idle_probe_age_1h_1d_count": 0,
+        "first_not_idle_probe_age_1d_3d_count": 0,
         "reject_scan_incomplete_count": 0,
     }
     try:
@@ -517,10 +536,13 @@ def summarize_tsuitate_work_gate(sys_tmp, owner_uid, now=None):
                     # scanning suppresses CandidateTooLarge as a keep decision,
                     # while this diagnostic must distinguish that scan bound
                     # from a genuinely recent descendant.
+                    probe = {}
                     if stat.S_ISREG(info.st_mode):
                         idle = _idle_file(path, now, idle_seconds)
+                        if not idle:
+                            probe = {"site": "root", "age": now - info.st_mtime}
                     else:
-                        idle = _idle_tree(path, now, budget, idle_seconds)
+                        idle, probe = _idle_tree_probe(path, now, budget, idle_seconds)
                 except ScanIncomplete:
                     scan_incomplete()
                     continue
@@ -528,6 +550,21 @@ def summarize_tsuitate_work_gate(sys_tmp, owner_uid, now=None):
                     result["pre_reference_candidate_count"] += 1
                 else:
                     result["reject_not_idle_count"] += 1
+                    site = probe.get("site")
+                    if site == "root":
+                        result["reject_not_idle_root_count"] += 1
+                    elif site == "descendant":
+                        result["reject_not_idle_descendant_count"] += 1
+                    probe_age = probe.get("age")
+                    if type(probe_age) in (int, float) and math.isfinite(probe_age):
+                        if probe_age < 0:
+                            result["first_not_idle_probe_age_future_count"] += 1
+                        elif probe_age < 3600:
+                            result["first_not_idle_probe_age_lt1h_count"] += 1
+                        elif probe_age < 86400:
+                            result["first_not_idle_probe_age_1h_1d_count"] += 1
+                        else:
+                            result["first_not_idle_probe_age_1d_3d_count"] += 1
     except OSError:
         scan_incomplete()
     except ScanIncomplete:

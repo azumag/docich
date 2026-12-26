@@ -427,6 +427,12 @@ TSUITATE_GATE_COUNT_KEYS = (
     "reject_git_present_count",
     "reject_hardlink_count",
     "reject_not_idle_count",
+    "reject_not_idle_root_count",
+    "reject_not_idle_descendant_count",
+    "first_not_idle_probe_age_future_count",
+    "first_not_idle_probe_age_lt1h_count",
+    "first_not_idle_probe_age_1h_1d_count",
+    "first_not_idle_probe_age_1d_3d_count",
     "reject_scan_incomplete_count",
 )
 
