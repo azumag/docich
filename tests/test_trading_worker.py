@@ -522,6 +522,56 @@ class TestPaperWorkerFills(unittest.TestCase):
                 ledger.close()
             self.assertNotIn("spread_too_wide", self._skip_codes(g))
 
+    def test_a_recovered_sell_book_closes_the_position_in_the_same_cycle(self):
+        class FlakyBookGateway(OneSymbolGateway):
+            def __init__(self, *, book, frame):
+                super().__init__(book=book, frame=frame)
+                self.depth_attempts = 0
+
+            def fetch_depth_books(self, symbols, *, now, limit=20):
+                self.depth_attempts += 1
+                if self.depth_attempts == 1:
+                    raise RuntimeError("transient depth failure")
+                return super().fetch_depth_books(symbols, now=now, limit=limit)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            g = _global(Path(tmp))
+            trading_dir = g.state_dir / "trading"
+            trading_dir.mkdir(parents=True, exist_ok=True)
+            ledger = PaperLedger(trading_dir / "paper.sqlite3")
+            try:
+                seeded = AllocationDecision(
+                    opportunity_id="seed-buy", strategy_id="momentum-v1",
+                    symbol="BTC/JPY", side="buy", quote="JPY", amount=D("1"),
+                    price=D("100"), quote_notional=D("100"),
+                    reference_notional=D("100"), reason_code="momentum_breakout",
+                )
+                PaperBroker(
+                    ledger, books={"BTC/JPY": _top(bid="100", ask="100.1")},
+                    taker_fee_rate="0",
+                ).fill(seeded, timestamp=NOW - 1000)
+            finally:
+                ledger.close()
+            timestamps = tuple(NOW - (23 - i) * 300 for i in range(24))
+            exit_frame = MarketFrame(
+                "BTC/JPY", 300, timestamps,
+                tuple([D("100")] * 23 + [D("200")]),
+                tuple(D("1") for _ in range(24)),
+            )
+            gateway = FlakyBookGateway(
+                book=_top(bid="199.5", ask="200"), frame=exit_frame)
+            result = run_worker_cycle(
+                g, gateway=gateway, cycle_index=1, now=NOW,
+                observation_now_fn=lambda: NOW,
+            )
+            self.assertGreaterEqual(result.new_fill_count, 1)
+            self.assertEqual(gateway.depth_attempts, 2)
+            ledger = PaperLedger(g.state_dir / "trading" / "paper.sqlite3")
+            try:
+                self.assertNotIn("BTC/JPY", ledger.positions())
+            finally:
+                ledger.close()
+
     def test_book_price_over_the_cap_reduces_the_amount(self):
         with tempfile.TemporaryDirectory() as tmp:
             g = _global(Path(tmp), capital=10000)
