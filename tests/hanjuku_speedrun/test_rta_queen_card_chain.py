@@ -43,23 +43,25 @@ def test_the_first_look_and_the_last_card_keep_the_plain_hurry():
 
 
 def test_a_soldier_over_the_panel_does_not_cost_a_look():
-    assert look('covered-panel')[0] == [(['b'], 1000)]
+    assert look('covered-panel', ticks=2)[0] == [(['b'], 1000)]
 
 
 def test_a_panel_that_stays_covered_is_left_to_the_usual_flow():
-    cur = look('covered-panel')[1]
+    cur = look('covered-panel', ticks=2)[1]
     assert cur['card_flow']['covered_looks'] == 1
     mem = {'chapter': 1, 'battle': cur}
     assert rta_battle.covered_panel(mem, cur) and rta_battle.covered_panel(mem, cur) is None
 
 
-def listed(names, selected=('ブラッキー',)):
+def listed(names, selected=('ブラッキー',), before=CHAIN, looks=1):
     """The list after the box: its rows decide whether the last card fired."""
     sent, cur = look('command-box', selected=selected)
     assert sent[0][0] == ['down']
     assert cur['card_flow']['card'] == selected[-1] and not cur.get('cards_used')
     mem = {'chapter': 1, 'battle': cur, '_records': []}
-    actions = policy.card_list_step(cards(names), mem)
+    cur['card_flow']['names_at_select'] = list(before)
+    for _ in range(looks):
+        actions = policy.card_list_step(cards(names), mem)
     return actions, cur
 
 
@@ -67,6 +69,24 @@ def test_a_spent_card_is_booked_and_the_next_one_selected():
     actions, cur = listed(CHAIN[1:])
     assert cur['cards_used'] == ['ブラッキー'] and cur['card_flow']['card'] == 'クースカン'
     assert cur['card_flow']['stage'] == 'announce' and actions[0]['buttons'] == ['a']
+
+
+def test_one_of_two_copies_gone_is_a_spent_card():
+    cur = listed(CHAIN, before=['ブラッキー', *CHAIN])[1]
+    assert cur['cards_used'] == ['ブラッキー'] and cur['card_flow']['card'] == 'クースカン'
+
+
+def test_the_third_card_follows_the_second():
+    cur = listed(['ゼンマイン'], selected=('ブラッキー', 'クースカン'), before=CHAIN[1:])[1]
+    assert cur['cards_used'] == ['クースカン'] and cur['card_flow']['card'] == 'ゼンマイン'
+
+
+def test_a_half_read_list_is_never_booked_as_a_missing_card():
+    actions, cur = listed(['クースカン'], looks=2)
+    assert actions == [] and cur['card_flow']['card'] == 'ブラッキー'
+    actions, cur = listed(['クースカン'], looks=3)
+    assert actions[0]['buttons'] == ['b'] and not cur.get('card_flow')
+    assert 'ブラッキー' in cur['cards_unclassified'] and not cur.get('cards_missing')
 
 
 def test_a_card_that_never_fired_is_selected_again():
@@ -87,4 +107,4 @@ def test_only_the_charts_own_card_in_the_melee(mem, over):
 
 def test_a_fight_the_chart_does_not_play_is_unchanged():
     assert not rta_battle.chain_goes_on({'chapter': 1}, None)
-    assert look('effect', enemy='セルリアク')[0] == [(['a'], 1000)]
+    assert look('effect', side='defense')[0] == [(['a'], 1000)]

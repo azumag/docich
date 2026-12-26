@@ -4314,10 +4314,10 @@ def card_list_step(screen: Screen, mem):
         flow['stage'] = 'list'
     if flow['stage'] == 'list' and flow.get('proving'):
         from docich.hanjuku_speedrun.hanjuku.flows import rta_battle
-        rta_battle.prove_last_card(mem, cur, names)
-        flow = cur.get('card_flow')
-        if not flow:
-            return [pad('b')]
+        undecided = rta_battle.prove_last_card(mem, cur, names, _is_empty_card_list_text(screen))
+        if undecided is not None:
+            return undecided
+        flow = cur['card_flow']
     if flow['stage'] == 'list' and flow.get('survival'):
         return _survival_card_list(screen, mem, cur, flow, names)
     if flow['stage'] == 'list':
