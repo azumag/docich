@@ -556,6 +556,20 @@ def _march_ended(mem, castle) -> bool:
         for s in (_world(mem).get('sorties') or {}).values())
 
 
+def _toward_kings(mem, order) -> bool:
+    """Chapter 4: a general leaves a castle no king can be reached from.
+
+    g1874 2026-12-26 16:29: with all seven castles held, ライム stood idle at
+    アルマムーン until the armies on the road had arrived.
+    """
+    from docich.hanjuku_speedrun.hanjuku.strategy import routes
+    kings = _kings_open(mem)
+    held = set(mem.get('captured') or ()) | {chart.home_castle(4)}
+    return (bool(kings) and not any(not chart.is_boss_castle(c) and c not in held for c in chart.castles(4))
+            and not any(routes.allowed(mem, order.get('source'), site) for site in kings)
+            and any(routes.allowed(mem, order.get('target'), site) for site in kings))
+
+
 def hands_off(mem, order) -> bool:
     """Whether this menu work should wait for the armies already on the road."""
     plan = mem.get('plan') or {}
@@ -594,6 +608,7 @@ def hands_off(mem, order) -> bool:
                               or reads_stops(mem) and str(order.get('note') or '').endswith(ARRIVAL_NOTE))))
     return (order.get('purpose') == 'move' and param(mem, 'hold_moves', False)
             and order.get('hero_hub_move') is not True      # his move to the hub is the plan itself
+            and not _toward_kings(mem, order)
             and not ((mem.get('chapter') or 0) >= FOLLOW_FROM
                      and str(order.get('note') or '').startswith('チャート')))
 
