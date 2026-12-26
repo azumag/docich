@@ -26,6 +26,7 @@ FIXTURES = Path(__file__).resolve().parents[2] / 'tests' / 'fixtures' / 'hanjuku
 NW = ('g1075-season-king-nw-82-425.png', 'g1075-season-king-nw-82-400.png',
       'g1075-season-king-nw-26-382.png')
 TEXT = 'g1075-season-king-nw-text.png'
+DEFEAT = 'g1874-season-king-nw-defeat.png'
 
 
 def native(name):
@@ -148,6 +149,32 @@ def test_the_defeat_line_is_a_measured_season_win(monkeypatch):
     from docich.hanjuku_speedrun.hanjuku.strategy import orders
     assert orders._site_king_down(mem, '四季王城(北西)')
     assert not orders._site_king_down(mem, '四季王城(北東)')
+
+
+def test_live_defeat_frame_spells_the_spring_king_differently_and_ends_the_fight(monkeypatch):
+    """g1874 2026-12-26 18:11:33: the panel draws スプリミョーネ, the defeat line スプリミリョーネ.
+
+    The line is the only defeat evidence the fight leaves. Missing it kept the
+    finished record open through the chapter-ending narration until the
+    80-frame stale-text bound (battle_stale_text_expired).
+    """
+    monkeypatch.setenv('DOCICH_HANJUKU_RTA_CHART', '1')
+    st = feed(state(), NW[0], NW[0])
+    mem = st['policy']
+    frame = read_png(FIXTURES / DEFEAT)
+    screen = parse(frame, phase=classify(frame))
+    assert screen.kind == 'text'
+    assert screen.text == 'しきおうスプリミリョーネをたおした!これでまたはなみができる!!'
+    mem['battle']['enemy_hp'] = 3          # last panel HP before the egg-monster blow
+    mem['battle']['ally_hp'] = 82
+    st['seen'] = []
+    for _ in range(battle_flow.BATTLE_TEXT_STALE_MAX):
+        _, st = orchestrator.decide(frame, st)
+        st['seen'] += st.get('_records', [])
+    assert decisions(st, 'season_king_defeat_text')
+    assert not decisions(st, 'battle_stale_text_expired')
+    assert not st['policy'].get('battle')
+    assert st['policy']['boss_victories']['スプリミョーネ']['site'] == '四季王城(北西)'
 
 
 @pytest.mark.parametrize('change', [
