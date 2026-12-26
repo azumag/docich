@@ -2106,9 +2106,19 @@ def _relaunch_overdue_march(mem):
                     'relaunches': relaunches.get(step, 0),
                     **({'road_defeat': True} if road_defeat else {})}
         if status.get(step) not in ('launched', 'launched_unconfirmed'):
-            _record(mem, 'sortie_march_overdue_settled', chart_step=step,
-                    observed_metric=observed,
-                    reason='出撃が上限の観測内に決着しないため、保留中のままの行軍を済ませたものとして片付ける')
+            if status.get(step) == 'failed':
+                # The order was already withdrawn (its target became ours) but
+                # the march record stayed to track the general still out there
+                # (test_boss_phase_idle). Ageing out is expected, not a pending
+                # order hitting its limit (g1874 2026-12-26 21:21:11 トレビス,
+                # withdrawn at 20:52:41 when ユージア was already ours).
+                _record(mem, 'sortie_march_withdrawn_settled', chart_step=step,
+                        observed_metric=observed,
+                        reason='目標が自軍になって取り下げた行軍記録が期限を過ぎたため、所在の再確認に回して片付ける')
+            else:
+                _record(mem, 'sortie_march_overdue_settled', chart_step=step,
+                        observed_metric=observed,
+                        reason='出撃が上限の観測内に決着しないため、保留中のままの行軍を済ませたものとして片付ける')
             continue
         order = (_world(mem).get('launched_orders') or {}).get(step) or {}
         if (en_route and target in _owned(mem)
