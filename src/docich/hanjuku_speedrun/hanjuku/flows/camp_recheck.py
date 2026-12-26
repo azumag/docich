@@ -610,6 +610,13 @@ def _defer(mem, state, reason, *, status=RecallVerificationStatus.NEEDS_OBSERVAT
         if _valid_camp(mem, state):
             row['camp_observation'] = state['camp_observation']
     recall = _flow(mem).get('recall')
+    battle = mem.get('battle') if isinstance(mem.get('battle'), dict) else {}
+    from docich.hanjuku_speedrun.hanjuku.os_layer.world import NAME
+    ally, general = battle.get('ally'), (recall.get('general')
+                                        if isinstance(recall, dict) else None)
+    heroes = (NAME, 'しゅじんこう')
+    own_battle = bool(ally and isinstance(general, str)
+                      and (ally == general or (ally in heroes and general in heroes)))
     # A live recall Y jump interrupted by combat is not a dead intent.  If the
     # recheck gives up on an unknown foreground while that jump is still
     # pending, keep the recall owner so the post-battle picker is resumed by
@@ -618,18 +625,22 @@ def _defer(mem, state, reason, *, status=RecallVerificationStatus.NEEDS_OBSERVAT
     # to the sortie's target castle).
     preserve_recall = (isinstance(recall, dict)
                        and recall.get('stage') in RECALL_MOVE_MODE_STAGES
-                       and (mem.get('y_jump') or {}).get('step') == 'RECALL')
+                       and (mem.get('y_jump') or {}).get('step') == 'RECALL'
+                       and not own_battle)
     discarded = False
-    if isinstance(state, dict) and (_flow(mem).get('camp_recheck') is state or _new_owner(state)):
-        _pop_owner_state(mem, state)
-        discarded = True
-    elif not preserve_recall and not (isinstance(recall, dict) and recall.get('relay')):
-        _flow(mem).pop('recall', None)
-        discarded = True
-    if discarded and not preserve_recall and (mem.get('y_jump') or {}).get('step') == 'RECALL':
-        mem.pop('y_jump', None)  # orphaned recall jumps must not keep a dead owner
     if preserve_recall:
+        if _flow(mem).get('camp_recheck') is state:
+            _flow(mem).pop('camp_recheck', None)
         recall['battle_return'] = True
+    else:
+        if isinstance(state, dict) and (_flow(mem).get('camp_recheck') is state or _new_owner(state)):
+            _pop_owner_state(mem, state)
+            discarded = True
+        elif not (isinstance(recall, dict) and recall.get('relay')):
+            _flow(mem).pop('recall', None)
+            discarded = True
+        if discarded and (mem.get('y_jump') or {}).get('step') == 'RECALL':
+            mem.pop('y_jump', None)  # orphaned recall jumps must not keep a dead owner
     mem['uncertain'] = True
     _record(mem, 'retreat_recheck_unconfirmed', chart_step=None, general=actor,
             resulting_event=status, reason=reason,

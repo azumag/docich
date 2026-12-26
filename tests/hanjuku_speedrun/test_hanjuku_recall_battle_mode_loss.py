@@ -124,15 +124,18 @@ def test_camp_recheck_unconfirmed_keeps_the_live_recall_for_the_post_battle_pick
     from docich.hanjuku_speedrun.hanjuku.os_layer.commands import pad
 
     mem = memory(stage='dest', goal='キカンドン')
+    _flow(mem)['recall']['retreat_recheck'] = True
+    _flow(mem)['recall']['general'] = 'ヴィーナス'
     mem['y_jump'] = {'step': 'RECALL', 'goal': 'キカンドン', 'target': 'target'}
-    camp_recheck._defer(mem, {'general': 'ヴィーナス'},
+    camp_recheck._defer(mem, _flow(mem)['recall'],
                         '未知前景では帰還menuを選択しない')
+    assert _flow(mem).get('recall') is not None
     assert _flow(mem)['recall']['battle_return'] is True
     assert mem['y_jump']['step'] == 'RECALL'
 
     monkeypatch.setattr(recall_flow, 'castle_roofs', lambda *_a, **_k: [])
     picker = Screen([], None, '', kind='map_target', marker=(90, 80))
-    assert recall_flow.camp_recall_step(picker, mem, None) == [pad('y')]
+    assert recall_flow._camp_recall_step(picker, mem, None) == [pad('y')]
     state = _flow(mem)['recall']
     assert state['picker_resumed'] is True
     assert state['goal'] == 'キカンドン'
