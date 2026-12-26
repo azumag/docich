@@ -5575,7 +5575,17 @@ def _defender_egg_window(mem, cur, *, menu_open=False):
     # self-damage lottery again; the immediate wall-HP window stays armed.
     melee_suppressed = {'menu_open_contact_unmeasured', 'okunote_redraw',
                         'unmeasured_clash_guard_exhausted'}
-    if one_hit_lethal or (melee_winning is not None and reason in melee_suppressed):
+    # These three routes are pre-summon conveniences, so they share the same
+    # per-fight lottery budget as an explicit redraw.  In g1874 クランベリー
+    # had already drawn five times against シェーブル's summon; back in the
+    # ordinary melee the position read went dark for three frames and this
+    # guard alone bought a sixth lottery.  A protected general keeps the
+    # owner-approved last-stand exception, and the measured wall-HP deadline
+    # below still fires after the cap.
+    pre_summon_draw_cap = (not okunote_last_stand(cur)
+                           and draws >= OKUNOTE_REDRAW_LIMIT)
+    if (one_hit_lethal or (melee_winning is not None and reason in melee_suppressed)
+            or (pre_summon_draw_cap and reason in melee_suppressed)):
         reason = None
     return {'thought': 1, 'thought_basis': 'player_castle_defense',
             'enemy_egg_basis': 'static_general_data', 'own_egg_usable': False,
@@ -5587,6 +5597,7 @@ def _defender_egg_window(mem, cur, *, menu_open=False):
             'hold_count': holds, 'hold_hp_bled': start - hp, 'hold_hp_budget': hp_budget,
             'okunote_draws': draws, 'reason': reason, 'due': reason is not None,
             'one_hit_lethal': one_hit_lethal,
+            'pre_summon_draw_cap': pre_summon_draw_cap,
             'melee_winning_rule': ((melee_winning.get('evidence') or {}).get('rule')
                                    if melee_winning else None),
             'short_burst': enemy <= critical_hp + 2 * margin}

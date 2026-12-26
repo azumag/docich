@@ -64,6 +64,36 @@ def test_the_wall_window_still_names_its_own_reason():
     assert window(mem)['reason'] == 'wall_hp_window'
 
 
+def test_an_ordinary_general_does_not_buy_a_fifth_pre_summon_draw_from_the_unmeasured_guard():
+    """g1874 02:52: クランベリーはシェーブルの召喚へ5回引いた後、通常白兵で
+    戦線の読み取り保留とHP8低下で位置保険を打ち切り、6回目の抽選を開いた。
+    壁HPの緊急期限ではない事前ルートは、保護将軍以外では既存の引き直し予算を使い切ったら止める。"""
+    mem = memory(enemy='シェーブル', enemy_hp=23,
+                 ally='クランベリー', ally_hp=43)
+    mem['chapter'] = 8
+    mem['battle'].update(castle='おかざき', start_ally_hp=51, start_enemy_hp=27,
+                         okunote_draws=judgment.OKUNOTE_REDRAW_LIMIT,
+                         melee_holds=3)
+    got = window(mem)
+    assert got['hold_hp_bled'] == 8
+    assert got['pre_summon_draw_cap'] is True
+    assert not got['due'] and got['reason'] is None
+
+
+def test_the_draw_cap_does_not_close_the_measured_wall_window_or_protected_last_stand():
+    mem = memory(enemy='シェーブル', enemy_hp=10,
+                 ally='クランベリー', ally_hp=43)
+    mem['chapter'] = 8
+    mem['battle'].update(castle='おかざき', start_ally_hp=51, start_enemy_hp=27,
+                         okunote_draws=judgment.OKUNOTE_REDRAW_LIMIT,
+                         melee_holds=3)
+    assert window(mem)['reason'] == 'wall_hp_window'
+
+    mem['battle'].update(ally='ゼウス', ally_hp=48, start_ally_hp=85,
+                         enemy_hp=23)
+    assert window(mem)['reason'] == 'okunote_redraw'
+
+
 def _chosen(mem):
     cur = mem['battle']
     cur['okunote_attempt'] = {'scope': okunote._scope(mem, cur), 'phase': 'candidate_selected'}
