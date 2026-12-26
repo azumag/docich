@@ -3821,6 +3821,8 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
     actions = fast_forward.step(mem, kind, state.get('screen_kind'), actions)
     if menu_moves and actions and actions[0].get('buttons') == ['a']:
         actions = [*menu_moves, *actions]
+    from docich.hanjuku_speedrun.hanjuku.os_layer.commands import main_menu_wake
+    actions = main_menu_wake(screen, actions)
     updated['_records']=mem.pop('_records')
     updated['_experience']=mem.pop('_experience',None)
     updated['policy']=mem

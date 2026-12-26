@@ -10,7 +10,7 @@ from __future__ import annotations
 from docich.hanjuku_speedrun.hanjuku import decision_log
 from docich.hanjuku_speedrun.hanjuku.os_layer import roster as receipts
 from docich.hanjuku_speedrun.hanjuku.os_layer import status_return
-from docich.hanjuku_speedrun.hanjuku.os_layer.commands import VISIBLE_LIST_BATCH_MAX, menu_confirm_actions, menu_move, menu_to, move_actions, pad, roster_list_batch
+from docich.hanjuku_speedrun.hanjuku.os_layer.commands import VISIBLE_LIST_BATCH_MAX, main_menu_choose, menu_confirm_actions, menu_move, menu_to, move_actions, pad, roster_list_batch
 from docich.hanjuku_speedrun.hanjuku.os_layer.font import UNKNOWN
 from docich.hanjuku_speedrun.hanjuku.os_layer.readers import MAP_PANEL_RIGHT, world_markers, _name_read_cleanly
 from docich.hanjuku_speedrun.hanjuku.os_layer.screen import BATTLE_FOREGROUND_KINDS, camp_body_target, castle_roofs, own_camps
@@ -826,14 +826,13 @@ def _main_menu_to_roster_step(screen, state):
     The hand is not always visible on this menu. In that case the measured
     deterministic walk is up x6 (top row), down once (しょうぐん), then A.
     """
-    direction = menu_move(screen, 'しょうぐん', exact=False) if screen.hand else None
-    if direction == 'here':
+    actions, sent = (main_menu_choose(screen, 'しょうぐん', {}, exact=False)
+                     if screen.hand else (None, False))
+    if actions:
         state.pop('menu_blind', None)
-        _stage(state, 'roster')
-        return [pad('a')]
-    if direction:
-        state.pop('menu_blind', None)
-        return move_actions(direction)
+        if sent:
+            _stage(state, 'roster')
+        return actions
     blind = state.get('menu_blind')
     blind = blind if type(blind) is int and blind >= 0 else 0
     state['menu_blind'] = blind + 1

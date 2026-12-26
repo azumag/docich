@@ -4274,6 +4274,28 @@ def _card_unclassified_stalled(flow) -> bool:
     return idle >= CARD_UNCLASSIFIED_LIMIT
 
 
+def _spent_row_proven(screen, flow, names):
+    """Whether one look shows the selected list less exactly the spent card.
+
+    The list waited for a second agreeing look because its rows may still be
+    drawing. Every other row, in order and moved up over the spent one, is a
+    whole list already: the wait cost 1.1-1.6 s for each card (g1874 2026-12-26
+    17:23:24 and 17:23:42; owner: 決定までに変なラグがある).
+    """
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    before = flow.get('names_at_select')
+    if (not rta_chart.enabled() or not flow.get('summon_reconcile') or not names
+            or not isinstance(before, list) or flow.get('card') not in before):
+        return False
+    left = list(before)
+    left.remove(flow['card'])
+    rows = [y for x, y, word in _options(screen) if x == 176 and word in ALL_CARD_NAMES]
+    # A later row has to stand where the spent one was: a last row that is only
+    # unread leaves the same names (Devin, #8295).
+    return (names == left and rows == [176 + 16 * i for i in range(len(names))]
+            and any(now != then for now, then in zip(names, before)))
+
+
 def _retry_copy_count_reading(flow, screen, names, card):
     """Track distinct-frame agreement for a retried same-name card count."""
     count = names.count(card)
@@ -4435,7 +4457,8 @@ def card_list_step(screen: Screen, mem):
                 flow['list_obs_sha'] = list_sha
             previous = flow.get('missing_list_names')
             flow['missing_list_names'] = names
-            if not absent and (not names or previous != names):
+            if (not absent and (not names or previous != names)
+                    and not _spent_row_proven(screen, flow, names)):
                 if (flow['list_observations'] < 4
                         and int(flow.get('list_same_observations', 0)) < CARD_LIST_SAME_FRAME_LIMIT):
                     return []
@@ -4531,12 +4554,13 @@ def card_list_step(screen: Screen, mem):
             at_select = flow.get('names_at_select')
             select_count = at_select.count(flow['card']) if isinstance(at_select, list) else 0
             count_dropped = select_count > count
-            if count_dropped and readings < 2:
+            proven = _spent_row_proven(screen, flow, names)
+            if count_dropped and readings < 2 and not proven:
                 waits = int(flow.get('retry_copy_count_waits') or 0) + 1
                 flow['retry_copy_count_waits'] = waits
                 if waits <= CARD_RETRY_COPY_COUNT_WAITS:
                     return []
-            retry_is_next_copy = count_dropped and readings >= 2
+            retry_is_next_copy = count_dropped and (readings >= 2 or proven)
             if retry_is_next_copy:
                 _confirm_copy_before_distinct_retry(
                     mem, cur, flow, flow['card'],
