@@ -945,6 +945,18 @@ def test_duel_guard_waits_out_concert_pages_before_moving_down():
     assert prompts_flow.duel_guard_step(prompt, mem, phase='concert') is None
 
 
+def test_duel_guard_concert_page_survives_thirteen_observations():
+    """g1874 2026-12-26 23:43:37-23:43:54: the chapter-8 duel intro page
+    persisted 13 observations (17 s) and forced down even at a 12 bound."""
+    from docich.hanjuku_speedrun.hanjuku.flows import prompts as prompts_flow
+    mem = {'chapter': 8, 'tick': 100, '_run_identity': IDENT, '_records': []}
+    page = _duel_text_screen('5ねん3のつき2Gせっしゃかくちをへんれきしいまだかつてまけたことのないぶげいしゃアポロンともうすもの。')
+    policy.note_duel_event(page, mem)
+    for _ in range(13):
+        assert prompts_flow.duel_guard_step(page, mem, phase='concert') == []
+    assert not any(r['decision'] == 'duel_guard_forced_move' for r in mem['_records'])
+
+
 def test_duel_guard_declines_partial_choice_when_ikan_and_hand_are_readable():
     from docich.hanjuku_speedrun.hanjuku.flows import prompts as prompts_flow
 
