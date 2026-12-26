@@ -971,6 +971,16 @@ def run_worker_cycle(
                 now=decision_now,
                 buy_decision_filter=execution_screen,
             )
+            # An exit can be decided from the close even when the first held-book
+            # fetch failed.  Retry only those sell symbols before the fill pass:
+            # a recovered book must be able to close risk in this same cycle.
+            books.update(_fetch_cycle_books(
+                gateway,
+                [item.symbol for item in allocation.decisions
+                 if item.side == "sell" and item.symbol not in books],
+                now=decision_now,
+                book_top_store=book_top_store,
+            ))
             checked_entry_gate = False
             # Realized losses become known on exits. Recheck before any buys,
             # not after executing all orders precomputed for this cycle.
