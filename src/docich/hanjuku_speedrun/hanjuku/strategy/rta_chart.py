@@ -570,7 +570,7 @@ def _bare(mem, sends, rest) -> list:
 
     Only ``BARE_KIT`` is taken, so ミックミー and the like stay for the chart's
     own orders, and every order counts what the ones before it carry. Chapters
-    1 and 2 keep nothing back for their boss, so there the kit stays empty.
+    1 and 2 name the cards of every sortie themselves, so there the kit stays empty.
     """
     from docich.hanjuku_speedrun import hanjuku_reference as reference
     left = {} if mem.get('chapter') in FIGHTS else Counter(

@@ -10,6 +10,9 @@ from docich import hanjuku_chart as chart
 from docich.hanjuku.flows import post_month_status as post
 from docich.hanjuku.os_layer import roster
 from docich.hanjuku.state.regions import flow
+# ``arm`` imports it on first use: under the patched ``world._owned`` below it would
+# keep the patched function for every later test of the process.
+from docich.hanjuku.strategy import corridor as _corridor  # noqa: F401
 
 HUB = chart.hero_hub(12)
 IDENTITY = {'runtime_id': 'g1-a', 'game': 'hanjuku-hero', 'generation': 1, 'lease_id': 'x'}
