@@ -6130,9 +6130,9 @@ def egg_battle_step(screen: Screen, mem):
     attack = _plan_region(mem).get('attack') or {}
     enemy_rows = [r for r in screen.egg_rows if r.side == 'enemy']
     enemy_monsters = [r for r in enemy_rows
-                      if (r.name in reference.MONSTER_SKILLS
+                      if ((reference.egg_monster_key(r.name) is not None
                           or r.name == 'ダークエッグマン')
-                      and type(r.hp) is int and r.hp > 0]
+                          and type(r.hp) is int and r.hp > 0)]
     boss_fight = _summon_boss_fight(mem, battle, enemy_rows)
     if general_reading and note_egg_lost_retreat(battle, enemy_rows, boss_fight=boss_fight):
         retreat = _hero_retreat_menu(screen, mem, battle)
