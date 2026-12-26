@@ -2,12 +2,13 @@ from __future__ import annotations
 
 import sys
 import unittest
+from dataclasses import replace
 from decimal import Decimal
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from docich.trading.models import MarketInfo, Opportunity  # noqa: E402
+from docich.trading.models import MarketInfo, Opportunity, TradingValidationError  # noqa: E402
 from docich.trading.risk import CapitalPolicy, allocate_opportunities  # noqa: E402
 
 
@@ -123,6 +124,94 @@ class TestCapitalAllocator(unittest.TestCase):
         )
         self.assertEqual([d.opportunity_id for d in result.decisions], ["high", "low"])
         self.assertEqual(sum(d.reference_notional for d in result.decisions), D("30000"))
+
+    def test_rejected_buy_filter_releases_capacity_to_lower_candidate(self):
+        symbols = ["AAA/JPY", "BBB/JPY"]
+
+        def reject_high(decision):
+            if decision.opportunity_id == "high":
+                return None, "depth_cost_too_high"
+            return decision, None
+
+        result = allocate_opportunities(
+            [
+                opportunity("high", "AAA/JPY", score="0.9"),
+                opportunity("low", "BBB/JPY", score="0.8"),
+            ],
+            markets={
+                symbol: market(symbol, base=symbol.split("/")[0], amount_step="1", min_amount="1")
+                for symbol in symbols
+            },
+            prices={symbol: D("1000") for symbol in symbols},
+            quote_to_reference={"JPY": D("1")},
+            available_quote={"JPY": D("10000")},
+            capital_reference=D("10000"),
+            deployed_reference=D("0"),
+            policy=CapitalPolicy(
+                max_opportunity_fraction=D("0.50"),
+                max_total_deployed_fraction=D("0.50"),
+            ),
+            now=NOW,
+            buy_decision_filter=reject_high,
+        )
+        self.assertEqual([d.opportunity_id for d in result.decisions], ["low"])
+        self.assertEqual(result.decisions[0].reference_notional, D("5000"))
+        self.assertEqual(result.skipped[0].reason_code, "depth_cost_too_high")
+
+    def test_shrunk_buy_filter_commits_only_adjusted_notional(self):
+        symbols = ["AAA/JPY", "BBB/JPY"]
+
+        def shrink_high(decision):
+            if decision.opportunity_id != "high":
+                return decision, None
+            return replace(
+                decision,
+                amount=D("1"),
+                quote_notional=D("1000"),
+                reference_notional=D("1000"),
+            ), None
+
+        result = allocate_opportunities(
+            [
+                opportunity("high", "AAA/JPY", score="0.9"),
+                opportunity("low", "BBB/JPY", score="0.8"),
+            ],
+            markets={
+                symbol: market(symbol, base=symbol.split("/")[0], amount_step="1", min_amount="1")
+                for symbol in symbols
+            },
+            prices={symbol: D("1000") for symbol in symbols},
+            quote_to_reference={"JPY": D("1")},
+            available_quote={"JPY": D("10000")},
+            capital_reference=D("10000"),
+            deployed_reference=D("0"),
+            policy=CapitalPolicy(
+                max_opportunity_fraction=D("0.50"),
+                max_total_deployed_fraction=D("0.50"),
+            ),
+            now=NOW,
+            buy_decision_filter=shrink_high,
+        )
+        self.assertEqual([d.opportunity_id for d in result.decisions], ["high", "low"])
+        self.assertEqual([d.reference_notional for d in result.decisions], [D("1000"), D("4000")])
+
+    def test_buy_filter_cannot_increase_the_risk_approved_size(self):
+        def grow(decision):
+            return replace(decision, amount=decision.amount + D("1")), None
+
+        with self.assertRaises(TradingValidationError):
+            allocate_opportunities(
+                [opportunity("grow")],
+                markets={"BTC/JPY": market()},
+                prices={"BTC/JPY": D("1000")},
+                quote_to_reference={"JPY": D("1")},
+                available_quote={"JPY": D("10000")},
+                capital_reference=D("10000"),
+                deployed_reference=D("0"),
+                policy=CapitalPolicy(),
+                now=NOW,
+                buy_decision_filter=grow,
+            )
 
     def test_non_jpy_quote_uses_explicit_reference_rate(self):
         eth_usdt = market(

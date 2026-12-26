@@ -19,6 +19,7 @@ from docich.trading.paper import (  # noqa: E402
     PaperBroker,
     PaperFillSkipped,
     paper_book_execution_price,
+    paper_maker_round_trip_cost_bps,
     paper_execution_price,
     resolve_fee_rate,
     resolve_slippage_bps,
@@ -221,6 +222,41 @@ class TestBookVwapExecution(unittest.TestCase):
         )
         self.assertEqual(price, paper_execution_price(D("100"), "sell"))
 
+
+
+class TestMakerRoundTripCost(unittest.TestCase):
+    def test_deep_book_cost_is_maker_rebate_net_of_taker_fee(self):
+        cost = paper_maker_round_trip_cost_bps(D("0.01"), book=deep_book(), taker_fee_rate=D("0.0012"))
+        assert cost is not None
+        # A 12 bps taker sell partly offset by the 2 bps maker rebate.
+        self.assertLess(cost, D("11"))
+        self.assertGreater(cost, D("9"))
+
+    def test_thin_bid_depth_walks_the_liquidation_price(self):
+        book = DepthBook(
+            "BTC/JPY",
+            bids=(DepthLevel(D("100"), D("1")), DepthLevel(D("90"), D("1"))),
+            asks=(DepthLevel(D("101"), D("10")),),
+            as_of=1000.0,
+        )
+        cost = paper_maker_round_trip_cost_bps(D("2"), book=book, taker_fee_rate=D("0.0012"))
+        assert cost is not None
+        # VWAP 95 against a maker entry at 100 is roughly a 5% immediate loss.
+        self.assertGreater(cost, D("500"))
+
+    def test_visible_depth_that_cannot_absorb_the_exit_is_maximally_expensive(self):
+        book = DepthBook(
+            "BTC/JPY",
+            bids=(DepthLevel(D("100"), D("1")),),
+            asks=(DepthLevel(D("101"), D("10")),),
+            as_of=1000.0,
+        )
+        self.assertEqual(paper_maker_round_trip_cost_bps(D("2"), book=book), D("10000"))
+
+    def test_top_only_book_is_not_misread_as_full_depth(self):
+        top = TopOfBook("BTC/JPY", D("100"), D("101"), 1000.0,
+                        bid_amount=D("1"), ask_amount=D("1"))
+        self.assertIsNone(paper_maker_round_trip_cost_bps(D("2"), book=top))
 
 
 class TestDepthSlippage(unittest.TestCase):

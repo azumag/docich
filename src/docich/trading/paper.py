@@ -6,7 +6,7 @@ from decimal import Decimal
 from typing import Mapping
 
 from .ledger import PaperLedger
-from .liquidity import best_bid_ask, spread_bps
+from .liquidity import MAX_ENTRY_SPREAD_BPS, best_bid_ask, spread_bps
 from .models import AllocationDecision, MarketInfo, PaperFill, TradingValidationError, as_decimal
 
 
@@ -31,6 +31,9 @@ MAKER_COST_MODEL_VERSION = "paper-cost-v4"
 # reviewed constant.
 MAKER_FEE_RATE = D("-0.0002")
 MAKER_TTL_S = 600.0  # two 5-minute bars
+# The same 40 bps boundary as the top-of-book entry gate, applied to the
+# depth-aware maker-entry/taker-exit round trip when full depth is available.
+MAX_ENTRY_ROUND_TRIP_COST_BPS = MAX_ENTRY_SPREAD_BPS
 # "maker" rests new buys (v4); "taker" restores the v3 immediate book fill.
 PAPER_ENTRY_EXECUTION = "maker"
 
@@ -143,6 +146,51 @@ def _book_levels(book: object, side: str) -> list[tuple[Decimal, Decimal]] | Non
         levels.append((price, amount))
     levels.sort(key=lambda level: level[0], reverse=not wants_asks)
     return levels or None
+
+
+def paper_maker_round_trip_cost_bps(
+    amount: Decimal | str,
+    *,
+    book: object = None,
+    taker_fee_rate: Decimal | str = DEFAULT_TAKER_FEE_RATE,
+) -> Decimal | None:
+    """Immediate round-trip cost of a maker buy and a book-walking taker sell.
+
+    The entry is priced at the best bid with the maker rebate because that is
+    where the PAPER worker rests new buys.  The exit walks visible bid depth for
+    the same quantity and applies the sell taker fee.  ``None`` means the book
+    is not an explicit full-depth snapshot (or is malformed), so this extra
+    screen is not applicable; the ordinary top-of-book liquidity gate still
+    applies.  ``BPS`` is returned when the visible bids cannot absorb the
+    quantity at all, making the liquidation cost unknowable rather than cheap.
+    """
+    if book is None or getattr(book, "bids", None) is None or getattr(book, "asks", None) is None:
+        return None
+    quantity = as_decimal(amount, "amount")
+    if quantity <= 0:
+        raise TradingValidationError("paper fill amount must be positive")
+    fee = as_decimal(taker_fee_rate, "taker_fee_rate")
+    if fee < 0 or fee >= 1:
+        raise TradingValidationError("taker_fee_rate must be in [0, 1)")
+    top = best_bid_ask(book)
+    levels = _book_levels(book, "sell")
+    if top is None or not levels:
+        return None
+    remaining = quantity
+    notional = D("0")
+    for price, level_amount in levels:
+        if remaining <= 0:
+            break
+        take = min(remaining, level_amount)
+        notional += take * price
+        remaining -= take
+    if remaining > 0:
+        return BPS
+    entry_price = top[0] * (D("1") + MAKER_FEE_RATE)
+    exit_price = (notional / quantity) * (D("1") - fee)
+    if entry_price <= 0 or exit_price <= 0:
+        return None
+    return (entry_price - exit_price) / entry_price * BPS
 
 
 def resolve_slippage_bps(

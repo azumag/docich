@@ -6,6 +6,7 @@ strictly through the limit.  Synthetic frames and books only; no network.
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from decimal import Decimal as D
 from pathlib import Path
 import sys
@@ -16,15 +17,33 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from docich.trading import paper as paper_module  # noqa: E402
+from docich.trading.depth import DepthBook, DepthLevel  # noqa: E402
 from docich.trading.ledger import PaperLedger  # noqa: E402
 from docich.trading.market_data import MarketFrame  # noqa: E402
 from docich.trading.models import AllocationDecision, MarketInfo  # noqa: E402
 from docich.trading.paper import PaperBroker  # noqa: E402
 from docich.trading.worker import _maker_limit_decision, run_worker_cycle  # noqa: E402
 
-from test_trading_worker import NOW, OneSymbolGateway, _global, _top  # noqa: E402
+from test_trading_worker import NOW, DepthGateway, OneSymbolGateway, _global, _top  # noqa: E402
 
 BID, ASK = "103.9", "104.1"   # 19 bps around the 104 momentum close: passes the gate
+
+
+def _path_frame(symbol: str, closes: list[str]) -> MarketFrame:
+    stamps = tuple(NOW - (len(closes) - 1 - index) * 300 for index in range(len(closes)))
+    return MarketFrame(
+        symbol, 300, stamps, tuple(D(value) for value in closes),
+        tuple(D("1") for _ in closes),
+    )
+
+
+def _depth_book(symbol: str, bids, ask: str = ASK) -> DepthBook:
+    return DepthBook(
+        symbol,
+        bids=tuple(DepthLevel(D(price), D(amount)) for price, amount in bids),
+        asks=(DepthLevel(D(ask), D("1000000")),),
+        as_of=NOW,
+    )
 
 
 @pytest.fixture(autouse=True)
@@ -88,6 +107,135 @@ def test_a_buy_rests_at_the_best_bid_and_reserves_its_notional(g):
         ledger.close()
     summary = _summary(g)
     assert summary["resting_order_count"] == 1 and summary["maker_placed"] == 1
+
+
+def test_a_deep_full_depth_book_still_places_the_maker_order(g):
+    book = DepthBook(
+        "BTC/JPY",
+        bids=(DepthLevel(D(BID), D("1000000")),),
+        asks=(DepthLevel(D(ASK), D("1000000")),),
+        as_of=NOW,
+    )
+    result = run_worker_cycle(
+        g, gateway=OneSymbolGateway(book=book, frame=_frame("104")), cycle_index=1,
+        now=NOW, observation_now_fn=lambda: NOW,
+    )
+    assert result.new_fill_count == 0
+    assert len(_rows(g)) == 1
+    assert _summary(g)["maker_placed"] == 1
+
+
+def test_thin_bid_depth_blocks_a_new_maker_entry(g):
+    book = DepthBook(
+        "BTC/JPY",
+        bids=(DepthLevel(D(BID), D("1")), DepthLevel(D("80"), D("1000000"))),
+        asks=(DepthLevel(D(ASK), D("1000000")),),
+        as_of=NOW,
+    )
+    result = run_worker_cycle(
+        g, gateway=OneSymbolGateway(book=book, frame=_frame("104")), cycle_index=1,
+        now=NOW, observation_now_fn=lambda: NOW,
+    )
+    assert result.new_fill_count == 0
+    assert _rows(g) == []
+    status = json.loads((g.state_dir / "trading" / "status.json").read_text(encoding="utf-8"))
+    assert "depth_cost_too_high" in status["skipped_reason_codes"]
+    assert _summary(g)["maker_placed"] == 0
+
+
+def test_a_rejected_thin_book_does_not_starve_a_lower_liquid_entry(g):
+    jump = ["100"] * 23 + ["104"]
+    zig = [
+        "100", "101", "99", "102", "98", "103", "97", "104",
+        "96", "103", "97", "102", "98", "101", "99", "100",
+        "100", "100", "100", "100", "100", "100", "100", "104",
+    ]
+    frames = {
+        "AAA/JPY": _path_frame("AAA/JPY", jump),
+        "BBB/JPY": _path_frame("BBB/JPY", zig),
+        "CCC/JPY": _path_frame("CCC/JPY", ["100"] * 24),
+    }
+
+    books = {
+        "AAA/JPY": _depth_book("AAA/JPY", (("103.9", "1"), ("80", "1000000"))),
+        "BBB/JPY": _depth_book("BBB/JPY", (("103.9", "1000000"),)),
+        "CCC/JPY": _depth_book("CCC/JPY", (("99.9", "1000000"),)),
+    }
+    trading = g.state_dir / "trading"
+    trading.mkdir(parents=True, exist_ok=True)
+    ledger = PaperLedger(trading / "paper.sqlite3")
+    try:
+        # 9,000 / 10,000 JPY is already deployed, so the first 936 JPY buy would
+        # exhaust this cycle's remaining capacity before the reallocation fix.
+        seeded = AllocationDecision(
+            "seed-ccc", "momentum-v1", "CCC/JPY", "buy", "JPY", D("90"),
+            D("100"), D("9000"), D("9000"), "momentum_breakout",
+        )
+        ledger.record_fill(seeded, timestamp=NOW - 1000)
+    finally:
+        ledger.close()
+
+    result = run_worker_cycle(
+        g, gateway=DepthGateway(books, frames), cycle_index=1, now=NOW,
+        observation_now_fn=lambda: NOW,
+    )
+    assert result.new_fill_count == 0
+    rows = _rows(g)
+    assert [(row[0], row[2]) for row in rows] == [("BBB/JPY", "open")]
+    status = json.loads((g.state_dir / "trading" / "status.json").read_text(encoding="utf-8"))
+    assert "depth_cost_too_high" in status["skipped_reason_codes"]
+    assert _summary(g)["maker_placed"] == 1
+
+
+def test_released_budget_sizes_a_lower_entry_above_its_minimum(g):
+    jump = ["100"] * 23 + ["104"]
+    zig = [
+        "100", "101", "99", "102", "98", "103", "97", "104",
+        "96", "103", "97", "102", "98", "101", "99", "100",
+        "100", "100", "100", "100", "100", "100", "100", "104",
+    ]
+    frames = {
+        "AAA/JPY": _path_frame("AAA/JPY", jump),
+        "BBB/JPY": _path_frame("BBB/JPY", zig),
+        "CCC/JPY": _path_frame("CCC/JPY", ["100"] * 24),
+    }
+    books = {
+        "AAA/JPY": _depth_book("AAA/JPY", (("103.9", "1"), ("80", "1000000"))),
+        "BBB/JPY": _depth_book("BBB/JPY", (("104.1", "1000000"),), ask="104.2"),
+        "CCC/JPY": _depth_book("CCC/JPY", (("99.9", "1000000"),)),
+    }
+    gateway = DepthGateway(books, frames)
+    gateway.markets = {
+        symbol: replace(market, min_amount=D("6"), amount_step=D("1"))
+        for symbol, market in gateway.markets.items()
+    }
+    trading = g.state_dir / "trading"
+    trading.mkdir(parents=True, exist_ok=True)
+    ledger = PaperLedger(trading / "paper.sqlite3")
+    try:
+        # Leaves 2,150 JPY. Without execution-aware allocation AAA would reserve
+        # 1,456 JPY before being rejected, leaving BBB only six units at the 104
+        # close; at the 104.1 best bid those six units exceed their exact 624 JPY
+        # allocation and round down below the six-unit minimum.
+        seeded = AllocationDecision(
+            "seed-ccc", "momentum-v1", "CCC/JPY", "buy", "JPY", D("78.5"),
+            D("100"), D("7850"), D("7850"), "momentum_breakout",
+        )
+        ledger.record_fill(seeded, timestamp=NOW - 1000)
+    finally:
+        ledger.close()
+
+    result = run_worker_cycle(
+        g, gateway=gateway, cycle_index=1, now=NOW,
+        observation_now_fn=lambda: NOW,
+    )
+    assert result.new_fill_count == 0
+    rows = _rows(g)
+    assert [(row[0], row[2]) for row in rows] == [("BBB/JPY", "open")]
+    status = json.loads((g.state_dir / "trading" / "status.json").read_text(encoding="utf-8"))
+    assert "depth_cost_too_high" in status["skipped_reason_codes"]
+    assert "below_min_amount" not in status["skipped_reason_codes"]
+    assert _summary(g)["maker_placed"] == 1
 
 
 def test_one_resting_order_per_symbol(g):
