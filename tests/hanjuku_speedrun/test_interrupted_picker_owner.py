@@ -1,5 +1,7 @@
 """The picker a battle gives back belongs to the general it was opened for (v2342)."""
 
+import pytest
+
 from docich.hanjuku_speedrun import hanjuku_policy as p
 from docich.hanjuku_speedrun.hanjuku.state.regions import flow as _flow, plan as _plan_region, sorties as _sorties
 from docich.hanjuku_speedrun.hanjuku_screen import Screen
@@ -54,3 +56,14 @@ def test_a_replaced_plan_does_not_give_the_picker_away():
     _plan_region(mem)['active'] = 'H'
     _picker(mem)
     assert _plan_region(mem)['active'] == 'K' and p._order(mem)['target'] == 'ドミノーラ'
+
+
+@pytest.mark.parametrize('kind', ['map', 'castle_menu', 'general_list', 'sortie_confirm'])
+def test_a_picker_opened_after_the_field_returned_is_not_taken(kind):
+    """The approvals for a corridor and an unreadable kit leave the old attempt behind."""
+    mem = _interrupted()
+    _plan_region(mem)['active'] = 'H'
+    p.observe_sortie_transition(Screen(kind=kind, text='', lines=[], hand=None), mem, 'unknown')
+    _picker(mem)
+    assert _plan_region(mem)['active'] == 'H'
+    assert _plan_region(mem)['orders']['K'] == 'launched_unconfirmed' and 'K' in _sorties(mem)

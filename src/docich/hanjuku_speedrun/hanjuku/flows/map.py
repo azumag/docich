@@ -39,6 +39,9 @@ from docich.hanjuku_speedrun.hanjuku.flows.result import FlowResult
 # closes it before the target is committed. Record that cause apart from every
 # other picker close so the monthly audit can count interruptions and their
 # same-month relaunch rate (4h live g1288 ch10: 6 of 9 sorties unconfirmed).
+# The field or a menu opened from it: the destination picker is not up any more.
+PICKER_GONE_KINDS = frozenset({
+    'map', 'main_menu', 'castle_menu', 'castle_info', 'general_list', 'card_select', 'sortie_confirm'})
 SORTIE_INTERRUPTING_BATTLE_KINDS = frozenset({
     'attack_started', 'defense_started', 'field_encounter_started',
     'boss_attack_started', 'battle', 'battle_intro'})
@@ -109,6 +112,8 @@ def observe_sortie_transition(screen, mem, previous_kind=None):
             _flow(mem)['sortie_attempt'] = attempt
     if not attempt:
         return
+    if attempt.get('interrupted') and screen.kind in PICKER_GONE_KINDS:
+        attempt['picker_gone'] = True       # the next picker is somebody else's
     own_target_jump = ((mem.get('y_jump') or {}).get('mode') == 'target'
                        or mem.get('y_jump_return') == 'target')
     if (screen.kind in SORTIE_INTERRUPTING_BATTLE_KINDS and order
@@ -142,6 +147,7 @@ def observe_sortie_transition(screen, mem, previous_kind=None):
         # between (g1874 2026-12-26 12:58:32: ヘラ's order took ココット's picker
         # and sent him to スペランザ instead of ドミノーラ).
         given_back = (attempt.get('battle_interrupt') and attempt.get('interrupted')
+                      and not attempt.get('picker_gone')
                       and (_plan_region(mem).get('orders') or {}).get(attempt['step']) == 'launched_unconfirmed'
                       and _order_for_step(mem, attempt['step']) is not None)
         if not order or order['step'] == attempt['step'] or given_back:
@@ -173,6 +179,7 @@ def observe_sortie_transition(screen, mem, previous_kind=None):
                 _sortie_resume_resumed(mem, step, driven=True)
         attempt['target_seen'] = True
         attempt.pop('interrupted', None)
+        attempt.pop('picker_gone', None)
         return
     if (attempt.get('interrupted') or not attempt.get('target_seen')
             or not order or order['step'] != attempt['step']):
