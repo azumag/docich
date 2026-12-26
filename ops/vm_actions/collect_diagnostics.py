@@ -245,6 +245,11 @@ MAX_JSON_BYTES = _REG.MAX_JSON_BYTES
 # final step of ``_diagnostics_budget`` drops whole sections until the envelope
 # is under it, so the collector never returns a document the gateway rejects.
 HARD_JSON_BYTES = 56 * 1024
+# Where a payload that had to shed sections must land, in the compact bytes the
+# gateway receives (#8446). HARD_JSON_BYTES is compared with whitespace-padded
+# text, so the drop cascade can stop with 52 KiB of compact JSON; with the ~600
+# bytes the gateway adds, that sits on the 80% (52,429 B) headroom alert.
+SHED_TARGET_JSON_BYTES = 50 * 1024
 # Heaviest-first drop order for the hard ceiling. ``corners`` is the largest
 # remaining block (measured 23,374 B of a 50,280 B production envelope, #2533),
 # so it goes first; the later entries only matter for a payload that is still
@@ -23979,6 +23984,28 @@ def _hard_compact_storage_breakdown(section):
     return compact
 
 
+def _hard_compact_landing_residuals(section):
+    """Keep only the published statistics of each residual group (#8446).
+
+    ``overall`` and the encoded sample rows stay whole; the per-group rows keep
+    what corner_health.py renders: collider n/median and center n/median/p90.
+    """
+    if not isinstance(section, dict):
+        return section
+    published = {"collider": ("n", "median"), "center": ("n", "median", "p90")}
+    out = dict(section)
+    for name in ("by_type", "by_lane", "by_crowding", "by_fast_drop"):
+        groups = section.get(name)
+        if isinstance(groups, dict):
+            out[name] = {
+                group: {measure: {key: stats[measure][key] for key in keys
+                                  if key in stats[measure]}
+                        for measure, keys in published.items()
+                        if isinstance(stats.get(measure), dict)}
+                for group, stats in groups.items() if isinstance(stats, dict)}
+    return out
+
+
 def _hard_compact_deadline_audit(section, now):
     """Shed the boards of older deadline incidents at the hard ceiling (#8446).
 
@@ -24855,10 +24882,11 @@ def _diagnostics_budget(payload):
     if len(text.encode("utf-8")) > HARD_JSON_BYTES:
         payload = _nethack_xlog_drop(payload)
     text = _nethack_history_budget(payload)
-    # #8446: shed the long tails of the two heaviest sections before any whole
-    # section goes. Left to the drop cascade, they stayed near 27 KiB together
+    # #8446: shed the long tails of the heaviest sections before any whole
+    # section goes. Left to the drop cascade, they stayed near 32 KiB together
     # while 40-odd small sections were dropped from every production run.
-    if len(text.encode("utf-8")) > HARD_JSON_BYTES:
+    over_ceiling = len(text.encode("utf-8")) > HARD_JSON_BYTES
+    if over_ceiling:
         compact = _section_omission_stub(
             "storage_breakdown", payload.get("storage_breakdown"))
         if compact.get("detail_omitted") == "hard_ceiling":
@@ -24869,6 +24897,11 @@ def _diagnostics_budget(payload):
         payload["soren_deadline_audit"] = _hard_compact_deadline_audit(
             payload["soren_deadline_audit"],
             (payload.get("meta") or {}).get("generated_at"))
+        text = _nethack_history_budget(payload)
+    if (len(text.encode("utf-8")) > HARD_JSON_BYTES
+            and "soren_landing_residuals" in payload):
+        payload["soren_landing_residuals"] = _hard_compact_landing_residuals(
+            payload["soren_landing_residuals"])
         text = _nethack_history_budget(payload)
     # #2578: the ring samples are the only evidence of the hour before a
     # guest-OS hang and cannot be recreated after the reboot. Trim only against
@@ -24919,6 +24952,24 @@ def _diagnostics_budget(payload):
     # over that ceiling remain outside the pass by the helper's own gate.
     text = _headroom_compact_budget(payload, text, trim_arrays=True,
                                              preserve_host_floor=not host_floor_fits)
+    # #8446: a payload that had to shed must also land below the headroom alert.
+    if over_ceiling:
+        def compact_bytes(value):
+            return len(json.dumps(value, sort_keys=True, ensure_ascii=False,
+                                  separators=(",", ":")).encode("utf-8"))
+
+        excess = compact_bytes(payload) - SHED_TARGET_JSON_BYTES
+        for key, value in sorted(payload.items(),
+                                 key=lambda item: -compact_bytes(item[1])):
+            if excess <= 0:
+                break
+            if key in _HARD_KEEP or not isinstance(value, dict):
+                continue
+            stub = _section_omission_stub(key, value)
+            saved = compact_bytes(value) - compact_bytes(stub)
+            if saved > 0:
+                payload[key] = stub
+                excess -= saved
     # JSON whitespace is not evidence. Keep the new bounded summary without
     # pushing previously fitting envelopes over their byte budget; all values
     # and the existing conservative detail-reduction order stay unchanged.

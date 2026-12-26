@@ -2184,6 +2184,61 @@ def test_issue8446_heavy_details_yield_before_small_sections():
     assert len(decoded['soren_deadline_audit']['latest_incident']['prev_pieces']) == 40
 
 
+def test_issue8446_landing_residual_groups_keep_the_published_statistics():
+    module = load_collector()
+    stats = {'n': 4, 'mean': -0.34, 'median': -0.21, 'p90': 0.1, 'max': 0.2}
+    row = {'bbox': dict(stats), 'center': dict(stats), 'collider': dict(stats)}
+    section = {'status': 'ok', 'overall': copy.deepcopy(row),
+               'by_type': {'1': copy.deepcopy(row), '10': {'collider': {'n': 0}}},
+               'by_lane': {'edge': copy.deepcopy(row)},
+               'sample_rows_encoded_chunks': ['A' * 30], 'sample_row_count': 1}
+    original = copy.deepcopy(section)
+    spec = importlib.util.spec_from_file_location(
+        'corner_health', ROOT / 'ops/vm_actions/corner_health.py')
+    corner_health = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(corner_health)
+
+    compact = module._hard_compact_landing_residuals(section)
+
+    assert section == original
+    assert compact['by_type']['1'] == {
+        'collider': {'n': 4, 'median': -0.21},
+        'center': {'n': 4, 'median': -0.21, 'p90': 0.1}}
+    assert compact['overall'] == original['overall']
+    assert compact['sample_rows_encoded_chunks'] == original['sample_rows_encoded_chunks']
+    # The public monitor line is unchanged.
+    assert (corner_health._soren_residual_fields(compact)
+            == corner_health._soren_residual_fields(original))
+    assert module._hard_compact_landing_residuals(None) is None
+
+
+def test_issue8446_shed_envelope_lands_below_the_headroom_alert():
+    module = load_collector()
+    # Number lists: ``", "`` padding makes the text the cascade measures much
+    # larger than the compact JSON the monitor measures.
+    payload = {
+        'status': 'ok', 'meta': {'generated_at': 1798300000},
+        'ai': {'recent_events': [], 'recent_events_omitted': False,
+               'anomalous_components': {}},
+        'workers': {'details': {}}, 'queues': {},
+        'nethack_history': {
+            'daily': {'records': [], 'omitted_records': 0, 'output_omitted': False},
+            'completed_runs': {'records': [], 'omitted_records': 0,
+                               'output_omitted': False}},
+        'nethack_xlog': {}, 'soren91_drop_profile': {'profileStatus': 'unavailable'},
+        'storage_breakdown': {}, 'host_metrics': {}, 'hanjuku_tactical': {},
+        'corners': {}, 'prediction': {}, 'lawsim': {'evidence': 'x' * 30000},
+        **{'small_%03d' % index: {'detail': 's' * 300} for index in range(120)},
+    }
+    decoded = module._diagnostics_budget(payload)
+    size = len(decoded.encode('utf-8'))
+    assert size <= module.SHED_TARGET_JSON_BYTES
+    # It sheds no more than it needs: one more small section would not fit.
+    assert size > module.SHED_TARGET_JSON_BYTES - 400
+    gateway_added = 800
+    assert (size + gateway_added) * 100 // 65536 < 80
+
+
 def test_storage_breakdown_survives_pathological_envelope_pressure():
     module = load_collector()
     payload = {
