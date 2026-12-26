@@ -85,6 +85,8 @@ NetHack 5.0.0 は `paranoid_confirmation` の既定が `pray swim trap`（`optio
 空腹・低HP・投げられる敵への対応では、まず `i` で表示中 inventory を読みます。inventoryを
 見る操作自体はターンを消費せず読み取り専用です。解析するのは画面に inventory letter と
 説明が両方見える行だけで、menu本文・BUC・個数・装備中・unpaidを推測で補いません。
+tty表示でmapが左側に残り、inventoryが右側windowへ出る場合も、entry列がcategoryまたは
+`(end)` と揃うときはその右側windowのletterを可視inventoryとして扱います。
 一覧は Escape で閉じ、以後の使用キーは必ず完全な gameplay frame に戻ってから送ります。
 
 アイテム使用は有限状態の1 flow だけです。選択promptでは probe 済みの同一letterが提示される
@@ -135,7 +137,7 @@ acceptance episode（#2650 Plan 2）は canary worker の内部だけで使う�
 
 | 観測・状態 | 本番で許可する次の入力 |
 |---|---|
-| 最上段に明示 `--More--`、ほかの質問・折り返し疑いを検出しない | Space 1個。同じraw frameには再送せず `progress_blocked` |
+| 最上段に明示 `--More--`、または2行目が文終端（`.`/`!`と閉じ引用）を伴って `--More--` で終わる継続文と分かり、ほかの質問・折り返し疑いを検出しない | Space 1個。同じraw frameには再送せず `progress_blocked` |
 | 最上段に完全な未回答 `Really save? [yn] (n)` / `Really attack …? [yn] (n)`（既定表示は省略可） | `n` 1個。全く同じ観測には再送しない。save拒否は下記のcanonical所有権確認が必須 |
 | 開扉pendingに一致しない方向prompt、その他の質問、選択・メニュー、曖昧/回答済み/切れた確認 | 無入力。ただし最上段に完全に見える命名/呼称の自由入力prompt（`Call a ...`、`Name an ...`、`What do you want to call/name ...`）だけは、入力を始めない安全側の取消しとして Escape を1回送る。同じraw frameへは再送しない |
 | `Sick/FoodPois/Ill/Slime/Strngl/Stone/TermIll` | 移動・接触・開扉は不可。祈り回復の観測条件を満たせば reviewed な `#pray`、満たさなければ `.` 1ターン（次節）。いずれも隣接creatureの有無では変えない |

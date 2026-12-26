@@ -52,6 +52,12 @@ provider は publish 前に quote を1件ずつ検査し、stale/future/crossed/
 必須銘柄の quote が落ちた場合は worker 側で missing として fail-closed し、落ちた件数は provider diagnostics に出す。
 consumer は publish 済み envelope 内の quote がすべて個別検証を通っていることを変わらず確認する。
 
+lease の設計値は poll 周期より十分長く取る。provider の lease は publish 完了時刻から `lease_ttl_s`（既定15秒）とし、
+想定 poll 周期5秒の3周期分を許容する。poll 開始時刻から起算すると upstream 取得時間が毎回 lease を食い、
+周期と同じ長さの lease では1回の遅延・欠損で必ず期限切れになる。consumer の `max_lease_age_s` も15秒を既定とし、
+quote 個別の鮮度上限（15秒）を超えて lease だけが生きている状態を作らない。bridge client の socket timeout は
+接続用の下限ではなく deadline 全体とし、遅いが健全な応答を1秒で切らない（wall-clock 全体は Caller の deadline が抑える）。
+
 consumer は `source_epoch` を外部設定値として固定しない。epoch/generation の採用は publisher の責務であり、
 consumer は publisher が検証済みの envelope を読む。これは envelope の検証を省略する意味ではなく、
 Windows 再接続ごとの運用値を corner/worker の設定へ散らさないための境界である。
@@ -74,6 +80,12 @@ bridge の `source_epoch` は Windows terminal/session の epoch であり、再
 publish 済み envelope 自体が generation/epoch を含むため、これを cursor の正本に使う。別の cursor ファイルを
 使う場合も envelope と矛盾したら fail-closed にする。envelope を削除すると再 bootstrap が必要になるため、
 容量GCの対象にしない。
+
+Windows 側 adapter は process 起動ごとに新しい世代を採番する。既定では generation を起動時刻のミリ秒から、
+source_epoch を process ごとの一意な値から採番し、再起動で同じ generation の sequence 初期化が起きないようにする
+（同じ generation のまま sequence が戻ると provider は契約どおり `sequence_regressed` で拒否し続ける）。
+system clock が大きく逆行した場合は小さい generation となり provider が拒否するため、fail-closed のまま
+owner 調査とする。owner は inventory 後に明示値を設定してもよいが、その場合は再起動のたびに値を更新する運用が要る。
 
 ## 4. symbol 正規化
 
@@ -194,6 +206,10 @@ quote を取らず `upstream_unavailable` 系で fail-closed にする。保有�
 5秒周期でも `quote_age_s=15` の既存上限内に収まる。遅延実測が悪い場合だけ PUSH cache を別設計で検討する。
 PUSH へ移行しても consumer 契約は変えない。
 
+board quote は1銘柄ごとに degrading する。1銘柄の例外・null・ malformed 応答で全銘柄の読取を止めず、
+その銘柄だけを欠損として残りを返す。欠損銘柄は downstream で missing＝fail-closed（その銘柄は何もしない）となる。
+全銘柄が失敗した場合は系統障害として従来どおり読取全体を unavailable とする。
+
 token は Windows 実機 inventory で他 client の有無を確認するまで、bridge が無制限に再発行しない。
 初期は owner 管理の token を外部から読む形を基本とし、401/token expiry を fail-closed で通知する。
 専用端末であることが確認できた場合だけ、owner-local secret からの bounded token refresh を別PRで許可する。
@@ -201,7 +217,11 @@ token は Windows 実機 inventory で他 client の有無を確認するまで�
 
 ## 8. 09:00 株コーナーの warmup と skip/cancel
 
-kabu ranking は朝にクリアされ、09:00 直後まで空になり得る。これは接続障害ではなく `warming_up` である。
+kabu ranking は朝にクリアされ、09:00 直後まで空になり得る（kabu API 公式の記載は「9:00過ぎ頃」）。これは接続障害ではなく `warming_up` である。
+adapter 側の warm-up 窓は開場時刻＋`preopen_grace_minutes`（既定5分）とし、時間単位の粗い判定で 09:00 ちょうどの
+正常な空応答をデータ障害にしない。grace 経過後も空の場合は異常であり、 warming_up には戻さない。
+ranking が空でも登録済み銘柄の気配が読める間は、それらの quote を返す ready 読取とし、決済監視を止めない。
+quote も candidate も1件も読めない読取は、ゼロ値の `source_ts` で ready を偽らず unavailable とする。
 一方、現行実装のように開始前 readiness が1回 false なら即 skip すると、正常な寄り付き待ちで毎日コーナーが始まらない。
 したがって株コーナーの開始制御を次の状態機械にする。
 
@@ -237,6 +257,19 @@ active
   08:55 から program slot を占有する実装にはしない。
 - FX では `warming_up` を現時点の正常状態として扱わない。将来必要なら市場ごとの waitable reason を明示設定する。
 
+entry 停止と強制清算は分離する。`allow_entries` が false になる理由（selector warm-up、lease heartbeat の一時欠損、
+entry cutoff 通過、corner のキャンセル）はいずれも保有ポジションを即時清算する理由ではない。保有分は通常の
+exit policy（stop/take/max_hold/trailing/signal_reverse）で決済し、強制清算（`session_end`）は硬い終了 backstop
+`end - 30秒`（09:59:30）以降にだけ発動させる。entry cutoff は `end - max_hold_s - exit_buffer` にあるため、
+通常経路では backstop 前に自然決済が終わる。risk stop は別経路で従来どおり即時決済する。
+
+`starting` を保存した後は pre-start の結果（`skipped_unavailable`）へ戻れない。switch が完了・途中・未開始の
+どれでもあり得ず、元ゲームが既に止まっているかもしれないため、skip 確定は元ゲームへ戻さず市場画面を残す。
+復旧 tick は canonical state を見て分岐する: 市場 view が既に active なら switch をやり直さず adopt して継続し、
+元ゲーム（または無）が残っていれば switch を完了する。他ゲームが canonical なら operator の選択として
+引き戻さず cancel 経路で終える。可用性の再判定は pre-start の skip ではなく active ループの cancel 経路に任せる。
+slot 再取得が競合で期限切れになっても `expired` に確定せず、回復可能な状態のまま次 tick に再試行する。
+
 ## 9. worker の market-bridge feed
 
 `feed="market-bridge"` は file feed と同じく read-only input だが、consumer は legacy 複数ファイルではなく
@@ -246,6 +279,11 @@ active
 - 必要 symbol が envelope に無い場合は fail-closed。subscription 反映待ちの間も無い価格を捏造しない。
 - 株では selector が無効または candidate 不足でも、保有銘柄の quote があれば exit-only を継続する。
 - FX は常駐 worker を止めず、データ欠損期間は entry 停止・report 不完全として記録する。後から通過価格を補填しない。
+- MT5 の tick には気配数量が存在しないため、wire 上の FX quote の size は 0（不明）が正直な値である。
+  paper への変換境界では、size が 0 の FX quote に限り fill モデル入力として nominal liquidity（`FX_NOMINAL_LIQUIDITY`、
+  100万 unit）を代入する。これは市場データではなく「零售レベルの小さい unit 数は提示価格で約定する」という
+  ペーパー約定モデルの明示的な入力であり、paper の結果は流動性面で楽観側に寄る。株では kabu が実板を返すため
+  代入せず、size 0 は従来どおり空板/中止として untradeable にする。
 
 legacy file feed は既存検証資産との互換のため残すが、market-bridge 経路の有効化後は新規 production input にしない。
 削除は MT5/kabu 経路の soak 後に別レビューとする。

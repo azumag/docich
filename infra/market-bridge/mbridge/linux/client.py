@@ -68,7 +68,11 @@ class BridgeClient:
                                          headers=headers, method=method)
 
         def do() -> dict:
-            with self._opener.open(request, timeout=self.connect_timeout_s) as response:
+            # urllib's timeout bounds each blocking socket operation.  Using the
+            # connect floor here silently cut slow-but-healthy responses off at
+            # 1s; the Caller already enforces the wall-clock deadline, so the
+            # socket is allowed the full budget.
+            with self._opener.open(request, timeout=self.deadline_s) as response:
                 raw = response.read(MAX_RESPONSE_BYTES + 1)
             if len(raw) > MAX_RESPONSE_BYTES:
                 raise BridgeError("payload_too_large")

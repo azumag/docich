@@ -710,6 +710,24 @@ def test_a_card_list_with_counts_hidden_by_a_castle_is_still_used():
     assert 'ブラッキー' not in mem['card_stock']
 
 
+def test_a_card_name_with_its_last_glyph_hidden_by_a_castle_is_still_used():
+    """g1874 2026-12-27 01:06:50: at いちじょうだに the stone castle covered the
+    last glyph of フットバース (read as フットバー) and the whole panel was
+    refused; the sortie was cancelled and its order failed."""
+    from pathlib import Path
+    from docich.hanjuku_speedrun.hanjuku.os_layer.pixels import read_png
+    from docich.hanjuku_speedrun.hanjuku.os_layer.readers import _measured_card_select
+    from docich.hanjuku_speedrun.hanjuku.os_layer.screen import parse
+    frame = read_png(Path(__file__).parent.parent
+                     / 'fixtures/hanjuku/g1874-ch8-card-select-occluded-name.png')
+    assert _measured_card_select(parse(frame), frame) is None
+    inventory = _measured_card_select(parse(frame), frame, hidden_counts=True)
+    assert [(row['card'], row['stock'], bool(row.get('stock_unread'))) for row in inventory['rows']] == [
+        ('ダイチスイム', 1, True), ('フットバース', 1, True),
+        ('ノリウツール', 12, False), ('ミックミー', 1, False)]
+    assert inventory['selected_y'] == 55 and inventory['remaining'] == 3
+
+
 def test_a_boss_army_fills_its_kit_when_the_charted_cards_are_sold_out():
     # g1841 2026-12-24 19:49-20:09: eleven armies met だいまおう with no card.
     wish = ('マグネガキン', 'マグネガキン', 'ファバード')

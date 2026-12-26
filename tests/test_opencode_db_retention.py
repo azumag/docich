@@ -33,7 +33,26 @@ create table part(id text primary key, message_id text references message(id) on
 """
 
 
+def patch_single_threaded(testcase):
+    """Ignore unrelated threads in rotate/sparse guards during white-box tests.
+
+    rotate()/_bounded_wal()/_sparse_reclaim() refuse process-wide RLIMIT and
+    sparse operations while other threads exist, because the ceiling is
+    process-wide.  That contract targets the single-threaded production CLI.
+    pytest-xdist workers share one process across many tests, so a thread
+    still finishing (or leaked) by an unrelated test file in the same shard
+    makes these tests fail depending on shard packing, not on correctness.
+    The guard itself stays covered by test_single_thread_contract_fails_closed.
+    """
+    patcher = patch.object(retention.threading, 'active_count', return_value=1)
+    patcher.start()
+    testcase.addCleanup(patcher.stop)
+
+
 class OpencodeDbRetentionTests(unittest.TestCase):
+    def setUp(self):
+        patch_single_threaded(self)
+
     def make_db(self, path: Path, extra_schema: str = "") -> None:
         con = sqlite3.connect(path)
         con.executescript(BASE_SCHEMA + extra_schema)
@@ -95,6 +114,9 @@ class OpencodeDbRetentionTests(unittest.TestCase):
 
 
 class RetentionSpaceSafetyTests(OpencodeDbRetentionTests):
+    def setUp(self):
+        super().setUp()
+
     def make_large_wal_db(self, db):
         self.make_db(db)
         con = sqlite3.connect(db)
@@ -501,6 +523,9 @@ class HighWaterWalTests(unittest.TestCase):
     counts = OpencodeDbRetentionTests.counts
     make_large_wal_db = RetentionSpaceSafetyTests.make_large_wal_db
 
+    def setUp(self):
+        patch_single_threaded(self)
+
     @classmethod
     def setUpClass(cls):
         con=sqlite3.connect(':memory:')
@@ -890,6 +915,9 @@ class RetentionPreflightDiagnosticsTests(unittest.TestCase):
     make_db = OpencodeDbRetentionTests.make_db
     counts = OpencodeDbRetentionTests.counts
 
+    def setUp(self):
+        patch_single_threaded(self)
+
     @staticmethod
     def sqlite_error(code):
         error = sqlite3.OperationalError('private SQL/DB/argv must not be recorded')
@@ -1035,6 +1063,9 @@ class RetentionPreflightDiagnosticsTests(unittest.TestCase):
 
 @unittest.skipUnless(sys.platform == 'linux', 'Linux sparse reclamation')
 class SparseReclaimTests(unittest.TestCase):
+    def setUp(self):
+        patch_single_threaded(self)
+
     @contextmanager
     def fixture(self, secure=True):
         with tempfile.TemporaryDirectory() as td:

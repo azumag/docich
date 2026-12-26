@@ -1777,6 +1777,33 @@ EAT_LISTING = listing_frame([
     "b - a scroll labeled ZELGO MER",
 ])
 
+SIDE_BY_SIDE_EAT_LISTING = (
+    "                               Coins\n"
+    "                               $ - 2 gold pieces\n"
+    "              -------          Weapons\n"
+    "              |.....|          a - a +1 long sword (weapon in hand)\n"
+    "              |.....-    ..... b - a +0 dagger (alternate weapon; not wielded)\n"
+    "              |.....|          Armor\n"
+    "              |.....|          c - an uncursed +3 small shield (being worn)\n"
+    "              |....$|          Comestibles\n"
+    " -------     #...@d.|          d - an uncursed food ration\n"
+    " |.....$######-----.-          (end)\n"
+    " |$x..<|           #######\n"
+    " |$....|                 #\n"
+    " |.....|                 #\n"
+    " |.....|                 |\n"
+    " -------                 .\n"
+    "                        ...\n"
+    "                        ...\n"
+    "                       .....\n"
+    "                      -------\n"
+    "\n"
+    "\n"
+    "\n"
+    "Bot1 the Stripling             St:18 Dx:14 Co:18 In:7 Wi:10 Ch:8 Lawful\n"
+    "Dlvl:1 $:2 HP:16(16) Pw:2(2) AC:6 Xp:1 T:808 Hungry"
+)
+
 CORPSE_LISTING = listing_frame([
     "a - a newt corpse",
     "b - a scroll labeled ZELGO MER",
@@ -1817,6 +1844,18 @@ def test_hungry_probes_inventory_then_eats_only_the_probed_safe_item():
     for turn in range(14, 18):
         assert act(agent, frame(condition="Hungry", turn=turn)) == ["."]
         assert agent.last_progress_decision.intent == "food_recovery"
+
+
+def test_hungry_side_by_side_inventory_overlay_reaches_the_food_ration():
+    agent = brain()
+    assert act(agent, frame(condition="Hungry")) == ["i"]
+    assert act(agent, SIDE_BY_SIDE_EAT_LISTING) == ["Escape"]
+    assert agent.last_progress_decision.intent == "close_inventory"
+    assert act(agent, frame(condition="Hungry", turn=809)) == ["e"]
+    assert agent.last_progress_decision.intent == "eat_start"
+    prompt = frame(message="What do you want to eat? [de or ?*]", condition="")
+    assert act(agent, prompt) == ["d"]
+    assert agent.last_progress_decision.intent == "eat_select"
 
 
 def test_floor_corpse_offer_is_declined_before_the_probed_inventory_food():
@@ -2040,6 +2079,15 @@ def test_eat_prompt_that_lost_the_probed_letter_is_cancelled():
     after = frame(condition="Hungry", turn=14)
     keys = act(agent, after)
     assert keys != ["a"]
+
+
+def test_wrapped_statement_pager_is_advanced_in_production_loop():
+    agent = brain()
+    rows = frame(message='You read: "When ? ?ier??r drops in on you, you wil| |c ?empt?c to hit the').splitlines()
+    rows[1] = 'ceilin?!".--More--'
+    keys = act(agent, "\n".join(rows))
+    assert keys == [" "]
+    assert agent.last_progress_decision.intent == "advance_message"
 
 
 def test_blocking_prompt_still_wins_over_the_hunger_probe():

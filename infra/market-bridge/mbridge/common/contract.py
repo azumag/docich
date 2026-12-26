@@ -252,7 +252,7 @@ def validate_snapshot(snap: Any, *, expected_market: str, expected_source: str,
 
 def validate_envelope(enc: Any, *, expected_market: str, expected_source: str,
                       source_epoch: str, generation: int, host_epoch: str, now: float,
-                      max_source_age_s: float = 15.0, max_lease_age_s: float = 5.0,
+                      max_source_age_s: float = 15.0, max_lease_age_s: float = 15.0,
                       clock_skew_s: float = 2.0,
                       required_symbols: tuple[str, ...] = ()) -> tuple[bool, str]:
     if not isinstance(enc, Envelope):

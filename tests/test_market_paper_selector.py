@@ -291,7 +291,11 @@ class RuntimeSelectorTests(unittest.TestCase):
         self.assertFalse(result["allow_entries"])
         self.assertEqual(result["selector"]["status"], "unavailable")
         self.assertEqual(seen, ["7203"])
-        self.assertFalse(self.runtime.book.state()["positions"])
+        # A scanner failure stops new entries, but it is not a reason to
+        # liquidate holdings: the position keeps its normal exit policy and
+        # its exit quote keeps flowing.  Force-flattening is reserved for the
+        # hard close backstop (end - 30s).
+        self.assertIn("7203", self.runtime.book.state()["positions"])
 
 
 if __name__ == "__main__":
