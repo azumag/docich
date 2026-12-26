@@ -128,7 +128,6 @@ def test_repeated_real_fetch_route_queue_ack(tmp_path, platform, first_count, fa
         dest = tmp_path / name
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(companion / name, dest)
-    (tmp_path / "lib/raid_research.py").write_text("# Unrelated public raid context fixture; no network.\n")
     # Generic prompt fallback; context/generation is out of this test's scope.
     router = tmp_path / "fixture-router"
     router.write_text(ROUTER); router.chmod(0o755)

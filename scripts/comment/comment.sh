@@ -4608,7 +4608,7 @@ PY
 
 		# Fetch raider facts once, for both dedicated and mixed prompts. API credentials
 		# stay in the environment; the helper outputs public allowlisted fields only.
-		printf '%s' "${classification_json:-[]}" | timeout 22s python3 "$ELOOP_LIB_DIR/lib/raid_research.py" >>"$comment_prompt_file" || true
+		printf '%s' "${classification_json:-[]}" | timeout 22s python3 "$_COMMENT_DOCICH_ROOT/src/docich/comment/raid_research.py" >>"$comment_prompt_file" || true
 
 		_append_comment_reply_contract "$comment_prompt_file" || {
 			rm -f "$comment_prompt_file"

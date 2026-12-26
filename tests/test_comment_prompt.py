@@ -807,7 +807,6 @@ def test_front_context_batch_wiring_and_catchphrase_order(tmp_path):
     ):
         (prompts / name).write_text("stub\n", encoding="utf-8")
     (lib_dir / "lib").mkdir()
-    (lib_dir / "lib/raid_research.py").write_text("raise SystemExit(0)\n", encoding="utf-8")
     order_log = tmp_path / "order.log"
     batch_input = tmp_path / "batch.in"
     batch_output = tmp_path / "batch.out"
