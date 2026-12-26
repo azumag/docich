@@ -2767,6 +2767,31 @@ class StorageSummaryTests(unittest.TestCase):
         self.assertEqual(incomplete, base_incomplete)
         self.assertIn("opencode_default_snapshot_complete=0", context)
 
+    def test_opencode_retention_timer_renders_fixed_tri_state(self):
+        leaf = {"present": True, "scan_complete": True, "count": 1, "allocated_bytes": 10}
+        breakdown = {"version": 2}
+        for category in summary.TREE_CATEGORIES + summary.V2_TREE_CATEGORIES:
+            breakdown[category] = leaf
+        data = {
+            "storage_breakdown": breakdown,
+            "opencode_retention": {
+                "timer": {"active": True, "enabled": False},
+            },
+        }
+        _available, _incomplete, context = summary.render(data)
+        self.assertIn("retention_timer_active=active", context)
+        self.assertIn("retention_timer_enabled=disabled", context)
+
+        data["opencode_retention"]["timer"] = {"active": False, "enabled": True}
+        _a, _i, context = summary.render(data)
+        self.assertIn("retention_timer_active=inactive", context)
+        self.assertIn("retention_timer_enabled=enabled", context)
+
+        data.pop("opencode_retention")
+        _a, _i, context = summary.render(data)
+        self.assertIn("retention_timer_active=unknown", context)
+        self.assertIn("retention_timer_enabled=unknown", context)
+
     def test_session_file_retention_renders_fixed_fields_only(self):
         leaf = {"present": True, "scan_complete": True, "count": 1, "allocated_bytes": 10}
         breakdown = {"version": 2}

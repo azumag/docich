@@ -1107,6 +1107,18 @@ def render(data):
             state = "unknown"
         parts.append(f"retention_{label}={state}")
 
+    timer = retention.get("timer") or {}
+    active = timer.get("active")
+    enabled = timer.get("enabled")
+    parts.append(
+        "retention_timer_active="
+        + ("active" if active is True else "inactive" if active is False else "unknown")
+    )
+    parts.append(
+        "retention_timer_enabled="
+        + ("enabled" if enabled is True else "disabled" if enabled is False else "unknown")
+    )
+
     # File-stage retention (azumag/docich#3140). Only fixed enums and numbers
     # are rendered; the helper's plan paths never reach diagnostics.
     session_file = data.get("opencode_session_file") or {}
