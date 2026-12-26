@@ -3457,16 +3457,14 @@ WORKNOTEPY
 	)"
 }
 
-# 推論タグ (<think>/<thinking>/<analysis>) をコメント側で自前に落とす。
+# 推論タグ (<think>/<thinking>/<analysis>) をコメント側でも落とす。
 #
-# なぜ自前でやるか (2026-08-28 実測):
-#   _ai_guard_model_output は .env の DOCICH_BIN 経由で `docich ai-guard` へ委譲される。
-#   VM の正典 (src/docich/model_output_guard.py, 127 行) には REASONING_* の実装が無く、
-#   soviet_now 側 (lib/model_output_guard.py, 236 行) にだけある。つまり **VM では推論タグ
-#   除去が効いていなかった**（`docich ai-guard` に 02:14 の漏れを流すと 1830 バイトが素通り）。
-#   かといって soviet_now 版をそのまま通すと、WORK_NOTE_RE が「徹底調査します」「すぐ確認します」
-#   のような自然な日本語に誤爆して**実出力 116 本中 2 本の正当な返答を全体棄却**した。
-#   そこで、誤爆しようのないタグ除去だけをコメント側で行う（全体棄却はしない）。
+# 2026-12-26 以降、docich 正本の `ai-guard` 自体が推論タグと壊れた偽tool_call末尾を
+# 除去する。ここはその後段に残る二重の防御であり、通常は no-op である。
+# 歴史的には正本に REASONING_* が無く、2026-08-28 実測では推論タグが素通りしていた。
+# ただし soviet_now 側の WORK_NOTE_RE 追加語彙をそのまま正本へ持ち込むと、
+# コメント側の後段stripで救済できる本文まで全体棄却し得るため、正本へは
+# 推論タグ/偽tool_call回復だけを移し、この段は残している。
 _comment_strip_reasoning_tags() {
 	python3 -c "$(
 		cat <<'REASONPY'
