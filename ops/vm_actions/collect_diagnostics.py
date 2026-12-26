@@ -24286,11 +24286,13 @@ _SECTION_BYTES_TOP_N = 5
 # docich#5754: auxiliary evidence that may be stubbed while the envelope is in
 # the headroom band. These sections are profile/title/attribution summaries;
 # the incidents they describe are also in logs and in the sections kept whole.
+# ``opencode_retention`` deliberately stays out of this list: it is a tiny
+# fixed-shape health contract, and omitting it makes a budget reduction look
+# exactly like a missing retention state file.
 HEADROOM_AUX_SECTIONS = (
     "soren91_drop_profile",
     "stream_title_attempts",
     "opencode_session_attribution",
-    "opencode_retention",
 )
 HEADROOM_COMPACT_BYTES = 43 * 1024
 HEADROOM_HOST_SAMPLES = 3
