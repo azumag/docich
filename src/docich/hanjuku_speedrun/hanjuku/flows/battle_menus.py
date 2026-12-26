@@ -7151,6 +7151,26 @@ def _note_monster_status_tried(mem, battle, ally, enemy, action, skill_name):
     state['tick'] = mem.get('tick')
 
 
+def _enemy_worn_down(counter, enemy) -> bool:
+    """Whether the enemy lost a tenth of its HP, or a new one stands there, since the last count.
+
+    The cap is for a summon that gets nowhere. g1874 2026-12-26 15:51: ポセイドン's
+    had beaten four monsters in a row and the boss was at 42 of 100 when the 41st
+    choice sent it back into the egg. A tenth at a time keeps the resets finite,
+    and a name already met never counts as new again.
+    """
+    if (not isinstance(counter, dict) or enemy is None or not enemy.name
+            or type(enemy.hp) is not int or enemy.hp <= 0
+            or counter.get('monster_menu_total_cap_logged') or counter.get('logged')):
+        return False
+    marks = counter.setdefault('monster_menu_worn', {})
+    known, mark = bool(marks), marks.get(enemy.name)
+    if mark is not None and enemy.hp > 0.9 * mark:
+        return False
+    marks[enemy.name] = enemy.hp
+    return known
+
+
 def monster_menu_step(screen: Screen, mem):
     """Our summoned monster's own turn: a skill menu with independent judgment.
 
@@ -7356,6 +7376,13 @@ def monster_menu_step(screen: Screen, mem):
             choices = int((menu_choice_counter or {}).get('count') or 0)
         except (TypeError, ValueError):
             choices = 0
+    if owner == 'ally' and _enemy_worn_down(cur_battle if cur_battle is not None
+                                            else menu_choice_counter, enemy):
+        choices = 0
+        if cur_battle is not None:
+            cur_battle['monster_menu_choices'] = 0
+        else:
+            menu_choice_counter['count'] = 0
     total_cap_reached = choices > MONSTER_MENU_TOTAL_CHOICES
     if total_cap_reached:
         _mark_egg_resummon_blocked(mem, cur_battle, 'total_cap', scope=pair_scope)
