@@ -5,6 +5,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+_BILINGUAL_DOCICH_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 SOREN_ROOT="${SOREN_ROOT:-$PWD}"
 cd "$SOREN_ROOT" || {
 	echo "[bilingual_comment_tts] SOREN_ROOT に移動できません: $SOREN_ROOT" >&2
@@ -38,7 +39,7 @@ PYTHON_BIN="${BILINGUAL_TTS_PYTHON_BIN:-python3}"
 FFMPEG_BIN="${BILINGUAL_TTS_FFMPEG_BIN:-ffmpeg}"
 ENGLISH_TTS_SCRIPT="${BILINGUAL_TTS_ENGLISH_SCRIPT:-$SCRIPT_DIR/english_tts.sh}"
 SAY_ENQUEUE_SCRIPT="${BILINGUAL_TTS_SAY_SCRIPT:-$SCRIPT_DIR/say_enqueue.sh}"
-COMMENT_BILINGUAL_SCRIPT="${BILINGUAL_TTS_HELPER:-$SOREN_ROOT/lib/comment_bilingual.py}"
+COMMENT_BILINGUAL_SCRIPT="${BILINGUAL_TTS_HELPER:-$_BILINGUAL_DOCICH_ROOT/src/docich/comment/bilingual.py}"
 
 for required in "$PYTHON_BIN" "$FFMPEG_BIN"; do
 	command -v "$required" >/dev/null 2>&1 || {

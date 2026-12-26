@@ -4,11 +4,11 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import shutil
 import socket
 import subprocess
 import sys
 import tempfile
-import textwrap
 import time
 import unittest
 
@@ -354,27 +354,28 @@ with open({str(capture)!r}, 'w', encoding='utf-8') as f:
             self.assertTrue((soren_root / "audio" / "out.wav").is_file())
             self.assertFalse((caller_cwd / "audio" / "out.wav").exists())
 
-    def test_bilingual_comment_tts_uses_soren_helper_and_colocated_scripts(self) -> None:
+    def test_bilingual_comment_tts_uses_docich_helper_and_colocated_scripts(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
             soren_root = base / "soren"
             caller_cwd = base / "caller"
-            (soren_root / "lib").mkdir(parents=True)
-            (soren_root / "tmp").mkdir()
+            docich_root = base / "docich"
+            (soren_root / "tmp").mkdir(parents=True)
             caller_cwd.mkdir()
-            helper = soren_root / "lib" / "comment_bilingual.py"
+            for name in ("bilingual_comment_tts.sh", "english_tts.sh", "say_enqueue.sh"):
+                target = docich_root / "scripts" / "audio" / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(AUDIO_SCRIPTS_DIR / name, target)
+            helper = docich_root / "src" / "docich" / "comment" / "bilingual.py"
+            helper.parent.mkdir(parents=True, exist_ok=True)
             helper.write_text(
-                textwrap.dedent(
-                    """\
-                    import pathlib, sys
-                    root = pathlib.Path.cwd()
-                    (root / 'tmp' / 'helper-used.txt').write_text(str(pathlib.Path(__file__).resolve()), encoding='utf-8')
-                    outdir = pathlib.Path(sys.argv[3])
-                    text = outdir / 'segment_en.txt'
-                    text.write_text('hello\\n', encoding='utf-8')
-                    print(f'en\\t{text}')
-                    """
-                ),
+                "import pathlib, sys\n"
+                "root = pathlib.Path.cwd()\n"
+                "(root / 'tmp' / 'helper-used.txt').write_text(str(pathlib.Path(__file__).resolve()), encoding='utf-8')\n"
+                "outdir = pathlib.Path(sys.argv[3])\n"
+                "text = outdir / 'segment_en.txt'\n"
+                "text.write_text('hello\\n', encoding='utf-8')\n"
+                "print(f'en\\t{text}')\n",
                 encoding="utf-8",
             )
             metadata = base / "metadata.json"
@@ -382,7 +383,7 @@ with open({str(capture)!r}, 'w', encoding='utf-8') as f:
             fake_bin = make_fake_bin(base)
             env = env_with_fake_bin(fake_bin, SOREN_ROOT=str(soren_root))
             res = subprocess.run(
-                [str(AUDIO_SCRIPTS_DIR / "bilingual_comment_tts.sh"), "-o", "out.wav", str(metadata), "120"],
+                [str(docich_root / "scripts" / "audio" / "bilingual_comment_tts.sh"), "-o", "out.wav", str(metadata), "120"],
                 cwd=caller_cwd,
                 env=env,
                 capture_output=True,

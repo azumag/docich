@@ -1,7 +1,6 @@
 """docich-owned viewer memory (#829 PR-3c-2): the comment.sh wrappers around the
 helper (argv / defaults / output and sidecar handling), pinned by
-tests/fixtures/comment_viewer_memory_golden.json, and the helper itself
-byte-identical to soviet_now's copy until cutover."""
+tests/fixtures/comment_viewer_memory_golden.json."""
 from __future__ import annotations
 
 import json
@@ -53,13 +52,6 @@ def test_helper_runs_from_the_soren_root(tmp_path):
     (tmp_path / "tmp").mkdir()
     (tmp_path / "tmp/b.txt").write_text("alice: こんにちは\n", encoding="utf-8")
     assert st.viewer_memory_context("tmp/b.txt", "twitch", "main").endswith("\n")
-
-
-def test_helper_is_byte_identical_to_the_legacy_until_cutover():
-    legacy = SOVIET_NOW / "lib/comment_viewer_memory.py"
-    if not legacy.is_file():
-        pytest.skip("games/soviet_now not checked out")
-    assert (ROOT / "src/docich/comment/viewer_memory.py").read_bytes() == legacy.read_bytes()
 
 
 def test_golden_regenerates_identically_on_this_linux_host():

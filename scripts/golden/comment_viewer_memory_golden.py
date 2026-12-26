@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Regenerate tests/fixtures/comment_viewer_memory_golden.json (#829 PR-3c-2).
 
-The viewer-memory helper itself moves byte-for-byte (drift-guarded), so this
+The viewer-memory helper itself is docich-owned, so this
 golden pins only the ``comment.sh`` *wrappers* around it
 (``_build_comment_viewer_memory_context`` / ``_stage_comment_viewer_memory`` /
 ``_commit_comment_viewer_memory``): the helper is replaced by a stub that
