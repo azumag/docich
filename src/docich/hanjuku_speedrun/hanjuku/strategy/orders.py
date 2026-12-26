@@ -1141,6 +1141,8 @@ def _ready(order, mem) -> bool:
             # here without arming the timer, so an order whose source held no
             # eligible egg-holding companion waited forever and never reached
             # deploy's bounded fallback (docich#5397).
+            if order.get('target') in chart.boss_sites(4) and rta_chart.active(mem):
+                return False        # ``rta_chart._king_wave`` writes the order once somebody can leave
             if not _boss_companion_source_wait_expired(mem, order):
                 return False
     if ((_broken_hero_order(order, mem) or _boss_egg_depleted(order, mem))
