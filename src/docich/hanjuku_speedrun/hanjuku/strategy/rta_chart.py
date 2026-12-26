@@ -233,9 +233,23 @@ def settle_defender(mem, general, castle):
         (_world(mem).get('launched_orders') or {}).pop(step, None)
         (_plan(mem).get('orders') or {}).pop(step, None)
         mem['rta_marches'] = {g: march for g, march in marches(mem).items() if g != general}
+        there = (_world(mem).get('garrison') or {}).get(castle)
+        if isinstance(there, list) and general not in there:
+            there.append(general)
         _record(mem, 'sortie_defender_settled', chart_step=step, general=general, castle=castle,
                 observed_metric={'target': sortie.get('target'), 'source': sortie.get('source')},
                 reason='自城の防衛に勝った将軍はその城にいるため、行軍中の記録を終えて次の出撃に使う')
+
+
+def _held(row) -> bool:
+    """The defender was still standing when the fight ended.
+
+    An egg monster's end is often not read, and such a win stays unclassified:
+    アテナ held ドンダム with 66 HP and stayed "marching" there, so nobody left
+    the castle again (g1874 2026-12-26 14:05).
+    """
+    hp = (row.get('observed_metric') or {}).get('ally_hp')
+    return row.get('outcome') == 'win' or row.get('outcome') == 'unclassified' and type(hp) is int and hp > 0
 
 
 def observe(mem, records):
@@ -246,7 +260,7 @@ def observe(mem, records):
         if kind == 'month_done':
             note_shopped(mem)
             mem['rta_month_done_tick'] = int(mem.get('tick') or 0)
-        elif kind == 'battle_result' and row.get('side') == 'defense' and row.get('outcome') == 'win':
+        elif kind == 'battle_result' and row.get('side') == 'defense' and _held(row):
             settle_defender(mem, row.get('ally'), row.get('castle'))
         if kind in ('attack_observed', 'field_encounter_observed', 'sortie_outcome') and row.get('general') in marches(mem):
             mem['rta_marches'] = {g: march for g, march in marches(mem).items() if g != row['general']}
@@ -377,6 +391,20 @@ def _gathers(mem, order) -> bool:
     return routes.staging_phase(mem) is not None and order.get('target') != chart.home_castle(chapter)
 
 
+def _march_ended(mem, castle) -> bool:
+    """Somebody was marching on this castle, and it is ours: they stand there.
+
+    Only its list shows them. g1874 2026-12-26 14:01-14:06: the read of ドンダム
+    waited for armies on other roads while two generals stood there idle.
+    """
+    from docich.hanjuku_speedrun.hanjuku.state.regions import world as _world
+    from docich.hanjuku_speedrun.hanjuku.strategy import orders
+    return castle in orders._owned(mem) and any(
+        isinstance(s, dict) and s.get('target') == castle and s.get('purpose') != 'house'
+        and s.get('status') in ('en_route', 'launched_unconfirmed')
+        for s in (_world(mem).get('sorties') or {}).values())
+
+
 def hands_off(mem, order) -> bool:
     """Whether this menu work should wait for the armies already on the road."""
     if not marches(mem) or not isinstance(order, dict):
@@ -401,6 +429,8 @@ def hands_off(mem, order) -> bool:
         # The one list that shows who can march next never waits: chapter 5 had
         # the read planned and refused for 1400 observations, with one march
         # after another on the road and nobody known to follow them.
+        if order.get('roster_probe') is True and _march_ended(mem, order.get('source')):
+            return False
         return (param(mem, 'hold_checks', False)
                 and not (order.get('roster_probe') is True and order.get('source') is not None
                          and (order.get('source') == hidden_army(mem)
