@@ -424,8 +424,27 @@ def tick(mem):
     """One free-map observation: menus stop the field clock, so only these count."""
     if marches(mem):
         passed = 2 if waiting(mem) else 1      # L+R doubles the field clock
+        ended = {g: row for g, row in marches(mem).items() if row['due'] <= passed}
         mem['rta_marches'] = {g: {**row, 'due': row['due'] - passed}
                               for g, row in marches(mem).items() if row['due'] > passed}
+        for general, row in ended.items():
+            _read_arrival(mem, general, row.get('target'))
+
+
+def _read_arrival(mem, general, castle):
+    """A move whose time is up shows only in the list of the castle it went to.
+
+    カシュー walked リグア -> グリン at 14:43 and stood there unknown until his record
+    was dropped at 15:00, while the plan sent a guard to the same castle
+    (g1874 2026-12-26).
+    """
+    from docich.hanjuku_speedrun.hanjuku.state.regions import world as _world
+    from docich.hanjuku_speedrun.hanjuku.strategy import orders
+    if (active(mem) and castle in orders._owned(mem)
+            and any(isinstance(s, dict) and s.get('general') == general and s.get('status') == 'en_route'
+                    and s.get('purpose') == 'move' and castle in (s.get('target'), s.get('planned_target'))
+                    for s in (_world(mem).get('sorties') or {}).values())):
+        mem.setdefault('roster_read_due', {}).setdefault(castle, int(mem.get('tick') or 0))
 
 
 def _gathers(mem, order) -> bool:
