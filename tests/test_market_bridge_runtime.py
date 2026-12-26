@@ -187,6 +187,86 @@ class KabuAdapterTests(unittest.TestCase):
         self.assertEqual(reading.status, "ready")
         self.assertEqual(reading.quotes[0].symbol, "JP.7203")
 
+    def test_empty_ranking_stays_warming_up_through_the_post_open_grace(self):
+        # kabu rankings only appear 'just after 09:00'; the first minutes of
+        # the session are warm-up, not a data failure that skips the day.
+        client = FakeKabuClient(rows=[])
+        adapter = KabuAdapter(client)
+        for minute in (0, 2, 4):
+            reading = adapter.read(jst(9, minute))
+            self.assertEqual((reading.status, reading.reason),
+                             ("warming_up", "preopen_empty_ranking"))
+
+    def test_empty_ranking_after_the_grace_is_not_warming_up(self):
+        client = FakeKabuClient(rows=[])
+        adapter = KabuAdapter(client)
+        reading = adapter.read(jst(9, 6))
+        self.assertNotEqual(reading.reason, "preopen_empty_ranking")
+        self.assertEqual(reading.status, "unavailable")
+
+    def test_empty_ranking_after_grace_keeps_registered_quotes_flowing(self):
+        client = FakeKabuClient(rows=[])
+        adapter = KabuAdapter(client, held_symbols=("JP.7203",))
+        adapter.set_subscriptions(("JP.7203",))
+        reading = adapter.read(jst(9, 6))
+        self.assertEqual(reading.status, "ready")
+        self.assertEqual([quote.symbol for quote in reading.quotes], ["JP.7203"])
+        self.assertEqual(reading.candidates, ())
+
+    def test_one_bad_symbol_quote_does_not_silence_the_board(self):
+        class PartialClient(FakeKabuClient):
+            def quote(self, symbol, now):
+                if symbol == "JP.9984":
+                    return {"bid": None, "ask": None, "source_ts": None}
+                return super().quote(symbol, now)
+
+        client = PartialClient(rows=[])
+        adapter = KabuAdapter(client)
+        adapter.set_subscriptions(("JP.7203", "JP.9984"))
+        reading = adapter.read(jst(9, 10))
+        self.assertEqual(reading.status, "ready")
+        self.assertEqual([quote.symbol for quote in reading.quotes], ["JP.7203"])
+
+    def test_one_raising_symbol_does_not_silence_the_board(self):
+        class PartialClient(FakeKabuClient):
+            def quote(self, symbol, now):
+                if symbol == "JP.9984":
+                    raise RuntimeError("kabu error for one symbol")
+                return super().quote(symbol, now)
+
+        client = PartialClient(rows=[])
+        adapter = KabuAdapter(client)
+        adapter.set_subscriptions(("JP.7203", "JP.9984"))
+        reading = adapter.read(jst(9, 10))
+        self.assertEqual(reading.status, "ready")
+        self.assertEqual([quote.symbol for quote in reading.quotes], ["JP.7203"])
+
+    def test_total_quote_failure_keeps_systemic_reason(self):
+        class DownClient(FakeKabuClient):
+            def quote(self, symbol, now):
+                raise RuntimeError("connection lost")
+
+        adapter = KabuAdapter(DownClient(rows=[]), held_symbols=("JP.7203",))
+        adapter.set_subscriptions(("JP.7203",))
+        reading = adapter.read(jst(9, 10))
+        self.assertEqual((reading.status, reading.reason), ("unavailable", "upstream_unavailable"))
+
+        class BrokenClient(FakeKabuClient):
+            def quote(self, symbol, now):
+                return {"bid": None}
+
+        adapter = KabuAdapter(BrokenClient(rows=[]))
+        adapter.set_subscriptions(("JP.7203",))
+        reading = adapter.read(jst(9, 10))
+        self.assertEqual((reading.status, reading.reason), ("unavailable", "upstream_error"))
+
+    def test_default_generation_is_minted_per_process_and_increasing(self):
+        first = KabuAdapter(FakeKabuClient())
+        second = KabuAdapter(FakeKabuClient())
+        self.assertGreater(first.generation, 1)
+        self.assertNotEqual(first.source_epoch, second.source_epoch)
+        self.assertGreaterEqual(second.generation, first.generation)
+
 
 class Mt5AdapterTests(unittest.TestCase):
     def result(self, **changes):
@@ -456,6 +536,32 @@ class ProviderFaultInjectionTests(unittest.TestCase):
             self.assertEqual(provider.poll().snapshot.reason, "generation_conflict")
             self.assertEqual(provider.readiness()[1], "generation_conflict")
 
+    def test_lease_window_starts_at_publish_time_not_poll_start(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            calls = []
+
+            def clock():
+                calls.append(1)
+                return NOW + len(calls) - 1
+
+            provider = make_provider(ScriptedClient({"/v1/snapshot": snapshot_payload()}),
+                                     tmp, clock=clock)
+            env = provider.poll()
+            # the clock advanced between poll start and publish; published_at
+            # must be the later time so the fetch cost is not subtracted from
+            # every lease.
+            self.assertEqual(env.published_at, NOW + len(calls) - 1)
+            self.assertGreater(env.published_at, NOW)
+            self.assertEqual(env.lease_deadline - env.published_at, 5.0)
+
+    def test_default_lease_outlives_one_poll_cycle(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            provider = MarketBridgeProvider(
+                market="stocks", client=ScriptedClient({}), source_epoch="kabu-win-01",
+                state_dir=Path(tmp), publisher="stocks-1", host_epoch="host-1",
+                clock=lambda: NOW)
+            self.assertEqual(provider.lease_ttl_s, 15.0)
+
     def test_lease_expiry_after_monotonic_advance(self):
         with tempfile.TemporaryDirectory() as tmp:
             now = [100.0]
@@ -520,6 +626,80 @@ class ProviderFaultInjectionTests(unittest.TestCase):
             self.assertEqual(env.snapshot.sequence, 1)
             self.assertEqual(env.snapshot.upstream_sequence, 2)
 
+    def test_invalid_new_generation_is_not_adopted(self):
+        # Contract rule 4: a larger generation is adopted only after its
+        # complete snapshot validates.  A stale first contact must not burn
+        # the generation and lock out the still-valid current one.
+        with tempfile.TemporaryDirectory() as tmp:
+            provider = make_provider(ScriptedClient({"/v1/snapshot": snapshot_payload()}), tmp)
+            self.assertEqual(provider.poll().snapshot.status, "ready")
+            provider.client = ScriptedClient({"/v1/snapshot": snapshot_payload(
+                generation=2, sequence=1, upstream_sequence=1, source_ts=NOW - 60,
+                quotes=[{"symbol": "JP.7203", "bid": 100.0, "ask": 100.1,
+                         "bid_size": 10.0, "ask_size": 10.0,
+                         "source_ts": NOW - 60, "received_ts": NOW, "sequence": 1}])})
+            self.assertEqual(provider.poll().snapshot.reason, "stale_data")
+            self.assertEqual(provider.generation, 1)
+            provider.client = ScriptedClient({"/v1/snapshot": snapshot_payload(sequence=2, upstream_sequence=2)})
+            env = provider.poll()
+            self.assertEqual(env.snapshot.status, "ready")
+            self.assertEqual(env.generation, 1)
+
+    def test_valid_new_generation_with_new_epoch_is_adopted(self):
+        # A Windows bridge restart mints a new generation and epoch; after
+        # validation the provider switches to it instead of rejecting forever.
+        with tempfile.TemporaryDirectory() as tmp:
+            provider = make_provider(ScriptedClient({"/v1/snapshot": snapshot_payload()}), tmp,
+                                     source_epoch=None)
+            self.assertEqual(provider.poll().snapshot.status, "ready")
+            provider.client = ScriptedClient({"/v1/snapshot": snapshot_payload(
+                generation=2, source_epoch="kabu-win-02", sequence=1, upstream_sequence=1)})
+            env = provider.poll()
+            self.assertEqual(env.snapshot.status, "ready")
+            self.assertEqual((env.generation, env.snapshot.source_epoch), (2, "kabu-win-02"))
+
+    def test_same_generation_epoch_change_is_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            provider = make_provider(ScriptedClient({"/v1/snapshot": snapshot_payload()}), tmp)
+            self.assertEqual(provider.poll().snapshot.status, "ready")
+            provider.client = ScriptedClient({"/v1/snapshot": snapshot_payload(
+                source_epoch="kabu-win-02", sequence=2, upstream_sequence=2)})
+            self.assertEqual(provider.poll().snapshot.reason, "generation_conflict")
+
+    def test_older_generation_is_rejected_after_cursor_restart(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            first = make_provider(ScriptedClient({"/v1/snapshot": snapshot_payload(generation=2)}), tmp)
+            self.assertEqual(first.poll().snapshot.status, "ready")
+            restarted = make_provider(ScriptedClient({"/v1/snapshot": snapshot_payload()}), tmp)
+            self.assertEqual(restarted.generation, 2)
+            self.assertEqual(restarted.poll().snapshot.reason, "generation_conflict")
+
+    def test_unpinned_provider_bootstraps_epoch_from_first_valid_snapshot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            provider = make_provider(ScriptedClient({"/v1/snapshot": snapshot_payload(
+                source_epoch="minted-on-windows")}), tmp, source_epoch=None)
+            env = provider.poll()
+            self.assertEqual(env.snapshot.status, "ready")
+            self.assertEqual(provider.source_epoch, "minted-on-windows")
+            provider.client = ScriptedClient({"/v1/snapshot": snapshot_payload(
+                source_epoch="different-epoch", sequence=2, upstream_sequence=2)})
+            self.assertEqual(provider.poll().snapshot.reason, "generation_conflict")
+
+    def test_restart_with_new_generation_recovers_sequence(self):
+        # The original review failure: a Windows bridge restart reset the
+        # upstream sequence and the provider rejected every later snapshot.
+        with tempfile.TemporaryDirectory() as tmp:
+            provider = make_provider(ScriptedClient({"/v1/snapshot": snapshot_payload()}), tmp,
+                                     source_epoch=None)
+            self.assertEqual(provider.poll().snapshot.status, "ready")
+            provider.client = ScriptedClient({"/v1/snapshot": snapshot_payload(
+                generation=2000, source_epoch="kabu-win-02", sequence=1, upstream_sequence=1)})
+            env = provider.poll()
+            self.assertEqual(env.snapshot.status, "ready")
+            provider.client = ScriptedClient({"/v1/snapshot": snapshot_payload(
+                generation=2000, source_epoch="kabu-win-02", sequence=2, upstream_sequence=2)})
+            self.assertEqual(provider.poll().snapshot.status, "ready")
+
     def test_new_generation_does_not_restart_published_sequence(self):
         with tempfile.TemporaryDirectory() as tmp:
             provider = make_provider(ScriptedClient({"/v1/snapshot": snapshot_payload()}), tmp)
@@ -561,6 +741,37 @@ class EndToEndTests(unittest.TestCase):
             self.assertEqual(env.snapshot.status, "ready")
             self.assertEqual(provider.readiness(), (True, "ok"))
             self.assertIn("/v1/snapshot", client.calls if hasattr(client, "calls") else ["/v1/snapshot"])
+
+    def test_slow_but_healthy_server_can_use_the_full_deadline(self):
+        # Regression: the socket timeout was the 1s connect floor, so a bridge
+        # answering in 1.5s was cut off although the configured deadline was 3s.
+        import http.server
+
+        class SlowHandler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                time.sleep(1.5)
+                body = b"{}"
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                try:
+                    self.wfile.write(body)
+                except OSError:
+                    pass
+
+            def log_message(self, *args):
+                return
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), SlowHandler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(lambda: (server.shutdown(), server.server_close()))
+        client = BridgeClient(url="http://127.0.0.1:%d" % server.server_address[1],
+                              secret=SECRET, clock=lambda: NOW, connect_timeout_s=1.0,
+                              deadline_s=3.0, allow_insecure_http=True)
+        self.addCleanup(client.close)
+        start = time.monotonic()
+        self.assertEqual(client.get("/v1/snapshot"), {})
+        self.assertGreater(time.monotonic() - start, 1.4)
 
     def test_no_order_methods_on_adapters(self):
         client = FakeKabuClient()

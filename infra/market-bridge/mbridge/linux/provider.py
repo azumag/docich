@@ -26,10 +26,10 @@ def _host_epoch() -> str:
 
 
 class MarketBridgeProvider:
-    def __init__(self, *, market: str, client: BridgeClient, source_epoch: str,
-                 state_dir: Path | str, publisher: str,
+    def __init__(self, *, market: str, client: BridgeClient, state_dir: Path | str,
+                 publisher: str, source_epoch: str | None = None,
                  generation: int = 1, host_epoch: str | None = None,
-                 expected_source: str | None = None, lease_ttl_s: float = 5.0,
+                 expected_source: str | None = None, lease_ttl_s: float = 15.0,
                  max_source_age_s: float = 15.0, required_symbols: tuple[str, ...] = (),
                  fetch_scanner: bool = False, snapshot_name: str | None = None,
                  subscriptions_path: Path | str | None = None,
@@ -40,10 +40,16 @@ class MarketBridgeProvider:
         self.market = market
         self.client = client
         self.expected_source = expected_source or EXPECTED_SOURCE[market]
-        self.source_epoch = source_epoch
+        # source_epoch is an optional owner pin (contract 3.6).  Unpinned, the
+        # provider adopts epoch+generation atomically from the first fully
+        # validated snapshot and from the published cursor after a restart.
+        self.pinned_source_epoch = source_epoch
+        self.source_epoch = source_epoch or ""
         self.state_dir = Path(state_dir)
         self.publisher = publisher
         self.generation = generation
+        self._generation_floor = generation
+        self._adopted = False
         self.host_epoch = host_epoch or _host_epoch()
         self.lease_ttl_s = lease_ttl_s
         self.max_source_age_s = max_source_age_s
@@ -82,9 +88,16 @@ class MarketBridgeProvider:
         snapshot = envelope.snapshot
         if type(snapshot.sequence) is int and snapshot.sequence > 0:
             self._published_sequence = snapshot.sequence
-        if (snapshot.generation == self.generation
-                and snapshot.source_epoch == self.source_epoch
-                and type(snapshot.upstream_sequence) is int and snapshot.upstream_sequence > 0):
+        # Contract rule 5: a restart never returns to an older generation than
+        # the cursor.  A cursor older than the owner's configured floor is
+        # ignored entirely.
+        if not type(snapshot.generation) is int or snapshot.generation < self._generation_floor:
+            return
+        self.generation = snapshot.generation
+        if self.pinned_source_epoch is None and isinstance(snapshot.source_epoch, str):
+            self.source_epoch = snapshot.source_epoch
+        self._adopted = True
+        if type(snapshot.upstream_sequence) is int and snapshot.upstream_sequence > 0:
             self._last_upstream_sequence = snapshot.upstream_sequence
 
     @property
@@ -166,25 +179,34 @@ class MarketBridgeProvider:
         try:
             snap = decode_snapshot(self.client.get("/v1/snapshot"))
             snap, self._last_dropped_quote_count = self._drop_invalid_quotes(snap, now)
-            if snap.generation > self.generation:
-                # A new bridge instance starts a new generation; regressing to
-                # an older one is rejected below as generation_conflict.
-                self.generation = snap.generation
-                self._last_upstream_sequence = -1
-                # A new upstream generation may have lost bridge-local desired
-                # subscriptions; allow the unchanged file to be forwarded again.
-                self._last_subscription_key = None
+            # Content validation is self-consistent: schema, market/source,
+            # status and per-quote freshness are properties of the snapshot
+            # itself, independent of which generation the provider has adopted.
             ok, reason = validate_snapshot(
                 snap, expected_market=self.market, expected_source=self.expected_source,
-                source_epoch=self.source_epoch, generation=self.generation, now=now,
+                source_epoch=snap.source_epoch, generation=snap.generation, now=now,
                 max_source_age_s=self.max_source_age_s,
                 required_symbols=self.required_symbols)
+            if ok and self.pinned_source_epoch is not None and snap.source_epoch != self.pinned_source_epoch:
+                ok, reason = False, "generation_conflict"
             if ok and self.fetch_scanner:
                 ok, reason, candidates = self._validate_scanner(snap, now)
                 if ok:
                     snap = replace(snap, candidates=candidates)
-            if ok and snap.upstream_sequence <= self._last_upstream_sequence:
-                ok, reason = False, "sequence_regressed"
+            if ok:
+                ok, reason = self._check_generation_sequence(snap)
+            if ok:
+                # Contract rules 1/4: adoption is atomic and only happens after
+                # the complete snapshot (and scanner, when enabled) validated.
+                if not self._adopted or snap.generation > self.generation:
+                    self.generation = snap.generation
+                    if self.pinned_source_epoch is None:
+                        self.source_epoch = snap.source_epoch
+                    self._adopted = True
+                    self._last_upstream_sequence = -1
+                    # A new upstream generation may have lost bridge-local desired
+                    # subscriptions; allow the unchanged file to be forwarded again.
+                    self._last_subscription_key = None
         except BridgeError as exc:
             ok, reason = False, exc.reason
         except (ValueError, TypeError):
@@ -195,10 +217,12 @@ class MarketBridgeProvider:
         if ok and snap is not None:
             # The published envelope sequence is issued by this provider, never
             # copied from the upstream bridge.  The upstream sequence is
-            # preserved verbatim in upstream_sequence.
+            # preserved verbatim in upstream_sequence.  The lease window starts
+            # when the envelope is published; measuring it from the poll start
+            # would subtract the upstream fetch time from every lease.
             self._published_sequence += 1
             snap = replace(snap, sequence=self._published_sequence)
-            published = self._publish(snap, now)
+            published = self._publish(snap, self.clock())
             self._last_ok_mon = mon
             self._last_upstream_sequence = snap.upstream_sequence
             self._last_reason = "ok" if snap.status == "ready" else snap.reason
@@ -208,6 +232,22 @@ class MarketBridgeProvider:
             self._last_reason = reason or "provider_unavailable"
         self._last_envelope = published
         return published
+
+    def _check_generation_sequence(self, snap: Snapshot) -> tuple[bool, str]:
+        """Contract 3 generation/epoch/sequence rules for a validated snapshot."""
+        if not self._adopted:
+            # Bootstrap: the owner-configured generation is the minimum floor.
+            if snap.generation < self._generation_floor:
+                return False, "generation_conflict"
+            return True, "ok"
+        if snap.generation < self.generation:
+            return False, "generation_conflict"
+        if snap.generation == self.generation:
+            if snap.source_epoch != self.source_epoch:
+                return False, "generation_conflict"
+            if snap.upstream_sequence <= self._last_upstream_sequence:
+                return False, "sequence_regressed"
+        return True, "ok"
 
     def _drop_invalid_quotes(self, snap: Snapshot, now: float) -> tuple[Snapshot, int]:
         """Drop individually invalid quotes while preserving valid executions.
@@ -237,7 +277,7 @@ class MarketBridgeProvider:
             payload = self.client.get("/v1/scanner")
         except BridgeError as exc:
             return False, exc.reason, ()
-        if not isinstance(payload, dict) or int(payload.get("generation", -1)) != self.generation:
+        if not isinstance(payload, dict) or int(payload.get("generation", -1)) != snap.generation:
             return False, "generation_conflict", ()
         from ..common.contract import decode_candidate  # local import keeps namespace small
         raw = payload.get("candidates", [])
@@ -258,7 +298,7 @@ class MarketBridgeProvider:
             quotes=snap.quotes, candidates=candidates)
         ok, reason = validate_snapshot(
             merged, expected_market=self.market, expected_source=self.expected_source,
-            source_epoch=self.source_epoch, generation=self.generation, now=now,
+            source_epoch=snap.source_epoch, generation=snap.generation, now=now,
             max_source_age_s=self.max_source_age_s,
             required_symbols=self.required_symbols)
         return ok, reason, candidates if ok else ()
