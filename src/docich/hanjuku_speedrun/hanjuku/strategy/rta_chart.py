@@ -728,6 +728,12 @@ def _castle_kit(mem, cards, general, target=None):
     return [*kit, *spare[:max(0, CARRY_SLOTS - len(kit))]]
 
 
+def kit_from(mem, order, general, stock) -> list:
+    """What this castle order carries when ``stock`` is all there is."""
+    return _castle_kit({**mem, 'card_stock': dict(stock)}, tuple(order.get('cards') or ()),
+                       general, order.get('target'))
+
+
 # Two egg droppers and the card the first chapters' castle kits share.
 BARE_KIT = ('イッテツーン', 'イッテツーン', ('グリンボー', 'イッテツーン'))
 # Only when none of those is left: ミント and ポセイドン marched with nothing while
