@@ -9290,5 +9290,25 @@ def test_soren_landing_residual_malformed_sample_rows_do_not_poison_aggregate():
         "sample_rows": [["PRIVATE-SAMPLE"]],
     }, now=0)
     assert output["overall"]["collider"]["n"] == 1
-    assert "sample_rows_encoded" not in output
+    assert output["sample_rows_total"] == 0
+    assert output["sample_rows_invalid"] == 1
+    assert output["sample_row_count"] == 0
+    assert output["sample_rows_encoded"] == ""
+    assert "PRIVATE-SAMPLE" not in json.dumps(output)
+
+
+def test_soren_landing_residual_invalid_rows_are_skipped_without_leaking():
+    module = load_collector()
+    stats = {"n": 1, "mean": 0.0, "median": 0.0, "p90": 0.0, "max": 0.0}
+    valid = [-0.653, -2.31, 11, 1.216, 2.557, 1.347, False, 27]
+    output = module._project_soren_landing_residuals({
+        "overall": {"collider": dict(stats)},
+        "pairs": 2,
+        "sample_fields": list(module.SOREN_RESIDUAL_SAMPLE_FIELDS),
+        "sample_rows": [["PRIVATE-SAMPLE"], list(valid)],
+    }, now=0)
+    assert output["sample_rows_total"] == 1
+    assert output["sample_rows_invalid"] == 1
+    assert output["sample_row_count"] == 1
+    assert len(output["sample_rows_encoded"]) == module.SOREN_RESIDUAL_SAMPLE_ROW_CHARS
     assert "PRIVATE-SAMPLE" not in json.dumps(output)

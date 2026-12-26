@@ -1681,6 +1681,7 @@ class RunTests(unittest.TestCase):
             },
             "samples": ["PRIVATE-SAMPLE"],
             "sample_rows_total": 1,
+            "sample_rows_invalid": 0,
             "sample_window_count": 1,
             "sample_window_index": 0,
             "sample_row_start": 0,
@@ -1728,7 +1729,7 @@ class RunTests(unittest.TestCase):
         sample_line = next(line for line in logs if line.startswith("soren residual samples encoded: "))
         self.assertEqual(
             sample_line,
-            "soren residual samples encoded: srs1 1/1 start=0 rows=1 total=1 "
+            "soren residual samples encoded: srs1 1/1 start=0 rows=1 total=1 invalid=0 "
             "data=nAAGFnACDBBBABCCpACFGpABDFAACH",
         )
         self.assertNotIn("PRIVATE-SAMPLE", snapshot)

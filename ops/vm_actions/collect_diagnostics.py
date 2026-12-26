@@ -1392,16 +1392,19 @@ def _project_soren_residual_samples(data, now):
     if not isinstance(rows, list) or len(rows) > 500:
         return None
     validated = []
+    invalid = 0
     for row in rows:
         encoded = _soren_residual_encode_sample_row(row)
         if encoded is None:
-            return None
+            invalid += 1
+            continue
         validated.append(encoded)
     total = len(validated)
     if total == 0:
         return {
             "sample_rows_total": 0,
-            "sample_window_count": 0,
+            "sample_rows_invalid": invalid,
+            "sample_window_count": 1,
             "sample_window_index": 0,
             "sample_row_start": 0,
             "sample_row_count": 0,
@@ -1422,6 +1425,7 @@ def _project_soren_residual_samples(data, now):
     selected = newest[start:start + SOREN_RESIDUAL_SAMPLE_WINDOW_ROWS]
     return {
         "sample_rows_total": total,
+        "sample_rows_invalid": invalid,
         "sample_window_count": window_count,
         "sample_window_index": window_index,
         "sample_row_start": start,

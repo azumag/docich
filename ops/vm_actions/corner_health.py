@@ -555,7 +555,7 @@ RESIDUAL_ENCODED_PREFIX = "srx:"
 RESIDUAL_SAMPLE_SCHEMA = "srs1"
 RESIDUAL_SAMPLE_ROW_CHARS = 30
 RESIDUAL_SAMPLE_MAX_ROWS = 60
-RESIDUAL_SAMPLE_DATA_RE = re.compile(r"\A[pnAB-J]+\Z")
+RESIDUAL_SAMPLE_DATA_RE = re.compile(r"\A[pnAB-J]*\Z")
 # GitHub workflow logs redact even short secret-like numeric substrings. Encode
 # digits reversibly so numeric board/residual evidence is not corrupted in
 # public logs.
@@ -959,19 +959,21 @@ def _soren_residual_fields(value):
     window_index = value.get("sample_window_index")
     window_count = value.get("sample_window_count")
     row_start = value.get("sample_row_start")
+    invalid = value.get("sample_rows_invalid")
     if (
         isinstance(encoded, str)
         and RESIDUAL_SAMPLE_DATA_RE.fullmatch(encoded)
         and type(row_count) is int and 0 <= row_count <= RESIDUAL_SAMPLE_MAX_ROWS
         and len(encoded) == row_count * RESIDUAL_SAMPLE_ROW_CHARS
         and type(total) is int and 0 <= total <= 240
-        and type(window_count) is int and 0 <= window_count <= 4
-        and type(window_index) is int and 0 <= window_index < max(1, window_count)
+        and type(invalid) is int and 0 <= invalid <= 500
+        and type(window_count) is int and 1 <= window_count <= 4
+        and type(window_index) is int and 0 <= window_index < window_count
         and type(row_start) is int and 0 <= row_start <= total
     ):
         fields["soren_residual_sample_window"] = (
             f"{window_index + 1}/{window_count}"
-            f" start={row_start} rows={row_count} total={total}"
+            f" start={row_start} rows={row_count} total={total} invalid={invalid}"
         )
         fields["soren_residual_sample_encoded"] = encoded
     return fields
