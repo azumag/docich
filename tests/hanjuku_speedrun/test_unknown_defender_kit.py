@@ -8,6 +8,11 @@ from docich.hanjuku_speedrun.hanjuku.strategy import kit, rta_chart
 STOCK = {'イッテツーン': 24, 'クースカン': 0, 'ゼンマイン': 2, 'ダイチスイム': 2, 'フットバース': 2}
 
 
+@pytest.fixture(autouse=True)
+def _chart_on(monkeypatch):
+    monkeypatch.setenv(rta_chart.ENV, '1')
+
+
 def _mem(**extra):
     return {'chapter': 2, 'card_stock': dict(STOCK), **extra}
 
