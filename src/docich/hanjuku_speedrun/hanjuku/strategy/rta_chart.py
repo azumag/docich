@@ -827,7 +827,30 @@ def _castle_kit(mem, cards, general, target=None):
         return list(STRONG_CASTLE_KIT)
     spare = [card for card in CASTLE_FILLERS if card not in kit and (held.get(card) or 0) > 0
              and reference.card_carry_allowed(card, general)]
-    return [*kit, *spare[:max(0, CARRY_SLOTS - len(kit))]]
+    filled = [*kit, *spare[:max(0, CARRY_SLOTS - len(kit))]]
+    if filled or not cards:
+        return filled
+    # The written and filler cards are all absent from the ledger, but other
+    # egg-safe stock may be held (partial census or a restock). A chart rule
+    # order is fixed_kit at launch and would otherwise skip auto-carry and
+    # march with no cards (g1874 2026-12-26 ch8 Artemis to しまばら).
+    usable = [(card, count) for card, count in held.items()
+              if type(count) is int and count > 0
+              and card not in reference.BOSS_ONLY_CARDS
+              and card not in reference.AUTO_CARRY_EXCLUDED_CARDS
+              and reference.card_carry_allowed(card, general)]
+    safe = [(card, count) for card, count in usable
+            if (reference.CARDS.get(card) or {}).get('egg_drop') == 0]
+    ranked = sorted(safe or usable, key=lambda row: (-row[1], row[0]))
+    out, total = [], 0
+    for card, _count in ranked:
+        card_id = reference.ALL_CARD_IDS.get(card)
+        if (len(out) >= CARRY_SLOTS or card_id is None
+                or total + card_id >= reference.ENEMY_EGG_CARD_ID_SUM):
+            continue
+        out.append(card)
+        total += card_id
+    return out
 
 
 def kit_from(mem, order, general, stock) -> list:
