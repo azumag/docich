@@ -1,7 +1,7 @@
 {
  "provenance": {
   "source": "azumag/soviet_now comment output guard/validation as loaded by eloop_lib.sh (see scripts/golden/comment_guard_golden.py)",
-  "soviet_now_commit": "82ecfeeba26361ce8c7d9d6ff304cdd787d09c6a",
+  "soviet_now_commit": "93cbb5fde143268cc209641fa7e6c3db8c5acc33",
   "docich_bin": "this checkout's bin/docich (DOCICH_BIN, as on the VM)",
   "generated_by": "executing the legacy functions on Linux; text = stdout, predicates = 0/1 exit",
   "purpose": "docich.comment.guard must reproduce these (#829 PR-3b)"
@@ -97,13 +97,13 @@
    "_comment_strip_reasoning_tags": "同志アリョーシャ、ご質問ありがとうございます。音声は今のところ、正常に流れているはずです。",
    "_comment_strip_nonjapanese_head": "<think>I should answer in Japanese.</think>同志アリョーシャ、ご質問ありがとうございます。音声は今のところ、正常に流れているはずです。",
    "_sanitize_onair_text": "<think>I should answer in Japanese.</think>同志アリョーシャ、ご質問ありがとうございます。音声は今のところ、正常に流れているはずです。",
-   "_comment_guard_model_text": "",
-   "_comment_guard_japanese_text": "",
+   "_comment_guard_model_text": "同志アリョーシャ、ご質問ありがとうございます。音声は今のところ、正常に流れているはずです。",
+   "_comment_guard_japanese_text": "同志アリョーシャ、ご質問ありがとうございます。音声は今のところ、正常に流れているはずです。",
    "_clean_comment_talk_0": "<think>I should answer in Japanese.</think>同志アリョーシャ、ご質問ありがとうございます。音声は今のところ、正常に流れているはずです。",
    "_clean_comment_talk_1": "<think>I should answer in Japanese.</think>同志アリョーシャ、ご質問ありがとうございます。音声は今のところ、正常に流れているはずです。",
    "_contains_provider_error_text": "1",
    "_is_valid_comment_talk": "1",
-   "_comment_is_valid_generation_candidate": "1"
+   "_comment_is_valid_generation_candidate": "0"
   },
   {
    "input": "<thinking>\nplan\n</thinking>\n同志アリョーシャ、ご質問ありがとうございます。音声は今のところ、正常に流れているはずです。\n<analysis>x</analysis>",
@@ -111,13 +111,13 @@
    "_comment_strip_reasoning_tags": "同志アリョーシャ、ご質問ありがとうございます。音声は今のところ、正常に流れているはずです。",
    "_comment_strip_nonjapanese_head": "<thinking>\nplan\n</thinking>\n同志アリョーシャ、ご質問ありがとうございます。音声は今のところ、正常に流れているはずです。\n<analysis>x</analysis>",
    "_sanitize_onair_text": "<thinking>\nplan\n</thinking>\n同志アリョーシャ、ご質問ありがとうございます。音声は今のところ、正常に流れているはずです。\n<analysis>x</analysis>",
-   "_comment_guard_model_text": "",
-   "_comment_guard_japanese_text": "",
+   "_comment_guard_model_text": "同志アリョーシャ、ご質問ありがとうございます。音声は今のところ、正常に流れているはずです。",
+   "_comment_guard_japanese_text": "同志アリョーシャ、ご質問ありがとうございます。音声は今のところ、正常に流れているはずです。",
    "_clean_comment_talk_0": "<thinking>\nplan\n</thinking>\n同志アリョーシャ、ご質問ありがとうございます。音声は今のところ、正常に流れているはずです。\n<analysis>x</analysis>",
    "_clean_comment_talk_1": "<thinking>\nplan\n</thinking>\n同志アリョーシャ、ご質問ありがとうございます。音声は今のところ、正常に流れているはずです。\n<analysis>x</analysis>",
    "_contains_provider_error_text": "1",
    "_is_valid_comment_talk": "1",
-   "_comment_is_valid_generation_candidate": "1"
+   "_comment_is_valid_generation_candidate": "0"
   },
   {
    "input": "reasoning leaked here</think>同志アリョーシャ、ご質問ありがとうございます。音声は今のところ、正常に流れているはずです。",
@@ -125,13 +125,13 @@
    "_comment_strip_reasoning_tags": "同志アリョーシャ、ご質問ありがとうございます。音声は今のところ、正常に流れているはずです。",
    "_comment_strip_nonjapanese_head": "reasoning leaked here</think>同志アリョーシャ、ご質問ありがとうございます。音声は今のところ、正常に流れているはずです。",
    "_sanitize_onair_text": "reasoning leaked here</think>同志アリョーシャ、ご質問ありがとうございます。音声は今のところ、正常に流れているはずです。",
-   "_comment_guard_model_text": "",
-   "_comment_guard_japanese_text": "",
+   "_comment_guard_model_text": "同志アリョーシャ、ご質問ありがとうございます。音声は今のところ、正常に流れているはずです。",
+   "_comment_guard_japanese_text": "同志アリョーシャ、ご質問ありがとうございます。音声は今のところ、正常に流れているはずです。",
    "_clean_comment_talk_0": "reasoning leaked here</think>同志アリョーシャ、ご質問ありがとうございます。音声は今のところ、正常に流れているはずです。",
    "_clean_comment_talk_1": "reasoning leaked here</think>同志アリョーシャ、ご質問ありがとうございます。音声は今のところ、正常に流れているはずです。",
    "_contains_provider_error_text": "1",
    "_is_valid_comment_talk": "1",
-   "_comment_is_valid_generation_candidate": "1"
+   "_comment_is_valid_generation_candidate": "0"
   },
   {
    "input": "同志アリョーシャ、ご質問ありがとうございます。音声は今のところ、正常に流れているはずです。<think>unfinished reasoning",
@@ -139,13 +139,13 @@
    "_comment_strip_reasoning_tags": "同志アリョーシャ、ご質問ありがとうございます。音声は今のところ、正常に流れているはずです。",
    "_comment_strip_nonjapanese_head": "同志アリョーシャ、ご質問ありがとうございます。音声は今のところ、正常に流れているはずです。<think>unfinished reasoning",
    "_sanitize_onair_text": "同志アリョーシャ、ご質問ありがとうございます。音声は今のところ、正常に流れているはずです。<think>unfinished reasoning",
-   "_comment_guard_model_text": "",
-   "_comment_guard_japanese_text": "",
+   "_comment_guard_model_text": "同志アリョーシャ、ご質問ありがとうございます。音声は今のところ、正常に流れているはずです。",
+   "_comment_guard_japanese_text": "同志アリョーシャ、ご質問ありがとうございます。音声は今のところ、正常に流れているはずです。",
    "_clean_comment_talk_0": "同志アリョーシャ、ご質問ありがとうございます。音声は今のところ、正常に流れているはずです。<think>unfinished reasoning",
    "_clean_comment_talk_1": "同志アリョーシャ、ご質問ありがとうございます。音声は今のところ、正常に流れているはずです。<think>unfinished reasoning",
    "_contains_provider_error_text": "1",
    "_is_valid_comment_talk": "1",
-   "_comment_is_valid_generation_candidate": "1"
+   "_comment_is_valid_generation_candidate": "0"
   },
   {
    "input": "<think>only reasoning</think>",
