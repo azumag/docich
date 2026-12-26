@@ -82,15 +82,14 @@ class TestBroadcastBaseline(unittest.TestCase):
         self.assertEqual(missing, [], f"missing stage files: {missing}")
 
     def test_soviet_entry_points_present_when_submodule_available(self):
-        # ADR 0006 PR12/14/16: the pin's broadcast/ files are fail-closed
-        # delegation shims; the entry-point tokens live in the canonical docich
-        # copies the shims delegate to. lib/ai_generate.sh stays a real pin-side
-        # implementation (game-side AI infra, out of the slimming scope).
+        # ADR 0006 PR12/14/16 and the later AI dispatcher migration: the pin's
+        # broadcast/ files are fail-closed delegation shims; the entry-point
+        # tokens live in the canonical docich copies the shims delegate to.
         stages = self.golden["soviet_now_stages"]
         checks = [
             (stages["comment"], stages["comment_entry"], "scripts/comment/comment.sh"),
             (stages["radio_engine"], stages["radio_entry"], "scripts/radio/radio_engine.sh"),
-            (stages["ai_generate"], stages["ai_entry"], None),
+            (stages["ai_generate"], stages["ai_entry"], "lib/ai_generate.sh"),
         ]
         for rel, token, canonical in checks:
             path = REPO_ROOT / rel

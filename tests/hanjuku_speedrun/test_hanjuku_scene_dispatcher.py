@@ -2,7 +2,7 @@
 """The existing radio dispatcher accepts an active Hanjuku corner.
 
 Only the provider backend is replaced. Queue/role/policy/budget code comes from
-the pinned Soren source, and every write remains in a temporary fixture root.
+the pinned Soren entry files, with canonical implementations resolved through DOCICH_ROOT.
 """
 from __future__ import annotations
 
@@ -33,6 +33,7 @@ def test_hanjuku_active_with_game_only_pauses_uses_existing_radio_dispatcher(tmp
         marker.write_text('game-lifecycle-fixture\n')
     bootstrap = ('ELOOP_LIB_DIR=' + shlex.quote(str(root)) + '\n'
                  'SOREN_ACTIVE_GAME_CONTEXT_FILE=' + shlex.quote(str(active)) + '\n'
+                 'DOCICH_ROOT=' + shlex.quote(str(ROOT)) + '\n'
                  "BATCH_COMMENTARY_AGENTS='opencode:fixture-only'\n"
                  'AI_GENERATION_QUEUE_ENABLED=1\nAI_RADIO_LANE_LOCK=1\n'
                  'log() { :; }\n')
