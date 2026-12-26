@@ -99,7 +99,7 @@ DUEL_DECLINE_GENERALS = 20     # owner 2026-11-25: an ample army also declines t
 # owner 2026-12-15: 保険として主人公戦闘力(14)以上の相手も果たし合いを断る
 DUEL_HERO_COMBAT = reference.general_strength('しゅじんこう')[1]
 DUEL_DECLINE_OPPONENT_COMBAT = DUEL_HERO_COMBAT
-DUEL_DECLINE_CHAPTER = 7       # owner 2026-12-17: 7話以降の果たし合いはすべて断る
+DUEL_DECLINE_CHAPTER = 9       # owner 2026-12-27: 8話まで許可し、9話以降の果たし合いはすべて断る
 DUEL_GUARD_SETTLE = 3          # 未認識の果たし合い文面で yes_no 出現を待つ観測回数
 DUEL_GUARD_CONCERT_SETTLE = 40 # 果たし合いの導入は自動で進む複数頁のコンサート文面（1頁が13観測続いた実測あり）
 DUEL_GUARD_CHOICE_HOLD = 12    # 選択肢の手・文言の断片が見えるときに再観測で待つ上限
@@ -107,7 +107,7 @@ DUEL_GUARD_FORCED_MAX = 4      # 同一テキスト画面での強制 down/a 送
 DUEL_GUARD_POST_MOVE_SETTLE = 2   # down 送信後に同一 key のまま確認する空観測回数
 DUEL_DECLINE_VARIANTS = frozenset({
     'decline_duel_funded', 'decline_duel_army', 'decline_duel_strong_opponent',
-    'decline_duel_chapter7',
+    'decline_duel_chapter9',
 })
 # 実機の断り行は標準の いかんッ! とは限らない（倒転王国 monthlyevent.html の
 # うんデヘヘ！/けえんな！）。かな書きの揺れ（けーんな）も候補に含める。
@@ -791,7 +791,7 @@ def _duel_decline_basis(screen, mem):
     opponent, opponent_combat, _ = _duel_opponent(screen, mem)
     chapter = mem.get('chapter')
     if type(chapter) is int and chapter >= DUEL_DECLINE_CHAPTER:
-        return ('decline_duel_chapter7',
+        return ('decline_duel_chapter9',
                 f'第{chapter}話（{DUEL_DECLINE_CHAPTER}話以降）のため果たし合いをすべて断る')
     if gold is not None and gold >= DUEL_DECLINE_GOLD:
         return ('decline_duel_funded',
@@ -1034,7 +1034,8 @@ def yes_no_step(screen: Screen, mem):
         # Insurance (owner 2026-12-15): an opponent whose combat power is at
         # least the hero's (14) is also declined, since the hero would likely
         # lose that one-on-one. An unread opponent fails open (accepted).
-        # Owner 2026-12-17: from chapter 7 onward every duel is declined.
+        # Owner 2026-12-17: from chapter 7 onward every duel was declined.
+        # Owner 2026-12-27: accept through chapter 8; decline from chapter 9.
         gold, gold_source = _duel_gold(screen, mem)
         generals, generals_source = _duel_generals(mem)
         opponent, opponent_combat, opponent_source = _duel_opponent(screen, mem)
