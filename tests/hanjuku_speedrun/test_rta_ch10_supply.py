@@ -1,6 +1,14 @@
 """v2289: spare generals walk to the last castle's neighbours (g1841 11:49 2026-12-25)."""
+import pytest
+
 from docich.hanjuku_speedrun import hanjuku_chart as chart
 from docich.hanjuku_speedrun.hanjuku.strategy import orders, replan
+
+
+@pytest.fixture(autouse=True)
+def one_defender(monkeypatch):
+    # These are the walks themselves; how many stay behind is test_hanjuku_early_guard_free's.
+    monkeypatch.setattr(chart, 'RTA_GUARD_FREE_CHAPTERS', frozenset())
 
 
 def _state(left):

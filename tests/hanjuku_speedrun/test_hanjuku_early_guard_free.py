@@ -199,3 +199,22 @@ def test_listed_arrival_settlement_is_limited_to_the_corridor(chapter, expected,
                         lambda *args, **kwargs: calls.append((args, kwargs)))
     deploy_flow._move_general_pick(generals(['ゼウス']), mem, p._order(mem))
     assert len(calls) == expected
+
+
+def test_the_speedrun_holds_nobody_back_where_that_was_measured_fastest(monkeypatch):
+    monkeypatch.setenv('DOCICH_HANJUKU_RTA_CHART', '1')
+    keep = {chapter: p.routes.source_keep({'chapter': chapter}, 'アルカ') for chapter in range(1, 13)}
+    assert keep == {1: 0, 2: 0, 3: 0, 4: 1, 5: 1, 6: 0, 7: 0, 8: 0, 9: 0, 10: 0, 11: 0, 12: 1}
+    # The hero's escort and a kept general left alone are other rules.
+    assert not any(chart.guard_free(chapter, measured=False) for chapter in (7, 8, 10, 11))
+
+
+def test_the_hero_still_waits_for_an_escort_to_an_empty_hub(monkeypatch):
+    monkeypatch.setenv('DOCICH_HANJUKU_RTA_CHART', '1')
+    home, hub = chart.home_castle(8), chart.hero_hub(8)
+    mem = {'chapter': 8, 'month': '10-2', 'tick': 100, '_records': [], 'captured': [hub], 'lost': []}
+    _world(mem)['garrison'] = {home: ['どうし', 'ゼウス', 'ココット', 'レモン'], hub: []}
+    owned = {home, hub}
+    assert replan._hero_hub_move(mem, owned, _world(mem)['garrison'], set(), hub, home) is None
+    skipped = [r for r in mem['_records'] if r['decision'] == 'hero_hub_move_skipped']
+    assert skipped and 'partial 名簿' in str(skipped[-1])
