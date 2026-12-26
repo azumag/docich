@@ -1135,11 +1135,10 @@ def test_confirm_releases_an_interrupted_attack_message_to_its_owner():
                           'age': 0, 'total': 1, 'tick': 0}
     screen = _screen('attack_started', [],
                      text='ガスパチョしょうぐんがアファニアじょうにのりこんだ!!')
-    assert M.castle_jump_step(screen, mem, None) == []
-    assert 'castle_jump' not in mem
-    failed = [r for r in mem['_records'] if r.get('decision') == 'castle_jump_failed']
-    assert failed[-1]['observed_metric']['why'] == 'interrupted:attack_started'
     assert M.castle_jump_step(screen, mem, None) is None
+    assert 'castle_jump' not in mem
+    # v2344: an interruption is not a failure of the trip.
+    assert [r['decision'] for r in mem['_records']] == ['castle_jump_interrupted']
 
 
 # --- select evidence on the confirm records ---------------------------------

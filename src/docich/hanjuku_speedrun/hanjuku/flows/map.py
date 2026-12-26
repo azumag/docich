@@ -1295,6 +1295,21 @@ ORDER_START_BACKOFF = 12      # observations (~18 s) before the same order resta
 SORTIE_REJUMP_ABANDON = 3     # 戦闘割り込み rejump の月内上限（docich#7562 livelock 抑止）
 
 
+def _unverified_launches(mem):
+    """Launches whose source roster may still tell whether the general left.
+
+    A withdrawn order has nothing left to verify. It used to start as a new
+    sortie of a general long gone (g1874 2026-12-26 13:25:03 and 13:26:45:
+    カシュー, after フーリック had become ours again).
+    """
+    status = _plan_region(mem).get('orders') or {}
+    return [step for step, sortie in _sorties(mem).items()
+            if sortie.get('status') == 'launched_unconfirmed'
+            and not sortie.get('verification_unavailable')
+            and status.get(step) != 'failed'
+            and sortie.get('source') in _owned(mem)]
+
+
 def _order_start_due(mem, step):
     """Whether a proven start of this order is still inside its backoff.
 
@@ -2085,6 +2100,16 @@ def castle_jump_step(screen, mem, frame):
     """
     jump = mem.get('castle_jump')
     if not isinstance(jump, dict):
+        return None
+    if jump.get('mode') != 'reanchor' and screen.kind in BATTLE_INTERRUPT_KINDS:
+        # A battle message can cut any phase of the trip, not only the SELECT
+        # fade. The trip did not fail: no failure is counted and no cooldown
+        # starts, so the order jumps again after the battle (g1874 2026-12-26
+        # 13:26:46: ココット's boss entry closed the menu that was opening).
+        mem.pop('castle_jump', None)
+        _record(mem, 'castle_jump_interrupted', chart_step=jump.get('step'), target=jump.get('source'),
+                screen=screen.kind, observed_metric={'phase': jump.get('phase'), 'age': jump.get('age')},
+                reason='城への移動中に戦闘が割り込んだため中断し、戦闘の後で移動し直す')
         return None
     jump['total'] = int(jump.get('total') or 0) + 1
     jump['age'] = int(jump.get('age') or 0) + 1
@@ -3345,10 +3370,7 @@ def map_step(screen: Screen, mem, frame):
         if corridor.mechanical(mem):
             order = None
         else:
-            candidates = [step for step, sortie in _sorties(mem).items()
-                          if sortie.get('status') == 'launched_unconfirmed'
-                          and not sortie.get('verification_unavailable')
-                          and sortie.get('source') in _owned(mem)]
+            candidates = _unverified_launches(mem)
             # docich#5020: a battle-interrupted sortie whose same-month picker
             # re-open is still armed verifies before an ordinary unconfirmed
             # one, so the re-drive is not starved by other settlements.

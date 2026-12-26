@@ -879,6 +879,14 @@ def _boss_companion_source_wait_expired(mem, order):
                 observed_metric={'waited_ticks': 0},
                 reason='出撃元に適格な代役が来るまで、上限付きの待機を開始する')
         return False
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    owned = _owned(mem)
+    if any(row.get('target') in owned for row in rta_chart.marches(mem).values()):
+        # Somebody is still walking to one of our castles: he is the companion
+        # this waits for. The bound is for an army that has nobody left to come
+        # (g1874 2026-12-26 13:29:17: it ran out with three generals on the road).
+        wait[step] = now
+        return False
     elapsed = now - started
     if elapsed < BOSS_COMPANION_SOURCE_WAIT_TICKS:
         return False
@@ -2019,6 +2027,11 @@ def _relaunch_overdue_march(mem):
             # into オオキク, which had been ours since 14:11. The stale order
             # only spent a launch and a destination read.
             _mark_order_failed(mem, step)
+            if _plan_region(mem).get('active') == step:
+                # Left active, the withdrawn order drove one more trip to its source.
+                from docich.hanjuku_speedrun.hanjuku.strategy.bargains import forget_picked
+                _plan_region(mem)['active'] = None
+                forget_picked(mem)
             _record(mem, 'sortie_target_owned_settled', chart_step=step,
                     general=sortie.get('general'),
                     observed_metric={'target': settle_target, 'purpose': purpose,
