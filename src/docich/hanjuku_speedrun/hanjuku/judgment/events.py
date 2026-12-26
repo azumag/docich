@@ -33,7 +33,9 @@ def trade_accept_weak(mem, name):
     chart_generals = {o.get('general') for o in chart.all_orders(mem.get('chapter') or 0)}
     stats = general_strength(name)
     rec = egg_memory.record(mem, name) if name else None
-    observed_egg = bool(isinstance(rec, dict) and rec.get('present'))
+    observed_present = bool(isinstance(rec, dict) and rec.get('present'))
+    observed_broken = bool(isinstance(rec, dict) and rec.get('broken'))
+    observed_egg = observed_present or observed_broken
     initial_egg = bool(name and (GENERAL_EGGS.get(name) or (False,))[0])
     legacy_kind = (mem.get('egg_types') or {}).get(name) if name else None
     legacy_egg = (rec is None and isinstance(legacy_kind, str)
@@ -42,7 +44,9 @@ def trade_accept_weak(mem, name):
     evidence = {'general': name, 'stats': list(stats[:2]) if stats else None,
                 'max_hp_limit': TRADE_WEAK_MAX_HP, 'combat_limit': TRADE_WEAK_MAX_COMBAT,
                 'egg_holder': egg_holder, 'initial_egg_holder': initial_egg,
-                'observed_egg_present': observed_egg, 'legacy_egg_type': legacy_egg,
+                'observed_egg_present': observed_present,
+                'observed_egg_broken': observed_broken,
+                'observed_egg_holder': observed_egg, 'legacy_egg_type': legacy_egg,
                 'egg_holder_exception': name in TRADE_EGG_HOLDER_EXCEPTIONS}
     if not name or name == NAME or name in chart_generals or stats is None:
         evidence['rule'] = ('unread' if not name else 'hero' if name == NAME

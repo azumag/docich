@@ -110,6 +110,16 @@ def test_a_spent_acquired_egg_still_blocks_the_trade():
     assert evidence['initial_egg_holder'] is False and evidence['legacy_egg_type'] is True
 
 
+def test_a_broken_acquired_egg_still_blocks_the_trade():
+    mem = {'chapter': 1,
+           'egg_memory': {'キャラウェイ': {'egg': 'ワンダー', 'uses': 0,
+                                          'present': False, 'broken': True}}}
+    accept, evidence = policy.trade_accept_weak(mem, 'キャラウェイ')
+    assert accept is False and evidence['rule'] == 'egg_holder'
+    assert (evidence['initial_egg_holder'] is False and evidence['legacy_egg_type'] is False
+            and evidence['observed_egg_broken'] is True and evidence['observed_egg_holder'] is True)
+
+
 def test_strong_chart_hero_and_unknown_generals_are_refused():
     for name, rule in (('ヴィーナス', 'chart_general'), ('ポセイドン', 'strong'),
                        ('どうし', 'hero'), ('ココット', 'chart_general'), ('だれか', 'unknown')):
