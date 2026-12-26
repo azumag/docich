@@ -71,14 +71,34 @@ def test_a_second_egg_starts_a_new_retreat():
     row = type('Row', (), {'hp': 396})()
     cur = {'ally': 'ゼウス', 'ally_egg_lost': True, 'ally_egg_lost_tick': 7, 'side': 'attack'}
     assert retreat.note_egg_lost_retreat(cur, [row])
-    cur['hero_retreat'] = {'unavailable': True, 'scrolls': 4}
+    cur['hero_retreat'].update(unavailable=True, scrolls=4)
     assert retreat.note_egg_lost_retreat(cur, [row]) and cur['hero_retreat']['unavailable']
     cur['ally_egg_lost'] = False
     assert not retreat.egg_lost_retreat(cur)
     # The second egg falls to a general: no summon was seen, so nothing is latched.
     cur.update(ally_egg_lost=True, ally_egg_lost_tick=20)
     assert not retreat.egg_lost_retreat(cur)
-    assert retreat.note_egg_lost_retreat(cur, [row]) and 'hero_retreat' not in cur
+    assert retreat.note_egg_lost_retreat(cur, [row]) and cur['hero_retreat'] == {'egg_tick': 20}
+
+
+def test_a_flicker_of_the_enemy_panel_keeps_the_walk():
+    row, unread, low = (type('Row', (), {'hp': hp})() for hp in (396, None, 9))
+    cur = {'ally': 'ゼウス', 'ally_egg_lost': True, 'ally_egg_lost_tick': 7, 'side': 'attack'}
+    assert not retreat.note_egg_lost_retreat(cur, [])
+    assert retreat.note_egg_lost_retreat(cur, [row])
+    cur['hero_retreat'].update(selected=1, wait=2)
+    for rows in ([], [row, row], [unread]):
+        assert retreat.note_egg_lost_retreat(cur, rows)
+    assert not retreat.note_egg_lost_retreat(cur, [low])
+    assert retreat.note_egg_lost_retreat(cur, [row])
+    assert cur['hero_retreat'] == {'egg_tick': 7, 'selected': 1, 'wait': 2}
+
+
+def test_a_retreat_already_chosen_is_not_chosen_again():
+    row = type('Row', (), {'hp': 396})()
+    cur = {'ally': 'ゼウス', 'ally_egg_lost': True, 'ally_egg_lost_tick': 7, 'side': 'attack',
+           'hero_retreat': {'selected': 1, 'wait': 0}}
+    assert retreat.note_egg_lost_retreat(cur, [row]) and cur['hero_retreat']['selected'] == 1
 
 
 def test_a_grey_retreat_row_climbs_back_to_the_top_page():

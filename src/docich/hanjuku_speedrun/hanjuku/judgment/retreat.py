@@ -205,17 +205,25 @@ def note_egg_lost_retreat(cur, enemy_rows):
     after his egg fell, played his last two cards and died.
     """
     from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
-    if (rta_chart.enabled() and cur.get('ally') in LEAVES_AFTER_EGG
-            and cur.get('ally_egg_lost') is True and cur.get('side') == 'attack'
-            and not cur.get('event_duel') and len(enemy_rows) == 1
-            and type(enemy_rows[0].hp) is int and enemy_rows[0].hp >= EGG_LOST_FINISH_HP):
-        lost = cur.get('ally_egg_lost_tick')
-        if cur.get('egg_lost_retreat') != lost:
-            cur.pop('hero_retreat', None)      # the walk of an earlier egg proves nothing
-        cur['egg_lost_retreat'] = lost
-        return egg_lost_retreat(cur)
-    cur.pop('egg_lost_retreat', None)
-    return False
+    lost = cur.get('ally_egg_lost_tick')
+    if not (rta_chart.enabled() and cur.get('ally') in LEAVES_AFTER_EGG
+            and cur.get('ally_egg_lost') is True and type(lost) is int
+            and cur.get('side') == 'attack' and not cur.get('event_duel')):
+        cur.pop('egg_lost_retreat', None)
+        return False
+    if len(enemy_rows) != 1 or type(enemy_rows[0].hp) is not int:
+        return egg_lost_retreat(cur)        # an unread panel decides nothing
+    if enemy_rows[0].hp < EGG_LOST_FINISH_HP:
+        cur.pop('egg_lost_retreat', None)
+        return False
+    # The walk to the row belongs to one fallen egg: a later egg starts it over,
+    # a flicker of the panel or a retreat already chosen never does.
+    walk = cur.get('hero_retreat') or {}
+    if walk.get('egg_tick') != lost and not (walk.get('egg_tick') is None and walk.get('selected')):
+        walk = {}
+    walk['egg_tick'] = lost
+    cur.update(hero_retreat=walk, egg_lost_retreat=lost)
+    return True
 
 
 def egg_lost_retreat(cur):
