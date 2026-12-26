@@ -21,7 +21,7 @@ from docich.hanjuku_speedrun.hanjuku.flows.deploy import _cancel_broken_hero_sor
 from docich.hanjuku_speedrun.hanjuku.strategy.bargains import forget_picked
 from docich.hanjuku_speedrun.hanjuku.state.recall_phases import RecallStage
 from docich.hanjuku_speedrun.hanjuku.flows.recall import MENU_HOLD_LIMIT, MOVE_MODE_STAGES, RECALL_LIMIT, _hold_after_picker, _recall_dispatch_step, _request_recall, is_awaiting_dispatch, RELAY_MENU_WAIT, _relay_target, _y_route_step, rebind_recall_goal_from_view, relay_from_picker, camp_recall_step
-from docich.hanjuku_speedrun.hanjuku.os_layer.commands import VISIBLE_LIST_BATCH_MAX, VISIBLE_LIST_RELEASE_MS, castle_list_batch, menu_move, menu_to, move_actions, pad, roster_list_batch
+from docich.hanjuku_speedrun.hanjuku.os_layer.commands import VISIBLE_LIST_BATCH_MAX, VISIBLE_LIST_RELEASE_MS, castle_list_batch, main_menu_choose, menu_to, pad, roster_list_batch
 from docich.hanjuku_speedrun.hanjuku.os_layer.navigation import ALIGN_RADIUS, Y_JUMP_LIMIT, Y_JUMP_OFFSET, Y_JUMP_TOL, _align_on_roof, _drop_stale_y_jump, _start_y_jump, _forget_failed_jump, _want_y_jump, _y_jump_step, _cell_pair, boss_probe_cell, forget_target_placement, nav_step, target_roof_walk_evidence, y_jump_unreachable
 from docich.hanjuku_speedrun.hanjuku.os_layer.readers import STATUS_NAMES, UNDER_CURSOR_PX, WORLD_MAP_OFFSET, _canonical_general, _cursor, _options, _roof_under_cursor, season_sites, world_cursor, world_flags, world_markers
 from docich.hanjuku_speedrun.hanjuku.os_layer.world import CAPTURE_READ_DELAY, NAME, _apply_season_sites, _apply_skull_boss, _apply_world_flags, _hero_castle, _note_attack_successor_capture, _owned, observed_cursor_cell, update_world
@@ -1636,6 +1636,19 @@ def _castle_list_hand_row(screen, rows):
     return index if abs(rows[index][0] - hand_y) <= 8 else None
 
 
+def _castle_walk_arrives(screen, rows, target, walk):
+    """Whether ``walk`` runs straight from the hand's row to the one named row."""
+    here = _castle_list_hand_row(screen, rows)
+    there = [i for i, (_y, word) in enumerate(rows) if word == target]
+    pads = [a for a in walk if a.get('type') == 'pad']
+    if here is None or len(there) != 1:
+        return False
+    low, high = sorted((here, there[0]))
+    return (len(pads) == high - low > 0
+            and all(a.get('buttons') == ['down' if there[0] > here else 'up'] for a in pads)
+            and all(rows[i + 1][0] - rows[i][0] == 16 for i in range(low, high)))
+
+
 def _castle_list_scroll_batch(rows, hand_row):
     """Released Down taps that reach the last row, then turn the page.
 
@@ -2206,13 +2219,12 @@ def castle_jump_step(screen, mem, frame):
                     return []
                 return _end_castle_jump(screen, mem, 'hand_hidden')
             jump['blind'] = 0
-            move = menu_move(screen, 'しろ')
-            if move == 'here':
+            actions, sent = main_menu_choose(screen, 'しろ', mem)
+            if sent:
                 jump['phase'] = 'list'
                 jump['age'] = 0
-                return [pad('a')]
-            if move:
-                return move_actions(move)
+            if actions:
+                return actions
             return _end_castle_jump(screen, mem, 'shiro_missing')
         return _end_castle_jump(screen, mem, 'unexpected_menu')
 
@@ -2220,6 +2232,9 @@ def castle_jump_step(screen, mem, frame):
         if screen.kind == 'main_menu':
             if jump['age'] >= 2 and int(jump.get('menu_presses') or 0) < 3:
                 jump['menu_presses'] = int(jump.get('menu_presses') or 0) + 1
+                if rta_chart.enabled():
+                    # A dropped move leaves the hand on another row: read it again.
+                    return main_menu_choose(screen, 'しろ', mem)[0] or []
                 return [pad('a')]
             if jump['age'] < 3:
                 return []
@@ -2255,7 +2270,12 @@ def castle_jump_step(screen, mem, frame):
                 return batch
             return _end_castle_jump(screen, mem, 'castle_missing')
         move = menu_to(screen, target)
-        if move == 'here':
+        walk = [] if move == 'here' or not move else castle_list_batch(screen, target) or [move]
+        if walk and rta_chart.enabled() and _castle_walk_arrives(screen, rows, target, walk):
+            # The walk and its SELECT are one look: 23 of 23 walks of g1874 stood
+            # on the named row at the next look, 0.9-1.8 s later (2026-12-26).
+            walk += [{'type': 'wait', 'ms': VISIBLE_LIST_RELEASE_MS}, pad('select')]
+        if move == 'here' or walk and walk[-1].get('buttons') == ['select']:
             # Evidence for the confirm record: the named row, the word as
             # read, and where the hand stood when SELECT was sent. A
             # hero_select jump never reaches this branch, so its confirm
@@ -2267,9 +2287,9 @@ def castle_jump_step(screen, mem, frame):
                 jump['select_hand'] = list(screen.hand)
             jump['phase'] = 'confirm'
             jump['age'] = 0
-            return [pad('select')]
+            return walk or [pad('select')]
         if move:
-            return castle_list_batch(screen, target) or [move]
+            return walk
         return _end_castle_jump(screen, mem, 'castle_unreachable')
 
     if phase == 'confirm':
@@ -2949,13 +2969,12 @@ def general_jump_step(screen, mem, frame):
                     return []
                 return _end_general_jump(screen, mem, 'hand_hidden')
             jump['blind'] = 0
-            move = menu_move(screen, 'しょうぐん')
-            if move == 'here':
+            actions, sent = main_menu_choose(screen, 'しょうぐん', mem)
+            if sent:
                 jump['phase'] = 'list'
                 jump['age'] = 0
-                return [pad('a')]
-            if move:
-                return move_actions(move)
+            if actions:
+                return actions
             return _end_general_jump(screen, mem, 'roster_missing')
         return _end_general_jump(screen, mem, 'unexpected_menu')
 
@@ -2963,6 +2982,9 @@ def general_jump_step(screen, mem, frame):
         if screen.kind == 'main_menu':
             if jump['age'] >= 2 and int(jump.get('menu_presses') or 0) < 3:
                 jump['menu_presses'] = int(jump.get('menu_presses') or 0) + 1
+                if rta_chart.enabled():
+                    # A dropped move leaves the hand on another row: read it again.
+                    return main_menu_choose(screen, 'しょうぐん', mem)[0] or []
                 return [pad('a')]
             if jump['age'] < 3:
                 return []

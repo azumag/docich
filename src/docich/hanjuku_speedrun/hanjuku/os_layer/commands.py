@@ -8,6 +8,7 @@ layers want.
 """
 from __future__ import annotations
 
+import os
 import time
 
 from docich.hanjuku_speedrun.hanjuku.os_layer.screen import Screen, month_confirmation_positions
@@ -240,6 +241,9 @@ def menu_navigation_feedback(state, actions):
             or reading.get('kind') != state.get('screen_kind')
             or not isinstance(actions, list) or not actions):
         return False
+    if (reading.get('kind') == 'main_menu'
+            and actions[:2] == [pad('left'), {'type': 'wait', 'ms': MENU_NAV_RELEASE_MS}]):
+        actions = actions[2:]  # ``main_menu_wake`` moves nothing
     selection_confirmed = False
     if len(actions) >= 3:
         release, confirm = actions[-2:]
@@ -543,6 +547,44 @@ def menu_confirm_actions(screen: Screen, label: str, mem, *, exact=True, move=_C
     return (menu_confirm_batch(screen, label, move, mem, exact=exact, release_ms=release_ms,
                                pad_frames=pad_frames, batch_max=batch_max)
             or move_actions(move))
+
+
+def _rta():
+    # The same switch as ``strategy.rta_chart.enabled``, which this layer cannot import.
+    return os.environ.get('DOCICH_HANJUKU_RTA_CHART') != '0'
+
+
+MAIN_MENU_GREETING = 'なにをなされますかな'
+
+
+def main_menu_wake(screen: Screen, actions):
+    """Put one harmless press before the first input of a just-opened X menu.
+
+    While the menu still shows さ〜て なにを なされますかな?, the game spends the
+    first press of any button on that message and nothing else moves. Real ROM,
+    2026-12-26: 32 of 32 pairs of Down moved one row whatever the gap, Down + A
+    opened the top row, and after one press Down, Down, A worked with two
+    released frames. g1874 lost the first Down in 29 of 29 openings and paid two
+    more looks (1.1-3.8 s) for it. Left does nothing in this one-column menu.
+    """
+    if (not _rta() or screen.kind != 'main_menu' or not actions
+            or MAIN_MENU_GREETING not in ''.join((screen.text or '').split())
+            or not isinstance(actions[0], dict) or actions[0].get('type') != 'pad'):
+        return actions
+    return [pad('left'), {'type': 'wait', 'ms': MENU_NAV_RELEASE_MS}, *actions]
+
+
+def main_menu_choose(screen: Screen, label: str, mem, *, exact=True):
+    """``(actions, sent)`` toward an X-menu row; ``sent`` when they end in its A.
+
+    ``actions`` is None when the row or the hand cannot be read.
+    """
+    if _rta():
+        actions = menu_confirm_actions(screen, label, mem, exact=exact)
+    else:
+        move = menu_move(screen, label, exact=exact)
+        actions = [pad('a')] if move == 'here' else move_actions(move) if move else None
+    return actions, bool(actions) and actions[-1].get('buttons') == ['a']
 
 
 def guarded_menu_to(screen: Screen, mem, label: str, *, key: str, limit=MENU_NAV_PRESS_LIMIT):

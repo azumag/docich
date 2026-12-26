@@ -9,7 +9,7 @@ The actual status sentence establishes castle/march/camp, not a guessed roof.
 from __future__ import annotations
 
 from docich.hanjuku_speedrun.hanjuku.decision_log import _record
-from docich.hanjuku_speedrun.hanjuku.os_layer.commands import menu_move, menu_to, move_actions, pad
+from docich.hanjuku_speedrun.hanjuku.os_layer.commands import main_menu_choose, menu_move, menu_to, move_actions, pad
 from docich.hanjuku_speedrun.hanjuku.state.session_phases import ArrivalProbePhase
 from docich.hanjuku_speedrun.hanjuku.state.regions import flow as _flow, world as _world
 from docich.hanjuku_speedrun.hanjuku.flows import house
@@ -161,12 +161,11 @@ def step(screen, mem):
                 return [pad('x')]
             return []
         if kind == 'main_menu':
-            move = menu_move(screen, 'しょうぐん')
-            if move == 'here':
+            actions, sent = main_menu_choose(screen, 'しょうぐん', mem)
+            if sent:
                 probe['phase'] = ArrivalProbePhase.LIST
-                return [pad('a')]
-            if move:
-                return move_actions(move)
+            if actions:
+                return actions
             _closing(mem, probe, 'general_menu_missing')
             return [pad('b')]
         if house.roster(screen):
