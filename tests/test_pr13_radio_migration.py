@@ -41,6 +41,8 @@ RADIO_CANONICAL_LIB_NAMES = [
     "fetch_google_headlines.py",
     "jiji_breaking_archive.py",
     "radio_theme_history.py",
+    "radio_parser.py",
+    "radio_mixed_language.py",
 ]
 
 
@@ -339,6 +341,11 @@ def test_radio_scripts_have_no_legacy_say_or_grounding_paths() -> None:
     assert '"$ELOOP_LIB_DIR/lib/radio_theme_history.py"' not in shell_texts["radio_themes.sh"]
     assert '"$ELOOP_LIB_DIR/lib/radio_theme_history.py"' not in shell_texts["radio_persona.sh"]
     assert '"$_RADIO_DOCICH_ROOT/lib/news_priority.py"' in shell_texts["radio_news_priority.sh"]
+    engine = shell_texts["radio_engine.sh"]
+    assert '"$_RADIO_ENGINE_DOCICH_ROOT/lib/radio_parser.py"' in engine
+    assert 'printf \'%s/lib/radio_mixed_language.py\' "$_RADIO_ENGINE_DOCICH_ROOT"' in engine
+    assert '"${ELOOP_LIB_DIR:-.}/lib/radio_parser.py"' not in engine
+    assert '"$root"' not in engine[engine.index("_radio_mixed_language_helper()"):engine.index("_radio_mixed_language_spans()")]
 
 
 def test_filter_unread_news_loads_canonical_docich_helpers(tmp_path: Path) -> None:
@@ -394,7 +401,7 @@ printf '' | _filter_unread_news_blocks
     assert marker.read_text(encoding="utf-8").splitlines() == ["sports", "topic", "filter"]
 
 
-def test_news_priority_uses_docich_and_mixed_language_fallback_uses_soren_root_then_pwd(tmp_path: Path) -> None:
+def test_news_priority_and_mixed_language_use_docich_regardless_of_soren_root(tmp_path: Path) -> None:
     docich = make_fake_docich(tmp_path)
     soren = make_fake_soren(tmp_path)
     caller = make_caller(tmp_path)
@@ -427,7 +434,7 @@ printf 'pick_rc=%s\nhelper=%s\n' "$pick_rc" "$helper"
     def run_case(mode: str, root: Path, tag: str) -> None:
         write_python_recorder(root / "lib" / "news_priority.py", tag)
         write_python_recorder(docich / "lib" / "news_priority.py", f"DOCICH-{tag}")
-        (root / "lib" / "radio_mixed_language.py").write_text("# fixture\n", encoding="utf-8")
+        (root / "lib" / "radio_mixed_language.py").write_text("# decoy\n", encoding="utf-8")
         py_log = tmp_path / f"py-{tag}.log"
         res = run_bash(
             script,
@@ -442,7 +449,7 @@ printf 'pick_rc=%s\nhelper=%s\n' "$pick_rc" "$helper"
         assert res.returncode == 0, res.stderr
         lines = dict(line.split("=", 1) for line in res.stdout.strip().splitlines())
         assert lines["pick_rc"] == "0"
-        assert os.path.realpath(lines["helper"]) == os.path.realpath(root / "lib" / "radio_mixed_language.py")
+        assert os.path.realpath(lines["helper"]) == os.path.realpath(docich / "lib" / "radio_mixed_language.py")
         log_text = py_log.read_text(encoding="utf-8")
         assert f"DOCICH-{tag}" in log_text
         assert tag not in log_text.replace(f"DOCICH-{tag}", "")
@@ -452,11 +459,9 @@ printf 'pick_rc=%s\nhelper=%s\n' "$pick_rc" "$helper"
 
     fallback = tmp_path / "fallback"
     fallback.mkdir()
-    # In the PWD fallback case the Python subprocess must run with the fallback
-    # directory itself as cwd; the positional root therefore is the same tree.
     write_python_recorder(fallback / "lib" / "news_priority.py", "FALLBACK")
     write_python_recorder(docich / "lib" / "news_priority.py", "DOCICH-FALLBACK")
-    (fallback / "lib" / "radio_mixed_language.py").write_text("# fixture\n", encoding="utf-8")
+    (fallback / "lib" / "radio_mixed_language.py").write_text("# decoy\n", encoding="utf-8")
     py_log = tmp_path / "py-FALLBACK.log"
     res = run_bash(
         script,
@@ -471,7 +476,7 @@ printf 'pick_rc=%s\nhelper=%s\n' "$pick_rc" "$helper"
     assert res.returncode == 0, res.stderr
     lines = dict(line.split("=", 1) for line in res.stdout.strip().splitlines())
     assert lines["pick_rc"] == "0"
-    assert os.path.realpath(lines["helper"]) == os.path.realpath(fallback / "lib" / "radio_mixed_language.py")
+    assert os.path.realpath(lines["helper"]) == os.path.realpath(docich / "lib" / "radio_mixed_language.py")
     fallback_log = py_log.read_text(encoding="utf-8")
     assert "DOCICH-FALLBACK" in fallback_log
     assert "FALLBACK" not in fallback_log.replace("DOCICH-FALLBACK", "")

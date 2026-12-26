@@ -906,7 +906,7 @@ EOF
 
 _radio_parse_output_to_files() {
 	local body_file="$1" summary_file="$2" selected_news_file="$3"
-	local parser_file="${ELOOP_LIB_DIR:-.}/lib/radio_parser.py"
+	local parser_file="$_RADIO_ENGINE_DOCICH_ROOT/lib/radio_parser.py"
 	[ -r "$parser_file" ] || {
 		log "[RADIO] parser missing: $parser_file" >&2
 		return 1
@@ -916,11 +916,7 @@ _radio_parse_output_to_files() {
 }
 
 _radio_mixed_language_helper() {
-	local root="${ELOOP_LIB_DIR:-}"
-	if [ -z "$root" ]; then
-		root="${SOREN_ROOT:-$PWD}"
-	fi
-	printf '%s/lib/radio_mixed_language.py' "$root"
+	printf '%s/lib/radio_mixed_language.py' "$_RADIO_ENGINE_DOCICH_ROOT"
 }
 
 _radio_mixed_language_spans() {
