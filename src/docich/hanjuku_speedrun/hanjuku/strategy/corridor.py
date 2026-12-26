@@ -715,11 +715,27 @@ def orders(mem) -> list[dict]:
         # destination) is independent of the wave, and leaving it to the tour
         # starved it (g1163 2026-11-13 19:1x: roster_read_due オオキク 141027
         # still unread at 141337 while the front held).
+        minted = _minted_probe(mem)
+        if minted is not None and minted.get('read_request_receipt') is True:
+            out.insert(0, minted)
+            return out
+        requested = set(routes.roster_read_due(mem))
         receipt = _due_probe(mem, routes_by, target, lost, roster_only=True)
         if receipt is not None:
+            if receipt.get('source') in requested:
+                receipt['read_request_receipt'] = True
             _probe_spend(mem, 'roster_probe_due', budgeted=False)
             _remember_probe(mem, receipt)
             out.insert(0, receipt)
+        else:
+            if minted is not None:
+                out.insert(lead, minted)
+                return out
+            arrival = _due_probe(mem, routes_by, target, lost)
+            if arrival is not None:
+                _probe_spend(mem, 'roster_probe_due', budgeted=False)
+                _remember_probe(mem, arrival)
+                out.insert(lead, arrival)
         return out
     minted = _minted_probe(mem)
     if minted is not None:
@@ -735,6 +751,7 @@ def orders(mem) -> list[dict]:
         front and _front_thin(mem, front, target=target, lost=lost)
         and any(route_len == 3 for route_len, _ in moves)
     )
+    requested = set(routes.roster_read_due(mem))
     due = _due_probe(mem, routes_by, target, lost,
                      max_route_len=3 if front_refill_ready else None)
     if due is not None:
@@ -742,6 +759,8 @@ def orders(mem) -> list[dict]:
         # the only evidence that a transfer landed (g1163 2026-11-13 12:3x:
         # ten moves into ドンドン, garrison stayed at one because the tour
         # budget was spent and the list was never opened).
+        if due.get('source') in requested:
+            due['read_request_receipt'] = True
         _probe_spend(mem, 'roster_probe_due', budgeted=False)
         _remember_probe(mem, due)
         out.insert(lead, due)
@@ -929,7 +948,7 @@ def _probe_spend(mem, decision, idle=False, budgeted=True):
 
 MINTED_ORDER_KEYS = ('step', 'general', 'source', 'target', 'cards', 'after',
                      'purpose', 'source_probe', 'corridor', 'corridor_hero',
-                     'corridor_strong_kit', 'note')
+                     'corridor_strong_kit', 'note', 'read_request_receipt')
 # A minted probe that is still pending this long is reused instead of minting
 # (and budgeting) a second visit while the first is still being executed.
 PROBE_MINT_TTL = 120

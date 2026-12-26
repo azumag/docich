@@ -204,6 +204,10 @@ def test_a_confirmed_move_to_an_own_castle_is_settled_not_relaunched():
     (record,) = decisions(mem, 'sortie_move_overdue_settled')
     assert record['chart_step'] == '3-B1' and record['general'] == 'アポロン'
     assert record['observed_metric']['target'] == 'パタゴーヌ'
+    assert mem['roster_read_due']['パタゴーヌ'] == mem['tick']
+    assert not O._overdue_retired(mem, '3-B1', _sorties(mem)['3-B1'], mem['tick'])
+    mem['roster_read_due'].clear()
+    assert O._overdue_retired(mem, '3-B1', _sorties(mem)['3-B1'], mem['tick'])
 
 
 def test_a_move_into_lost_or_enemy_ground_still_relaunches():
