@@ -72,3 +72,78 @@ def test_a_road_of_chapter_three_leads_back_to_a_castle_lost_behind_the_army():
     mem = memory(chapter=3, captured=['ドンダム'], lost=['イーピヨル', 'グリン'])
     assert routes.order_allowed(mem, {'purpose': 'retake', 'target': 'イーピヨル'}, 'ドンダム')
     assert not routes.order_allowed(mem, {'purpose': 'retake', 'target': 'グリン'}, 'ドンダム')     # no road there
+
+
+def _relay(general, **extra):
+    return {'step': 'r', 'general': general, 'source': 'ドンダム', 'target': 'イーピヨル', 'purpose': 'move',
+            'cards': [], 'after': None, 'note': '暫定: グリンへの中継としてイーピヨルへ移動', **extra}
+
+
+def _stranded(lost=('グリン',), **extra):
+    """g1874 2026-12-26 14:24: ヴィーナス and アテナ at ドンダム, the fighting four castles away."""
+    mem = memory(chapter=3, tick=6000, captured=['ドンダム', 'コラダイン', 'イーピヨル'], lost=list(lost), **extra)
+    rta_chart.note_departure(mem, 'ポセイドン', 'アルマムーン', 'グリン')
+    return mem
+
+
+def _arranged(mem, order, there):
+    request = {'chapter': 3, 'owned': ['アルマムーン', 'ドンダム', 'コラダイン', 'イーピヨル'], 'lost': mem['lost'],
+               'garrison': {'アルマムーン': ['どうし'], 'ドンダム': there, 'コラダイン': [], 'イーピヨル': []}}
+    return [(o['general'], o['source'], o['target'])
+            for o in rta_chart.arrange(mem, {'r': order}, request).values() if o['source'] == 'ドンダム']
+
+
+def test_the_general_beside_the_one_who_stays_walks_back_to_the_front():
+    walk = _relay('ヴィーナス')
+    assert _arranged(_stranded(), walk, ['ヴィーナス', 'アテナ']) == [('アテナ', 'ドンダム', 'イーピヨル')]
+    assert walk['general'] == 'ヴィーナス'                                   # the planner's own order is untouched
+    assert _arranged(_stranded(), walk, ['ヴィーナス', 'ココット']) == []       # both stay
+    assert _arranged(_stranded(lost=()), walk, ['ヴィーナス', 'アテナ']) == [('アテナ', 'ドンダム', 'イーピヨル')]
+    boss = _relay('ヴィーナス', note='暫定: ボスへの中継としてイーピヨルへ移動')
+    assert _arranged(_stranded(), boss, ['ヴィーナス', 'アテナ']) == []
+
+
+def test_a_walk_back_does_not_wait_for_the_other_armies_while_a_castle_is_lost():
+    assert not rta_chart.hands_off(_stranded(), _relay('アテナ'))
+    assert rta_chart.hands_off(_stranded(lost=()), _relay('アテナ'))
+    assert rta_chart.hands_off(_stranded(rta_boss_open=3), _relay('アテナ'))
+    assert rta_chart.hands_off(_stranded(), _relay('—', source_probe=True))
+    assert rta_chart.hands_off(_stranded(), _relay('アテナ', note='暫定: ボスへの中継としてイーピヨルへ移動'))
+    assert rta_chart.hands_off(_stranded(), _relay('アテナ', note='暫定: イーピヨルへ移動'))
+
+
+def test_the_walk_back_is_still_known_once_the_plan_holds_it():
+    """The plan drops the planner's own marks; what it keeps must be enough (g1874 2026-12-26 14:24)."""
+    from docich.hanjuku_speedrun import hanjuku_chart as chart, hanjuku_chart_adjust as adjust
+    kept = adjust._order(_relay('アテナ', interim_relay=True), chart.castles(3), ())
+    assert 'interim_relay' not in kept
+    assert not rta_chart.hands_off(_stranded(), kept)
+
+
+def test_a_stand_in_is_somebody_who_can_really_leave():
+    walk = _relay('ヴィーナス')
+    assert _arranged(_stranded(), walk, ['ヴィーナス', 'ポセイドン']) == []         # already on the road
+    assert _arranged(_stranded(), walk, ['アテナ']) == []                        # the one who stays is not there
+    assert _arranged(_stranded(), walk, ['ヴィーナス', 'どうし']) == []
+
+
+def test_the_general_who_walked_back_is_not_sent_out_again_as_a_guard():
+    mem = _stranded(lost=())
+    mem['rta_marches'] = {}
+    assert _arranged(mem, _relay('ヴィーナス'), ['ヴィーナス', 'アテナ']) == [('アテナ', 'ドンダム', 'イーピヨル')]
+    mem['world'] = {'garrison': {'ドンダム': ['ヴィーナス'], 'イーピヨル': ['アテナ']}}
+    request = {'chapter': 3, 'owned': ['アルマムーン', 'ドンダム', 'コラダイン', 'イーピヨル'], 'lost': [],
+               'garrison': {'アルマムーン': [], 'コラダイン': [], **mem['world']['garrison']}}
+
+    def guards():
+        return [(o['general'], o['target']) for o in rta_chart.arrange(mem, {}, request).values()
+                if o['source'] == 'イーピヨル']
+    assert guards() == []
+    mem['rta_walked_back'] = {'chapter': 2, 'names': ['アテナ']}        # another chapter's walk
+    assert guards() == [('アテナ', 'ドンダム')]
+
+
+def test_other_chapters_still_wait_for_their_armies():
+    mem = _stranded()
+    mem['chapter'] = 4
+    assert not rta_chart._relays_back(mem, _relay('アテナ'))
