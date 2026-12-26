@@ -62,7 +62,8 @@ def refresh_viewer_chat_monitor_if_changed(source_file, monitor_file, lookback=2
                VIEWER_CHAT_MONITOR_LOOKBACK=str(lookback))
     try:
         result = subprocess.run(["./viewer_chat_monitor.sh", "json"], env=env,
-                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    except OSError:
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
         return False
     return result.returncode == 0

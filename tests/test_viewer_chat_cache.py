@@ -77,6 +77,7 @@ class ViewerChatCacheTests(unittest.TestCase):
             self.assertEqual(env["VIEWER_CHAT_MONITOR_SOURCE"], os.fspath(source))
             self.assertEqual(env["VIEWER_CHAT_MONITOR_FILE"], os.fspath(monitor))
             self.assertEqual(env["VIEWER_CHAT_MONITOR_LOOKBACK"], "55")
+            self.assertEqual(kwargs["timeout"], 10)
 
     def test_failed_or_missing_producer_is_retryable_false(self):
         with tempfile.TemporaryDirectory() as tmp_raw:
@@ -89,6 +90,12 @@ class ViewerChatCacheTests(unittest.TestCase):
                 run.return_value = SimpleNamespace(returncode=23)
                 self.assertFalse(module.refresh_viewer_chat_monitor_if_changed(source, monitor))
             with mock.patch.object(module.subprocess, "run", side_effect=OSError("missing")):
+                self.assertFalse(module.refresh_viewer_chat_monitor_if_changed(source, monitor))
+            with mock.patch.object(
+                module.subprocess,
+                "run",
+                side_effect=module.subprocess.TimeoutExpired(["viewer_chat_monitor.sh"], 10),
+            ):
                 self.assertFalse(module.refresh_viewer_chat_monitor_if_changed(source, monitor))
 
     def test_absent_source_and_absent_cache_needs_no_producer(self):
