@@ -419,6 +419,22 @@ SYS_TMP_RECLAIM_PRE_FAMILIES = frozenset({
     "tsuitate_work",
 })
 SYS_TMP_RECLAIM_PRE_FAMILY_RANK_LIMIT = 2
+TSUITATE_GATE_COUNT_KEYS = (
+    "seen_count",
+    "pre_reference_candidate_count",
+    "reject_type_count",
+    "reject_owner_count",
+    "reject_git_present_count",
+    "reject_hardlink_count",
+    "reject_not_idle_count",
+    "reject_not_idle_root_count",
+    "reject_not_idle_descendant_count",
+    "first_not_idle_probe_age_future_count",
+    "first_not_idle_probe_age_lt1h_count",
+    "first_not_idle_probe_age_1h_1d_count",
+    "first_not_idle_probe_age_1d_3d_count",
+    "reject_scan_incomplete_count",
+)
 
 SUPPORTED_BREAKDOWN_VERSIONS = (1, 2)
 
@@ -1010,6 +1026,17 @@ def render(data):
             parts.append(f"sys_tmp_reclaim_pre_family{rank}_count={_uint(item, 'count')}")
         parts.append(f"sys_tmp_reclaim_pre_family_ranked={rank}")
         parts.append(f"sys_tmp_reclaim_pre_family_omitted={max(0, len(ranked) - rank)}")
+
+    tsuitate_gate = breakdown.get("sys_tmp_tsuitate_reclaim_gate")
+    if isinstance(tsuitate_gate, dict):
+        complete = tsuitate_gate.get("scan_complete") is True
+        incomplete = incomplete or not complete
+        parts.append(f"sys_tmp_tsuitate_gate_complete={int(complete)}")
+        gate = tsuitate_gate.get("reference_gate")
+        parts.append(f"sys_tmp_tsuitate_gate_reference={gate if gate == 'required' else 'unknown'}")
+        parts.append(f"sys_tmp_tsuitate_gate_idle_sec={_uint(tsuitate_gate, 'idle_seconds')}")
+        for key in TSUITATE_GATE_COUNT_KEYS:
+            parts.append(f"sys_tmp_tsuitate_gate_{key}={_uint(tsuitate_gate, key)}")
 
     formats = breakdown.get("strategy_archive_formats")
     formats = formats if isinstance(formats, dict) else {}

@@ -2474,7 +2474,21 @@ def castle_jump_step(screen, mem, frame):
                     observed_metric={'why': 'hero_select_no_field', 'age': jump.get('age')},
                     reason='主人公の城へのSELECT後にフィールドを確認できないため、Xメニューのしろ一覧で飛び直す')
             return []
-        return []
+        if screen.kind == 'unknown' and jump['age'] <= CASTLE_JUMP_MENU_WAIT:
+            return []
+        # A month change, event narration (summer bonus), shop or another
+        # owner's panel can start right after SELECT. Holding it spent the
+        # whole 48-observation trip budget and failed with why=limit while the
+        # real owner waited (g1874 2026-12-26 19:05:03-36: テラビル jump into
+        # the month 3-9 event; the month menu then waited 7 s for the limit).
+        # End the trip without counting a failure and hand the frame back.
+        mem.pop('castle_jump', None)
+        _record(mem, 'castle_jump_interrupted', chart_step=jump.get('step'),
+                target=jump.get('source'), screen=screen.kind,
+                observed_metric={'phase': jump.get('phase'), 'age': jump.get('age'),
+                                 'why': 'foreign_screen'},
+                reason='城への移動のSELECT後に月替わりやイベントの画面が始まったため中断し、画面の担当に渡して後で移動し直す')
+        return None
     return _end_castle_jump(screen, mem, 'unknown_phase:' + str(phase))
 
 

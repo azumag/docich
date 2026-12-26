@@ -438,6 +438,118 @@ class ScanSysTmpTestArtifactsTest(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(result.stdout.splitlines(), [os.path.realpath(idle)])
 
+
+    def test_tsuitate_work_gate_summary_has_fixed_reject_counts_without_paths(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            idle = root / 'tsuitate-idle'
+            not_idle = root / 'tsuitate-recent-inside'
+            checkout = root / 'tsuitate-checkout'
+            hardlinked = root / 'tsuitate-hardlinked.json'
+            symlink = root / 'tsuitate-link'
+            unrelated = root / 'plain-workdir'
+            for directory in (idle, not_idle, checkout, unrelated):
+                directory.mkdir()
+                (directory / 'result.json').write_text('x')
+            (checkout / '.git').write_text('gitdir: elsewhere')
+            hardlinked.write_text('x')
+            os.link(hardlinked, root / 'other-link')
+            symlink.symlink_to(idle, target_is_directory=True)
+            for path in root.rglob('*'):
+                if not path.is_symlink():
+                    age(path, 4)
+            for path in (idle, not_idle, checkout, unrelated, hardlinked):
+                age(path, 4)
+            age(not_idle / 'result.json', 1)
+
+            summary = scanner.summarize_tsuitate_work_gate(root, os.geteuid())
+
+            self.assertTrue(summary['scan_complete'])
+            self.assertEqual(summary['reference_gate'], 'required')
+            self.assertEqual(summary['idle_seconds'], scanner.TSUITATE_WORK_IDLE_SECONDS)
+            self.assertEqual(summary['seen_count'], 5)
+            self.assertEqual(summary['pre_reference_candidate_count'], 1)
+            self.assertEqual(summary['reject_not_idle_count'], 1)
+            self.assertEqual(summary['reject_not_idle_root_count'], 0)
+            self.assertEqual(summary['reject_not_idle_descendant_count'], 1)
+            self.assertEqual(summary['first_not_idle_probe_age_1d_3d_count'], 1)
+            self.assertEqual(summary['first_not_idle_probe_age_lt1h_count'], 0)
+            self.assertEqual(summary['first_not_idle_probe_age_future_count'], 0)
+            self.assertEqual(summary['reject_git_present_count'], 1)
+            self.assertEqual(summary['reject_hardlink_count'], 1)
+            self.assertEqual(summary['reject_type_count'], 1)
+            self.assertEqual(summary['reject_owner_count'], 0)
+            self.assertEqual(summary['reject_scan_incomplete_count'], 0)
+            rendered = str(summary)
+            for path in (idle, not_idle, checkout, hardlinked, symlink):
+                self.assertNotIn(str(path), rendered)
+                self.assertNotIn(path.name, rendered)
+
+    def test_tsuitate_work_gate_summary_splits_root_and_descendant_idle_probes(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            recent_root = root / 'tsuitate-recent-root'
+            future_child = root / 'tsuitate-future-child'
+            for directory in (recent_root, future_child):
+                directory.mkdir()
+                child = directory / 'result.json'
+                child.write_text('x')
+                age(child, 4)
+                age(directory, 4)
+            os.utime(recent_root, None)
+            future_stamp = time.time() + 3600
+            os.utime(future_child / 'result.json', (future_stamp, future_stamp))
+
+            summary = scanner.summarize_tsuitate_work_gate(root, os.geteuid())
+
+            self.assertTrue(summary['scan_complete'])
+            self.assertEqual(summary['seen_count'], 2)
+            self.assertEqual(summary['reject_not_idle_count'], 2)
+            self.assertEqual(summary['reject_not_idle_root_count'], 1)
+            self.assertEqual(summary['reject_not_idle_descendant_count'], 1)
+            self.assertEqual(summary['first_not_idle_probe_age_lt1h_count'], 1)
+            self.assertEqual(summary['first_not_idle_probe_age_future_count'], 1)
+            self.assertEqual(summary['first_not_idle_probe_age_1h_1d_count'], 0)
+            self.assertEqual(summary['first_not_idle_probe_age_1d_3d_count'], 0)
+
+
+    def test_tsuitate_work_gate_summary_marks_oversized_tree_scan_incomplete(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            large = root / 'tsuitate-large'
+            large.mkdir()
+            for index in range(4):
+                (large / str(index)).write_text('x')
+                age(large / str(index), 4)
+            age(large, 4)
+            limit = scanner.MAX_ENTRIES_PER_CANDIDATE
+            self.addCleanup(setattr, scanner, 'MAX_ENTRIES_PER_CANDIDATE', limit)
+            scanner.MAX_ENTRIES_PER_CANDIDATE = 3
+
+            summary = scanner.summarize_tsuitate_work_gate(root, os.geteuid())
+
+            self.assertFalse(summary['scan_complete'])
+            self.assertEqual(summary['seen_count'], 1)
+            self.assertEqual(summary['reject_scan_incomplete_count'], 1)
+            self.assertEqual(summary['reject_not_idle_count'], 0)
+            self.assertEqual(summary['pre_reference_candidate_count'], 0)
+
+    def test_tsuitate_work_gate_summary_counts_wrong_owner_before_idle_scan(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            idle = root / 'tsuitate-idle'
+            idle.mkdir()
+            (idle / 'result.json').write_text('x')
+            age(idle / 'result.json', 4)
+            age(idle, 4)
+
+            summary = scanner.summarize_tsuitate_work_gate(root, os.geteuid() + 1)
+
+            self.assertTrue(summary['scan_complete'])
+            self.assertEqual(summary['seen_count'], 1)
+            self.assertEqual(summary['reject_owner_count'], 1)
+            self.assertEqual(summary['pre_reference_candidate_count'], 0)
+
     def test_scan_outputs_idle_compressible_text_artifacts_only(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
