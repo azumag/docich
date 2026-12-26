@@ -172,8 +172,8 @@ def prove_last_card(mem, cur, names, empty):
                     list_observations=0, list_same_observations=0, list_obs_sha=None)
         return None
     # Without the card in the list it was picked from, its absence now says nothing.
-    one_gone = card in before and Counter(names) == before - Counter([card])
-    if not (one_gone or (empty and not names)):
+    one_gone = Counter(names) == before - Counter([card])
+    if card not in before or not (one_gone or (empty and not names)):
         flow['proving_looks'] = flow.get('proving_looks', 0) + 1
         if flow['proving_looks'] < PROVING_LOOKS:
             return []
