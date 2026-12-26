@@ -1814,7 +1814,7 @@ v2267 の「無傷のうちは切り札を卵より先に使う」判定は、�
 
 - `menu_open_contact_unmeasured` / `okunote_redraw` /
   `unmeasured_clash_guard_exhausted` の事前ルートは、保護対象でない将軍では
-  1戦4回までにする。5回目以降を開かない。既存の `OKUNOTE_REDRAW_LIMIT` を
-  引き直し専用でなく、同じ自傷くじの事前使用全体の予算として扱う。
+  preempt の完了復帰が1戦4回に達したら5回目以降を開かない。既存の
+  `OKUNOTE_REDRAW_LIMIT` を引き直し専用でなく、同じ自傷くじの事前使用全体の予算として扱う。
 - 敵の召喚獣が出ている間の対抗（`enemy_summon_present`）と、敵HPが壁臨界へ
   実測で入った `wall_hp_window` は変えない。主人公・保護将軍の既存例外も変えない。

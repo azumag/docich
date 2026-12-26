@@ -5580,9 +5580,11 @@ def _defender_egg_window(mem, cur, *, menu_open=False):
     # had already drawn five times against シェーブル's summon; back in the
     # ordinary melee the position read went dark for three frames and this
     # guard alone bought a sixth lottery.  A protected general keeps the
-    # owner-approved last-stand exception, and the measured wall-HP deadline
-    # below still fires after the cap.
+    # owner-approved last-stand exception.  The hero likewise keeps the
+    # pre-existing HP and position deadlines, and the measured wall-HP
+    # deadline below still fires after the cap.
     pre_summon_draw_cap = (not okunote_last_stand(cur)
+                           and cur.get('ally') not in (NAME, 'しゅじんこう')
                            and draws >= OKUNOTE_REDRAW_LIMIT)
     if (one_hit_lethal or (melee_winning is not None and reason in melee_suppressed)
             or (pre_summon_draw_cap and reason in melee_suppressed)):

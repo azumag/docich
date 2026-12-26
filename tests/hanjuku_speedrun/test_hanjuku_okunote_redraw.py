@@ -96,6 +96,31 @@ def test_the_draw_cap_does_not_close_the_measured_wall_window_or_protected_last_
     assert window(mem)['reason'] == 'okunote_redraw'
 
 
+@pytest.mark.parametrize('ally', [p.NAME, 'しゅじんこう'])
+def test_the_hero_keeps_the_position_guard_after_the_pre_summon_draw_budget(ally):
+    mem = memory(enemy='シェーブル', enemy_hp=23,
+                 ally=ally, ally_hp=80)
+    mem['chapter'] = 8
+    mem['battle'].update(castle='おかざき', start_ally_hp=89, start_enemy_hp=27,
+                         okunote_only_observed=True,
+                         okunote_draws=judgment.OKUNOTE_REDRAW_LIMIT,
+                         melee_holds=3)
+    got = window(mem)
+    assert got['pre_summon_draw_cap'] is False
+    assert got['due'] and got['reason'] == 'unmeasured_clash_guard_exhausted'
+
+
+def test_a_present_card_summon_is_not_closed_by_the_pre_summon_draw_cap():
+    mem = memory(ally='キール', ally_hp=65,
+                 okunote_draws=judgment.OKUNOTE_REDRAW_LIMIT,
+                 card_summon_observed=True)
+    assert p.battle_menu_step(native('g1075-okunote-only-rescue-menu.png'), mem) == [p.pad('down')]
+    assert mem['battle']['okunote_summon_preempt']['reason'] == 'enemy_summon_present'
+    record, = decisions(mem, 'battle_okunote_summon_preempt')
+    assert record['observed_metric']['reason'] == 'enemy_summon_present'
+    assert not decisions(mem, 'battle_okunote_egg_wait')
+
+
 def _chosen(mem):
     cur = mem['battle']
     cur['okunote_attempt'] = {'scope': okunote._scope(mem, cur), 'phase': 'candidate_selected'}

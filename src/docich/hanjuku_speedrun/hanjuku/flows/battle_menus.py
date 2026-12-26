@@ -4013,7 +4013,7 @@ def okunote_step(screen, mem):
         egg_preempt = bool(egg_window and egg_window['due'])
         summon_window = _defender_summon_preempt(mem, cur)
         summon_preempt = bool(summon_window and summon_window['due'])
-        if egg_window and not egg_preempt:
+        if egg_window and not egg_preempt and not summon_preempt:
             rescue = _survival_state(mem, cur)
             rescue['exhausted'] = True
             # #2953 実例B: this latch waits for the enemy's summon. The summon
