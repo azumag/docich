@@ -4177,6 +4177,7 @@ def _stale_boss_roster_probe(mem, chapter, castles, owned, busy_sources):
                         and not (mem.get('boss_victories') or {})]
     if not boss_targets or _unblocked_boss_source_ready(mem, chapter, owned, boss_targets):
         return None
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
     garrison_tick = _world(mem).get('garrison_tick') or {}
     now = int(mem.get('tick') or 0)
     eligible = []
@@ -4193,11 +4194,13 @@ def _stale_boss_roster_probe(mem, chapter, castles, owned, busy_sources):
                      and not _march_blocked(chapter, castle, t, owned)]
         if not reachable:
             continue
-        eligible.append((last_tick if type(last_tick) is int else -1, castle, reachable[0]))
+        # Chapter 4: first the castle where somebody arrived unread.
+        arrived = rta_chart.arrivals_unread(mem, castle) if chapter == 4 and rta_chart.active(mem) else 0
+        eligible.append((-arrived, last_tick if type(last_tick) is int else -1, castle, reachable[0]))
     if not eligible:
         return None
     eligible.sort()
-    _, source, target = eligible[0]
+    _, _, source, target = eligible[0]
     return {
         'general': MOVE_ANY_GENERAL, 'source': source, 'target': target,
         'cards': [], 'after': None, 'purpose': 'attack',

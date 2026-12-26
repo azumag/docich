@@ -556,6 +556,30 @@ def _march_ended(mem, castle) -> bool:
         for s in (_world(mem).get('sorties') or {}).values())
 
 
+def _castles_done(mem) -> bool:
+    """Chapter 4: every ordinary castle is ours and only the kings are left."""
+    held = set(mem.get('captured') or ()) | {chart.home_castle(4)}
+    return (bool(_kings_open(mem))
+            and not any(not chart.is_boss_castle(c) and c not in held for c in chart.castles(4)))
+
+
+def arrivals_unread(mem, castle) -> int:
+    """How many generals last sent to this castle should stand there unlisted."""
+    from docich.hanjuku_speedrun.hanjuku.state.regions import world as _world
+    from docich.hanjuku_speedrun.hanjuku.strategy import replan
+    world = _world(mem)
+    names = ((set(replan._en_route(mem)[0]) | set(world.get('general_location_unknown') or ()))
+             - set(marches(mem)))
+    last = {}
+    for order in (world.get('launched_orders') or {}).values():
+        if isinstance(order, dict) and order.get('general') in names:
+            sent = (order.get('departure_binding') or {}).get('confirm_tick')
+            sent = sent if type(sent) is int else -1
+            if sent >= last.get(order['general'], (-1, None))[0]:
+                last[order['general']] = (sent, order.get('target'))
+    return sum(target == castle for _sent, target in last.values())
+
+
 def _toward_kings(mem, order) -> bool:
     """Chapter 4: a general leaves a castle no king can be reached from.
 
@@ -564,8 +588,7 @@ def _toward_kings(mem, order) -> bool:
     """
     from docich.hanjuku_speedrun.hanjuku.strategy import routes
     kings = _kings_open(mem)
-    held = set(mem.get('captured') or ()) | {chart.home_castle(4)}
-    return (bool(kings) and not any(not chart.is_boss_castle(c) and c not in held for c in chart.castles(4))
+    return (_castles_done(mem)
             and not any(routes.allowed(mem, order.get('source'), site) for site in kings)
             and any(routes.allowed(mem, order.get('target'), site) for site in kings))
 
@@ -596,6 +619,11 @@ def hands_off(mem, order) -> bool:
         # wait: a list that names who is left is part of that (g1841 19:40-19:49
         # 2026-12-24: five recruits stood unread at home behind one march).
         if status != 'launched_unconfirmed' and mem.get('rta_boss_open') == mem.get('chapter'):
+            return False
+        # Chapter 4 likewise, with only the kings left: g1874 2026-12-26 16:34-16:39,
+        # one general known in each castle while 主人公 and リースリング had arrived
+        # unread, and the reads waited for two armies on another road.
+        if order.get('roster_probe') is True and _castles_done(mem):
             return False
         # The one list that shows who can march next never waits: chapter 5 had
         # the read planned and refused for 1400 observations, with one march

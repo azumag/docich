@@ -12948,6 +12948,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2362-speedrun-beaten-egg-no-boss",
             "hanjuku-chart-v2363-speedrun-beaten-egg-repair",
             "hanjuku-chart-v2364-speedrun-ch4-kings-relay",
+            "hanjuku-chart-v2366-speedrun-ch4-roster-read",
             "hanjuku-chart-v2176-recall-arrival-read",
             "hanjuku-chart-v2175-zero-power-skills",
             "hanjuku-chart-v2159-dark-eggman-melee",
