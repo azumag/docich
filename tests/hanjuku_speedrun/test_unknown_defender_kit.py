@@ -26,11 +26,20 @@ def test_a_card_already_picked_keeps_the_rest_of_the_kit():
     assert kit.select_normal_sortie_cards(_mem(), _order(), fixed=('イッテツーン',)) == ['イッテツーン'] * 3
 
 
-def test_the_rarer_cards_only_fill_what_the_cheap_one_leaves():
-    mem = _mem(card_stock={**STOCK, 'イッテツーン': 1})
-    chosen = kit.select_normal_sortie_cards(mem, _order())
-    assert sorted(chosen) == ['イッテツーン', 'フットバース', 'フットバース']
-    assert sum(kit.CARD_IDS[card] for card in chosen) < 48
+@pytest.mark.parametrize('stock, kit_cards', [
+    ({**STOCK, 'イッテツーン': 1}, ['イッテツーン', 'フットバース', 'フットバース']),
+    ({'イッテツーン': 2, 'フットバース': 2, 'リューキーシ': 2}, ['イッテツーン', 'イッテツーン', 'フットバース']),
+    # A second リューキーシ (ID 25) breaks the sum of 47: the lighter ones fill up.
+    ({'リューキーシ': 2, 'ブラッキー': 1, 'ダイチスイム': 2}, ['リューキーシ', 'ブラッキー', 'ダイチスイム']),
+])
+def test_the_cheap_card_goes_first_and_the_choice_holds_while_picking(stock, kit_cards):
+    left, picked = dict(stock), []
+    for _ in range(4):
+        chosen = kit.select_normal_sortie_cards(_mem(card_stock=left), _order(), fixed=tuple(picked))
+        assert chosen == kit_cards and sum(kit.CARD_IDS[card] for card in chosen) < 48
+        if len(picked) < 3:
+            picked.append(chosen[len(picked)])
+            left[picked[-1]] -= 1
 
 
 @pytest.mark.parametrize('mem, order', [

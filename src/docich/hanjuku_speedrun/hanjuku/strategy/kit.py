@@ -590,15 +590,6 @@ def select_normal_sortie_cards(mem, order, *, limit=CARRY_SLOTS, fixed=(),
             kinds.append(name)
         elif need_denial and name in dropper_set:
             kinds.append(name)
-    if not kinds and enemy is None and _egg_unknown_attack(mem, order):
-        # Nobody has seen who holds it, so he may well have an egg. Leaving every
-        # egg-dropping card at home sent ココット (24 HP) and ヴィーナス out empty
-        # with 24 イッテツーン in stock (g1874 2026-12-26 12:48:03, 12:49:00).
-        from docich.hanjuku_speedrun.hanjuku.strategy.rta_chart import DROP_CARDS
-        for name in DROP_CARDS:     # the cheap, likeliest card first; the rare ones only to fill
-            if name in avail and sum(avail[kind] for kind in kinds) < rem_slots:
-                kinds.append(name)
-        dropper_room = limit
     kinds.sort(key=_normal_sortie_return_key)
     lethal = {}
     if enemy and type(enemy_max) is int and enemy_max > 0:
@@ -674,6 +665,17 @@ def select_normal_sortie_cards(mem, order, *, limit=CARRY_SLOTS, fixed=(),
         })
     walk(0, [], 0, 0)
     chosen_final = list(best) if best is not None else list(fixed_list)
+    if not kinds and enemy is None and _egg_unknown_attack(mem, order):
+        # Nobody has seen who holds it, so he may well have an egg. Leaving every
+        # egg-dropping card at home sent ココット (24 HP) and ヴィーナス out empty
+        # with 24 イッテツーン in stock (g1874 2026-12-26 12:48:03, 12:49:00).
+        # In this order, not by carry priority: the cheap, likeliest card goes first.
+        from docich.hanjuku_speedrun.hanjuku.strategy.rta_chart import DROP_CARDS
+        for name in DROP_CARDS:
+            for _ in range(avail.get(name, 0)):
+                if (len(chosen_final) < limit
+                        and sum(CARD_IDS[card] for card in chosen_final) + CARD_IDS[name] < max_id_sum):
+                    chosen_final.append(name)
     if isinstance(trace, dict):
         trace['chosen'] = list(chosen_final)
     return chosen_final
