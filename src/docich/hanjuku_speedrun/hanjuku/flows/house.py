@@ -656,7 +656,8 @@ def _exit(mem, reason, *, limit=None, diagnostic_code="other"):
         'tick': mem.get('tick'), 'code': diagnostic_code,
         'phase': state.get('phase')}
     if state['phase'].startswith('income_') or state['phase'] in {
-            'month_open', 'open_roster', 'roster', 'status', 'roster_next', 'roster_advance', 'leave_roster'}:
+            'month_open', 'open_roster', 'roster', 'status', 'roster_next', 'roster_advance', 'leave_roster'
+            } and not state.get('egg_target'):       # one general's page says nothing of the roster
         mem['recruit_roster_recheck'] = True
         mem['recruit_hold'] = {'chapter': mem.get('chapter'), 'month': mem.get('month'),
                               'status': 'observation_failed', 'reason': reason}
@@ -961,7 +962,7 @@ def _castle_view(mem, name):
     return x / 8 + ox, y / 8 + oy
 
 
-def _house_route_problem(mem):
+def _house_route_problem(mem, source=None):
     """Reject unsafe/unknown repair routes; never use the destination cursor as origin.
 
     The game chooses the actual marching path. A line-only intersection test
@@ -973,9 +974,9 @@ def _house_route_problem(mem):
     from docich.hanjuku_speedrun import hanjuku_chart as chart
     from docich.hanjuku_speedrun.hanjuku.os_layer.navigation import Y_JUMP_OFFSET
     from docich.hanjuku_speedrun.hanjuku.os_layer.world import WORLD_FLAG_TRUST, _owned
-    state = house_state(mem)
+    state = house_state(mem) or {}
     chapter = mem.get('chapter')
-    source = state.get('source')
+    source = source or state.get('source')
     castles = chart.castles(chapter)
     # Boss entries are never ordinary route castles: chapter 4 registers
     # its boss as four named season-site castles, so 'ボス' is absent from
@@ -1368,6 +1369,57 @@ def _resume_completed_survey(screen, mem, frame, scope, field_count, field_tick)
     return True, []
 
 
+def _beaten_egg_target(mem):
+    """The general whose egg fell and who can be spared for the house, or None.
+
+    Owner 2026-12-26: 「できれば卵修復シーケンスに向かわせるようにしてほしい」. The
+    chart keeps the monthly survey off, so nothing else reads his status. One
+    try a month each; the castle keeps a general, and one beside the hero.
+    """
+    from docich.hanjuku_speedrun.hanjuku.os_layer.world import NAME, _owned
+    from docich.hanjuku_speedrun.hanjuku.strategy.economy import WAGE_SPEND_HOLD
+    if (not rta_chart.enabled() or goals.EGG_REPAIR_DISABLED or not mem.get('month')
+            or mem.get('chapter') not in HOUSE_VIEW or not egg_repair_chapter_allowed(mem['chapter'])
+            or not affordable_gift(mem.get('gold'), WAGE_SPEND_HOLD)):
+        return None
+    tries, owned = mem.get('egg_repair_tries') or {}, _owned(mem)
+    away = rta_chart._away(mem)
+    friendly = {c for c in owned if ((mem.get('world_flags') or {}).get(c) or {}).get('kind') != 'enemy'}
+    for castle, names in sorted((_world(mem).get('garrison') or {}).items()):
+        here = [name for name in names or () if name not in away]
+        for name in here:
+            if (castle not in owned or tries.get(name) == mem['month']
+                    or len(here) < (3 if NAME in here else 2)
+                    or not rta_chart.kept_from_boss(mem, name)
+                    or egg_memory.broken_unrepairable_one_shot(mem, name)):
+                continue
+            problem = _house_route_problem(mem, castle)
+            # Our own castles' flags are read again on the way; an enemy's is final.
+            if problem is None or problem[1] and set(problem[1]) <= friendly:
+                return name
+    return None
+
+
+def _beaten_egg_visit(screen, mem):
+    """Open his status on idle map time; the survey's own steps do the rest."""
+    from docich.hanjuku_speedrun.hanjuku.os_layer.commands import pad
+    if (screen.kind != 'map' or not goals.map_idle(mem) or _plan_region(mem).get('active')
+            or any(owned_value(mem, k) for k in ('y_jump', 'month_sub', 'battle'))
+            or any(mem.get(k) for k in ('castle_jump', 'general_jump'))
+            or any(_flow(mem).get(k) for k in ('recall', 'sortie_attempt'))):
+        return None
+    name = _beaten_egg_target(mem)
+    if name is None:
+        return None
+    mem.setdefault('egg_repair_tries', {})[name] = mem['month']
+    set_house_state(mem, {'phase': 'open_roster', 'chapter': mem['chapter'], 'roster_month': mem['month'],
+                          'month_scan': False, 'age': 0, 'total': 0, 'seen': [], 'pending': [],
+                          'from_survey': True, 'egg_target': name, 'status_targets': [name]})
+    _record(mem, 'beaten_egg_visit', general=name, observed_metric={'gold': mem.get('gold')},
+            reason='召喚獣を倒された将軍の卵の状態を確かめ、壊れていれば家へ修理に向かわせる')
+    return [pad('x')]
+
+
 def _retry_target_current(mem):
     state = house_state(mem)
     name = state.get('general')
@@ -1715,6 +1767,10 @@ def _step_once(screen, mem, frame):
                     observed_metric={'step': launch_step},
                     reason='出撃の開始から発射確認までのため、家来・状態の探索を見送る')
             return None
+        if not monthly:
+            actions = _beaten_egg_visit(screen, mem)
+            if actions is not None:
+                return actions
         # An explicit month-end inspection now owns returns and repairs.
         # Once it finishes, field surveys must not steal the next map plan.
         if (not monthly and (_flow(mem).get('post_month_status_last') or {}).get('scope') == scope):
@@ -1867,7 +1923,7 @@ def _step_once(screen, mem, frame):
             reason='月が変わったため前月の名簿巡回の終了処理を打ち切り、月一フローへ画面を返す')
         _finish(mem)
         return None
-    if state.get('from_survey') and receipts.reusable_survey(mem) is None:
+    if state.get('from_survey') and not state.get('egg_target') and receipts.reusable_survey(mem) is None:
         if state.get('phase') == 'close':
             # g684 2-11 15:49:04-15:50+: already closed, this check re-ran
             # _exit every observation, held [] and swallowed a duel yes/no
@@ -2199,7 +2255,8 @@ def _step_once(screen, mem, frame):
             # may have read a target since this walk began. recheck_targets()
             # is the live "still needs a read" set, so a satisfied target is
             # dropped instead of opening a status screen that adds nothing.
-            satisfied = [t for t in targets if t not in set(receipts.recheck_targets(mem))]
+            satisfied = ([] if state.get('egg_target') else
+                         [t for t in targets if t not in set(receipts.recheck_targets(mem))])
             if satisfied:
                 targets[:] = [t for t in targets if t not in satisfied]
                 _tally(mem, 'target_satisfied_elsewhere')
@@ -2328,6 +2385,9 @@ def _step_once(screen, mem, frame):
             return [pad('b')]
         return []
     if phase == 'leave_roster':
+        if screen.kind == 'map' and state.get('egg_target'):
+            _next_general(mem)
+            return []
         if screen.kind == 'map':
             complete = (receipts.completed_survey(mem) is not None if state.get('from_survey')
                         else receipts.complete(mem, state))
@@ -2674,6 +2734,12 @@ CASTLE_PICK_SCAN_PRESSES = 16
 CASTLE_PICK_SCAN_STALLS = 3
 
 
+def _leaves_hero_alone(state, names):
+    """The speedrun keeps a general beside the hero; two names fit on one page."""
+    from docich.hanjuku_speedrun.hanjuku.os_layer.world import NAME
+    return bool(state.get('egg_target')) and NAME in names and len(set(names)) < 3
+
+
 def _sole_defender_repair_due(mem, name, source):
     """Repair immediately unless this is the hero or last-castle sole defender.
 
@@ -2685,8 +2751,8 @@ def _sole_defender_repair_due(mem, name, source):
     """
     from docich.hanjuku_speedrun.hanjuku.os_layer.world import NAME, VENUS_NAME, _owned
     owned = _owned(mem)
-    if name == NAME:
-        return False
+    if name == NAME or (house_state(mem) or {}).get('egg_target'):
+        return False        # the speedrun leaves no castle empty for a repair
     if name == VENUS_NAME:
         return source in owned
     return source in owned and len(owned) > 1
@@ -2767,7 +2833,7 @@ def _repair_step(screen, mem, frame):
                 _world(mem).setdefault('garrison', {})[source] = names
             if name not in names and complete:
                 _phase(state, 'find_castle')
-            elif total < 2 and not _sole_defender_repair_due(mem, name, source):
+            elif (total < 2 or _leaves_hero_alone(state, names)) and not _sole_defender_repair_due(mem, name, source):
                 _record(mem, 'general_deferred', reason='主人公または最後の自軍城の唯一の守将を残す')
                 _next_general(mem)
             else:
@@ -2845,7 +2911,7 @@ def _repair_step(screen, mem, frame):
             scan['presses'] += 1
             return [pad('down')]
         seen = set(present) | set((state.get('pick_scan') or {}).get('names') or ())
-        if ((len(seen) < 2 and not _sole_defender_repair_due(mem, name, state['source']))
+        if (((len(seen) < 2 or _leaves_hero_alone(state, seen)) and not _sole_defender_repair_due(mem, name, state['source']))
                 or state['source'] not in _owned(mem)):
             return _exit(mem, '出撃直前の在城・守備条件を満たさないため派遣しない')
         if len(seen) < 2:
