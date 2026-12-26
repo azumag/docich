@@ -2320,6 +2320,19 @@ def summon_box_return(screen, mem, kind, actions):
     return [pad('up'), pad('up'), pad('up'), pad('up')]
 
 
+def _king_on_stage(screen, mem):
+    """The stage before a king's first fight names him: his command box is next.
+
+    g1874 2026-12-26 16:44 ピオーネ: the entry message was not read, so no record
+    held back the A sent at every dark frame, and it picked こうげき.
+    """
+    from docich.hanjuku_speedrun.hanjuku_map_sources import SEASON_KINGS
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    text = str(screen.text or '').replace(' ', '')
+    return (rta_chart.enabled() and mem.get('chapter') == 4 and not mem.get('battle')
+            and any(king in text for king in SEASON_KINGS))
+
+
 def summon_dialogue_pace(screen, mem, phase, kind, actions, digest):
     """Send a summon battle's dialogue A only when a page has stayed for a while.
 
@@ -2342,7 +2355,7 @@ def summon_dialogue_pace(screen, mem, phase, kind, actions, digest):
     if (isinstance(battle, dict) and kind == 'text' and screen.text
             and 'エッグモンスター' in screen.text.replace(' ', '')):
         _summon_scene(mem)
-    if kind == 'text' and _recordless_enemy_summon(screen, mem):
+    if kind == 'text' and (_recordless_enemy_summon(screen, mem) or _king_on_stage(screen, mem)):
         _summon_scene(mem)
     if kind == 'battle':
         # The human panel ends a summon fight that ran without a record. Do not
