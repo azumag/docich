@@ -415,7 +415,8 @@ def fixed_kit(mem, order) -> bool:
     """Whether this order carries exactly the cards written in it.
 
     A chart rule's own order always does. ``bare`` extends that to the
-    mechanical side sorties, which would otherwise take the boss's cards along.
+    mechanical side sorties, which would otherwise take the boss's cards along:
+    ``_bare`` wrote what they may take.
     """
     if not active(mem):
         return False
@@ -507,9 +508,28 @@ def _castle_kit(mem, cards, general, target=None):
     if all((held.get(card) or 0) >= STRONG_CASTLE_KIT.count(card)
            and reference.card_carry_allowed(card, general) for card in STRONG_CASTLE_KIT):
         return list(STRONG_CASTLE_KIT)
-    spare = [card for card in CASTLE_FILLERS if card not in kit and held.get(card)
+    spare = [card for card in CASTLE_FILLERS if card not in kit and (held.get(card) or 0) > 0
              and reference.card_carry_allowed(card, general)]
     return [*kit, *spare[:max(0, CARRY_SLOTS - len(kit))]]
+
+
+# Two egg droppers and the card the first chapters' castle kits share.
+BARE_KIT = ('イッテツーン', 'イッテツーン', ('グリンボー', 'イッテツーン'))
+
+
+def _bare(mem, order):
+    """A side order under ``bare``: none of the boss's cards, only spare ones.
+
+    The switch emptied these kits altogether: アテナ and アルテミス marched on
+    chapter 3's first castles with nothing while 16 イッテツーン stayed in stock,
+    and no boss kit there names it (g1874 2026-12-26 13:46-13:47).
+    """
+    target = order.get('target')
+    if chart.is_boss_castle(target):
+        return order
+    cards = ([] if order.get('purpose') == 'move' or order.get('source_probe') is True
+             else _castle_kit(mem, BARE_KIT, order.get('general'), target))
+    return {**order, 'cards': cards}
 
 
 def _egg_defender(mem, target):
@@ -1169,7 +1189,7 @@ def arrange(mem, candidates, request) -> dict:
     if param(mem, 'chart_only', False):
         rest = [o for o in rest if o.get('purpose') == 'move']
     if param(mem, 'bare', False):
-        rest = [o if chart.is_boss_castle(o.get('target')) else {**o, 'cards': []} for o in rest]
+        rest = [_bare(mem, o) for o in rest]
     else:
         sends, rest = [_filled(mem, o) for o in sends], [_filled(mem, o) for o in rest]
     kings = _king_wave(mem, garrison)
