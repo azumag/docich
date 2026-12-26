@@ -100,3 +100,7 @@ def test_the_departure_takes_the_kit_the_order_was_planned_without(monkeypatch, 
 ])
 def test_other_fights_keep_the_usual_flow_without_the_plan(monkeypatch, carried, over):
     assert rta_battle.entry(*fight(monkeypatch, carried, **over)) is None
+
+
+def test_a_filler_never_comes_out_of_a_reserve_that_is_not_full():
+    assert rta_chart._castle_kit(memory(**{'クースカン': 1, 'グリンボー': 0}), ('グリンボー',), 'アテナ') == []

@@ -550,7 +550,7 @@ def _castle_kit(mem, cards, general, target=None):
     if all((held.get(card) or 0) >= STRONG_CASTLE_KIT.count(card)
            and reference.card_carry_allowed(card, general) for card in STRONG_CASTLE_KIT):
         return list(STRONG_CASTLE_KIT)
-    spare = [card for card in CASTLE_FILLERS if card not in kit and held.get(card)
+    spare = [card for card in CASTLE_FILLERS if card not in kit and (held.get(card) or 0) > 0
              and reference.card_carry_allowed(card, general)]
     return [*kit, *spare[:max(0, CARRY_SLOTS - len(kit))]]
 
