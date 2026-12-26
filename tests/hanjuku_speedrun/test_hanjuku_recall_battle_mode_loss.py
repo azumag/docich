@@ -29,10 +29,12 @@ from docich.hanjuku_speedrun.hanjuku.state.regions import flow as _flow
 
 BATTLE = Screen([], None, '', kind='battle')
 MAP = Screen([], None, '', kind='map', cursor=(80, 90))
+IDENT = {'game': 'hanjuku-speedrun', 'runtime_id': 'recall-test',
+         'generation': 1, 'lease_id': 'lease-test'}
 
 
 def memory(stage='dest', tick=100, **recall):
-    mem = {'chapter': 1, 'tick': tick, '_records': [],
+    mem = {'chapter': 1, 'tick': tick, '_records': [], '_run_identity': dict(IDENT),
            'captured': ['キカンドン', 'ジョンリギ', 'ゴーメン']}
     _flow(mem)['recall'] = {'stage': stage, 'steps': 1, 'target': [139, 113],
                             **recall}
@@ -112,6 +114,51 @@ def test_a_surviving_picker_after_battle_re_drives_from_cleared_receipts(monkeyp
     assert 'battle_return' not in state
     assert mem['y_jump']['step'] == 'RECALL'
     assert mem['y_jumps']['RECALL:target'] == 1     # a fresh count, not 2
+
+
+def test_camp_recheck_unconfirmed_keeps_the_live_recall_for_the_post_battle_picker(monkeypatch):
+    """g1874 2026-12-27 00:25: retreat_recheck_unconfirmed popped the recall
+    jump on an unknown battle foreground; the sortie's Y jump then took over
+    the restored picker and confirmed Venus to the sortie's target しまばら.
+    The live recall owner must survive so the picker is re-driven to its own
+    goal instead."""
+    from docich.hanjuku_speedrun.hanjuku.flows import camp_recheck
+    from docich.hanjuku_speedrun.hanjuku.os_layer.commands import pad
+
+    mem = memory(stage='dest', goal='キカンドン')
+    _flow(mem)['recall'].update(retreat_recheck=True, general='ヴィーナス',
+                                identity=dict(IDENT), chapter=1, recheck_tick=90)
+    mem['y_jump'] = {'step': 'RECALL', 'goal': 'キカンドン', 'target': 'target'}
+    camp_recheck._defer(mem, _flow(mem)['recall'],
+                        '未知前景では帰還menuを選択しない')
+    assert _flow(mem).get('recall') is not None
+    assert _flow(mem)['recall']['battle_return'] is True
+    assert mem['y_jump']['step'] == 'RECALL'
+
+    monkeypatch.setattr(recall_flow, 'castle_roofs', lambda *_a, **_k: [])
+    picker = Screen([], None, '', kind='map_target', marker=(90, 80))
+    assert recall_flow._camp_recall_step(picker, mem, None) == [pad('y')]
+    state = _flow(mem)['recall']
+    assert state['picker_resumed'] is True
+    assert state['goal'] == 'キカンドン'
+
+
+@pytest.mark.parametrize('hero,ally', [(False, 'ヴィーナス'), (True, 'しゅじんこう')])
+def test_own_battle_still_drops_the_recall_jump(hero, ally):
+    from docich.hanjuku_speedrun.hanjuku.flows import camp_recheck
+
+    mem = memory(stage='dest', goal='キカンドン')
+    recall = _flow(mem)['recall']
+    if hero:
+        recall.update(hero=True)
+    else:
+        recall.update(retreat_recheck=True, identity=dict(IDENT), chapter=1,
+                      recheck_tick=90, general='ヴィーナス')
+    mem['y_jump'] = {'step': 'RECALL', 'goal': 'キカンドン', 'target': 'target'}
+    mem['battle'] = {'ally': ally}
+    camp_recheck._defer(mem, recall, '未知前景では帰還menuを選択しない')
+    assert not _flow(mem).get('recall')
+    assert 'y_jump' not in mem
 
 
 def test_a_castle_menu_during_destination_steering_is_mode_loss():
