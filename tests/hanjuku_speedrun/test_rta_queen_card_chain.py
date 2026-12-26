@@ -89,6 +89,23 @@ def test_a_half_read_list_is_never_booked_as_a_missing_card():
     assert 'ブラッキー' in cur['cards_unclassified'] and not cur.get('cards_missing')
 
 
+@pytest.mark.parametrize('before', [[], ['クースカン', 'ゼンマイン']])
+def test_a_card_not_in_the_list_it_was_picked_from_is_not_booked(before):
+    cur = listed(['クースカン', 'ゼンマイン'][:len(before)] or ['クースカン'], before=before)[1]
+    assert not cur.get('cards_used') and cur['card_flow']['card'] == 'ブラッキー'
+
+
+@pytest.mark.parametrize('names,before,empty,spent', [
+    ([], [], False, False), ([], CHAIN[:1], True, True), (['クースカン'], CHAIN, True, False),
+])
+def test_the_empty_notice_counts_only_without_rows(names, before, empty, spent):
+    cur = look('command-box')[1]
+    mem = {'chapter': 1, 'battle': cur, '_records': []}
+    cur['card_flow']['names_at_select'] = list(before)
+    rta_battle.prove_last_card(mem, cur, names, empty)
+    assert (cur.get('cards_used') == ['ブラッキー']) is spent
+
+
 def test_a_card_that_never_fired_is_selected_again():
     actions, cur = listed(CHAIN)
     assert not cur.get('cards_used') and cur['card_flow']['card'] == 'ブラッキー'
