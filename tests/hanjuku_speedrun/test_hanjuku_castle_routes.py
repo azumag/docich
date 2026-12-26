@@ -236,15 +236,12 @@ def test_frontline_arrival_unlocks_the_final_attack_and_other_chapters_stay_unch
         assert routes.allowed({'chapter': chapter}, 'source', 'target')
 
 
-def test_wrong_castle_old_transfer_or_nontransfer_never_confirms_arrival():
+def test_wrong_castle_or_nontransfer_never_confirms_arrival():
     mem = state()
     step = add_transfer(mem, 'アルマムーン', 'コラダイン')
     routes.observed_roster(mem, 'イーピヨル', ['ミュスカデ'])
     assert _world(mem)['sorties'][step]['status'] == 'en_route'
 
-    _world(mem)['sorties'][step]['tick'] = mem['tick'] - routes.SORTIE_BUSY_TICKS
-    routes.observed_roster(mem, 'コラダイン', ['ミュスカデ'])
-    assert _world(mem)['sorties'][step]['status'] == 'en_route'
     _world(mem)['sorties'][step]['tick'] = mem['tick']
     _world(mem)['launched_orders'][step]['purpose'] = 'attack'
     routes.observed_roster(mem, 'コラダイン', ['ミュスカデ'])
@@ -253,6 +250,18 @@ def test_wrong_castle_old_transfer_or_nontransfer_never_confirms_arrival():
     _world(mem)['launched_orders'][step]['target'] = 'グリン'
     routes.observed_roster(mem, 'コラダイン', ['ミュスカデ'])
     assert _world(mem)['sorties'][step]['status'] == 'en_route'
+
+
+def test_a_post_window_listing_confirms_an_en_route_move():
+    """g1874 2026-12-26: an en_route move past the busy window is settled by
+    the arrival probe's live list. Previously only incoming (<400) or overdue
+    moves could be confirmed, so the post-window read missed the arrival."""
+    mem = state()
+    step = add_transfer(mem, 'アルマムーン', 'コラダイン')
+    _world(mem)['sorties'][step]['tick'] = mem['tick'] - routes.SORTIE_BUSY_TICKS
+    routes.observed_roster(mem, 'コラダイン', ['ミュスカデ'])
+    assert _world(mem)['sorties'][step]['status'] == 'arrived'
+    assert mem['_records'][-1]['decision'] == 'sortie_move_arrival_observed'
 
 
 @pytest.mark.parametrize('kind', ['general_list', 'sortie_confirm', 'map_target', 'world_map'])
@@ -403,7 +412,7 @@ def test_a_read_list_closes_the_probe_and_the_stuck_retake_is_replaced():
 
 def test_probe_never_opens_a_castle_whose_list_was_read_after_the_last_dispatch():
     mem, retake = rigua_stall()
-    mem['route_probe_read_tick'] = {'グリン': 66300}     # read after both moves were sent
+    mem['route_probe_read_tick'] = {'グリン': 66600}     # read after both moves left the busy window
     assert routes.unread_dispatches(mem, 'グリン') == []
     assert not routes.probe_due(mem, 'グリン')
     assert orders.next_order(mem) is None or orders.next_order(mem)['step'] != 'I:b59ab6:2'
@@ -411,6 +420,28 @@ def test_probe_never_opens_a_castle_whose_list_was_read_after_the_last_dispatch(
     assert not routes.probe_due({**mem, 'chapter': 2}, 'グリン')
     mem.pop('route_probe_read_tick')
     assert not orders._source_list_open({**retake, 'source_probe': False}, mem)
+
+
+def test_a_list_read_while_the_move_is_still_marching_does_not_clear_the_probe():
+    """g1874 2026-12-26 21:10:56: バビラリー was read 59 s after ヴィーナス
+    left グルーポフ, before she arrived. The read cleared the unread dispatch,
+    the arrival probe never ran again, and the move hit
+    sortie_move_overdue_settled at 21:33:13 (1161 ticks after launch)."""
+    mem = {'chapter': 6, 'tick': 1000, 'captured': ['グルーポフ', 'バビラリー'],
+           'sorties': {'M1': {'source': 'グルーポフ', 'target': 'バビラリー',
+                              'general': 'ヴィーナス', 'purpose': 'move',
+                              'status': 'en_route', 'tick': 1000}},
+           'world': {'launched_orders': {'M1': {
+               'purpose': 'move', 'source': 'グルーポフ', 'target': 'バビラリー',
+               'general': 'ヴィーナス'}}}}
+    routes.observed_roster(mem, 'バビラリー', [])        # early read, nobody there
+    assert mem['route_probe_read_tick']['バビラリー'] == 1000
+    mem['tick'] = 1400                                   # busy window is over
+    assert {step for step, _ in routes.unread_dispatches(mem, 'バビラリー')} == {'M1'}
+    assert routes.arrival_probe_due(mem, 'バビラリー')
+    routes.observed_roster(mem, 'バビラリー', ['ヴィーナス'])
+    assert mem['world']['sorties']['M1']['status'] == 'arrived'
+    assert routes.unread_dispatches(mem, 'バビラリー') == []
 
 
 def victoria_drain():

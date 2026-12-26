@@ -13182,6 +13182,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2391-speedrun-summon-monster-digit-fold",
             "hanjuku-chart-v2392-speedrun-withdrawn-march-settle",
             "hanjuku-chart-v2393-speedrun-withdrawn-march-settle",
+            "hanjuku-chart-v2394-speedrun-arrival-probe-window",
             "hanjuku-chart-v2176-recall-arrival-read",
             "hanjuku-chart-v2175-zero-power-skills",
             "hanjuku-chart-v2159-dark-eggman-melee",

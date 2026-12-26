@@ -963,10 +963,22 @@ def unread_dispatches(mem, castle):
     list is read (g1075 2026-10-29: moves kept going to グリン, recorded
     empty and never reread once each move left the busy window, so the only
     leg to the lost リグア stayed closed with the interim retake waiting).
+
+    A read while a transfer was still inside its busy window cannot prove the
+    general's arrival: they may still be marching (g1874 2026-12-26 21:10:56:
+    バビラリー was read 59 s after ヴィーナス left グルーポフ, before she
+    arrived; the arrival probe never ran again and the move was settled as
+    overdue at 21:33:13). Only a read at or after the window's end covers the
+    dispatch.
     """
     last = (mem.get('route_probe_read_tick') or {}).get(castle)
-    return [(step, sortie) for step, sortie in _moves_into(mem, castle)
-            if last is None or sortie['tick'] > int(last)]
+    out = []
+    for step, sortie in _moves_into(mem, castle):
+        tick = sortie.get('tick')
+        if (last is None or type(tick) is not int
+                or int(last) < tick + SORTIE_BUSY_TICKS):
+            out.append((step, sortie))
+    return out
 
 
 def _reserved_move_target(mem, step, sortie):
@@ -1124,11 +1136,11 @@ def observed_roster(mem, castle, names):
 
 def settle_listed_arrivals(mem, castle, names):
     """End the transfers into ``castle`` whose general its live list shows."""
-    # The busy window bounds "still marching", not arrival evidence: an
-    # overdue move's general standing in this list is arrival observed.
-    overdue = [(step, sortie) for step, sortie in _moves_into(mem, castle)
-               if sortie.get('status') == 'overdue']
-    for step, sortie in [*incoming(mem, castle), *overdue]:
+    # The busy window bounds "still marching", not arrival evidence: a live
+    # list naming the general proves arrival even after the window, when the
+    # move is still 'en_route' waiting for its post-window arrival probe
+    # (g1874 2026-12-26 21:10:56 バビラリー read before ヴィーナス arrived).
+    for step, sortie in _moves_into(mem, castle):
         if sortie.get('general') in names:
             transition_sortie_status(sortie, SortieStatus.ARRIVED,
                                              reason='roster_arrival_observed', strict=True)
