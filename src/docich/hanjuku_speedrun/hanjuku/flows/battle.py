@@ -2138,6 +2138,8 @@ def _open_battle_record(mem, b, field_soldiers, *, identity=None, candidate=None
             and 0.0 <= time.monotonic() - float(opening_b['issued_at']) <= 5.0):
         cur['opening_menu_b_issued_at'] = float(opening_b['issued_at'])
         cur['opening_menu_b_tick'] = int(mem.get('tick') or 0)
+        if opening_b.get('battle_speech') is True:
+            cur['opening_menu_b_speech'] = True
     pending_readthrough = mem.pop('battle_occlusion_readthrough_pending', None)
     if (isinstance(pending_readthrough, dict)
             and pending_readthrough.get('pair') == [b.enemy, b.ally]):
@@ -2379,16 +2381,19 @@ def battle_step(screen: Screen, mem):
                 if (not seeded_opening and not mem.get('opening_menu_b_sent')
                         and rta_battle.opening(mem, b) is None
                         and _opening_b_preempt_wanted(mem, b)):
+                    battle_speech = bool(getattr(screen, 'battle_speech', False))
                     mem['opening_menu_b_sent'] = {
                         'reading': reading,
                         'issued_at': time.monotonic(),
                         'ally_hp': b.ally_hp,
                         'enemy_hp': b.enemy_hp,
+                        'battle_speech': battle_speech,
                     }
                     evaluated_hp = _battle_start_ally_hp(mem, b.ally, b.ally_hp)[0]
                     _record(mem, 'battle_opening_b_preempt', enemy=b.enemy, ally=b.ally,
                             observed_metric={'ally_hp': b.ally_hp, 'enemy_hp': b.enemy_hp,
-                                             'ally_hp_evaluated': evaluated_hp},
+                                             'ally_hp_evaluated': evaluated_hp,
+                                             'battle_speech': battle_speech},
                             reason='開幕1フレーム目の2回一致待ちを保ちつつ、低HP・不利局面のためメニュー開放Bを先行送信する')
                     return [pad('b')]
                 return []

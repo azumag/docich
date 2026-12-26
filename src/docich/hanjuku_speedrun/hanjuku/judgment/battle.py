@@ -546,12 +546,15 @@ def _begin_card_flow(mem, cur, flow, *, source):
     if flow.get('stage') == 'menu':
         raw_b = cur.pop('opening_menu_b_issued_at', None)
         pre_tick = cur.pop('opening_menu_b_tick', None)
+        pre_speech = cur.pop('opening_menu_b_speech', None)
         cur_tick = mem.get('tick') if isinstance(mem, dict) else None
         if (type(raw_b) in (int, float)
                 and 0.0 <= time.monotonic() - float(raw_b) <= 5.0
                 and (pre_tick is None or cur_tick is None or pre_tick == cur_tick)):
             flow.setdefault('menu_open_issued_at', float(raw_b))
             flow['opening_b_reused'] = True
+            if pre_speech is True:
+                flow['speech_after_b'] = True
         else:
             flow.setdefault('menu_open_issued_at', time.monotonic())
     cur['card_flow'] = flow
