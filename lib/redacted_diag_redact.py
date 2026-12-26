@@ -43,13 +43,7 @@ _PATTERNS: list[tuple[str, re.Pattern[str]]] = [
 
 
 def _sub_env_assignment(match: "re.Match[str]") -> str:
-    return f"{match.group(1)}[REDACTED_{_current_label[0]}]"
-
-
-# Small mutable cell so _sub_env_assignment (needed because this pattern keeps
-# the key/operator via a capture group) can see which label is active without
-# changing the public redact_text() signature.
-_current_label = ["SECRET"]
+    return f"{match.group(1)}[REDACTED_SECRET]"
 
 
 def redact_text(text: str) -> str:
@@ -63,7 +57,6 @@ def redact_text(text: str) -> str:
     out = text
     for label, pattern in _PATTERNS:
         if label == "ENV_ASSIGNMENT_SECRET":
-            _current_label[0] = "SECRET"
             out = pattern.sub(_sub_env_assignment, out)
         else:
             out = pattern.sub(f"[REDACTED_{label}]", out)

@@ -98,6 +98,19 @@ class IngestReportTests(unittest.TestCase):
         self.assertEqual(data["expires_at"], 1000 + 3600)
         mode = stat.S_IMODE(spool_path.stat().st_mode)
         self.assertEqual(mode, 0o600)
+        self.assertEqual(stat.S_IMODE(self.spool_dir.stat().st_mode), 0o700)
+
+    def test_rejects_event_id_that_escapes_the_store_filename(self):
+        with self.assertRaises(ValueError):
+            ingest.ingest_report(
+                category="stream_bug_report",
+                user="v",
+                comment="hello",
+                source="twitch",
+                events_dir=self.events_dir,
+                spool_dir=self.spool_dir,
+                event_id="../outside",
+            )
 
     def test_redacted_context_hash_matches_redact_module(self):
         event = ingest.ingest_report(

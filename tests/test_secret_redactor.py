@@ -31,6 +31,10 @@ class SecretRedactorTest(unittest.TestCase):
             "token [REDACTED:TEST_TOKEN] public synthetic-public-value",
         )
 
+    def test_explicit_empty_secret_does_not_destroy_text(self):
+        result = secret_redactor.redact("abc", secrets={"EMPTY_TOKEN": ""})
+        self.assertEqual(result, "abc")
+
     def test_longer_secret_wins_when_values_overlap(self):
         result = secret_redactor.redact(
             "value=abcdefghi",

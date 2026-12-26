@@ -23,6 +23,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import stat
 import sys
 import tempfile
@@ -35,6 +36,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from lib import redacted_diag_redact as redact  # noqa: E402
 
 DEFAULT_TTL_SEC = 24 * 3600  # matches the existing 24h dedup window used elsewhere in this repo
+_EVENT_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 
 
 def _atomic_write_json(path: Path, payload: dict[str, Any], mode: int) -> None:
@@ -75,6 +77,8 @@ def ingest_report(
         now = int(time.time())
     if event_id is None:
         event_id = uuid.uuid4().hex
+    if not isinstance(event_id, str) or not _EVENT_ID_RE.fullmatch(event_id):
+        raise ValueError("event_id must be a bounded filename-safe token")
 
     comment = comment or ""
     user = user or ""
@@ -98,12 +102,17 @@ def ingest_report(
         "ingested_at": now,
         "expires_at": now + int(ttl_sec),
     }
-    restricted_path = Path(spool_dir) / f"{event_id}.json"
-    _atomic_write_json(restricted_path, restricted, 0o600)
+    spool_dir = Path(spool_dir)
+    # Close the restricted directory before the raw report is written. Passing
+    # mode to mkdir also creates a new leaf as 0700 subject only to umask, so
+    # there is no window in which the spool content is group/other-readable.
+    spool_dir.mkdir(parents=True, exist_ok=True, mode=stat.S_IRWXU)
     try:
         os.chmod(spool_dir, stat.S_IRWXU)
     except OSError:
         pass
+    restricted_path = spool_dir / f"{event_id}.json"
+    _atomic_write_json(restricted_path, restricted, 0o600)
 
     return event
 
