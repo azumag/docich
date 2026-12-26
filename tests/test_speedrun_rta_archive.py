@@ -237,6 +237,7 @@ class _Server:
     def __init__(self):
         self.state = _ServerState()
         self.httpd = ThreadingHTTPServer(('127.0.0.1', 0), _Handler)
+        self.httpd.daemon_threads = False
         self.httpd.state = self.state
         self.thread = threading.Thread(target=self.httpd.serve_forever,
                                         daemon=True)

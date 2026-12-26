@@ -71,6 +71,7 @@ def served(tmp_path):
         ("127.0.0.1", 0),
         view.handler_for(state, "g4-view", generation=4, lease_id=lease),
     )
+    server.daemon_threads = False
     worker = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05})
     worker.start()
     try:
@@ -125,6 +126,7 @@ def test_view_fails_closed_on_a_corrupt_ledger(tmp_path):
         ("127.0.0.1", 0),
         view.handler_for(state, "g4-view", generation=4, lease_id=lease),
     )
+    server.daemon_threads = False
     worker = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05})
     worker.start()
     try:
