@@ -157,7 +157,7 @@ docich_poll_sleep() {
 	while [ "$_remaining" -gt 0 ]; do
 		_DOCICH_POLL_TICKER_SEQ=$(( ${_DOCICH_POLL_TICKER_SEQ:-0} + 1 ))
 		_tick_ok=0
-		if printf '%s\n' "$_DOCICH_POLL_TICKER_SEQ" >&"$_request_fd" 2>/dev/null; then
+		if printf '%s\n' "$_DOCICH_POLL_TICKER_SEQ" >&"$_request_fd"; then
 			while IFS= read -r -u "$_tick_fd" _line 2>/dev/null; do
 				# A response can be stale when a trapped signal interrupted an
 				# earlier read. Its number is lower than the current request;
