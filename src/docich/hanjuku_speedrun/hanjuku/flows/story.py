@@ -12,7 +12,7 @@ early A can land on a choice.
 """
 from __future__ import annotations
 
-from docich.hanjuku_speedrun.hanjuku.os_layer.commands import FPS
+from docich.hanjuku_speedrun.hanjuku.os_layer.commands import BATTLE_TEXT_HOLD_A_FRAMES, FPS, hold_a
 from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
 
 PHASES = frozenset({'concert', 'event', 'dialogue'})
@@ -105,4 +105,12 @@ def step(screen, mem, phase, kind, actions, *, guarded=False, frame=None):
         return None
     if actions and not (len(actions) == 1 and actions[0].get('buttons') == ['a']):
         return None
+    if (mem.get('story_scene') == 'boss' and phase != 'concert'
+            and (mem.get('chapter') == 4 or _boss_hp(mem) is None)):
+        # The stage is over and the hall is drawn: its command box opens by
+        # itself, and a burst sent into the dark picked こうげき in every king
+        # fight (g1874 2026-12-26 17:04:07 キッシュ 26 HP -> 13). Elsewhere the
+        # boss still talks there: one held A turns a page and never confirms
+        # the box after it.
+        return None if mem.get('chapter') == 4 or kind != 'text' else [hold_a(BATTLE_TEXT_HOLD_A_FRAMES)]
     return _burst()

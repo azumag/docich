@@ -106,3 +106,29 @@ def test_a_hand_without_the_tv_still_stops_the_burst(name):
     screen = parse(frame)
     assert screen.hand is not None
     assert story.step(screen, dict(CURTAIN), 'dialogue', 'text', [], frame=frame) is None
+
+
+@pytest.mark.parametrize('hp', [None, 1])
+def test_the_burst_ends_with_the_stage_before_a_king(hp):
+    # g1874 2026-12-26 17:04:07: キッシュ lost half her HP to a こうげき nobody chose.
+    mem = {'chapter': 4, **({'boss_hp_seen': {'castle': '四季王城(北東)', 'hp': hp}} if hp else {})}
+    story.step(PAGE, mem, 'event', 'boss_attack_started', A)
+    stage, hall = (read_png(FIXTURES / f'g1874-king-{name}.png') for name in ('stage-last-page', 'hall-before-box'))
+    turned, _ = decide(stage, {'phase': 'concert', 'policy': copy.deepcopy(mem)})
+    assert sum(a.get('buttons') == ['a'] for a in turned) == story.TAPS
+    mem['story_scene'] = 'boss'
+    assert story.step(PAGE, mem, 'event', 'unknown', []) is None
+    assert story.step(PAGE, mem, 'dialogue', 'text', A) is None
+    # Without a record the king's name on the stage already stops the A in the dark.
+    state = {'phase': 'concert', 'policy': {'chapter': 4}}
+    for frame in (stage, hall, hall):
+        actions, state = decide(frame, state)
+    assert actions == []
+
+
+def test_another_boss_talking_in_his_hall_gets_one_held_press():
+    mem = {'chapter': 6}
+    story.step(PAGE, mem, 'event', 'boss_attack_started', A)
+    held = story.step(PAGE, mem, 'dialogue', 'text', A)
+    assert len(held) == 1 and held[0]['hold_ms'] >= 500
+    assert story.step(PAGE, mem, 'event', 'unknown', []) is None
