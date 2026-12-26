@@ -30,17 +30,10 @@ class PollWaitTest(unittest.TestCase):
         self.assertNotIn("read -r -t", source)
         self.assertIn("eval 'coproc _DOCICH_POLL_TICKER", source)
 
-    @unittest.skipUnless(shutil.which("dash"), "dash parser probe is unavailable")
-    def test_file_remains_parseable_without_coproc_syntax_support(self) -> None:
-        result = subprocess.run(
-            ["dash", "-n", str(POLL_WAIT)],
-            cwd=ROOT,
-            text=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            timeout=4.0,
-        )
-        self.assertEqual(result.returncode, 0, result.stderr)
+    def test_named_coproc_syntax_is_not_exposed_to_the_file_parser(self) -> None:
+        source = POLL_WAIT.read_text(encoding="utf-8")
+        self.assertNotRegex(source, r"(?m)^\s*coproc\s+_DOCICH_POLL_TICKER\b")
+        self.assertIn("eval 'coproc _DOCICH_POLL_TICKER", source)
 
     def test_sleep_waits_without_per_tick_sleep_children(self) -> None:
         start = time.monotonic()

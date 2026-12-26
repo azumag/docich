@@ -93,6 +93,7 @@ if ! source "$SOREN_ROOT/eloop_lib.sh"; then
 	exit 78
 fi
 source "$_COMMENT_DOCICH_ROOT/lib/poll_wait.sh" 2>/dev/null || source "$SOREN_ROOT/lib/poll_wait.sh" 2>/dev/null || docich_poll_sleep() { sleep "${1:-1}" 2>/dev/null || true; }
+declare -F docich_poll_trap >/dev/null 2>&1 || docich_poll_trap() { "$@"; }
 # docich#4144: change-gated reload helpers; without them reload every tick as before.
 declare -F docich_reload_due >/dev/null 2>&1 || docich_reload_due() { return 0; }
 declare -F docich_reload_mark >/dev/null 2>&1 || docich_reload_mark() { return 0; }
@@ -196,9 +197,9 @@ _reload_runtime() {
 	fi
 }
 trap '_cleanup' EXIT
-trap '_handle_signal' INT TERM
-trap '_request_reload HUP' HUP
-trap '_request_reload USR1' USR1
+trap 'docich_poll_trap _handle_signal' INT TERM
+trap 'docich_poll_trap _request_reload HUP' HUP
+trap 'docich_poll_trap _request_reload USR1' USR1
 
 # --- 多重起動防止 ---
 if [ -f "$PID_FILE" ]; then

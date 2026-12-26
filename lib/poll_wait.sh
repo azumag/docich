@@ -25,6 +25,7 @@
 #   - docich_poll_wait_open      idempotently open the private ticker
 #   - docich_poll_sleep <secs>   wait ~<secs> seconds (>=1), never fails,
 #                                no child per ordinary one-second slice
+#   - docich_poll_trap <fn>...   run a signal handler safely around that wait
 #   - docich_poll_interval ...   validate a configured loop interval (>=1s)
 #
 # When coproc/perl/python are unavailable, the helpers degrade to `sleep`, so
@@ -36,6 +37,8 @@ _DOCICH_POLL_TICKER_OWNER=""
 _DOCICH_POLL_TICKER_READ_FD=""
 _DOCICH_POLL_TICKER_WRITE_FD=""
 _DOCICH_POLL_TICKER_PID=""
+_DOCICH_POLL_IN_READ=""
+_DOCICH_POLL_DEFERRED=()
 
 _docich_poll_close_ticker() {
 	case "$_DOCICH_POLL_TICKER_READ_FD" in '' | *[!0-9]*) ;; *)
@@ -66,6 +69,32 @@ _docich_poll_ticker_alive() {
 		case "$state" in Z | X | x) return 1 ;; esac
 	fi
 	return 0
+}
+
+_docich_poll_run_deferred() {
+	local _deferred
+	while [ "${#_DOCICH_POLL_DEFERRED[@]}" -gt 0 ]; do
+		_deferred="${_DOCICH_POLL_DEFERRED[0]}"
+		_DOCICH_POLL_DEFERRED=("${_DOCICH_POLL_DEFERRED[@]:1}")
+		eval "$_deferred"
+	done
+}
+
+# docich_poll_trap <command> [args...]   use as: trap 'docich_poll_trap fn TERM' TERM
+#
+# A trapped signal interrupts the plain read used for the ticker wait. Keep the
+# trap itself trivial while that read is active, then run the real handler as
+# soon as read returns. This preserves the deferred-handler contract used by
+# resident workers without reintroducing bash's read -t timeout longjmp path.
+# Outside the read, the handler runs immediately.
+docich_poll_trap() {
+	if [ -n "$_DOCICH_POLL_IN_READ" ]; then
+		local _quoted
+		printf -v _quoted '%q ' "$@"
+		_DOCICH_POLL_DEFERRED+=("$_quoted")
+		return 0
+	fi
+	"$@"
 }
 
 docich_poll_wait_open() {
@@ -178,6 +207,7 @@ docich_poll_sleep() {
 		_tick_ok=0
 		# shellcheck disable=SC2261 # coproc fds are above stderr; write failures are handled as EOF.
 		if { printf '%s\n' "$_DOCICH_POLL_TICKER_SEQ" >&"$_request_fd"; } 2>/dev/null; then
+			_DOCICH_POLL_IN_READ=1
 			while IFS= read -r -u "$_tick_fd" _line 2>/dev/null; do
 				# A response can be stale when a trapped signal interrupted an
 				# earlier read. Its number is lower than the current request;
@@ -187,6 +217,8 @@ docich_poll_sleep() {
 					break
 				fi
 			done
+			_DOCICH_POLL_IN_READ=""
+			_docich_poll_run_deferred
 		fi
 		if [ "$_tick_ok" -eq 1 ]; then
 			_remaining=$((_remaining - 1))

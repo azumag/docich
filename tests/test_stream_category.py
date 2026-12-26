@@ -396,6 +396,17 @@ class TestRunningView(StreamCategoryTestBase):
         self.assertTrue(helper.is_file(), "pinned soviet_now lacks the public title helper")
         (self.soren / "lib").mkdir(exist_ok=True)
         shutil.copyfile(helper, self.soren / "lib" / "stream_title_public.py")
+        # The pinned helper is a fail-closed delegation shim (ADR 0006): it
+        # needs docich_queue_helper.py beside it and a readable canonical
+        # target under DOCICH_ROOT/lib/. Mirror both like the deployed VM.
+        queue_helper = Path(__file__).resolve().parents[1] / "games/soviet_now/lib/docich_queue_helper.py"
+        self.assertTrue(queue_helper.is_file(), "pinned soviet_now lacks the delegation resolver")
+        shutil.copyfile(queue_helper, self.soren / "lib" / "docich_queue_helper.py")
+        canonical = Path(__file__).resolve().parents[1] / "lib" / "stream_title_public.py"
+        self.assertTrue(canonical.is_file(), "docich canonical title helper missing")
+        docich_root = self.root / "docich-root"
+        (docich_root / "lib").mkdir(parents=True)
+        shutil.copyfile(canonical, docich_root / "lib" / "stream_title_public.py")
         stub_dir = self.root / "stub-bin"
         stub_dir.mkdir()
         result = self.root / "patch.json"
@@ -421,6 +432,7 @@ class TestRunningView(StreamCategoryTestBase):
             "TWITCH_GAME_TOKEN": "test-only", "TWITCH_BROADCASTER_ID": "test-only",
             "STREAM_GAME_STRATEGY": "PRIVATE-OLD-STRATEGY", "TEST_PATCH": str(result),
             "OPS_BRIEF_FILE": str(self.root / "private-brief"),
+            "DOCICH_ROOT": str(docich_root),
         }
         (self.root / "private-brief").write_text("- PRIVATE-OPS-BRIEF\n")
         for game in ("nethack", "sorengame", "hanjuku-hero", "paper-view"):
