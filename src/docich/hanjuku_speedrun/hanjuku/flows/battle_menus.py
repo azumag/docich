@@ -3094,23 +3094,32 @@ def _carried_card_left(mem, cur):
     return left[0] if left else None
 
 
-def _egg_lost_lethal_card(mem, cur, enemy_hp):
+def _egg_lost_lethal_card(mem, cur, enemy_hp, enemy_name=None):
     """A carried card that finishes a two-digit enemy after our egg falls."""
     if (not isinstance(mem, dict) or not isinstance(cur, dict)
             or cur.get('ally_egg_lost') is not True
-            or type(enemy_hp) is not int or not 10 <= enemy_hp <= 99):
+            or type(enemy_hp) is not int or not 10 <= enemy_hp <= 99
+            or cur.get('side') != 'attack' or cur.get('event_duel')
+            or not _card_usable_here(cur)
+            or not retreat_allowed_general(cur.get('ally'))
+            or _boss_battle(cur)):
+        return None
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    if not rta_chart.enabled():
+        return None
+    if enemy_name is not None and enemy_name != cur.get('enemy'):
         return None
     cards = list(_carried_cards_for_reopen(mem, cur) or ())
     if not cards:
         return None
     # The egg battle flag can stay latched on the first general panel after
     # the egg falls; the enemy is a general again, so judge that panel.
-    probe = {**cur, 'enemy_hp': enemy_hp, 'egg_battle': False}
+    probe = {**cur, 'enemy_hp': enemy_hp, 'egg_battle': False,
+             'card_summon_observed': False, 'enemy_summon_observed': False}
     probe_mem = {**mem, 'egg_battle': False}
     for card in cards:
         gate = _card_damage_gate(probe_mem, probe, card, listed_cards=cards)
-        if (gate.get('allowed')
-                and gate.get('role') in ('single_card_lethal', 'egg_capture_lethal')):
+        if gate.get('allowed') and gate.get('role') == 'single_card_lethal':
             return card
     return None
 
@@ -3118,9 +3127,13 @@ def _egg_lost_lethal_card(mem, cur, enemy_hp):
 def _note_egg_lost_retreat(mem, cur, enemy_rows):
     hp = (enemy_rows[0].hp if len(enemy_rows) == 1
           and type(enemy_rows[0].hp) is int else None)
+    name = (enemy_rows[0].name if len(enemy_rows) == 1
+            and isinstance(getattr(enemy_rows[0], 'name', None), str) else None)
+    boss = _boss_battle(cur) or _summon_boss_fight(mem, cur, enemy_rows)
+    lethal = (None if boss
+              else _egg_lost_lethal_card(mem, cur, hp, name))
     return note_egg_lost_retreat(
-        mem, cur, enemy_rows,
-        lethal_card=_egg_lost_lethal_card(mem, cur, hp) is not None)
+        cur, enemy_rows, lethal_card=lethal is not None)
 
 
 def _card_row_grey(screen, ticks) -> bool:
@@ -3433,11 +3446,18 @@ def battle_menu_step(screen: Screen, mem):
         return [pad('a')]
     # owner 2026-11-26: 自城（防御戦）では切り札を使えない。きりふだ行を開いて
     # 失敗するより、そのまま こうげき / おくのて の判断へ進める。
-    if (not flow and _card_usable_here(cur) and cur.get('egg_battle')
-            and 'きりふだ' in screen.text):
-        lethal = (None if _boss_battle(cur)
-                  else _egg_lost_lethal_card(mem, cur, cur.get('enemy_hp')))
-        rare = None if lethal else _available_rare_tactic(mem, cur)
+    enemy_rows_now = [r for r in getattr(screen, 'egg_rows', ()) or ()
+                      if getattr(r, 'side', None) == 'enemy']
+    screen_hp = (enemy_rows_now[0].hp if len(enemy_rows_now) == 1
+                 and type(enemy_rows_now[0].hp) is int else cur.get('enemy_hp'))
+    screen_name = (enemy_rows_now[0].name if len(enemy_rows_now) == 1
+                   and isinstance(enemy_rows_now[0].name, str) else None)
+    lethal = (None if _boss_battle(cur)
+              else _egg_lost_lethal_card(mem, cur, screen_hp, screen_name))
+    if (not flow and _card_usable_here(cur) and 'きりふだ' in screen.text
+            and (cur.get('egg_battle') or lethal)):
+        rare = None if lethal else (_available_rare_tactic(mem, cur)
+                                    if cur.get('egg_battle') else None)
         # docich#5600 (owner 2026-11-25: 資源は使い切る): a carried, usable
         # card is worth opening even without a rare tactic. Leaving it unopened
         # while attacking melee is the card_miss signal the audit files.
@@ -6171,6 +6191,12 @@ def egg_battle_step(screen: Screen, mem):
                           or r.name == 'ダークエッグマン')
                           and type(r.hp) is int and r.hp > 0)]
     boss_fight = _summon_boss_fight(mem, battle, enemy_rows)
+    lethal_card = (None if boss_fight or not general_reading
+                   else _egg_lost_lethal_card(
+                       mem, battle,
+                       enemy_rows[0].hp if len(enemy_rows) == 1
+                       and type(enemy_rows[0].hp) is int else None,
+                       enemy_rows[0].name if len(enemy_rows) == 1 else None))
     if general_reading and _note_egg_lost_retreat(mem, battle, enemy_rows):
         retreat = _hero_retreat_menu(screen, mem, battle)
         if retreat is not None:
@@ -6366,6 +6392,11 @@ def egg_battle_step(screen: Screen, mem):
     if resummon_last_resort and mem.get('egg_action') == 'use_egg':
         _arm_egg_resummon_last_resort(mem, battle, resummon_block)
     action = mem.get('egg_action', 'use_egg')
+    if lethal_card:
+        action = 'attack'
+        mem['egg_action'] = 'attack'
+        if isinstance(battle.get('independent'), dict):
+            battle['independent']['action'] = 'attack'
     if empty_egg or (action == 'use_egg' and 'たまごをつかう' not in screen.text):
         # A spent egg greys the row out and drops it from OCR (mirrors
         # battle_menu_step's きりふだ/たいきゃく fallback); chasing a label
@@ -6583,6 +6614,9 @@ def egg_battle_step(screen: Screen, mem):
         finishing = _boss_finishing_cards(mem, battle)
         cards_left = (cards_before_egg
                       or [*finishing, *(card for card in cards_left if card not in finishing)])
+        if lethal_card and lethal_card in cards_left:
+            cards_left = [lethal_card, *(card for card in cards_left
+                                         if card != lethal_card)]
         # D1/D2: 台帳回復と有界プローブはスクロールゲートの前に行う。
         _probe_pads, cards_left = _boss_kit_unknown_probe(
             screen, mem, battle, cards_left=cards_left, empty_egg=empty_egg,

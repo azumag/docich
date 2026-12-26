@@ -23,8 +23,8 @@ def _chart_on(monkeypatch):
     monkeypatch.setenv('DOCICH_HANJUKU_RTA_CHART', '1')
 
 
-def note(cur, rows, mem=None):
-    return retreat.note_egg_lost_retreat(mem or {'chapter': 1}, cur, rows)
+def note(cur, rows, mem=None, *, lethal_card=False):
+    return retreat.note_egg_lost_retreat(cur, rows, lethal_card=lethal_card)
 
 
 def _fight(**now):
@@ -230,9 +230,10 @@ def test_two_digit_enemy_finishable_by_card_uses_the_card_before_retreat():
         'cards_selected': [], 'cards_missing': [], 'cards_unclassified': [],
         'ally_egg_lost': True, 'ally_egg_lost_tick': 7, 'card_evidence_version': 1,
         'enemy_soldiers': 0, 'card_soldiers_current': True,
+        'card_summon_observed': True,
     }
     mem = {'chapter': 8, 'tick': 10, 'card_stock': {'ミックミー': 1}, '_records': []}
-    row = type('Row', (), {'hp': 60})()
+    row = type('Row', (), {'hp': 60, 'name': 'キャロット'})()
     assert battle_menus._egg_lost_lethal_card(mem, cur, 60) == 'ミックミー'
     assert not battle_menus._note_egg_lost_retreat(mem, cur, [row])
     assert not retreat.egg_lost_retreat(cur)
@@ -240,6 +241,55 @@ def test_two_digit_enemy_finishable_by_card_uses_the_card_before_retreat():
     cur['enemy_soldiers'] = 6
     assert battle_menus._egg_lost_lethal_card(mem, cur, 60) is None
     assert battle_menus._note_egg_lost_retreat(mem, cur, [row])
+
+
+def test_lethal_card_is_rejected_for_boss_defense_event_duel_and_monster_rows():
+    cur = {
+        'ally': 'ヴィーナス', 'enemy': 'キャロット', 'ally_hp': 50, 'enemy_hp': 60,
+        'start_ally_hp': 82, 'start_enemy_hp': 60, 'side': 'attack', 'step': 'A:x',
+        'castle': 'ひめじ', 'planned_cards': ['ミックミー'], 'cards_used': [],
+        'cards_selected': [], 'cards_missing': [], 'cards_unclassified': [],
+        'ally_egg_lost': True, 'ally_egg_lost_tick': 7, 'card_evidence_version': 1,
+        'enemy_soldiers': 0, 'card_soldiers_current': True,
+    }
+    mem = {'chapter': 8, 'tick': 10, 'card_stock': {'ミックミー': 1}, '_records': []}
+    row = type('Row', (), {'hp': 60, 'name': 'キャロット'})()
+    assert battle_menus._egg_lost_lethal_card(mem, cur, 60, 'さすらいマンボー') is None
+    for changes in ({'side': 'defense'}, {'event_duel': True}):
+        probe = {**cur, **changes}
+        assert battle_menus._egg_lost_lethal_card(mem, probe, 60, probe['enemy']) is None
+        assert battle_menus._note_egg_lost_retreat(mem, probe, [row]) is False
+    for changes in ({'enemy': 'クイーン', 'entry_evidence': 'measured_boss_entry'},
+                    {'enemy': 'クイーン', 'castle': 'ボス'}):
+        probe = {**cur, **changes}
+        assert battle_menus._egg_lost_lethal_card(mem, probe, 60, probe['enemy']) is None
+        assert battle_menus._note_egg_lost_retreat(mem, probe, [row]) is True
+    assert battle_menus._egg_lost_lethal_card(mem, cur, 60, 'キャロット') == 'ミックミー'
+
+
+def test_lethal_card_hp_boundaries_and_mock_battle():
+    cur = {
+        'ally': 'ヴィーナス', 'enemy': 'キャロット', 'ally_hp': 50, 'enemy_hp': 60,
+        'start_ally_hp': 82, 'start_enemy_hp': 60, 'side': 'attack', 'step': 'A:x',
+        'castle': 'ひめじ', 'planned_cards': ['ミックミー'], 'cards_used': [],
+        'cards_selected': [], 'cards_missing': [], 'cards_unclassified': [],
+        'ally_egg_lost': True, 'ally_egg_lost_tick': 7, 'card_evidence_version': 1,
+        'enemy_soldiers': 0, 'card_soldiers_current': True,
+    }
+    mem = {'chapter': 8, 'tick': 10, 'card_stock': {'ミックミー': 1}, '_records': []}
+    row = type('Row', (), {'hp': 10, 'name': 'キャロット'})()
+    assert battle_menus._egg_lost_lethal_card(mem, cur, 9, 'キャロット') is None
+    assert battle_menus._egg_lost_lethal_card(mem, cur, 10, 'キャロット') == 'ミックミー'
+    assert battle_menus._egg_lost_lethal_card(mem, cur, 99, 'キャロット') is None
+    assert battle_menus._egg_lost_lethal_card(mem, cur, 100, 'キャロット') is None
+    assert battle_menus._note_egg_lost_retreat(mem, cur, [row]) is False  # HP 10 lethal
+    row.hp = 99
+    assert battle_menus._note_egg_lost_retreat(mem, cur, [row]) is True   # not lethal -> retreat
+    row.hp = 9
+    assert battle_menus._note_egg_lost_retreat(mem, cur, [row]) is False  # single digit attack
+    mock = {**cur, 'enemy': 'だいじん', 'ally': 'どうし',
+            'start_ally_hp': 90, 'start_enemy_hp': 90, 'step': None}
+    assert retreat.note_egg_lost_retreat(mock, [type('Row', (), {'hp': 60})()]) is False
 
 
 def test_battle_menu_opens_the_lethal_card_for_a_two_digit_enemy():
@@ -261,6 +311,7 @@ def test_battle_menu_opens_the_lethal_card_for_a_two_digit_enemy():
         'cards_unclassified': [], 'ally_egg_summoned': True,
         'ally_egg_lost': True, 'ally_egg_lost_tick': 7, 'egg_battle': True,
         'enemy_soldiers': 0, 'card_soldiers_current': True,
+        'card_summon_observed': True,
         'card_evidence_version': 1,
     }
     mem = {'chapter': 8, 'tick': 10, 'battle': battle,
@@ -269,3 +320,34 @@ def test_battle_menu_opens_the_lethal_card_for_a_two_digit_enemy():
     assert not retreat.egg_lost_retreat(battle)
     assert (battle.get('card_flow') or {}).get('card') == 'ミックミー'
     assert actions and actions[0].get('buttons') == ['down']
+
+
+@pytest.mark.parametrize('egg_battle', [False, True])
+def test_battle_menu_opens_lethal_card_even_after_egg_battle_flag_clears(egg_battle):
+    from docich.hanjuku_speedrun.hanjuku.os_layer.screen import EggRow, Screen
+    from docich.hanjuku_speedrun.hanjuku_font import TextLine
+    labels = ('たまごをつかう', 'きりふだ', 'たいきゃく')
+    rows = [TextLine(175 + 16 * i, ((160, label),)) for i, label in enumerate(labels)]
+    screen = Screen(lines=rows, hand=(138, 169, 156, 181),
+                    text=''.join(labels), kind='battle_menu')
+    screen.egg_rows = [
+        EggRow('ヴィーナス', 50, 'ally', 16),
+        EggRow('キャロット', 60, 'enemy', 80),
+    ]
+    battle = {
+        'ally': 'ヴィーナス', 'enemy': 'キャロット', 'ally_hp': 50, 'enemy_hp': 60,
+        'start_ally_hp': 82, 'start_enemy_hp': 60, 'castle': 'ひめじ',
+        'side': 'attack', 'step': 'A:x', 'planned_cards': ['ミックミー'],
+        'cards_used': [], 'cards_selected': [], 'cards_missing': [],
+        'cards_unclassified': [], 'ally_egg_summoned': True,
+        'ally_egg_lost': True, 'ally_egg_lost_tick': 7, 'egg_battle': egg_battle,
+        'card_summon_observed': True,
+        'enemy_soldiers': 0, 'card_soldiers_current': True,
+        'card_evidence_version': 1,
+    }
+    mem = {'chapter': 8, 'tick': 10, 'battle': battle,
+           'card_stock': {'ミックミー': 1}, '_records': []}
+    actions = battle_menus.battle_menu_step(screen, mem)
+    assert not retreat.egg_lost_retreat(battle)
+    assert (battle.get('card_flow') or {}).get('card') == 'ミックミー'
+    assert actions

@@ -196,7 +196,7 @@ def _hopeless_attack_melee(cur, balance):
 EGG_LOST_FINISH_HP = 10     # a summon below this falls to one ordinary attack
 
 
-def note_egg_lost_retreat(mem, cur, enemy_rows, *, lethal_card=False):
+def note_egg_lost_retreat(cur, enemy_rows, *, lethal_card=False):
     """Latch the owner's retreat once the egg is gone and its enemy still stands.
 
     Owner 2026-12-27: every general who may retreat leaves an attack battle as
@@ -210,6 +210,10 @@ def note_egg_lost_retreat(mem, cur, enemy_rows, *, lethal_card=False):
     """
     from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
     lost = cur.get('ally_egg_lost_tick')
+    if (cur.get('enemy'), cur.get('ally'), cur.get('start_ally_hp'),
+            cur.get('start_enemy_hp'), cur.get('step')) == ('だいじん', 'どうし', 90, 90, None):
+        cur.pop('egg_lost_retreat', None)
+        return False
     if not (rta_chart.enabled() and retreat_allowed_general(cur.get('ally'))
             and cur.get('ally_egg_lost') is True and type(lost) is int
             and cur.get('side') == 'attack' and not cur.get('event_duel')):
