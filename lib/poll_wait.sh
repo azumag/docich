@@ -15,6 +15,7 @@
 # Contract:
 #   - docich_poll_wait_open      idempotently open the private wait descriptor
 #   - docich_poll_sleep <secs>   wait ~<secs> seconds (>=1), never fails, no child
+#   - docich_poll_trap <fn>...   run a signal handler safely around that wait
 #   - docich_poll_interval ...   validate a configured loop interval (>=1s)
 #
 # When the builtin path is not available (no mkfifo, unusable descriptor, or a
@@ -29,6 +30,8 @@
 
 _DOCICH_POLL_WAIT_FD="${DOCICH_POLL_WAIT_FD:-8}"
 _DOCICH_POLL_WAIT_READY=""
+_DOCICH_POLL_IN_READ=""
+_DOCICH_POLL_DEFERRED=()
 
 docich_poll_wait_open() {
 	[ -n "$_DOCICH_POLL_WAIT_READY" ] && return 0
@@ -104,12 +107,37 @@ docich_poll_sleep() {
 		return 0
 	fi
 
-	local _remaining="$secs" _dummy
+	local _remaining="$secs" _dummy _deferred
 	while [ "$_remaining" -gt 0 ]; do
+		_DOCICH_POLL_IN_READ=1
 		read -r -t 1 -u "$_DOCICH_POLL_WAIT_FD" _dummy 2>/dev/null || true
+		_DOCICH_POLL_IN_READ=""
+		while [ "${#_DOCICH_POLL_DEFERRED[@]}" -gt 0 ]; do
+			_deferred="${_DOCICH_POLL_DEFERRED[0]}"
+			_DOCICH_POLL_DEFERRED=("${_DOCICH_POLL_DEFERRED[@]:1}")
+			eval "$_deferred"
+		done
 		_remaining=$((_remaining - 1))
 	done
 	return 0
+}
+
+# docich_poll_trap <command> [args...]   use as: trap 'docich_poll_trap fn TERM' TERM
+#
+# bash 5.2 runs traps inside `read -t` with the read timer still armed. If the
+# handler then does a command substitution after the timer expired, bash aborts
+# with "longjmp causes uninitialized stack frame" (docich#8266). Every deploy
+# that signalled a waiting worker could hit this, and cleanup never finished.
+# Queue the handler while the read is active and run it when the read returns
+# (at most 1 second later). Outside the read, the handler runs immediately.
+docich_poll_trap() {
+	if [ -n "$_DOCICH_POLL_IN_READ" ]; then
+		local _quoted
+		printf -v _quoted '%q ' "$@"
+		_DOCICH_POLL_DEFERRED+=("$_quoted")
+		return 0
+	fi
+	"$@"
 }
 
 # --- change-gated runtime reload (docich#4144) -------------------------------

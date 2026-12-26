@@ -59,6 +59,7 @@ def test_event_merchant_initializes_current_month_plan_exits_once_then_declines(
     assert 'event_merchant' not in mem['shop']  # 退出後は通常商人へ解放する
     exit_records = [r for r in mem['_records'] if r['decision'] == 'shop_list_exit']
     assert exit_records[-1]['observed_metric']['reason'] == 'nothing_planned'
+    assert exit_records[-1]['observed_metric']['gold'] == 0
     assert mem['event_merchant_done'] == '1-5'
 
     actions = P.yes_no_step(merchant_prompt(gold=0), mem)
