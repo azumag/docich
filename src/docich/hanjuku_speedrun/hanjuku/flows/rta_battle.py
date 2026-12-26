@@ -25,7 +25,8 @@ OPENING_TAPS = 6                # one exchange before a card chain
 END_TAPS = 8
 IDLE_MS = 500
 CARD_TRIES = 2
-EFFECT_A_FRAMES, EFFECT_B_FRAMES = 20, 60
+EFFECT_HOLD_FRAMES = 300        # when the box cannot be watched; the effect took 246
+EFFECT_B_FRAMES = 60
 COVERED_LOOKS = 2
 PROVING_LOOKS = 3
 STALL_LOOKS = 15                 # about 13 s; a whole measured fight takes 10-14 s
@@ -134,18 +135,20 @@ def chain_goes_on(mem, cur):
 
 
 def effect_hold():
-    """A hurries the effect, then B is down when the fight returns.
+    """A and B stay down together until the command box is open.
 
-    2026-12-26 12:33 and 12:40: クイーン used her egg 2 s after ブラッキー, twice.
-    The A held through the end of the effect and the look after it cost the
-    time the command box needed.
+    A hurries the effect (246 frames instead of 492) and B, held as the fight
+    returns, opens the box 12-18 frames later. Neither confirms a row or closes
+    the box while it stays down. With A alone the box never opened, and a second
+    without input between two holds cost up to three (replays, 2026-12-26):
+    クイーン used her egg in 8 of 8 fights with A 0.3 s then B 1 s, 2 looks in.
     """
-    return [pad('a', EFFECT_A_FRAMES), pad('b', EFFECT_B_FRAMES)]
+    return [{**pad('a', EFFECT_HOLD_FRAMES), 'buttons': ['a', 'b'], 'until': 'command'}]
 
 
 def covered_panel(mem, cur):
     """B for a fight whose HP panel is covered right after the effect, or None."""
-    if (not chain_goes_on(mem, cur) or cur['card_flow'].get('announce_ticks', 0) < 2
+    if (not chain_goes_on(mem, cur) or cur['card_flow'].get('announce_ticks', 0) < 1
             or cur['card_flow'].get('covered_looks', 0) >= COVERED_LOOKS):
         return None
     cur['card_flow']['covered_looks'] = cur['card_flow'].get('covered_looks', 0) + 1
