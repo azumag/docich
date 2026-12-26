@@ -425,6 +425,110 @@ def _reference_set(sys_tmp, candidates, include_cmdline=False):
     return referenced
 
 
+def summarize_tsuitate_work_gate(sys_tmp, owner_uid, now=None):
+    """Aggregate why top-level tsuitate work entries fail the reclaim gate.
+
+    The result is fixed-shape and identity-free: counts and gate names only,
+    never paths.  It is a pre-reference explanation, so the authoritative
+    process-reference scan remains required before any deletion.
+    """
+    import time
+
+    now = time.time() if now is None else now
+    result = {
+        "scan_complete": True,
+        "reference_gate": "required",
+        "idle_seconds": TSUITATE_WORK_IDLE_SECONDS,
+        "seen_count": 0,
+        "pre_reference_candidate_count": 0,
+        "reject_type_count": 0,
+        "reject_owner_count": 0,
+        "reject_git_present_count": 0,
+        "reject_hardlink_count": 0,
+        "reject_not_idle_count": 0,
+        "reject_scan_incomplete_count": 0,
+    }
+    try:
+        sys_tmp = _canonical_sys_tmp(sys_tmp)
+    except ScanIncomplete:
+        result["scan_complete"] = False
+        result["reject_scan_incomplete_count"] += 1
+        return result
+
+    budget = [0]
+    try:
+        entries_iter = os.scandir(sys_tmp)
+    except OSError:
+        result["scan_complete"] = False
+        result["reject_scan_incomplete_count"] += 1
+        return result
+
+    def scan_incomplete():
+        result["reject_scan_incomplete_count"] += 1
+        result["scan_complete"] = False
+
+    try:
+        with entries_iter:
+            top_level = 0
+            for entry in entries_iter:
+                top_level += 1
+                if top_level > MAX_TOP_LEVEL_ENTRIES:
+                    scan_incomplete()
+                    break
+                _scan_entry(budget)
+                if not TSUITATE_WORK_RE.fullmatch(entry.name):
+                    continue
+                result["seen_count"] += 1
+                path = Path(entry.path)
+                try:
+                    info = entry.stat(follow_symlinks=False)
+                except FileNotFoundError:
+                    continue
+                except OSError:
+                    scan_incomplete()
+                    continue
+                if stat.S_ISLNK(info.st_mode) or not (
+                        stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode)):
+                    result["reject_type_count"] += 1
+                    continue
+                try:
+                    owned = _owned_candidate(path, owner_uid)
+                except ScanIncomplete:
+                    scan_incomplete()
+                    continue
+                if not owned:
+                    result["reject_owner_count"] += 1
+                    continue
+                if stat.S_ISDIR(info.st_mode):
+                    try:
+                        has_git = _lstat(path / ".git") is not None
+                    except ScanIncomplete:
+                        scan_incomplete()
+                        continue
+                    if has_git:
+                        result["reject_git_present_count"] += 1
+                        continue
+                elif info.st_nlink != 1:
+                    result["reject_hardlink_count"] += 1
+                    continue
+                try:
+                    idle = _idle_candidate(
+                        path, now, budget,
+                        _candidate_idle_seconds(sys_tmp, os.path.realpath(path)))
+                except ScanIncomplete:
+                    scan_incomplete()
+                    continue
+                if idle:
+                    result["pre_reference_candidate_count"] += 1
+                else:
+                    result["reject_not_idle_count"] += 1
+    except OSError:
+        scan_incomplete()
+    except ScanIncomplete:
+        scan_incomplete()
+    return result
+
+
 def scan_refs(sys_tmp, paths):
     sys_tmp, candidates = _validated_candidates(sys_tmp, paths)
     return sorted(_reference_set(sys_tmp, candidates))

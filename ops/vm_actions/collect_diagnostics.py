@@ -3473,6 +3473,56 @@ def _scan_sys_tmp_reclaim_precandidates(
     return result
 
 
+_TSUITATE_GATE_COUNT_KEYS = (
+    "seen_count",
+    "pre_reference_candidate_count",
+    "reject_type_count",
+    "reject_owner_count",
+    "reject_git_present_count",
+    "reject_hardlink_count",
+    "reject_not_idle_count",
+    "reject_scan_incomplete_count",
+)
+
+
+def _scan_sys_tmp_tsuitate_reclaim_gate(path, *, now=None, owner_uid=None):
+    """Fixed-shape explanation for tsuitate work entries missing from reclaim.
+
+    This is deliberately a pre-reference projection: it explains scanner-side
+    ownership, checkout, hardlink and idle rejections, while the final live
+    process-reference gate remains owner-only deletion authority. Only fixed
+    counts ever leave the scan; paths and file names stay in memory.
+    """
+    result = {"scan_complete": False, "reference_gate": "required"}
+    scanner = _load_sys_tmp_test_artifact_scanner()
+    if scanner is None:
+        return result
+    uid = os.geteuid() if owner_uid is None else int(owner_uid)
+    try:
+        raw = scanner.summarize_tsuitate_work_gate(str(path), uid, now=now)
+    except Exception:
+        return result
+    if not isinstance(raw, dict) or raw.get("reference_gate") != "required":
+        return result
+    out = {
+        "scan_complete": raw.get("scan_complete") is True,
+        "reference_gate": "required",
+    }
+    idle_seconds = raw.get("idle_seconds")
+    if type(idle_seconds) is int and 0 < idle_seconds <= 31 * 86400:
+        out["idle_seconds"] = idle_seconds
+    else:
+        out["scan_complete"] = False
+    for key in _TSUITATE_GATE_COUNT_KEYS:
+        value = raw.get(key)
+        if type(value) is int and 0 <= value <= 1_000_000:
+            if value:
+                out[key] = value
+        else:
+            out["scan_complete"] = False
+    return out
+
+
 # Case A of azumag/docich#2735: dry-run evidence only. A top-level /tmp entry is
 # counted as a reclaim candidate when every gate passes; nothing is read for
 # write, deleted or changed here. Deletion is a separate, later decision.
@@ -4194,6 +4244,7 @@ def _collect_storage_breakdown(
         sys_tmp, max_entries=max_entries, proc_root=sys_tmp_proc_root)
     sys_tmp_reclaim_precandidates = _scan_sys_tmp_reclaim_precandidates(
         sys_tmp, max_entries=max_entries)
+    sys_tmp_tsuitate_reclaim_gate = _scan_sys_tmp_tsuitate_reclaim_gate(sys_tmp)
 
     breakdown = {
         "version": 2,
@@ -4287,6 +4338,11 @@ def _collect_storage_breakdown(
     if (sys_tmp_reclaim_precandidates.get("scan_complete") is not True
             or sys_tmp_reclaim_precandidates.get("count", 0)):
         breakdown["sys_tmp_reclaim_precandidates"] = sys_tmp_reclaim_precandidates
+    # Sparse like the pre-candidate scan: emit nothing while no reviewed
+    # tsuitate work entry exists, but keep scanner ambiguity visible.
+    if (sys_tmp_tsuitate_reclaim_gate.get("scan_complete") is not True
+            or sys_tmp_tsuitate_reclaim_gate.get("seen_count", 0)):
+        breakdown["sys_tmp_tsuitate_reclaim_gate"] = sys_tmp_tsuitate_reclaim_gate
     return breakdown
 
 
