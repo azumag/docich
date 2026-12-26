@@ -162,6 +162,8 @@ _filter_unread_jiji_blocks() { cat; }
 _news_title_key() { printf '%s' "$1"; }
 _news_url_hash_for_title_meta() { :; }
 _run_opencode_jiji_research() { echo research >>research.log; echo "AIの調査結果"; }
+_fetch_google_headlines() { :; }
+_append_jiji_breaking_archive() { python3 "$ELOOP_LIB_DIR/lib/jiji_breaking_archive.py" "$@"; }
 _radio_generate_and_play() {
 	cp "$1" prompt.txt; shift 5; printf '%s' "$1" >selected.txt
 	printf '%s' "$RADIO_QUALITY_SOURCE_MATERIAL" >quality.txt
