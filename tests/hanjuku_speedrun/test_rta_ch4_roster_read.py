@@ -81,5 +81,6 @@ def test_with_nobody_else_to_send_one_guard_beside_the_hero_is_enough():
     garrison = {**ALONE, 'ビクトリア': ['どうし', 'ゼウス', 'ラズベリー']}
     assert len(rta_chart._king_wave(mem, garrison)) == 1
     assert rta_chart._king_wave(mem, {**garrison, 'ビクトリア': ['どうし', 'ゼウス']}) == []
+    mem['world']['general_location_unknown'] = []
     wave = rta_chart._king_wave(mem, {**garrison, 'マラコビア': ['ポセイドン', 'リースリング']})
     assert [order['source'] for order in wave] == ['マラコビア']          # somebody else can: two stay as before
