@@ -151,7 +151,10 @@ _ensure_single_owner() {
 }
 _start_pid_heartbeat() {
 	(
-		while true; do
+		# $$ stays the worker PID in this subshell. Exit once the worker dies: an
+		# orphan has the worker's cmdline, so the supervisor would adopt it and
+		# never restart the real worker (2026-12-26: 74 min without replies).
+		while kill -0 "$$" 2>/dev/null; do
 			echo $$ >"$PID_FILE" 2>/dev/null || true
 			# #970: refresh the pid file without forking `/bin/sleep` every
 			# interval; docich_poll_sleep waits the same wall-clock slice
