@@ -9,10 +9,12 @@ from __future__ import annotations
 from docich.hanjuku_speedrun import hanjuku_chart as chart, hanjuku_reference as reference
 from docich.hanjuku_speedrun.hanjuku.os_layer.readers import _fold_skill
 from docich.hanjuku_speedrun.hanjuku.os_layer.world import NAME
+from docich.hanjuku_speedrun.hanjuku_egg_reference import GENERAL_EGGS, HARMLESS_EGG_HOLDERS
 
 
 TRADE_WEAK_MAX_HP = 50          # owner 2026-10-11: weak generals may be traded away
 TRADE_WEAK_MAX_COMBAT = 10
+TRADE_EGG_HOLDER_EXCEPTIONS = HARMLESS_EGG_HOLDERS  # owner 2026-12-27: egg holders are kept except Brownie
 
 
 def trade_accept_weak(mem, name):
@@ -21,15 +23,37 @@ def trade_accept_weak(mem, name):
     Owner (2026-10-11): 花いちもんめは強い将軍と弱い将軍が交換されがちなので、
     強い将軍が指定された時は断る / 弱い将軍なら受ける. Strength is the static
     gcgx shogun.html row (max HP, 戦闘). An unread or unknown name declines.
+    Owner (2026-12-27): an egg-holding general is not traded away, except
+    Brownie. The static gcgx egg-owner bit is decisive because a spent or
+    broken egg is still the general's egg; a current observation only adds an
+    acquired egg for a general the static table does not know as an owner.
     """
     from docich.hanjuku_speedrun.hanjuku_reference import general_strength
+    from docich.hanjuku_speedrun.hanjuku.state import egg_memory
     chart_generals = {o.get('general') for o in chart.all_orders(mem.get('chapter') or 0)}
     stats = general_strength(name)
+    rec = egg_memory.record(mem, name) if name else None
+    observed_present = bool(isinstance(rec, dict) and rec.get('present'))
+    observed_broken = bool(isinstance(rec, dict) and rec.get('broken'))
+    observed_egg = observed_present or observed_broken
+    initial_egg = bool(name and (GENERAL_EGGS.get(name) or (False,))[0])
+    legacy_kind = (mem.get('egg_types') or {}).get(name) if name else None
+    legacy_egg = (rec is None and isinstance(legacy_kind, str)
+                  and bool(legacy_kind.strip()) and legacy_kind.strip() != '－')
+    egg_holder = initial_egg or observed_egg or legacy_egg
     evidence = {'general': name, 'stats': list(stats[:2]) if stats else None,
-                'max_hp_limit': TRADE_WEAK_MAX_HP, 'combat_limit': TRADE_WEAK_MAX_COMBAT}
+                'max_hp_limit': TRADE_WEAK_MAX_HP, 'combat_limit': TRADE_WEAK_MAX_COMBAT,
+                'egg_holder': egg_holder, 'initial_egg_holder': initial_egg,
+                'observed_egg_present': observed_present,
+                'observed_egg_broken': observed_broken,
+                'observed_egg_holder': observed_egg, 'legacy_egg_type': legacy_egg,
+                'egg_holder_exception': name in TRADE_EGG_HOLDER_EXCEPTIONS}
     if not name or name == NAME or name in chart_generals or stats is None:
         evidence['rule'] = ('unread' if not name else 'hero' if name == NAME
                             else 'chart_general' if name in chart_generals else 'unknown')
+        return False, evidence
+    if egg_holder and name not in TRADE_EGG_HOLDER_EXCEPTIONS:
+        evidence['rule'] = 'egg_holder'
         return False, evidence
     weak = stats[0] < TRADE_WEAK_MAX_HP and stats[1] < TRADE_WEAK_MAX_COMBAT
     evidence['rule'] = 'weak' if weak else 'strong'
