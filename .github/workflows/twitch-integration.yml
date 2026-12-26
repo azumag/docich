@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - 'twitch_polls.sh'
+      - 'twitch_clip.sh'
+      - 'tests/test_twitch_clip_delivery.py'
       - 'lib/curl_secure.sh'
       - 'tests/test_twitch_polls.sh'
       - '.github/workflows/twitch-integration.yml'
@@ -11,6 +13,8 @@ on:
     branches: [main]
     paths:
       - 'twitch_polls.sh'
+      - 'twitch_clip.sh'
+      - 'tests/test_twitch_clip_delivery.py'
       - 'lib/curl_secure.sh'
       - 'tests/test_twitch_polls.sh'
       - '.github/workflows/twitch-integration.yml'
@@ -29,5 +33,6 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
-      - run: bash -n twitch_polls.sh lib/curl_secure.sh tests/test_twitch_polls.sh
+      - run: bash -n twitch_polls.sh twitch_clip.sh lib/curl_secure.sh tests/test_twitch_polls.sh
       - run: bash tests/test_twitch_polls.sh
+      - run: python -m unittest tests.test_twitch_clip_delivery
