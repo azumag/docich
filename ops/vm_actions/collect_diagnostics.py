@@ -974,12 +974,41 @@ def _deadline_history_fixed_number(record, key, limit=1000.0):
     return round(float(number), 4)
 
 
+SOREN_DEADLINE_REASON_TAG_RE = re.compile(r"\A[A-Z0-9_]{1,80}\Z")
+SOREN_DEADLINE_MERGE_GRADES = frozenset({"NO", "FAR", "NEAR", "DIRECT"})
+
+
+def _deadline_history_reason_tags(value):
+    """Project only the reviewed token shape of structured strategy reason tags.
+
+    Tags are algorithmic classification tokens, not user/model prose.  Unknown or
+    malformed values are omitted rather than projected as free-form text.
+    """
+    if not isinstance(value, dict):
+        return None
+    main = value.get("main")
+    aux = value.get("aux")
+    if not isinstance(main, str) or not SOREN_DEADLINE_REASON_TAG_RE.fullmatch(main):
+        return None
+    if not isinstance(aux, list) or len(aux) > 16:
+        return None
+    if any(not isinstance(tag, str) or not SOREN_DEADLINE_REASON_TAG_RE.fullmatch(tag) for tag in aux):
+        return None
+    if len(main) + sum(len(tag) for tag in aux) > 240:
+        return None
+    # Digit transport uses A-J as its cipher alphabet, so normalized lowercase
+    # tags survive the encode/decode round trip without colliding with digits.
+    return {"main": main.lower(), "aux": [tag.lower() for tag in aux]}
+
+
 def _deadline_history_decision_context(record):
     """Fixed numeric/boolean decision inputs from one raw history row.
 
     The raw row, reason text, trace details, piece ids, paths, and filenames are
     never projected. Missing fields are simply absent because older history rows
-    predate parts of the instrumentation.
+    predate parts of the instrumentation. Structured reason tags are projected
+    only after strict controlled-token validation; the rendered free-form reason
+    string remains excluded.
     """
     out = {}
     if not isinstance(record, dict):
@@ -992,6 +1021,32 @@ def _deadline_history_decision_context(record):
         number = _deadline_history_fixed_number(record, key)
         if number is not None:
             out[key] = number
+    for key in (
+            "deadline_candidate_count",
+            "deadline_safe_candidate_count",
+            "deadline_clean_candidate_count",
+            "reactor_reactive_pairs",
+            "danger_piece_count"):
+        number = record.get(key)
+        if type(number) is int and 0 <= number <= 1000000:
+            out[key] = number
+    for key in (
+            "deadline_crossed",
+            "merge_available",
+            "decision_crosses_deadline",
+            "decision_strategy_deadline_risk",
+            "decision_merge_result_crosses_deadline",
+            "danger_merge_available",
+            "danger_direct_merge_available"):
+        value = record.get(key)
+        if type(value) is bool:
+            out[key] = value
+    grade = record.get("best_merge_grade")
+    if grade in SOREN_DEADLINE_MERGE_GRADES:
+        out["best_merge_grade"] = grade.lower()
+    tags = _deadline_history_reason_tags(record.get("reason_tags"))
+    if tags is not None:
+        out["reason_tags"] = tags
     settle = record.get("settle")
     if isinstance(settle, dict):
         fast_drop = settle.get("fast_drop")

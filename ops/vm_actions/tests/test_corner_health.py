@@ -83,6 +83,20 @@ def deadline_incident_document():
             "settle_awake": 3,
             "settle_max_speed": 42.125,
             "merge_opportunity_outcome": "selected",
+            "deadline_candidate_count": 146,
+            "deadline_safe_candidate_count": 89,
+            "deadline_clean_candidate_count": 89,
+            "reactor_reactive_pairs": 4,
+            "danger_piece_count": 2,
+            "deadline_crossed": True,
+            "merge_available": False,
+            "best_merge_grade": "direct",
+            "decision_crosses_deadline": True,
+            "decision_strategy_deadline_risk": True,
+            "decision_merge_result_crosses_deadline": False,
+            "danger_merge_available": False,
+            "danger_direct_merge_available": False,
+            "reason_tags": {"main": "height_control", "aux": ["no_merge", "crossing"]},
             "actual_new_piece": {"type": 11, "x": -3.0, "y": 2.43, "r": 0.982, "top_y": 3.412},
             "chosen_estimate": {"x": -3.0, "landing_y": 2.43, "top_y": 3.412, "support_index": 0},
             "best_lower_alternative": {"x": -2.0, "landing_y": -4.8, "top_y": -3.8, "support_index": 0},
@@ -296,6 +310,10 @@ class AssessTests(unittest.TestCase):
         self.assertEqual(incident["piece_fields"], ["index", "type", "x", "y", "r"])
         self.assertEqual(incident["chosen_estimate"]["support_index"], 0)
         self.assertEqual(incident["decision_had_safety_override"], True)
+        self.assertEqual(incident["deadline_clean_candidate_count"], 89)
+        self.assertEqual(incident["decision_crosses_deadline"], True)
+        self.assertEqual(incident["best_merge_grade"], "direct")
+        self.assertEqual(incident["reason_tags"], {"main": "height_control", "aux": ["no_merge", "crossing"]})
         self.assertEqual(incident["prev_pieces"], [[0, 13, -2.15, 2.67, 1.566]])
         self.assertNotIn("created_at", incident)
         self.assertLess(len(snapshot["deadline_incident"]), health.DEADLINE_RENDER_MAX_CHARS)
@@ -303,6 +321,13 @@ class AssessTests(unittest.TestCase):
             snapshot["deadline_audit_status"],
             "present=yes readable=yes tracked=1 tail_lines=1 projection=ok scan=ok/30s incident=present render=ok",
         )
+
+        invalid_tags = deadline_incident_document()
+        invalid_tags["diagnostics"]["soren_deadline_audit"]["latest_incident"]["reason_tags"]["aux"] = ["free form text"]
+        invalid_snapshot = health.assess(invalid_tags)["snapshot"]
+        self.assertNotIn("deadline_incident", invalid_snapshot)
+        self.assertIn("render=invalid_or_oversize", invalid_snapshot["deadline_audit_status"])
+        self.assertNotIn("free form text", json.dumps(invalid_snapshot))
 
         document["diagnostics"]["soren_deadline_audit"]["latest_incident"]["skipped_unusable_records"] = 1
         snapshot = health.assess(document)["snapshot"]

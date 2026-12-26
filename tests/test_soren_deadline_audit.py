@@ -529,6 +529,20 @@ def test_diagnostics_backfills_safety_override_from_history_merge_trace(tmp_path
         'decision_top_y_after_drop': 3.2,
         'decision_motion_margin': 0.125,
         'decision_wall_hang_top_y': 3.52,
+        'deadline_candidate_count': 146,
+        'deadline_safe_candidate_count': 89,
+        'deadline_clean_candidate_count': 89,
+        'reactor_reactive_pairs': 4,
+        'danger_piece_count': 2,
+        'deadline_crossed': True,
+        'merge_available': False,
+        'best_merge_grade': 'NO',
+        'decision_crosses_deadline': True,
+        'decision_strategy_deadline_risk': True,
+        'decision_merge_result_crosses_deadline': False,
+        'danger_merge_available': False,
+        'danger_direct_merge_available': False,
+        'reason_tags': {'main': 'HEIGHT_CONTROL', 'aux': ['NO_MERGE', 'CROSSING']},
         'settle': {'fast_drop': True, 'awake': 3, 'max_speed': 42.125},
         'merge_opportunity_trace': {
             'from_reason': 'RUNTIME_DEADLINE_SAFETY_OVERRIDE original',
@@ -545,6 +559,21 @@ def test_diagnostics_backfills_safety_override_from_history_merge_trace(tmp_path
     assert incident['decision_top_y_after_drop'] == 3.2
     assert incident['decision_motion_margin'] == 0.125
     assert incident['decision_wall_hang_top_y'] == 3.52
+    assert incident['deadline_candidate_count'] == 146
+    assert incident['deadline_safe_candidate_count'] == 89
+    assert incident['deadline_clean_candidate_count'] == 89
+    assert incident['reactor_reactive_pairs'] == 4
+    assert incident['danger_piece_count'] == 2
+    assert incident['deadline_crossed'] is True
+    assert incident['merge_available'] is False
+    assert incident['best_merge_grade'] == 'no'
+    assert incident['decision_crosses_deadline'] is True
+    assert incident['decision_strategy_deadline_risk'] is True
+    assert incident['decision_merge_result_crosses_deadline'] is False
+    assert incident['danger_merge_available'] is False
+    assert incident['danger_direct_merge_available'] is False
+    assert incident['reason_tags'] == {'main': 'height_control', 'aux': ['no_merge', 'crossing']}
+    assert 'decision_reason' not in incident
     assert incident['settle_fast_drop'] is True
     assert incident['settle_awake'] == 3
     assert incident['settle_max_speed'] == 42.125
@@ -555,6 +584,38 @@ def test_diagnostics_backfills_safety_override_from_history_merge_trace(tmp_path
     assert 'MERGE_POLICY_REDIRECT' not in rendered
     assert '20261226' not in rendered
     assert str(tmp_path) not in rendered
+
+
+def test_deadline_history_context_projects_fixed_enforcement_shape_only():
+    root = Path(__file__).resolve().parents[1]
+    collector_path = root / 'ops/vm_actions/collect_diagnostics.py'
+    spec = importlib.util.spec_from_file_location('collect_diagnostics', collector_path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    context = module._deadline_history_decision_context({
+        'decision_reason': 'HEIGHT_CONTROL_NO_MERGE',
+        'reason_tags': {'main': 'HEIGHT_CONTROL', 'aux': ['NO_MERGE']},
+        'deadline_candidate_count': 146,
+        'deadline_safe_candidate_count': 89,
+        'deadline_clean_candidate_count': 89,
+        'decision_crosses_deadline': True,
+        'decision_strategy_deadline_risk': True,
+        'merge_available': False,
+        'best_merge_grade': 'DIRECT',
+    })
+    assert context['reason_tags'] == {'main': 'height_control', 'aux': ['no_merge']}
+    assert context['deadline_clean_candidate_count'] == 89
+    assert context['decision_crosses_deadline'] is True
+    assert context['best_merge_grade'] == 'direct'
+    assert 'decision_reason' not in context
+
+    invalid = module._deadline_history_decision_context({
+        'reason_tags': {'main': 'HEIGHT_CONTROL', 'aux': ['free form text']},
+        'best_merge_grade': 'UNKNOWN',
+    })
+    assert 'reason_tags' not in invalid
+    assert 'best_merge_grade' not in invalid
 
 
 def test_diagnostics_history_rescan_can_prove_no_safety_override(tmp_path):
