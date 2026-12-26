@@ -2343,10 +2343,20 @@ def _hero_hub_move(mem, owned, garrison, busy, hub, home, existing_moves=()):
                         castle=home)
         return None        # every owned castle's proven roster places him outside them
 
-    unavailable = set(busy) | set(_world(mem).get('general_location_unknown') or ())
+    unknown = set(_world(mem).get('general_location_unknown') or ())
+    unavailable = set(busy) | unknown
     if NAME in busy:
         return hold('計画競合', '主人公が他の指示で行軍中のため主人公のハブ移動を保留する')
     available = set(source_roster) - unavailable
+    # Kept egg generals never march; they stay in the source castle and count
+    # as the residents left behind when the hero leaves (owner 2026-12-27:
+    # chapter 8 leaves a one-person castle). ``busy`` includes them so no
+    # sortie takes them, but excluding them from the guard made a hero with
+    # only kept companions wait in あるまむーん (g1874 第8話 5-4:
+    # どうし・バゲット・ショコラ, おかざき=バタール, 守備不足 available=1).
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    kept_staying = {g for g in source_roster if g not in unknown and rta_chart.kept(g)}
+    standing = available | kept_staying
     target_hop = routes.transfer_hop(mem, source, hub, owned)
     chapter = mem.get('chapter') or 0
     sequence_move = (chapter in routes.HERO_GUARD_CHAPTERS
@@ -2358,11 +2368,12 @@ def _hero_hub_move(mem, owned, garrison, busy, hub, home, existing_moves=()):
     # 残留数は章ごとの source_keep（主人公在城/不明の本城は3、それ以外は基本1）。
     # 本城→ハブシーケンスでは、発進済み護衛が空けた人数を足し合わせて
     # 「本城有効 + 発進確認済み護衛 >= 4」を継続条件にする。
-    effective_available = len(available) + (confirmed_count if sequence_move else 0)
+    effective_available = len(standing) + (confirmed_count if sequence_move else 0)
     if effective_available <= _hero_move_source_keep(mem, source):
         return hold('守備不足',
                     '移動元に残すべき将軍を残せないため主人公のハブ移動を保留する',
-                    source=source, available=len(available),
+                    source=source, available=len(standing),
+                    kept_staying=len(kept_staying),
                     confirmed_escorts=confirmed_count)
 
     sequence_escort_possible = False
