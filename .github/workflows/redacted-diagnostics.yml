@@ -4,12 +4,14 @@ on:
   pull_request:
     paths:
       - 'lib/redacted_diag_*.py'
+      - 'diagnostics_runner.sh'
       - 'tests/test_redacted_diag*'
       - '.github/workflows/redacted-diagnostics.yml'
   push:
     branches: [main]
     paths:
       - 'lib/redacted_diag_*.py'
+      - 'diagnostics_runner.sh'
       - 'tests/test_redacted_diag*'
       - '.github/workflows/redacted-diagnostics.yml'
 
@@ -34,3 +36,5 @@ jobs:
           tests.test_redacted_diag_spool_gc
           tests.test_redacted_diag_report_schema
       - run: bash tests/test_redacted_diag_collector_broker.sh
+      - run: bash -n diagnostics_runner.sh
+      - run: bash tests/test_redacted_diag_runner_sandbox.sh
