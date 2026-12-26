@@ -12929,6 +12929,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2343-speedrun-command-box-first-look",
             "hanjuku-chart-v2344-speedrun-idle-boss-phase",
             "hanjuku-chart-v2345-speedrun-unfought-loss",
+            "hanjuku-chart-v2346-speedrun-story-puppet",
             "hanjuku-chart-v2176-recall-arrival-read",
             "hanjuku-chart-v2175-zero-power-skills",
             "hanjuku-chart-v2159-dark-eggman-melee",

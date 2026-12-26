@@ -1,9 +1,13 @@
 """Story pages are turned in bursts only where nothing can be asked."""
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from docich.hanjuku_speedrun.hanjuku.flows import story
+from docich.hanjuku_speedrun.hanjuku.orchestrator import decide
+from docich.hanjuku_speedrun.hanjuku_pixels import read_png
+from docich.hanjuku_speedrun.hanjuku_screen import parse
 
 A = [{'type': 'pad', 'buttons': ['a'], 'hold_ms': 1000}]
 B = [{'type': 'pad', 'buttons': ['b'], 'hold_ms': 67}]
@@ -76,3 +80,28 @@ def test_the_first_line_of_the_fight_ends_the_boss_speech():
     line = SimpleNamespace(hand=None, text='ラズベリー の こうげき！')
     assert story.step(line, mem, 'dialogue', 'text', A) is None
     assert story.step(PAGE, mem, 'dialogue', 'unknown', []) is None
+
+
+FIXTURES = Path(__file__).parents[1] / 'fixtures/hanjuku'
+CURTAIN = {'chapter': 2, 'story_scene': 'boss', 'chapter_transition_pending': True}
+
+
+@pytest.mark.parametrize('name', ['g1874-story-tv-puppet-lamp', 'g1874-story-tv-puppet-bye'])
+def test_the_puppet_on_the_tv_is_not_a_cursor(name):
+    # g1874 2026-12-26 13:41:04-13:41:37: four pages of the chapter's end took 33 s.
+    frame = read_png(FIXTURES / f'{name}.png').resized()
+    screen = parse(frame)
+    assert screen.kind == 'text' and screen.hand is not None and not screen.menu_rows
+    actions, _ = decide(frame, {'phase': 'dialogue', 'policy': dict(CURTAIN)})
+    assert sum(a.get('buttons') == ['a'] for a in actions) == story.TAPS
+
+
+@pytest.mark.parametrize('hand, text, rows', [
+    ((122, 33, 142, 46), 'しゅつげき', []),                  # a camp list whose rows were not read
+    ((146, 33, 164, 46), 'セーブ1', []),                    # the load screen
+    ((120, 93, 135, 104), 'セーブしますか？', []),
+    ((120, 93, 135, 104), 'はい いいえ', ['はい']),
+])
+def test_a_hand_that_may_choose_still_stops_the_burst(hand, text, rows):
+    screen = SimpleNamespace(hand=hand, text=text, menu_rows=rows)
+    assert story.step(screen, dict(CURTAIN), 'dialogue', 'text', []) is None
