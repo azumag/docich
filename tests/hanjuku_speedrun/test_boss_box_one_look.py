@@ -51,3 +51,17 @@ def test_a_card_just_played_is_checked_at_the_first_look():
 def test_the_egg_is_chosen_in_one_look():
     presses, _ = _presses('white-egg', _policy('キッシュ', ally_hp=13, start_ally_hp=26))
     assert presses == ['down', 'down', 'a']
+
+
+def test_a_blind_walk_to_an_unread_egg_row_does_not_send_the_a(monkeypatch):
+    from docich.hanjuku_speedrun.hanjuku.flows import battle_menus
+
+    def blind(screen, mem):
+        stage = int(mem.get('egg_menu_stage') or 0)
+        mem['egg_menu_stage'] = stage + 1
+        return [battle_menus.pad('down' if stage < 2 else 'a')]
+    monkeypatch.setattr(battle_menus, 'egg_battle_step', blind)
+    policy = _policy('キッシュ', ally_hp=13, start_ally_hp=26)
+    policy['egg_menu_stage'] = 1
+    presses, mem = _presses('white-egg', policy)
+    assert presses == ['down'] and mem['egg_menu_stage'] == 2

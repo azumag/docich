@@ -1781,7 +1781,7 @@ def _settle_marches_to_fallen_kings(mem):
                                  reason='king_already_down', strict=True)
         _queue_overdue_location_recheck(mem, sortie)
         _drop_spent_sortie_attempt(mem, step)
-        if general in rta_chart.marches(mem):
+        if (rta_chart.marches(mem).get(general) or {}).get('target') == target:
             mem['rta_marches'] = {g: march for g, march in rta_chart.marches(mem).items() if g != general}
         (_world(mem).get('launched_orders') or {}).pop(step, None)
         _plan_region(mem).setdefault('orders', {})[step] = 'done'

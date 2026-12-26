@@ -3190,7 +3190,8 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
         actions=battle_menus_flow.egg_battle_menu_pending_step(screen,mem)
     elif kind=='egg_battle_menu' or (mem.get('egg_battle') and kind=='text'):
         menu_moves, actions = [], battle_menus_flow.egg_battle_step(screen, mem)
-        if kind == 'egg_battle_menu':
+        # A blind walk to an unread egg row counts one step per look.
+        if kind == 'egg_battle_menu' and not mem.get('egg_menu_stage'):
             menu_moves, actions = battle_menus_flow.chain_confirm(
                 battle_menus_flow.egg_battle_step, screen, mem, actions)
     elif kind=='okunote_menu':

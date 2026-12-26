@@ -4323,7 +4323,8 @@ def _next_card_on_open_list(mem, cur, names) -> bool:
     first of them, about 8 s for every card of a king fight.
     """
     from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
-    if not rta_chart.enabled() or not _boss_battle(cur) or cur.get('card_flow') is not None:
+    if (not rta_chart.enabled() or not _boss_battle(cur) or cur.get('card_flow') is not None
+            or _boss_egg_priority_pending(mem, cur)):       # エンジェリン gave the egg back
         return False
     left = _summon_card_open_candidates(cur, _carried_cards_with_reconcile(mem, cur))
     card = next((c for c in [*_boss_finishing_cards(mem, cur), *left] if c in names), None)
