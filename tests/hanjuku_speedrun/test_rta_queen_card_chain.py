@@ -96,7 +96,8 @@ def test_a_card_not_in_the_list_it_was_picked_from_is_not_booked(before):
 
 
 @pytest.mark.parametrize('names,before,empty,spent', [
-    ([], [], False, False), ([], CHAIN[:1], True, True), (['クースカン'], CHAIN, True, False),
+    ([], [], False, False), ([], [], True, False), ([], CHAIN[1:2], True, False),
+    ([], CHAIN[:1], True, True), (['クースカン'], CHAIN, True, False),
 ])
 def test_the_empty_notice_counts_only_without_rows(names, before, empty, spent):
     cur = look('command-box')[1]
