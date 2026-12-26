@@ -41,15 +41,20 @@ twitch_cmd_authorize "tempo" "111" "true" && ng "tempo must deny while transport
 
 # 5) spoofed 表示名 / badge文字列を直接authorizeに渡しても関係ない
 #    (authorizeはis_mod_or_broadcasterのbool以外、表示名を一切見ない)
+twitch_cmd_authorize "audio_repair" "111" "false" && ng "audio_repair must deny for non-mod even if badges text says operator elsewhere" || ok
 
 # 6) 認証済みtransport (#38完了後の想定) では、正しいroleとstable user-idがあれば許可、
 #    無ければ拒否する。stream_start は廃止済みOBS backend integration撤去後はregistryにも残さない。
 TWITCH_TRANSPORT_AUTHENTICATED=1
+twitch_cmd_authorize "audio_repair" "111" "true" && ok || ng "audio_repair allow once transport authenticated + operator"
+twitch_cmd_authorize "audio_repair" "111" "false" && ng "audio_repair deny once transport authenticated but not operator" || ok
+twitch_cmd_authorize "audio_repair" "" "true" && ng "audio_repair deny without stable user-id even if authenticated" || ok
 TWITCH_TRANSPORT_AUTHENTICATED=0
 
 # 7) audit ログに全決定が記録される
 [ -s "$TWITCH_CMD_AUDIT_LOG" ] && ok || ng "audit log written"
 grep -q "cmd=no_such_command" "$TWITCH_CMD_AUDIT_LOG" && ok || ng "audit log contains deny for unregistered command"
+grep -q "cmd=audio_repair" "$TWITCH_CMD_AUDIT_LOG" && ok || ng "audit log contains audio_repair decisions"
 
 # 8) rate limit ヘルパー
 cd_file="$WORK/cooldown"
