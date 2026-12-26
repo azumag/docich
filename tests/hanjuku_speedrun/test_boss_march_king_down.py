@@ -38,3 +38,10 @@ def test_other_marches_keep_going(monkeypatch, switch, extra):
     mem = _memory(**extra)
     O._settle_marches_to_fallen_kings(mem)
     assert O._sorties(mem)['4-B2']['status'] == 'en_route' and 'ゼウス' in mem['rta_marches']
+
+
+def test_his_newer_march_to_another_site_stays(monkeypatch):
+    monkeypatch.setenv('DOCICH_HANJUKU_RTA_CHART', '1')
+    mem = _memory(rta_marches={'ゼウス': {'due': 65, 'target': '四季王城(北西)'}})
+    O._settle_marches_to_fallen_kings(mem)
+    assert O._sorties(mem)['4-B2']['status'] == 'overdue' and 'ゼウス' in mem['rta_marches']
