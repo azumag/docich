@@ -3578,6 +3578,17 @@ def deploy_step(screen: Screen, mem, *, frame=None):
     if order is None:
         # Menus we did not open (e.g. confirm pressed by an earlier fallback).
         return [pad('b')]
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    # Owner 2026-12-25: generals with まねっこ・かぼちゃ・スロット eggs never
+    # sortie. A stale plan or an override can still name one; hold it instead
+    # of selecting him, but leave an already launched march to reconciliation.
+    if (rta_chart.kept(order.get('general'))
+            or rta_chart.kept(_sortie_general(order, mem))):
+        status = (_plan_region(mem).get('orders') or {}).get(order['step'])
+        if status not in ('launched', 'launched_unconfirmed'):
+            return _hold_guarded_sortie(mem, order, 'kept_egg_general_hold',
+                '特殊エッグの将軍は出撃させないため、この出撃指示を保留する',
+                {'general': order.get('general'), 'selected': _sortie_general(order, mem)})
     if kind in {'card_select', 'sortie_confirm'}:
         # Reaching the cards/confirmation is the evidence that the list's last
         # A moved the flow. It also separates a normal re-entry from a stuck
