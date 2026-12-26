@@ -87,7 +87,7 @@ def _stranded(lost=('グリン',), **extra):
 
 
 def _arranged(mem, order, there):
-    request = {'owned': ['アルマムーン', 'ドンダム', 'コラダイン', 'イーピヨル'], 'lost': mem['lost'],
+    request = {'chapter': 3, 'owned': ['アルマムーン', 'ドンダム', 'コラダイン', 'イーピヨル'], 'lost': mem['lost'],
                'garrison': {'アルマムーン': ['どうし'], 'ドンダム': there, 'コラダイン': [], 'イーピヨル': []}}
     return [(o['general'], o['source'], o['target'])
             for o in rta_chart.arrange(mem, {'r': order}, request).values() if o['source'] == 'ドンダム']
@@ -118,3 +118,32 @@ def test_the_walk_back_is_still_known_once_the_plan_holds_it():
     kept = adjust._order(_relay('アテナ', interim_relay=True), chart.castles(3), ())
     assert 'interim_relay' not in kept
     assert not rta_chart.hands_off(_stranded(), kept)
+
+
+def test_a_stand_in_is_somebody_who_can_really_leave():
+    walk = _relay('ヴィーナス')
+    assert _arranged(_stranded(), walk, ['ヴィーナス', 'ポセイドン']) == []         # already on the road
+    assert _arranged(_stranded(), walk, ['アテナ']) == []                        # the one who stays is not there
+    assert _arranged(_stranded(), walk, ['ヴィーナス', 'どうし']) == []
+
+
+def test_the_general_who_walked_back_is_not_sent_out_again_as_a_guard():
+    mem = _stranded(lost=())
+    mem['rta_marches'] = {}
+    assert _arranged(mem, _relay('ヴィーナス'), ['ヴィーナス', 'アテナ']) == [('アテナ', 'ドンダム', 'イーピヨル')]
+    mem['world'] = {'garrison': {'ドンダム': ['ヴィーナス'], 'イーピヨル': ['アテナ']}}
+    request = {'chapter': 3, 'owned': ['アルマムーン', 'ドンダム', 'コラダイン', 'イーピヨル'], 'lost': [],
+               'garrison': {'アルマムーン': [], 'コラダイン': [], **mem['world']['garrison']}}
+
+    def guards():
+        return [(o['general'], o['target']) for o in rta_chart.arrange(mem, {}, request).values()
+                if o['source'] == 'イーピヨル']
+    assert guards() == []
+    mem['rta_walked_back'] = {'chapter': 2, 'names': ['アテナ']}        # another chapter's walk
+    assert guards() == [('アテナ', 'ドンダム')]
+
+
+def test_other_chapters_still_wait_for_their_armies():
+    mem = _stranded()
+    mem['chapter'] = 4
+    assert not rta_chart._relays_back(mem, _relay('アテナ'))
