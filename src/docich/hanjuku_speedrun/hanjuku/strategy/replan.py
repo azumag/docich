@@ -755,6 +755,134 @@ def _hero_move_source_keep(mem, source):
     return max(1, routes.source_keep(mem, source))
 
 
+def _kept_hub_escort_allowed(mem, general, *, en_route=(), unknown=(), existing=()):
+    """A kept special-egg general may escort or follow the hero to the hub.
+
+    Owner 2026-12-27: the special-egg generals stay out of attacks, retakes,
+    boss waves and ordinary transfers, but when the hero moves to the
+    chapter's hub they may sortie as his escorts or move after him.  The
+    exemption is limited to the hero-hub pipeline; all other kept exclusions
+    stay in place.
+    """
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    chapter = mem.get('chapter') or 0
+    if chapter == 9:
+        return False
+    if not isinstance(general, str) or general in (NAME, MOVE_ANY_GENERAL):
+        return False
+    if general in en_route or general in unknown or general in existing:
+        return False
+    return bool(chart.hero_hub(chapter)) and rta_chart.kept(general)
+
+
+def _hero_hub_kept_live(mem):
+    """Kept generals already carrying a live hero-hub escort/follow move."""
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    names = set()
+    status = _plan_region(mem).get('orders') or {}
+    rows = list((_plan_region(mem).get('chart_plan') or {}).get('orders') or ())
+    interim = (mem.get('chart_adjust') or {}).get('interim_order')
+    if isinstance(interim, dict):
+        rows.append(interim)
+    rows += list((_world(mem).get('launched_orders') or {}).values())
+    for order in rows:
+        if not isinstance(order, dict) or order.get('purpose') != 'move':
+            continue
+        general = order.get('general')
+        if not rta_chart.kept(general):
+            continue
+        if status.get(order.get('step')) in ('done', 'failed', 'closed', 'cancelled'):
+            continue
+        names.add(general)
+    for sortie in (_world(mem).get('sorties') or {}).values():
+        if not isinstance(sortie, dict):
+            continue
+        general = sortie.get('general')
+        if (rta_chart.kept(general)
+                and sortie.get('status') in ('launched', 'launched_unconfirmed', 'en_route', 'overdue')):
+            names.add(general)
+    return names
+
+
+def _hero_hub_kept_follow_moves(mem, owned, garrison, busy, hub, existing_moves=()):
+    """Kept special-egg generals move toward the hub after the hero arrives.
+
+    Owner 2026-12-27: once the hero stands at the chapter hub, kept generals
+    may follow him there.  This is only a transfer toward the hub (directly
+    or one relay hop at a time); attacks, retakes, boss waves and ordinary
+    transfers stay closed to them.  The normal one-resident source floor is
+    retained, so the move never empties its castle.
+    """
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    chapter = mem.get('chapter') or 0
+    if chapter == 9:
+        return []
+    if not hub or hub not in owned or chart.hero_hub(chapter) != hub:
+        return []
+    if routes.hero_confirmed_castle(mem, owned) != hub:
+        return []
+    unknown = set(_world(mem).get('general_location_unknown') or ())
+    en_route = set(_en_route(mem)[0] or ())
+    live = _hero_hub_kept_live(mem)
+    planned_by_source = {}
+    for order in existing_moves or ():
+        if not isinstance(order, dict):
+            continue
+        general = order.get('general')
+        source = order.get('source')
+        if isinstance(general, str) and isinstance(source, str):
+            planned_by_source.setdefault(source, set()).add(general)
+            if rta_chart.kept(general):
+                live.add(general)
+
+    def source_key(castle):
+        try:
+            reach = _distance(chapter, castle, hub)
+        except Exception:
+            reach = 10 ** 9
+        return (reach, castle)
+
+    out = []
+    busy = set(busy or ())
+    for source in sorted((c for c in owned if c != hub), key=source_key):
+        if routes.source_unlisted(mem, source):
+            continue
+        hop = routes.transfer_hop(mem, source, hub, owned)
+        if hop is None:
+            continue
+        names = _sender_residents(mem, garrison, source)
+        if not isinstance(names, (list, tuple)):
+            continue
+        present = [g for g in dict.fromkeys(names) if isinstance(g, str)]
+        standing = [g for g in present if g != NAME and g not in unknown and g not in en_route]
+        if not standing:
+            continue
+        planned = planned_by_source.get(source, set())
+        # ``busy`` contains every kept general only because of the blanket
+        # hold, not because he is really leaving.  For them the live/planned
+        # hero-hub rows above are the commitment evidence; ordinary generals
+        # use busy itself.
+        committed = {g for g in standing
+                     if g in planned or (not rta_chart.kept(g) and g in busy)}
+        room = len(standing) - len(committed) - _hero_move_source_keep(mem, source)
+        if room <= 0:
+            continue
+        candidates = [g for g in standing
+                      if rta_chart.kept(g) and g not in live
+                      and _current_hp(mem, g) != 0]
+        for general in _sortie_ordered(mem, candidates)[:room]:
+            note = (f'暫定: 主人公を追って{_general_label(general)}を'
+                    f'{source}からハブの{hub}へ移動')
+            if hop != hub:
+                note = (f'暫定: 主人公を追って{_general_label(general)}を'
+                        f'{source}から{hop}へ移しハブの{hub}へ向かわせる')
+            out.append({'general': general, 'source': source, 'target': hop, 'cards': [],
+                        'after': None, 'purpose': 'move', 'hero_hub_follow': True,
+                        'note': note})
+            live.add(general)
+    return out
+
+
 def _escort_qualified(mem, general):
     """先行将軍の資格: 使える卵を持つ、戦える状態の将軍だけ（owner 指示）。
 
@@ -875,6 +1003,7 @@ def _hero_sequence_attack_reservation(mem, owned, busy):
     if not isinstance(roster, (list, tuple)) or NAME not in roster:
         return set()
     unknown = set(_world(mem).get('general_location_unknown') or ())
+    en_route = set(_en_route(mem)[0] or ())
     unavailable = set(busy or ()) | unknown
     state = routes.hero_hub_sequence(mem, owned)
     confirmed = set(state.get('confirmed') or ())
@@ -884,8 +1013,12 @@ def _hero_sequence_attack_reservation(mem, owned, busy):
         return set()
     need = max(0, HERO_MOVE_ESCORT_COUNT - len(confirmed | pending))
     failed = _sequence_failed_blocked(state)
+    kept_ok = {g for g in roster if isinstance(g, str)
+               and _kept_hub_escort_allowed(
+                   mem, g, en_route=en_route, unknown=unknown)}
     pool = _sequence_escort_ordered(
-        mem, [g for g in roster if g != NAME and g not in unavailable
+        mem, [g for g in roster if g != NAME
+              and (g not in unavailable or g in kept_ok)
               and g not in confirmed and g not in pending and g not in failed])
     if len(pool) < need:
         return set()
@@ -935,9 +1068,13 @@ def _prepend_strict_home_hub_sequence(mem, owned, garrison, busy, hero_move, exi
         if isinstance(general, str) and general not in residents:
             residents.append(general)
     unknown = set(_world(mem).get('general_location_unknown') or ())
+    en_route = set(_en_route(mem)[0] or ())
     existing_names = {o.get('general') for o in existing
                       if isinstance(o.get('general'), str)}
-    committed = ({g for g in residents if g in busy or g in unknown}
+    kept_ok = {g for g in residents if _kept_hub_escort_allowed(
+        mem, g, en_route=en_route, unknown=unknown, existing=existing_names)}
+    committed = ({g for g in residents
+                  if (g in busy and g not in kept_ok) or g in unknown}
                  | (set(residents) & existing_names))
     fresh_room = 0
     if NAME in residents and NAME not in committed:
@@ -960,7 +1097,8 @@ def _prepend_strict_home_hub_sequence(mem, owned, garrison, busy, hero_move, exi
             sequence_rows.append(order)
             used_ids.add(id(order))
             continue
-        if (general not in residents or general in busy or general in unknown
+        if (general not in residents
+                or (general in busy and general not in kept_ok) or general in unknown
                 or (general in existing_names and general not in row_by_general)
                 or fresh_room <= 0):
             viable = False
@@ -975,7 +1113,7 @@ def _prepend_strict_home_hub_sequence(mem, owned, garrison, busy, hero_move, exi
         candidates = _sequence_escort_ordered(
             mem, [g for g in residents
                   if g != NAME and g not in covered and g not in failed
-                  and g not in busy and g not in unknown])
+                  and (g not in busy or g in kept_ok) and g not in unknown])
         for general in candidates:
             if need <= 0:
                 break
@@ -1072,6 +1210,9 @@ def _prepend_hero_escort_moves(mem, owned, garrison, busy, hero_move, existing_m
         if not isinstance(garrison, dict):
             garrison = _world(mem).get('garrison') or {}
         unknown = set(_world(mem).get('general_location_unknown') or ())
+        en_route = set(_en_route(mem)[0] or ())
+        existing_names = {o.get('general') for o in existing
+                          if isinstance(o.get('general'), str)}
         # 通常の中継押し出し（interim_relay）に予約された資格者は、先行枠へ
         # 振り替えてよい（攻撃等の予約は奪わない）。振り替え分の中継移動は
         # 返却時に取り除くため、同一将軍が二重に計画されることはない。
@@ -1110,7 +1251,10 @@ def _prepend_hero_escort_moves(mem, owned, garrison, busy, hero_move, existing_m
             for general in names:
                 if isinstance(general, str) and general not in residents:
                     residents.append(general)
-            committed = set(residents) & unavailable
+            kept_ok = {g for g in residents if _kept_hub_escort_allowed(
+                mem, g, en_route=en_route, unknown=unknown, existing=existing_names)}
+            donor_unavailable = unavailable - kept_ok
+            committed = set(residents) & donor_unavailable
             room = len(residents) - _hero_move_source_keep(mem, donor) - len(committed)
             if donor == source and NAME not in committed:
                 room -= 1       # 主人公自身の出発分を残留枠から差し引く
@@ -1118,7 +1262,7 @@ def _prepend_hero_escort_moves(mem, owned, garrison, busy, hero_move, existing_m
                 continue
             spares = _strongest_first(
                 mem, [g for g in residents
-                      if g not in unavailable and _escort_qualified(mem, g)])
+                      if g not in donor_unavailable and _escort_qualified(mem, g)])
             for general in spares[:min(room, need)]:
                 fresh.append({
                     'general': general, 'source': donor, 'target': dest, 'cards': [],
@@ -2361,10 +2505,10 @@ def _hero_hub_move(mem, owned, garrison, busy, hub, home, existing_moves=()):
     # Chapters 11/12 keep the v2297 rule (kept generals do not defend a
     # castle) for their home->hub escort sequence; a kept general actually
     # marching is never counted as staying.
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    en_route = set(_en_route(mem)[0] or ())
     kept_staying = set()
     if not sequence_move:
-        from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
-        en_route = set(_en_route(mem)[0] or ())
         kept_staying = {g for g in source_roster
                         if g not in unknown and g not in en_route and rta_chart.kept(g)}
     standing = available | kept_staying
@@ -2386,8 +2530,12 @@ def _hero_hub_move(mem, owned, garrison, busy, hub, home, existing_moves=()):
 
     sequence_escort_possible = False
     if sequence_move:
+        kept_escort = {g for g in source_roster
+                       if _kept_hub_escort_allowed(
+                           mem, g, en_route=en_route, unknown=unknown)}
         sequence_need, escort_pool = _sequence_escort_supply(
-            mem, [g for g in source_roster if g not in unavailable], sequence_state)
+            mem, [g for g in source_roster
+                  if g not in unavailable or g in kept_escort], sequence_state)
         sequence_escort_possible = len(escort_pool) >= sequence_need
         if not sequence_escort_possible:
             return hold('護衛不足',
@@ -3499,6 +3647,14 @@ def interim_candidates(mem, allow_sole=False) -> dict:
             # シーケンス予約将軍はここでだけ使える（通常移動には貸さない）。
             moves = _prepend_hero_escort_moves(
                 mem, owned, garrison, sequence_busy, hero_move, moves)
+    if hero_hub:
+        # Owner 2026-12-27: kept special-egg generals left at the castle the
+        # hero left may move to the hub after he arrives there.
+        follow_moves = _hero_hub_kept_follow_moves(
+            mem, owned, garrison, busy, hero_hub, existing_moves=moves)
+        if follow_moves:
+            moves.extend(follow_moves)
+            busy = busy | {o['general'] for o in follow_moves}
     # A pending 四季王 site order with no companion needs an egg pair at one
     # castle: move a spare general to join a lone egg-holder (or the hero's
     # castle) so one can sortie while an egg-holder stays. g1075 held every
@@ -4174,6 +4330,11 @@ def interim_candidates(mem, allow_sole=False) -> dict:
         # probe behind work that can never dispatch.
         out = {'probe_stuck_1': probe, **out}
     from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    if chapter == 9:
+        # Chapter 9's kept special-egg generals stay put even on the road
+        # (owner 2026-12-27): no escort, follow or relay move for them.
+        out = {key: order for key, order in out.items()
+               if not rta_chart.kept(order.get('general'))}
     return rta_chart.arrange(mem, out, situation)
 
 
@@ -4797,7 +4958,7 @@ def _carry_hero_permission(stored, orders):
     the hub never got its recruiting base, #4546).
     """
     changed = False
-    for flag in ('hero_hub_move', 'hero_escort_move', 'corridor_hero'):
+    for flag in ('hero_hub_move', 'hero_escort_move', 'hero_hub_follow', 'corridor_hero'):
         granted = {o.get('local_step') or o.get('step') for o in orders
                    if o.get(flag) is True}
         for row in stored.get('orders') or ():
@@ -5391,6 +5552,7 @@ def _mechanical_chart(mem, state, rid, digest, *, force_boss_replan=False):
             # the hero stayed at home while the plan named only attacks).
             **({'hero_hub_move': True} if order.get('hero_hub_move') is True else {}),
             **({'hero_escort_move': True} if order.get('hero_escort_move') is True else {}),
+            **({'hero_hub_follow': True} if order.get('hero_hub_follow') is True else {}),
             # The promoted hub reinforcement keeps its flag so a later replan
             # does not mint a second promoted move while this one is queued.
             **({'hub_first': True} if order.get('hub_first') is True else {}),
@@ -5526,6 +5688,7 @@ def _mechanical_chart(mem, state, rid, digest, *, force_boss_replan=False):
     # trusted mechanical permission by local step, never from external plans.
     hero_steps = {o['step'] for o in orders if o.get('hero_hub_move') is True}
     hero_escort_steps = {o['step'] for o in orders if o.get('hero_escort_move') is True}
+    hero_follow_steps = {o['step'] for o in orders if o.get('hero_hub_follow') is True}
     hub_first_steps = {o['step'] for o in orders if o.get('hub_first') is True}
     hub_reinforce_steps = {o['step'] for o in orders
                            if o.get('hub_first') is True and o.get('hero_hub_move') is not True}
@@ -5535,6 +5698,7 @@ def _mechanical_chart(mem, state, rid, digest, *, force_boss_replan=False):
         {**o,
          **({'hero_hub_move': True} if o['step'] in hero_steps else {}),
          **({'hero_escort_move': True} if o['step'] in hero_escort_steps else {}),
+         **({'hero_hub_follow': True} if o['step'] in hero_follow_steps else {}),
          **({'hub_first': True} if o['step'] in hub_first_steps else {}),
          **({'corridor_hero': True} if o['step'] in corridor_hero_steps else {}),
          **({'kit_policy': 'normal_sortie'} if o['step'] in normal_sortie_steps else {})}

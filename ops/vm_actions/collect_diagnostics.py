@@ -13256,7 +13256,8 @@ def _project_corner_state(data):
             "hanjuku-chart-v2413-speedrun-enemy-egg-used-status",
             "hanjuku-chart-v2414-speedrun-move-and-castle-cards",
             "hanjuku-chart-v2415-speedrun-king-month-resume",
-            "hanjuku-chart-v2416-speedrun-successor-wounded-egg",
+            "hanjuku-chart-v2416-speedrun-kept-hub-escort-cards",
+            "hanjuku-chart-v2417-speedrun-successor-wounded-egg",
             "hanjuku-chart-v2176-recall-arrival-read",
             "hanjuku-chart-v2175-zero-power-skills",
             "hanjuku-chart-v2159-dark-eggman-melee",
@@ -24286,11 +24287,13 @@ _SECTION_BYTES_TOP_N = 5
 # docich#5754: auxiliary evidence that may be stubbed while the envelope is in
 # the headroom band. These sections are profile/title/attribution summaries;
 # the incidents they describe are also in logs and in the sections kept whole.
+# ``opencode_retention`` deliberately stays out of this list: it is a tiny
+# fixed-shape health contract, and omitting it makes a budget reduction look
+# exactly like a missing retention state file.
 HEADROOM_AUX_SECTIONS = (
     "soren91_drop_profile",
     "stream_title_attempts",
     "opencode_session_attribution",
-    "opencode_retention",
 )
 HEADROOM_COMPACT_BYTES = 43 * 1024
 HEADROOM_HOST_SAMPLES = 3

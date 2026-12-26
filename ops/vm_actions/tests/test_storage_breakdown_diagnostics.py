@@ -1956,17 +1956,17 @@ class StorageSummaryTests(unittest.TestCase):
         for metric in summary.OPENCODE_ATTRIBUTION_METRICS:
             self.assertIn(f"opencode_attr_corner_{metric}=0", context)
 
-    def test_sys_tmp_test_artifact_regex_matches_reclaim_scanner(self):
+    def test_sys_tmp_test_artifact_classification_uses_reclaim_scanner(self):
         self.assertEqual(collector.SYS_TMP_TEST_ARTIFACT_RE.pattern,
                          artifact_scanner.DIRECT_RE.pattern)
 
+        helper = (ROOT / "ops" / "vm_actions" / "storage_reclaim_staged.sh").read_text()
+        self.assertIn("classify_candidate", helper)
         pattern = artifact_scanner.DIRECT_RE.pattern
         start = pattern.index("(broadcast-yield-test")
         suffix = "-[a-z0-9_]{8}"
         end = pattern.index(suffix, start) + len(suffix)
-        ephemeral = pattern[start:end]
-        helper = (ROOT / "ops" / "vm_actions" / "storage_reclaim_staged.sh").read_text()
-        self.assertIn(ephemeral, helper)
+        self.assertNotIn(pattern[start:end], helper)
 
     def test_sys_tmp_shape_vocabulary_matches_between_collector_and_summarizer(self):
         self.assertEqual(frozenset(collector.SYS_TMP_FIXED_SHAPES),

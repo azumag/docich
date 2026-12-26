@@ -37,3 +37,15 @@ def test_aux_sections_survive_a_small_envelope():
     _, payload = _run(_payload(10))
     assert payload['soren91_drop_profile']['profileStatus'] == 'ok'
     assert payload['stream_title_attempts']['attempts']
+
+def test_bounded_retention_survives_the_headroom_band():
+    payload = _payload(12000)
+    payload['opencode_retention'] = {
+        'attempt': {'present': True, 'readable': True, 'status': 'deferred', 'age_sec': 42},
+        'timer': {'active': True, 'enabled': True},
+    }
+    _, compacted = _run(payload)
+    retention = compacted['opencode_retention']
+    assert retention['attempt']['status'] == 'deferred'
+    assert retention['attempt']['age_sec'] == 42
+    assert retention['timer'] == {'active': True, 'enabled': True}

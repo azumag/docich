@@ -2,6 +2,8 @@
 """Tests for the OpenCode hidden-retry guard."""
 from __future__ import annotations
 
+import importlib.util
+import os
 import pathlib
 import subprocess
 import sys
@@ -49,6 +51,52 @@ class GuardTests(unittest.TestCase):
     def test_real_timeout_is_not_rate_limit(self):
         result = self.run_guard('import time\ntime.sleep(30)', '0.2')
         self.assertEqual(result.returncode, 124)
+
+    def test_oversized_structured_line_tail_is_not_forwarded(self):
+        script = (
+            'import sys,time\n'
+            "sys.stderr.write('level=INFO secret=' + 'A'*262200)\n"
+            'sys.stderr.flush()\n'
+            'time.sleep(0.2)\n'
+            "sys.stderr.write('LEAKED_TAIL\\n')\n"
+            'sys.stderr.flush()\n'
+        )
+        result = self.run_guard(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn('LEAKED_TAIL', result.stderr)
+        self.assertNotIn('secret=', result.stderr)
+
+    def test_selector_register_failure_still_kills_owned_process_group(self):
+        spec = importlib.util.spec_from_file_location('rate_guard_test_module', GUARD)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        with tempfile.TemporaryDirectory() as d:
+            pid_file = pathlib.Path(d) / 'pid'
+            child_script = 'import os,pathlib,time; pathlib.Path(' + repr(str(pid_file)) + ').write_text(str(os.getpid())); time.sleep(30)'
+            class BrokenSelector:
+                def register(self, *_args):
+                    raise OSError('register failed')
+                def close(self):
+                    pass
+            original_selector = module.selectors.DefaultSelector
+            original_popen = module.subprocess.Popen
+            def syncing_popen(*args, **kwargs):
+                process = original_popen(*args, **kwargs)
+                deadline = time.monotonic() + 2
+                while not pid_file.exists() and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                return process
+            module.selectors.DefaultSelector = BrokenSelector
+            module.subprocess.Popen = syncing_popen
+            try:
+                with self.assertRaises(OSError):
+                    module.run(1, [sys.executable, '-c', child_script])
+            finally:
+                module.selectors.DefaultSelector = original_selector
+                module.subprocess.Popen = original_popen
+            pid = int(pid_file.read_text())
+            with self.assertRaises(ProcessLookupError):
+                os.kill(pid, 0)
 
     def test_other_cli_error_remains_failure(self):
         result = self.run_guard('import sys\nprint("Error: invalid model",file=sys.stderr)\nsys.exit(1)')

@@ -221,3 +221,61 @@ def test_a_restocked_empty_kit_never_rewrites_a_launched_order():
     mem['card_stock'] = {'ミックミー': 1}
     assert _deploy_cards(order, mem) == []
     assert not any(r.get('decision') == 'cards_restocked' for r in mem['_records'])
+
+
+def test_a_chart_rule_order_planned_with_an_empty_kit_is_restocked_at_the_card_list(monkeypatch):
+    monkeypatch.setenv('DOCICH_HANJUKU_RTA_CHART', '1')
+    """g1874 2026-12-27 ch8: グリッシーニ left まつやま with no cards.
+
+    The rule order was built while the ledger held no usable card, so its
+    fixed kit snapped to []; the card list then showed stock, but fixed_kit
+    skips auto-carry and the empty snapshot stuck. Restock it before launch.
+    """
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+
+    order = {'step': 'A:x:Mr1', 'general': 'グリッシーニ', 'source': 'まつやま',
+             'target': 'いちじょうだに', 'purpose': 'retake', 'cards': [],
+             'note': 'チャート8-retake-3: グリッシーニでいちじょうだにへ'}
+    mem = {'chapter': 8, 'tick': 100, '_records': [], 'orders': {},
+           'card_stock': {'ころぼぐんだん': 19, 'ダイチスイム': 1, 'ノリウツール': 9,
+                          'ハリケーン': 13, 'ビッグウェイブ': 2, 'フットバース': 21}}
+    assert rta_chart.fixed_kit(mem, order)
+    assert _deploy_cards(order, mem) == ['ノリウツール', 'ビッグウェイブ']
+    assert any(r.get('decision') == 'cards_restocked' for r in mem['_records'])
+
+
+def test_a_launched_rule_order_is_not_restocked(monkeypatch):
+    monkeypatch.setenv('DOCICH_HANJUKU_RTA_CHART', '1')
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+
+    order = {'step': 'A:x:Mr2', 'general': 'グリッシーニ', 'source': 'まつやま',
+             'target': 'いちじょうだに', 'purpose': 'retake', 'cards': [],
+             'note': 'チャート8-retake-3: グリッシーニでいちじょうだにへ'}
+    mem = {'chapter': 8, 'tick': 100, '_records': [], 'orders': {order['step']: 'launched'},
+           'card_stock': {'ノリウツール': 9, 'ハリケーン': 13}}
+    assert rta_chart.fixed_kit(mem, order)
+    assert _deploy_cards(order, mem) == []
+    assert not any(r.get('decision') == 'cards_restocked' for r in mem['_records'])
+
+
+def test_intentionally_cardless_chapter_one_and_three_rule_orders_stay_cardless(monkeypatch):
+    monkeypatch.setenv('DOCICH_HANJUKU_RTA_CHART', '1')
+    for chapter in (1, 3):
+        order = {'step': f'{chapter}-M1', 'general': 'ゼウス', 'source': 'アルマムーン',
+                 'target': 'キカンドン', 'purpose': 'attack', 'cards': [],
+                 'note': f'チャート{chapter}-open: ゼウスでキカンドンへ'}
+        mem = {'chapter': chapter, 'tick': 100, '_records': [], 'orders': {},
+               'card_stock': {'ノリウツール': 9, 'ハリケーン': 13}}
+        assert _deploy_cards(order, mem) == []
+        assert not any(r.get('decision') == 'cards_restocked' for r in mem['_records'])
+
+
+def test_the_restock_keeps_the_boss_reserve_and_the_enemy_egg_limit(monkeypatch):
+    monkeypatch.setenv('DOCICH_HANJUKU_RTA_CHART', '1')
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+
+    mem = {'chapter': 8, 'tick': 100, 'card_stock': {'ハリケーン': 12}}
+    assert rta_chart.stock_castle_kit(mem, 'グリッシーニ') == []
+    mem = {'chapter': 8, 'tick': 100,
+           'card_stock': {'ノリウツール': 9, 'ビッグウェイブ': 2, 'ハリケーン': 13}}
+    assert rta_chart.stock_castle_kit(mem, 'グリッシーニ') == ['ノリウツール', 'ビッグウェイブ']

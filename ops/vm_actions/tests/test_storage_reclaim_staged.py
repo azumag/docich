@@ -12,7 +12,7 @@ class StagedTests(unittest.TestCase):
         self.fake_sys_tmp = Path(self.tempdir.name) / 'sys-tmp'
         self.fake_sys_tmp.mkdir()
 
-    def run_helper(self, apply=False, stage=None, extra=None, env_override=None):
+    def run_helper(self, apply=False, stage=None, extra=None, env_override=None, cwd=None):
         env = dict(os.environ)
         env['APPLY'] = '1' if apply else '0'
         argv = ['/bin/bash', '--noprofile', '--norc', '-euo', 'pipefail', str(HELPER)]
@@ -25,7 +25,7 @@ class StagedTests(unittest.TestCase):
             env.update(env_override)
         if extra:
             argv += extra
-        return subprocess.run(argv, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=60, check=False)
+        return subprocess.run(argv, env=env, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=60, check=False)
 
     def test_all_stage_lines_match_grammar(self):
         r = self.run_helper()
@@ -476,6 +476,31 @@ class StagedTests(unittest.TestCase):
         self.assertTrue(variant_dir.exists())
         self.assertLessEqual(abs(eval_dir.stat().st_mtime - eval_dir_stamp), 1)
         self.assertLessEqual(abs(variant_dir.stat().st_mtime - variant_dir_stamp), 1)
+
+    def test_sys_tmp_eval_output_compresses_when_started_outside_checkout(self):
+        tempdir = tempfile.TemporaryDirectory()
+        self.addCleanup(tempdir.cleanup)
+        p = Path(tempdir.name)
+        original = p / 'eval-v25-final.json'
+        payload = b'x' * 70000
+        original.write_bytes(payload)
+        stamp = time.time() - 4 * 86400
+        os.utime(original, (stamp, stamp))
+        env = {
+            'STORAGE_RECLAIM_TEST_ALLOW_CUSTOM_SYS_TMP': '1',
+            'STORAGE_RECLAIM_SCANNER': str(ROOT / 'ops' / 'vm_actions' / 'scan_sys_tmp_test_artifacts.py'),
+        }
+        applied = self.run_helper(
+            apply=True,
+            stage='sys_tmp_test_artifacts',
+            extra=['--sys-tmp', str(p)],
+            env_override=env,
+            cwd=tempdir.name,
+        )
+        self.assertEqual(applied.returncode, 0, applied.stderr)
+        compressed = Path(str(original) + '.gz')
+        self.assertTrue(compressed.exists(), applied.stdout + applied.stderr)
+        self.assertEqual(gzip.decompress(compressed.read_bytes()), payload)
 
     def test_sys_tmp_eval_output_never_overwrites_existing_gzip(self):
         tempdir = tempfile.TemporaryDirectory()
