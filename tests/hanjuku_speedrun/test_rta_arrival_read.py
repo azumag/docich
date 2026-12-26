@@ -24,31 +24,28 @@ def _defended(outcome, hp):
             'castle': 'ドンダム', 'observed_metric': {'ally_hp': hp, 'enemy_hp': None}}
 
 
-def test_a_defender_left_standing_has_arrived():
+def test_a_defender_left_standing_has_arrived_and_the_list_says_who_is_left():
     mem = _marching()
+    assert not orders._ready(PROBE, mem)                              # still on the road: it can wait
     rta_chart.observe(mem, [_defended('unclassified', 66)])
-    assert not mem['world']['sorties'] and list(rta_chart.marches(mem)) == ['ミント']
-    assert mem['world']['garrison']['ドンダム'] == ['ヴィーナス', 'アテナ']
+    assert list(rta_chart.marches(mem)) == ['ミント'] and mem['roster_read_due'] == {'ドンダム': 5400}
+    assert mem['world']['garrison']['ドンダム'] == ['ヴィーナス']      # not from the fight alone
+    assert orders._ready(PROBE, mem)
+    mem['roster_read_due'].clear()                                    # the list was read
+    assert not orders._ready(PROBE, mem)
 
 
 @pytest.mark.parametrize('outcome, hp', [('loss', 0), ('unclassified', 0), ('unclassified', None)])
-def test_a_defender_who_fell_or_was_not_read_stays_on_record(outcome, hp):
+def test_a_defender_who_fell_or_was_not_read_stays_on_the_road(outcome, hp):
     mem = _marching()
     rta_chart.observe(mem, [_defended(outcome, hp)])
-    assert 'a' in mem['world']['sorties'] and mem['world']['garrison']['ドンダム'] == ['ヴィーナス']
-
-
-def test_the_list_that_shows_the_arrival_is_read_at_once():
-    mem = _marching()
-    assert rta_chart.param(mem, 'hold_checks', False) is True
-    assert orders._ready(PROBE, mem)
-    assert not orders._ready({**PROBE, 'source': 'グリン'}, mem)      # nobody marched there: it can wait
+    assert 'アテナ' in rta_chart.marches(mem) and not mem.get('roster_read_due')
 
 
 def test_a_read_only_order_does_not_drop_the_plan():
     mem = _marching()
     assert not replan._plan_has_foreign_source(mem, {'orders': [PROBE]})
-    march = {**PROBE, 'source_probe': False, 'general': 'アテナ'}
+    march = {**PROBE, 'roster_probe': False}
     assert replan._plan_has_foreign_source(mem, {'orders': [march]})
     assert replan._plan_has_foreign_source(mem, {'orders': [{**PROBE, 'source': 'コラダイン'}]})
 

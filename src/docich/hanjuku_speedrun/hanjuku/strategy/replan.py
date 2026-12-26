@@ -4708,7 +4708,7 @@ def _plan_has_foreign_source(mem, stored):
         # A list read never marches; its target is only a label (the boss castle).
         # Dropping the plan for it left ドンダム unread for five minutes (g1874
         # 2026-12-26 14:01-14:06).
-        if (purpose == 'move' and order.get('source_probe') is not True
+        if (purpose == 'move' and order.get('roster_probe') is not True
                 and isinstance(target, str) and target not in owned):
             return True
     return False
