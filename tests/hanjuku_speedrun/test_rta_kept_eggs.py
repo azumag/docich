@@ -45,6 +45,33 @@ def test_a_plan_leaves_them_and_the_last_other_guard_at_home():
     assert 'シフォン' not in senders(['シフォン', 'グレイ', 'ラズベリー'])
 
 
+def test_a_read_only_roster_probe_survives_where_a_sortie_does_not():
+    order = {'general': 'グレイ', 'source': 'タタール', 'target': 'ボイルド', 'cards': [],
+             'after': None, 'purpose': 'attack'}
+    probe = {**order, 'general': replan.MOVE_ANY_GENERAL, 'source_probe': True, 'roster_probe': True}
+    mem = memory(['シフォン', 'グレイ'])
+    plan = rta_chart.arrange(mem, {'sortie': order, 'probe_stuck_1': probe},
+                             {'owned': mem['captured'], 'garrison': world(mem)['garrison']})
+    assert [o for o in plan.values() if o.get('roster_probe') is True]
+    assert not [o for o in plan.values() if o.get('source') == 'タタール' and o.get('roster_probe') is not True]
+
+
+def test_the_last_other_general_does_not_leave_a_kept_one_alone():
+    """Chapter 8 empties its castles, but おかざき must not be left to ショコラ."""
+    mem = {'chapter': 8, 'captured': ['おかざき'], 'gold': 5000, '_records': []}
+    world(mem)['garrison'] = {'おかざき': ['ショコラ', 'ゼウス', 'ココット']}
+    first, second = [{**o, 'step': f'I:{n}'} for n, o in replan.interim_candidates(mem).items()
+                     if o['source'] == 'おかざき']
+    # Both are planned: one that has to wait does not take the other's turn.
+    assert orders._ready(first, mem) and orders._ready(second, mem)
+    world(mem)['garrison']['おかざき'].remove(first['general'])
+    assert not orders._ready(second, mem)
+    assert not rta_chart.last_beside_kept(mem, {**second, 'roster_probe': True})
+    assert not rta_chart.last_beside_kept(mem, {**second, 'general': p.NAME, 'purpose': 'move'})
+    world(mem)['garrison']['おかざき'].remove('ショコラ')
+    assert not rta_chart.last_beside_kept(mem, second)          # nobody kept: it may be emptied
+
+
 def test_the_hiring_goal_grows_by_their_number(monkeypatch):
     monkeypatch.setattr(economy, '_uncapped_recruit_target', lambda mem: 32)
     assert economy._recruit_target(memory(['グレイ', 'ラズベリー'])) == 20

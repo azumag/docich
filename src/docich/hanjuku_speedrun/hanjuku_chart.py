@@ -1661,6 +1661,13 @@ def boss_staging(chapter):
 
 
 GUARD_FREE_CHAPTERS = frozenset({1, 2, 3, 6, 9})
+# Speedrun: chapters 2-12 were replayed with 0, 1 and 2 generals held back, two
+# seeds each (2026-12-26, emulated seconds, means). None was fastest here:
+#   7: 5815 / 6505 / 6873    8: 6033 / 10273 / 8355
+#  10: 8961 / 10972 / 13095  11: 9305 / 12550 / 10799
+# Chapter 4 keeps its one: without it one seed lost the game. 5 and 12 were too
+# close or too scattered to change. The owner: 比較しないとどうしようもない.
+RTA_GUARD_FREE_CHAPTERS = frozenset({7, 8, 10, 11})
 
 
 def sender_min(chapter=None) -> int:
@@ -1668,18 +1675,21 @@ def sender_min(chapter=None) -> int:
     return 1 if guard_free(chapter) else 2
 
 
-def guard_free(chapter=None) -> bool:
+def guard_free(chapter=None, *, measured=True) -> bool:
     """Whether a castle may send its last general (owner 2026-11-09).
 
     Chapters 1-3 start too short-handed for the keep-one-defender rule,
     and chapter 9's road puts every rear castle behind the front. The owner
     stated the one-general limit is not a game rule. This predicate is only
     about the defender floor; chapter-9 cursor-order shortcuts are separate.
+    ``measured=False`` leaves out the chapters added by the 2026-12-26 trials,
+    for rules that protect one particular general rather than a castle.
     """
     if chapter is None:
         memory = _MAP_MEMORY.get()
         chapter = memory.get('chapter') if isinstance(memory, dict) else None
-    if chapter in GUARD_FREE_CHAPTERS:
+    if (chapter in GUARD_FREE_CHAPTERS
+            or measured and chapter in RTA_GUARD_FREE_CHAPTERS and os.environ.get('DOCICH_HANJUKU_RTA_CHART') != '0'):
         return True
     # Speedrun: once the boss castle is on the map, side castles no longer
     # matter; holding one general in each left nobody to march on the boss.

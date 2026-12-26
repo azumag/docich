@@ -602,6 +602,26 @@ def _toward_kings(mem, order) -> bool:
             and any(routes.allowed(mem, order.get('target'), site) for site in kings))
 
 
+def last_beside_kept(mem, order) -> bool:
+    """Whether this departure would leave a kept general alone in his castle.
+
+    The plan may name several from one castle, some of them waiting for a
+    march; only the list as it stands now tells who is the last to go. The
+    hero's own move is the plan itself and keeps its own rules.
+    """
+    from docich.hanjuku_speedrun.hanjuku.os_layer.world import NAME
+    from docich.hanjuku_speedrun.hanjuku.state.regions import world as _world
+    from docich.hanjuku_speedrun.hanjuku.strategy import orders
+    chapter = mem.get('chapter') or 0
+    if (not isinstance(order, dict) or order.get('roster_probe') is True
+            or order.get('purpose') == 'move' and order.get('general') in (chart.HERO, NAME)
+            or ((mem.get('plan') or {}).get('orders') or {}).get(order.get('step')) == 'launched_unconfirmed'
+            or not chart.guard_free(chapter) or chart.guard_free(chapter, measured=False)):
+        return False
+    there = set((_world(mem).get('garrison') or {}).get(orders._source(order, mem)) or ())
+    return any(map(kept, there)) and sum(not kept(g) for g in there - _away(mem)) <= 1
+
+
 def hands_off(mem, order) -> bool:
     """Whether this menu work should wait for the armies already on the road."""
     plan = mem.get('plan') or {}
@@ -610,6 +630,8 @@ def hands_off(mem, order) -> bool:
             and kept_from_boss(mem, (plan.get('general_override') or {}).get(order.get('step'))
                                or order.get('general'))):
         return True         # planned before his egg broke
+    if last_beside_kept(mem, order):
+        return True
     if isinstance(order, dict) and order.get('general') == chart.HERO and order.get('purpose') == 'move':
         # g1874 2026-12-26 16:38:58: sent to ビクトリア again while already on the way.
         from docich.hanjuku_speedrun.hanjuku.state.regions import world as _world
@@ -1435,12 +1457,20 @@ def arrange(mem, candidates, request) -> dict:
         walked = walked | {o.get('general') for o in candidates.values() if _walks_up(o)}
     away = _away(mem) | {g for names in garrison.values() for g in names or () if kept(g)}
 
+    def strands(source):
+        """Whether the next one out leaves a kept general alone, to be lost."""
+        there = garrison.get(source) or ()
+        return (spare(source) < 1 and any(map(kept, there))
+                and chart.guard_free(chapter) and not chart.guard_free(chapter, measured=False))
+
     def can_leave(source):
         """One general stays; an army still counted as marching is not there."""
         there = set(garrison.get(source) or ()) - away
         here = len(there) - leaving.get(source, 0)
         heroes, keep = there & {chart.HERO, NAME}, param(mem, 'home_keep', 0)
         if keep and heroes and here - len(heroes) <= keep:
+            return False
+        if strands(source):
             return False
         return here >= chart.sender_min(chapter)
 
@@ -1570,6 +1600,9 @@ def arrange(mem, candidates, request) -> dict:
         # left リグア alone and it fell four minutes later (g1874 2026-12-26 14:43).
         candidates = {key: o for key, o in candidates.items() if not (
             _walks_up(o) and spare(o.get('source')) < 1)}
+    # A roster probe only reads the list and backs out; it sends nobody.
+    candidates = {key: o for key, o in candidates.items()
+                  if o.get('roster_probe') is True or not strands(o.get('source'))}
     candidates = _stand_ins(candidates, garrison, stay, used, away | set(marches(mem)), leaving)
     _note_walked_back(mem, candidates.values())
     rest = [o for o in candidates.values()
