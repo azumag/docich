@@ -77,34 +77,22 @@ docich_poll_wait_open() {
 	case "${BASH_VERSINFO[0]:-0}" in 4 | 5 | 6 | 7 | 8 | 9) ;; *) return 1 ;; esac
 
 	if command -v perl >/dev/null 2>&1; then
-		coproc _DOCICH_POLL_TICKER { exec perl -MIO::Select -e '$|=1; my $owner = shift; my $sel = IO::Select->new(\*STDIN); while (1) { my $alive = kill 0, $owner; exit 0 unless $alive; next unless $sel->can_read(1.0); my $line = <STDIN>; exit 0 unless defined $line; chomp $line; sleep 1; print "$line\n" }' "$owner" 2>/dev/null; }
+		coproc _DOCICH_POLL_TICKER { exec perl -e '$|=1; while (defined(my $line = <STDIN>)) { chomp $line; sleep 1; print "$line\n" }' 2>/dev/null; }
 	elif command -v python3 >/dev/null 2>&1; then
-		coproc _DOCICH_POLL_TICKER { exec python3 -u -c 'import os,select,sys,time
-owner=int(sys.argv[1])
-while True:
-	try:
-		os.kill(owner, 0)
-	except OSError:
-		break
-	ready,_,_=select.select([sys.stdin],[],[],1.0)
-	if not ready:
-		continue
-	line=sys.stdin.readline()
-	if not line:
-		break
+		coproc _DOCICH_POLL_TICKER { exec python3 -u -c 'import sys,time
+for line in sys.stdin:
 	time.sleep(1)
 	sys.stdout.write(line)
-	sys.stdout.flush()' "$owner" 2>/dev/null; }
+	sys.stdout.flush()' 2>/dev/null; }
 	else
 		return 1
 	fi
 	[ -n "${_DOCICH_POLL_TICKER[0]:-}" ] || return 1
 
 	# Keep both pipe endpoints open: the shell writes numbered requests to
-	# stdin, then waits for the matching stdout answer. The ticker also
-	# watches its owner PID because a long-lived subshell can inherit a copy
-	# of these descriptors and otherwise keep the input pipe open after the
-	# owning shell exits.
+	# stdin, then waits for the matching stdout answer. Bash does not hand
+	# coprocess descriptors to unrelated subshells, so shell exit closes the
+	# input pipe and lets the ticker exit without an explicit trap.
 	_DOCICH_POLL_TICKER_OWNER="$owner"
 	_DOCICH_POLL_TICKER_SEQ=0
 	_DOCICH_POLL_WAIT_READY="1"

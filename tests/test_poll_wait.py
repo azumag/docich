@@ -135,7 +135,7 @@ class PollWaitTest(unittest.TestCase):
         result = run_bash(
             "source ./lib/poll_wait.sh; "
             "docich_poll_wait_open; "
-            "(sleep 4 >/dev/null 2>&1) & "
+            "(sleep 4) >/dev/null 2>&1 & "
             "printf '%s\\n' \"$_DOCICH_POLL_TICKER_PID\"",
             timeout=4.0,
         )
