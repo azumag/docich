@@ -18,6 +18,12 @@ from .selector import active_selector_policy, read_file_candidates, select_unive
 from .selector_lab import (advance_selector_challenger, finalize_selector_challenger,
                            propose_selector)
 
+# Hard-close backstop for stocks paper positions: positions still open at
+# end - 30s (09:59:30) are force-flattened regardless of exit policy, so the
+# 10:00 report is normally flat.  Exit fills stay all-or-none liquidity-gated;
+# the intent latches and retries each tick while quotes flow.
+SESSION_FLAT_BACKSTOP_S = 30.0
+
 
 @contextmanager
 def guard(path: Path):
@@ -237,7 +243,16 @@ class Runtime:
                 allow_entries = (open_market and selector.get("ready", True) and begin <= now < entry_cutoff
                                  and lease.get("status") == "active" and lease.get("ends_at") == end
                                  and 0 <= now - lease.get("heartbeat", 0) <= 20)
-                force_flat = not allow_entries
+                # Entries are denied for many transient reasons that are NOT a
+                # reason to liquidate holdings: selector warm-up, a lease
+                # heartbeat gap, the entry cutoff (09:44-ish) or a cancelled
+                # corner.  Flattening everything at the first denied tick
+                # killed positions hours before the session end with a false
+                # 'session_end' reason.  Holdings keep their normal exit
+                # policy (stop/take/max_hold/trailing) and are only force-
+                # flattened at the hard close backstop, end - 30s == 09:59:30,
+                # so the 10:00 report still sees flat books in the normal case.
+                force_flat = now >= end - SESSION_FLAT_BACKSTOP_S
             result = self.book.process(quotes, policy, now=now, allow_entries=allow_entries, force_flat=force_flat)
             try:
                 advance_challenger(self.book, self.root, quotes, now=now, allow_entries=allow_entries, force_flat=force_flat)

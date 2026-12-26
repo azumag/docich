@@ -237,6 +237,19 @@ active
   08:55 から program slot を占有する実装にはしない。
 - FX では `warming_up` を現時点の正常状態として扱わない。将来必要なら市場ごとの waitable reason を明示設定する。
 
+entry 停止と強制清算は分離する。`allow_entries` が false になる理由（selector warm-up、lease heartbeat の一時欠損、
+entry cutoff 通過、corner のキャンセル）はいずれも保有ポジションを即時清算する理由ではない。保有分は通常の
+exit policy（stop/take/max_hold/trailing/signal_reverse）で決済し、強制清算（`session_end`）は硬い終了 backstop
+`end - 30秒`（09:59:30）以降にだけ発動させる。entry cutoff は `end - max_hold_s - exit_buffer` にあるため、
+通常経路では backstop 前に自然決済が終わる。risk stop は別経路で従来どおり即時決済する。
+
+`starting` を保存した後は pre-start の結果（`skipped_unavailable`）へ戻れない。switch が完了・途中・未開始の
+どれでもあり得ず、元ゲームが既に止まっているかもしれないため、skip 確定は元ゲームへ戻さず市場画面を残す。
+復旧 tick は canonical state を見て分岐する: 市場 view が既に active なら switch をやり直さず adopt して継続し、
+元ゲーム（または無）が残っていれば switch を完了する。他ゲームが canonical なら operator の選択として
+引き戻さず cancel 経路で終える。可用性の再判定は pre-start の skip ではなく active ループの cancel 経路に任せる。
+slot 再取得が競合で期限切れになっても `expired` に確定せず、回復可能な状態のまま次 tick に再試行する。
+
 ## 9. worker の market-bridge feed
 
 `feed="market-bridge"` は file feed と同じく read-only input だが、consumer は legacy 複数ファイルではなく

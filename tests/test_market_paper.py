@@ -409,6 +409,73 @@ class PaperTests(unittest.TestCase):
         finally:
             r.book.close()
 
+    def _open_book_position(self, r, opened_at):
+        # Momentum entry straight through the book, bypassing the tick gates:
+        # three rising observations then a fourth tick that triggers the entry.
+        for i in range(3):
+            r.book.process([quote(opened_at - 3 + i, 100 + i * .2)], self.policy,
+                           now=opened_at - 3 + i, allow_entries=True)
+        r.book.process([quote(opened_at, 100.8)], self.policy, now=opened_at, allow_entries=True)
+        self.assertIn("7203", r.book.state()["positions"])
+
+    def _tick_with_quote(self, r, at, end):
+        # 101 keeps the position inside stop/take bands so only the force_flat
+        # backstop can close it.
+        write_json(r.corner_path, {"status": "active", "ends_at": end, "heartbeat": at})
+        with patch("docich.trading.markets.__main__.jpx_open", return_value=True), \
+             patch("docich.trading.markets.__main__.read_quotes", return_value=[quote(at, 101)]):
+            return r.tick(clock=lambda: at)
+
+    def test_entry_cutoff_does_not_flatten_positions(self):
+        # Past the entry cutoff new positions are denied, but holdings must
+        # keep their normal exit policy until the 09:59:30 backstop: the
+        # cutoff is a position-building deadline, not a liquidation trigger.
+        r = self.runtime()
+        try:
+            r.config["symbols"] = ["7203"]
+            begin, end = report_window("stocks", self.now)
+            opened_at = moment("2026-09-16T09:48:00+09:00")
+            self._open_book_position(r, opened_at)
+            at = moment("2026-09-16T09:50:00+09:00")
+            self._tick_with_quote(r, at, end)
+            self.assertIn("7203", r.book.state()["positions"])
+        finally:
+            r.book.close()
+
+    def test_stale_lease_does_not_flatten_positions(self):
+        # A lease heartbeat gap stops new entries (the presentation may be
+        # dead) but is not a reason to liquidate holdings early.
+        r = self.runtime()
+        try:
+            r.config["symbols"] = ["7203"]
+            begin, end = report_window("stocks", self.now)
+            opened_at = moment("2026-09-16T09:48:00+09:00")
+            self._open_book_position(r, opened_at)
+            at = moment("2026-09-16T09:50:00+09:00")
+            write_json(r.corner_path, {"status": "active", "ends_at": end, "heartbeat": at - 300})
+            with patch("docich.trading.markets.__main__.jpx_open", return_value=True), \
+                 patch("docich.trading.markets.__main__.read_quotes", return_value=[quote(at)]):
+                result = r.tick(clock=lambda: at)
+            self.assertFalse(result["allow_entries"])
+            self.assertIn("7203", r.book.state()["positions"])
+        finally:
+            r.book.close()
+
+    def test_hard_close_backstop_flattens_positions(self):
+        r = self.runtime()
+        try:
+            r.config["symbols"] = ["7203"]
+            begin, end = report_window("stocks", self.now)
+            opened_at = moment("2026-09-16T09:48:00+09:00")
+            self._open_book_position(r, opened_at)
+            at = moment("2026-09-16T09:59:31+09:00")
+            self._tick_with_quote(r, at, end)
+            self.assertNotIn("7203", r.book.state()["positions"])
+            fill = r.book.db.execute("SELECT payload FROM fills ORDER BY rowid DESC LIMIT 1").fetchone()
+            self.assertEqual(json.loads(fill[0])["reason"], "session_end")
+        finally:
+            r.book.close()
+
     def test_fx_worker_independent_of_presentation(self):
         r = self.runtime("fx")
         try:
@@ -605,6 +672,140 @@ class PaperTests(unittest.TestCase):
         self.assertEqual(corner._overlay_calls, [])
         self.assertEqual(corner._speech_calls, [])
         self.assertEqual(corner.tick(), "not_due")
+
+    def _recovery_corner(self, *, available, initial, current):
+        """Harness with an advancing clock and a canonical-state cell, so the
+        fake coordinator's switch actually changes what current() returns."""
+        import json as jsonlib
+        g_state = self.root / "state"
+        g_state.mkdir(parents=True, exist_ok=True)
+        (self.root / "soren" / "tmp" / "state").mkdir(parents=True, exist_ok=True)
+        g = SimpleNamespace(state_dir=g_state, repo_root=self.root,
+                            webui=SimpleNamespace(soren_root=str(self.root / "soren")),
+                            config_path=self.root / "docich.toml")
+        book = SimpleNamespace(report=lambda cutoff: {"title": "FXで大儲け結果発表", "period_pnl_jpy": 0,
+                                                      "complete": True, "closed_trades": 0,
+                                                      "closed_net_pnl_jpy": 0, "last": {"positions": {}}},
+                               snapshot=lambda now: {})
+        runtime = SimpleNamespace(market="fx", config={"enabled": True}, g=g,
+                                 corner_path=g_state / "market-fx-corner.json",
+                                 data_root=g_state / "market-data", settings_path=self.root / "market.toml",
+                                 book=book)
+        now = [self._now]
+        canonical = [current]
+        calls = []
+
+        def switch(game):
+            calls.append(("switch", game))
+            canonical[0] = game
+            return SimpleNamespace(status="succeeded")
+
+        def start(game):
+            calls.append(("start", game))
+            canonical[0] = game
+            return SimpleNamespace(status="succeeded")
+
+        coordinator = SimpleNamespace(switch=switch, start=start,
+                                      stop=lambda: calls.append(("stop",)) or SimpleNamespace(status="succeeded"))
+        corner = MarketCorner(runtime, clock=lambda: now[0],
+                              sleep=lambda s: now.__setitem__(0, now[0] + s),
+                              coordinator=coordinator, overlay=lambda *a, **k: None,
+                              speech=lambda *a, **k: None)
+        corner._availability_check = lambda n, state=None: (available, "provider_unavailable")
+        corner.current = lambda: canonical[0]
+        corner.path.write_text(jsonlib.dumps(initial))
+        corner._calls = calls
+        corner._canonical = canonical
+        return corner
+
+    def test_starting_crash_with_completed_switch_adopts_active_view(self):
+        # Crash after the switch finished but before "active" was saved: the
+        # market view is already canonical.  The recovery must adopt it and
+        # continue the corner, not switch again and never finalize as skipped.
+        self._now = moment("2026-09-16T03:10:00+09:00")
+        begin, end = report_window("fx", self._now)
+        initial = {"status": "starting", "requested_at": self._now - 60, "ends_at": end,
+                   "started_at": None, "previous_game": "sorengame", "deliveries": {}}
+        corner = self._recovery_corner(available=True, initial=initial, current="fx-paper-view")
+        result = corner.tick()
+        state = json.loads(corner.path.read_text())
+        self.assertEqual(result, "completed")
+        self.assertNotEqual(state["status"], "skipped_unavailable")
+        self.assertNotIn(("switch", "fx-paper-view"), corner._calls)
+        self.assertNotIn(("start", "fx-paper-view"), corner._calls)
+        # at the end of the corner the original game is restored
+        self.assertEqual(corner._calls[-1], ("switch", "sorengame"))
+
+    def test_starting_crash_with_incomplete_switch_finishes_it(self):
+        # Crash before the switch ran: the previous game is still canonical.
+        # The recovery finishes the switch instead of abandoning both games.
+        self._now = moment("2026-09-16T03:10:00+09:00")
+        begin, end = report_window("fx", self._now)
+        initial = {"status": "starting", "requested_at": self._now - 60, "ends_at": end,
+                   "started_at": None, "previous_game": "sorengame", "deliveries": {}}
+        corner = self._recovery_corner(available=True, initial=initial, current="sorengame")
+        result = corner.tick()
+        state = json.loads(corner.path.read_text())
+        self.assertEqual(result, "completed")
+        self.assertIn(("switch", "fx-paper-view"), corner._calls)
+        self.assertEqual(corner._calls[-1], ("switch", "sorengame"))
+
+    def test_starting_crash_never_finalizes_as_skipped(self):
+        # The original bug: availability flapped at the recovery tick and the
+        # corner was finalized as skipped_unavailable without restoring the
+        # previous game, leaving the market view on screen.  Post-start
+        # failures must cancel through the restore path instead.
+        self._now = moment("2026-09-16T03:10:00+09:00")
+        begin, end = report_window("fx", self._now)
+        initial = {"status": "starting", "requested_at": self._now - 60, "ends_at": end,
+                   "started_at": None, "previous_game": "sorengame", "deliveries": {}}
+        corner = self._recovery_corner(available=False, initial=initial, current="fx-paper-view")
+        result = corner.tick()
+        state = json.loads(corner.path.read_text())
+        self.assertEqual(result, "cancelled_unavailable")
+        self.assertEqual(state["outcome"], "cancelled_unavailable")
+        self.assertNotEqual(state["status"], "skipped_unavailable")
+        self.assertEqual(corner._calls[-1], ("switch", "sorengame"))
+
+    def test_starting_crash_with_operator_override_does_not_pull_back(self):
+        self._now = moment("2026-09-16T03:10:00+09:00")
+        begin, end = report_window("fx", self._now)
+        initial = {"status": "starting", "requested_at": self._now - 60, "ends_at": end,
+                   "started_at": None, "previous_game": "sorengame", "deliveries": {}}
+        corner = self._recovery_corner(available=True, initial=initial, current="operator-game")
+        result = corner.tick()
+        state = json.loads(corner.path.read_text())
+        self.assertEqual(result, "cancelled_unavailable")
+        self.assertNotIn(("switch", "fx-paper-view"), corner._calls)
+        self.assertNotIn(("start", "fx-paper-view"), corner._calls)
+        # restore leaves the operator's game untouched
+        self.assertEqual(corner._canonical[0], "operator-game")
+
+    def test_starting_crash_contended_slot_stays_recoverable(self):
+        # If another corner holds the program slot when the recovery tick runs,
+        # the wait expires.  Finalizing as expired would abandon the possibly
+        # already-switched market view forever; the state must stay in a
+        # recoverable status so the next tick retries.
+        import json as jsonlib
+        self._now = moment("2026-09-16T03:10:00+09:00")
+        begin, end = report_window("fx", self._now)
+        initial = {"status": "starting", "requested_at": self._now - 60, "ends_at": end,
+                   "started_at": None, "previous_game": "sorengame", "deliveries": {}}
+        corner = self._recovery_corner(available=True, initial=initial, current="fx-paper-view")
+        state_root = self.root / "soren" / "tmp" / "state"
+        other = self.root / "other-corner.json"
+        other.write_text(jsonlib.dumps({"status": "active"}))
+        (state_root / "docich_program_active.json").write_text(
+            jsonlib.dumps({"owner_state": str(other)}))
+        result = corner.tick()
+        state = json.loads(corner.path.read_text())
+        self.assertEqual(result, "recovery_wait_expired")
+        self.assertEqual(state["status"], "starting")
+        self.assertNotIn(state["status"], ("expired", "skipped_unavailable", "cancelled_unavailable"))
+        # contention cleared: the next tick adopts the view and runs the corner
+        (state_root / "docich_program_active.json").unlink()
+        result = corner.tick()
+        self.assertEqual(result, "completed")
 
     def test_failed_restore_settles_without_locking_program_slot(self):
         self._now = moment("2026-09-16T03:10:00+09:00")
