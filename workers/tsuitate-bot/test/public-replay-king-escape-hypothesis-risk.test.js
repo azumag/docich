@@ -41,7 +41,7 @@ function choose(attemptBudget, foulMoves) {
 }
 
 test("v35/v42 blends checker-hypothesis risk with adaptive low-budget responses", () => {
-  assert.equal(BRAIN_VERSION, "tsuitate-brain-v47");
+  assert.equal(BRAIN_VERSION, "tsuitate-brain-v48");
   assert.equal(choose(4, []).usi, "7h7i");
   assert.equal(choose(3, ["7h7i"]).usi, "7h6i");
   assert.equal(choose(3, ["7h7i"]).features.kingMove, 1);

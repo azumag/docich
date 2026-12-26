@@ -41,7 +41,7 @@ const state = {
 };
 
 test("v29 orders the public replay king escape away from the rejected ray square", () => {
-  assert.equal(BRAIN_VERSION, "tsuitate-brain-v47");
+  assert.equal(BRAIN_VERSION, "tsuitate-brain-v48");
   const choice = chooseMove(state, { profile, seed: "fixture:31", recentMoves, pastFoulMoves: [] });
   assert.equal(choice.usi, "5i4h");
   assert.notEqual(choice.usi, "5i4i");

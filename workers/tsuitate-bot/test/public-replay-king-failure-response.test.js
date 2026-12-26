@@ -42,7 +42,7 @@ const state = {
 };
 
 test("v37 keeps close hypothesis responses in the three-attempt pool", () => {
-  assert.equal(BRAIN_VERSION, "tsuitate-brain-v47");
+  assert.equal(BRAIN_VERSION, "tsuitate-brain-v48");
   const first = chooseMove(state, { profile, seed: "fixture:75" });
   assert.equal(first.usi, "8h7g");
   assert.equal(first.features.kingMove, 0);

@@ -1,7 +1,7 @@
 /** Site-independent, visible-information-only Tsuitate move selection. */
 // Keep src/docich/tsuitate_brain_changelog.json contiguous: the broadcast
 // corner speaks only complete reviewed version-to-version strategy summaries.
-export const BRAIN_VERSION = "tsuitate-brain-v47";
+export const BRAIN_VERSION = "tsuitate-brain-v48";
 const ROLES = new Set(["P", "L", "N", "S", "G", "B", "R", "K", "+P", "+L", "+N", "+S", "+B", "+R"]);
 const HAND_ROLES = ["P", "L", "N", "S", "G", "B", "R"];
 const HAND_LIMITS = { P: 18, L: 4, N: 4, S: 4, G: 4, B: 2, R: 2 };
@@ -68,6 +68,9 @@ const FINAL_LOW_COVERAGE_RESPONSE_THRESHOLD = 0.25;
 const FINAL_VACATED_EVIDENCE_COVERAGE_THRESHOLD = 0.55;
 const FINAL_LOW_COVERAGE_BASE_THRESHOLD = 0.15;
 const FINAL_LOW_RISK_FALLBACK_LIMIT = 20;
+const FINAL_FALLBACK_COVERAGE_RESCUE_MARGIN = 0.4;
+const FINAL_FALLBACK_COVERAGE_RESCUE_EXPOSURE_SLACK = 12;
+const FINAL_FALLBACK_COVERAGE_RESCUE_MIN_EXPOSURE = 25;
 const DROP_HOME_RANK_WEIGHT = 0.30;
 const DROP_EVIDENCE_NEIGHBOR_AGE_LIMIT = 2;
 const DROP_EVIDENCE_NEIGHBOR_WEIGHT = 1;
@@ -1111,7 +1114,22 @@ export function chooseMove(rawObservation, { profile = LINEAR_PROFILE, seed = ""
             - (b.exposure + KING_ESCAPE_HYPOTHESIS_RISK_WEIGHT * b.hypothesisRisk))
           || b.candidate.score - a.candidate.score);
         const firstFallback = rankedFallback[0];
-        if (firstFallback.evidenceCapture && firstFallback.exposure >= ESCAPE_EXPOSURE_LIMIT) {
+        // Once even the exposure-first escape is already exposed, a much better
+        // single-checker coverage fit is stronger ordering evidence than a small
+        // exposure difference. Do not sacrifice a genuinely sheltered escape to
+        // that model: multiple hidden attackers can make coverage overconfident.
+        const coverageRescue = fallbackRisk.filter((entry) => entry !== firstFallback
+          && !entry.evidenceCapture
+          && entry.hypothesisRisk + FINAL_FALLBACK_COVERAGE_RESCUE_MARGIN <= firstFallback.hypothesisRisk
+          && entry.exposure <= firstFallback.exposure + FINAL_FALLBACK_COVERAGE_RESCUE_EXPOSURE_SLACK
+          && firstFallback.exposure >= FINAL_FALLBACK_COVERAGE_RESCUE_MIN_EXPOSURE)
+          .sort((a, b) => (a.hypothesisRisk - b.hypothesisRisk)
+            || ((a.exposure + KING_ESCAPE_HYPOTHESIS_RISK_WEIGHT * a.hypothesisRisk)
+              - (b.exposure + KING_ESCAPE_HYPOTHESIS_RISK_WEIGHT * b.hypothesisRisk))
+            || b.candidate.score - a.candidate.score)[0];
+        if (coverageRescue) {
+          selected = coverageRescue.candidate;
+        } else if (firstFallback.evidenceCapture && firstFallback.exposure >= ESCAPE_EXPOSURE_LIMIT) {
           const shelteredFallback = fallbackRisk.filter((entry) => !entry.evidenceCapture
             && entry.hypothesisRisk <= firstFallback.hypothesisRisk
             && entry.exposure < firstFallback.exposure);
