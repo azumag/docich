@@ -1530,6 +1530,8 @@ MAX_INPUT_FREE_HOPS = 2
 # walk is counted: other phases wait on a map screen by design (open_roster
 # retries at age 3/6, travel), so a long wait there is not a spin.
 HOUSE_IDLE_LIMIT = 10
+ROSTER_REOPEN_AGE = 3       # looks at the still open menu before しょうぐん is chosen again
+ROSTER_REOPEN_LIMIT = 3
 
 
 def _corridor_march(mem) -> bool:
@@ -2171,6 +2173,18 @@ def _step_once(screen, mem, frame):
             return []
         return [pad('b')]
     if phase == 'roster':
+        if (screen.kind == 'main_menu' and screen.hand and state['age'] % ROSTER_REOPEN_AGE == 0
+                and int(state.get('roster_reopens') or 0) < ROSTER_REOPEN_LIMIT):
+            # Input sent while the menu was still opening is dropped by the game.
+            # g1874 2026-12-26 13:31:05: down + A went out one observation after
+            # the menu appeared, the hand stayed on ステータス and the survey
+            # watched the open menu for 24 seconds.
+            actions = _choose(screen, 'しょうぐん')
+            if actions:
+                state['roster_reopens'] = int(state.get('roster_reopens') or 0) + 1
+                _record(mem, 'roster_open_resent', observed_metric={'age': state['age']},
+                        reason='メインメニューが開いたままで将軍一覧へ進んでいないため、「しょうぐん」を選び直す')
+            return actions
         if state.get('month_scan'):
             return _month_count(screen, mem, state, frame)
         names = roster(screen)

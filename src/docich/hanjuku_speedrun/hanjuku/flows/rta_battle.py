@@ -46,10 +46,11 @@ def _losing(cur):
     return ours is None or theirs is None or ours < theirs
 
 
-def entry(mem, cur):
+def entry(mem, cur, *, panel_only=False):
     """The chart's entry for this fight, or None for the usual flow."""
-    if not rta_chart.active(mem) or not isinstance(cur, dict) or cur.get('egg_battle') or cur.get('event_duel'):
+    if not rta_chart.enabled() or not isinstance(cur, dict) or cur.get('egg_battle') or cur.get('event_duel'):
         return None
+    planned = rta_chart.active(mem)
     # An attacker at our gate fights with thinking pattern 1: he uses his egg
     # once his soldiers run low. Mashing him down invites exactly that and left
     # our own egg unused (g1841 ココット, 2026-12-24), so defences and fights
@@ -59,6 +60,8 @@ def entry(mem, cur):
     for row in FIGHTS.get(mem.get('chapter'), ()):
         if row['enemy'] not in ('*', cur.get('enemy')):
             continue
+        if not planned and not (row.get('boss_kit') and (panel_only or _full_chain(mem, cur, row))):
+            return None                 # without the chapter's plan only the boss's whole kit
         if row['style'] == 'idle':      # nothing pressed: only for the stronger side
             ours = _force(cur.get('ally'), cur.get('start_ally_hp'))
             theirs = _force(cur.get('enemy'), cur.get('start_enemy_hp'))
@@ -71,7 +74,7 @@ def entry(mem, cur):
 def opening(mem, battle):
     """The entry for a panel whose battle record is not open yet."""
     return entry(mem, {'side': _battle_context(mem, battle.ally).get('side'), 'enemy': battle.enemy, 'ally': battle.ally,
-                       'start_ally_hp': battle.ally_hp, 'start_enemy_hp': battle.enemy_hp})
+                       'start_ally_hp': battle.ally_hp, 'start_enemy_hp': battle.enemy_hp}, panel_only=True)
 
 
 def finish(mem):
@@ -101,23 +104,44 @@ def _egg_dropper(cur, carried):
     return sorted(cards, key=lambda card: reference.ALL_CARD_IDS.get(card, 99))[:1]
 
 
-def _next_card(mem, cur, row):
+def _carried(mem, cur):
     from docich.hanjuku_speedrun.hanjuku.flows.battle_menus import _carried_cards_with_reconcile
     # The usual list only holds cards the static chart has a tactic for.
-    carried = list(_confirmed_carried_kit(mem, cur) or _carried_cards_with_reconcile(mem, cur) or ())
-    if row['cards'] == 'drop_egg':
+    return list(_confirmed_carried_kit(mem, cur) or _carried_cards_with_reconcile(mem, cur) or ())
+
+
+def _boss_chain(carried, row):
+    chain = []
+    for step in row['cards']:
+        chain.append(next((c for c in (step if isinstance(step, tuple) else (step,))
+                           if carried.count(c) > chain.count(c)), None))
+    return chain
+
+
+def _full_chain(mem, cur, row):
+    """Whether this fight began with every card of the boss's kit in hand."""
+    return all(cur.get('rta_chain') or _boss_chain(_carried(mem, cur), row))
+
+
+def _next_card(mem, cur, row):
+    carried = _carried(mem, cur)
+    if row.get('boss_kit'):
+        chain = cur.setdefault('rta_chain', _boss_chain(carried, row))
+    elif row['cards'] == 'drop_egg':
         chain = cur.setdefault('rta_chain', _egg_dropper(cur, carried))
     else:
         chain = cur.setdefault('rta_chain', [
             next((c for c in (step if isinstance(step, tuple) else (step,)) if c in carried), None)
             for step in row['cards']])
     tries = cur.setdefault('rta_tries', {})
+    selected = Counter(cur.get('cards_selected') or ())
     for index, card in enumerate(chain):
         if card is None:
             if index == 0 and not cur.get('clashed'):
                 return None             # one exchange replaces the light first card
             continue
-        if card in (cur.get('cards_selected') or ()) or tries.get(card, 0) >= CARD_TRIES:
+        copies = chain[:index + 1].count(card) if row.get('boss_kit') else 1
+        if selected[card] >= copies or tries.get(card, 0) >= CARD_TRIES * copies:
             continue
         return card
     return None

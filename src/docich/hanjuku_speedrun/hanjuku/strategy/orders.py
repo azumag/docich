@@ -854,6 +854,7 @@ def _boss_companion_wait_expired(mem, order):
     return True
 
 
+BOSS_COMPANION_SOURCE_PAUSE_LIMIT = 400  # at most this much of a wait is spent on walking generals
 BOSS_COMPANION_SOURCE_WAIT_TICKS = 200   # ~5 min: then continue to the bounded deploy flow
 
 
@@ -879,14 +880,24 @@ def _boss_companion_source_wait_expired(mem, order):
                 observed_metric={'waited_ticks': 0},
                 reason='出撃元に適格な代役が来るまで、上限付きの待機を開始する')
         return False
-    elapsed = now - started
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    # Somebody still walking to one of our castles is the companion this waits
+    # for, so that time does not count (g1874 2026-12-26 13:29:17: the bound ran
+    # out with three generals on the road). The pause itself is bounded too.
+    pause = mem.setdefault('boss_companion_source_pause', {}).setdefault(step, {'seen': started, 'ticks': 0})
+    owned = _owned(mem)
+    if any(row.get('target') in owned for row in rta_chart.marches(mem).values()):
+        pause['ticks'] = min(pause['ticks'] + max(0, now - pause['seen']), BOSS_COMPANION_SOURCE_PAUSE_LIMIT)
+    pause['seen'] = now
+    elapsed = now - started - pause['ticks']
     if elapsed < BOSS_COMPANION_SOURCE_WAIT_TICKS:
         return False
     wait.pop(step, None)
+    mem['boss_companion_source_pause'].pop(step, None)
     expired[step] = True
     _record(mem, 'boss_companion_source_timeout', chart_step=step,
             target=order.get('target'),
-            observed_metric={'waited_ticks': elapsed},
+            observed_metric={'waited_ticks': elapsed, 'paused_ticks': pause['ticks']},
             reason='出撃元に適格な代役が来ないため待機上限で出撃手順へ進み、主人公単独の可否を実一覧で判断する')
     return True
 
@@ -2019,6 +2030,11 @@ def _relaunch_overdue_march(mem):
             # into オオキク, which had been ours since 14:11. The stale order
             # only spent a launch and a destination read.
             _mark_order_failed(mem, step)
+            if _plan_region(mem).get('active') == step:
+                # Left active, the withdrawn order drove one more trip to its source.
+                from docich.hanjuku_speedrun.hanjuku.strategy.bargains import forget_picked
+                _plan_region(mem)['active'] = None
+                forget_picked(mem)
             _record(mem, 'sortie_target_owned_settled', chart_step=step,
                     general=sortie.get('general'),
                     observed_metric={'target': settle_target, 'purpose': purpose,
@@ -2531,7 +2547,8 @@ def _rearm_failed_site_steps(mem):
             (_plan_region(mem).get(key) or {}).pop(step, None)
         (_plan_region(mem).get('order_context') or {}).pop(step, None)
         (_plan_region(mem).get('sortie_general') or {}).pop(step, None)
-        for key in ('boss_companion_source_wait', 'boss_companion_source_wait_expired'):
+        for key in ('boss_companion_source_wait', 'boss_companion_source_wait_expired',
+                    'boss_companion_source_pause'):
             (mem.get(key) or {}).pop(step, None)
         _flow(mem).get('boss_companion_wait_expired', {}).pop(step, None)
         _flow(mem).get('boss_companion_wait', {}).pop(step, None)
@@ -4354,7 +4371,8 @@ def _finish_order(mem, state, **fields):
             section = flow_state.get(key)
             if isinstance(section, dict):
                 section.pop(step, None)
-        for key in ('boss_companion_source_wait', 'boss_companion_source_wait_expired'):
+        for key in ('boss_companion_source_wait', 'boss_companion_source_wait_expired',
+                    'boss_companion_source_pause'):
             section = mem.get(key)
             if isinstance(section, dict):
                 section.pop(step, None)

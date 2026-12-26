@@ -110,7 +110,9 @@ def plan_boss_card_rebuy(mem, shop):
     if (not isinstance(shop, dict) or shop.get('merchant_done') or shop.get('boss_card_rebuy')
             or not isinstance(shop.get('items'), list)):
         return
-    kit = boss_kit(mem)
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    kit = (('rta-boss', rta_chart.boss_kit_short(mem)) if rta_chart.enabled() and mem.get('chapter') == 2
+           else boss_kit(mem))
     try:
         year, month = (int(part) for part in str(shop.get('key')).split('-'))
     except ValueError:
