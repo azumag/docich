@@ -9269,6 +9269,7 @@ def test_soren_landing_residual_samples_use_fixed_encoded_rotating_window():
         "sample_rows": [list(row) for _ in range(61)],
     }
     output = module._project_soren_landing_residuals(payload, now=600)
+    assert output["sample_status"] == "ok"
     assert output["sample_rows_total"] == 61
     assert output["sample_window_count"] == 2
     assert output["sample_window_index"] == 1
@@ -9290,11 +9291,39 @@ def test_soren_landing_residual_malformed_sample_rows_do_not_poison_aggregate():
         "sample_rows": [["PRIVATE-SAMPLE"]],
     }, now=0)
     assert output["overall"]["collider"]["n"] == 1
+    assert output["sample_status"] == "ok"
     assert output["sample_rows_total"] == 0
     assert output["sample_rows_invalid"] == 1
     assert output["sample_row_count"] == 0
     assert output["sample_rows_encoded"] == ""
     assert "PRIVATE-SAMPLE" not in json.dumps(output)
+
+
+
+
+def test_soren_landing_residual_missing_sample_rows_have_fixed_status():
+    module = load_collector()
+    stats = {"n": 1, "mean": 0.0, "median": 0.0, "p90": 0.0, "max": 0.0}
+    output = module._project_soren_landing_residuals({
+        "overall": {"collider": dict(stats)},
+        "pairs": 1,
+    }, now=0)
+    assert output["sample_status"] == "rows_missing"
+    assert output["sample_rows_total"] == 0
+    assert output["sample_row_count"] == 0
+    assert output["sample_rows_encoded"] == ""
+
+
+def test_soren_landing_residual_schema_mismatch_has_fixed_status():
+    module = load_collector()
+    stats = {"n": 1, "mean": 0.0, "median": 0.0, "p90": 0.0, "max": 0.0}
+    output = module._project_soren_landing_residuals({
+        "overall": {"collider": dict(stats)},
+        "pairs": 1,
+        "sample_fields": ["unexpected"],
+        "sample_rows": [],
+    }, now=0)
+    assert output["sample_status"] == "schema_mismatch"
 
 
 def test_soren_landing_residual_invalid_rows_are_skipped_without_leaking():

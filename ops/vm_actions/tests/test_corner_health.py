@@ -1680,6 +1680,7 @@ class RunTests(unittest.TestCase):
                 "center": {"center": {"n": 5, "median": 0.02}},
             },
             "samples": ["PRIVATE-SAMPLE"],
+            "sample_status": "ok",
             "sample_rows_total": 1,
             "sample_rows_invalid": 0,
             "sample_window_count": 1,
@@ -1735,6 +1736,32 @@ class RunTests(unittest.TestCase):
         self.assertNotIn("PRIVATE-SAMPLE", snapshot)
         self.assertNotIn("PRIVATE-SAMPLE", breakdown)
         self.assertNotIn("PRIVATE-SAMPLE", sample_line)
+
+
+    def test_soren_residual_sample_status_log_uses_fixed_vocabulary(self):
+        document = base_document()
+        document["diagnostics"]["soren_landing_residuals"] = {
+            "status": "ok",
+            "overall": {"collider": {"n": 1, "median": 0.1}},
+            "sample_status": "schema_mismatch",
+            "sample_rows_total": 0,
+            "sample_rows_invalid": 0,
+            "sample_window_count": 1,
+            "sample_window_index": 0,
+            "sample_row_start": 0,
+            "sample_row_count": 0,
+            "sample_rows_encoded": "",
+        }
+        path = self._write(document)
+        logs = []
+        self.assertEqual(
+            health.run(FakeGh(), repo="azumag/docich", diagnostics_path=path, log=logs.append),
+            health.EXIT_OK,
+        )
+        self.assertIn(
+            "soren residual samples encoded: srs1 status=schema_mismatch",
+            logs,
+        )
 
     def test_host_metrics_sampler_log_uses_only_fixed_runtime_fields(self):
         document = base_document()

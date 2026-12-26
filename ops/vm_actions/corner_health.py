@@ -960,6 +960,11 @@ def _soren_residual_fields(value):
     window_count = value.get("sample_window_count")
     row_start = value.get("sample_row_start")
     invalid = value.get("sample_rows_invalid")
+    status = value.get("sample_status")
+    if invalid is None:
+        invalid = 0
+    if status in {"ok", "rows_missing", "schema_mismatch", "rows_shape_invalid"}:
+        fields["soren_residual_sample_status"] = status
     if (
         isinstance(encoded, str)
         and RESIDUAL_SAMPLE_DATA_RE.fullmatch(encoded)
@@ -1957,12 +1962,25 @@ def run(
             log(f"soren residual breakdown: {breakdown}")
             encoded = breakdown.translate(DEADLINE_DIGIT_ENCODE)
             log(f"soren residual breakdown encoded: {RESIDUAL_ENCODED_PREFIX}{encoded}")
-        if "soren_residual_sample_encoded" in snapshot:
+        sample_status = snapshot.get("soren_residual_sample_status")
+        if sample_status is not None and sample_status != "ok":
+            log(
+                "soren residual samples encoded: "
+                f"{RESIDUAL_SAMPLE_SCHEMA} "
+                f"status={sample_status}"
+            )
+        elif "soren_residual_sample_encoded" in snapshot:
             log(
                 "soren residual samples encoded: "
                 f"{RESIDUAL_SAMPLE_SCHEMA} "
                 f"{snapshot['soren_residual_sample_window']} "
                 f"data={snapshot['soren_residual_sample_encoded']}"
+            )
+        elif sample_status is not None:
+            log(
+                "soren residual samples encoded: "
+                f"{RESIDUAL_SAMPLE_SCHEMA} "
+                f"status={sample_status}"
             )
         if "deadline_audit_status" in snapshot:
             log(f"soren deadline audit: {snapshot['deadline_audit_status']}")
