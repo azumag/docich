@@ -13255,6 +13255,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2412-speedrun-recall-owner-kept",
             "hanjuku-chart-v2413-speedrun-enemy-egg-used-status",
             "hanjuku-chart-v2414-speedrun-move-and-castle-cards",
+            "hanjuku-chart-v2416-speedrun-successor-wounded-egg",
             "hanjuku-chart-v2176-recall-arrival-read",
             "hanjuku-chart-v2175-zero-power-skills",
             "hanjuku-chart-v2159-dark-eggman-melee",

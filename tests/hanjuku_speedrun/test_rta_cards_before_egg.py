@@ -34,6 +34,22 @@ def test_the_cards_come_before_the_egg_until_he_is_hurt(monkeypatch):
     assert rules._dying_with_egg(mem, cur) and rules._egg_before_retreat(mem, cur)
 
 
+def test_a_successor_battle_starting_below_max_hp_is_not_unhurt(monkeypatch):
+    # g1874 01:37: シェーブル HP14/27 opened the next defender fight at いちじょうだに.
+    # hp == start_ally_hp only because the successor panel began there; he was already hurt.
+    monkeypatch.setenv('DOCICH_HANJUKU_RTA_CHART', '1')
+    mem = _mem(ally='シェーブル', enemy='ブリオッシュ', ally_hp=14, enemy_hp=60,
+               egg_uses={'シェーブル': 4}, castle='いちじょうだに')
+    mem['chapter'] = 8
+    cur = mem['battle']
+    monkeypatch.setattr(rules, '_confirmed_carried_kit', lambda _mem, _cur: ['ノリウツール', 'ビッグウェイブ'])
+    monkeypatch.setattr(rules, '_card_damage_gate', lambda *args, **kwargs: {'allowed': True})
+    _rescue(cur)
+    assert not rules._unhurt_with_cards(mem, cur)
+    assert rules._dying_with_egg(mem, cur) and rules._egg_before_retreat(mem, cur)
+    assert choice(mem, cur) == ['たまごをつかう']
+
+
 @pytest.mark.parametrize('extra', [
     {'cards_selected': ['ゼンマイン', 'ハリケーン']}, {'cards_empty_observed': True},
     {'side': 'defense'}, {'kit': ()}, {'flag': '0'}])
