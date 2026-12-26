@@ -38,6 +38,7 @@ def prepare(root):
 
 def env(root, events):
     return dict(os.environ, PYTHONPATH=str(REPO / "src"), EXPLORE_MODE="0",
+                DOCICH_ROOT=str(REPO),
                 EVENT_OVERLAY_EVENTS_FILE=str(events), EVENT_OVERLAY_KEEP_EVENTS="500",
                 EVENT_OVERLAY_HTML_FILE=str(root / "tmp/state/event_overlay.html"),
                 OVERLAY_NOTIFY_OBS_SHOW="0")
