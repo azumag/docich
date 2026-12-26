@@ -2170,7 +2170,7 @@ def test_issue8446_heavy_details_yield_before_small_sections():
                                'output_omitted': False}},
         'nethack_xlog': {}, 'soren91_drop_profile': {'profileStatus': 'unavailable'},
         'host_metrics': {}, 'hanjuku_tactical': {}, 'corners': {},
-        'prediction': {}, 'lawsim': {'evidence': 'x' * 23000},
+        'prediction': {}, 'lawsim': {'evidence': 'x' * 19000},
         'storage_breakdown': storage,
         'soren_deadline_audit': _deadline_audit_section(),
         **small,
