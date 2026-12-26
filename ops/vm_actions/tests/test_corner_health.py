@@ -78,6 +78,7 @@ def deadline_incident_document():
             "decision_risk_top_y_after_drop": 3.61,
             "decision_top_y_after_drop": 3.2,
             "decision_motion_margin": 0.125,
+            "decision_wall_hang_top_y": 3.52,
             "settle_fast_drop": True,
             "settle_awake": 3,
             "settle_max_speed": 42.125,
@@ -1591,6 +1592,7 @@ class RunTests(unittest.TestCase):
         self.assertEqual(incident["incident_id"], "soren-deadline-69d90dc41dd10d885616")
         self.assertEqual(incident["curr_pieces"][1], [1, 11, -3.0, 2.43, 0.982])
         self.assertEqual(incident["decision_risk_top_y_after_drop"], 3.61)
+        self.assertEqual(incident["decision_wall_hang_top_y"], 3.52)
         self.assertEqual(incident["settle_fast_drop"], True)
         self.assertEqual(incident["settle_awake"], 3)
         self.assertEqual(incident["merge_opportunity_outcome"], "selected")
