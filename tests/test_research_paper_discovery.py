@@ -1,3 +1,4 @@
+import docich.research_paper_discovery as discovery_module
 from docich.research_paper_discovery import ENABLE_ENV, discover_candidates
 
 
@@ -179,3 +180,37 @@ def test_discovery_timeout_is_distinguished_from_unavailable():
     assert result.status == "timeout"
     assert result.queries_used == ("first query",)
     assert (result.search_failures, result.empty_results, result.rejected_results) == (0, 1, 0)
+
+
+def test_default_search_transport_failure_is_not_counted_as_empty(monkeypatch):
+    monkeypatch.setattr(
+        discovery_module, "search_public_with_status",
+        lambda query, timeout, *, env: ([], "transport_failure"),
+    )
+    result = discover_candidates(["recent quiet research"], env=ENV)
+    assert result.status == "unavailable"
+    assert (result.search_failures, result.empty_results, result.rejected_results) == (1, 0, 0)
+
+
+def test_default_search_empty_result_is_not_counted_as_transport_failure(monkeypatch):
+    monkeypatch.setattr(
+        discovery_module, "search_public_with_status",
+        lambda query, timeout, *, env: ([], "ok"),
+    )
+    result = discover_candidates(["recent quiet research"], env=ENV)
+    assert result.status == "unavailable"
+    assert (result.search_failures, result.empty_results, result.rejected_results) == (0, 1, 0)
+
+
+def test_default_search_invalid_config_stops_before_later_queries(monkeypatch):
+    calls = []
+
+    def search(query, timeout, *, env):
+        calls.append(query)
+        return [], "invalid_config"
+
+    monkeypatch.setattr(discovery_module, "search_public_with_status", search)
+    result = discover_candidates(["first query", "second query"], env=ENV)
+    assert result.status == "invalid_config"
+    assert result.queries_used == ("first query",)
+    assert calls == ["first query"]

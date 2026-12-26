@@ -14,7 +14,7 @@ from collections.abc import Mapping, Sequence
 from typing import Callable
 from urllib.parse import urlsplit
 
-from .reply_research_web import canonical_url, search_public
+from .reply_research_web import canonical_url, search_public_with_status
 from .reply_routing import _has_private_route_input
 
 ENABLE_ENV = "DOCICH_RESEARCH_PAPER_DISCOVERY_ENABLED"
@@ -156,7 +156,7 @@ def discover_candidates(
         return DiscoveryResult("invalid_input")
 
     deadline = clock() + float(timeout_sec)
-    search = searcher or (lambda query, timeout: search_public(query, timeout, env=env))
+    search = searcher
     seen: dict[str, dict[str, object]] = {}
     used: list[str] = []
     sequence = 0
@@ -170,14 +170,31 @@ def discover_candidates(
             timed_out = True
             break
         used.append(query)
-        try:
-            found = search(query, min(8.0, remaining))
-        except Exception:
-            search_failures += 1
-            continue
-        if not isinstance(found, (list, tuple)):
-            search_failures += 1
-            continue
+        if search is None:
+            try:
+                found, search_status = search_public_with_status(query, min(8.0, remaining), env=env)
+            except Exception:
+                search_failures += 1
+                continue
+            if search_status in {"invalid_config", "invalid_input"}:
+                return DiscoveryResult(
+                    search_status, (), tuple(used),
+                    search_failures=search_failures,
+                    empty_results=empty_results,
+                    rejected_results=rejected_results,
+                )
+            if search_status != "ok":
+                search_failures += 1
+                continue
+        else:
+            try:
+                found = search(query, min(8.0, remaining))
+            except Exception:
+                search_failures += 1
+                continue
+            if not isinstance(found, (list, tuple)):
+                search_failures += 1
+                continue
         if not found:
             empty_results += 1
         for value in found[:MAX_SEARCH_RESULTS]:

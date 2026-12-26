@@ -212,6 +212,38 @@ def test_worker_main_emits_only_fixed_failure_enum(monkeypatch, capsys, error, r
     assert json.loads(capsys.readouterr().out) == {'status':'unavailable','reason':reason}
 
 
+def test_search_public_status_distinguishes_transport_failure(monkeypatch):
+    fixture_process(
+        monkeypatch,
+        code='import json,sys;print(json.dumps({"status":"unavailable","reason":"http_status"}));sys.exit(1)',
+    )
+    assert w.search_public_with_status("公開仕様", 3, env={}) == ([], "transport_failure")
+    assert w.search_public("公開仕様", 3, env={}) == []
+
+
+def test_search_public_status_distinguishes_empty_success(monkeypatch):
+    fixture_process(monkeypatch, payload={"urls": []})
+    assert w.search_public_with_status("公開仕様", 3, env={}) == ([], "ok")
+
+
+def test_search_public_status_returns_candidate_urls_without_snippets(monkeypatch):
+    fixture_process(monkeypatch, payload={"urls": [URL]})
+    assert w.search_public_with_status("公開仕様", 3, env={}) == ([URL], "ok")
+
+
+def test_search_public_status_uses_fixed_config_and_input_statuses(monkeypatch):
+    monkeypatch.setattr(w.subprocess, "Popen", lambda *a, **k: pytest.fail("spawn"))
+    assert w.search_public_with_status("", 1, env={}) == ([], "invalid_input")
+    assert w.search_public_with_status(
+        "公開仕様", 1, env={"DOCICH_REPLY_WEB_SEARCH_BACKEND": "unknown"}
+    ) == ([], "invalid_config")
+    assert w.search_public_with_status("公開仕様", 1, env={
+        "DOCICH_REPLY_WEB_SEARCH_BACKEND": "cloudflare",
+        "DOCICH_REPLY_WEB_SEARCH_CLOUDFLARE_ACCOUNT_ID": "bad",
+        "DOCICH_REPLY_WEB_SEARCH_CLOUDFLARE_API_TOKEN": "TOKEN",
+    }) == ([], "invalid_config")
+
+
 def test_broken_web_diagnostic_sink_cannot_prevent_reap(monkeypatch, tmp_path):
     fixture_process(monkeypatch, code='import time;time.sleep(30)')
     def broken(row):

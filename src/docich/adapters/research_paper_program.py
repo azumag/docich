@@ -162,7 +162,9 @@ class ResearchPaperProgramViewAdapter(NewCornerProgramViewAdapter):
                     status if status in {"disabled", "invalid_config", "invalid_input", "timeout"}
                     else "material_unavailable"
                 )
-                reason = "" if discovery is None else _discovery_failure_reason(discovery)
+                reason = ""
+                if discovery is not None and status not in {"disabled", "invalid_config", "invalid_input"}:
+                    reason = _discovery_failure_reason(discovery)
                 self._write_prepare_evidence(evidence_status, "discovery", reason)
                 raise AdapterError(
                     f"research-paper discovery unavailable ({status}; discovery_rounds={rounds})"
