@@ -926,6 +926,25 @@ def test_duel_guard_holds_unknown_frames_in_chapter7_plus():
     assert mem['_records'][-1]['decision'] == 'situation_held'
 
 
+def test_duel_guard_waits_out_concert_pages_before_moving_down():
+    """g1874 2026-12-26 23:01:49-23:02:02: the duel intro is a multi-page
+    auto-advancing concert text; each page persisted 3-5 observations and
+    DUEL_GUARD_SETTLE=3 forced down moves twice before the yes/no appeared."""
+    from docich.hanjuku_speedrun.hanjuku.flows import prompts as prompts_flow
+    mem = {'chapter': 7, 'tick': 100, '_run_identity': IDENT, '_records': []}
+    page1 = _duel_text_screen('4ねん12のつき0Gせっしゃかくちをへんれきしいまだかつてまけたことのないぶげいしゃヘーゼルともうすもの。')
+    page2 = _duel_text_screen('4ねん12のつき0Gわたしとはたしあいをしてそなたがかてばはいかにくわわろう。')
+    policy.note_duel_event(page2, mem)
+    for _ in range(prompts_flow.DUEL_GUARD_SETTLE + 3):
+        assert prompts_flow.duel_guard_step(page1, mem, phase='concert') == []
+    assert not any(r['decision'] == 'duel_guard_forced_move' for r in mem['_records'])
+    for _ in range(prompts_flow.DUEL_GUARD_SETTLE + 2):
+        assert prompts_flow.duel_guard_step(page2, mem, phase='concert') == []
+    assert not any(r['decision'] == 'duel_guard_forced_move' for r in mem['_records'])
+    prompt = yes_no_screen('いって ごあいて ねがえぬか?', header={'gold': 0})
+    assert prompts_flow.duel_guard_step(prompt, mem, phase='concert') is None
+
+
 def test_duel_guard_declines_partial_choice_when_ikan_and_hand_are_readable():
     from docich.hanjuku_speedrun.hanjuku.flows import prompts as prompts_flow
 
