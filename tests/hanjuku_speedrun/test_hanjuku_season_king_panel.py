@@ -20,7 +20,8 @@ from docich.hanjuku_speedrun.hanjuku.os_layer.phase import classify
 from docich.hanjuku_speedrun.hanjuku.os_layer.pixels import read_png
 from docich.hanjuku_speedrun.hanjuku.os_layer.screen import Screen, classify_text, parse
 from docich.hanjuku_speedrun.hanjuku_map_sources import SEASON_KINGS
-from docich.hanjuku_speedrun.hanjuku.state.regions import plan as _plan_region, world as _world
+from docich.hanjuku_speedrun.hanjuku.state.regions import plan as _plan_region, world as _world, flow as _flow
+from docich.hanjuku_speedrun.hanjuku.state.session_phases import PostMonthStage
 
 FIXTURES = Path(__file__).resolve().parents[2] / 'tests' / 'fixtures' / 'hanjuku'
 NW = ('g1075-season-king-nw-82-425.png', 'g1075-season-king-nw-82-400.png',
@@ -149,6 +150,43 @@ def test_the_defeat_line_is_a_measured_season_win(monkeypatch):
     from docich.hanjuku_speedrun.hanjuku.strategy import orders
     assert orders._site_king_down(mem, '四季王城(北西)')
     assert not orders._site_king_down(mem, '四季王城(北東)')
+
+
+def test_the_defeat_line_resumes_an_interrupted_post_month_status(monkeypatch):
+    """The defeat line ends the fight at once, but it is not a handoff into another battle.
+
+    A monthly roster/status owner interrupted by that fight must be re-armed just as
+    on an ordinary return to the map; otherwise the next map frame acts on the combat
+    camera position or blocks the scan as unreadable.
+    """
+    monkeypatch.setenv('DOCICH_HANJUKU_RTA_CHART', '1')
+    st = feed(state(month='2-11'), NW[0], *NW)
+    mem = st['policy']
+    monthly = {'scope': [4, '2-11'], 'stage': PostMonthStage.ROSTER,
+               'statuses': {'ヴィーナス': {}}, 'dirty': []}
+    _flow(mem)['post_month_status'] = monthly
+    screen = Screen(lines=[], hand=None, text='しきおう スプリミョーネを たおした!\nこれでまた')
+    screen.kind = 'text'
+    battle_flow.observe_season_king_panel(screen, mem)
+    assert not mem.get('battle')
+    assert monthly['stage'] == PostMonthStage.AWAIT_MAP
+    assert monthly['dirty'] == ['ヴィーナス']
+    resume, = [r for r in mem.get('_records', []) if r['decision'] == 'post_month_battle_resume']
+    assert resume['general'] == 'ヴィーナス'
+    assert resume['observed_metric'] == {'previous_stage': PostMonthStage.ROSTER,
+                                         'resume_stage': PostMonthStage.AWAIT_MAP}
+
+
+def test_a_panel_change_into_the_next_battle_still_skips_post_month_resume():
+    st = feed(state(month='2-11'), NW[0], *NW)
+    mem = st['policy']
+    monthly = {'scope': [4, '2-11'], 'stage': PostMonthStage.ROSTER,
+               'statuses': {'ヴィーナス': {}}, 'dirty': []}
+    _flow(mem)['post_month_status'] = monthly
+    battle_flow.battle_end(mem, 'battle', panel_changed=True)
+    assert monthly['stage'] == PostMonthStage.ROSTER
+    assert monthly['dirty'] == []
+    assert not [r for r in mem.get('_records', []) if r['decision'] == 'post_month_battle_resume']
 
 
 def test_live_defeat_frame_spells_the_spring_king_differently_and_ends_the_fight(monkeypatch):

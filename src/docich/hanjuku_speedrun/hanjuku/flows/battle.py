@@ -510,7 +510,7 @@ def observe_season_king_panel(screen, mem):
                         reason='四季王をたおした表示を読んだため、この四季王は撃破済みとして再出撃しない')
                 cur['enemy_hp'] = 0
                 mem['world_map_due'] = True
-                battle_end(mem, screen.kind, panel_changed=True)
+                battle_end(mem, screen.kind, panel_changed=True, resume_post_month=True)
                 reset_battle_controls(mem)
                 mem.pop('monster_unchosen', None)
                 mem.pop('monster_own_choice', None)
@@ -4232,7 +4232,7 @@ def _finished_on_map(cur, next_kind):
 
 
 def battle_end(mem, next_kind, *, defense_continues=False, actor_continues=False,
-               attack_continues=False, panel_changed=False):
+               attack_continues=False, panel_changed=False, resume_post_month=None):
     _hold_general_loss_metric(mem)
     _migrate_card_evidence(mem)
     cur = mem.get('battle')
@@ -4804,7 +4804,9 @@ def battle_end(mem, next_kind, *, defense_continues=False, actor_continues=False
     # status owner is still expecting its pre-battle roster or SELECT menu.
     # Restore that owner before the next observation can select a sortie.
     from docich.hanjuku_speedrun.hanjuku.flows import post_month_status
-    if not (defense_continues or actor_continues or attack_continues or panel_changed):
+    if resume_post_month is None:
+        resume_post_month = not (defense_continues or actor_continues or attack_continues or panel_changed)
+    if resume_post_month:
         post_month_status.resume_after_battle(mem, cur)
 
 
