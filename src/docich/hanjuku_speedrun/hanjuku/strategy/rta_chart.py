@@ -79,6 +79,16 @@ def missing(mem, general) -> bool:
     return isinstance(home, (list, tuple)) and bool(home) and general not in home
 
 
+def short_handed(mem) -> bool:
+    """Chapter 3 without one of the three its chart is written around.
+
+    It goes on (``CORE`` does not name them there), but the lost one's castles
+    wait for him: アバロン is reached from メガパタ alone, by ココット by name
+    (g1874 2026-12-26 15:07, he fell in chapter 2).
+    """
+    return mem.get('chapter') == 3 and any(missing(mem, g) for g in ('ゼウス', 'ヴィーナス', 'ココット'))
+
+
 def stood_down(mem) -> bool:
     """Whether this chapter's plan lost a general it is written around.
 
@@ -1331,7 +1341,10 @@ def arrange(mem, candidates, request) -> dict:
     used, aimed, sends, leaving = set(), [], [], {}
     # A kept general is no guard either: a castle left to him alone loses him.
     _note_walked_back(mem, [o for o in candidates.values() if o.get('general') not in stay])
+    short = short_handed(mem)
     walked = _walked_back(mem)
+    if short:       # whoever is on his way to the front guards nothing
+        walked = walked | {o.get('general') for o in candidates.values() if _walks_up(o)}
     away = _away(mem) | {g for names in garrison.values() for g in names or () if kept(g)}
 
     def can_leave(source):
@@ -1360,6 +1373,13 @@ def arrange(mem, candidates, request) -> dict:
         planned = heading.count(target) + sum(o['target'] == target for o in sends)
         return boss_limit is None or planned < boss_limit
 
+    def stand_in(wish):
+        """The wish open to anybody at its castle when its own general is gone."""
+        if (short and wish['general'] not in (ANY, chart.HERO) and wish.get('purpose') != 'move'
+                and not chart.is_boss_castle(wish['target']) and missing(mem, wish['general'])):
+            return {**wish, 'general': ANY, 'anybody': True}
+        return wish
+
     def sources(wish):
         if wish['source'] != ANY:
             return [wish['source']] if wish['source'] in listed else []
@@ -1382,7 +1402,7 @@ def arrange(mem, candidates, request) -> dict:
     armies = param(mem, 'armies', 2 if chapter >= FOLLOW_FROM else 1)
     passes = (False, *(True,) * (armies - 1))
     for follow, wish, rule, source in ((f, w, r, s) for f in passes for r in found
-                                       for w in r.get('send', ())
+                                       for w in map(stand_in, r.get('send', ()))
                                        # One name per pass: a relay moves everybody spare on,
                                        # and a boss wave takes everybody who may leave. Seven
                                        # stood idle at タタール, next to the boss, while the
@@ -1410,7 +1430,7 @@ def arrange(mem, candidates, request) -> dict:
         # deploy flow still checks the named general on the live list.
         blind = source in unread and wish['general'] != ANY
         names = (wish['general'],) if blind else garrison.get(source) or ()
-        if wish['general'] == ANY and not chart.is_boss_castle(target):
+        if wish['general'] == ANY and not chart.is_boss_castle(target) and wish.get('anybody') is not True:
             names = [name for name in names if name not in stay]
         if wish.get('guard') is True:
             names = [name for name in names if name not in walked]
@@ -1422,6 +1442,8 @@ def arrange(mem, candidates, request) -> dict:
         if general is None:
             continue
         cards = wish['cards']
+        if wish.get('anybody') is True and not any(_stock(mem).get(card) for card in cards):
+            cards = ('ミックミー', 'ブラッキー', 'ダイチスイム')      # better than nothing
         stop = (chart.march_blocker(chapter, source, target, owned)
                 if chapter >= FOLLOW_FROM and purpose != 'move' and not chart.is_boss_castle(target)
                 and not routes.is_road(chapter) else None)
