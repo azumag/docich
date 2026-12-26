@@ -2043,7 +2043,7 @@ def _chikujou_scroll_abort_state(state):
         value = state.get(key)
         if type(value) is int:
             snapshot[key] = value
-    for key in ('end_down', 'end_up', 'catalog_unreliable'):
+    for key in ('end_down', 'end_up', 'catalog_unreliable', 'direction_locked'):
         value = state.get(key)
         if type(value) is bool:
             snapshot[key] = value
@@ -2109,6 +2109,7 @@ def _chikujou_scroll(screen, mem, sub, names=None):
         state.update(schema=CHIKUJOU_SCROLL_SCHEMA, signature=None, direction=direction,
                      mode='scan', same=0, presses=presses, since_new_row=0, input_episodes=0,
                      end_down=False, end_up=False, seen_keys=[], seen=[], wait=0,
+                     direction_locked=False,
                      catalog_unreliable=False)
     seen_keys = state.get('seen_keys')
     if not isinstance(seen_keys, list):
@@ -2139,6 +2140,7 @@ def _chikujou_scroll(screen, mem, sub, names=None):
         state['catalog_unreliable'] = True
     desired = _chikujou_scan_direction(labels, rows, names, state.get('direction'))
     if (state.get('mode') == 'scan' and desired != state.get('direction')
+            and not state.get('direction_locked')
             and (int(state.get('presses') or 0) == 0 or not state.get('catalog_unreliable'))):
         # Catalog positions are a heuristic until an interior hidden candidate
         # contradicts them. After that, reversing on each reclassification can
@@ -2225,6 +2227,13 @@ def _chikujou_scroll(screen, mem, sub, names=None):
         probe = _chikujou_opposite(current)
         state['mode'] = 'probe'
         state['probe_direction'] = probe
+        # Once a physical end has been reached, commit to the reverse probe
+        # until its own end: re-evaluating the catalog heuristic on every new
+        # window bounced up/down at the top when the hidden candidate was
+        # above the visible rows (g1874 2026-12-26 21:36-21:37: アルマムーン
+        # was level 5 and absent from the chapter-6 build list, so the scan
+        # oscillated 57 times and hit month_sub_abort).
+        state['direction_locked'] = True
         state['same'] = 0
         action = probe
     else:
