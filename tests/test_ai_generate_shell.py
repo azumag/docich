@@ -27,10 +27,12 @@ class AiGenerateShellTests(unittest.TestCase):
             printf 'rc=%s,%s,%s\n' "$AI_RATE_LIMIT_RC" "$AI_GATE_GIVEUP_RC" "$AI_QUEUE_GIVEUP_RC"
             _ai_rate_limit_text_detected '429 Too Many Requests'; printf 'r429=%s\n' "$?"
             _ai_rate_limit_text_detected 'ordinary provider failure'; printf 'rnormal=%s\n' "$?"
+            _contains_provider_error_text 'UnknownError unexpected server error'; printf 'perr=%s\n' "$?"
+            _contains_provider_error_text 'ordinary output'; printf 'pnormal=%s\n' "$?"
             """
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.splitlines(), ["rc=79,91,92", "r429=0", "rnormal=1"])
+        self.assertEqual(result.stdout.splitlines(), ["rc=79,91,92", "r429=0", "rnormal=1", "perr=0", "pnormal=1"])
 
     def test_lane_scopes_and_queue_wait_caps_are_fixed(self):
         result = self.run_bash(

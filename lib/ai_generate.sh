@@ -60,6 +60,17 @@ _ai_rate_limit_text_detected() {
 		'(^|[^[:alnum:]])429([^[:alnum:]]|$)|too[[:space:]_-]*many[[:space:]_-]*requests|rate[[:space:]_-]*limit([[:space:]_-]*(ed|exceeded))?|quota[[:space:]_-]*(exceeded|exhausted|limit)|resource[[:space:]_-]*exhausted|usage[[:space:]_-]*limit'
 }
 
+# ai_generate.sh が必要とする provider-error 判定は、この dispatcher と強く
+# 結合した入力契約なので runtime root の game helper へ依存させず同じファイルへ置く。
+# Soviet 側 core/helpers.sh の同名関数と同じ判定語彙を維持する。
+_contains_provider_error_text() {
+	printf '%s' "$1" | grep -Eiq 'invalid bearer token|authentication_error|failed to authenticat(e|ed)|api error[: ]|bad request|request_id|invalid error token|invalid token|not logged in|please run /login|unexpected error, check log file|failed to run the query|pragma wal_checkpoint|insufficient balance|no resource package|rate limit exceeded|freeusagelimiterror|degraded function cannot be invoked|function id .*degraded|providermodelnotfounderror|model not found|no such model|modelid|providerid|agent ["[:space:]]*[^"[:space:]]+["[:space:]]* not found|free tier users do not have access to this model|potentially unsafe or sensitive content|avoid using prompts that may generate sensitive content|unsafe or sensitive content in input or generation|content policy|safety policy|(^|[^[:alnum:]])error:[[:space:]]*gone|status["[:space:]]*:[[:space:]]*410|reached its end of life|is no longer available|unknownerror|unexpected server error'
+}
+
+_contains_claude_login_error_text() {
+	printf '%s' "$1" | grep -Eiq 'not logged in|please run /login'
+}
+
 # === 統一バックエンド ===
 
 AI_GENERATION_QUEUE_LAST_TOKEN=""
