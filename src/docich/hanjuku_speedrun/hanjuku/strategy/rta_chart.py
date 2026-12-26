@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import re
+from collections import Counter
 
 from docich.hanjuku_speedrun import hanjuku_chart as chart
 from docich.hanjuku_speedrun import hanjuku_chart_adjust as chart_adjust
@@ -517,19 +518,39 @@ def _castle_kit(mem, cards, general, target=None):
 BARE_KIT = ('イッテツーン', 'イッテツーン', ('グリンボー', 'イッテツーン'))
 
 
-def _bare(mem, order):
-    """A side order under ``bare``: none of the boss's cards, only spare ones.
+def _bare(mem, sends, rest) -> list:
+    """Side orders under ``bare``: none of the boss's cards, only spare ones.
 
     The switch emptied these kits altogether: アテナ and アルテミス marched on
     chapter 3's first castles with nothing while 16 イッテツーン stayed in stock,
     and no boss kit there names it (g1874 2026-12-26 13:46-13:47).
+
+    Only ``BARE_KIT`` is taken, so ミックミー and the like stay for the chart's
+    own orders, and every order counts what the ones before it carry. Chapters
+    1 and 2 keep nothing back for their boss, so there the kit stays empty.
     """
-    target = order.get('target')
-    if chart.is_boss_castle(target):
-        return order
-    cards = ([] if order.get('purpose') == 'move' or order.get('source_probe') is True
-             else _castle_kit(mem, BARE_KIT, order.get('general'), target))
-    return {**order, 'cards': cards}
+    from docich.hanjuku_speedrun import hanjuku_reference as reference
+    left = {} if mem.get('chapter') in FIGHTS else Counter(
+        {card: count for card, count in _stock(mem).items() if type(count) is int})
+    for card, count in boss_need(mem).items() if left else ():
+        left[card] -= count
+    for order in sends if left else ():
+        left.subtract(order.get('cards') or ())
+    out = []
+    for order in rest:
+        if chart.is_boss_castle(order.get('target')):
+            out.append(order)
+            continue
+        kit = []
+        if left and order.get('purpose') != 'move' and order.get('source_probe') is not True:
+            for wish in BARE_KIT:
+                card = next((c for c in (wish if isinstance(wish, tuple) else (wish,)) if left[c] > 0
+                             and reference.card_carry_allowed(c, order.get('general'))), None)
+                if card is not None:
+                    kit.append(card)
+                    left[card] -= 1
+        out.append({**order, 'cards': kit})
+    return out
 
 
 def _egg_defender(mem, target):
@@ -1189,7 +1210,7 @@ def arrange(mem, candidates, request) -> dict:
     if param(mem, 'chart_only', False):
         rest = [o for o in rest if o.get('purpose') == 'move']
     if param(mem, 'bare', False):
-        rest = [_bare(mem, o) for o in rest]
+        rest = _bare(mem, sends, rest)
     else:
         sends, rest = [_filled(mem, o) for o in sends], [_filled(mem, o) for o in rest]
     kings = _king_wave(mem, garrison)
