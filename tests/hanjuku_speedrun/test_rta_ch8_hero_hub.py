@@ -62,3 +62,16 @@ def test_the_hero_hub_move_runs_before_other_sorties_take_his_companion():
     first = next(iter(replan.interim_candidates(mem).values()))
     assert first['general'] == 'どうし'
     assert first.get('hero_hub_move') is True
+
+
+def test_a_marching_kept_general_does_not_count_as_staying():
+    mem = memory({'あるまむーん': ['どうし', 'バゲット'], 'おかざき': ['バタール']})
+    _world(mem)['sorties'] = {
+        'S1': {'general': 'バゲット', 'target': 'しらかわ', 'status': 'en_route',
+               'tick': 33850},
+    }
+    assert not [o for o in replan.interim_candidates(mem).values()
+                if o.get('hero_hub_move') is True]
+    skipped = [r for r in mem['_records']
+               if r.get('decision') == 'hero_hub_move_skipped']
+    assert skipped and skipped[-1]['skip_reason'] == '守備不足'

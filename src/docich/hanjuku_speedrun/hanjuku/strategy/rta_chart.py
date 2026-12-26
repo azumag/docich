@@ -1618,14 +1618,21 @@ def arrange(mem, candidates, request) -> dict:
     hero = _hero_move(mem, garrison, owned)
     if hero is not None:
         sends.insert(0, hero)
-    elif not param(mem, 'hero_home', False):
+    elif chapter not in routes.HERO_GUARD_CHAPTERS and not param(mem, 'hero_home', False):
         # The mechanical planner already built the chapter's hero->hub move
         # (chapters 1/2/4/5/8). Run it before the chart's other sorties so
-        # they cannot take the last companion it leaves behind.
+        # they cannot take the last companion it leaves behind. Chapters
+        # 11/12 keep the mechanical escort-first sequence order.
         hero_candidate = next((o for o in candidates.values()
                                if isinstance(o, dict) and o.get('hero_hub_move') is True), None)
         if hero_candidate is not None:
             sends.insert(0, hero_candidate)
+            general = hero_candidate.get('general')
+            if isinstance(general, str):
+                used.add(general)
+            source = hero_candidate.get('source')
+            if isinstance(source, str):
+                leaving[source] = leaving.get(source, 0) + 1
             candidates = {k: o for k, o in candidates.items() if o is not hero_candidate}
     if chapter == 3:
         # A castle left empty on the way to the front is lost behind him: カシュー
