@@ -612,8 +612,9 @@ def _defer(mem, state, reason, *, status=RecallVerificationStatus.NEEDS_OBSERVAT
     recall = _flow(mem).get('recall')
     battle = mem.get('battle') if isinstance(mem.get('battle'), dict) else {}
     from docich.hanjuku_speedrun.hanjuku.os_layer.world import NAME
-    ally, general = battle.get('ally'), (recall.get('general')
-                                        if isinstance(recall, dict) else None)
+    ally = battle.get('ally')
+    general = ((recall.get('general') or (NAME if recall.get('hero') else None))
+               if isinstance(recall, dict) else None)
     heroes = (NAME, 'しゅじんこう')
     own_battle = bool(ally and isinstance(general, str)
                       and (ally == general or (ally in heroes and general in heroes)))
@@ -626,6 +627,7 @@ def _defer(mem, state, reason, *, status=RecallVerificationStatus.NEEDS_OBSERVAT
     preserve_recall = (isinstance(recall, dict)
                        and recall.get('stage') in RECALL_MOVE_MODE_STAGES
                        and (mem.get('y_jump') or {}).get('step') == 'RECALL'
+                       and (not _new_owner(recall) or _owner_shape(mem, recall))
                        and not own_battle)
     discarded = False
     if preserve_recall:
