@@ -1738,6 +1738,33 @@ class RunTests(unittest.TestCase):
         self.assertNotIn("PRIVATE-SAMPLE", sample_line)
 
 
+
+    def test_soren_residual_sample_chunks_survive_gateway_string_cap(self):
+        document = base_document()
+        row = "nAAGFnACDBBBABCCpACFGpABDFAACH"
+        encoded = row * 17
+        document["diagnostics"]["soren_landing_residuals"] = {
+            "status": "ok",
+            "overall": {"collider": {"n": 17, "median": 0.1}},
+            "sample_status": "ok",
+            "sample_rows_total": 17,
+            "sample_rows_invalid": 0,
+            "sample_window_count": 1,
+            "sample_window_index": 0,
+            "sample_row_start": 0,
+            "sample_row_count": 17,
+            "sample_rows_encoded_chunks": [encoded[:480], encoded[480:]],
+        }
+        path = self._write(document)
+        logs = []
+        self.assertEqual(
+            health.run(FakeGh(), repo="azumag/docich", diagnostics_path=path, log=logs.append),
+            health.EXIT_OK,
+        )
+        line = next(line for line in logs if line.startswith("soren residual samples encoded: "))
+        self.assertIn("rows=17 total=17 invalid=0", line)
+        self.assertTrue(line.endswith("data=" + encoded))
+
     def test_soren_residual_sample_status_log_uses_fixed_vocabulary(self):
         document = base_document()
         document["diagnostics"]["soren_landing_residuals"] = {

@@ -9275,10 +9275,31 @@ def test_soren_landing_residual_samples_use_fixed_encoded_rotating_window():
     assert output["sample_window_index"] == 1
     assert output["sample_row_start"] == 60
     assert output["sample_row_count"] == 1
-    encoded = output["sample_rows_encoded"]
+    chunks = output["sample_rows_encoded_chunks"]
+    assert len(chunks) == 1
+    encoded = chunks[0]
     assert len(encoded) == module.SOREN_RESIDUAL_SAMPLE_ROW_CHARS
     assert not re.search(r"[0-9]", encoded)
     assert encoded.startswith("nAAGFnACDBBBABCC")
+
+
+
+
+def test_soren_landing_residual_chunks_fit_gateway_string_cap():
+    module = load_collector()
+    stats = {"n": 1, "mean": 0.0, "median": 0.0, "p90": 0.0, "max": 0.0}
+    row = [-0.653, -2.31, 11, 1.216, 2.557, 1.347, False, 27]
+    output = module._project_soren_landing_residuals({
+        "overall": {"collider": dict(stats)},
+        "pairs": 61,
+        "sample_fields": list(module.SOREN_RESIDUAL_SAMPLE_FIELDS),
+        "sample_rows": [list(row) for _ in range(61)],
+    }, now=0)
+    assert output["sample_row_count"] == 60
+    chunks = output["sample_rows_encoded_chunks"]
+    assert [len(chunk) for chunk in chunks] == [480, 480, 480, 360]
+    assert all(len(chunk) <= 480 for chunk in chunks)
+    assert len("".join(chunks)) == 60 * module.SOREN_RESIDUAL_SAMPLE_ROW_CHARS
 
 
 def test_soren_landing_residual_malformed_sample_rows_do_not_poison_aggregate():
@@ -9295,7 +9316,7 @@ def test_soren_landing_residual_malformed_sample_rows_do_not_poison_aggregate():
     assert output["sample_rows_total"] == 0
     assert output["sample_rows_invalid"] == 1
     assert output["sample_row_count"] == 0
-    assert output["sample_rows_encoded"] == ""
+    assert output["sample_rows_encoded_chunks"] == []
     assert "PRIVATE-SAMPLE" not in json.dumps(output)
 
 
@@ -9311,7 +9332,7 @@ def test_soren_landing_residual_missing_sample_rows_have_fixed_status():
     assert output["sample_status"] == "rows_missing"
     assert output["sample_rows_total"] == 0
     assert output["sample_row_count"] == 0
-    assert output["sample_rows_encoded"] == ""
+    assert output["sample_rows_encoded_chunks"] == []
 
 
 def test_soren_landing_residual_schema_mismatch_has_fixed_status():
@@ -9339,5 +9360,6 @@ def test_soren_landing_residual_invalid_rows_are_skipped_without_leaking():
     assert output["sample_rows_total"] == 1
     assert output["sample_rows_invalid"] == 1
     assert output["sample_row_count"] == 1
-    assert len(output["sample_rows_encoded"]) == module.SOREN_RESIDUAL_SAMPLE_ROW_CHARS
+    assert len(output["sample_rows_encoded_chunks"]) == 1
+    assert len(output["sample_rows_encoded_chunks"][0]) == module.SOREN_RESIDUAL_SAMPLE_ROW_CHARS
     assert "PRIVATE-SAMPLE" not in json.dumps(output)

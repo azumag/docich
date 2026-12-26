@@ -954,6 +954,9 @@ def _soren_residual_fields(value):
         fields["soren_residual_breakdown"] = breakdown
 
     encoded = value.get("sample_rows_encoded")
+    chunks = value.get("sample_rows_encoded_chunks")
+    if isinstance(chunks, list) and len(chunks) <= 4 and all(isinstance(chunk, str) for chunk in chunks):
+        encoded = "".join(chunks)
     row_count = value.get("sample_row_count")
     total = value.get("sample_rows_total")
     window_index = value.get("sample_window_index")

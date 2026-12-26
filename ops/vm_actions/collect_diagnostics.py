@@ -779,6 +779,10 @@ SOREN_RESIDUAL_SAMPLE_FIELDS = [
     "support_height_proxy", "fast_drop", "piece_count",
 ]
 SOREN_RESIDUAL_SAMPLE_ROW_CHARS = 30
+# The diagnostics gateway truncates individual strings at 500 chars. 16 rows
+# fit exactly in 480 chars, so chunking preserves the fixed-shape data without
+# weakening that sanitizer.
+SOREN_RESIDUAL_SAMPLE_ROWS_PER_CHUNK = 16
 SOREN_RESIDUAL_DIGIT_ENCODE = str.maketrans("0123456789", "ABCDEFGHIJ")
 
 
@@ -1393,7 +1397,7 @@ def _soren_residual_sample_empty(status, invalid=0):
         "sample_window_index": 0,
         "sample_row_start": 0,
         "sample_row_count": 0,
-        "sample_rows_encoded": "",
+        "sample_rows_encoded_chunks": [],
     }
 
 
@@ -1430,6 +1434,11 @@ def _project_soren_residual_samples(data, now):
     window_index = tick % window_count
     start = window_index * SOREN_RESIDUAL_SAMPLE_WINDOW_ROWS
     selected = newest[start:start + SOREN_RESIDUAL_SAMPLE_WINDOW_ROWS]
+    rows_per_chunk = SOREN_RESIDUAL_SAMPLE_ROWS_PER_CHUNK
+    chunks = [
+        "".join(selected[index:index + rows_per_chunk])
+        for index in range(0, len(selected), rows_per_chunk)
+    ]
     return {
         "sample_status": "ok",
         "sample_rows_total": total,
@@ -1438,7 +1447,7 @@ def _project_soren_residual_samples(data, now):
         "sample_window_index": window_index,
         "sample_row_start": start,
         "sample_row_count": len(selected),
-        "sample_rows_encoded": "".join(selected),
+        "sample_rows_encoded_chunks": chunks,
     }
 
 
