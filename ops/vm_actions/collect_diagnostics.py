@@ -269,10 +269,15 @@ _HARD_DROP_ORDER = ("corners", "ai", "workers", "nethack_history",
 # investigation and is likewise small enough to retain. The OpenCode retention
 # sections are also bounded fixed-shape health contracts; dropping them turns
 # a diagnostics budget reduction into a false "retention state missing" signal.
+# ``twitch_oauth``, ``kick_oauth`` and ``tracked_drift`` are the fixed-shape
+# records (well under 1 KiB each) that vm-storage-monitor.yml opens and closes
+# alerts from; dropping them hid the real state and raised false reauth alerts
+# (#8440, #8441).
 _HARD_KEEP = ("meta", "prediction", "lawsim", "severity_triggers",
               "worker_severity_summary", "ab_rejection_streak",
               "soren_deadline_audit", "soren_landing_residuals",
-              "opencode_retention", "opencode_session_file")
+              "opencode_retention", "opencode_session_file",
+              "twitch_oauth", "kick_oauth", "tracked_drift")
 # Fixed tokens that let a reduced ``hanjuku_tactical`` section still say why
 # its detail is missing (live status otherwise collapses every cause into
 # ``output_omitted``: g1163 2026-11-14 13:38 could not tell a stopped game
