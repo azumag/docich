@@ -2091,6 +2091,17 @@ def _jump_successor(mem, order, jump=None):
     return active
 
 
+CASTLE_JUMP_INTERRUPT_LIMIT = 3     # battles that may cut one order's trips for free
+
+
+def _count_jump_interrupt(mem, step):
+    """How often a battle cut this order's trips; another order starts over."""
+    seen = mem.get('castle_jump_interrupts')
+    n = int(seen.get('n') or 0) + 1 if isinstance(seen, dict) and seen.get('step') == step else 1
+    mem['castle_jump_interrupts'] = {'step': step, 'n': n}
+    return n
+
+
 def castle_jump_step(screen, mem, frame):
     """Drive X -> しろ -> castle name -> SELECT for the order's source.
 
@@ -2101,7 +2112,8 @@ def castle_jump_step(screen, mem, frame):
     jump = mem.get('castle_jump')
     if not isinstance(jump, dict):
         return None
-    if jump.get('mode') != 'reanchor' and screen.kind in BATTLE_INTERRUPT_KINDS:
+    if (jump.get('mode') != 'reanchor' and screen.kind in BATTLE_INTERRUPT_KINDS
+            and _count_jump_interrupt(mem, jump.get('step')) <= CASTLE_JUMP_INTERRUPT_LIMIT):
         # A battle message can cut any phase of the trip, not only the SELECT
         # fade. The trip did not fail: no failure is counted and no cooldown
         # starts, so the order jumps again after the battle (g1874 2026-12-26
@@ -2373,6 +2385,7 @@ def castle_jump_step(screen, mem, frame):
                             'しろ一覧で城名を確認したSELECT後のフィールドなので、屋根が隠れてもAで城メニューを開き実ステータスで出撃元を照合する'))
             return [pad('a')]
         if screen.kind in BATTLE_INTERRUPT_KINDS:
+            # A reanchor, or an order cut more often than its free interruptions.
             # A battle/entry message preempts the SELECT fade. Holding it as a
             # jump frame starves the real entry owner exactly like the roster
             # jump did in docich#6706; end this trip and let the sortie restart

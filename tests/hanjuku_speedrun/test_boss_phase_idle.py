@@ -57,29 +57,48 @@ def test_a_battle_cuts_a_castle_jump_without_counting_a_failure(phase):
     assert not {'castle_jump', 'castle_jump_skip', 'castle_jump_menu_failures'} & set(mem)
 
 
-def _wait(mem, ticks):
+def _expired_at(mem, walking, limit=2000):
+    """The first tick the wait is over; ``walking(tick)`` says whether somebody walks to フーリック."""
+    for tick in range(0, limit, 5):
+        mem['tick'] = tick
+        mem['rta_marches'] = {'ヴィーナス': {'target': 'フーリック', 'due': 57}} if walking(tick) else {}
+        if orders._boss_companion_source_wait_expired(mem, {'step': '2-B1', 'target': 'ボス'}):
+            return tick
+
+
+def _boss_wait():
+    return {'chapter': 2, '_records': [], 'captured': ['フーリック']}
+
+
+def test_the_companion_wait_pauses_while_a_general_walks_to_our_castle():
+    bound = orders.BOSS_COMPANION_SOURCE_WAIT_TICKS
+    assert _expired_at(_boss_wait(), lambda tick: False) == bound
+    # Paused, not started over: the 150 ticks before the march still count.
+    assert _expired_at(_boss_wait(), lambda tick: 150 < tick <= 250) == bound + 100
+
+
+def test_a_march_that_never_ends_does_not_hold_the_boss_order_forever():
+    assert _expired_at(_boss_wait(), lambda tick: True) == (
+        orders.BOSS_COMPANION_SOURCE_WAIT_TICKS + orders.BOSS_COMPANION_SOURCE_PAUSE_LIMIT)
+
+
+def test_a_march_at_the_boss_does_not_pause_the_wait():
+    mem = _boss_wait()
     order = {'step': '2-B1', 'target': 'ボス'}
-    mem.setdefault('tick', 0)
-    results = []
-    for _ in range(2):
-        results.append(orders._boss_companion_source_wait_expired(mem, order))
-        mem['tick'] += ticks
-    return results
+    mem.update(tick=0, rta_marches={'ミント': {'target': 'ボス', 'due': 137}})
+    assert not orders._boss_companion_source_wait_expired(mem, order)
+    mem['tick'] = orders.BOSS_COMPANION_SOURCE_WAIT_TICKS
+    assert orders._boss_companion_source_wait_expired(mem, order)
 
 
-def test_the_companion_wait_does_not_run_out_while_generals_walk_to_our_castles():
-    mem = {'chapter': 2, '_records': [], 'captured': ['フーリック'],
-           'rta_marches': {'ヴィーナス': {'target': 'フーリック', 'due': 57}}}
-    ticks = orders.BOSS_COMPANION_SOURCE_WAIT_TICKS
-    assert _wait(mem, ticks) == [False, False]
-    mem['rta_marches'] = {}
-    assert _wait(mem, ticks)[-1] is True        # nobody left to come: the bound still holds
-
-
-def test_a_march_at_the_boss_does_not_hold_the_companion_wait():
-    mem = {'chapter': 2, '_records': [], 'captured': ['フーリック'],
-           'rta_marches': {'ミント': {'target': 'ボス', 'due': 137}}}
-    assert _wait(mem, orders.BOSS_COMPANION_SOURCE_WAIT_TICKS) == [False, True]
+def test_a_jump_cut_again_and_again_ends_as_a_failure():
+    mem = _retake('pending')
+    screen = Screen([], None, '', kind='attack_started')
+    for _ in range(M.CASTLE_JUMP_INTERRUPT_LIMIT + 1):
+        mem['castle_jump'] = {'step': STEP, 'source': 'グロン', 'phase': 'menu', 'age': 0, 'total': 0, 'tick': 3268}
+        M.castle_jump_step(screen, mem, None)
+    assert _decisions(mem) == ['castle_jump_interrupted'] * M.CASTLE_JUMP_INTERRUPT_LIMIT + ['castle_jump_failed']
+    assert mem['castle_jump_skip']['step'] == STEP
 
 
 def _open_menu():
