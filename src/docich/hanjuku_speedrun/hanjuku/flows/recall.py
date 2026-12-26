@@ -1390,7 +1390,8 @@ def rebind_recall_goal_from_view(mem, frame):
     state['camp_world'] = cell
     state['camp_world_source'] = 'y_view'
     previous = jump.get('goal')
-    boss = _boss_beside_camp(mem, cell)
+    from docich.hanjuku_speedrun.hanjuku.strategy.rta_chart import kept_from_boss
+    boss = None if kept_from_boss(mem, state.get('general')) else _boss_beside_camp(mem, cell)
     if boss:
         jump['goal'] = boss
         state.update(goal=boss, picker_goal=boss, boss_move=True, destination_selected=True)
@@ -1831,7 +1832,8 @@ def _camp_recall_step(screen: Screen, mem, frame, *, observed_camps=None):
             cw = state.get('camp_world')
             ch9_blocked = (chapter == 9 and isinstance(cw, (list, tuple)) and len(cw) == 2
                            and not chart.ch9_boss_approachable(cw))
-            if not ch9_blocked:
+            egg_broken = any(kept_from_boss(mem, g) for g in actors) and not any(g in actors for g in wave)
+            if not ch9_blocked and not egg_broken:
                 if chapter == 9:
                     from docich.hanjuku_speedrun.hanjuku.flows.boss_pursuit import on_orbit
                     if on_orbit(mem, cw):
@@ -2720,6 +2722,10 @@ def _boss_redirect_dest_step(screen, mem, frame, state, marker):
     transition = recall_y_jump_transition_step(screen, mem)
     if transition is not None:
         return transition
+    from docich.hanjuku_speedrun.hanjuku.strategy.rta_chart import kept_from_boss
+    if kept_from_boss(mem, state.get('general')):
+        return _abort_boss_redirect(mem, state, 'egg_broken', '卵が壊れた将軍はボスへ向かわせない',
+                                    screen=screen, marker=marker)
     goal = chart.boss_castle(mem.get('chapter') or 0)
     state['goal'] = goal
     if not mem.get('recall_orbit_aim'):
@@ -2810,6 +2816,10 @@ def _boss_move_dest_step(screen, mem, frame, state, marker):
     transition = recall_y_jump_transition_step(screen, mem)
     if transition is not None:
         return transition
+    from docich.hanjuku_speedrun.hanjuku.strategy.rta_chart import kept_from_boss
+    if kept_from_boss(mem, state.get('general')):
+        return _abort_boss_redirect(mem, state, 'egg_broken', '卵が壊れた将軍はボスへ向かわせない',
+                                    screen=screen, marker=marker)
     goal = _boss_move_goal(mem, state, marker)
     state['goal'] = goal
     if not goal or not marker or frame is None:
@@ -3143,7 +3153,8 @@ def _fort_step(screen, mem, state):
             # egg fights the boss with it (g1841 2026-12-24 23:19: ラビオリ,
             # who has none, went before two holders in the same fort).
             from docich.hanjuku_speedrun.hanjuku.state import egg_memory
-            wanted = next((name for name in members if egg_memory.holds_egg(mem, name)), wanted)
+            wanted = next((name for name in members if egg_memory.holds_egg(mem, name)
+                           and not rta_chart.kept_from_boss(mem, name)), wanted)
         if wanted in members:
             move = menu_to(screen, wanted)
             if move is None:

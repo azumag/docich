@@ -2933,7 +2933,8 @@ def interim_candidates(mem, allow_sole=False) -> dict:
                 # measured actor from the same list; the strict boss checks in
                 # the deploy flow stay untouched because the plan now names
                 # somebody who is really there.
-                free = [g for g in present if g not in planned_busy and g != NAME]
+                free = [g for g in present if g not in planned_busy and g != NAME
+                        and not (chart.is_boss_castle(target) and _boss_companion_unfit(mem, g))]
                 if free:
                     general = _sortie_ordered(
                         mem, free, weakest_first=chart.is_boss_castle(target))[0]

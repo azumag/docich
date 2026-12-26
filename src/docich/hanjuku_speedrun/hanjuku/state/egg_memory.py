@@ -71,7 +71,9 @@ def observe(mem, general, *, egg=None, uses=None, present=None, source,
         # subsystem happened to write the newest broken row.
         rec['unrepairable'] = True
     mem.setdefault(KEY, {})[general] = rec
-    if rec['present'] and not rec['broken'] and current_uses(mem, general, rec) != 0:
+    # The paid-recovery list and a bare egg name do not show whether it is whole.
+    if (rec['present'] and not rec['broken']
+            and (uses and source != RECOVERY or source == BATTLE_TRANSFORM)):
         (mem.get(BEATEN) or {}).pop(general, None)
     return rec
 

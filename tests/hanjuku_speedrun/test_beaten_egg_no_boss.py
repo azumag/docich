@@ -5,10 +5,12 @@ import pytest
 
 from docich.hanjuku_speedrun.hanjuku.flows import battle_menus
 from docich.hanjuku_speedrun.hanjuku.flows import map as map_flow
+from docich.hanjuku_speedrun.hanjuku.flows import recall
 from docich.hanjuku_speedrun.hanjuku.flows.post_month_status import _tasks
 from docich.hanjuku_speedrun.hanjuku.strategy.rta_chart import kept_from_boss
 from docich.hanjuku_speedrun.hanjuku.state import egg_memory, regions
 from docich.hanjuku_speedrun.hanjuku.strategy import orders, rta_chart
+from docich.hanjuku_speedrun.hanjuku_policy import pad
 
 
 @pytest.fixture(autouse=True)
@@ -48,6 +50,8 @@ def test_a_usable_egg_read_later_or_a_new_chapter_takes_it_back():
     mem = beaten('ゼウス')
     egg_memory.invalidate_uses(mem)                                     # a payment mends nothing
     egg_memory.observe(mem, 'ゼウス', egg='ワンダーエッグ', uses=0, source=egg_memory.STATUS)
+    egg_memory.observe(mem, 'ゼウス', egg='ワンダーエッグ', uses=3, source=egg_memory.RECOVERY)
+    egg_memory.observe(mem, 'ゼウス', egg='ワンダーエッグ', source=egg_memory.SCREEN)
     assert kept_from_boss(mem, 'ゼウス')
     egg_memory.observe(mem, 'ゼウス', egg='ワンダーエッグ', uses=4, source=egg_memory.SORTIE)
     assert not kept_from_boss(mem, 'ゼウス')
@@ -78,3 +82,21 @@ def test_the_monthly_walk_brings_his_camp_home():
     kinds = [_tasks({'ゼウス': info}, ['ゼウス'], chapter=3, mem=mem)[0]['kind']
              for mem in (memory(3), beaten('ゼウス', chapter=3))]
     assert kinds == ['boss_move', 'recall']
+
+
+@pytest.mark.parametrize('rows', [[('ally', 'ゼウス', 72)], [('ally', '読めない名前', 200), ('enemy', 'ローラーキラー', 69)]])
+def test_no_enemy_left_or_an_unread_monster_is_no_proof(rows):
+    mem = memory()
+    battle = {'ally': 'ゼウス', 'enemy': 'シェーブル', 'ally_egg_summoned': True}
+    screen = SimpleNamespace(egg_rows=[SimpleNamespace(side=s, name=n, hp=h) for s, n, h in rows])
+    battle_menus._note_ally_egg_end(screen, mem, battle, [])
+    assert not kept_from_boss(mem, 'ゼウス')
+
+
+@pytest.mark.parametrize('step', [recall._boss_move_dest_step, recall._boss_redirect_dest_step])
+def test_a_camp_order_at_the_boss_is_dropped_before_it_is_confirmed(monkeypatch, step):
+    monkeypatch.setattr(recall, 'recall_y_jump_transition_step', lambda screen, mem: None)
+    state = {'general': 'ゼウス', 'target': [10, 10], 'goal': 'ボス', 'boss_move': True}
+    mem = beaten('ゼウス', chapter=3, flow={'recall': state})
+    assert step(SimpleNamespace(kind='map'), mem, None, state, None) == [pad('b')]
+    assert 'recall' not in mem['flow']

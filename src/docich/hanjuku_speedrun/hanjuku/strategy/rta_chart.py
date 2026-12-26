@@ -558,8 +558,11 @@ def _march_ended(mem, castle) -> bool:
 
 def hands_off(mem, order) -> bool:
     """Whether this menu work should wait for the armies already on the road."""
-    if (isinstance(order, dict) and order.get('purpose') != 'move'
-            and chart.is_boss_castle(order.get('target')) and kept_from_boss(mem, order.get('general'))):
+    plan = mem.get('plan') or {}
+    if (isinstance(order, dict) and order.get('purpose') != 'move' and chart.is_boss_castle(order.get('target'))
+            and (plan.get('orders') or {}).get(order.get('step')) != 'launched_unconfirmed'
+            and kept_from_boss(mem, (plan.get('general_override') or {}).get(order.get('step'))
+                               or order.get('general'))):
         return True         # planned before his egg broke
     if not marches(mem) or not isinstance(order, dict):
         return False
