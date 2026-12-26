@@ -126,6 +126,27 @@ def test_wrapped_initial_welcome_role_more_is_a_pager():
     assert obs.player == (40, 14)
 
 
+def test_wrapped_statement_continuation_more_is_a_pager():
+    obs = normalize_tty(tty_layout(
+        'You read: "When ? ?ier??r drops in on you, you wil| |c ?empt?c to hit the',
+        'ceilin?!".--More--',
+    ))
+    assert obs.prompt == "more"
+    assert obs.player == (40, 14)
+
+
+@pytest.mark.parametrize("continuation", [
+    "Continue?--More--",
+    "save? [yn] (n)--More--",
+])
+def test_wrapped_question_continuation_more_stays_blocking(continuation):
+    obs = normalize_tty(tty_layout(
+        "Would you like to continue this very dangerous action and then",
+        continuation,
+    ))
+    assert obs.prompt != "more"
+
+
 def test_complete_initial_welcome_does_not_trust_role_continuation_marker():
     # A complete banner plus arbitrary continuation text is still ambiguous
     # wrap evidence. Only the incomplete greeting's exact role suffix is a

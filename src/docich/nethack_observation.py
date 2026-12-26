@@ -189,6 +189,7 @@ def _more_marker_on_next_row(raw_lines: list[str], cols: int) -> bool:
 
 
 _MORE_ROW_SUFFIX_RE = re.compile(r"--more--$", re.IGNORECASE)
+_SENTENCE_END_RE = re.compile(r"[.!][\"')\]}]*$")
 _INITIAL_WELCOME_RE = re.compile(
     r"^(?:Salutations|Konnichi wa|Aloha|Hello|Velkommen) "
     r"[A-Za-z0-9_]{1,31}, welcome to NetHack!\s+You are\s+an?\s+"
@@ -212,6 +213,14 @@ def _more_marker_on_message_row(message: str) -> bool:
     question-bearing rows keep their precedence in :func:`_prompt_kind`.
     """
     return _MORE_ROW_SUFFIX_RE.search(message.strip()) is not None
+
+
+def _wrapped_statement_more(row: str) -> bool:
+    stripped = row.strip()
+    if not stripped.lower().endswith("--more--"):
+        return False
+    statement = stripped[:-len("--More--")].rstrip()
+    return bool(statement) and _SENTENCE_END_RE.search(statement) is not None
 
 
 _PROMPT_STEM_RE = re.compile(
@@ -444,6 +453,13 @@ def normalize_tty(
         and _WRAPPED_WELCOME_ROLE_MORE_RE.fullmatch(lines[1].strip())
     )
     if wrapped_welcome_more and prompt == "none":
+        prompt = "more"
+    wrapped_statement = (
+        len(lines) >= 2
+        and _wrapped_statement_more(lines[1])
+        and _SENTENCE_END_RE.search(message.strip()) is None
+    )
+    if wrapped_statement and prompt in {"none", "unknown"}:
         prompt = "more"
     # Preserve every top-row prompt signal before accepting the next-row marker.
     if more_on_next_row and prompt == "none":

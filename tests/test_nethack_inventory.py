@@ -87,5 +87,43 @@ What do you want to use? [a-z ?*]
         self.assertEqual(items[0].buc, "unknown")
 
 
+    def test_parses_right_hand_inventory_overlay_beside_the_map(self) -> None:
+        text = (
+            "                               Coins\n"
+            "                               $ - 2 gold pieces\n"
+            "              -------          Weapons\n"
+            "              |.....|          a - a +1 long sword (weapon in hand)\n"
+            "              |.....-    ..... b - a +0 dagger (alternate weapon; not wielded)\n"
+            "              |.....|          Armor\n"
+            "              |.....|          c - an uncursed +3 small shield (being worn)\n"
+            "              |....$|          Comestibles\n"
+            " -------     #...@d.|          d - an uncursed food ration\n"
+            " |.....$######-----.-          (end)\n"
+        )
+        items = parse_visible_inventory(text)
+        self.assertEqual([item.letter for item in items], ["$", "a", "b", "c", "d"])
+        self.assertEqual(items[-1].description, "an uncursed food ration")
+        self.assertEqual(items[-1].category_hint, "food")
+
+    def test_overlay_column_may_touch_the_map_without_a_blank_separator(self) -> None:
+        prefix = "---------------#---------------"
+        self.assertEqual(len(prefix), 31)
+        text = (
+            prefix + "Weapons\n"
+            + prefix + "a - a food ration\n"
+            + prefix + "(end)\n"
+        )
+        items = parse_visible_inventory(text)
+        self.assertEqual([item.letter for item in items], ["a"])
+        self.assertEqual(items[0].category_hint, "food")
+
+    def test_unaligned_map_text_is_not_invented_as_inventory(self) -> None:
+        text = (
+            "---------     x - not a menu entry\n"
+            "|.....|       y - also not a menu entry\n"
+        )
+        self.assertEqual(parse_visible_inventory(text), ())
+
+
 if __name__ == "__main__":
     unittest.main()

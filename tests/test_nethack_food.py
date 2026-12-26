@@ -56,6 +56,21 @@ def test_accepts_starting_foods_that_were_not_categorized_as_food():
     assert chosen.letter == "d"
 
 
+def test_accepts_plural_starting_foods_and_other_allowlisted_visible_foods():
+    inventory = items(
+        "b - 2 uncursed sprigs of wolfsbane",
+        "c - 3 uncursed cloves of garlic",
+        "d - an uncursed pear",
+        "e - 2 lumps of royal jelly",
+        "f - 2 eucalyptus leaves",
+    )
+    chosen = production_food_item(inventory)
+    assert chosen is not None
+    assert chosen.letter == "e"
+    assert production_food_item(inventory[:3]) is not None
+    assert production_food_item(inventory[:3]).letter == "d"
+
+
 def test_accepts_visible_lichen_corpse_but_not_other_corpses():
     inventory = items(
         "a - a newt corpse",
