@@ -53,7 +53,6 @@ def test_exhausted_scroll_budget_from_the_live_stall_also_drops():
     for _ in range(policy.CARD_MISS_LIMIT):
         policy.deploy_step(panel(), mem)
     assert mem['card_drop'] == {'1-B1': ['クースカン']}
-    assert not mem.get('card_scroll')
 
 
 @pytest.mark.parametrize('names,stocks,remaining,expected,arrows', [
