@@ -1,4 +1,5 @@
 """Story pages are turned in bursts only where nothing can be asked."""
+import copy
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -83,25 +84,25 @@ def test_the_first_line_of_the_fight_ends_the_boss_speech():
 
 
 FIXTURES = Path(__file__).parents[1] / 'fixtures/hanjuku'
-CURTAIN = {'chapter': 2, 'story_scene': 'boss', 'chapter_transition_pending': True}
+# The last fight's record outlives it: its summon pacing withholds the A too.
+CURTAIN = {'chapter': 2, 'story_scene': 'boss', 'boss_hp_seen': {'castle': 'ボス', 'hp': 40}}
+FIGHT = {'battle': {'castle': 'ボス', 'side': 'attack', 'ally': 'アテナ', 'enemy': 'ボス', 'summon_scene': True}}
 
 
+@pytest.mark.parametrize('extra', [{}, {'chapter_transition_pending': True}, FIGHT])
 @pytest.mark.parametrize('name', ['g1874-story-tv-puppet-lamp', 'g1874-story-tv-puppet-bye'])
-def test_the_puppet_on_the_tv_is_not_a_cursor(name):
+def test_the_puppet_on_the_tv_is_not_a_cursor(name, extra):
     # g1874 2026-12-26 13:41:04-13:41:37: four pages of the chapter's end took 33 s.
     frame = read_png(FIXTURES / f'{name}.png').resized()
     screen = parse(frame)
     assert screen.kind == 'text' and screen.hand is not None and not screen.menu_rows
-    actions, _ = decide(frame, {'phase': 'dialogue', 'policy': dict(CURTAIN)})
+    actions, _ = decide(frame, {'phase': 'dialogue', 'policy': copy.deepcopy({**CURTAIN, **extra})})
     assert sum(a.get('buttons') == ['a'] for a in actions) == story.TAPS
 
 
-@pytest.mark.parametrize('hand, text, rows', [
-    ((122, 33, 142, 46), 'しゅつげき', []),                  # a camp list whose rows were not read
-    ((146, 33, 164, 46), 'セーブ1', []),                    # the load screen
-    ((120, 93, 135, 104), 'セーブしますか？', []),
-    ((120, 93, 135, 104), 'はい いいえ', ['はい']),
-])
-def test_a_hand_that_may_choose_still_stops_the_burst(hand, text, rows):
-    screen = SimpleNamespace(hand=hand, text=text, menu_rows=rows)
-    assert story.step(screen, dict(CURTAIN), 'dialogue', 'text', []) is None
+@pytest.mark.parametrize('name', ['g749-hero-athena-30354', 'g1190-load-screen', 'g719-priest-list'])
+def test_a_hand_without_the_tv_still_stops_the_burst(name):
+    frame = read_png(FIXTURES / f'{name}.png').resized()
+    screen = parse(frame)
+    assert screen.hand is not None
+    assert story.step(screen, dict(CURTAIN), 'dialogue', 'text', [], frame=frame) is None
