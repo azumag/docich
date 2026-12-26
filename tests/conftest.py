@@ -88,3 +88,39 @@ def _short_poll_for_http_api_fixtures(request):
     # server.shutdown()/server_close(). monkeypatch restores the constructor.
     monkeypatch.setattr(webui, 'ThreadingHTTPServer',
                         _short_polling_server_type(webui.ThreadingHTTPServer))
+
+
+# docich#8403: pytest-xdist workers share one process across many test files.
+# A test that leaves a thread running (leaked or still shutting down) makes
+# teardown-order-sensitive tests elsewhere in the same worker flaky — the
+# retention guard's single-thread CLI contract (`threading.active_count() != 1`
+# fail-closed) cascaded 9-10 failures in shard-dependent packing.  This
+# watchdog does not fail anything; it surfaces which test left which thread
+# in the warnings summary so a reproduction immediately names the owner
+# instead of requiring shard archaeology.
+_KNOWN_INFRASTRUCTURE_THREADS = frozenset({
+    # pytest-timeout's per-test timer thread is joined on a timer, not at test
+    # end; it is infrastructure, not test leakage.
+    'pytest-timeout',
+})
+
+
+@pytest.fixture(autouse=True)
+def _thread_leak_watchdog(request):
+    import threading
+    import warnings
+
+    before = {t.ident for t in threading.enumerate()}
+    yield
+    leaked = []
+    for t in threading.enumerate():
+        if t.ident in before or not t.is_alive():
+            continue
+        if any(t.name.startswith(prefix) for prefix in _KNOWN_INFRASTRUCTURE_THREADS):
+            continue
+        leaked.append(f'{t.name}(daemon={t.daemon})')
+    if leaked:
+        warnings.warn(pytest.PytestWarning(
+            f'thread leak: {len(leaked)} thread(s) alive after test: '
+            + ', '.join(leaked)
+        ))
