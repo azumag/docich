@@ -265,7 +265,8 @@ def _traitor_gone(mem, row):
     from docich.hanjuku_speedrun.hanjuku.state.regions import plan as _plan, world as _world
     from docich.hanjuku_speedrun.hanjuku.os_layer.world import NAME
     traitor, castle = row.get('enemy'), row.get('castle')
-    if not active(mem) or row.get('ally') not in (NAME, chart.HERO) or not isinstance(traitor, str):
+    if (not active(mem) or row.get('side') == 'attack' or row.get('ally') not in (NAME, chart.HERO)
+            or not isinstance(traitor, str)):
         return
     garrison = _world(mem).get('garrison') or {}
     sorties = _world(mem).get('sorties') or {}
@@ -277,14 +278,19 @@ def _traitor_gone(mem, row):
         sorties.pop(step)
         (_world(mem).get('launched_orders') or {}).pop(step, None)
         (_plan(mem).get('orders') or {}).pop(step, None)
+    launched = _world(mem).get('launched') or {}
+    for target in [t for t, sent in launched.items() if isinstance(sent, dict) and sent.get('general') == traitor]:
+        launched.pop(target)
     if traitor in marches(mem):
         mem['rta_marches'] = {g: march for g, march in marches(mem).items() if g != traitor}
     home = chart.home_castle(mem.get('chapter') or 0)
     heroes = {NAME, chart.HERO}
-    for name, names in list(garrison.items()):
-        if isinstance(names, list):
-            gone = {traitor} | (heroes if name == castle != home and heroes & set(garrison.get(home) or ()) else set())
-            garrison[name] = [g for g in names if g not in gone]
+    at_home = bool(heroes & set(garrison.get(home) or ()))
+    for book in (garrison, _world(mem).get('garrison_partial') or {}):
+        for name, names in list(book.items()):
+            if isinstance(names, list):
+                gone = {traitor} | (heroes if at_home and name == castle != home else set())
+                book[name] = [g for g in names if g not in gone]
     _record(mem, 'traitor_gone', general=traitor, castle=castle, observed_metric={'sorties': steps},
             reason='主人公が自軍の将軍と戦うのは裏切りのイベントなので、その将軍を行軍・在城の記録から外す')
 
@@ -1399,7 +1405,7 @@ def arrange(mem, candidates, request) -> dict:
         # A castle left empty on the way to the front is lost behind him: カシュー
         # left リグア alone and it fell four minutes later (g1874 2026-12-26 14:43).
         candidates = {key: o for key, o in candidates.items() if not (
-            _walks_up(o) and len(set(garrison.get(o.get('source')) or ()) - away) < 2)}
+            _walks_up(o) and spare(o.get('source')) < 1)}
     candidates = _stand_ins(candidates, garrison, stay, used, away | set(marches(mem)), leaving)
     _note_walked_back(mem, candidates.values())
     rest = [o for o in candidates.values()
