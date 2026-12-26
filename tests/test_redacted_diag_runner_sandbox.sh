@@ -27,8 +27,10 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 export DOCICH_ROOT="$ROOT/tests/fixtures/docich"
 TMP="$(mktemp -d)"
 cleanup() {
-	kill "${LISTENER_PID:-0}" >/dev/null 2>&1 || true
-	wait "${LISTENER_PID:-0}" >/dev/null 2>&1 || true
+	if [ -n "${LISTENER_PID:-}" ]; then
+		kill "$LISTENER_PID" >/dev/null 2>&1 || true
+		wait "$LISTENER_PID" >/dev/null 2>&1 || true
+	fi
 	chmod -R u+rwx "$TMP" 2>/dev/null || true
 	rm -rf "$TMP"
 }
