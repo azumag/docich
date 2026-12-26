@@ -3811,7 +3811,7 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
     actions = battle_menus_flow.summon_turn_hold(screen, mem, kind, actions)
     from docich.hanjuku_speedrun.hanjuku.flows import story
     turn = story.step(screen, mem, phase, kind, actions,
-                      guarded=named_hold or menu_open_wait)
+                      guarded=named_hold or menu_open_wait, frame=frame)
     actions = actions if turn is None else turn
     from docich.hanjuku_speedrun.hanjuku.flows import fast_forward
     actions = fast_forward.step(mem, kind, state.get('screen_kind'), actions)
