@@ -166,14 +166,45 @@ def _missed_adjusted_targets(steps: dict) -> list[str]:
     return result
 
 
+def _speedrun_intro(state_dir: Path) -> str | None:
+    """The previous lap and the personal best, from the speedrun records.
+
+    A cleared lap leaves no game-over review: the 41-hour clear of 2026-12-25
+    was introduced as "no past record found" (2026-12-26 12:16).
+    """
+    from docich.hanjuku_speedrun.rta import report_segments, store, trend
+    from docich.hanjuku_speedrun.rta.chapter_review import _time
+
+    directory = Path(state_dir).joinpath(*store.DATA_PARTS)
+    best = trend._load_records(directory).get("pb") or {}
+    laps = [row for row in report_segments._load_attempts_readonly(directory)
+            if row.get("status") in ("finished", "dnf")]
+    last = laps[-1] if laps else {}
+    total, number, chapter = (last.get(key) for key in ("total_ms", "attempt_no", "current_index"))
+    label = f"前回の第{number}走" if type(number) is int and number > 0 else "前回"
+    parts, is_best = [], False
+    if last.get("status") == "finished" and type(total) is int and total > 0:
+        is_best = bool(best) and last.get("attempt_id") == best["attempt_id"]
+        parts.append(f"{label}は全12話を{_time(total)}で完走し"
+                     + ("、これが自己ベストです" if is_best else "ました"))
+    elif last.get("status") == "dnf" and type(chapter) is int and 0 <= chapter < 12:
+        parts.append(f"{label}は第{chapter + 1}話で終わりました")
+    if best and not is_best:
+        parts.append(f"自己ベストは{_time(best['total_ms'])}です")
+    if not parts:
+        return None
+    parts.append("今回はこの記録の更新を目指します" if best else "今回は全12話の完走を目指します")
+    return "。".join(parts) + "。"
+
+
 def describe_latest_run(state_dir: Path) -> str:
     """Build a short, factual strategy intro from the latest completed run."""
+    lap = _speedrun_intro(state_dir)
+    if lap is not None:
+        return lap
     report = latest_completed_review(state_dir)
     if report is None:
-        return (
-            "過去の完走レビュー記録が見つからないため、"
-            "今回は第1話の基本チャートから始めます。"
-        )
+        return "今回は全12話の完走を目指します。"
 
     steps = report.get("steps") if isinstance(report.get("steps"), dict) else {}
     wins = losses = adjusted_executed = 0

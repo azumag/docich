@@ -4041,6 +4041,33 @@ def close_stale_text_battle(mem, screen_kind):
     return True
 
 
+#: Frames without the panel after the practice duel reached HP 0.
+PRACTICE_DUEL_AWAY = 3
+
+
+def close_practice_duel(mem, kind, panel_present):
+    """Close the opening practice duel once its story goes on.
+
+    2026-12-26 12:18:45: だいじん beat どうし 11-0 and the play resumed without a
+    map frame, so the record stayed open for 80 frames and two minutes of story
+    were paced as this fight's dialogue. It is practice: no win, loss or defeat
+    is recorded.
+    """
+    cur = mem.get('battle')
+    if (not isinstance(cur, dict) or cur.get('enemy') != 'だいじん' or cur.get('ally') != NAME
+            or not battle_finished(cur) or kind not in ('text', 'unknown') or panel_present
+            or int(cur.get('text_stale_n') or 0) < PRACTICE_DUEL_AWAY):
+        return False
+    mem['battle_seen'] = None
+    for key in ('melee_opening_candidate', 'battle_opening_panel', 'battle'):
+        mem.pop(key, None)
+    _record(mem, 'practice_duel_closed', **_battle_labels(cur), ally=cur['ally'], enemy=cur['enemy'],
+            screen_kind=kind,
+            observed_metric={'ally_hp': cur['ally_hp'], 'enemy_hp': cur['enemy_hp']},
+            reason='大臣との模擬戦はマップを挟まず物語へ戻るため、HPが0になって戦闘画面が消えたら勝敗なしで閉じる')
+    return True
+
+
 def _finished_on_map(cur, next_kind):
     """One map frame ends a fight whose measured HP already reached 0.
 

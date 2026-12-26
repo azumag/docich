@@ -2787,6 +2787,8 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
     elif battle_flow.note_battle_text_stale(mem, kind, screen.battle is not None):
         if battle_flow.close_stale_text_battle(mem, kind):
             battle_judgment.reset_battle_controls(mem)
+    elif battle_flow.close_practice_duel(mem, kind, screen.battle is not None):
+        battle_judgment.reset_battle_controls(mem)
     if after_battle:
         battle_judgment.reset_battle_controls(mem)
         mem.pop('monster_unchosen', None)
