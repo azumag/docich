@@ -8,57 +8,135 @@
 # `sleep <- worker:*` (audio/chat/kick/youtube/poll/watchdog/bgm, ~9/s
 # host-wide), i.e. the spawn churn was larger than the actual waiting.
 #
-# This helper waits the same wall-clock slices without forking: it holds a
-# private FIFO open read-write and blocks on bash's `read -t` builtin, which is
-# interruptible by signals exactly like the previous per-second slices.
+# This helper waits the same wall-clock slices without per-tick forks. A
+# long-lived ticker process answers one numbered request per second through a
+# pipe owned by this shell, and the shell blocks on plain `read` for the matching
+# answer. The request/answer protocol prevents idle time spent outside this
+# helper from accumulating stale ticks that would make the next wait return
+# immediately. It deliberately does not use bash's `read -t`: workers install
+# HUP/USR1/USR2/TERM handlers, and the timeout implementation has been observed
+# on production aarch64 bash as `longjmp causes uninitialized stack frame` when
+# a trapped signal arrives while `read -t` is active (#8266). Plain `read` has
+# no timeout longjmp; when a signal interrupts it, the fallback path below uses
+# one external `sleep` for that slice, so a signal can cost one fork but cannot
+# crash the worker.
 #
 # Contract:
-#   - docich_poll_wait_open      idempotently open the private wait descriptor
-#   - docich_poll_sleep <secs>   wait ~<secs> seconds (>=1), never fails, no child
+#   - docich_poll_wait_open      idempotently open the private ticker
+#   - docich_poll_sleep <secs>   wait ~<secs> seconds (>=1), never fails,
+#                                no child per ordinary one-second slice
 #   - docich_poll_trap <fn>...   run a signal handler safely around that wait
 #   - docich_poll_interval ...   validate a configured loop interval (>=1s)
 #
-# When the builtin path is not available (no mkfifo, unusable descriptor, or a
-# non-bash shell) both helpers degrade to `sleep`, so callers keep working.
-#
-# The FIFO is unlinked right after it is opened, so nothing is left behind in
-# the runtime tree, concurrent workers never share a wait descriptor, and the
-# script-owned descriptor 8 does not collide with the flock descriptor 9 that
-# bgm_worker.sh holds.
-#
-# Callers that already own descriptor 8 can pass DOCICH_POLL_WAIT_FD to move it.
+# When coproc/perl/python are unavailable, the helpers degrade to `sleep`, so
+# callers keep working. Each shell process owns a separate ticker: a subshell
+# must not share the parent's pipe because competing readers would steal ticks.
 
-_DOCICH_POLL_WAIT_FD="${DOCICH_POLL_WAIT_FD:-8}"
 _DOCICH_POLL_WAIT_READY=""
+_DOCICH_POLL_TICKER_OWNER=""
+_DOCICH_POLL_TICKER_READ_FD=""
+_DOCICH_POLL_TICKER_WRITE_FD=""
+_DOCICH_POLL_TICKER_PID=""
 _DOCICH_POLL_IN_READ=""
 _DOCICH_POLL_DEFERRED=()
 
+_docich_poll_close_ticker() {
+	case "$_DOCICH_POLL_TICKER_READ_FD" in '' | *[!0-9]*) ;; *)
+		eval "exec ${_DOCICH_POLL_TICKER_READ_FD}<&-" 2>/dev/null || true
+		;;
+	esac
+	case "$_DOCICH_POLL_TICKER_WRITE_FD" in '' | *[!0-9]*) ;; *)
+		eval "exec ${_DOCICH_POLL_TICKER_WRITE_FD}>&-" 2>/dev/null || true
+		;;
+	esac
+	_DOCICH_POLL_WAIT_READY=""
+	_DOCICH_POLL_TICKER_OWNER=""
+	_DOCICH_POLL_TICKER_READ_FD=""
+	_DOCICH_POLL_TICKER_WRITE_FD=""
+	_DOCICH_POLL_TICKER_PID=""
+}
+
+_docich_poll_ticker_alive() {
+	local pid="${_DOCICH_POLL_TICKER_PID:-}" stat_line stat_tail state
+	case "$pid" in '' | *[!0-9]*) return 1 ;; esac
+	kill -0 "$pid" 2>/dev/null || return 1
+	# kill -0 still succeeds for a zombie coprocess. On Linux, detect that
+	# without forking so EOF does not turn the caller into a busy loop.
+	if [ -r "/proc/$pid/stat" ]; then
+		IFS= read -r stat_line <"/proc/$pid/stat" 2>/dev/null || return 1
+		stat_tail="${stat_line##*) }"
+		state="${stat_tail%% *}"
+		case "$state" in Z | X | x) return 1 ;; esac
+	fi
+	return 0
+}
+
+_docich_poll_run_deferred() {
+	local _deferred
+	while [ "${#_DOCICH_POLL_DEFERRED[@]}" -gt 0 ]; do
+		_deferred="${_DOCICH_POLL_DEFERRED[0]}"
+		_DOCICH_POLL_DEFERRED=("${_DOCICH_POLL_DEFERRED[@]:1}")
+		eval "$_deferred"
+	done
+}
+
+# docich_poll_trap <command> [args...]   use as: trap 'docich_poll_trap fn TERM' TERM
+#
+# A trapped signal interrupts the plain read used for the ticker wait. Keep the
+# trap itself trivial while that read is active, then run the real handler as
+# soon as read returns. This preserves the deferred-handler contract used by
+# resident workers without reintroducing bash's read -t timeout longjmp path.
+# Outside the read, the handler runs immediately.
+docich_poll_trap() {
+	if [ -n "$_DOCICH_POLL_IN_READ" ]; then
+		local _quoted
+		printf -v _quoted '%q ' "$@"
+		_DOCICH_POLL_DEFERRED+=("$_quoted")
+		return 0
+	fi
+	"$@"
+}
+
 docich_poll_wait_open() {
-	[ -n "$_DOCICH_POLL_WAIT_READY" ] && return 0
-
-	local dir fifo probe
-	dir="${DOCICH_POLL_WAIT_DIR:-${TMPDIR:-/tmp}}"
-	fifo=$(mktemp -u "${dir%/}/docich-poll-wait.XXXXXX" 2>/dev/null) || return 1
-	[ -n "$fifo" ] || return 1
-	if ! mkfifo "$fifo" 2>/dev/null; then
-		rm -f "$fifo" 2>/dev/null || true
-		return 1
+	local owner="${BASHPID:-$$}"
+	if [ -n "$_DOCICH_POLL_WAIT_READY" ] && [ "$_DOCICH_POLL_TICKER_OWNER" = "$owner" ]; then
+		return 0
 	fi
-	# Opening the FIFO read-write keeps a writer (this shell) alive, so a
-	# blocking read never sees EOF and never falls through early.
-	if ! eval "exec ${_DOCICH_POLL_WAIT_FD}<>\"\$fifo\"" 2>/dev/null; then
-		rm -f "$fifo" 2>/dev/null || true
-		return 1
-	fi
-	rm -f "$fifo" 2>/dev/null || true
-
-	# Verify the descriptor is usable before trusting it: an unusable
-	# descriptor makes `read` print a diagnostic instead of just timing out.
-	probe=$(read -r -t 0 -u "$_DOCICH_POLL_WAIT_FD" _docich_poll_probe 2>&1)
-	if [ -n "$probe" ]; then
-		return 1
+	if [ -n "$_DOCICH_POLL_WAIT_READY" ]; then
+		_docich_poll_close_ticker
 	fi
 
+	# Bash 3.2 (still the macOS system bash) has no coproc. Production uses
+	# bash 5.x, where a named coproc gives the shell a private pipe without
+	# creating temporary filesystem objects. The named form stays behind eval so
+	# bash 3.2 can still parse this file even though it never executes that branch.
+	case "${BASH_VERSINFO[0]:-0}" in 4 | 5 | 6 | 7 | 8 | 9) ;; *) return 1 ;; esac
+
+	local _ticker_script
+	if command -v perl >/dev/null 2>&1; then
+		_ticker_script='$|=1; while (defined(my $line = <STDIN>)) { chomp $line; sleep 1; print "$line\n" }'
+		eval 'coproc _DOCICH_POLL_TICKER { exec perl -e "$_ticker_script" 2>/dev/null; }'
+	elif command -v python3 >/dev/null 2>&1; then
+		_ticker_script='import sys,time
+for line in sys.stdin:
+	time.sleep(1)
+	sys.stdout.write(line)
+	sys.stdout.flush()'
+		eval 'coproc _DOCICH_POLL_TICKER { exec python3 -u -c "$_ticker_script" 2>/dev/null; }'
+	else
+		return 1
+	fi
+	[ -n "${_DOCICH_POLL_TICKER[0]:-}" ] || return 1
+	[ -n "${_DOCICH_POLL_TICKER[1]:-}" ] || return 1
+	_DOCICH_POLL_TICKER_READ_FD="${_DOCICH_POLL_TICKER[0]}"
+	_DOCICH_POLL_TICKER_WRITE_FD="${_DOCICH_POLL_TICKER[1]}"
+
+	# Keep both pipe endpoints open: the shell writes numbered requests to
+	# stdin, then waits for the matching stdout answer. Bash does not hand
+	# coprocess descriptors to unrelated subshells, so shell exit closes the
+	# input pipe and lets the ticker exit without an explicit trap.
+	_DOCICH_POLL_TICKER_OWNER="$owner"
+	_DOCICH_POLL_TICKER_SEQ=0
 	_DOCICH_POLL_WAIT_READY="1"
 	return 0
 }
@@ -102,42 +180,66 @@ docich_poll_sleep() {
 	# used to return immediately and let callers spin on python3/state reads.
 	[ "$secs" -ge 1 ] 2>/dev/null || secs=1
 
-	if [ -z "$_DOCICH_POLL_WAIT_READY" ] && ! docich_poll_wait_open; then
+	# A worker can intentionally kill its background jobs during runtime
+	# reload. A coprocess is one of those jobs, so rebuild a dead ticker
+	# before the next wait instead of degrading the rest of the process.
+	if [ -n "$_DOCICH_POLL_WAIT_READY" ] && ! _docich_poll_ticker_alive; then
+		_docich_poll_close_ticker
+	fi
+	if ! docich_poll_wait_open; then
 		sleep "$secs" 2>/dev/null || true
 		return 0
 	fi
 
-	local _remaining="$secs" _dummy _deferred
+	local _remaining="$secs" _line _tick_ok _tick_fd="$_DOCICH_POLL_TICKER_READ_FD" _request_fd="$_DOCICH_POLL_TICKER_WRITE_FD"
+	case "$_tick_fd" in '' | *[!0-9]*)
+		sleep "$secs" 2>/dev/null || true
+		return 0
+		;;
+	esac
+	case "$_request_fd" in '' | *[!0-9]*)
+		sleep "$secs" 2>/dev/null || true
+		return 0
+		;;
+	esac
 	while [ "$_remaining" -gt 0 ]; do
-		_DOCICH_POLL_IN_READ=1
-		read -r -t 1 -u "$_DOCICH_POLL_WAIT_FD" _dummy 2>/dev/null || true
-		_DOCICH_POLL_IN_READ=""
-		while [ "${#_DOCICH_POLL_DEFERRED[@]}" -gt 0 ]; do
-			_deferred="${_DOCICH_POLL_DEFERRED[0]}"
-			_DOCICH_POLL_DEFERRED=("${_DOCICH_POLL_DEFERRED[@]:1}")
-			eval "$_deferred"
-		done
+		_DOCICH_POLL_TICKER_SEQ=$(( ${_DOCICH_POLL_TICKER_SEQ:-0} + 1 ))
+		_tick_ok=0
+		# shellcheck disable=SC2261 # coproc fds are above stderr; write failures are handled as EOF.
+		if { printf '%s\n' "$_DOCICH_POLL_TICKER_SEQ" >&"$_request_fd"; } 2>/dev/null; then
+			_DOCICH_POLL_IN_READ=1
+			while IFS= read -r -u "$_tick_fd" _line 2>/dev/null; do
+				# A response can be stale when a trapped signal interrupted an
+				# earlier read. Its number is lower than the current request;
+				# discard it instead of letting it shorten this wait.
+				if [ "$_line" = "$_DOCICH_POLL_TICKER_SEQ" ]; then
+					_tick_ok=1
+					break
+				fi
+			done
+			_DOCICH_POLL_IN_READ=""
+			_docich_poll_run_deferred
+		fi
+		if [ "$_tick_ok" -eq 1 ]; then
+			_remaining=$((_remaining - 1))
+			continue
+		fi
+
+		# A trapped signal can interrupt plain read. That is safe, but it must
+		# not become a zero-time loop; use one external sleep for this slice.
+		# EOF means the ticker died, in which case the same sleep prevents a
+		# spin and the liveness check lets the next call build a fresh ticker.
+		sleep 1 2>/dev/null || true
 		_remaining=$((_remaining - 1))
+		if ! _docich_poll_ticker_alive; then
+			_docich_poll_close_ticker
+			if docich_poll_wait_open; then
+				_tick_fd="$_DOCICH_POLL_TICKER_READ_FD"
+				_request_fd="$_DOCICH_POLL_TICKER_WRITE_FD"
+			fi
+		fi
 	done
 	return 0
-}
-
-# docich_poll_trap <command> [args...]   use as: trap 'docich_poll_trap fn TERM' TERM
-#
-# bash 5.2 runs traps inside `read -t` with the read timer still armed. If the
-# handler then does a command substitution after the timer expired, bash aborts
-# with "longjmp causes uninitialized stack frame" (docich#8266). Every deploy
-# that signalled a waiting worker could hit this, and cleanup never finished.
-# Queue the handler while the read is active and run it when the read returns
-# (at most 1 second later). Outside the read, the handler runs immediately.
-docich_poll_trap() {
-	if [ -n "$_DOCICH_POLL_IN_READ" ]; then
-		local _quoted
-		printf -v _quoted '%q ' "$@"
-		_DOCICH_POLL_DEFERRED+=("$_quoted")
-		return 0
-	fi
-	"$@"
 }
 
 # --- change-gated runtime reload (docich#4144) -------------------------------

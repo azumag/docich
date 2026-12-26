@@ -38,8 +38,8 @@ else
 fi
 # #970: the per-second heartbeat / player-wait loops must not fork `/bin/sleep`
 # (the CPU profile attributed them to `sleep <- worker:audio_worker`). The
-# helper waits the same wall-clock slice with bash's `read -t` builtin and
-# degrades to `sleep` if it cannot set up its private wait descriptor.
+# helper waits the same wall-clock slice from a private ticker pipe and
+# degrades to `sleep` if it cannot set up that ticker.
 source "$_SAY_DOCICH_ROOT/lib/poll_wait.sh" 2>/dev/null || source lib/poll_wait.sh 2>/dev/null || docich_poll_sleep() { sleep "${1:-1}" 2>/dev/null || true; }
 if [ -f "$_SAY_DOCICH_ROOT/lib/closed_captions.sh" ] && source "$_SAY_DOCICH_ROOT/lib/closed_captions.sh"; then
 	:
