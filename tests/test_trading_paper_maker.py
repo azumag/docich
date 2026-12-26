@@ -187,7 +187,7 @@ def test_a_rejected_thin_book_does_not_starve_a_lower_liquid_entry(g):
     assert _summary(g)["maker_placed"] == 1
 
 
-def test_reallocation_rechecks_a_lower_entry_whose_first_size_was_below_minimum(g):
+def test_released_budget_sizes_a_lower_entry_above_its_minimum(g):
     jump = ["100"] * 23 + ["104"]
     zig = [
         "100", "101", "99", "102", "98", "103", "97", "104",
@@ -213,10 +213,10 @@ def test_reallocation_rechecks_a_lower_entry_whose_first_size_was_below_minimum(
     trading.mkdir(parents=True, exist_ok=True)
     ledger = PaperLedger(trading / "paper.sqlite3")
     try:
-        # Leaves 2,150 JPY. AAA first reserves 1,456 JPY, so BBB initially gets
-        # only six units at the 104 close; at the 104.1 best bid those six units
-        # exceed their exact 624 JPY allocation and round down below the six-unit
-        # minimum unless AAA's released budget is reallocated first.
+        # Leaves 2,150 JPY. Without execution-aware allocation AAA would reserve
+        # 1,456 JPY before being rejected, leaving BBB only six units at the 104
+        # close; at the 104.1 best bid those six units exceed their exact 624 JPY
+        # allocation and round down below the six-unit minimum.
         seeded = AllocationDecision(
             "seed-ccc", "momentum-v1", "CCC/JPY", "buy", "JPY", D("78.5"),
             D("100"), D("7850"), D("7850"), "momentum_breakout",

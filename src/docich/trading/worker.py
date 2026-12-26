@@ -576,9 +576,9 @@ def _executable_buy(
 ) -> tuple[AllocationDecision | None, str | None]:
     """The buy decision after execution-cost adjustment, or why it cannot run.
 
-    The same pure check is used before capital allocation and again at the fill
-    boundary.  A candidate rejected here must not reserve this cycle's capital
-    and starve lower-ranked liquid entries.
+    Allocation applies this check as each candidate is sized.  A candidate
+    rejected here must not reserve this cycle's capital and starve lower-ranked
+    liquid entries.
     """
     # The liquidity gate only ever blocks NEW BUYS.  A sell must stay executable
     # even in a wide or empty market.
@@ -933,62 +933,44 @@ def run_worker_cycle(
             books = dict(held_books)
             new_fill_count = maker_fill_count
             fill_skip_codes: list[SkipReason] = []
-            # Size and execution-screen buys together.  If a high-ranked candidate
-            # cannot actually rest/fill against the visible book, remove it and
-            # allocate again so its capital reservation does not starve a liquid
-            # lower-ranked candidate.  Each pass only shrinks the candidate set,
-            # so the loop is bounded by the number of entries.
-            entry_candidates = list(selection.selected)
-            blocked_opportunity_ids: set[str] = set()
-            allocation = None
-            for _filter_pass in range(len(selection.selected) + 1):
-                allocation = allocate_opportunities(
-                    exit_opportunities + tuple(entry_candidates),
-                    markets=markets,
-                    prices=prices,
-                    quote_to_reference={"JPY": D("1")},
-                    available_quote={"JPY": available_jpy},
-                    capital_reference=capital,
-                    deployed_reference=deployed_before,
-                    available_base=ledger.positions(),
-                    policy=CapitalPolicy(),
-                    now=decision_now,
-                )
-                books.update(_fetch_cycle_books(
-                    gateway,
-                    [item.symbol for item in allocation.decisions if item.symbol not in books],
-                    now=decision_now,
-                    book_top_store=book_top_store,
-                ))
-                rejected: tuple[str, str, str] | None = None
-                for item in allocation.decisions:
-                    if item.side != "buy":
-                        continue
-                    _adjusted, reject_reason = _executable_buy(
-                        item,
-                        book=books.get(item.symbol),
-                        frame=frames.get(item.symbol),
-                        market=markets.get(item.symbol),
+            # Execution-screen each buy at the moment it is sized.  A rejected
+            # candidate commits no capital, and a book-price-reduced candidate
+            # commits only its adjusted notional, so lower-ranked liquid entries
+            # can use the remaining budget in the same allocation pass.
+            def execution_screen(decision: AllocationDecision):
+                if decision.symbol not in books:
+                    books.update(_fetch_cycle_books(
+                        gateway,
+                        [decision.symbol],
+                        now=decision_now,
+                        book_top_store=book_top_store,
+                    ))
+                try:
+                    return _executable_buy(
+                        decision,
+                        book=books.get(decision.symbol),
+                        frame=frames.get(decision.symbol),
+                        market=markets.get(decision.symbol),
                         broker=broker,
                     )
-                    if reject_reason is not None:
-                        # A lower-ranked rejection can itself depend on the capital
-                        # temporarily reserved by this candidate (for example a
-                        # minimum-lot failure after book-price rounding).  Remove
-                        # only the first failure, then let the next allocation
-                        # re-evaluate lower candidates with the released budget.
-                        rejected = (item.opportunity_id, item.symbol, reject_reason)
-                        break
-                if rejected is None:
-                    break
-                opportunity_id, symbol, reason = rejected
-                if opportunity_id not in blocked_opportunity_ids:
-                    fill_skip_codes.append(SkipReason(reason, symbol=symbol, side="buy"))
-                blocked_opportunity_ids.add(opportunity_id)
-                entry_candidates = [
-                    opportunity for opportunity in entry_candidates
-                    if opportunity.opportunity_id != opportunity_id
-                ]
+                except Exception:
+                    # The screen runs before any order commit.  A malformed public
+                    # book must fail closed for this buy without blocking exits.
+                    return None, "execution_screen_error"
+
+            allocation = allocate_opportunities(
+                exit_opportunities + selection.selected,
+                markets=markets,
+                prices=prices,
+                quote_to_reference={"JPY": D("1")},
+                available_quote={"JPY": available_jpy},
+                capital_reference=capital,
+                deployed_reference=deployed_before,
+                available_base=ledger.positions(),
+                policy=CapitalPolicy(),
+                now=decision_now,
+                buy_decision_filter=execution_screen,
+            )
             checked_entry_gate = False
             # Realized losses become known on exits. Recheck before any buys,
             # not after executing all orders precomputed for this cycle.
@@ -1028,17 +1010,9 @@ def run_worker_cycle(
                                                   now=decision_now):
                         maker_counts["maker_cancelled"] += 1
                 if decision.side == "buy":
-                    executable, block_reason = _executable_buy(
-                        decision,
-                        book=book,
-                        frame=frames.get(decision.symbol),
-                        market=markets.get(decision.symbol),
-                        broker=broker,
-                    )
-                    if block_reason is not None or executable is None:
-                        fill_skip_codes.append(SkipReason(
-                            block_reason or "below_min_amount", symbol=decision.symbol, side="buy"))
-                        continue
+                    # Allocation has already screened and adjusted this exact buy
+                    # against the same book snapshot.  Re-applying price-cap
+                    # reduction here would compound the reduction.
                     if paper_module.PAPER_ENTRY_EXECUTION == "maker":
                         # Design 2026-12-03 M1: rest a maker limit at the best bid
                         # instead of taking the asks.  It fills in a later cycle only
@@ -1049,7 +1023,7 @@ def run_worker_cycle(
                             continue
                         placed_frame = frames.get(decision.symbol)
                         order = ledger.place_resting_order(
-                            executable, experiment_key=experiment_key(gate_step.active),
+                            decision, experiment_key=experiment_key(gate_step.active),
                             signal_context=signal_context, now=decision_now,
                             expires_at=decision_now + paper_module.MAKER_TTL_S,
                             placed_bar_start=(
@@ -1065,7 +1039,6 @@ def run_worker_cycle(
                         resting_by_symbol[decision.symbol] = order.order_id
                         maker_counts["maker_placed"] += 1
                         continue
-                    decision = executable
                 try:
                     fill = broker.fill(
                         decision, timestamp=decision_now, signal_context=signal_context,

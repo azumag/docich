@@ -4,7 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from decimal import Decimal
 import time
-from typing import Mapping, Sequence
+from typing import Callable, Mapping, Sequence
 
 from .models import (
     AllocationDecision,
@@ -93,13 +93,18 @@ def allocate_opportunities(
     available_base: Mapping[str, Decimal] | None = None,
     policy: CapitalPolicy | None = None,
     now: float | None = None,
+    buy_decision_filter: Callable[
+        [AllocationDecision], tuple[AllocationDecision | None, str | None]
+    ] | None = None,
 ) -> AllocationResult:
     """Allocate opportunities without exceeding capital or funding-asset limits.
 
     The allocator never invents FX/crypto conversion routes. A non-reference
     quote asset must have both an explicit valuation rate and an available
     balance. Inventory-aware sells are processed first so released capacity can
-    fund replacement buys in the same pass.
+    fund replacement buys in the same pass.  ``buy_decision_filter`` may reject
+    or shrink each sized buy before its capital is committed; rejected or
+    reduced amounts immediately release capacity to lower-ranked candidates.
     """
     policy = policy or CapitalPolicy()
     capital = as_decimal(capital_reference, "capital_reference")
@@ -260,21 +265,29 @@ def allocate_opportunities(
         if reference_notional <= 0 or reference_notional > remaining_reference:
             skipped.append(_skip(opportunity, "total_cap_exhausted"))
             continue
-        decisions.append(
-            AllocationDecision(
-                opportunity_id=opportunity.opportunity_id,
-                strategy_id=opportunity.strategy_id,
-                symbol=opportunity.symbol,
-                side=opportunity.side,
-                quote=market.quote,
-                amount=amount,
-                price=price,
-                quote_notional=quote_notional,
-                reference_notional=reference_notional,
-                reason_code=opportunity.reason_code,
-            )
+        decision = AllocationDecision(
+            opportunity_id=opportunity.opportunity_id,
+            strategy_id=opportunity.strategy_id,
+            symbol=opportunity.symbol,
+            side=opportunity.side,
+            quote=market.quote,
+            amount=amount,
+            price=price,
+            quote_notional=quote_notional,
+            reference_notional=reference_notional,
+            reason_code=opportunity.reason_code,
         )
-        remaining_reference -= reference_notional
-        remaining_quote[market.quote] = quote_balance - quote_notional
+        if buy_decision_filter is not None:
+            adjusted, filter_reason = buy_decision_filter(decision)
+            if filter_reason is not None or adjusted is None:
+                skipped.append(_skip(opportunity, filter_reason or "below_min_amount"))
+                continue
+            if (adjusted.amount > decision.amount
+                    or adjusted.reference_notional > decision.reference_notional):
+                raise TradingValidationError("buy decision filter must not increase size or risk")
+            decision = adjusted
+        decisions.append(decision)
+        remaining_reference -= decision.reference_notional
+        remaining_quote[market.quote] = quote_balance - decision.quote_notional
 
     return AllocationResult(decisions=tuple(decisions), skipped=tuple(skipped))
