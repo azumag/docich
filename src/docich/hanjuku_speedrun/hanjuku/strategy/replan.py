@@ -5703,6 +5703,7 @@ def _mechanical_chart(mem, state, rid, digest, *, force_boss_replan=False):
     hub_reinforce_steps = {o['step'] for o in orders
                            if o.get('hub_first') is True and o.get('hero_hub_move') is not True}
     corridor_hero_steps = {o['step'] for o in orders if o.get('corridor_hero') is True}
+    arrival_receipt_steps = {o['step'] for o in orders if o.get('arrival_receipt') is True}
     normal_sortie_steps = {o['step'] for o in orders if o.get('kit_policy') == 'normal_sortie'}
     validated = dict(validated, request_digest=digest, orders=[
         {**o,
@@ -5711,6 +5712,7 @@ def _mechanical_chart(mem, state, rid, digest, *, force_boss_replan=False):
          **({'hero_hub_follow': True} if o['step'] in hero_follow_steps else {}),
          **({'hub_first': True} if o['step'] in hub_first_steps else {}),
          **({'corridor_hero': True} if o['step'] in corridor_hero_steps else {}),
+         **({'arrival_receipt': True} if o['step'] in arrival_receipt_steps else {}),
          **({'kit_policy': 'normal_sortie'} if o['step'] in normal_sortie_steps else {})}
         for o in validated['orders']])
     _adopt_plan(mem, validated, rid)
