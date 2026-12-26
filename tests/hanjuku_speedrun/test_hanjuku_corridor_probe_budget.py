@@ -411,6 +411,82 @@ def test_a_future_recall_due_waits_for_the_walk():
     assert decided(mem, 'roster_probe_due')
 
 
+def test_an_unread_transfer_receipt_is_read_during_a_wave():
+    """2026-12-27 g1874: moves into empty road castles timed out unread.
+
+    ナッテ→シマウへ確認済みの移動が続いている間も攻撃波が途切れず、
+    wave の早い return は recall/capture receipt だけを見ていた。到着確認の
+    移動 receipt は計画に残し、_ready front attack より後ろ・通常の増援移動より
+    前へ置かなければならない。
+    """
+    mem = memory([A, B, C], [])
+    mem['garrison'][C] = ['リーキ', 'ベーグル']
+    mem['world']['garrison'][C] = ['リーキ', 'ベーグル']
+    mem['corridor_drained'][B] = {'kind': 'empty', 'tick': mem['tick'], 'month': mem['month']}
+    mem['world']['sorties']['I:c9:%s>%s:1' % (C, D)] = {
+        'purpose': 'attack', 'target': D, 'status': 'en_route',
+        'source': C, 'general': 'リーキ', 'tick': mem['tick'] - 10}
+    move_step = 'I:c9:%s>%s:1' % (A, B)
+    mem['world']['sorties'][move_step] = {
+        'purpose': 'move', 'target': B, 'status': 'en_route',
+        'source': A, 'general': 'キャロット', 'tick': mem['tick'] - 10}
+    mem['world']['launched_orders'][move_step] = {
+        'step': move_step, 'purpose': 'move', 'target': B,
+        'source': A, 'general': 'キャロット'}
+    out = orders(mem)
+    minted = (mem.get(corridor.PROBE) or {}).get('mint_order') or {}
+    assert minted.get('source') == B, 'the transfer destination is the arrival receipt'
+    assert minted.get('arrival_receipt') is True
+    probe = next((order for order in out if order.get('step') == minted.get('step')), None)
+    assert probe is not None
+    attack_index = next(i for i, order in enumerate(out)
+                        if order.get('purpose') in ('attack', 'retake')
+                        and order.get('source') == C and order.get('target') == D)
+    move_index = next(i for i, order in enumerate(out)
+                      if order.get('purpose') == 'move'
+                      and order.get('source') == A and order.get('target') == B
+                      and order.get('step') != probe.get('step'))
+    assert attack_index < out.index(probe) < move_index
+    assert decided(mem, 'roster_probe_due')
+    records = len(decided(mem, 'roster_probe_due'))
+    again = orders(mem)
+    assert (mem.get(corridor.PROBE) or {}).get('mint_order', {}).get('step') == probe.get('step')
+    assert len(decided(mem, 'roster_probe_due')) == records, 'a pending receipt is reused, not reminted'
+    assert any(order.get('step') == probe.get('step') for order in again)
+
+
+def test_a_leftover_tour_probe_does_not_block_the_arrival_receipt_during_a_wave():
+    """A stale monthly/drained probe is not a receipt and must not win the wave slot."""
+    mem = memory([A, B, C], [])
+    mem['garrison'][C] = ['リーキ', 'ベーグル']
+    mem['world']['garrison'][C] = ['リーキ', 'ベーグル']
+    mem['corridor_drained'][B] = {'kind': 'empty', 'tick': mem['tick'], 'month': mem['month']}
+    mem['world']['sorties']['I:c9:%s>%s:1' % (C, D)] = {
+        'purpose': 'attack', 'target': D, 'status': 'en_route',
+        'source': C, 'general': 'リーキ', 'tick': mem['tick'] - 10}
+    move_step = 'I:c9:%s>%s:1' % (A, B)
+    mem['world']['sorties'][move_step] = {
+        'purpose': 'move', 'target': B, 'status': 'en_route',
+        'source': A, 'general': 'キャロット', 'tick': mem['tick'] - 10}
+    mem['world']['launched_orders'][move_step] = {
+        'step': move_step, 'purpose': 'move', 'target': B,
+        'source': A, 'general': 'キャロット'}
+    tour_step = 'I:c9:%s>%s:98' % (A, B)
+    mem[corridor.PROBE] = {
+        'mint_tick': mem['tick'],
+        'mint_order': {'step': tour_step, 'general': '—', 'source': A, 'target': B,
+                       'cards': [], 'after': None, 'purpose': 'move',
+                       'source_probe': True, 'corridor': True,
+                       'note': '第9話: 所在不明の将軍を城一覧で確認する'},
+    }
+    out = orders(mem)
+    minted = (mem.get(corridor.PROBE) or {}).get('mint_order') or {}
+    assert minted.get('source') == B, 'the real receipt replaces the non-receipt tour probe'
+    assert minted.get('arrival_receipt') is True
+    assert all(order.get('step') != tour_step for order in out)
+    assert decided(mem, 'roster_probe_due')
+
+
 def test_a_receipt_probe_is_available_during_a_wave():
     """g1163 2026-11-13 19:1x: the オオキク capture receipt waited 300+ ticks.
 

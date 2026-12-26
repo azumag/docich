@@ -707,6 +707,10 @@ def orders(mem) -> list[dict]:
     # an empty plan leaves the bot
     # standing on the field map (g1163 2026-11-12 13:1x: 169 consecutive
     # no-input map plans, five minutes without a single press).
+    front_refill_ready = bool(
+        front and _front_thin(mem, front, target=target, lost=lost)
+        and any(route_len == 3 for route_len, _ in moves)
+    )
     if out and _attackers_marching(mem, target) > 0:
         # The wave owns the observation: a castle-list probe that jumps the
         # queue during an attack wave only spends a visit (g1163 2026-11-12
@@ -714,12 +718,27 @@ def orders(mem) -> list[dict]:
         # A *receipt* is different: a captured castle's roster (or a recall's
         # destination) is independent of the wave, and leaving it to the tour
         # starved it (g1163 2026-11-13 19:1x: roster_read_due オオキク 141027
-        # still unread at 141337 while the front held).
+        # still unread at 141337 while the front held). Only an explicitly
+        # tagged receipt may reuse the minted-probe slot here: a leftover
+        # monthly/drained tour probe is not evidence the wave is waiting for.
+        minted = _minted_probe(mem)
+        if minted is not None and minted.get('read_request_receipt') is True:
+            out.insert(0, minted)
+            return out
         receipt = _due_probe(mem, routes_by, target, lost, roster_only=True)
         if receipt is not None:
             _probe_spend(mem, 'roster_probe_due', budgeted=False)
             _remember_probe(mem, receipt)
             out.insert(0, receipt)
+        elif minted is not None and minted.get('arrival_receipt') is True:
+            out.insert(lead, minted)
+        else:
+            arrival = _due_probe(mem, routes_by, target, lost,
+                                 max_route_len=3 if front_refill_ready else None)
+            if arrival is not None:
+                _probe_spend(mem, 'roster_probe_due', budgeted=False)
+                _remember_probe(mem, arrival)
+                out.insert(lead, arrival)
         return out
     minted = _minted_probe(mem)
     if minted is not None:
@@ -731,10 +750,6 @@ def orders(mem) -> list[dict]:
         # step the executor sees and spends one visit per observation.
         out.insert(lead, minted)
         return out
-    front_refill_ready = bool(
-        front and _front_thin(mem, front, target=target, lost=lost)
-        and any(route_len == 3 for route_len, _ in moves)
-    )
     due = _due_probe(mem, routes_by, target, lost,
                      max_route_len=3 if front_refill_ready else None)
     if due is not None:
@@ -929,7 +944,8 @@ def _probe_spend(mem, decision, idle=False, budgeted=True):
 
 MINTED_ORDER_KEYS = ('step', 'general', 'source', 'target', 'cards', 'after',
                      'purpose', 'source_probe', 'corridor', 'corridor_hero',
-                     'corridor_strong_kit', 'note')
+                     'corridor_strong_kit', 'note', 'read_request_receipt',
+                     'arrival_receipt')
 # A minted probe that is still pending this long is reused instead of minting
 # (and budgeting) a second visit while the first is still being executed.
 PROBE_MINT_TTL = 120
@@ -1047,7 +1063,11 @@ def _due_probe(mem, routes_by, target, lost, *, roster_only=False, max_route_len
         raw.pop(source, None)              # one probe per recall request
     route = routes_by[source]
     purpose = ('retake' if target in lost else 'attack') if len(route) == 2 else 'move'
-    return _order(mem, source, route[1], target, purpose)
+    order = _order(mem, source, route[1], target, purpose)
+    order['arrival_receipt'] = True
+    if source in asked:
+        order['read_request_receipt'] = True
+    return order
 
 
 def _roster_probe(mem, routes_by, target, lost):

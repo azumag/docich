@@ -1818,3 +1818,36 @@ v2267 の「無傷のうちは切り札を卵より先に使う」判定は、�
   `OKUNOTE_REDRAW_LIMIT` を引き直し専用でなく、同じ自傷くじの事前使用全体の予算として扱う。
 - 敵の召喚獣が出ている間の対抗（`enemy_summon_present`）と、敵HPが壁臨界へ
   実測で入った `wall_hp_window` は変えない。主人公・保護将軍の既存例外も変えない。
+
+## v2420: 攻撃波の間も移動の到着確認を増援より先に読む
+
+2026-12-27 05:27〜05:43の本番（g1874 第9話）で、ナッテ→シマウへ出撃成立が確認された
+ナストリーニ・ライムの移動が、行先シマウの一覧を一度も開かないまま `sortie_move_overdue_settled`
+に達した。同じ帯ではドンドン→オオキク、オオキク→ナッテの移動も到着未確認のまま時間切れになった。
+直接の原因は、攻撃波の行軍がある間 `corridor.orders` が早く return し、capture/recall の
+`roster_read_due` だけを receipt として扱っていたことにある。通常の移動 receipt
+（`routes.probe_due`）は攻撃波がない計画でのみ mint され、波が続くと到着確認そのものが
+計画へ入らなかった。
+
+- 攻撃波の間も、未読の移動 receipt は `_due_probe` で mint する。ready な前線攻撃よりは後ろ、
+  通常の増援移動よりは前へ置く。capture/recall の receipt は従来どおり最優先する。
+- `_due_probe` の receipt は `arrival_receipt` で明示し、攻撃波の間はこのマーカーか
+  `read_request_receipt` を持つ mint 済み指示だけを再利用する。月次巡回・drained 城の
+  probe は receipt ではないので、wave の枠を横取りしない。
+- mint 済みで未開始の receipt は TTL の間再利用し、攻撃波が続く観測で同じ確認指示を
+  毎フレーム増発しない。
+
+さらに 06:04〜06:21 には、イデ！確保後のボスフェーズでも同じ上限が再現した。オオキク→ナッテの
+アンディーブは 06:19 に `sortie_move_overdue_settled` となり、ナッテの一覧は出撃後 06:21 になって初めて
+読まれた（実際には未到着だった）。この帯では `rta_chart` の relay move が常に先に立ち、到着確認の
+read-only probe は機械計画の後尾に残っていた。
+
+- 第9話のボスフェーズでは、ボスへの攻撃は先頭に残しつつ、到着確認の read-only probe を
+  relay move より前へ並べる。判定は note の文言ではなく、producer が付ける
+  `arrival_receipt` を使う。
+- `_corridor_forward_moves` は、行先の cached roster が未読・空・非空のどれでも、
+  移送/帰還の receipt が要る城には read-only probe を出す。非空の cached roster だけを見て
+  relay move へ委ねない。機械計画への採用時も `arrival_receipt` を保持する。到着確認 probe の
+  冷却中は同じ receipt を毎観測 mint し直さない。
+- overdue 後の行軍記録は従来どおり `unread_dispatches` が receipt probe の根拠にする。
+  今回は `roster_read_due` への二重登録や retire 遅延は入れない。

@@ -198,7 +198,7 @@ def test_the_mechanical_plan_marks_the_singleton_arrival_probe_read_only():
     probes = [o for o in plan if o['source'] == 'メガパタ']
     assert probes
     assert all(o.get('roster_probe') is True and o.get('source_probe') is True
-               for o in probes)
+               and o.get('arrival_receipt') is True for o in probes)
 
 
 def test_the_verified_sortie_does_not_inherit_the_probe_step():
