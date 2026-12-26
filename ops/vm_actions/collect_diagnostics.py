@@ -779,6 +779,10 @@ SOREN_RESIDUAL_SAMPLE_FIELDS = [
     "support_height_proxy", "fast_drop", "piece_count",
 ]
 SOREN_RESIDUAL_SAMPLE_ROW_CHARS = 30
+# The diagnostics gateway truncates individual strings at 500 chars. 16 rows
+# fit exactly in 480 chars, so chunking preserves the fixed-shape data without
+# weakening that sanitizer.
+SOREN_RESIDUAL_SAMPLE_ROWS_PER_CHUNK = 16
 SOREN_RESIDUAL_DIGIT_ENCODE = str.maketrans("0123456789", "ABCDEFGHIJ")
 
 
@@ -1384,13 +1388,28 @@ def _soren_residual_encode_sample_row(row):
     return encoded
 
 
+def _soren_residual_sample_empty(status, invalid=0):
+    return {
+        "sample_status": status,
+        "sample_rows_total": 0,
+        "sample_rows_invalid": invalid,
+        "sample_window_count": 1,
+        "sample_window_index": 0,
+        "sample_row_start": 0,
+        "sample_row_count": 0,
+        "sample_rows_encoded_chunks": [],
+    }
+
+
 def _project_soren_residual_samples(data, now):
     """Validate newest rows and emit one small rotating encoded window."""
+    if "sample_fields" not in data and "sample_rows" not in data:
+        return _soren_residual_sample_empty("rows_missing")
     if data.get("sample_fields") != SOREN_RESIDUAL_SAMPLE_FIELDS:
-        return None
+        return _soren_residual_sample_empty("schema_mismatch")
     rows = data.get("sample_rows")
     if not isinstance(rows, list) or len(rows) > 500:
-        return None
+        return _soren_residual_sample_empty("rows_shape_invalid")
     validated = []
     invalid = 0
     for row in rows:
@@ -1401,15 +1420,7 @@ def _project_soren_residual_samples(data, now):
         validated.append(encoded)
     total = len(validated)
     if total == 0:
-        return {
-            "sample_rows_total": 0,
-            "sample_rows_invalid": invalid,
-            "sample_window_count": 1,
-            "sample_window_index": 0,
-            "sample_row_start": 0,
-            "sample_row_count": 0,
-            "sample_rows_encoded": "",
-        }
+        return _soren_residual_sample_empty("ok", invalid)
     newest = validated[-SOREN_RESIDUAL_SAMPLE_TOTAL:]
     total = len(newest)
     window_count = min(
@@ -1423,14 +1434,20 @@ def _project_soren_residual_samples(data, now):
     window_index = tick % window_count
     start = window_index * SOREN_RESIDUAL_SAMPLE_WINDOW_ROWS
     selected = newest[start:start + SOREN_RESIDUAL_SAMPLE_WINDOW_ROWS]
+    rows_per_chunk = SOREN_RESIDUAL_SAMPLE_ROWS_PER_CHUNK
+    chunks = [
+        "".join(selected[index:index + rows_per_chunk])
+        for index in range(0, len(selected), rows_per_chunk)
+    ]
     return {
+        "sample_status": "ok",
         "sample_rows_total": total,
         "sample_rows_invalid": invalid,
         "sample_window_count": window_count,
         "sample_window_index": window_index,
         "sample_row_start": start,
         "sample_row_count": len(selected),
-        "sample_rows_encoded": "".join(selected),
+        "sample_rows_encoded_chunks": chunks,
     }
 
 
