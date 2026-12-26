@@ -199,3 +199,9 @@ def test_listed_arrival_settlement_is_limited_to_the_corridor(chapter, expected,
                         lambda *args, **kwargs: calls.append((args, kwargs)))
     deploy_flow._move_general_pick(generals(['ゼウス']), mem, p._order(mem))
     assert len(calls) == expected
+
+
+def test_the_speedrun_holds_nobody_back_where_that_was_measured_fastest(monkeypatch):
+    monkeypatch.setenv('DOCICH_HANJUKU_RTA_CHART', '1')
+    keep = {chapter: p.routes.source_keep({'chapter': chapter}, 'アルカ') for chapter in range(1, 13)}
+    assert keep == {1: 0, 2: 0, 3: 0, 4: 1, 5: 1, 6: 0, 7: 0, 8: 0, 9: 0, 10: 0, 11: 0, 12: 1}
