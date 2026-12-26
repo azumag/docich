@@ -451,7 +451,7 @@ def boss_carry_cards(mem, available, general, slots=3):
     """
     from docich.hanjuku_speedrun import hanjuku_reference as reference
     if enabled() and mem.get('chapter') == 2 and slots == CARRY_SLOTS:
-        kit = _boss_kit_2(available, general)
+        kit = boss_kit_2(available, general)
         if kit:
             return kit
     if not enabled() or mem.get('chapter') != 9 or not isinstance(available, dict) or slots <= 0:
@@ -464,7 +464,7 @@ def boss_carry_cards(mem, available, general, slots=3):
             *reference.boss_carry_priority_cards(rest, general, slots - count)]
 
 
-def _boss_kit_2(available, general):
+def boss_kit_2(available, general):
     """The held kit that beats にせヒーロー, else the one that takes most from him."""
     from docich.hanjuku_speedrun import hanjuku_reference as reference
     if not isinstance(available, dict):
@@ -480,7 +480,7 @@ def _boss_kit_2(available, general):
                 return []
             kit.append(card)
         return kit
-    return resolve((BOSS_HALVER, *BOSS_CARDS_2[1:])) or resolve(WEAK_KIT_2)
+    return resolve(BOSS_CARDS_2) or resolve(WEAK_KIT_2)
 
 
 def boss_kit_short(mem) -> dict:
@@ -498,8 +498,7 @@ def boss_kit_short(mem) -> dict:
     halvers = min(BOSS_NEED_2[BOSS_HALVER], held((BOSS_HALVER,)))
     if not halvers:
         return {card: 2 * WEAK_KIT_2.count(card) for card in dict.fromkeys(WEAK_KIT_2)}
-    # Not counting ノリウツール as the light card: it is the finisher here.
-    need = {'グリンボー': (BOSS_CARDS_2[1][:-1], halvers), 'ノリウツール': (BOSS_CARDS_2[2], halvers)}
+    need = {'グリンボー': (BOSS_CARDS_2[1], halvers), 'ノリウツール': (BOSS_CARDS_2[2], halvers)}
     return {card: held((card,)) + count - held(cards)
             for card, (cards, count) in need.items() if held(cards) < count}
 
@@ -607,7 +606,7 @@ def eggless_castle(mem, target) -> bool:
 BOSS_ARMIES = 4         # boss kits kept in stock
 # Chapter 2, also without its plan: アルテミス and ヴィーナス each took all three クースカン
 # to a side castle, and ココット met にせヒーロー with one イッテツーン (g1874 2026-12-26).
-BOSS_NEED_2 = {card: 3 for card in ('クースカン', 'ゼンマイン', 'ノリウツール', 'イッテツーン')}
+BOSS_NEED_2 = {'クースカン': 3, 'ゼンマイン': 3, 'ノリウツール': 3, 'イッテツーン': 3, 'ダイチスイム': 2}
 CASTLE_STOCK = {'クースカン': 6, 'ミックミー': 6}
 
 

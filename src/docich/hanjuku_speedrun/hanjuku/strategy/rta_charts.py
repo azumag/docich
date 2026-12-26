@@ -79,8 +79,7 @@ KIT_2 = ('クースカン', 'イッテツーン', 'ノリウツール')
 # ゼンマイン or ノリウツール ends it; 50 other kits left him 42 HP or more and he used
 # his egg (real ROM, ゼウス 85 HP, 2026-12-26). クースカン is not sold in chapter 2.
 # Of the kits without it, ダイチスイム and two ノリウツール took the most: 48 HP.
-BOSS_CARDS_2 = (('クースカン', 'ダイチスイム'), ('イッテツーン', 'グリンボー', 'ラピニアール', 'ノリウツール'),
-                ('ゼンマイン', 'ノリウツール'))
+BOSS_CARDS_2 = ('クースカン', ('イッテツーン', 'グリンボー', 'ラピニアール'), ('ゼンマイン', 'ノリウツール'))
 WEAK_KIT_2 = ('ダイチスイム', 'ノリウツール', 'ノリウツール')
 # Without the kit the first army always meets ヒュドラ (396 HP; 5 of 18 won), but
 # it never comes back and クイーン's lost HP stays: the next army won 17 of 18.
@@ -185,7 +184,7 @@ FIGHTS = {
     ),
     2: (
         # Played whatever became of the chapter's plan.
-        {'enemy': 'にせヒーロー', 'cards': BOSS_CARDS_2, 'style': 'mash', 'boss_kit': True,
+        {'enemy': 'にせヒーロー', 'cards': BOSS_CARDS_2, 'style': 'mash', 'boss_kit': (BOSS_CARDS_2, WEAK_KIT_2),
          'note': 'クースカンから始めて切り札3枚を続けて使い、卵を使う前に倒す'},
 
         {'enemy': 'エピィ', 'cards': (('グリンボー', 'イッテツーン'), 'イッテツーン'), 'style': 'mash',

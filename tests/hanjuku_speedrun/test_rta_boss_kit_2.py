@@ -1,7 +1,7 @@
 """にせヒーロー is beaten with cards also after the chapter's plan stood down (g1874 2026-12-26, v2346)."""
 import pytest
 
-from docich.hanjuku_speedrun.hanjuku.flows import rta_battle
+from docich.hanjuku_speedrun.hanjuku.flows import deploy, rta_battle
 from docich.hanjuku_speedrun.hanjuku.strategy import boss_cards, kit, replan, rta_chart
 
 STOCK = {'クースカン': 3, 'ゼンマイン': 2, 'イッテツーン': 24, 'フットバース': 2, 'ノリウツール': 0}
@@ -73,7 +73,27 @@ def test_the_whole_kit_is_played_in_order(monkeypatch):
     assert rta_battle._next_card(mem, cur, rta_battle.entry(mem, cur)) is None
 
 
+def test_a_copy_that_never_fired_does_not_cost_the_second_one(monkeypatch):
+    mem, cur = fight(monkeypatch, ['ノリウツール'], rta_chain=['ダイチスイム', 'ノリウツール', 'ノリウツール'],
+                     cards_selected=['ダイチスイム', 'ノリウツール', 'ノリウツール'], cards_retry_selected=['ノリウツール'])
+    assert rta_battle._next_card(mem, cur, rta_battle.entry(mem, cur)) == 'ノリウツール'
+
+
+@pytest.mark.parametrize('stock,cards', [
+    ({'ダイチスイム': 2, 'ノリウツール': 2, 'イッテツーン': 3}, ['ダイチスイム', 'ノリウツール', 'ノリウツール']),
+    ({'クースカン': 1, 'グリンボー': 1, 'ノリウツール': 1, 'イッテツーン': 0}, ['クースカン', 'グリンボー', 'ノリウツール']),
+])
+def test_the_departure_takes_the_kit_the_order_was_planned_without(monkeypatch, stock, cards):
+    monkeypatch.setattr(deploy, '_boss_priority_stock', lambda mem, inventory: dict(stock))
+    order = {'step': 'J9', 'general': 'ヴィーナス', 'source': 'アルマムーン', 'target': 'ボス', 'purpose': 'attack',
+             'cards': ['イッテツーン'] * 3}
+    mem = memory(**stock)
+    deploy._boss_balmung_kit(mem, order, {'remaining': 3, 'more_above': False, 'more_below': False})
+    assert mem['rare_card_kit']['J9'] == cards
+
+
 @pytest.mark.parametrize('carried,over', [
+    (['ダイチスイム', 'イッテツーン', 'ゼンマイン'], {}),
     (['イッテツーン'] * 3, {}), (['クースカン', 'イッテツーン'], {}),
     (['クースカン', 'イッテツーン', 'ゼンマイン'], {'enemy': 'ビーツ'}),
     (['クースカン', 'イッテツーン', 'ゼンマイン'], {'egg_battle': True}),

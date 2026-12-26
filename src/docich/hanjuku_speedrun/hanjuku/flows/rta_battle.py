@@ -13,7 +13,7 @@ from collections import Counter
 from docich.hanjuku_speedrun import hanjuku_reference as reference
 from docich.hanjuku_speedrun.hanjuku_egg_reference import GENERAL_EGGS
 from docich.hanjuku_speedrun.hanjuku.decision_log import _record
-from docich.hanjuku_speedrun.hanjuku.judgment.battle import _battle_context, _begin_card_flow, _card_use_unclassified, _confirm_card_effect, _confirmed_carried_kit
+from docich.hanjuku_speedrun.hanjuku.judgment.battle import _battle_context, _begin_card_flow, _card_selection_copy_entries, _card_use_unclassified, _confirm_card_effect, _confirmed_carried_kit
 from docich.hanjuku_speedrun.hanjuku.os_layer.commands import pad
 from docich.hanjuku_speedrun.hanjuku.os_layer.world import NAME
 from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
@@ -111,11 +111,15 @@ def _carried(mem, cur):
 
 
 def _boss_chain(carried, row):
-    chain = []
-    for step in row['cards']:
-        chain.append(next((c for c in (step if isinstance(step, tuple) else (step,))
-                           if carried.count(c) > chain.count(c)), None))
-    return chain
+    """The first measured kit held in full, else what there is of the best one."""
+    chains = []
+    for cards in row['boss_kit']:
+        chain = []
+        for step in cards:
+            chain.append(next((c for c in (step if isinstance(step, tuple) else (step,))
+                               if carried.count(c) > chain.count(c)), None))
+        chains.append(chain)
+    return next((chain for chain in chains if all(chain)), chains[0])
 
 
 def _full_chain(mem, cur, row):
@@ -134,7 +138,8 @@ def _next_card(mem, cur, row):
             next((c for c in (step if isinstance(step, tuple) else (step,)) if c in carried), None)
             for step in row['cards']])
     tries = cur.setdefault('rta_tries', {})
-    selected = Counter(cur.get('cards_selected') or ())
+    # A copy selected again because it never fired counts once.
+    selected = Counter(_card_selection_copy_entries(cur) if row.get('boss_kit') else cur.get('cards_selected') or ())
     for index, card in enumerate(chain):
         if card is None:
             if index == 0 and not cur.get('clashed'):
