@@ -1,4 +1,4 @@
-"""Owner 2026-12-26: ゼウス leaves a boss as soon as his own egg has lost (v2340, v2341)."""
+"""Owner 2026-12-26: whoever may retreat leaves a boss once his egg has lost (v2340, v2341)."""
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -8,6 +8,7 @@ from docich.hanjuku_speedrun.hanjuku import month_audit
 from docich.hanjuku_speedrun.hanjuku.flows import battle_menus
 from docich.hanjuku_speedrun.hanjuku.judgment import retreat
 from docich.hanjuku_speedrun.hanjuku.os_layer.pixels import read_png
+from docich.hanjuku_speedrun.hanjuku.os_layer.world import NAME
 from docich.hanjuku_speedrun.hanjuku_bot import decide
 from docich.hanjuku_speedrun.hanjuku_policy import pad
 from docich.hanjuku_speedrun.hanjuku_screen import parse
@@ -54,7 +55,7 @@ def test_zeus_walks_past_the_grey_egg_row_and_the_cards_to_the_retreat(monkeypat
     assert sent == ([[['down']]] + [[]] * (looks - 1)) * 4
     assert retreat.egg_lost_retreat(state['policy']['battle'])
     # The recorded bottom page belongs to キャロット; he stands in for ゼウス here.
-    monkeypatch.setattr(retreat, 'LEAVES_AFTER_EGG', frozenset({'キャロット'}))
+    monkeypatch.setattr(retreat, 'retreat_allowed_general', lambda name: name == 'キャロット')
     monkeypatch.setattr(battle_menus, 'retreat_allowed_general', lambda name: name == 'キャロット')
     state['policy']['battle'].update(ally='キャロット', ally_hp=30, start_ally_hp=30)
     state['policy']['plan']['attack']['general'] = 'キャロット'
@@ -63,11 +64,12 @@ def test_zeus_walks_past_the_grey_egg_row_and_the_cards_to_the_retreat(monkeypat
     assert state['policy']['battle']['hero_retreat']['selected'] == 1
 
 
-def test_only_zeus_and_only_on_a_boss():
+def test_only_who_may_retreat_and_only_on_a_boss():
     row = type('Row', (), {'hp': 396})()
     lost = {'ally': 'ゼウス', 'ally_egg_lost': True, 'ally_egg_lost_tick': 7, 'side': 'attack'}
-    assert note(dict(lost), [row])
-    for change in ({'ally': 'ヴィーナス'}, {'side': 'defense'}, {'ally_egg_lost': False}):
+    for name in ('ゼウス', 'ヴィーナス', NAME):
+        assert note({**lost, 'ally': name}, [row])
+    for change in ({'ally': 'ココット'}, {'ally': None}, {'side': 'defense'}, {'ally_egg_lost': False}):
         assert not note({**lost, **change}, [row])
     assert not note(dict(lost), [row], boss=False)
     row.hp = 9
