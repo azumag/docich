@@ -114,6 +114,30 @@ def test_a_surviving_picker_after_battle_re_drives_from_cleared_receipts(monkeyp
     assert mem['y_jumps']['RECALL:target'] == 1     # a fresh count, not 2
 
 
+def test_camp_recheck_unconfirmed_keeps_the_live_recall_for_the_post_battle_picker(monkeypatch):
+    """g1874 2026-12-27 00:25: retreat_recheck_unconfirmed popped the recall
+    jump on an unknown battle foreground; the sortie's Y jump then took over
+    the restored picker and confirmed Venus to the sortie's target しまばら.
+    The live recall owner must survive so the picker is re-driven to its own
+    goal instead."""
+    from docich.hanjuku_speedrun.hanjuku.flows import camp_recheck
+    from docich.hanjuku_speedrun.hanjuku.os_layer.commands import pad
+
+    mem = memory(stage='dest', goal='キカンドン')
+    mem['y_jump'] = {'step': 'RECALL', 'goal': 'キカンドン', 'target': 'target'}
+    camp_recheck._defer(mem, {'general': 'ヴィーナス'},
+                        '未知前景では帰還menuを選択しない')
+    assert _flow(mem)['recall']['battle_return'] is True
+    assert mem['y_jump']['step'] == 'RECALL'
+
+    monkeypatch.setattr(recall_flow, 'castle_roofs', lambda *_a, **_k: [])
+    picker = Screen([], None, '', kind='map_target', marker=(90, 80))
+    assert recall_flow.camp_recall_step(picker, mem, None) == [pad('y')]
+    state = _flow(mem)['recall']
+    assert state['picker_resumed'] is True
+    assert state['goal'] == 'キカンドン'
+
+
 def test_a_castle_menu_during_destination_steering_is_mode_loss():
     """Only a mis-fired own input can open castle_menu while the recall steers
     a destination — never steer inside it; close it and restart."""
