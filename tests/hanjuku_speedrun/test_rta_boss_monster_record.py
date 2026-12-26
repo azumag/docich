@@ -5,7 +5,11 @@ import pytest
 
 from docich.hanjuku_speedrun import hanjuku_commentary as commentary
 from docich.hanjuku_speedrun.hanjuku.flows import battle
+from docich.hanjuku_speedrun.hanjuku.os_layer.phase import classify
+from docich.hanjuku_speedrun.hanjuku.os_layer.pixels import read_png
+from docich.hanjuku_speedrun.hanjuku.os_layer.screen import parse
 from docich.hanjuku_speedrun.hanjuku.os_layer.screen import EggRow, Screen
+from pathlib import Path
 
 
 @pytest.fixture(autouse=True)
@@ -53,6 +57,27 @@ def test_an_ordinary_summon_is_not_the_boss():
     mem = seeded()
     see(mem, 'キングエッグマン', 999)
     assert not rows(mem)
+
+
+def test_the_boss_defeat_stage_closes_the_fight_before_the_stale_text_bound():
+    """g1874 2026-12-26 19:57:13: アルテミス beat だいまおう (last panel HP 62);
+    the defeat stage then played だいまおう「おのれ…… on the red curtain.
+    Holding the record through the narration hit the 80-frame stale bound at
+    19:58:20 (boss_battle_seed_closed with the limit reason)."""
+    frame = read_png(Path(__file__).resolve().parents[1] / 'fixtures/hanjuku/g1874-ch5-boss-defeat-stage.png')
+    screen = parse(frame, phase=classify(frame))
+    assert screen.kind == 'text' and screen.text.startswith('だいまおう「')
+    mem = {'chapter': 5, 'tick': 5, '_records': []}
+    battle._boss_entry_seed(mem, 'アルテミス', 'ボス', 'A:1')
+    see(mem, 'だいまおう', 486, ally=('アルテミス', 49))
+    see(mem, 'だいまおう', 62, ally=('アルテミス', 49))
+    assert mem['battle']['boss_fight']['enemy_hp'] == 62
+    battle.observe_boss_monster(screen, mem, phase=classify(frame))
+    assert not mem.get('battle')
+    assert rows(mem) == [('battle_start', 'だいまおう', None, 486),
+                         ('battle_result', 'だいまおう', 'unclassified', 62)]
+    closed = [r for r in mem['_records'] if r['decision'] == 'boss_battle_seed_closed']
+    assert closed and '上限' not in closed[-1]['reason']
 
 
 def test_the_clear_reflection_names_the_last_boss(tmp_path):

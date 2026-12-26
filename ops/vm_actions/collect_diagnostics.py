@@ -13177,6 +13177,7 @@ def _project_corner_state(data):
     "hanjuku-chart-v2386-speedrun-audit-blocker-projection",
             "hanjuku-chart-v2387-speedrun-shop-exit-gold",
             "hanjuku-chart-v2388-speedrun-guard-free-late",
+            "hanjuku-chart-v2389-speedrun-boss-defeat-stage",
             "hanjuku-chart-v2176-recall-arrival-read",
             "hanjuku-chart-v2175-zero-power-skills",
             "hanjuku-chart-v2159-dark-eggman-melee",
