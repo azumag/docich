@@ -4013,8 +4013,10 @@ class CollectorContractTests(CollectorFixture):
         # The bound protects that this fixture's output does not grow with the
         # ~300MB telemetry input. It is not the gateway cap itself (65,536 per
         # #2537): the fixed attribution sections (storage breakdown version 2
-        # adds the #2583 roots) sit below it with a wide margin.
-        self.assertLessEqual(len(proc.stdout.encode()), 41472)
+        # adds the #2583 roots) sit below it with a wide margin. The hard-kept
+        # retention health contracts intentionally survive this reduction, so
+        # the bound includes their fixed bytes as well.
+        self.assertLessEqual(len(proc.stdout.encode()), 43008)
         data = json.loads(proc.stdout)
         self.assertLessEqual(len(data["ai"]["recent_events"]), 20)
         # The scanned tail is real telemetry, not the sparse hole.
@@ -8208,7 +8210,8 @@ def test_issue6269_hard_cascade_landing_in_headroom_band_gets_final_compact():
         'soren91_drop_profile': {'profileStatus': 'unavailable', 'detail': 'p' * 1300},
         'stream_title_attempts': {'rows': [{'x': 't' * 1800}]},
         'opencode_session_attribution': {'rows': [{'x': 'a' * 1800}]},
-        'opencode_retention': {'rows': [{'x': 'r' * 1800}]},
+        'opencode_retention': {'attempt': {'present': True, 'readable': True}},
+        'opencode_session_file': {'present': True, 'readable': True},
         'storage_breakdown': {}, 'host_metrics': {}, 'hanjuku_tactical': {},
         'corners': {'bulk': {'x': 'c' * 10000}},
         'prediction': {}, 'lawsim': {'evidence': 'x' * 45000},
@@ -8223,6 +8226,8 @@ def test_issue6269_hard_cascade_landing_in_headroom_band_gets_final_compact():
     for key in module.HEADROOM_AUX_SECTIONS:
         assert compacted[key] == {'status': 'output_omitted',
                                   'reason': 'headroom_compact'}
+    assert compacted['opencode_retention']['attempt']['readable'] is True
+    assert compacted['opencode_session_file']['readable'] is True
 
 
 class TestHanjukuSpeedrunDiagnostics(unittest.TestCase):
