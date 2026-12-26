@@ -1818,6 +1818,7 @@ def _camp_recall_step(screen: Screen, mem, frame, *, observed_camps=None):
         boss = boss_redirect_goal(mem)
         if boss:
             chapter = mem.get('chapter') or 0
+            from docich.hanjuku_speedrun.hanjuku.strategy.rta_chart import kept_from_boss
             boss_target = chart.boss_castle(chapter)
             # A camp holding a general whose boss sortie never entered is an
             # expired boss march regardless of where the camera bound: the
@@ -1825,7 +1826,7 @@ def _camp_recall_step(screen: Screen, mem, frame, *, observed_camps=None):
             wave = {s.get('general') for s in _sorties(mem).values()
                     if isinstance(s, dict) and s.get('target') == boss_target
                     and s.get('status') not in ('arrived', 'cancelled')
-                    and s.get('general')}
+                    and s.get('general') and not kept_from_boss(mem, s['general'])}
             actors = ((mem.get('camp_status_seen') or {}).get('actors') or {})
             cw = state.get('camp_world')
             ch9_blocked = (chapter == 9 and isinstance(cw, (list, tuple)) and len(cw) == 2

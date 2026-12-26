@@ -28,6 +28,7 @@ SORTIE = 'sortie'
 CAMP = 'camp'
 RECOVERY = 'recovery'
 BATTLE_PICKUP = 'battle_pickup'
+BEATEN = 'egg_beaten'
 BATTLE_USE = 'battle_use'
 BATTLE_TRANSFORM = 'battle_transform'
 BATTLE_BROKEN = 'battle_broken'
@@ -70,7 +71,25 @@ def observe(mem, general, *, egg=None, uses=None, present=None, source,
         # subsystem happened to write the newest broken row.
         rec['unrepairable'] = True
     mem.setdefault(KEY, {})[general] = rec
+    if rec['present'] and not rec['broken'] and current_uses(mem, general, rec) != 0:
+        (mem.get(BEATEN) or {}).pop(general, None)
     return rec
+
+
+def note_beaten(mem, general):
+    """His egg monster fell while its enemy still stands.
+
+    The remaining count does not show it, so it is kept apart from the record.
+    A later reading of a usable egg, or the next chapter, takes it back.
+    """
+    if isinstance(general, str) and general:
+        mem.setdefault(BEATEN, {})[general] = _tick(mem)
+
+
+def beaten(mem, general):
+    """Whether his egg fell in battle, or was read broken, and is not back yet."""
+    return (general in (mem.get(BEATEN) or {})
+            or (record(mem, general) or {}).get('broken') is True)
 
 
 def record(mem, general):

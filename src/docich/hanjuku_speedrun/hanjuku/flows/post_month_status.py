@@ -240,7 +240,8 @@ def _boss_wave_camp_stays(name, info, mem):
     """
     if mem is None:
         return True
-    if info.get('broken') is True:
+    from docich.hanjuku_speedrun.hanjuku.strategy.rta_chart import kept_from_boss
+    if info.get('broken') is True or kept_from_boss(mem, name):
         return False
     hp, maximum = info.get('hp'), info.get('max_hp')
     if type(hp) is int and type(maximum) is int and maximum > 0 and hp <= maximum // 2:
@@ -265,6 +266,7 @@ def _tasks(statuses, names, boss_camp_months=None, camp_stays=False, road=False,
     stays in the field; other camps are recalled to a nearby own castle (not
     the home capital) so castle-to-castle moves can gather them. ``road``:
     chapter 9 before the boss phase skips locates, recalls and house repairs."""
+    from docich.hanjuku_speedrun.hanjuku.strategy.rta_chart import kept_from_boss
     months = boss_camp_months or {}
     queue = []
     for name in names:
@@ -308,7 +310,8 @@ def _tasks(statuses, names, boss_camp_months=None, camp_stays=False, road=False,
                 # boss_move Y jump to a cleared site and kept three egg-holders
                 # camping instead of coming home. A closed site is not a siege:
                 # recall the camper and let the next month re-measure.
-                if _boss_move_site_down(mem, info, chapter):
+                # Nor does one whose egg broke hold it: he comes home.
+                if _boss_move_site_down(mem, info, chapter) or mem and kept_from_boss(mem, name):
                     queue.append({'kind': 'recall', 'name': name})
                     continue
                 # #3505: an intact siege camper marches on to the boss by the

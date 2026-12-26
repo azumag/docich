@@ -35,6 +35,16 @@ def enabled() -> bool:
 KEPT_EGGS = frozenset({'まねっこ', 'かぼちゃ', 'スロット'})
 
 
+def kept_from_boss(mem, general) -> bool:
+    """A general worth retreating whose egg is broken: no boss for him.
+
+    Owner 2026-12-26: 「卵が壊れた退却対象将軍はボスに向かわせないように」. The hero
+    keeps his own rules (``orders._hero_broken_sortie_suppressed``).
+    """
+    from docich.hanjuku_speedrun.hanjuku.state import egg_memory
+    from docich.hanjuku_speedrun.hanjuku.strategy.strong_generals import strong_statically_egg_bearing_general
+    return enabled() and strong_statically_egg_bearing_general(general) and egg_memory.beaten(mem, general)
+
 def kept(general) -> bool:
     """Whether this general is held at home so that he never serves the enemy."""
     from docich.hanjuku_speedrun.hanjuku_reference import GENERAL_STATS
@@ -548,6 +558,9 @@ def _march_ended(mem, castle) -> bool:
 
 def hands_off(mem, order) -> bool:
     """Whether this menu work should wait for the armies already on the road."""
+    if (isinstance(order, dict) and order.get('purpose') != 'move'
+            and chart.is_boss_castle(order.get('target')) and kept_from_boss(mem, order.get('general'))):
+        return True         # planned before his egg broke
     if not marches(mem) or not isinstance(order, dict):
         return False
     if order.get('corridor') is True and order.get('purpose') == 'move':
@@ -1446,6 +1459,8 @@ def arrange(mem, candidates, request) -> dict:
             names = [name for name in names if name not in stay]
         if wish.get('guard') is True:
             names = [name for name in names if name not in walked]
+        if purpose != 'move' and chart.is_boss_castle(target):
+            names = [name for name in names if not kept_from_boss(mem, name)]
         foe = _egg_defender(mem, target) if purpose != 'move' else None
         free = [name for name in names if name not in used]
         general = (_pick(mem, ANY, _egg_drop_senders(mem, free, foe, target), used)

@@ -5762,6 +5762,8 @@ def _note_ally_egg_end(screen, mem, battle, allied_monster_rows):
             and not allied_monster_rows and general_visible):
         battle['ally_egg_lost'] = True
         battle['ally_egg_lost_tick'] = int(mem.get('tick') or 0)
+        # This menu is only up while an enemy still faces him: the egg lost.
+        egg_memory.note_beaten(mem, battle.get('ally'))
         rescue = battle.get('survival')
         if isinstance(rescue, dict):
             rescue['egg_pending'] = False
