@@ -67,3 +67,16 @@ def test_a_withdrawn_sortie_ages_out_without_the_overdue_limit_decision():
     assert settled(mem, 'sortie_march_withdrawn_settled')
     assert settled(mem, 'sortie_location_recheck_queued')
     assert (_world(mem).get('sorties') or {})[STEP]['status'] == 'overdue'
+
+
+def test_a_legacy_withdrawn_sortie_without_the_marker_is_not_a_limit_decision():
+    """g1874 2026-12-26 21:37:53: リースリング's ダーラント retake was withdrawn
+    at 20:47:57 by v2390 (before the settled_target_owned marker existed). The
+    kept record aged out 3004 ticks later and recorded sortie_march_overdue_settled."""
+    mem = memory(purpose='retake', status='en_route', tick=100)
+    _plan_region(mem)['orders'][STEP] = 'failed'       # withdrawn by the old version
+    mem['tick'] = 100000
+    orders._relaunch_overdue_march(mem)
+    assert not settled(mem, 'sortie_march_overdue_settled')
+    assert settled(mem, 'sortie_march_withdrawn_settled')
+    assert (_world(mem).get('sorties') or {})[STEP]['status'] == 'overdue'
