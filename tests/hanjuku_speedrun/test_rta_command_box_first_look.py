@@ -1,4 +1,4 @@
-"""The hold ends at the first look that shows the summon turn's command box (v2342)."""
+"""The hold ends at the first look that shows the summon turn's command box (v2343)."""
 
 from pathlib import Path
 

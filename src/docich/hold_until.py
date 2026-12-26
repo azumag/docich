@@ -39,7 +39,6 @@ CURSOR_AREA = (151, 165, 176, 211)
 CURSOR_PIXELS = 20
 
 
-
 def _changed_box(a, b, width):
     """The bounding (width, height, left, top) of the differing pixels, or None."""
     if a == b:
