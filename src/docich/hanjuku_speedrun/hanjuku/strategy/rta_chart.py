@@ -255,6 +255,46 @@ def _stood_unread(mem, row):
         mem.setdefault('roster_read_due', {})[castle] = int(mem.get('tick') or 0)
 
 
+def _traitor_gone(mem, row):
+    """The hero's fight with one of our own is the betrayal event: he is no longer ours.
+
+    g1874 2026-12-26 14:48: ミント, on the road to メガパタ, turned on the hero and
+    fell. The other moves went on waiting for his arrival, and the fight in the
+    throne room was booked as リグア's defence with the hero standing there.
+    """
+    from docich.hanjuku_speedrun.hanjuku.state.regions import plan as _plan, world as _world
+    from docich.hanjuku_speedrun.hanjuku.os_layer.world import NAME
+    traitor, castle = row.get('enemy'), row.get('castle')
+    if (not active(mem) or row.get('side') == 'attack' or row.get('ally') not in (NAME, chart.HERO)
+            or not isinstance(traitor, str)):
+        return
+    garrison = _world(mem).get('garrison') or {}
+    sorties = _world(mem).get('sorties') or {}
+    steps = [step for step, sortie in sorties.items() if isinstance(sortie, dict)
+             and sortie.get('general') == traitor and sortie.get('status') in ('en_route', 'launched_unconfirmed')]
+    if not steps and traitor not in marches(mem) and not any(traitor in (names or ()) for names in garrison.values()):
+        return
+    for step in steps:
+        sorties.pop(step)
+        (_world(mem).get('launched_orders') or {}).pop(step, None)
+        (_plan(mem).get('orders') or {}).pop(step, None)
+    launched = _world(mem).get('launched') or {}
+    for target in [t for t, sent in launched.items() if isinstance(sent, dict) and sent.get('general') == traitor]:
+        launched.pop(target)
+    if traitor in marches(mem):
+        mem['rta_marches'] = {g: march for g, march in marches(mem).items() if g != traitor}
+    home = chart.home_castle(mem.get('chapter') or 0)
+    heroes = {NAME, chart.HERO}
+    at_home = bool(heroes & set(garrison.get(home) or ()))
+    for book in (garrison, _world(mem).get('garrison_partial') or {}):
+        for name, names in list(book.items()):
+            if isinstance(names, list):
+                gone = {traitor} | (heroes if at_home and name == castle != home else set())
+                book[name] = [g for g in names if g not in gone]
+    _record(mem, 'traitor_gone', general=traitor, castle=castle, observed_metric={'sorties': steps},
+            reason='主人公が自軍の将軍と戦うのは裏切りのイベントなので、その将軍を行軍・在城の記録から外す')
+
+
 def observe(mem, records):
     """Follow this observation's records: the month's end and arrivals."""
     _note_boss_appeared(mem)
@@ -267,6 +307,8 @@ def observe(mem, records):
             settle_defender(mem, row.get('ally'), row.get('castle'))
         elif kind == 'battle_result' and row.get('side') == 'defense' and row.get('outcome') == 'unclassified':
             _stood_unread(mem, row)
+        if kind == 'battle_result':
+            _traitor_gone(mem, row)
         if kind in ('attack_observed', 'field_encounter_observed', 'sortie_outcome') and row.get('general') in marches(mem):
             mem['rta_marches'] = {g: march for g, march in marches(mem).items() if g != row['general']}
 
@@ -1309,8 +1351,9 @@ def arrange(mem, candidates, request) -> dict:
                 continue
         elif not room(target):
             continue
-        if wish.get('guard') is True and (target not in owned or target in now_guarded or target in heading):
-            continue
+        if wish.get('guard') is True and (target not in owned or target in now_guarded or target in heading
+                                          or request.get('lost') and spare(source) < 1):
+            continue        # while castles fall, a guard who leaves one empty only moves the gap
         # The starting party stands at home before any list was read; the
         # deploy flow still checks the named general on the live list.
         blind = source in unread and wish['general'] != ANY
@@ -1358,6 +1401,11 @@ def arrange(mem, candidates, request) -> dict:
     hero = _hero_move(mem, garrison, owned)
     if hero is not None:
         sends.insert(0, hero)
+    if chapter == 3:
+        # A castle left empty on the way to the front is lost behind him: カシュー
+        # left リグア alone and it fell four minutes later (g1874 2026-12-26 14:43).
+        candidates = {key: o for key, o in candidates.items() if not (
+            _walks_up(o) and spare(o.get('source')) < 1)}
     candidates = _stand_ins(candidates, garrison, stay, used, away | set(marches(mem)), leaving)
     _note_walked_back(mem, candidates.values())
     rest = [o for o in candidates.values()

@@ -184,3 +184,48 @@ def test_leftover_cards_go_along_only_when_the_common_ones_are_gone():
         return rta_chart._bare(memory(chapter=3, card_stock={**left, **stock}), [], [order])[0]['cards']
     assert kit() == ['ダイチスイム', 'ダイチスイム', 'フットバース']           # never the boss's クースカン
     assert kit(イッテツーン=1) == ['イッテツーン']
+
+
+def _betrayed(enemy='ミント', ally='どうし', side='defense'):
+    mem = memory(chapter=3, tick=7531, captured=['リグア'], world={
+        'garrison': {'アルマムーン': ['どうし'], 'リグア': ['どうし']}, 'garrison_partial': {'リグア': ['どうし']},
+        'launched': {'メガパタ': {'general': 'ミント', 'step': 'm'}}, 'launched_orders': {'m': {}},
+        'sorties': {'m': {'general': 'ミント', 'source': 'アルマムーン', 'target': 'メガパタ',
+                          'purpose': 'attack', 'status': 'en_route', 'tick': 7086}}})
+    rta_chart.note_departure(mem, 'ミント', 'アルマムーン', 'メガパタ')
+    rta_chart.observe(mem, [{'decision': 'battle_result', 'side': side, 'outcome': 'win', 'ally': ally,
+                             'enemy': enemy, 'castle': 'リグア', 'observed_metric': {'ally_hp': 90, 'enemy_hp': 0}}])
+    return mem
+
+
+def test_a_general_who_betrayed_the_hero_is_not_waited_for():
+    """g1874 2026-12-26 14:48: しんらいしていた ミントに うらぎられた どうし."""
+    mem = _betrayed()
+    assert not rta_chart.marches(mem) and not mem['world']['sorties'] and not mem['world']['launched_orders']
+    assert mem['world']['garrison'] == {'アルマムーン': ['どうし'], 'リグア': []}
+    assert not mem['world']['launched'] and mem['world']['garrison_partial'] == {'リグア': []}
+
+
+@pytest.mark.parametrize('enemy, ally, side', [
+    ('ロックフォール', 'どうし', 'defense'), ('ミント', 'カシュー', 'defense'), (None, 'どうし', 'defense'),
+    ('ミント', 'どうし', 'attack')])
+def test_any_other_fight_keeps_the_march(enemy, ally, side):
+    mem = _betrayed(enemy, ally, side)
+    assert 'ミント' in rta_chart.marches(mem) and 'm' in mem['world']['sorties']
+    assert mem['world']['garrison']['リグア'] == ['どうし']
+
+
+def test_the_last_general_of_a_castle_is_not_sent_up_as_a_relay():
+    assert _arranged(_stranded(), _relay('アテナ'), ['アテナ']) == []
+    assert _arranged(_stranded(), _relay('アテナ'), ['アテナ', 'ミュスカデ']) == [('アテナ', 'ドンダム', 'イーピヨル')]
+
+
+def test_a_guard_does_not_leave_a_castle_empty_while_castles_fall():
+    def guards(lost):
+        mem = memory(chapter=3, tick=6000, captured=['コラダイン', 'イーピヨル'], lost=lost,
+                     world={'garrison': {'コラダイン': ['ピオーネ'], 'イーピヨル': []}})
+        request = {'chapter': 3, 'owned': ['アルマムーン', 'コラダイン', 'イーピヨル'], 'lost': lost,
+                   'garrison': {'アルマムーン': ['どうし'], 'コラダイン': ['ピオーネ'], 'イーピヨル': []}}
+        return [(o['general'], o['target']) for o in rta_chart.arrange(mem, {}, request).values()
+                if o['source'] == 'コラダイン' and o['purpose'] == 'move']
+    assert guards([]) == [('ピオーネ', 'イーピヨル')] and guards(['リグア']) == []
