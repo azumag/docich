@@ -13173,6 +13173,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2382-speedrun-king-defeat-line",
             "hanjuku-chart-v2383-speedrun-census-card-scroll",
             "hanjuku-chart-v2384-speedrun-census-card-scroll",
+            "hanjuku-chart-v2385-speedrun-castle-jump-yield",
             "hanjuku-chart-v2176-recall-arrival-read",
             "hanjuku-chart-v2175-zero-power-skills",
             "hanjuku-chart-v2159-dark-eggman-melee",

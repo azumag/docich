@@ -181,6 +181,29 @@ def test_status_opened_by_select_backs_out_once():
     assert mem['castle_jump']['phase'] == 'list'
 
 
+def test_event_narration_after_select_yields_instead_of_spending_the_limit():
+    """g1874 2026-12-26 19:05:03-36: the テラビル jump entered the month 3-9
+    event after SELECT. Holding the event text spent all 48 observations and
+    failed with why=limit while the month menu waited 7 s; the trip must hand
+    the frame back to the narration owner and retry later."""
+    from pathlib import Path
+    from docich.hanjuku_speedrun.hanjuku.os_layer.pixels import read_png
+    from docich.hanjuku_speedrun.hanjuku.os_layer.phase import classify
+    from docich.hanjuku_speedrun.hanjuku.os_layer.screen import parse
+    frame = read_png(Path(__file__).resolve().parents[1] / 'fixtures/hanjuku/g1059-christmas-event-dialogue.png')
+    event_text = parse(frame, phase=classify(frame))
+    assert event_text.kind == 'text'
+    mem = _memory()
+    mem['castle_jump'] = {'step': 'J1', 'source': 'アルマムーン', 'phase': 'confirm',
+                          'age': 0, 'total': 0, 'tick': 0}
+    for _ in range(M.CASTLE_JUMP_LIMIT + 1):
+        assert M.castle_jump_step(event_text, mem, frame) is None
+    decisions = [r['decision'] for r in mem['_records']]
+    assert 'castle_jump_failed' not in decisions
+    assert decisions.count('castle_jump_interrupted') == 1
+    assert 'castle_jump' not in mem
+
+
 def test_missing_castle_scrolls_then_gives_up():
     mem = _memory()
     mem['castle_jump'] = {'step': 'J1', 'source': 'アルマムーン', 'phase': 'list',
