@@ -137,7 +137,7 @@ acceptance episode（#2650 Plan 2）は canary worker の内部だけで使う�
 |---|---|
 | 最上段に明示 `--More--`、ほかの質問・折り返し疑いを検出しない | Space 1個。同じraw frameには再送せず `progress_blocked` |
 | 最上段に完全な未回答 `Really save? [yn] (n)` / `Really attack …? [yn] (n)`（既定表示は省略可） | `n` 1個。全く同じ観測には再送しない。save拒否は下記のcanonical所有権確認が必須 |
-| 開扉pendingに一致しない方向prompt、その他の質問、選択・命名・メニュー、曖昧/回答済み/切れた確認 | 無入力 |
+| 開扉pendingに一致しない方向prompt、その他の質問、選択・メニュー、曖昧/回答済み/切れた確認 | 無入力。ただし最上段に完全に見える命名/呼称の自由入力prompt（`Call a ...`、`Name an ...`、`What do you want to call/name ...`）だけは、入力を始めない安全側の取消しとして Escape を1回送る。同じraw frameへは再送しない |
 | `Sick/FoodPois/Ill/Slime/Strngl/Stone/TermIll` | 移動・接触・開扉は不可。祈り回復の観測条件を満たせば reviewed な `#pray`、満たさなければ `.` 1ターン（次節）。いずれも隣接creatureの有無では変えない |
 | `Weak/Fainting/Starved` | まずinventoryと可視食料を優先する。携帯食・可視食がなく、`T>300`またはturn不明なら1エピソード1回の `#pray`。それ以外は `Fainted` でない限り食料探索・扉開き・退避/接触を行う。probe済みの携帯食を食べる途中で床の食べ物へ `eat it/one?` と聞かれた場合は `n` と答え、保守的な床死体回避を保ったままinventory選択へ進める（床offerへ無回答のまま停止しない） |
 | `Fainted` | 開扉入力は送らず、回復を待つ |

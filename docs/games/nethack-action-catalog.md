@@ -147,7 +147,7 @@ predicate は `nethack_canary_tactics` と同じ判定関数を使うため、po
 
 `kick_door` は `^D`（`"\u0004"`）+ 方向です。`o` が失敗した扉だけを対象にし、kick 後も `failed_kicks` に記録して再試行しません（lock ループ防止）。`ascend_stairs` は `descend_stairs` と同じく、`explorer.memory` が目視した `<` の上に hero がいる場合だけ成立します。
 
-prompt の既定応答（yes_no→`n`、direction/selection/text/unknown→`ESC`）は catalog では扱いません。strategist 側の fallback（`default_prompt_answer`、#2746）が担い、catalog の policy は blocking prompt に対して LLM 委譲（`requires_llm`）を維持します。
+prompt の既定応答（yes_no→`n`、direction/selection/text/unknown→`ESC`）は catalog では扱いません。strategist 側の fallback（`default_prompt_answer`、#2746）が生成し、catalog の policy は blocking prompt に対して LLM 委譲（`requires_llm`）を維持します。本番 brain がこの fallback を実行するのは、完全に識別できた命名/呼称の自由入力promptを Escape で取消す場合だけです。曖昧・折り返し・未知のpromptは従来どおり無入力で fail-closed にし、開扉・確認・inventory のpromptはそれぞれの reviewed flow が処理します。
 
 ## 単一 frame の検証境界
 
