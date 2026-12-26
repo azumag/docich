@@ -1435,10 +1435,10 @@ def arrange(mem, candidates, request) -> dict:
         walked = walked | {o.get('general') for o in candidates.values() if _walks_up(o)}
     away = _away(mem) | {g for names in garrison.values() for g in names or () if kept(g)}
 
-    def strands(source):
-        """Whether the next one out leaves a kept general alone, to be lost."""
+    def strands(source, others=0):
+        """Whether the next one out, after ``others``, leaves a kept general alone, to be lost."""
         there = garrison.get(source) or ()
-        return (spare(source) < 1 and any(map(kept, there))
+        return (spare(source) - others < 1 and any(map(kept, there))
                 and chart.guard_free(chapter) and not chart.guard_free(chapter, measured=False))
 
     def can_leave(source):
@@ -1581,6 +1581,8 @@ def arrange(mem, candidates, request) -> dict:
     # A roster probe only reads the list and backs out; it sends nobody.
     candidates = {key: o for key, o in candidates.items()
                   if o.get('roster_probe') is True or not strands(o.get('source'))}
+    # ``_stand_ins`` books the substitutes it names; they are counted below.
+    booked = dict(leaving)
     candidates = _stand_ins(candidates, garrison, stay, used, away | set(marches(mem)), leaving)
     _note_walked_back(mem, candidates.values())
     rest = [o for o in candidates.values()
@@ -1598,6 +1600,19 @@ def arrange(mem, candidates, request) -> dict:
             and not (o.get('purpose') != 'move' and chart.is_boss_castle(o.get('target'))
                      and (not room(o.get('target'))
                           or gates and o.get('source') not in gates and o.get('source_probe') is not True))]
+    # Several of these leave one castle: each alone spares the last guard, together not.
+    going, together = {}, []
+    for order in rest:
+        source, name = order.get('source'), order.get('general')
+        out = going.setdefault(source, [])
+        # The same general named twice leaves once; "anybody" is somebody else each time.
+        if order.get('roster_probe') is not True and not (
+                name in out and name in (garrison.get(source) or ())):
+            if strands(source, len(out) + booked.get(source, 0) - leaving.get(source, 0)):
+                continue
+            out.append(name)
+        together.append(order)
+    rest = together
     if wave:
         rest = _wave_guarded(mem, rest, garrison, leaving)
     if param(mem, 'chart_only', False):

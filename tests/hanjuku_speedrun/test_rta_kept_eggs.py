@@ -56,6 +56,19 @@ def test_a_read_only_roster_probe_survives_where_a_sortie_does_not():
     assert not [o for o in plan.values() if o.get('source') == 'タタール' and o.get('roster_probe') is not True]
 
 
+def test_two_sorties_from_one_castle_do_not_leave_a_kept_general_alone():
+    def leaving(names):
+        mem = memory(names)
+        plan = rta_chart.arrange(mem, {
+            f'sortie_{n}': {'general': name, 'source': 'タタール', 'target': 'ボイルド', 'cards': [],
+                            'after': None, 'purpose': 'attack'}
+            for n, name in enumerate(('グレイ', 'ラズベリー'))},
+            {'owned': mem['captured'], 'garrison': world(mem)['garrison']})
+        return {o['general'] for o in plan.values() if o['source'] == 'タタール'}
+    assert len(leaving(['シフォン', 'グレイ', 'ラズベリー'])) == 1
+    assert len(leaving(['グレイ', 'ラズベリー'])) == 2         # nobody kept: the castle may be emptied
+
+
 def test_the_hiring_goal_grows_by_their_number(monkeypatch):
     monkeypatch.setattr(economy, '_uncapped_recruit_target', lambda mem: 32)
     assert economy._recruit_target(memory(['グレイ', 'ラズベリー'])) == 20
