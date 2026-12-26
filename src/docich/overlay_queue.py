@@ -275,6 +275,7 @@ def append_event(
     keep: int | None = None,
     strict: bool = True,
     regenerate: bool = True,
+    dedupe_exact: bool = True,
 ) -> bool:
     root = Path(soren_root)
     normalized = validate_event(event)
@@ -304,7 +305,7 @@ def append_event(
                 normalized_existing = [
                     item for item in normalized_existing if item.get("source_id") != source_id
                 ]
-        elif normalized in normalized_existing:
+        elif dedupe_exact and normalized in normalized_existing:
             return False
         records = (normalized_existing + [normalized])[-keep_count:]
         content = "\n".join(json.dumps(item, ensure_ascii=False) for item in records)

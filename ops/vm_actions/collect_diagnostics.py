@@ -245,6 +245,11 @@ MAX_JSON_BYTES = _REG.MAX_JSON_BYTES
 # final step of ``_diagnostics_budget`` drops whole sections until the envelope
 # is under it, so the collector never returns a document the gateway rejects.
 HARD_JSON_BYTES = 56 * 1024
+# Where a payload that had to shed sections must land, in the compact bytes the
+# gateway receives (#8446). HARD_JSON_BYTES is compared with whitespace-padded
+# text, so the drop cascade can stop with 52 KiB of compact JSON; with the ~600
+# bytes the gateway adds, that sits on the 80% (52,429 B) headroom alert.
+SHED_TARGET_JSON_BYTES = 50 * 1024
 # Heaviest-first drop order for the hard ceiling. ``corners`` is the largest
 # remaining block (measured 23,374 B of a 50,280 B production envelope, #2533),
 # so it goes first; the later entries only matter for a payload that is still
@@ -13265,6 +13270,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2414-speedrun-move-and-castle-cards",
             "hanjuku-chart-v2415-speedrun-king-month-resume",
             "hanjuku-chart-v2416-speedrun-kept-hub-escort-cards",
+            "hanjuku-chart-v2417-speedrun-successor-wounded-egg",
             "hanjuku-chart-v2418-speedrun-trade-egg-holder",
             "hanjuku-chart-v2176-recall-arrival-read",
             "hanjuku-chart-v2175-zero-power-skills",
@@ -23941,7 +23947,10 @@ def _hard_compact_storage_breakdown(section):
     if not isinstance(compact, dict):
         return compact
     top_level = compact.get("sys_tmp_top_level")
-    if isinstance(top_level, dict):
+    # The histograms live in the root census (#8446): looking for them one
+    # level up left every long tail in place at the hard ceiling.
+    census = top_level.get("root_census") if isinstance(top_level, dict) else None
+    if isinstance(census, dict):
         for key in ("other_dir_tree_crosstab",
                     "other_dir_tree_content_crosstab",
                     "other_dir_root_json_name_crosstab",
@@ -23950,7 +23959,7 @@ def _hard_compact_storage_breakdown(section):
                     "other_dir_tail_references",
                     "other_dir_tree_signatures",
                     "other_dir_opencode_session_diff"):
-            rows = top_level.get(key)
+            rows = census.get(key)
             per_tail_prefix = key == "other_dir_root_prefix_crosstab"
             limit = 4 if per_tail_prefix else 3
             if not isinstance(rows, dict) or len(rows) <= limit:
@@ -23963,11 +23972,69 @@ def _hard_compact_storage_breakdown(section):
                                   -int(item[1].get("trees") or item[1].get("count") or 0),
                                   item[0]))
             if per_tail_prefix:
-                top_level[key] = _sys_tmp_root_prefix_keep_rows(
+                census[key] = _sys_tmp_root_prefix_keep_rows(
                     dict(ranked), SYS_TMP_ROOT_PREFIX_HARD_KEEP_PER_TAIL)
             else:
-                top_level[key] = dict(ranked[:3])
+                census[key] = dict(ranked[:3])
+        # summarize_storage.py publishes the age histogram of the heaviest tail
+        # family only.
+        features = census.get("other_dir_tail_features")
+        if isinstance(features, dict):
+            for row in list(features.values())[1:]:
+                if isinstance(row, dict):
+                    row.pop("age_buckets", None)
     return compact
+
+
+def _hard_compact_landing_residuals(section):
+    """Keep only the published statistics of each residual group (#8446).
+
+    ``overall`` and the encoded sample rows stay whole; the per-group rows keep
+    what corner_health.py renders: collider n/median and center n/median/p90.
+    """
+    if not isinstance(section, dict):
+        return section
+    published = {"collider": ("n", "median"), "center": ("n", "median", "p90")}
+    out = dict(section)
+    for name in ("by_type", "by_lane", "by_crowding", "by_fast_drop"):
+        groups = section.get(name)
+        if isinstance(groups, dict):
+            out[name] = {
+                group: {measure: {key: stats[measure][key] for key in keys
+                                  if key in stats[measure]}
+                        for measure, keys in published.items()
+                        if isinstance(stats.get(measure), dict)}
+                for group, stats in groups.items() if isinstance(stats, dict)}
+    return out
+
+
+def _hard_compact_deadline_audit(section, now):
+    """Shed the boards of older deadline incidents at the hard ceiling (#8446).
+
+    The latest incident keeps both boards and every incident keeps its scalar
+    evidence. The older boards take turns, one incident per hour, so the hourly
+    monitors still publish each of them instead of ~5 KiB of repeated
+    coordinates evicting dozens of other sections from every run. A shed board
+    is an empty list with ``pieces_truncated``; ``*_piece_count`` keeps its size.
+    """
+    recent = section.get("recent_incidents") if isinstance(section, dict) else None
+    if not isinstance(recent, list) or len(recent) < 2:
+        return section
+    keep = int(now // 3600) % len(recent) if type(now) is int else 0
+    incidents = []
+    for index, incident in enumerate(recent):
+        if index != keep and isinstance(incident, dict):
+            incident = {**incident, "prev_pieces": [], "curr_pieces": [],
+                        "pieces_truncated": True}
+            for name in ("chosen_estimate", "best_lower_alternative",
+                         "best_merge_alternative"):
+                estimate = incident.get(name)
+                if isinstance(estimate, dict):
+                    # These index into the board that was just shed.
+                    incident[name] = {key: value for key, value in estimate.items()
+                                      if key not in ("support_index", "target_index")}
+        incidents.append(incident)
+    return {**section, "recent_incidents": incidents}
 
 
 def _hard_radio_generation_correlation(value):
@@ -24817,6 +24884,27 @@ def _diagnostics_budget(payload):
     if len(text.encode("utf-8")) > HARD_JSON_BYTES:
         payload = _nethack_xlog_drop(payload)
     text = _nethack_history_budget(payload)
+    # #8446: shed the long tails of the heaviest sections before any whole
+    # section goes. Left to the drop cascade, they stayed near 32 KiB together
+    # while 40-odd small sections were dropped from every production run.
+    over_ceiling = len(text.encode("utf-8")) > HARD_JSON_BYTES
+    if over_ceiling:
+        compact = _section_omission_stub(
+            "storage_breakdown", payload.get("storage_breakdown"))
+        if compact.get("detail_omitted") == "hard_ceiling":
+            payload["storage_breakdown"] = compact
+            text = _nethack_history_budget(payload)
+    if (len(text.encode("utf-8")) > HARD_JSON_BYTES
+            and "soren_deadline_audit" in payload):
+        payload["soren_deadline_audit"] = _hard_compact_deadline_audit(
+            payload["soren_deadline_audit"],
+            (payload.get("meta") or {}).get("generated_at"))
+        text = _nethack_history_budget(payload)
+    if (len(text.encode("utf-8")) > HARD_JSON_BYTES
+            and "soren_landing_residuals" in payload):
+        payload["soren_landing_residuals"] = _hard_compact_landing_residuals(
+            payload["soren_landing_residuals"])
+        text = _nethack_history_budget(payload)
     # #2578: the ring samples are the only evidence of the hour before a
     # guest-OS hang and cannot be recreated after the reboot. Trim only against
     # the hard ceiling (and only the oldest samples) before any whole section is
@@ -24866,6 +24954,24 @@ def _diagnostics_budget(payload):
     # over that ceiling remain outside the pass by the helper's own gate.
     text = _headroom_compact_budget(payload, text, trim_arrays=True,
                                              preserve_host_floor=not host_floor_fits)
+    # #8446: a payload that had to shed must also land below the headroom alert.
+    if over_ceiling:
+        def compact_bytes(value):
+            return len(json.dumps(value, sort_keys=True, ensure_ascii=False,
+                                  separators=(",", ":")).encode("utf-8"))
+
+        excess = compact_bytes(payload) - SHED_TARGET_JSON_BYTES
+        for key, value in sorted(payload.items(),
+                                 key=lambda item: -compact_bytes(item[1])):
+            if excess <= 0:
+                break
+            if key in _HARD_KEEP or not isinstance(value, dict):
+                continue
+            stub = _section_omission_stub(key, value)
+            saved = compact_bytes(value) - compact_bytes(stub)
+            if saved > 0:
+                payload[key] = stub
+                excess -= saved
     # JSON whitespace is not evidence. Keep the new bounded summary without
     # pushing previously fitting envelopes over their byte budget; all values
     # and the existing conservative detail-reduction order stay unchanged.

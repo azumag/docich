@@ -2045,13 +2045,16 @@ def test_storage_breakdown_hard_ceiling_compacts_instead_of_disappearing():
     # versioned breakdown while shedding redundant/default detail.
     module = load_collector()
     original = _headroom_storage_section()
-    census = original['sys_tmp_top_level']
+    # The production nesting (#8446): the histograms sit in the root census.
+    census = original['sys_tmp_top_level'].setdefault(
+        'root_census', {'scan_complete': True})
     for key in ('other_dir_tree_crosstab', 'other_dir_tree_content_crosstab',
                 'other_dir_root_json_name_crosstab', 'other_dir_tail_features',
                 'other_dir_tree_signatures', 'other_dir_opencode_session_diff'):
         census[key] = {
             'row%d' % index: {'allocated_bytes': index * 100,
-                              'files': index, 'trees': 1, 'count': 1}
+                              'files': index, 'trees': 1, 'count': 1,
+                              'age_buckets': {'1h_1d': {'trees': 1}}}
             for index in range(5)
         }
     census['other_dir_root_prefix_crosstab'] = {
@@ -2076,18 +2079,164 @@ def test_storage_breakdown_hard_ceiling_compacts_instead_of_disappearing():
     assert compacted['opencode_default']['scan_complete'] is True
     assert compacted['sys_tmp']['scan_complete'] is True
     assert compacted['sys_tmp_top_level']['scan_complete'] is True
+    compacted_census = compacted['sys_tmp_top_level']['root_census']
+    assert compacted_census['scan_complete'] is True
+    # Only the heaviest tail family's age histogram is published.
+    assert ['age_buckets' in row
+            for row in compacted_census['other_dir_tail_features'].values()
+            ] == [True, False, False]
     for key in ('other_dir_tree_crosstab', 'other_dir_tree_content_crosstab',
                 'other_dir_root_json_name_crosstab', 'other_dir_tail_features',
                 'other_dir_tree_signatures', 'other_dir_opencode_session_diff'):
-        rows = compacted['sys_tmp_top_level'][key]
+        rows = compacted_census[key]
         assert len(rows) == 3
         assert list(rows) == ['row4', 'row3', 'row2']
-    prefix_rows = compacted['sys_tmp_top_level']['other_dir_root_prefix_crosstab']
+    prefix_rows = compacted_census['other_dir_root_prefix_crosstab']
     assert len(prefix_rows) == 4
     assert set(prefix_rows) == {
         'python_tempfile_8|token_eval', 'node_mkdtemp_6|kebab_words',
         'other_tail|kebab_words', 'no_random_tail|kebab_words'}
     assert _diagnostics_json_bytes(compacted) < before
+
+
+def _deadline_audit_section(recent=3, pieces=40):
+    def incident(index):
+        board = [[row, 1 + row % 15, 1.25, -3.75, 0.887] for row in range(pieces)]
+        return {
+            'incident_id': 'soren-deadline-%020x' % index, 'age_sec': 100 * index + 1,
+            'created_at': 1798300000, 'turn': 90 + index,
+            'piece_fields': ['index', 'type', 'x', 'y', 'r'],
+            'prev_piece_count': pieces, 'curr_piece_count': pieces,
+            'prev_pieces': board, 'curr_pieces': copy.deepcopy(board),
+            'chosen_estimate': {'x': 1.9, 'landing_y': 3.3, 'support_index': 36},
+        }
+    return {'present': True, 'readable': True, 'latest_incident_status': 'ok',
+            'latest_incident': incident(0),
+            'recent_incidents': [incident(index + 1) for index in range(recent)]}
+
+
+def test_issue8446_older_deadline_boards_take_hourly_turns():
+    module = load_collector()
+    spec = importlib.util.spec_from_file_location(
+        'corner_health', ROOT / 'ops/vm_actions/corner_health.py')
+    corner_health = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(corner_health)
+    section = _deadline_audit_section()
+    original = copy.deepcopy(section)
+    shown = []
+    for hour in range(3):
+        compact = module._hard_compact_deadline_audit(section, 1798300000 + hour * 3600)
+        assert compact['latest_incident'] == original['latest_incident']
+        full = [index for index, item in enumerate(compact['recent_incidents'])
+                if item == original['recent_incidents'][index]]
+        assert len(full) == 1
+        shown += full
+        for index, item in enumerate(compact['recent_incidents']):
+            if index in full:
+                continue
+            assert item['prev_pieces'] == item['curr_pieces'] == []
+            assert item['pieces_truncated'] is True
+            assert item['prev_piece_count'] == item['curr_piece_count'] == 40
+            assert item['chosen_estimate'] == {'x': 1.9, 'landing_y': 3.3}
+            assert item['turn'] == original['recent_incidents'][index]['turn']
+        # The corner monitor still accepts every incident, shed boards included.
+        assert len(json.loads(corner_health._deadline_incident_render(compact))) == 4
+    assert sorted(shown) == [0, 1, 2]
+    assert section == original
+    for other in (None, {}, {'recent_incidents': []}, _deadline_audit_section(recent=1)):
+        assert module._hard_compact_deadline_audit(other, 0) == other
+
+
+def test_issue8446_heavy_details_yield_before_small_sections():
+    module = load_collector()
+    storage = _headroom_storage_section()
+    storage['sys_tmp_top_level']['root_census'] = {
+        'scan_complete': True,
+        **{key: {'row%02d' % index: {'allocated_bytes': index, 'files': index,
+                                     'trees': 1, 'detail': 'd' * 200}
+                 for index in range(12)}
+           for key in ('other_dir_tree_crosstab', 'other_dir_tree_content_crosstab',
+                       'other_dir_root_json_name_crosstab', 'other_dir_tail_features')}}
+    small = {'small_%02d' % index: {'status': 'ok', 'detail': 's' * 300}
+             for index in range(40)}
+    payload = {
+        'status': 'ok', 'meta': {'generated_at': 1798300000},
+        'ai': {'recent_events': [], 'recent_events_omitted': False,
+               'anomalous_components': {}},
+        'workers': {'details': {}}, 'queues': {},
+        'nethack_history': {
+            'daily': {'records': [], 'omitted_records': 0, 'output_omitted': False},
+            'completed_runs': {'records': [], 'omitted_records': 0,
+                               'output_omitted': False}},
+        'nethack_xlog': {}, 'soren91_drop_profile': {'profileStatus': 'unavailable'},
+        'host_metrics': {}, 'hanjuku_tactical': {}, 'corners': {},
+        'prediction': {}, 'lawsim': {'evidence': 'x' * 19000},
+        'storage_breakdown': storage,
+        'soren_deadline_audit': _deadline_audit_section(),
+        **small,
+    }
+    assert _diagnostics_json_bytes(payload) > module.HARD_JSON_BYTES
+
+    decoded = json.loads(module._diagnostics_budget(payload))
+
+    assert {key: decoded[key] for key in small} == small
+    assert decoded['storage_breakdown']['detail_omitted'] == 'hard_ceiling'
+    assert len(decoded['soren_deadline_audit']['latest_incident']['prev_pieces']) == 40
+
+
+def test_issue8446_landing_residual_groups_keep_the_published_statistics():
+    module = load_collector()
+    stats = {'n': 4, 'mean': -0.34, 'median': -0.21, 'p90': 0.1, 'max': 0.2}
+    row = {'bbox': dict(stats), 'center': dict(stats), 'collider': dict(stats)}
+    section = {'status': 'ok', 'overall': copy.deepcopy(row),
+               'by_type': {'1': copy.deepcopy(row), '10': {'collider': {'n': 0}}},
+               'by_lane': {'edge': copy.deepcopy(row)},
+               'sample_rows_encoded_chunks': ['A' * 30], 'sample_row_count': 1}
+    original = copy.deepcopy(section)
+    spec = importlib.util.spec_from_file_location(
+        'corner_health', ROOT / 'ops/vm_actions/corner_health.py')
+    corner_health = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(corner_health)
+
+    compact = module._hard_compact_landing_residuals(section)
+
+    assert section == original
+    assert compact['by_type']['1'] == {
+        'collider': {'n': 4, 'median': -0.21},
+        'center': {'n': 4, 'median': -0.21, 'p90': 0.1}}
+    assert compact['overall'] == original['overall']
+    assert compact['sample_rows_encoded_chunks'] == original['sample_rows_encoded_chunks']
+    # The public monitor line is unchanged.
+    assert (corner_health._soren_residual_fields(compact)
+            == corner_health._soren_residual_fields(original))
+    assert module._hard_compact_landing_residuals(None) is None
+
+
+def test_issue8446_shed_envelope_lands_below_the_headroom_alert():
+    module = load_collector()
+    # Number lists: ``", "`` padding makes the text the cascade measures much
+    # larger than the compact JSON the monitor measures.
+    payload = {
+        'status': 'ok', 'meta': {'generated_at': 1798300000},
+        'ai': {'recent_events': [], 'recent_events_omitted': False,
+               'anomalous_components': {}},
+        'workers': {'details': {}}, 'queues': {},
+        'nethack_history': {
+            'daily': {'records': [], 'omitted_records': 0, 'output_omitted': False},
+            'completed_runs': {'records': [], 'omitted_records': 0,
+                               'output_omitted': False}},
+        'nethack_xlog': {}, 'soren91_drop_profile': {'profileStatus': 'unavailable'},
+        'storage_breakdown': {}, 'host_metrics': {}, 'hanjuku_tactical': {},
+        'corners': {}, 'prediction': {}, 'lawsim': {'evidence': 'x' * 30000},
+        **{'small_%03d' % index: {'detail': 's' * 300} for index in range(120)},
+    }
+    decoded = module._diagnostics_budget(payload)
+    size = len(decoded.encode('utf-8'))
+    assert size <= module.SHED_TARGET_JSON_BYTES
+    # It sheds no more than it needs: one more small section would not fit.
+    assert size > module.SHED_TARGET_JSON_BYTES - 400
+    gateway_added = 800
+    assert (size + gateway_added) * 100 // 65536 < 80
 
 
 def test_storage_breakdown_survives_pathological_envelope_pressure():
