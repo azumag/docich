@@ -2045,8 +2045,15 @@ def adopt_summon_menu(screen, mem):
         return None    # observe_season_king_panel owns this fight and its defeat evidence
     from docich.hanjuku_speedrun.hanjuku.os_layer.screen import Battle
     # Only the monster is on the menu; its general stays unread until his panel.
-    boss = _bind_boss_entry_unread(mem, name, enemies[0].name)
-    foe = enemies[0] if boss or general_max_hp(enemies[0].name) is not None else None
+    if (_bind_boss_entry_unread(mem, name, enemies[0].name)
+            and general_max_hp(enemies[0].name) is None):
+        # A monster boss never shows a panel: the record its entry message
+        # would have opened also follows his HP and his defeat.
+        entry = _plan_region(mem)['attack']
+        cur = _boss_entry_seed(mem, name, entry['castle'], entry['step'])
+        observe_boss_monster(screen, mem)
+        return cur
+    foe = enemies[0] if general_max_hp(enemies[0].name) is not None else None
     b = Battle(foe.name if foe else None, foe.hp if foe else None, name, hp)
     cur = _open_battle_record(mem, b, None)
     cur['enemy_hp'], cur['ally_hp'], cur['ally_hp_positive_seen'] = b.enemy_hp, hp, True

@@ -40,7 +40,10 @@ def test_the_boss_on_the_menu_proves_the_entry_and_keeps_balmung():
     _, mem = _see(_march(), MENU)
     battle = mem['battle']
     assert (battle['side'], battle['castle'], battle['step']) == ('attack', 'ボス', 'A:1')
-    assert battle['enemy'] == 'だいまおう' and battle['entry_evidence'] == 'measured_boss_entry'
+    assert battle['entry_evidence'] == 'measured_boss_entry'
+    # The same record as after an entry message, which also follows the boss's HP and defeat.
+    assert battle['panel'] == 'boss_entry_seed'
+    assert (battle['boss_fight']['enemy'], battle['boss_fight']['enemy_hp']) == ('だいまおう', 1163)
     assert battle['planned_cards'][0] == 'バルムンク'
 
 
