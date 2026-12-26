@@ -2249,7 +2249,7 @@ def _summon_text_identity_extends(previous, current):
     return len(new) > len(old) and new.startswith(old)
 
 
-def _summon_fast_forward_text(screen, previous_key, key):
+def _summon_fast_forward_text(screen, previous_key, key, *, box_matters=False):
     """Text proven to be summon animation/typewriter, not a box-final page."""
     if getattr(screen, 'kind', None) != 'text' or not getattr(screen, 'text', None):
         return False
@@ -2272,6 +2272,11 @@ def _summon_fast_forward_text(screen, previous_key, key):
         return True
     if any(word in compact for word in SUMMON_ATTACK_LINES) and 'ダメージ' not in compact:
         return True
+    if rta_chart.enabled() and (box_matters or 'ポイント' in compact or 'ダメージ' in compact):
+        # A page still being typed can be the last one before the box. ラビオリ's
+        # A on it (g1874 2026-12-26 17:43:31) took こうげき from スプリミョーネ's
+        # box with two グリンボー in hand, and the answer killed him.
+        return False
     return _summon_text_identity_extends(previous_key, key)
 
 
@@ -2403,7 +2408,9 @@ def summon_dialogue_pace(screen, mem, phase, kind, actions, digest):
     key = f'text:{screen.text}' if kind == 'text' and screen.text else digest
     seen = mem.get('summon_dialogue')
     previous_key = seen.get('key') if isinstance(seen, dict) else None
-    if _summon_fast_forward_text(screen, previous_key, key):
+    box_matters = bool(isinstance(battle, dict) and _boss_battle(battle) and _summon_card_open_candidates(
+        battle, _carried_cards_with_reconcile(mem, battle)))
+    if _summon_fast_forward_text(screen, previous_key, key, box_matters=box_matters):
         # docich#7901: タイプライタ・演出文の早送りAは設計上の所有者ある入力だが、
         # 記録を書かないため blind_a_streak の検出器が「読めない画面の無審査A」と
         # 誤計数した（boss_window で20連打の起票）。白兵パワー連打と同じく発火ごとに
@@ -3130,7 +3137,7 @@ def _card_row_walk(flow, screen, ticks):
 def _card_put_him_in_a_plain_box(cur, flow, labels) -> bool:
     """The turn came back after a boss-fight card with a box that has no list.
 
-    g1874 2026-12-26 17:41:18: ダイチスイム brought the soldiers and put リースリング
+    g1874 2026-12-26 17:41:18: after ダイチスイム, スプリミョーネ's song put リースリング
     in ナチュラルハイ!, whose box is こうげき / たいきゃく only. The proof of the
     card was looked for in a list that box cannot open, for 8 s.
     """

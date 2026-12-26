@@ -13107,6 +13107,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2377-speedrun-census-close-fade",
             "hanjuku-chart-v2378-speedrun-plain-box-after-card",
             "hanjuku-chart-v2379-speedrun-menu-confirm-lag",
+            "hanjuku-chart-v2380-speedrun-typed-last-page",
             "hanjuku-chart-v2176-recall-arrival-read",
             "hanjuku-chart-v2175-zero-power-skills",
             "hanjuku-chart-v2159-dark-eggman-melee",
