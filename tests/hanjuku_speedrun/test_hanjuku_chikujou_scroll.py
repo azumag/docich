@@ -225,6 +225,41 @@ def test_unseen_candidates_leave_the_ledger_once_their_row_is_seen():
     assert all(entry['count'] == 2 for entry in ledger.values())
 
 
+def test_a_hidden_maxed_home_castle_ends_the_scan_instead_of_aborting_the_month():
+    """g1874 2026-12-26 21:36-21:37: アルマムーン was level 5 and absent from
+    the chapter-6 build list. With it the only untried candidate, the scan
+    bounced up/down 57 times and hit month_sub_abort. It must sweep both ends
+    and stop with chikujou_held (castle_scan_exhausted) without the abort."""
+    names = policy.chart.CASTLE_NAMES[6][:-1]           # 12 owned, no boss
+    listed = [n for n in names if n != 'アルマムーン']   # level 5 is hidden
+    mem = holdings(names=names, key='4-9')
+    mem['chapter'] = 6
+    mem['month'] = '4-9'
+    sub = _flow(mem)['month_sub'] = {'kind': 'chikujou', 'key': '4-9',
+                                     'chikujou_version': 2, 'rows_tried': list(listed),
+                                     'presses': 0, 'left_menu': True}
+    index = offset = 0
+    for _ in range(120):
+        visible = listed[offset:offset + 4]
+        screen = castles(on=listed[index], names=visible)
+        action = policy.month_sub_step(screen, mem)
+        if action == [policy.pad('b')]:
+            break
+        assert action in ([policy.pad('down')], [policy.pad('up')], [])
+        if action == [policy.pad('down')]:
+            index = min(len(listed) - 1, index + 1)
+        elif action == [policy.pad('up')]:
+            index = max(0, index - 1)
+        offset = max(min(offset, index), index - 3)
+    else:
+        pytest.fail('scan never ended')
+    assert sub.get('aborted')
+    assert not any(r['decision'] == 'month_sub_abort' for r in mem['_records'])
+    assert any(r['decision'] == 'chikujou_held'
+               and r.get('deviation_reason') == 'castle_scan_exhausted'
+               for r in mem['_records'])
+
+
 def test_unseen_ledger_feeds_the_castle_status_survey():
     from docich.hanjuku_speedrun.hanjuku.flows import house as house_flow
     mem = holdings()
