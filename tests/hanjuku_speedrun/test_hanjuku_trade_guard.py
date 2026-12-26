@@ -90,6 +90,8 @@ def test_a_weak_named_egg_holder_is_refused_except_brownie():
     assert accept is False and evidence['rule'] == 'egg_holder' and evidence['egg_holder'] is True
     accept, evidence = policy.trade_accept_weak({'chapter': 1}, 'ブラウニー')
     assert accept is True and evidence['rule'] == 'weak' and evidence['egg_holder_exception'] is True
+    accept, evidence = policy.trade_accept_weak({'chapter': 1}, 'ゼウス')
+    assert accept is False and evidence['rule'] == 'egg_holder'
 
     mem = {'tick': 10, 'chapter': 1}
     _offer(mem, 'シェーブル')
@@ -109,7 +111,7 @@ def test_a_spent_acquired_egg_still_blocks_the_trade():
 
 
 def test_strong_chart_hero_and_unknown_generals_are_refused():
-    for name, rule in (('ヴィーナス', 'chart_general'), ('ゼウス', 'strong'),
+    for name, rule in (('ヴィーナス', 'chart_general'), ('ポセイドン', 'strong'),
                        ('どうし', 'hero'), ('ココット', 'chart_general'), ('だれか', 'unknown')):
         accept, evidence = policy.trade_accept_weak({'chapter': 1}, name)
         assert accept is False and evidence['rule'] == rule, name
