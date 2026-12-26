@@ -75,14 +75,37 @@ def _offer(mem, name):
     policy.trade_guard_step(text(f'そちらの{name}しょうぐんとわがぐんのイキのいいのとではどーだ?'), mem)
 
 
-def test_a_weak_named_general_is_traded_on_the_default_row():
-    # Owner 2026-10-11: 弱い将軍なら受ける (シェーブル 27/4 in gcgx).
+def test_a_weak_eggless_named_general_is_traded_on_the_default_row():
+    # Owner 2026-10-11: 弱い将軍なら受ける (キャラウェイ 40/4, no egg in gcgx).
     mem = {'tick': 10, 'chapter': 1}
-    _offer(mem, 'シェーブル')
+    _offer(mem, 'キャラウェイ')
     assert mem['trade_guard']['accept'] is True
     assert policy.trade_guard_step(choice(['OK', 'NO'], 1), mem) == [policy.pad('up')]
     assert policy.trade_guard_step(choice(['OK', 'NO'], 0), mem) == [policy.pad('a')]
     assert mem['_records'][-1]['strategy_variant'] == 'accept_weak_general_trade'
+
+
+def test_a_weak_named_egg_holder_is_refused_except_brownie():
+    accept, evidence = policy.trade_accept_weak({'chapter': 1}, 'シェーブル')
+    assert accept is False and evidence['rule'] == 'egg_holder' and evidence['egg_holder'] is True
+    accept, evidence = policy.trade_accept_weak({'chapter': 1}, 'ブラウニー')
+    assert accept is True and evidence['rule'] == 'weak' and evidence['egg_holder_exception'] is True
+
+    mem = {'tick': 10, 'chapter': 1}
+    _offer(mem, 'シェーブル')
+    assert mem['trade_guard']['accept'] is False
+    assert policy.trade_guard_step(choice(['OK', 'NO'], 0), mem) == [policy.pad('down')]
+    assert policy.trade_guard_step(choice(['OK', 'NO'], 1), mem) == [policy.pad('a')]
+    assert mem['_records'][-1]['strategy_variant'] == 'decline_general_trade'
+
+
+def test_a_spent_acquired_egg_still_blocks_the_trade():
+    mem = {'chapter': 1,
+           'egg_types': {'キャラウェイ': 'ワンダー'},
+           'egg_uses': {'キャラウェイ': 0}}
+    accept, evidence = policy.trade_accept_weak(mem, 'キャラウェイ')
+    assert accept is False and evidence['rule'] == 'egg_holder'
+    assert evidence['initial_egg_holder'] is False and evidence['legacy_egg_type'] is True
 
 
 def test_strong_chart_hero_and_unknown_generals_are_refused():
@@ -106,8 +129,12 @@ def test_measured_yes_no_accepts_only_a_weak_general():
         return Screen(lines=lines, hand=(162, y - 6, 182, y + 6),
                       text=f'そちらの{name}しょうぐんとイキのいいのとではどーだ?うむッ!いかんッ!', kind='yes_no')
     mem = {'chapter': 1}
-    assert policy.yes_no_step(yn('アルファルファ', 'yes'), mem) == [policy.pad('a')]
+    assert policy.yes_no_step(yn('キャラウェイ', 'yes'), mem) == [policy.pad('a')]
     assert mem['_records'][-1]['strategy_variant'] == 'accept_weak_general_trade'
+    mem = {'chapter': 1}
+    assert policy.yes_no_step(yn('シェーブル', 'yes'), mem) == [
+        policy.pad('down'), {'type': 'wait', 'ms': policy.MENU_NAV_RELEASE_MS}, policy.pad('a')]
+    assert mem['_records'][-1]['observed_metric']['rule'] == 'egg_holder'
     mem = {'chapter': 1}
     assert policy.yes_no_step(yn('ゼウス', 'yes'), mem) == [
         policy.pad('down'), {'type': 'wait', 'ms': policy.MENU_NAV_RELEASE_MS}, policy.pad('a')]
@@ -293,7 +320,8 @@ def test_a_choice_only_frame_without_a_trade_guard_keeps_legacy_behavior():
 
 
 @pytest.mark.parametrize('name,accept', [
-    ('シェーブル', True), ('ゼウス', False), ('どうし', False),
+    ('キャラウェイ', True), ('ブラウニー', True), ('シェーブル', False),
+    ('ゼウス', False), ('どうし', False),
     ('ヴィーナス', False), ('だれか', False),
 ])
 @pytest.mark.parametrize('selected', [0, 1])

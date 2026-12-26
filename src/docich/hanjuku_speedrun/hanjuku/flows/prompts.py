@@ -308,9 +308,9 @@ def trade_guard_step(screen: Screen, mem, *, phase=None):
             strategy_variant='accept_weak_general_trade' if accept else 'decline_general_trade',
             observed_metric={'rows': sorted(row[1] for row in pair), 'cursor_y': cur[1],
                              'strength': guard.get('strength')},
-            reason=('指定された将軍が弱い（最大HP50未満・戦闘10未満、チャート外）ため花いちもんめを受ける'
+            reason=('指定された将軍が弱く（最大HP50未満・戦闘10未満、チャート外）、卵なしまたはブラウニーのため花いちもんめを受ける'
                     if accept else
-                    '花いちもんめで強い将軍・主人公・チャートの将軍・判定不能の将軍が指定されたため断る'))
+                    '花いちもんめで強い将軍・主人公・チャートの将軍・判定不能の将軍・ブラウニー以外の卵持ちが指定されたため断る'))
     return [pad('a')]
 
 
@@ -1091,10 +1091,10 @@ def yes_no_step(screen: Screen, mem):
             metric = dict(metric or {})
             metric['basis'] = 'armed_trade_guard'
         if accept:
-            choice, reason = 'うむッ!', '指定された将軍が弱い（最大HP50未満・戦闘10未満、チャート外）ため花いちもんめを受ける'
+            choice, reason = 'うむッ!', '指定された将軍が弱く（最大HP50未満・戦闘10未満、チャート外）、卵なしまたはブラウニーのため花いちもんめを受ける'
             variant = 'accept_weak_general_trade'
         else:
-            choice, reason = 'いかんッ!', '将軍トレード（花いちもんめ）で強い・判定不能の将軍が指定されたため断る'
+            choice, reason = 'いかんッ!', '将軍トレード（花いちもんめ）で強い・判定不能の将軍・ブラウニー以外の卵持ちが指定されたため断る'
             variant = 'decline_general_trade'
     elif all(token in text for token in CHAPTER_END_SAVE_TOKENS):
         # 章末のセーブ確認。実画面の文言だけで判断し、章の番号や月からは推測しない。
