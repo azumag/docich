@@ -1578,7 +1578,9 @@ def arrange(mem, candidates, request) -> dict:
         # left リグア alone and it fell four minutes later (g1874 2026-12-26 14:43).
         candidates = {key: o for key, o in candidates.items() if not (
             _walks_up(o) and spare(o.get('source')) < 1)}
-    candidates = {key: o for key, o in candidates.items() if not strands(o.get('source'))}
+    # A roster probe only reads the list and backs out; it sends nobody.
+    candidates = {key: o for key, o in candidates.items()
+                  if o.get('roster_probe') is True or not strands(o.get('source'))}
     candidates = _stand_ins(candidates, garrison, stay, used, away | set(marches(mem)), leaving)
     _note_walked_back(mem, candidates.values())
     rest = [o for o in candidates.values()

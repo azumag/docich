@@ -45,6 +45,17 @@ def test_a_plan_leaves_them_and_the_last_other_guard_at_home():
     assert 'シフォン' not in senders(['シフォン', 'グレイ', 'ラズベリー'])
 
 
+def test_a_read_only_roster_probe_survives_where_a_sortie_does_not():
+    order = {'general': 'グレイ', 'source': 'タタール', 'target': 'ボイルド', 'cards': [],
+             'after': None, 'purpose': 'attack'}
+    probe = {**order, 'general': replan.MOVE_ANY_GENERAL, 'source_probe': True, 'roster_probe': True}
+    mem = memory(['シフォン', 'グレイ'])
+    plan = rta_chart.arrange(mem, {'sortie': order, 'probe_stuck_1': probe},
+                             {'owned': mem['captured'], 'garrison': world(mem)['garrison']})
+    assert [o for o in plan.values() if o.get('roster_probe') is True]
+    assert not [o for o in plan.values() if o.get('source') == 'タタール' and o.get('roster_probe') is not True]
+
+
 def test_the_hiring_goal_grows_by_their_number(monkeypatch):
     monkeypatch.setattr(economy, '_uncapped_recruit_target', lambda mem: 32)
     assert economy._recruit_target(memory(['グレイ', 'ラズベリー'])) == 20
