@@ -23,8 +23,8 @@ def _chart_on(monkeypatch):
     monkeypatch.setenv('DOCICH_HANJUKU_RTA_CHART', '1')
 
 
-def note(cur, rows, boss=True):
-    return retreat.note_egg_lost_retreat(cur, rows, boss_fight=boss)
+def note(cur, rows):
+    return retreat.note_egg_lost_retreat(cur, rows)
 
 
 def _fight(**now):
@@ -77,14 +77,13 @@ def test_chapter_12_judges_the_egg_before_its_own_scroll_attacks(scrolling):
     assert battle['hero_retreat']['scrolls'] == 1
 
 
-def test_only_who_may_retreat_and_only_on_a_boss():
+def test_only_who_may_retreat_after_an_attack_battle_egg_loss():
     row = type('Row', (), {'hp': 396})()
     lost = {'ally': 'ゼウス', 'ally_egg_lost': True, 'ally_egg_lost_tick': 7, 'side': 'attack'}
     for name in ('ゼウス', 'ヴィーナス', NAME):
         assert note({**lost, 'ally': name}, [row])
     for change in ({'ally': 'ココット'}, {'ally': None}, {'side': 'defense'}, {'ally_egg_lost': False}):
         assert not note({**lost, **change}, [row])
-    assert not note(dict(lost), [row], boss=False)
     row.hp = 9
     assert not note(dict(lost), [row])
 
@@ -169,13 +168,12 @@ def test_the_same_frame_twice_on_the_grey_row_waits_then_gives_up():
     assert flow['scrolls'] == 3
 
 
-def test_an_ordinary_castle_keeps_his_cards_in_play():
+def test_an_ordinary_castle_also_leaves_after_the_egg_falls():
     state = _fight(enemy='シュガー', castle='スペンソニア', entry_evidence=None)
     state['policy']['plan']['attack']['castle'] = 'スペンソニア'
     _, state = _walk(state, PAGES[:1])
     battle = state['policy']['battle']
-    assert battle['ally_egg_lost'] is True and not retreat.egg_lost_retreat(battle)
-    assert not (battle.get('hero_retreat') or {}).get('scrolls')
+    assert battle['ally_egg_lost'] is True and retreat.egg_lost_retreat(battle)
 
 
 def test_a_boss_battle_menu_after_the_egg_falls_latches_retreat():
@@ -194,6 +192,29 @@ def test_a_boss_battle_menu_after_the_egg_falls_latches_retreat():
         'start_ally_hp': 82, 'start_enemy_hp': 100, 'castle': 'ボス', 'side': 'attack',
         'step': 'A:x', 'ally_egg_summoned': True, 'ally_egg_lost': True,
         'ally_egg_lost_tick': 7,
+    }
+    mem = {'chapter': 8, 'tick': 10, 'battle': battle, 'egg_battle': False, '_records': []}
+    actions = battle_menus.battle_menu_step(screen, mem)
+    assert retreat.egg_lost_retreat(battle)
+    assert actions and actions[0].get('buttons') == ['down']
+
+
+def test_an_ordinary_castle_battle_menu_after_the_egg_falls_latches_retreat():
+    from docich.hanjuku_speedrun.hanjuku.os_layer.screen import EggRow, Screen
+    from docich.hanjuku_speedrun.hanjuku_font import TextLine
+    labels = ('たまごをつかう', 'きりふだ', 'たいきゃく')
+    rows = [TextLine(175 + 16 * i, ((160, label),)) for i, label in enumerate(labels)]
+    screen = Screen(lines=rows, hand=(138, 169, 156, 181),
+                    text=''.join(labels), kind='battle_menu')
+    screen.egg_rows = [
+        EggRow('ヴィーナス', 50, 'ally', 16),
+        EggRow('シュガー', 100, 'enemy', 80),
+    ]
+    battle = {
+        'ally': 'ヴィーナス', 'enemy': 'シュガー', 'ally_hp': 50, 'enemy_hp': 100,
+        'start_ally_hp': 82, 'start_enemy_hp': 100, 'castle': 'スペンソニア',
+        'side': 'attack', 'step': 'A:x', 'ally_egg_summoned': True,
+        'ally_egg_lost': True, 'ally_egg_lost_tick': 7,
     }
     mem = {'chapter': 8, 'tick': 10, 'battle': battle, 'egg_battle': False, '_records': []}
     actions = battle_menus.battle_menu_step(screen, mem)

@@ -13250,6 +13250,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2405-speedrun-duel-accept-ch8",
             "hanjuku-chart-v2408-speedrun-preempt-speech-reopen",
             "hanjuku-chart-v2409-speedrun-card-select-occluded-name",
+            "hanjuku-chart-v2410-speedrun-attack-egg-retreat",
             "hanjuku-chart-v2176-recall-arrival-read",
             "hanjuku-chart-v2175-zero-power-skills",
             "hanjuku-chart-v2159-dark-eggman-melee",

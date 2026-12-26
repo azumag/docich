@@ -3157,8 +3157,7 @@ def battle_menu_step(screen: Screen, mem):
     if isinstance(cur, dict):
         enemy_rows = [r for r in getattr(screen, 'egg_rows', ()) or ()
                       if getattr(r, 'side', None) == 'enemy']
-        if note_egg_lost_retreat(cur, enemy_rows,
-                                 boss_fight=_summon_boss_fight(mem, cur, enemy_rows)):
+        if note_egg_lost_retreat(cur, enemy_rows):
             retreat = _hero_retreat_menu(screen, mem, cur)
             if retreat is not None:
                 return retreat
@@ -6059,8 +6058,7 @@ def egg_battle_step(screen: Screen, mem):
                                _allied_egg_monster_rows(screen, _battle_ctx))
             _enemies = [r for r in screen.egg_rows if r.side == 'enemy']
             if _egg_general_reading(screen, mem, _battle_ctx):
-                note_egg_lost_retreat(_battle_ctx, _enemies,
-                                      boss_fight=_summon_boss_fight(mem, _battle_ctx, _enemies))
+                note_egg_lost_retreat(_battle_ctx, _enemies)
         retreat = _hero_retreat_menu(screen, mem, _battle_ctx)
         if retreat is not None:
             return retreat
@@ -6142,7 +6140,7 @@ def egg_battle_step(screen: Screen, mem):
                           or r.name == 'ダークエッグマン')
                           and type(r.hp) is int and r.hp > 0)]
     boss_fight = _summon_boss_fight(mem, battle, enemy_rows)
-    if general_reading and note_egg_lost_retreat(battle, enemy_rows, boss_fight=boss_fight):
+    if general_reading and note_egg_lost_retreat(battle, enemy_rows):
         retreat = _hero_retreat_menu(screen, mem, battle)
         if retreat is not None:
             return retreat
