@@ -14,7 +14,7 @@ import time
 import unicodedata
 
 from docich.hanjuku_speedrun.hanjuku import decision_log
-from docich.hanjuku_speedrun.hanjuku.flows import battle as battle_flow, battle_menus as battle_menus_flow, card_census as card_census_flow, deploy as deploy_flow, egg_recovery as egg_recovery_flow, map as map_flow, month as month_flow, name as name_flow, password as password_flow, prompts as prompts_flow, recall as recall_flow, shop as shop_flow, status_panel
+from docich.hanjuku_speedrun.hanjuku.flows import battle as battle_flow, battle_menus as battle_menus_flow, card_census as card_census_flow, deploy as deploy_flow, egg_recovery as egg_recovery_flow, map as map_flow, month as month_flow, name as name_flow, password as password_flow, prompts as prompts_flow, recall as recall_flow, rta_battle, shop as shop_flow, status_panel
 from docich.hanjuku_speedrun.hanjuku.judgment import battle as battle_judgment
 from docich.hanjuku_speedrun.hanjuku.judgment.balloon import balloon_turn_boundary
 from docich.hanjuku_speedrun.hanjuku.state.recall_phases import RecallStage
@@ -3168,6 +3168,9 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
                 mem['cursor']=list(castles[home])
     elif card_list:
         actions=battle_menus_flow.card_list_step(screen,mem)
+    elif kind=='unknown' and phase=='battle' and rta_battle.chain_goes_on(mem, mem.get('battle')):
+        # A soldier over the HP panel: the effect is over, the next card is due.
+        actions=[pad('b', rta_battle.EFFECT_B_FRAMES)]
     elif kind=='battle':
         actions=hold_battle_open(battle_flow.battle_step(screen,mem), screen)
     elif kind=='egg_choice_menu':

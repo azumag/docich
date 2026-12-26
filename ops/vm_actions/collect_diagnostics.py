@@ -12923,6 +12923,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2337-speedrun-summon-box-bottom",
             "hanjuku-chart-v2338-speedrun-angel-only-list",
             "hanjuku-chart-v2339-speedrun-practice-duel-end",
+            "hanjuku-chart-v2340-speedrun-queen-card-chain",
             "hanjuku-chart-v2176-recall-arrival-read",
             "hanjuku-chart-v2175-zero-power-skills",
             "hanjuku-chart-v2159-dark-eggman-melee",

@@ -3104,6 +3104,9 @@ def battle_menu_step(screen: Screen, mem):
     charted = rta_battle.entry(mem, cur)
     if not flow and charted is not None:
         return [pad('b')]       # the chart's fight never opens an egg of its own
+    if rta_battle.chain_goes_on(mem, cur):
+        rta_battle.next_in_open_box(mem, cur)
+        flow = cur.get('card_flow')
     _labels = {word for _, _, word in _options(screen)}
     # A measured five-item scroll owns this box even before the B fallback:
     # its きりふだ/たいきゃく-only bottom page is not a modal overlay.  An
@@ -4610,6 +4613,9 @@ def card_list_step(screen: Screen, mem):
             # same row and this A selects the same card.
             _record(mem, 'battle_card_fast_forward', **_battle_labels(cur), card=flow['card'],
                     reason='切り札の演出をA長押しで早送りする')
+            from docich.hanjuku_speedrun.hanjuku.flows import rta_battle
+            if flow['announce_ticks'] >= 2 and rta_battle.chain_goes_on(mem, cur):
+                return rta_battle.effect_hold()
             return [hold_a(BATTLE_TEXT_HOLD_A_FRAMES)]
     return []
 

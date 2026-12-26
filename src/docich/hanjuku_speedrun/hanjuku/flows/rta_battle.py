@@ -11,7 +11,7 @@ from __future__ import annotations
 from docich.hanjuku_speedrun import hanjuku_reference as reference
 from docich.hanjuku_speedrun.hanjuku_egg_reference import GENERAL_EGGS
 from docich.hanjuku_speedrun.hanjuku.decision_log import _record
-from docich.hanjuku_speedrun.hanjuku.judgment.battle import _battle_context, _begin_card_flow, _confirmed_carried_kit
+from docich.hanjuku_speedrun.hanjuku.judgment.battle import _battle_context, _begin_card_flow, _confirm_card_effect, _confirmed_carried_kit
 from docich.hanjuku_speedrun.hanjuku.os_layer.commands import pad
 from docich.hanjuku_speedrun.hanjuku.os_layer.world import NAME
 from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
@@ -23,6 +23,7 @@ OPENING_TAPS = 6                # one exchange before a card chain
 END_TAPS = 8
 IDLE_MS = 500
 CARD_TRIES = 2
+EFFECT_A_FRAMES, EFFECT_B_FRAMES = 20, 60
 STALL_LOOKS = 15                 # about 13 s; a whole measured fight takes 10-14 s
 
 
@@ -115,6 +116,35 @@ def _next_card(mem, cur, row):
             continue
         return card
     return None
+
+
+def chain_goes_on(mem, cur):
+    """A selected card's effect is playing and the chart plays another one next."""
+    flow = cur.get('card_flow') if isinstance(cur, dict) else None
+    if not isinstance(flow, dict) or flow.get('stage') != 'announce' or flow.get('selection_planned') is not True:
+        return False
+    row = entry(mem, cur)
+    return bool(row and row['cards'] and row['cards'] != 'drop_egg' and _next_card(mem, cur, row))
+
+
+def effect_hold():
+    """A hurries the effect, then B is down when the fight returns.
+
+    2026-12-26 12:33 and 12:40: クイーン used her egg 2 s after ブラッキー, twice.
+    The A held through the end of the effect and the look after it cost the
+    time the command box needed.
+    """
+    return [pad('a', EFFECT_A_FRAMES), pad('b', EFFECT_B_FRAMES)]
+
+
+def next_in_open_box(mem, cur):
+    """The held B opened the command box: the card before it is spent."""
+    row = entry(mem, cur)
+    _confirm_card_effect(mem, cur, cur['card_flow'],
+                         observed={'evidence': 'command_box_after_effect'},
+                         expected='切り札効果の後に戦闘コマンドが開くこと',
+                         reason='演出の後に戦闘コマンドが開いたため、切り札の使用を確定して次の札へ進む')
+    step(mem, cur, row)             # its B is not needed, the box is open
 
 
 def _stalled(mem, cur):
