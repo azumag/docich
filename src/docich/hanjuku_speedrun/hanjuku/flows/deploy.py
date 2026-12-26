@@ -25,7 +25,7 @@ from docich.hanjuku_speedrun.hanjuku.strategy.bargains import forget_picked, not
 from docich.hanjuku_speedrun.hanjuku.strategy.boss_cards import UNSEEN, boss_card_reserved, boss_kit
 from docich.hanjuku_speedrun.hanjuku.strategy import card_census as card_census_booking
 from docich.hanjuku_speedrun.hanjuku.strategy import unreadable_card_block
-from docich.hanjuku_speedrun.hanjuku.strategy.kit import CARD_IDS, CARD_MISS_LIMIT, CARD_SCROLL_LIMIT, CARD_UNREADABLE_LIMIT, CARRY_SLOTS, NORMAL_CARD_UNREADABLE_LIMIT, SORTIE_CONFIRM_UNREADABLE_LIMIT, ENEMY_EGG_CARD_ID_SUM, RARE_SCAN_LIMIT, SORTIE_CONFIRM_LIMIT, _cap_card_ids, capped_ids, _card_panel_complete, _deploy_cards, _extra_card_name, _is_boss_order, _observe_card_stock, observe_full_card_inventory, _sortie_defender, _strict_boss_cards, strong_card_kit_cards
+from docich.hanjuku_speedrun.hanjuku.strategy.kit import CARD_IDS, CARD_MISS_LIMIT, CARD_SCROLL_LIMIT, CARD_UNREADABLE_LIMIT, CARRY_SLOTS, NORMAL_CARD_UNREADABLE_LIMIT, SORTIE_CONFIRM_UNREADABLE_LIMIT, ENEMY_EGG_CARD_ID_SUM, RARE_SCAN_LIMIT, SORTIE_CONFIRM_LIMIT, _cap_card_ids, capped_ids, _card_panel_complete, _deploy_cards, _extra_card_name, _is_boss_order, _order_general, _observe_card_stock, observe_full_card_inventory, _sortie_defender, _strict_boss_cards, strong_card_kit_cards
 from docich.hanjuku_speedrun.hanjuku.strategy.orders import SOURCE_LOCATION_RECHECK_LIMIT, SORTIE_CANCELLED_OBSERVED_LIMIT, SOURCE_DEFENDER_CANCEL_LIMIT, HERO_BROKEN_SORTIE_CANCEL_LIMIT, _boss_companion_wait_expired, _boss_egg_depleted, _boss_sole_consolidation_permitted, _boss_target_unlocked, _broken_hero_order, _boss_egg_depleted, _boss_target_unlocked, _broken_hero_order, clear_sortie_launch_priority, _continue_transit_sorties, _settle_listed_arrivals, _defense_move_pick, _few_castles, _finish_order, _garrison_move, _hero_source_alternative, _known_roster, _order, _site_king_down, drop_retired_step_context, _order_hero_alternatives, _record_source_defender_cancel, _sortie_ordered, hero_attack_sortie_allowed, _record_sortie_cancelled_observed, _reserve_source_guard, _retake_reserved, _sortie_general, _sortie_resume_due, _sortie_resume_owe, _sortie_resume_outcome, _source, _source_location_recheck, _source_spare_missing, _staffed_elsewhere, _unplaced_castle_generals
 
 
@@ -790,6 +790,37 @@ def _drop_card(screen, mem, order, card, inventory):
                              **_card_arrow_metric(inventory)},
             reason='予定切り札の在庫・携行枠を確認できない状態が続いたため、その札を外して出撃を続ける')
     return []
+
+
+def _rewrite_unheld_kit(mem, order, card, inventory):
+    """Write a chart order's kit again from the list on screen when it holds none of it.
+
+    A chapter starts with the stock unread, so its first order carries the rule's
+    cards as written. ゼウス looked for エンジェリン, マグネガキン and ファバード one
+    after another and left with nothing while 10 グリンボー and 5 ミックミー were on
+    the same panel (g1874 2026-12-26 15:57). Read twice, whole, and not at a boss.
+    """
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    if (not (mem.get('card_miss') or {}).get(f"{order['step']}:{card}")
+            or inventory['remaining'] == 0 or not _card_panel_complete(inventory)
+            or not rta_chart.rule_order(order)      # ``_bare`` keeps the good cards from the others
+            or chart.is_boss_castle(order.get('target'))):
+        return False
+    held = {row['card']: row['stock'] for row in inventory['rows'] if row['stock'] > 0}
+    wanted = _deploy_cards(order, mem)
+    if any(name in held for name in wanted):
+        return False
+    kit = rta_chart.kit_from(mem, order, _order_general(order, mem), held)
+    if not kit:
+        return False
+    _plan_region(mem).setdefault('card_override', {})[order['step']] = kit
+    for name in wanted:
+        (mem.get('card_miss') or {}).pop(f"{order['step']}:{name}", None)
+    _clear_deploy_holds(mem, order)
+    _record(mem, 'card_kit_rewritten', **_deploy_context(order, mem),
+            observed_metric={'planned': wanted, 'cards': kit, 'stock': held},
+            reason='章の始めで在庫を読む前に決めた札が一覧に1枚も無いため、画面の在庫から持つ札を決め直す')
+    return True
 
 
 def _card_proven_absent(card, inventory, *, bottom=False):
@@ -4210,6 +4241,8 @@ def deploy_step(screen: Screen, mem, *, frame=None):
             # cancelled for stock that cannot be bought anyway (owner
             # 2026-11-02: マグネやファバードは屋台や中華商人でしか買えず、
             # 切り札不足でも延期しない).
+            if fixed and not picked and _rewrite_unheld_kit(mem, order, card, inventory):
+                return []
             dropped = _drop_card(screen, mem, order, card, inventory)
             if dropped is not None:
                 return dropped
