@@ -13080,6 +13080,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2367-speedrun-wall-egg-first",
             "hanjuku-chart-v2368-speedrun-king-entry-cards",
             "hanjuku-chart-v2369-speedrun-king-panel-guards",
+            "hanjuku-chart-v2370-speedrun-king-first-panel",
             "hanjuku-chart-v2176-recall-arrival-read",
             "hanjuku-chart-v2175-zero-power-skills",
             "hanjuku-chart-v2159-dark-eggman-melee",
