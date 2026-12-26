@@ -471,7 +471,7 @@ class PaperTests(unittest.TestCase):
             at = moment("2026-09-16T09:59:31+09:00")
             self._tick_with_quote(r, at, end)
             self.assertNotIn("7203", r.book.state()["positions"])
-            fill = r.book.db.execute("SELECT payload FROM fills ORDER BY rowid DESC LIMIT 1").fetchone()
+            fill = r.book.db.execute("SELECT body FROM fills ORDER BY rowid DESC LIMIT 1").fetchone()
             self.assertEqual(json.loads(fill[0])["reason"], "session_end")
         finally:
             r.book.close()
