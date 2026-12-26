@@ -3,6 +3,7 @@ import pytest
 
 from docich.hanjuku_speedrun import hanjuku_policy as p
 from docich.hanjuku_speedrun.hanjuku.judgment import battle as rules
+from docich.hanjuku_speedrun.hanjuku.flows import battle as battle_flow
 from .test_hanjuku_dying_egg_priority import _mem, _rescue
 from .test_hanjuku_survival import menu
 
@@ -44,6 +45,8 @@ def test_a_successor_battle_starting_below_max_hp_is_not_unhurt(monkeypatch):
     cur = mem['battle']
     monkeypatch.setattr(rules, '_confirmed_carried_kit', lambda _mem, _cur: ['ノリウツール', 'ビッグウェイブ'])
     monkeypatch.setattr(rules, '_card_damage_gate', lambda *args, **kwargs: {'allowed': True})
+    monkeypatch.setattr(battle_flow, '_resolve_opening_kit',
+                        lambda _mem, _cur: (['ノリウツール', 'ビッグウェイブ'], '8-shebburu'))
     _rescue(cur)
     assert not rules._unhurt_with_cards(mem, cur)
     assert rules._dying_with_egg(mem, cur) and rules._egg_before_retreat(mem, cur)
