@@ -528,6 +528,7 @@ def test_diagnostics_backfills_safety_override_from_history_merge_trace(tmp_path
         'decision_risk_top_y_after_drop': 3.61,
         'decision_top_y_after_drop': 3.2,
         'decision_motion_margin': 0.125,
+        'decision_wall_hang_top_y': 3.52,
         'settle': {'fast_drop': True, 'awake': 3, 'max_speed': 42.125},
         'merge_opportunity_trace': {
             'from_reason': 'RUNTIME_DEADLINE_SAFETY_OVERRIDE original',
@@ -543,6 +544,7 @@ def test_diagnostics_backfills_safety_override_from_history_merge_trace(tmp_path
     assert incident['decision_risk_top_y_after_drop'] == 3.61
     assert incident['decision_top_y_after_drop'] == 3.2
     assert incident['decision_motion_margin'] == 0.125
+    assert incident['decision_wall_hang_top_y'] == 3.52
     assert incident['settle_fast_drop'] is True
     assert incident['settle_awake'] == 3
     assert incident['settle_max_speed'] == 42.125
