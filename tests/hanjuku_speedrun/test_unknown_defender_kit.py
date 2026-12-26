@@ -2,10 +2,16 @@
 
 import pytest
 
-from docich.hanjuku_speedrun.hanjuku.strategy import kit, rta_chart
+from docich.hanjuku_speedrun.hanjuku.strategy import boss_cards, kit, rta_chart
 
 # g1874 2026-12-26 12:49:00, chapter 2: ヴィーナス left for ハドリバーグ with none of these.
 STOCK = {'イッテツーン': 24, 'クースカン': 0, 'ゼンマイン': 2, 'ダイチスイム': 2, 'フットバース': 2}
+
+
+@pytest.fixture(autouse=True)
+def _chart_on(monkeypatch):
+    monkeypatch.setenv(rta_chart.ENV, '1')
+    monkeypatch.setattr(boss_cards, 'reserved_cards', lambda mem: {})     # as in that run
 
 
 def _mem(**extra):
@@ -48,6 +54,11 @@ def test_the_cheap_card_goes_first_and_the_choice_holds_while_picking(stock, kit
 ])
 def test_a_walk_to_our_own_castle_takes_none(mem, order):
     assert kit.select_normal_sortie_cards(mem, order) == []
+
+
+def test_the_bosss_copies_stay_at_home(monkeypatch):
+    monkeypatch.setattr(boss_cards, 'reserved_cards', lambda mem: {'イッテツーン': 23})
+    assert kit.select_normal_sortie_cards(_mem(), _order()) == ['イッテツーン', 'フットバース', 'フットバース']
 
 
 def test_a_castle_known_to_hold_no_egg_takes_none(monkeypatch):
