@@ -204,7 +204,8 @@ def test_listed_arrival_settlement_is_limited_to_the_corridor(chapter, expected,
 def test_the_speedrun_holds_nobody_back_where_that_was_measured_fastest(monkeypatch):
     monkeypatch.setenv('DOCICH_HANJUKU_RTA_CHART', '1')
     keep = {chapter: p.routes.source_keep({'chapter': chapter}, 'アルカ') for chapter in range(1, 13)}
-    assert keep == {1: 0, 2: 0, 3: 0, 4: 1, 5: 1, 6: 0, 7: 0, 8: 0, 9: 0, 10: 0, 11: 0, 12: 1}
+    # Owner (2026-12-27): 第8話は1人城に残す条件にしたため、8だけ1人残す。
+    assert keep == {1: 0, 2: 0, 3: 0, 4: 1, 5: 1, 6: 0, 7: 0, 8: 1, 9: 0, 10: 0, 11: 0, 12: 1}
     # The hero's escort and a kept general left alone are other rules.
     assert not any(chart.guard_free(chapter, measured=False) for chapter in (7, 8, 10, 11))
 

@@ -260,3 +260,46 @@ def test_confirmed_escorts_still_on_an_unread_home_roster_do_not_release_the_her
     hero = {'general': HERO, 'source': HOME, 'target': HUB, 'purpose': 'move',
             'hero_hub_move': True, 'step': 'H1', 'cards': [], 'after': None}
     assert orders._hero_hub_sequence_gate(hero, mem) is True
+
+
+def test_ch12_escorts_go_before_the_hero_with_the_speedrun_chart_on(monkeypatch):
+    monkeypatch.setenv('DOCICH_HANJUKU_RTA_CHART', '1')
+    chapter = 12
+    home, hub = chart.home_castle(chapter), chart.hero_hub(chapter)
+    normal = [c for c in chart.castles(chapter) if not chart.is_boss_castle(c)]
+    garrison = {c: [f'守り{c}'] for c in normal if c != home}
+    garrison[home] = [HERO, 'g1', 'g2', 'stay']
+    garrison[hub] = ['h1']
+    mem = {'chapter': chapter, 'month': '50-8', 'tick': 1000, '_records': [],
+           'captured': list(normal), 'lost': [], 'egg_types': {}, 'egg_uses': {},
+           'house_eggs': {}, 'orders': {}}
+    _world(mem)['garrison'] = garrison
+    _world(mem)['sorties'] = {}
+    cands = list(replan.interim_candidates(mem).values())
+    escorts = [i for i, o in enumerate(cands) if o.get('hero_escort_move') is True]
+    hero = next(i for i, o in enumerate(cands) if o.get('hero_hub_move') is True)
+    assert len(escorts) == 2
+    assert max(escorts) < hero
+
+
+def test_ch12_sequence_does_not_count_a_kept_general_as_a_defender(monkeypatch):
+    monkeypatch.setenv('DOCICH_HANJUKU_RTA_CHART', '1')
+    chapter = 12
+    home, hub = chart.home_castle(chapter), chart.hero_hub(chapter)
+    normal = [c for c in chart.castles(chapter) if not chart.is_boss_castle(c)]
+    garrison = {c: [f'守り{c}'] for c in normal if c != home}
+    garrison[home] = [HERO, 'シフォン']
+    garrison[hub] = ['h1']
+    mem = {'chapter': chapter, 'month': '50-8', 'tick': 1000, '_records': [],
+           'captured': list(normal), 'lost': [], 'egg_types': {}, 'egg_uses': {},
+           'house_eggs': {}, 'orders': {}}
+    _world(mem)['garrison'] = garrison
+    _world(mem)['sorties'] = {}
+    rows = [escort_row('g1', 'E1'), escort_row('g2', 'E2')]
+    _plan_region(mem)['chart_plan'] = {'orders': rows}
+    _plan_region(mem)['orders'] = {'E1': 'launched', 'E2': 'launched'}
+    assert not [o for o in replan.interim_candidates(mem).values()
+                if o.get('hero_hub_move') is True]
+    skipped = [r for r in mem['_records']
+               if r.get('decision') == 'hero_hub_move_skipped']
+    assert skipped and skipped[-1]['skip_reason'] == '守備不足'

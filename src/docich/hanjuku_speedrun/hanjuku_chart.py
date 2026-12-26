@@ -1667,7 +1667,9 @@ GUARD_FREE_CHAPTERS = frozenset({1, 2, 3, 6, 9})
 #  10: 8961 / 10972 / 13095  11: 9305 / 12550 / 10799
 # Chapter 4 keeps its one: without it one seed lost the game. 5 and 12 were too
 # close or too scattered to change. The owner: 比較しないとどうしようもない.
-RTA_GUARD_FREE_CHAPTERS = frozenset({7, 8, 10, 11})
+# Owner (2026-12-27): 半熟8話は1人城に残す条件にする。第8話の実戦では城を空に
+# してしまい、おかざきのハブ移動の前提（拠点に1人、移動元に1人残す）が崩れていた。
+RTA_GUARD_FREE_CHAPTERS = frozenset({7, 10, 11})
 
 
 def sender_min(chapter=None) -> int:
