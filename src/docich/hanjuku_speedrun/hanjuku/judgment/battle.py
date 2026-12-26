@@ -3038,6 +3038,30 @@ def _egg_push_risk(mem, cur, triggers):
             'thrown_to': contact - back, 'hp_after_wall': after}
 
 
+def _wall_egg_due(mem, cur):
+    """His egg check at the wall is at most two exchanges away: ours goes first.
+
+    Owner 2026-12-26: ミヒラギアン, ヴィーナス 82 beat アテナ 66 down by 10 an
+    exchange (hit 6, wall 4): 26, 16, 6. At 6 (< chapter + 3) she used her egg,
+    and ヴィーナス needed her own egg and 70 s after all. The mashing had already
+    stopped at 16, which changes nothing: with the soldiers gone every exchange
+    reaches the wall. The menu takes 2-3 s to open, an exchange about one.
+    """
+    if (cur.get('side') != 'defense' or cur.get('event_duel') or cur.get('enemy_soldiers') != 0
+            or cur.get('card_hp_unread') or cur.get('card_context_unclassified')
+            or cur.get('egg_battle') or cur.get('card_summon_observed') or _summon_class_enemy(cur)
+            or cur.get('enemy_panel_egg_seen') is not True
+            or not _own_egg_positive(mem, cur) or _own_egg_empty(mem, cur)):
+        return False
+    triggers = enemy_egg_triggers(cur.get('enemy'), player_castle_defense=True)
+    push = _egg_push_risk(mem, cur, triggers)
+    if push is None or triggers.wall_critical is not True or push['thrown_to'] > CLASH_LEFT_WALL:
+        return False
+    after = push['hp_after_wall']
+    exchange = cur['enemy_hp'] - after
+    return any(0 < left < mem['chapter'] + 3 + CLASH_HIT_ERROR for left in (after, after - exchange))
+
+
 def _winning_trade(cur):
     """This fight's own exchanges say the melee ends it: keep the egg.
 
@@ -3191,6 +3215,8 @@ def _survival_needed(cur):
     if (cur.get('enemy'), cur.get('ally'), start, cur.get('start_enemy_hp'), cur.get('step')) == (
             'だいじん', 'どうし', 90, 90, None):
         return False
+    if cur.get('wall_egg_due') is True and not cur.get('egg_battle'):
+        return True
     if _winning_trade(cur):
         return False
     if _critical_survival_needed(cur):
@@ -4492,7 +4518,7 @@ def _hold_melee_egg(mem, cur, labels):
     Unknown/old counts or stats do not prove advantage; summons/critical HP win.
     """
     if (_enemy_transformed(mem, cur)
-            or _critical_survival_needed(cur)
+            or _critical_survival_needed(cur) or cur.get('wall_egg_due') is True
             or _own_egg_empty(mem, cur)
             or cur.get('egg_battle') or mem.get('egg_battle') or cur.get('event_duel')
             or cur.get('card_summon_observed')

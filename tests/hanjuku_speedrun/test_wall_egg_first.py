@@ -1,0 +1,83 @@
+"""Owner 2026-12-26: our egg goes before his check at the wall (v2365).
+
+g1874 16:31 ミヒラギアン: ヴィーナス 82 against アテナ 66, thought 1.
+"""
+from types import SimpleNamespace
+
+import pytest
+
+from docich.hanjuku_speedrun.hanjuku.flows import battle as flow
+from docich.hanjuku_speedrun.hanjuku.flows import battle_menus
+from docich.hanjuku_speedrun.hanjuku.judgment import battle
+from docich.hanjuku_speedrun.hanjuku.os_layer.screen import Battle, Screen
+
+
+@pytest.fixture(autouse=True)
+def _chart_on(monkeypatch):
+    monkeypatch.setenv('DOCICH_HANJUKU_RTA_CHART', '1')
+
+
+def _mem(**now):
+    return {'chapter': 4, 'tick': 1, 'egg_uses': {'ヴィーナス': 3}, **now}
+
+
+def _fight(**now):
+    return {'ally': 'ヴィーナス', 'enemy': 'アテナ', 'side': 'defense', 'castle': 'ミヒラギアン',
+            'start_ally_hp': 82, 'start_enemy_hp': 66, 'ally_hp': 82, 'enemy_hp': 26,
+            'ally_soldiers': 1, 'enemy_soldiers': 0, 'card_soldiers_current': True,
+            'enemy_panel_egg_seen': True, 'ally_panel_egg_seen': True, 'melee_fronts': (30, 145), **now}
+
+
+@pytest.mark.parametrize('hp, due', [(46, False), (36, False), (26, True), (16, True), (20, False), (10, False)])
+def test_two_exchanges_ahead_of_his_check(hp, due):
+    assert battle._wall_egg_due(_mem(), _fight(enemy_hp=hp)) is due
+
+
+@pytest.mark.parametrize('now', [
+    {'side': 'attack'}, {'enemy_soldiers': 2}, {'enemy_soldiers': None}, {'enemy_panel_egg_seen': False},
+    {'melee_fronts': (100, 220)}, {'melee_fronts': None}, {'event_duel': True}, {'enemy_summon_observed': True}])
+def test_otherwise_the_melee_goes_on(now):
+    assert not battle._wall_egg_due(_mem(), _fight(**now))
+
+
+def test_without_our_egg_there_is_nothing_to_open():
+    assert not battle._wall_egg_due(_mem(egg_uses={'ヴィーナス': 0}), _fight())
+
+
+def test_the_menu_is_opened_and_our_egg_chosen():
+    cur = _fight()
+    assert not battle._survival_needed(dict(cur))
+    assert battle._hold_melee_egg(_mem(), dict(cur), {'たまごをつかう'})
+    cur['wall_egg_due'] = True
+    assert battle._survival_needed(cur)
+    assert not battle._hold_melee_egg(_mem(), cur, {'たまごをつかう'})
+
+
+def test_the_panel_sets_and_clears_it(monkeypatch):
+    mem, cur = _mem(), _fight(enemy_hp=36)
+    seen = []
+    monkeypatch.setattr(flow, '_record', lambda mem, name, **kw: seen.append(name))
+
+    def look(hp):
+        panel = SimpleNamespace(enemy='アテナ', ally='ヴィーナス', enemy_hp=hp, ally_hp=82, enemy_egg=True, ally_egg=True)
+        screen = SimpleNamespace(kind='battle', battle=panel, melee_fronts=(30, 145), field_soldiers=(1, 0))
+        flow._card_battle_reading(screen, cur, mem)
+        return cur['wall_egg_due']
+    assert [look(36), look(26), look(16)] == [False, True, True]
+    assert seen.count('battle_wall_egg_first') == 1
+
+
+@pytest.mark.parametrize('hp, opens', [(36, False), (26, True)])
+def test_the_live_fight_opens_the_menu_in_time(hp, opens):
+    mem = _mem(battle=_fight(enemy_hp=hp + 10), plan={'attack': {'side': 'defense', 'castle': 'ミヒラギアン'}})
+    screen = Screen([], None, '', kind='battle', melee_fronts=(30, 145), field_soldiers=(1, 0),
+                    battle=Battle('アテナ', hp, 'ヴィーナス', 82, enemy_egg=True, ally_egg=True))
+    actions = flow.battle_step(screen, mem)
+    assert ('b' in str([a.get('button') or a.get('buttons') for a in actions])) is opens, actions
+
+
+def test_the_open_menu_picks_our_egg():
+    from .test_hanjuku_survival import menu
+    cur = _fight(wall_egg_due=True)
+    actions = battle_menus._survival_menu(menu(('たまごをつかう',)), _mem(battle=cur), cur)
+    assert actions == [flow.pad('a')]
