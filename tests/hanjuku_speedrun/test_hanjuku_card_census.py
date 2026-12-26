@@ -431,6 +431,26 @@ def test_a_waiting_plan_and_cooldown_guards_do_not_block_the_read():
     assert _flow(mem)['card_census']['stage'] == 'menu'
 
 
+def test_a_finished_sortie_card_scroll_does_not_starve_the_read():
+    """g1874 2026-12-26 18:17:50: ゼウス→テラビル scrolled 5 times for ファバード,
+    dropped it and launched with グリンボー x2. The per-order counter stayed in
+    ``card_scroll``; the booked census waited through 3-7 and hit
+    card_census_overdue in 3-8 (booked 3-6)."""
+    from docich.hanjuku_speedrun.hanjuku.os_layer.phase import classify
+    frame = read_png(FIXTURES / 'g1075-ch4-snow-field.png')
+    screen = parse(frame, phase=classify(frame))
+    assert screen.kind == 'map'
+    mem = {'chapter': 5, 'month': '3-7', 'tick': 100,
+           'shop': {'key': '3-7', 'closed': True},
+           'card_scroll': {'A:d6dcabfd:M5da3db': 5}}
+    booking.book(mem, 'ledger_drift', month='3-6')
+    census_flow.wait_step(screen, mem)
+    assert not [r for r in mem.get('_records', ()) if r['decision'] == 'card_census_wait']
+    assert census_flow.start_step(screen, mem) == [pad('x')]
+    assert _flow(mem)['card_census']['stage'] == 'menu'
+    assert not [r for r in mem.get('_records', ()) if r['decision'] == 'card_census_overdue']
+
+
 def test_a_stale_confirmed_sortie_attempt_does_not_starve_the_read():
     # Live g1639 ch9 (issue #6813): the attempt's order and sortie were already
     # gone, yet every card_census_wait still listed sortie_attempt; the full
