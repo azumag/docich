@@ -1,6 +1,14 @@
 # broadcast/radio_corners.sh - 各コーナー関数 + ディスパッチャー
 _RADIO_DOCICH_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
+_fetch_google_headlines() {
+	python3 "$_RADIO_DOCICH_ROOT/lib/fetch_google_headlines.py" "$@"
+}
+
+_append_jiji_breaking_archive() {
+	python3 "$_RADIO_DOCICH_ROOT/lib/jiji_breaking_archive.py" "$@"
+}
+
 #=== ラジオトーク: コーナー ===
 
 start_radio_corner_theme() {
@@ -1822,7 +1830,7 @@ _filter_unread_jiji_blocks() {
 	local jiji_tmp
 	jiji_tmp=$(mktemp /tmp/eloop_jiji_blocks_XXXXXXXX)
 	cat >"$jiji_tmp"
-	python3 "$ELOOP_LIB_DIR/lib/news_filter.py" filter_unread \
+	python3 "$_RADIO_DOCICH_ROOT/lib/news_filter.py" filter_unread \
 		"$TMP_HISTORY_DIR/.past_jiji_titles.txt" \
 		"$TMP_HISTORY_DIR/.past_jiji_keys.txt" \
 		"$jiji_tmp" \
@@ -1942,7 +1950,7 @@ start_radio_corner_jiji() {
 
 	# 1. Google News トップ見出し取得
 	log "[JIJI] Google News 見出し取得..."
-	python3 "$ELOOP_LIB_DIR/lib/fetch_google_headlines.py" 2>/dev/null
+	_fetch_google_headlines 2>/dev/null
 
 	# 2. 見出しから1件選択（取得失敗/未読なし時はAI自主探索）
 	local headlines="" unread_headlines="" headline="" jiji_self_search=false
@@ -2110,14 +2118,14 @@ $(_radio_output_rules 1000 2000)"
 			printf '%s\n%s\n' "$grounding_context" "$jiji_urls" >"$jiji_grounding_file"
 			# 読み上げ本文(body.txt)も記録して、時事ニュースコーナーのスライドの中身にする。
 			# 書き込み側が --body-file 未対応の版でも記録自体は止めない（付けずに再実行する）。
-			if { [ -s "$jiji_result_dir/body.txt" ] && python3 "$ELOOP_LIB_DIR/lib/jiji_breaking_archive.py" \
+			if { [ -s "$jiji_result_dir/body.txt" ] && _append_jiji_breaking_archive \
 				--archive "$jiji_archive_file" \
 				--headline "$jiji_archive_headline" \
 				--summary-file "$jiji_result_dir/summary.txt" \
 				--grounding-file "$jiji_grounding_file" \
 				--body-file "$jiji_result_dir/body.txt" \
 				--source-mode "$jiji_source_mode" 2>/dev/null; } ||
-				python3 "$ELOOP_LIB_DIR/lib/jiji_breaking_archive.py" \
+				_append_jiji_breaking_archive \
 					--archive "$jiji_archive_file" \
 					--headline "$jiji_archive_headline" \
 					--summary-file "$jiji_result_dir/summary.txt" \
