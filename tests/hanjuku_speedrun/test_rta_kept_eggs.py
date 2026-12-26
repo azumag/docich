@@ -56,15 +56,20 @@ def test_a_read_only_roster_probe_survives_where_a_sortie_does_not():
     assert not [o for o in plan.values() if o.get('source') == 'タタール' and o.get('roster_probe') is not True]
 
 
-def test_two_sorties_from_one_castle_do_not_leave_a_kept_general_alone():
+def test_the_last_other_general_does_not_leave_a_kept_one_alone():
     """Chapter 8 empties its castles, but おかざき must not be left to ショコラ."""
-    def leaving(names):
-        mem = {'chapter': 8, 'captured': ['おかざき'], 'gold': 5000, '_records': []}
-        world(mem)['garrison'] = {'おかざき': list(names)}
-        plan = replan.interim_candidates(mem)
-        return {o['general'] for o in plan.values() if o['source'] == 'おかざき'}
-    assert len(leaving(['ショコラ', 'ゼウス', 'ココット'])) == 1
-    assert len(leaving(['ショコラ', 'ゼウス', 'ココット', 'グレイ'])) == 2       # one more, and two may go
+    mem = {'chapter': 8, 'captured': ['おかざき'], 'gold': 5000, '_records': []}
+    world(mem)['garrison'] = {'おかざき': ['ショコラ', 'ゼウス', 'ココット']}
+    first, second = [{**o, 'step': f'I:{n}'} for n, o in replan.interim_candidates(mem).items()
+                     if o['source'] == 'おかざき']
+    # Both are planned: one that has to wait does not take the other's turn.
+    assert orders._ready(first, mem) and orders._ready(second, mem)
+    world(mem)['garrison']['おかざき'].remove(first['general'])
+    assert not orders._ready(second, mem)
+    assert not rta_chart.last_beside_kept(mem, {**second, 'roster_probe': True})
+    assert not rta_chart.last_beside_kept(mem, {**second, 'general': p.NAME, 'purpose': 'move'})
+    world(mem)['garrison']['おかざき'].remove('ショコラ')
+    assert not rta_chart.last_beside_kept(mem, second)          # nobody kept: it may be emptied
 
 
 def test_the_hiring_goal_grows_by_their_number(monkeypatch):
