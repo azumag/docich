@@ -803,6 +803,7 @@ def _rewrite_unheld_kit(mem, order, card, inventory):
     from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
     if (not (mem.get('card_miss') or {}).get(f"{order['step']}:{card}")
             or inventory['remaining'] == 0 or not _card_panel_complete(inventory)
+            or not rta_chart.rule_order(order)      # ``_bare`` keeps the good cards from the others
             or chart.is_boss_castle(order.get('target'))):
         return False
     held = {row['card']: row['stock'] for row in inventory['rows'] if row['stock'] > 0}

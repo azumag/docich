@@ -51,6 +51,7 @@ def test_the_kit_is_written_from_the_list_on_screen(monkeypatch):
     (_order(), 4, {'more_below': True}),                  # rows are hidden
     (_order(cards=('グリンボー', 'エンジェリン')), 2, {}),    # part of it is there
     (_order(target='ボス'), 4, {}),
+    (_order(note='暫定: ゼウスでビクトリアを攻撃'), 4, {}),   # a side order leaves the good cards
 ])
 def test_otherwise_it_stays_as_written(monkeypatch, order, looks, panel):
     mem, _, seen = _sortie(monkeypatch, order, looks, **panel)

@@ -583,6 +583,11 @@ def hands_off(mem, order) -> bool:
 
 # -- orders ----------------------------------------------------------------
 
+def rule_order(order) -> bool:
+    """Whether a chart rule wrote this order, not the mechanical plan."""
+    return re.match(r'チャート\d+-', str(order.get('note') or '')) is not None
+
+
 def fixed_kit(mem, order) -> bool:
     """Whether this order carries exactly the cards written in it.
 
@@ -592,7 +597,7 @@ def fixed_kit(mem, order) -> bool:
     """
     if not active(mem):
         return False
-    return (re.match(r'チャート\d+-', str(order.get('note') or '')) is not None
+    return (rule_order(order)
             or bool(param(mem, 'bare', False)) and not chart.is_boss_castle(order.get('target')))
 
 
@@ -730,7 +735,7 @@ def _castle_kit(mem, cards, general, target=None):
 
 def kit_from(mem, order, general, stock) -> list:
     """What this castle order carries when ``stock`` is all there is."""
-    return _castle_kit({**mem, 'card_stock': dict(stock)}, tuple(order.get('cards') or ()),
+    return _castle_kit({**mem, 'card_stock': dict(stock), 'card_bought_unseen': {}}, tuple(order.get('cards') or ()),
                        general, order.get('target'))
 
 
