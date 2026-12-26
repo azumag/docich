@@ -102,3 +102,11 @@ def test_a_long_march_on_a_king_keeps_two_guards_beside_the_hero(tick, count):
     garrison = {**ALONE, 'ビクトリア': ['どうし', 'ゼウス', 'ラズベリー']}
     assert replan._boss_wave_in_flight(mem, '四季王城(北東)') == 0
     assert len(rta_chart._king_wave(mem, garrison)) == count
+
+
+def test_armies_on_the_road_are_no_deadlock(monkeypatch):
+    mem = _mem()
+    assert orders.boss_only_phase(mem)
+    assert not orders.boss_sole_starved(mem)
+    monkeypatch.setattr(rta_chart, 'marches', lambda mem: {})
+    assert orders.boss_sole_starved(mem)

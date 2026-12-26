@@ -13082,6 +13082,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2369-speedrun-king-panel-guards",
             "hanjuku-chart-v2370-speedrun-king-first-panel",
             "hanjuku-chart-v2371-speedrun-king-first-command",
+            "hanjuku-chart-v2372-speedrun-sole-clock",
             "hanjuku-chart-v2176-recall-arrival-read",
             "hanjuku-chart-v2175-zero-power-skills",
             "hanjuku-chart-v2159-dark-eggman-melee",
