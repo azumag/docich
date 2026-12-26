@@ -577,7 +577,8 @@ def arrivals_unread(mem, castle) -> int:
             sent = sent if type(sent) is int else -1
             if sent >= last.get(order['general'], (-1, None))[0]:
                 last[order['general']] = (sent, order.get('target'))
-    return sum(target == castle for _sent, target in last.values())
+    read = (world.get('garrison_tick') or {}).get(castle)
+    return sum(target == castle and (type(read) is not int or sent > read) for sent, target in last.values())
 
 
 def _toward_kings(mem, order) -> bool:
@@ -1270,7 +1271,7 @@ def hidden_army(mem):
 KING_WAVE = 3           # armies on the road to one king at once
 
 
-def _king_wave(mem, garrison) -> list:
+def _king_wave(mem, garrison, beside_hero=2) -> list:
     """Every spare general marches on the kings, up to three on each.
 
     The mechanical plan has one order per king, so the armies arrived one by
@@ -1289,7 +1290,7 @@ def _king_wave(mem, garrison) -> list:
         here = [n for n in names or () if n not in away]
         if len(set(here)) != len(here):
             continue
-        spare = len(here) - (3 if chart.HERO in here else 1)
+        spare = len(here) - (1 + beside_hero if chart.HERO in here else 1)
         ranked = orders._order_hero_alternatives(
             {'target': kings[0], 'source': castle, 'purpose': 'attack'}, mem, here)
         if spare > 0 and ranked:
@@ -1304,6 +1305,9 @@ def _king_wave(mem, garrison) -> list:
             heading[site] += 1
             wave.append({'general': general, 'source': castle, 'target': site, 'cards': cards,
                          'after': None, 'purpose': 'attack', 'note': f'暫定: {general}で{site}へ波状攻撃'})
+    if not wave and beside_hero > 1 and not any(replan._boss_wave_in_flight(mem, site) for site in kings):
+        # Nobody else can go and nobody is on the way: one guard beside him will do.
+        return _king_wave(mem, garrison, 1)
     return wave
 
 
