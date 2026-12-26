@@ -692,7 +692,7 @@ def _corridor_forward_moves(mem, owned, garrison, busy, road_next, nearest_first
         receipt_probe = None
         if ((donor in routes.roster_read_due(mem)
                 or _status_resident_unlisted(mem, donor)
-                or routes.arrival_probe_due(mem, donor))
+                or routes.arrival_probe_due(mem, donor, cooldown=True))
                 and not roster_probe_blocked(mem, donor)):
             # Somebody was sent or recalled there, whatever the cached roster
             # says. The destination list is the only receipt, and a relay move

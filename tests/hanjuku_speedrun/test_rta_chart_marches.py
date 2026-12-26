@@ -67,7 +67,7 @@ def test_the_ninth_boss_phase_only_moves_generals_towards_its_gate():
     assert len([o for o in orders if (o['source'], o['target']) == ('シマウ', 'カラ')]) == 3
 
 
-@pytest.mark.parametrize('residents', [[], ['バラクーダ'], None])
+@pytest.mark.parametrize('residents', [[], ['バラクーダ'], ['バラクーダ', 'ライ麦'], None])
 def test_a_chapter_nine_arrival_receipt_precedes_relay_moves_in_the_boss_phase(residents):
     """g1874 2026-12-27: アンディーブ's オオキク→ナッテ move hit its limit unread.
 
@@ -110,6 +110,36 @@ def test_a_chapter_nine_arrival_receipt_precedes_relay_moves_in_the_boss_phase(r
                     if o.get('purpose') == 'move' and o.get('source') == 'オオキク'
                     and o.get('target') == 'ナッテ' and str(o.get('note') or '').startswith('チャート9-relay'))
     assert boss_at < receipt_at < relay_at
+
+
+def test_a_chapter_nine_arrival_receipt_is_not_reminted_inside_the_probe_cooldown():
+    """A partial/interrupted read must not make every replan mint the same receipt."""
+    road = chart.corridor(9)
+    step = 'I:c9:オオキク>ナッテ:12'
+    garrison = {castle: [] for castle in road}
+    garrison['イデ！'] = ['カシス', 'ヴィーナス', 'ジェラート']
+    garrison['オオキク'] = ['フェットチーネ', 'マーマレード']
+    garrison['ナッテ'] = []
+    mem = memory(chapter=9, tick=5000, month='7-6', rta_boss_open=9, rta_shopped=9,
+                 captured=list(road[1:]),
+                 world={'sorties': {step: {
+                     'general': 'アンディーブ', 'source': 'オオキク', 'target': 'ナッテ',
+                     'purpose': 'move', 'status': 'en_route', 'tick': 4600}},
+                     'launched_orders': {step: {
+                         'general': 'アンディーブ', 'source': 'オオキク', 'target': 'ナッテ',
+                         'purpose': 'move'}},
+                     'garrison': garrison},
+                 plan={'orders': {step: 'launched'}},
+                 arrival_probe_tick={'ナッテ': 4950})
+    assert not routes.arrival_probe_due(mem, 'ナッテ', cooldown=True)
+    chart.set_boss_cell(9, (674, 285))
+    try:
+        with chart.map_context(mem):
+            out = list(replan.interim_candidates(mem).values())
+    finally:
+        chart.set_boss_cell(9, None)
+    assert not any(o.get('source') == 'ナッテ' and o.get('roster_probe') is True
+                   for o in out)
 
 
 def test_the_boss_is_marched_on_from_the_gates_and_the_others_move_up_to_them():

@@ -1847,6 +1847,7 @@ read-only probe は機械計画の後尾に残っていた。
   `arrival_receipt` を使う。
 - `_corridor_forward_moves` は、行先の cached roster が未読・空・非空のどれでも、
   移送/帰還の receipt が要る城には read-only probe を出す。非空の cached roster だけを見て
-  relay move へ委ねない。機械計画への採用時も `arrival_receipt` を保持する。
+  relay move へ委ねない。機械計画への採用時も `arrival_receipt` を保持する。到着確認 probe の
+  冷却中は同じ receipt を毎観測 mint し直さない。
 - overdue 後の行軍記録は従来どおり `unread_dispatches` が receipt probe の根拠にする。
   今回は `roster_read_due` への二重登録や retire 遅延は入れない。
