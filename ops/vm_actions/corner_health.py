@@ -569,8 +569,8 @@ DEADLINE_INCIDENT_KEYS = frozenset({
     "curr_piece_count", "prev_pieces", "curr_pieces", "pieces_truncated",
     "skipped_unusable_records", "decision_had_safety_override",
     "decision_risk_top_y_after_drop", "decision_top_y_after_drop",
-    "decision_motion_margin", "settle_fast_drop", "settle_awake",
-    "settle_max_speed", "merge_opportunity_outcome",
+    "decision_motion_margin", "decision_wall_hang_top_y", "settle_fast_drop",
+    "settle_awake", "settle_max_speed", "merge_opportunity_outcome",
 })
 DEADLINE_ESTIMATE_KEYS = frozenset({
     "x", "landing_y", "top_y", "contact_gap", "target_x", "target_y",
@@ -717,7 +717,7 @@ def _deadline_incident_render_one(incident):
     elif "decision_had_safety_override" in incident:
         return ""
     for key in ("decision_risk_top_y_after_drop", "decision_top_y_after_drop",
-                "decision_motion_margin", "settle_max_speed"):
+                "decision_motion_margin", "decision_wall_hang_top_y", "settle_max_speed"):
         number = _deadline_number(incident.get(key), 1000.0)
         if number is not None:
             out[key] = number
