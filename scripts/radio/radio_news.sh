@@ -1,4 +1,5 @@
 # broadcast/radio_news.sh - ニュース取得・フィルタ・再生
+_RADIO_DOCICH_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
 
 # --- AIスパム判定 ---
@@ -114,7 +115,8 @@ _filter_unread_news_blocks() {
 	cat >"$news_tmp"
 	python3 - "$PAST_NEWS_READ" "$PAST_NEWS_READ_KEYS" "$PAST_NEWS_TOPIC_KEYS" "$PAST_NEWS_URL_HASHES" "$news_tmp" \
 		"${TMP_HISTORY_DIR:-tmp/history}/.past_jiji_titles.txt" \
-		"${TMP_HISTORY_DIR:-tmp/history}/.past_jiji_keys.txt" "${PAST_JIJI_URL_HASHES:-}" <<'PY'
+		"${TMP_HISTORY_DIR:-tmp/history}/.past_jiji_keys.txt" "${PAST_JIJI_URL_HASHES:-}" \
+		"$_RADIO_DOCICH_ROOT" <<'PY'
 import hashlib
 import json
 import os
@@ -127,6 +129,7 @@ try:
     import importlib.util
     _cand = None
     for _p in [
+        os.path.join(sys.argv[9], "lib", "sports_filter.py"),
         os.path.join("lib", "sports_filter.py"),
         os.path.join(os.environ.get("ELOOP_LIB_DIR", ""), "lib/sports_filter.py"),
         "games/soviet_now/lib/sports_filter.py",
@@ -150,6 +153,7 @@ try:
     import importlib.util
     _topic_cand = None
     for _p in [
+        os.path.join(sys.argv[9], "lib", "news_topic_filter.py"),
         os.path.join("lib", "news_topic_filter.py"),
         os.path.join(os.environ.get("ELOOP_LIB_DIR", ""), "lib/news_topic_filter.py"),
         "games/soviet_now/lib/news_topic_filter.py",
@@ -170,9 +174,12 @@ except Exception:
     raise
 
 try:
-    _news_filter_dir = os.path.join(os.environ.get("ELOOP_LIB_DIR", ""), "lib")
-    if _news_filter_dir and os.path.isdir(_news_filter_dir) and _news_filter_dir not in sys.path:
-        sys.path.insert(0, _news_filter_dir)
+    for _news_filter_dir in [
+        os.path.join(os.environ.get("ELOOP_LIB_DIR", ""), "lib"),
+        os.path.join(sys.argv[9], "lib"),
+    ]:
+        if _news_filter_dir and os.path.isdir(_news_filter_dir) and _news_filter_dir not in sys.path:
+            sys.path.insert(0, _news_filter_dir)
     from news_filter import event_dedup_enabled, event_tokens, generic_tokens, same_event
 except Exception:
     def event_dedup_enabled() -> bool:

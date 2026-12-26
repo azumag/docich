@@ -33,6 +33,17 @@ RADIO_FILE_NAMES = [
     "news_material.py",
 ]
 RADIO_SHELL_NAMES = [name for name in RADIO_FILE_NAMES if name.endswith(".sh")]
+RADIO_CANONICAL_LIB_NAMES = [
+    "sports_filter.py",
+    "news_topic_filter.py",
+    "news_filter.py",
+    "news_priority.py",
+    "fetch_google_headlines.py",
+    "jiji_breaking_archive.py",
+    "radio_theme_history.py",
+    "radio_parser.py",
+    "radio_mixed_language.py",
+]
 
 
 def write_executable(path: Path, text: str) -> None:
@@ -81,6 +92,8 @@ def make_fake_docich(tmp_path: Path) -> Path:
     lib_dir = docich / "lib"
     lib_dir.mkdir(parents=True, exist_ok=True)
     shutil.copy2(POLL_WAIT, lib_dir / "poll_wait.sh")
+    for name in RADIO_CANONICAL_LIB_NAMES:
+        shutil.copy2(REPO_ROOT / "lib" / name, lib_dir / name)
 
     write_executable(
         docich / "scripts" / "audio" / "say_enqueue.sh",
@@ -228,7 +241,11 @@ def test_migrated_radio_files_pass_syntax_checks_and_exec_bits(tmp_path: Path) -
     cache_dir = tmp_path / "pycache"
     env = clean_env(PYTHONPYCACHEPREFIX=str(cache_dir))
     res = subprocess.run(
-        ["python3", "-m", "py_compile", str(RADIO_SCRIPTS_DIR / "fetch_radio_grounding.py")],
+        [
+            "python3", "-m", "py_compile",
+            str(RADIO_SCRIPTS_DIR / "fetch_radio_grounding.py"),
+            *[str(REPO_ROOT / "lib" / name) for name in RADIO_CANONICAL_LIB_NAMES],
+        ],
         env=env,
         capture_output=True,
         text=True,
@@ -247,7 +264,10 @@ def test_migrated_radio_files_pass_syntax_checks_and_exec_bits(tmp_path: Path) -
 def test_radio_libs_derive_docich_root_from_own_location_without_export(tmp_path: Path) -> None:
     docich = make_fake_docich(tmp_path)
     stale = tmp_path / "stale"
-    for name in ("radio_state.sh", "radio_corners.sh", "radio_factcheck.sh", "radio_themes.sh"):
+    for name in (
+        "radio_state.sh", "radio_corners.sh", "radio_factcheck.sh", "radio_themes.sh",
+        "radio_news.sh", "radio_news_priority.sh", "radio_persona.sh",
+    ):
         script = docich / "scripts" / "radio" / name
         res = run_bash(
             'source "$1"; printf "%s\n" "$_RADIO_DOCICH_ROOT"; env',
@@ -309,8 +329,79 @@ def test_radio_scripts_have_no_legacy_say_or_grounding_paths() -> None:
         assert shell_texts[name].count('"$_RADIO_DOCICH_ROOT/scripts/radio/fetch_radio_grounding.py"') == 1
     assert "pgrep -fc 'say_enqueue.sh'" in state
 
+    corners = shell_texts["radio_corners.sh"]
+    assert '"$_RADIO_DOCICH_ROOT/lib/news_filter.py"' in corners
+    assert corners.count('"$_RADIO_DOCICH_ROOT/lib/jiji_breaking_archive.py"') == 1
+    assert '_append_jiji_breaking_archive' in corners
+    assert corners.count('"$_RADIO_DOCICH_ROOT/lib/fetch_google_headlines.py"') == 1
+    assert '_fetch_google_headlines' in corners
+    assert '"$ELOOP_LIB_DIR/lib/news_filter.py"' not in corners
+    assert '"$ELOOP_LIB_DIR/lib/fetch_google_headlines.py"' not in corners
+    assert '"$ELOOP_LIB_DIR/lib/jiji_breaking_archive.py"' not in corners
+    assert '"$ELOOP_LIB_DIR/lib/radio_theme_history.py"' not in shell_texts["radio_themes.sh"]
+    assert '"$ELOOP_LIB_DIR/lib/radio_theme_history.py"' not in shell_texts["radio_persona.sh"]
+    assert '"$_RADIO_DOCICH_ROOT/lib/news_priority.py"' in shell_texts["radio_news_priority.sh"]
+    engine = shell_texts["radio_engine.sh"]
+    assert '"$_RADIO_ENGINE_DOCICH_ROOT/lib/radio_parser.py"' in engine
+    assert 'printf \'%s/lib/radio_mixed_language.py\' "$_RADIO_ENGINE_DOCICH_ROOT"' in engine
+    assert '"${ELOOP_LIB_DIR:-.}/lib/radio_parser.py"' not in engine
+    assert '"$root"' not in engine[engine.index("_radio_mixed_language_helper()"):engine.index("_radio_mixed_language_spans()")]
 
-def test_news_priority_and_mixed_language_fallback_use_soren_root_then_pwd(tmp_path: Path) -> None:
+
+def test_filter_unread_news_loads_canonical_docich_helpers(tmp_path: Path) -> None:
+    docich = make_fake_docich(tmp_path)
+    caller = make_caller(tmp_path)
+    marker = tmp_path / "helper-marker"
+    history = caller / "tmp" / "history"
+    history.mkdir(parents=True)
+    for name in ("read", "keys", "topics", "urls", "jiji-urls"):
+        (tmp_path / name).write_text("", encoding="utf-8")
+
+    def write_helper(name: str, tag: str, body: str) -> None:
+        (docich / "lib" / name).write_text(
+            "import os\n"
+            f"open(os.environ['PR13_MARKER'], 'a', encoding='utf-8').write({tag!r} + '\\n')\n"
+            + body,
+            encoding="utf-8",
+        )
+
+    write_helper("sports_filter.py", "sports", "def is_sports_title(title):\n    return False\n")
+    write_helper(
+        "news_topic_filter.py", "topic",
+        "def is_low_value_news_title(title):\n    return False\n"
+        "def is_public_interest_news_title(title):\n    return True\n"
+        "def is_uncontextualized_tragedy(title, body=''):\n    return False\n",
+    )
+    write_helper(
+        "news_filter.py", "filter",
+        "def event_dedup_enabled():\n    return False\n"
+        "def event_tokens(title):\n    return set()\n"
+        "def generic_tokens(titles):\n    return frozenset()\n"
+        "def same_event(a, b, generic=frozenset()):\n    return False\n",
+    )
+
+    script = """
+source "$1"
+PAST_NEWS_READ="$2/read"
+PAST_NEWS_READ_KEYS="$2/keys"
+PAST_NEWS_TOPIC_KEYS="$2/topics"
+PAST_NEWS_URL_HASHES="$2/urls"
+PAST_JIJI_URL_HASHES="$2/jiji-urls"
+TMP_HISTORY_DIR=tmp/history
+printf '' | _filter_unread_news_blocks
+"""
+    res = run_bash(
+        script,
+        docich / "scripts" / "radio" / "radio_news.sh",
+        tmp_path,
+        cwd=caller,
+        env=clean_env(PR13_MARKER=str(marker), ELOOP_LIB_DIR=str(tmp_path / "missing-soren")),
+    )
+    assert res.returncode == 0, res.stderr
+    assert marker.read_text(encoding="utf-8").splitlines() == ["sports", "topic", "filter"]
+
+
+def test_news_priority_and_mixed_language_use_docich_regardless_of_soren_root(tmp_path: Path) -> None:
     docich = make_fake_docich(tmp_path)
     soren = make_fake_soren(tmp_path)
     caller = make_caller(tmp_path)
@@ -342,7 +433,8 @@ printf 'pick_rc=%s\nhelper=%s\n' "$pick_rc" "$helper"
 
     def run_case(mode: str, root: Path, tag: str) -> None:
         write_python_recorder(root / "lib" / "news_priority.py", tag)
-        (root / "lib" / "radio_mixed_language.py").write_text("# fixture\n", encoding="utf-8")
+        write_python_recorder(docich / "lib" / "news_priority.py", f"DOCICH-{tag}")
+        (root / "lib" / "radio_mixed_language.py").write_text("# decoy\n", encoding="utf-8")
         py_log = tmp_path / f"py-{tag}.log"
         res = run_bash(
             script,
@@ -357,19 +449,19 @@ printf 'pick_rc=%s\nhelper=%s\n' "$pick_rc" "$helper"
         assert res.returncode == 0, res.stderr
         lines = dict(line.split("=", 1) for line in res.stdout.strip().splitlines())
         assert lines["pick_rc"] == "0"
-        assert os.path.realpath(lines["helper"]) == os.path.realpath(root / "lib" / "radio_mixed_language.py")
+        assert os.path.realpath(lines["helper"]) == os.path.realpath(docich / "lib" / "radio_mixed_language.py")
         log_text = py_log.read_text(encoding="utf-8")
-        assert tag in log_text
+        assert f"DOCICH-{tag}" in log_text
+        assert tag not in log_text.replace(f"DOCICH-{tag}", "")
         assert "WRONG" not in log_text
 
     run_case("soren", soren, "SOREN")
 
     fallback = tmp_path / "fallback"
     fallback.mkdir()
-    # In the PWD fallback case the Python subprocess must run with the fallback
-    # directory itself as cwd; the positional root therefore is the same tree.
     write_python_recorder(fallback / "lib" / "news_priority.py", "FALLBACK")
-    (fallback / "lib" / "radio_mixed_language.py").write_text("# fixture\n", encoding="utf-8")
+    write_python_recorder(docich / "lib" / "news_priority.py", "DOCICH-FALLBACK")
+    (fallback / "lib" / "radio_mixed_language.py").write_text("# decoy\n", encoding="utf-8")
     py_log = tmp_path / "py-FALLBACK.log"
     res = run_bash(
         script,
@@ -384,9 +476,11 @@ printf 'pick_rc=%s\nhelper=%s\n' "$pick_rc" "$helper"
     assert res.returncode == 0, res.stderr
     lines = dict(line.split("=", 1) for line in res.stdout.strip().splitlines())
     assert lines["pick_rc"] == "0"
-    assert os.path.realpath(lines["helper"]) == os.path.realpath(fallback / "lib" / "radio_mixed_language.py")
-    assert "FALLBACK" in py_log.read_text(encoding="utf-8")
-    assert "WRONG" not in py_log.read_text(encoding="utf-8")
+    assert os.path.realpath(lines["helper"]) == os.path.realpath(docich / "lib" / "radio_mixed_language.py")
+    fallback_log = py_log.read_text(encoding="utf-8")
+    assert "DOCICH-FALLBACK" in fallback_log
+    assert "FALLBACK" not in fallback_log.replace("DOCICH-FALLBACK", "")
+    assert "WRONG" not in fallback_log
 
     custom = tmp_path / "custom"
     custom.mkdir()

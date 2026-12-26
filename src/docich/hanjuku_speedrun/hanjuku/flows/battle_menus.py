@@ -1925,6 +1925,9 @@ def _survival_card_list(screen, mem, cur, flow, names):
     if not eligible:
         return _card_gate_close(mem, cur, names)
     card = _card_gate_choice(mem, cur, eligible, names)
+    if card is None:
+        # Only エンジェリン is listed and the boss has not hurt us: it is kept.
+        return _card_gate_close(mem, cur, names)
     move = _menu_move_batch(screen, card, _battle_menu_to(screen, card))
     if move != 'here':
         if flow['list_ticks'] > CARD_LIST_CURSOR_LIMIT:

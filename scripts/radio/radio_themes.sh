@@ -40,14 +40,14 @@ PY
 }
 
 _radio_theme_key_from_body() {
-	python3 "$ELOOP_LIB_DIR/lib/radio_theme_history.py" key --body="$1"
+	python3 "$_RADIO_DOCICH_ROOT/lib/radio_theme_history.py" key --body="$1"
 }
 
 _radio_theme_recent_match_mode() {
 	local theme_body="$1"
 	local history_bodies_file="${2:-$PAST_RADIO_THEME_BODIES}"
 	local history_keys_file="${3:-$PAST_RADIO_THEME_KEYS}"
-	python3 "$ELOOP_LIB_DIR/lib/radio_theme_history.py" match --body="$theme_body" \
+	python3 "$_RADIO_DOCICH_ROOT/lib/radio_theme_history.py" match --body="$theme_body" \
 		--catalog "$ELOOP_LIB_DIR/data/radio_themes.txt" \
 		--bodies "$history_bodies_file" --keys "$history_keys_file" \
 		--keep "${PAST_RADIO_THEME_HISTORY_KEEP:-400}"
@@ -75,7 +75,7 @@ _pick_radio_theme() {
 	# One catalog process and one matching process, not one fork per candidate.
 	while IFS= read -r _line; do
 		[ -n "$_line" ] && themes+=("$_line")
-	done < <(python3 "$ELOOP_LIB_DIR/lib/radio_theme_history.py" catalog \
+	done < <(python3 "$_RADIO_DOCICH_ROOT/lib/radio_theme_history.py" catalog \
 		--catalog "$theme_file" --category "$filter_category")
 	if [ ${#themes[@]} -eq 0 ]; then
 		used_default_fallback=true
@@ -91,7 +91,7 @@ _pick_radio_theme() {
 	local t
 	while IFS= read -r t; do
 		[ -n "$t" ] && available_themes+=("$t")
-	done < <(printf '%s\n' "${themes[@]}" | python3 "$ELOOP_LIB_DIR/lib/radio_theme_history.py" available \
+	done < <(printf '%s\n' "${themes[@]}" | python3 "$_RADIO_DOCICH_ROOT/lib/radio_theme_history.py" available \
 		--catalog "$theme_file" --bodies "$past_theme_bodies_file" --keys "$past_themes_file" \
 		--keep "${PAST_RADIO_THEME_HISTORY_KEEP:-400}")
 	if [ ${#available_themes[@]} -eq 0 ]; then
@@ -99,7 +99,7 @@ _pick_radio_theme() {
 		# Retain all categories' history and only reuse the least recent matches.
 		while IFS= read -r t; do
 			[ -n "$t" ] && available_themes+=("$t")
-		done < <(printf '%s\n' "${themes[@]}" | python3 "$ELOOP_LIB_DIR/lib/radio_theme_history.py" oldest \
+		done < <(printf '%s\n' "${themes[@]}" | python3 "$_RADIO_DOCICH_ROOT/lib/radio_theme_history.py" oldest \
 			--catalog "$theme_file" --bodies "$past_theme_bodies_file" --keys "$past_themes_file" \
 			--keep "${PAST_RADIO_THEME_HISTORY_KEEP:-400}")
 		[ ${#available_themes[@]} -gt 0 ] || return 1
