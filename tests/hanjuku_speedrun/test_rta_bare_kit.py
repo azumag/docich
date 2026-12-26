@@ -35,10 +35,11 @@ def test_the_opening_of_chapter_three_marches_with_spare_cards(arranged):
         assert rta_chart.fixed_kit(mem, out[name])
 
 
-def test_the_boss_cards_stay_and_moves_and_probes_carry_nothing(arranged):
+def test_the_boss_cards_stay_and_moves_and_list_reads_carry_nothing(arranged):
     _, out = arranged({'クースカン': 1, 'ゼンマイン': 1}, _side('アテナ', 'グリン'))
     assert out['アテナ']['cards'] == []
-    _, out = arranged(STOCK, _side('アテナ', 'グリン', source_probe=True), _side('アルテミス', HOME, purpose='move'))
+    _, out = arranged(STOCK, _side('アテナ', 'グリン', source_probe=True, roster_probe=True),
+                      _side('アルテミス', HOME, purpose='move'))
     assert out['アテナ']['cards'] == [] and out['アルテミス']['cards'] == []
 
 
