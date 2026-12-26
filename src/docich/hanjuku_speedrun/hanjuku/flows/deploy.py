@@ -778,6 +778,7 @@ def _drop_card(screen, mem, order, card, inventory):
     dropped = (list(wanted) if inventory['remaining'] == 0
                else [c for c in wanted if c == card])
     mem.setdefault('card_drop', {}).setdefault(order['step'], []).extend(dropped)
+    (mem.get('card_scroll') or {}).pop(order['step'], None)
     _clear_deploy_holds(mem, order)
     context = {**_deploy_context(order, mem),
                'deviation_reason': f'{card}を選べないため携行せずに出撃する'}
@@ -816,6 +817,7 @@ def _rewrite_unheld_kit(mem, order, card, inventory):
     _plan_region(mem).setdefault('card_override', {})[order['step']] = kit
     for name in wanted:
         (mem.get('card_miss') or {}).pop(f"{order['step']}:{name}", None)
+    (mem.get('card_scroll') or {}).pop(order['step'], None)
     _clear_deploy_holds(mem, order)
     _record(mem, 'card_kit_rewritten', **_deploy_context(order, mem),
             observed_metric={'planned': wanted, 'cards': kit, 'stock': held},
@@ -4430,6 +4432,7 @@ def deploy_step(screen: Screen, mem, *, frame=None):
                     inventory_evidence=inventory_evidence,
                     observed_metric=got,
                     reason='出撃確認で読み取った切り札が計画と一致したため承認を予定')
+            (mem.get('card_scroll') or {}).pop(order['step'], None)
             _flow(mem)['sortie_attempt'] = {'step': order['step'], 'target_seen': False,
                 **({'confirmation_tick': departure['departure_binding']['confirm_tick']}
                    if departure is not None else {})}

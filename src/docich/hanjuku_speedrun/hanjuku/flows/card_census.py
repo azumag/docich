@@ -63,11 +63,16 @@ FOREGROUND_KINDS = frozenset({'map', 'main_menu', 'field_card_list'})
 # 手順ではないので、同じ理由で永久ブロックの対象から外す。departure_miss は
 # 失敗回数の台帳、recall_verification は帰還結果の照合証拠であり、どちらも
 # 操作を所有しない。
+# card_scroll は注文ごとのスクロール回数 (flows.deploy) で、進行中の手順
+# ではない。札を選ばずに一覧を閉じると回数が残り、予約済みの全所持読みを
+# 章の終わりまで止める (g1874 2026-12-26 18:17:50 ゼウス→テラビル: ファバード
+# を5回送った後に card_dropped、3-7 は card_scroll 待ちのまま 3-8 で
+# card_census_overdue)。実際に出撃中の印は sortie_attempt などが持つ。
 BUSY_KEYS = (
     'sortie_attempt', 'departure_request', 'launch_probe',
     'recall', 'battle',
     'month_sub', 'month_exit', 'post_month_status', 'house', 'map_registration',
-    'general_jump', 'castle_jump', 'y_jump', 'card_scroll', 'boss_pursuit',
+    'general_jump', 'castle_jump', 'y_jump', 'boss_pursuit',
     'boss_stock_restart', 'boss_stock_cancelled', 'egg_recovery', 'arrival_status_probe',
     'camp_hp_probe',
 )
