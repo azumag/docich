@@ -757,9 +757,11 @@ def allowed(mem, source, target):
         if chart.is_boss_castle(target):
             return source not in BOSS_BLOCKED_SOURCES[chapter]
         return True
+    # A road carries a march both ways, whoever holds its end. g1874 2026-12-26
+    # 14:01-14:16: ヴィーナス and アテナ stood at ドンダム while イーピヨル, the castle
+    # they had come from, fell behind them, and nobody could be sent back.
     return (chapter != 3 or chart.is_boss_castle(target)
-            or (source, target) in legs(3)
-            or (target in _owned(mem) and (target, source) in legs(3)))
+            or (source, target) in legs(3) or (target, source) in legs(3))
 
 
 def transfer_allowed(mem, source, target):

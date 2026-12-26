@@ -1981,6 +1981,9 @@ def _redirect_blocked_sources(mem):
                     reason='出撃元と目標の間に自城があり行軍がそこに吸収されるため、その城を発射元にする')
 
 
+WALKING_LIMIT_FACTOR = 4    # observations a march may take while its own clock still runs
+
+
 def _relaunch_overdue_march(mem):
     """Settle a non-boss march that never arrived, the way the boss rule does.
 
@@ -2054,6 +2057,10 @@ def _relaunch_overdue_march(mem):
         if (chart.is_boss_castle(target) or type(sortie.get('tick')) is not int
                 or sortie.get('status') not in ('en_route', 'launched_unconfirmed')
                 or (now - sortie['tick'] < _arrival_limit(mem, sortie) and not road_defeat)):
+            continue
+        from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+        if (not road_defeat and rta_chart.still_walking(mem, sortie)
+                and now - sortie['tick'] < WALKING_LIMIT_FACTOR * _arrival_limit(mem, sortie)):
             continue
         en_route = sortie.get('status') == 'en_route'
         transition_sortie_status(sortie, SortieStatus.OVERDUE,

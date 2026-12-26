@@ -306,7 +306,7 @@ def test_rear_spare_can_return_along_chart_legs_to_reinforce_the_front():
     assert routes.allowed(mem, 'リグア', 'グリン')
     mem['captured'].remove('グリン')
     mem['lost'].append('グリン')
-    assert not routes.allowed(mem, 'リグア', 'グリン')
+    assert routes.allowed(mem, 'リグア', 'グリン')          # the same road back, to retake it (v2350)
     assert routes.path(mem, 'リグア', 'ドンダム', set(_world(mem)['garrison']) - {'グリン'}) is None
 
 

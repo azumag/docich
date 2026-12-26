@@ -238,6 +238,23 @@ def settle_defender(mem, general, castle):
                 reason='自城の防衛に勝った将軍はその城にいるため、行軍中の記録を終えて次の出撃に使う')
 
 
+def _stood_unread(mem, row):
+    """A defence nobody saw lost: the general reached the castle; read its list.
+
+    An egg monster's end is often not read, and such a win stays unclassified:
+    アテナ held ドンダム with 66 HP and stayed "marching" there, so nobody left
+    the castle again (g1874 2026-12-26 14:05). The fight proves the arrival, not
+    who is left, so the castle's own list decides that.
+    """
+    from docich.hanjuku_speedrun.hanjuku.strategy import orders
+    general, castle = row.get('ally'), row.get('castle')
+    hp = (row.get('observed_metric') or {}).get('ally_hp')
+    if (active(mem) and type(hp) is int and hp > 0 and general in marches(mem)
+            and castle in orders._owned(mem)):
+        mem['rta_marches'] = {g: march for g, march in marches(mem).items() if g != general}
+        mem.setdefault('roster_read_due', {})[castle] = int(mem.get('tick') or 0)
+
+
 def observe(mem, records):
     """Follow this observation's records: the month's end and arrivals."""
     _note_boss_appeared(mem)
@@ -248,6 +265,8 @@ def observe(mem, records):
             mem['rta_month_done_tick'] = int(mem.get('tick') or 0)
         elif kind == 'battle_result' and row.get('side') == 'defense' and row.get('outcome') == 'win':
             settle_defender(mem, row.get('ally'), row.get('castle'))
+        elif kind == 'battle_result' and row.get('side') == 'defense' and row.get('outcome') == 'unclassified':
+            _stood_unread(mem, row)
         if kind in ('attack_observed', 'field_encounter_observed', 'sortie_outcome') and row.get('general') in marches(mem):
             mem['rta_marches'] = {g: march for g, march in marches(mem).items() if g != row['general']}
 
@@ -348,6 +367,17 @@ def waiting(mem) -> bool:
     return type(count) is int and count >= QUIET_OBSERVATIONS
 
 
+def still_walking(mem, sortie) -> bool:
+    """The field clock has not yet run long enough for this march to arrive.
+
+    Battles and the month's menus stop the field: アルテミス was written off on
+    the way to リグア after 942 observations, of which about 90 had moved her
+    (g1874 2026-12-26 14:07:19).
+    """
+    march = marches(mem).get(sortie.get('general'))
+    return isinstance(march, dict) and march.get('target') == sortie.get('target') and march.get('due', 0) > 0
+
+
 def tick(mem):
     """One free-map observation: menus stop the field clock, so only these count."""
     if marches(mem):
@@ -377,6 +407,21 @@ def _gathers(mem, order) -> bool:
     return routes.staging_phase(mem) is not None and order.get('target') != chart.home_castle(chapter)
 
 
+def _march_ended(mem, castle) -> bool:
+    """A march on this castle has had its time, and the castle is ours.
+
+    Only its list shows who stands there; reading it clears the request, so it
+    is read once. g1874 2026-12-26 14:01-14:06: the read of ドンダム
+    waited for armies on other roads while two generals stood there idle.
+    """
+    from docich.hanjuku_speedrun.hanjuku.state.regions import world as _world
+    from docich.hanjuku_speedrun.hanjuku.strategy import orders, routes
+    return castle in orders._owned(mem) and castle in routes.roster_read_due(mem) and any(
+        isinstance(s, dict) and s.get('target') == castle and s.get('purpose') != 'house'
+        and s.get('status') == 'en_route' and s.get('general') not in marches(mem)
+        for s in (_world(mem).get('sorties') or {}).values())
+
+
 def hands_off(mem, order) -> bool:
     """Whether this menu work should wait for the armies already on the road."""
     if not marches(mem) or not isinstance(order, dict):
@@ -401,6 +446,8 @@ def hands_off(mem, order) -> bool:
         # The one list that shows who can march next never waits: chapter 5 had
         # the read planned and refused for 1400 observations, with one march
         # after another on the road and nobody known to follow them.
+        if order.get('roster_probe') is True and _march_ended(mem, order.get('source')):
+            return False
         return (param(mem, 'hold_checks', False)
                 and not (order.get('roster_probe') is True and order.get('source') is not None
                          and (order.get('source') == hidden_army(mem)
