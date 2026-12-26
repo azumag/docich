@@ -12943,6 +12943,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2358-speedrun-fallen-no-camp",
             "hanjuku-chart-v2359-speedrun-summon-progress",
             "hanjuku-chart-v2360-speedrun-unread-stock",
+            "hanjuku-chart-v2361-speedrun-ch4-hero-hub",
             "hanjuku-chart-v2176-recall-arrival-read",
             "hanjuku-chart-v2175-zero-power-skills",
             "hanjuku-chart-v2159-dark-eggman-melee",
