@@ -72,6 +72,7 @@ def test_an_ordinary_general_does_not_buy_a_fifth_pre_summon_draw_from_the_unmea
                  ally='クランベリー', ally_hp=43)
     mem['chapter'] = 8
     mem['battle'].update(castle='おかざき', start_ally_hp=51, start_enemy_hp=27,
+                         okunote_only_observed=True,
                          okunote_draws=judgment.OKUNOTE_REDRAW_LIMIT,
                          melee_holds=3)
     got = window(mem)
@@ -85,6 +86,7 @@ def test_the_draw_cap_does_not_close_the_measured_wall_window_or_protected_last_
                  ally='クランベリー', ally_hp=43)
     mem['chapter'] = 8
     mem['battle'].update(castle='おかざき', start_ally_hp=51, start_enemy_hp=27,
+                         okunote_only_observed=True,
                          okunote_draws=judgment.OKUNOTE_REDRAW_LIMIT,
                          melee_holds=3)
     assert window(mem)['reason'] == 'wall_hp_window'
