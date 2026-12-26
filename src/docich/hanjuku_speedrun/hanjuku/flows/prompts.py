@@ -101,6 +101,7 @@ DUEL_HERO_COMBAT = reference.general_strength('しゅじんこう')[1]
 DUEL_DECLINE_OPPONENT_COMBAT = DUEL_HERO_COMBAT
 DUEL_DECLINE_CHAPTER = 7       # owner 2026-12-17: 7話以降の果たし合いはすべて断る
 DUEL_GUARD_SETTLE = 3          # 未認識の果たし合い文面で yes_no 出現を待つ観測回数
+DUEL_GUARD_CONCERT_SETTLE = 12 # 果たし合いの導入は自動で進む複数頁のコンサート文面
 DUEL_GUARD_CHOICE_HOLD = 12    # 選択肢の手・文言の断片が見えるときに再観測で待つ上限
 DUEL_GUARD_FORCED_MAX = 4      # 同一テキスト画面での強制 down/a 送信上限
 DUEL_GUARD_POST_MOVE_SETTLE = 2   # down 送信後に同一 key のまま確認する空観測回数
@@ -899,7 +900,8 @@ def duel_guard_step(screen: Screen, mem, *, phase=None):
     post_move = (int(guard.get('post_move_observations') or 0)
                  if same and moved else 0)
     post_move_logged = bool(guard.get('post_move_logged')) if same else False
-    limit = DUEL_GUARD_CHOICE_HOLD if choice_suspect else DUEL_GUARD_SETTLE
+    limit = (DUEL_GUARD_CHOICE_HOLD if choice_suspect else
+             DUEL_GUARD_CONCERT_SETTLE if phase == 'concert' else DUEL_GUARD_SETTLE)
     if held <= limit or forced >= DUEL_GUARD_FORCED_MAX:
         guard.update(key=key, held=True, held_observations=held,
                      moved=moved, forced=forced,
