@@ -1281,8 +1281,7 @@ def _retreat_hidden_row_move(screen, flow):
         # is unread there, down cannot reveal a hidden row; treat it as
         # unavailable instead of wasting probes on a non-scrollable menu.
         return None
-    sha = getattr(screen, 'frame_sha256', None)
-    cursor = getattr(screen, 'menu_cursor', None)
+    sha, cursor = seen, screen.menu_cursor
     if (sha and flow.get('scrolls')
             and flow.get('scroll_frame') == sha
             and flow.get('scroll_cursor') == cursor):
@@ -1377,10 +1376,12 @@ def _hero_retreat_menu(screen, mem, cur):
             return None
     if 'たいきゃく' not in labels:
         hidden = _retreat_hidden_row_move(screen, flow)
+        if hidden == []:
+            return []       # one look per row, bounded by scroll_no_progress
         if hidden is not None:
             flow['menu_ticks'] = int(flow.get('menu_ticks') or 0) + 1
             if flow['menu_ticks'] <= 8:
-                return hidden if isinstance(hidden, list) else [hidden]
+                return [hidden]
         observed = {'labels': sorted(labels), 'cursor_y': screen.menu_cursor,
                     'scrolls': int(flow.get('scrolls') or 0),
                     'menu_ticks': int(flow.get('menu_ticks') or 0),
@@ -5598,7 +5599,7 @@ def egg_menu_escape(screen, mem):
         return None
     battle = mem.get('battle') if isinstance(mem.get('battle'), dict) else {}
     walk = battle.get('hero_retreat') or {}
-    if (walk.get('scroll_no_progress') == 1 and not walk.get('unavailable')
+    if (walk.get('scroll_no_progress') == 1 and not walk.get('unavailable') and not walk.get('exhausted')
             and walk.get('scroll_frame') == getattr(screen, 'frame_sha256', None)):
         return None     # one look for the last down on the way to たいきゃく
     ident = repr((battle.get('ally'), battle.get('enemy')))
