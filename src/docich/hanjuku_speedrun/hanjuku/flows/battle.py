@@ -82,6 +82,10 @@ def observe_entry_return(screen, mem):
             side=entry.get('side'), general=entry.get('general'), screen=screen.kind,
             resulting_event='unclassified_entry_closed',
             reason='戦闘未開始のまま管理画面へ戻ったため古い城情報を解除')
+    if entry.get('side') == 'defense' and entry.get('castle'):
+        # Announced, never fought: nobody stood there. The next enemy flag on
+        # that castle is the second evidence of its loss, not a first misread.
+        mem.setdefault('defense_unfought', {})[entry['castle']] = int(mem.get('tick') or 0)
     _forget_boss_entry(mem, entry.get('general'))
     _plan_region(mem)['attack'] = None
     mem.pop('battle_seen', None)

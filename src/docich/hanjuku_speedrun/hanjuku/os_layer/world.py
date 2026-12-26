@@ -555,7 +555,14 @@ def _confirmed_flags(mem, flags):
         if previous is None or previous == owner:
             confirmed[castle] = owner
             continue
-        if pending.get(castle) == owner:
+        entered = (mem.get('defense_unfought') or {}).get(castle)
+        walked_in = (owner == 'enemy' and type(entered) is int
+                     and 0 <= int(mem.get('tick') or 0) - entered < WORLD_FLAG_TRUST)
+        if walked_in:
+            # g1874 2026-12-26 13:36: スペランザ fell without a fight, its enemy
+            # flag was read once and the castle stayed ours in the books.
+            mem['defense_unfought'].pop(castle)
+        if walked_in or pending.get(castle) == owner:
             confirmed[castle] = owner            # the same disagreement again
         else:
             still_pending[castle] = owner
