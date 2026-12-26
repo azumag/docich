@@ -3104,12 +3104,16 @@ def _egg_lost_lethal_card(mem, cur, enemy_hp, enemy_name=None):
             or not retreat_allowed_general(cur.get('ally'))
             or _boss_battle(cur)):
         return None
+    if (cur.get('enemy'), cur.get('ally'), cur.get('start_ally_hp'),
+            cur.get('start_enemy_hp'), cur.get('step')) == ('だいじん', 'どうし', 90, 90, None):
+        return None
     from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
     if not rta_chart.enabled():
         return None
     if enemy_name is not None and enemy_name != cur.get('enemy'):
         return None
-    cards = list(_carried_cards_for_reopen(mem, cur) or ())
+    cards = _summon_card_open_candidates(
+        cur, list(_carried_cards_for_reopen(mem, cur) or ()))
     if not cards:
         return None
     # The egg battle flag can stay latched on the first general panel after
@@ -3448,12 +3452,12 @@ def battle_menu_step(screen: Screen, mem):
     # 失敗するより、そのまま こうげき / おくのて の判断へ進める。
     enemy_rows_now = [r for r in getattr(screen, 'egg_rows', ()) or ()
                       if getattr(r, 'side', None) == 'enemy']
-    screen_hp = (enemy_rows_now[0].hp if len(enemy_rows_now) == 1
-                 and type(enemy_rows_now[0].hp) is int else cur.get('enemy_hp'))
-    screen_name = (enemy_rows_now[0].name if len(enemy_rows_now) == 1
-                   and isinstance(enemy_rows_now[0].name, str) else None)
-    lethal = (None if _boss_battle(cur)
-              else _egg_lost_lethal_card(mem, cur, screen_hp, screen_name))
+    lethal = None
+    if len(enemy_rows_now) == 1 and type(enemy_rows_now[0].hp) is int:
+        screen_name = getattr(enemy_rows_now[0], 'name', None)
+        boss = _boss_battle(cur) or _summon_boss_fight(mem, cur, enemy_rows_now)
+        lethal = (None if boss
+                  else _egg_lost_lethal_card(mem, cur, enemy_rows_now[0].hp, screen_name))
     if (not flow and _card_usable_here(cur) and 'きりふだ' in screen.text
             and (cur.get('egg_battle') or lethal)):
         rare = None if lethal else (_available_rare_tactic(mem, cur)

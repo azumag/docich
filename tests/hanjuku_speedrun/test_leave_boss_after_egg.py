@@ -290,6 +290,11 @@ def test_lethal_card_hp_boundaries_and_mock_battle():
     mock = {**cur, 'enemy': 'だいじん', 'ally': 'どうし',
             'start_ally_hp': 90, 'start_enemy_hp': 90, 'step': None}
     assert retreat.note_egg_lost_retreat(mock, [type('Row', (), {'hp': 60})()]) is False
+    assert battle_menus._egg_lost_lethal_card(mem, mock, 60, 'だいじん') is None
+    exhausted = {**cur, 'summon_card_open_counts': {'ミックミー': 2}}
+    assert battle_menus._egg_lost_lethal_card(mem, exhausted, 60, 'キャロット') is None
+    row.hp = 60
+    assert battle_menus._note_egg_lost_retreat(mem, exhausted, [row]) is True
 
 
 def test_battle_menu_opens_the_lethal_card_for_a_two_digit_enemy():
