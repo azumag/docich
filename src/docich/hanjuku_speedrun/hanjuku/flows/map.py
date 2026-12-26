@@ -137,7 +137,14 @@ def observe_sortie_transition(screen, mem, previous_kind=None):
         else:
             return
     if screen.kind == 'map_target':
-        if not order or order['step'] == attempt['step']:
+        # A confirmation replaces the attempt, so the picker a battle gave back
+        # is still the interrupted general's, whatever order became active in
+        # between (g1874 2026-12-26 12:58:32: ヘラ's order took ココット's picker
+        # and sent him to スペランザ instead of ドミノーラ).
+        given_back = (attempt.get('battle_interrupt') and attempt.get('interrupted')
+                      and (_plan_region(mem).get('orders') or {}).get(attempt['step']) == 'launched_unconfirmed'
+                      and _order_for_step(mem, attempt['step']) is not None)
+        if not order or order['step'] == attempt['step'] or given_back:
             step = attempt['step']
             if (_plan_region(mem).get('orders') or {}).get(step) == 'launched_unconfirmed':
                 _plan_region(mem)['active'] = step
