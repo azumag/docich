@@ -15,7 +15,7 @@ import time
 
 from docich.hanjuku_speedrun import hanjuku_chart as chart, hanjuku_chart_adjust as chart_adjust, hanjuku_reference as reference
 from docich.hanjuku_speedrun.hanjuku.decision_log import _record, _tally
-from docich.hanjuku_speedrun.hanjuku.os_layer.world import NAME, SORTIE_BUSY_TICKS, _en_route, _owned
+from docich.hanjuku_speedrun.hanjuku.os_layer.world import NAME, SORTIE_BUSY_TICKS, _en_route, _owned, march_arrival_limit
 from docich.hanjuku_speedrun.hanjuku.strategy import final_boss
 from docich.hanjuku_speedrun.hanjuku.strategy import routes
 from docich.hanjuku_speedrun.hanjuku.strategy import unreadable_card_block
@@ -2745,6 +2745,35 @@ def interim_candidates(mem, allow_sole=False) -> dict:
                     return c, MOVE_ANY_GENERAL
             except Exception:
                 pass
+        # A move order whose arrival is still unread after the busy window can
+        # age out to sortie_move_overdue_settled while boss waves keep picking
+        # a known staffed castle (g1874 2026-12-26: タピオカ's アブダレ→トウトウ
+        # move stayed unread because カバルッサ always had a spare; the move
+        # was settled overdue at 21:45:45, 1078 ticks after launch). Near the
+        # move's arrival limit, read the destination list before the next wave.
+        if allow_probe:
+            now = int(mem.get('tick') or 0)
+            urgent = []
+            for c in owned:
+                if c in prefer_not or not routes.arrival_probe_due(mem, c, cooldown=True):
+                    continue
+                for step, sortie in routes.unread_dispatches(mem, c):
+                    if sortie.get('status') != 'en_route':
+                        continue
+                    if ((_plan_region(mem).get('orders') or {}).get(step)
+                            != 'launched'):
+                        continue
+                    tick = sortie.get('tick')
+                    if type(tick) is not int:
+                        continue
+                    if (now - tick >= march_arrival_limit(mem, sortie)
+                            - SORTIE_BUSY_TICKS):
+                        urgent.append(c)
+                        break
+            if urgent:
+                boss = chart.boss_castle(chapter)
+                urgent.sort(key=lambda c: (c == home, _distance(chapter, c, boss), c))
+                return urgent[0], MOVE_ANY_GENERAL
         choices = []
         for c in owned:
             # ``next_order`` subtracts location-unknown generals before the
