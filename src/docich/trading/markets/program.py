@@ -489,24 +489,56 @@ class MarketCorner:
                         self.save(state)
                         return "expired"
                     if state["status"] != "active":
-                        # docich#7602: slot 取得直後のチェックでも同じ warmup 判定を
-                        # 使い、窓内の一時逆戻りは skip せず warming_up で再試行する。
-                        availability, availability_reason = self._prestart_availability(state, begin, end)
-                        if availability == "warming_up":
-                            return "warming_up"
-                        if availability != "ready":
-                            return self._mark_skipped(state, availability_reason)
-                        state.update(status="starting")
-                        if "previous_game" not in state:
-                            state["previous_game"] = self.current()
-                        self.save(state)
-                        result = self.coordinator.switch(self.view) if state["previous_game"] else self.coordinator.start(self.view)
-                        self.require(result)
-                        if self.current() != self.view:
-                            raise RuntimeError("market view is not canonical")
-                        state.update(status="active", started_at=self.clock(), heartbeat=self.clock())
-                        self.save(state)
-                        self.announce(state, "opening", opening_text(self.r.market, self.r.config))
+                        if recovery:
+                            # Crash recovery inside the start window: the state
+                            # was saved as "starting" and the process died before
+                            # "active" was reached.  The first switch may have
+                            # completed, partially run, or never started, and the
+                            # previous game may already be stopped — so a pre-start
+                            # outcome ("skipped_unavailable") no longer exists and
+                            # must never be written: finalizing as skipped without
+                            # restoring left the market view on screen and the
+                            # original game dead.  Decide from the canonical state:
+                            # already-active view is adopted, otherwise the switch
+                            # is finished now (coordinator transactions resume).
+                            current = self.current()
+                            if current != self.view:
+                                previous = state.get("previous_game")
+                                if current is not None and current != previous:
+                                    # The operator (or another corner) chose a
+                                    # different game while we were down.  Never
+                                    # pull it back; finalize through the restore
+                                    # path, which leaves other games untouched.
+                                    state.update(status="cancelling", outcome="cancelled_unavailable",
+                                                 unavailable_reason="operator_override", heartbeat=self.clock())
+                                    self.save(state)
+                                    return self.restore(state)
+                                result = self.coordinator.switch(self.view) if previous else self.coordinator.start(self.view)
+                                self.require(result)
+                                if self.current() != self.view:
+                                    raise RuntimeError("market view is not canonical")
+                            state.update(status="active", started_at=self.clock(), heartbeat=self.clock())
+                            self.save(state)
+                            self.announce(state, "opening", opening_text(self.r.market, self.r.config))
+                        else:
+                            # docich#7602: slot 取得直後のチェックでも同じ warmup 判定を
+                            # 使い、窓内の一時逆戻りは skip せず warming_up で再試行する。
+                            availability, availability_reason = self._prestart_availability(state, begin, end)
+                            if availability == "warming_up":
+                                return "warming_up"
+                            if availability != "ready":
+                                return self._mark_skipped(state, availability_reason)
+                            state.update(status="starting")
+                            if "previous_game" not in state:
+                                state["previous_game"] = self.current()
+                            self.save(state)
+                            result = self.coordinator.switch(self.view) if state["previous_game"] else self.coordinator.start(self.view)
+                            self.require(result)
+                            if self.current() != self.view:
+                                raise RuntimeError("market view is not canonical")
+                            state.update(status="active", started_at=self.clock(), heartbeat=self.clock())
+                            self.save(state)
+                            self.announce(state, "opening", opening_text(self.r.market, self.r.config))
                     frozen = self.r.book.report(begin) if self.r.market == "fx" else None
                     while self.clock() < state["ends_at"]:
                         available, availability_reason = self._availability_check(self.clock(), state)
@@ -538,6 +570,17 @@ class MarketCorner:
             except _DependencyUnavailable as exc:
                 return self._mark_skipped(state, exc.reason)
             except CornerWaitExpired:
+                if recovery:
+                    # The slot is contended (operator or another corner).  Do
+                    # NOT finalize as expired: the market view may already be
+                    # canonical from the pre-crash switch, and a terminal
+                    # expired state would abandon it on screen with the
+                    # original game dead.  Keep the recoverable status so the
+                    # next tick retries; once the slot frees, the in-slot
+                    # recovery branch restores and reports past ends_at.
+                    state["heartbeat"] = self.clock()
+                    self.save(state)
+                    return "recovery_wait_expired"
                 state.update(status="expired", heartbeat=0)
                 self.save(state)
                 return "expired"
