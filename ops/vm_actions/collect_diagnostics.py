@@ -13189,6 +13189,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2398-speedrun-duel-guard-concert",
             "hanjuku-chart-v2399-speedrun-duel-concert-settle40",
             "hanjuku-chart-v2400-speedrun-kept-eggs-hold",
+            "hanjuku-chart-v2401-speedrun-census-launch-latch",
             "hanjuku-chart-v2176-recall-arrival-read",
             "hanjuku-chart-v2175-zero-power-skills",
             "hanjuku-chart-v2159-dark-eggman-melee",
