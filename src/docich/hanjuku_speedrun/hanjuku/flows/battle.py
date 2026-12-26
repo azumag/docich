@@ -416,6 +416,27 @@ def _season_king_rows(screen):
     return allies[0], kings[0]
 
 
+def _king_entry_unread(mem, general):
+    """The entry of the one march of this general on a king, proved by the king's panel.
+
+    The first army at a king hears a stage scene, and its entry message was
+    gone in one unread page: g1874 2026-12-26 16:43 ピオーネ fought フォーリシア
+    without a record, so グリンボー stayed in hand while she attacked and fell.
+    Nobody but a king's castle shows a king.
+    """
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    if not rta_chart.enabled():
+        return None
+    castle = _boss_entry_cell(mem, general)
+    if castle not in chart.boss_sites(4):
+        return None
+    step, match, _sortie = _match_sortie_record(mem, castle, general)
+    if match != 'matched':
+        return None
+    return {'general': general, 'castle': castle, 'side': 'attack', 'step': step,
+            'entry_evidence': 'measured_boss_entry'}
+
+
 def observe_season_king_panel(screen, mem):
     """#3063: a 四季王 fight never shows the two-general panel battle_step reads.
 
@@ -467,6 +488,9 @@ def observe_season_king_panel(screen, mem):
     entry = _measured_boss_entry_context(mem, rows[0].name) if rows else None
     if entry is None and rows and rows[0].name == attack.get('general'):
         entry = attack
+    unread = None
+    if rows and not cur and (not isinstance(entry, dict) or entry.get('entry_evidence') != 'measured_boss_entry'):
+        entry = unread = _king_entry_unread(mem, rows[0].name) or entry
     if (not rows or not isinstance(entry, dict) or entry.get('side') != 'attack'
             or entry.get('entry_evidence') != 'measured_boss_entry'
             or rows[0].name != entry.get('general')):
@@ -478,6 +502,13 @@ def observe_season_king_panel(screen, mem):
         mem['season_king_seen'] = reading
         return
     mem.pop('season_king_seen', None)
+    if unread:
+        _bind_sortie(mem, entry['step'], entry['castle'], ally.name,
+                     preferred=_match_sortie_record(mem, entry['castle'], ally.name)[2])
+        _plan_region(mem)['attack'] = dict(entry)
+        _remember_boss_entry(mem, ally.name, entry['castle'], entry['step'])
+        _record(mem, 'king_entry_from_panel', chart_step=entry['step'], general=ally.name, castle=entry['castle'],
+                reason='突入文を読めなかったが、四季王のパネルと一致する行軍が1つなので突入とみなす')
     cur = mem['battle'] = {'enemy': king.name, 'ally': ally.name, 'start_enemy_hp': king.hp,
                            'start_ally_hp': ally.hp, 'enemy_hp': king.hp, 'ally_hp': ally.hp,
                            'cards_used': [], 'plan': None, 'cards_selected': [], 'cards_missing': [],

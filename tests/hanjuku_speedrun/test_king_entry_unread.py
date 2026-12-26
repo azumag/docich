@@ -1,0 +1,35 @@
+"""A king's panel opens the fight although its entry message was never read (g1874 2026-12-26 16:43, v2368)."""
+import pytest
+
+from docich.hanjuku_speedrun.hanjuku.state.regions import world as _world
+from .test_hanjuku_season_king_panel import NW, decisions, feed
+
+
+@pytest.fixture(autouse=True)
+def speedrun(monkeypatch):
+    monkeypatch.setenv('DOCICH_HANJUKU_RTA_CHART', '1')
+
+
+def _state(*targets):
+    policy = {'chapter': 4, 'tick': 100}
+    _world(policy)['sorties'] = {
+        f'A:1:M{n}': {'general': 'ヴィーナス', 'target': target, 'status': 'en_route', 'purpose': 'attack',
+                      'source': 'アルカ', 'tick': 60} for n, target in enumerate(targets)}
+    _world(policy)['launched_orders'] = {
+        f'A:1:M{n}': {'step': f'A:1:M{n}', 'general': 'ヴィーナス', 'source': 'アルカ', 'target': target,
+                      'purpose': 'attack', 'cards': ['グリンボー', 'グリンボー']} for n, target in enumerate(targets)}
+    return {'policy': policy}
+
+
+def test_the_one_march_on_a_king_is_his_entry():
+    st = feed(_state('四季王城(北西)'), NW[0], NW[0])
+    cur = st['policy']['battle']
+    assert (cur['enemy'], cur['castle'], cur['step'], cur['side']) == ('スプリミョーネ', '四季王城(北西)', 'A:1:M0', 'attack')
+    assert cur['planned_cards'] == ['グリンボー', 'グリンボー']
+    assert decisions(st, 'king_entry_from_panel')
+
+
+@pytest.mark.parametrize('targets', [(), ('アルカ',), ('四季王城(北西)', '四季王城(北東)')])
+def test_without_one_clear_march_no_entry_is_guessed(targets):
+    st = feed(_state(*targets), NW[0], NW[0])
+    assert not decisions(st, 'king_entry_from_panel') and not decisions(st, 'battle_start')

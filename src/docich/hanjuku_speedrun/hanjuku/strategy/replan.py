@@ -4189,6 +4189,11 @@ def _stale_boss_roster_probe(mem, chapter, castles, owned, busy_sources):
         last_tick = garrison_tick.get(castle)
         if type(last_tick) is int and 0 <= now - last_tick < STALE_ROSTER_PROBE_INTERVAL:
             continue
+        # A read that closed without a roster leaves only this mark.
+        asked = (mem.get('arrival_probe_tick') or {}).get(castle)
+        if (rta_chart.active(mem) and type(asked) is int
+                and 0 <= now - asked < rta_chart.PROBE_RETRY):
+            continue
         reachable = [t for t in boss_targets
                      if routes.allowed(mem, castle, t)
                      and not _march_blocked(chapter, castle, t, owned)]

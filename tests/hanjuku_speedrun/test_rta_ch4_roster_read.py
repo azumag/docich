@@ -60,3 +60,27 @@ def test_the_hero_is_not_sent_again_while_he_walks():
                                           'target': 'ビクトリア', 'status': 'en_route', 'tick': 12325}}
     assert rta_chart.hands_off(mem, move)
     assert not rta_chart.hands_off(mem, {**move, 'target': 'ミヒラギアン'})
+
+
+def test_a_list_that_could_not_be_read_is_left_for_a_while():
+    mem = _mem()
+    mem['arrival_probe_tick'] = {'マラコビア': 12900}
+    assert _probe(mem)['source'] != 'マラコビア'
+    mem['tick'] = 12900 + rta_chart.PROBE_RETRY
+    assert _probe(mem)['source'] == 'マラコビア'
+
+
+def test_a_castle_read_since_he_was_sent_is_not_preferred():
+    mem = _mem()
+    mem['world']['garrison_tick']['マラコビア'] = 12500
+    assert rta_chart.arrivals_unread(mem, 'マラコビア') == 0
+
+
+def test_with_nobody_else_to_send_one_guard_beside_the_hero_is_enough():
+    mem = _mem()
+    garrison = {**ALONE, 'ビクトリア': ['どうし', 'ゼウス', 'ラズベリー']}
+    assert len(rta_chart._king_wave(mem, garrison)) == 1
+    assert rta_chart._king_wave(mem, {**garrison, 'ビクトリア': ['どうし', 'ゼウス']}) == []
+    mem['world']['general_location_unknown'] = []
+    wave = rta_chart._king_wave(mem, {**garrison, 'マラコビア': ['ポセイドン', 'リースリング']})
+    assert [order['source'] for order in wave] == ['マラコビア']          # somebody else can: two stay as before
