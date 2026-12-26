@@ -28,7 +28,19 @@ class PollWaitTest(unittest.TestCase):
     def test_implementation_does_not_use_read_timeout(self) -> None:
         source = POLL_WAIT.read_text(encoding="utf-8")
         self.assertNotIn("read -r -t", source)
-        self.assertIn("coproc _DOCICH_POLL_TICKER", source)
+        self.assertIn("eval 'coproc _DOCICH_POLL_TICKER", source)
+
+    @unittest.skipUnless(shutil.which("dash"), "dash parser probe is unavailable")
+    def test_file_remains_parseable_without_coproc_syntax_support(self) -> None:
+        result = subprocess.run(
+            ["dash", "-n", str(POLL_WAIT)],
+            cwd=ROOT,
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=4.0,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_sleep_waits_without_per_tick_sleep_children(self) -> None:
         start = time.monotonic()
@@ -83,7 +95,7 @@ class PollWaitTest(unittest.TestCase):
         result = run_bash(
             "source ./lib/poll_wait.sh; "
             "docich_poll_wait_open; "
-            "printf '0\\n' >&\"${_DOCICH_POLL_TICKER[1]}\"; "
+            "printf '0\\n' >&\"${_DOCICH_POLL_TICKER_WRITE_FD}\"; "
             "sleep 1.2; "
             "echo start:$EPOCHREALTIME; "
             "docich_poll_sleep 1; "

@@ -33,18 +33,24 @@
 
 _DOCICH_POLL_WAIT_READY=""
 _DOCICH_POLL_TICKER_OWNER=""
+_DOCICH_POLL_TICKER_READ_FD=""
+_DOCICH_POLL_TICKER_WRITE_FD=""
+_DOCICH_POLL_TICKER_PID=""
 
 _docich_poll_close_ticker() {
-	case "${_DOCICH_POLL_TICKER[0]:-}" in '' | *[!0-9]*) ;; *)
-		eval "exec ${_DOCICH_POLL_TICKER[0]}<&-" 2>/dev/null || true
+	case "$_DOCICH_POLL_TICKER_READ_FD" in '' | *[!0-9]*) ;; *)
+		eval "exec ${_DOCICH_POLL_TICKER_READ_FD}<&-" 2>/dev/null || true
 		;;
 	esac
-	case "${_DOCICH_POLL_TICKER[1]:-}" in '' | *[!0-9]*) ;; *)
-		eval "exec ${_DOCICH_POLL_TICKER[1]}>&-" 2>/dev/null || true
+	case "$_DOCICH_POLL_TICKER_WRITE_FD" in '' | *[!0-9]*) ;; *)
+		eval "exec ${_DOCICH_POLL_TICKER_WRITE_FD}>&-" 2>/dev/null || true
 		;;
 	esac
 	_DOCICH_POLL_WAIT_READY=""
 	_DOCICH_POLL_TICKER_OWNER=""
+	_DOCICH_POLL_TICKER_READ_FD=""
+	_DOCICH_POLL_TICKER_WRITE_FD=""
+	_DOCICH_POLL_TICKER_PID=""
 }
 
 _docich_poll_ticker_alive() {
@@ -73,21 +79,28 @@ docich_poll_wait_open() {
 
 	# Bash 3.2 (still the macOS system bash) has no coproc. Production uses
 	# bash 5.x, where a named coproc gives the shell a private pipe without
-	# creating temporary filesystem objects.
+	# creating temporary filesystem objects. The named form stays behind eval so
+	# bash 3.2 can still parse this file even though it never executes that branch.
 	case "${BASH_VERSINFO[0]:-0}" in 4 | 5 | 6 | 7 | 8 | 9) ;; *) return 1 ;; esac
 
+	local _ticker_script
 	if command -v perl >/dev/null 2>&1; then
-		coproc _DOCICH_POLL_TICKER { exec perl -e '$|=1; while (defined(my $line = <STDIN>)) { chomp $line; sleep 1; print "$line\n" }' 2>/dev/null; }
+		_ticker_script='$|=1; while (defined(my $line = <STDIN>)) { chomp $line; sleep 1; print "$line\n" }'
+		eval 'coproc _DOCICH_POLL_TICKER { exec perl -e "$_ticker_script" 2>/dev/null; }'
 	elif command -v python3 >/dev/null 2>&1; then
-		coproc _DOCICH_POLL_TICKER { exec python3 -u -c 'import sys,time
+		_ticker_script='import sys,time
 for line in sys.stdin:
 	time.sleep(1)
 	sys.stdout.write(line)
-	sys.stdout.flush()' 2>/dev/null; }
+	sys.stdout.flush()'
+		eval 'coproc _DOCICH_POLL_TICKER { exec python3 -u -c "$_ticker_script" 2>/dev/null; }'
 	else
 		return 1
 	fi
 	[ -n "${_DOCICH_POLL_TICKER[0]:-}" ] || return 1
+	[ -n "${_DOCICH_POLL_TICKER[1]:-}" ] || return 1
+	_DOCICH_POLL_TICKER_READ_FD="${_DOCICH_POLL_TICKER[0]}"
+	_DOCICH_POLL_TICKER_WRITE_FD="${_DOCICH_POLL_TICKER[1]}"
 
 	# Keep both pipe endpoints open: the shell writes numbered requests to
 	# stdin, then waits for the matching stdout answer. Bash does not hand
@@ -149,7 +162,7 @@ docich_poll_sleep() {
 		return 0
 	fi
 
-	local _remaining="$secs" _line _tick_ok _tick_fd="${_DOCICH_POLL_TICKER[0]:-}" _request_fd="${_DOCICH_POLL_TICKER[1]:-}"
+	local _remaining="$secs" _line _tick_ok _tick_fd="$_DOCICH_POLL_TICKER_READ_FD" _request_fd="$_DOCICH_POLL_TICKER_WRITE_FD"
 	case "$_tick_fd" in '' | *[!0-9]*)
 		sleep "$secs" 2>/dev/null || true
 		return 0
@@ -164,7 +177,7 @@ docich_poll_sleep() {
 		_DOCICH_POLL_TICKER_SEQ=$(( ${_DOCICH_POLL_TICKER_SEQ:-0} + 1 ))
 		_tick_ok=0
 		# shellcheck disable=SC2261 # coproc fds are above stderr; write failures are handled as EOF.
-		if printf '%s\n' "$_DOCICH_POLL_TICKER_SEQ" >&"$_request_fd" 2>/dev/null; then
+		if { printf '%s\n' "$_DOCICH_POLL_TICKER_SEQ" >&"$_request_fd"; } 2>/dev/null; then
 			while IFS= read -r -u "$_tick_fd" _line 2>/dev/null; do
 				# A response can be stale when a trapped signal interrupted an
 				# earlier read. Its number is lower than the current request;
@@ -188,6 +201,10 @@ docich_poll_sleep() {
 		_remaining=$((_remaining - 1))
 		if ! _docich_poll_ticker_alive; then
 			_docich_poll_close_ticker
+			if docich_poll_wait_open; then
+				_tick_fd="$_DOCICH_POLL_TICKER_READ_FD"
+				_request_fd="$_DOCICH_POLL_TICKER_WRITE_FD"
+			fi
 		fi
 	done
 	return 0
