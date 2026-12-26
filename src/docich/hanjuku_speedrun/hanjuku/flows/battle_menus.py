@@ -1263,8 +1263,11 @@ def _retreat_hidden_row_move(screen, flow):
     # The cursor on a grey たまごをつかう row reads as none. One down from the
     # second row is the only way there, and たいきゃく is two rows further
     # (emulator 2026-12-26: all eight summon retreats gave up here and died).
-    on_grey_egg = (screen.menu_cursor is None and flow.get('scroll_cursor') == 192
-                   and {'こうげき', 'もうこうげき'} <= labels)
+    # The same frame seen again there waits below like on any other row.
+    seen = getattr(screen, 'frame_sha256', None)
+    on_grey_egg = (screen.menu_cursor is None and {'こうげき', 'もうこうげき'} <= labels
+                   and (flow.get('scroll_cursor') == 192
+                        or bool(seen and flow.get('scrolls') and flow.get('scroll_frame') == seen)))
     if (not on_grey_egg and screen.menu_cursor not in (176, 192, 196, 208, 212)
             or not _human_menu_column(screen)):
         return None
@@ -1278,8 +1281,6 @@ def _retreat_hidden_row_move(screen, flow):
         # is unread there, down cannot reveal a hidden row; treat it as
         # unavailable instead of wasting probes on a non-scrollable menu.
         return None
-    if int(flow.get('scrolls') or 0) >= HERO_RETREAT_SCROLL_LIMIT:
-        return None
     sha = getattr(screen, 'frame_sha256', None)
     cursor = getattr(screen, 'menu_cursor', None)
     if (sha and flow.get('scrolls')
@@ -1292,6 +1293,8 @@ def _retreat_hidden_row_move(screen, flow):
         if flow['scroll_no_progress'] >= 2:
             return None
         return []
+    if int(flow.get('scrolls') or 0) >= HERO_RETREAT_SCROLL_LIMIT:
+        return None      # after the wait: the last down may not be drawn yet
     flow['scroll_no_progress'] = 0
     flow['scroll_frame'] = sha
     flow['scroll_cursor'] = cursor
@@ -5594,6 +5597,10 @@ def egg_menu_escape(screen, mem):
         mem.pop('egg_menu_escape', None)
         return None
     battle = mem.get('battle') if isinstance(mem.get('battle'), dict) else {}
+    walk = battle.get('hero_retreat') or {}
+    if (walk.get('scroll_no_progress') == 1 and not walk.get('unavailable')
+            and walk.get('scroll_frame') == getattr(screen, 'frame_sha256', None)):
+        return None     # one look for the last down on the way to たいきゃく
     ident = repr((battle.get('ally'), battle.get('enemy')))
     state = mem.get('egg_menu_escape') or {}
     same = state.get('ident') == ident

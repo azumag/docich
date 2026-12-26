@@ -136,3 +136,19 @@ def test_an_unread_cursor_elsewhere_is_not_followed():
     assert grey.menu_cursor is None
     assert battle_menus._retreat_hidden_row_move(grey, {'scrolls': 1, 'scroll_cursor': 176}) is None
     assert battle_menus._retreat_hidden_row_move(grey, {'scrolls': 2, 'scroll_cursor': 192}) == pad('down')
+
+
+def test_the_same_frame_twice_on_the_grey_row_waits_then_gives_up():
+    grey = parse(read_png(PAGES[2]).resized())
+    assert grey.frame_sha256
+    flow = {'scrolls': 2, 'scroll_cursor': 192, 'scroll_frame': 'before'}
+    moves = [battle_menus._retreat_hidden_row_move(grey, flow) for _ in range(3)]
+    assert moves == [pad('down'), [], None]
+    assert flow['scrolls'] == 3
+
+
+def test_repeated_frames_do_not_stop_the_walk():
+    pages = [page for page in PAGES for _ in range(2)]
+    sent, state = _walk(_fight(), pages)
+    assert sent == [[['down']], []] * 4
+    assert not state['policy']['battle']['hero_retreat'].get('unavailable')
