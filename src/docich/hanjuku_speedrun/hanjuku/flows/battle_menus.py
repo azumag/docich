@@ -4315,6 +4315,28 @@ def _confirm_copy_before_distinct_retry(mem, cur, flow, card, *, select_count, c
     return True
 
 
+def _next_card_on_open_list(mem, cur, names) -> bool:
+    """Plan the next carried card on the list that just proved the last one spent.
+
+    g1874 2026-12-26 17:11:23-17:11:32: ラズベリー's list showed クースカン gone and
+    two グリンボー left; it was closed, scrolled to and opened again for the
+    first of them, about 8 s for every card of a king fight.
+    """
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    if not rta_chart.enabled() or not _boss_battle(cur) or cur.get('card_flow') is not None:
+        return False
+    left = _summon_card_open_candidates(cur, _carried_cards_with_reconcile(mem, cur))
+    card = next((c for c in [*_boss_finishing_cards(mem, cur), *left] if c in names), None)
+    if card is None:
+        return False
+    _begin_card_flow(mem, cur, {'card': card, 'stage': 'list',
+                                'note': '前の札の消費を確かめた一覧で、続けて次の札を使う',
+                                'enemy_hp_at_open': cur.get('enemy_hp')}, source='summon_menu')
+    cur['summon_card_opens'] = int(cur.get('summon_card_opens') or 0) + 1
+    _note_summon_card_open(cur, card)
+    return True
+
+
 def card_list_step(screen: Screen, mem):
     """Keep card intention/selection separate from observed consumption."""
     _migrate_card_evidence(mem)
@@ -4427,6 +4449,8 @@ def card_list_step(screen: Screen, mem):
                               'observations': flow.get('list_observations')},
                     expected='再開した実一覧から選択済みの札行が消えていること',
                     reason='召喚画面で中断された選択済み札を実一覧で再確認し、行が消えたため消費済みとして戦闘へ戻る')
+                if _next_card_on_open_list(mem, cur, names):
+                    return card_list_step(screen, mem)
                 return [pad('b'), pad('b')]
             if absent:
                 _mark_cards_empty(mem, cur, screen, 'card_list')
