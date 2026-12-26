@@ -700,7 +700,10 @@ def _bare(mem, sends, rest) -> list:
             out.append(order)
             continue
         kit = []
-        if left and order.get('purpose') != 'move' and order.get('source_probe') is not True:
+        # An attack by whoever the list shows is an attack all the same: ゼウス went
+        # to メガパタ with nothing while eleven cards lay in stock (g1874
+        # 2026-12-26 14:58). Only an order that just reads the list takes none.
+        if left and order.get('purpose') != 'move' and order.get('roster_probe') is not True:
             common = any(left[c] > 0 for wish in BARE_KIT for c in (wish if isinstance(wish, tuple) else (wish,)))
             for wish in BARE_KIT if common else BARE_LAST:
                 card = next((c for c in (wish if isinstance(wish, tuple) else (wish,)) if left[c] > 0
