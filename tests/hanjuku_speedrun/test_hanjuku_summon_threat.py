@@ -10,6 +10,7 @@ from docich.hanjuku_speedrun.hanjuku_pixels import read_png
 from docich.hanjuku_speedrun.hanjuku_screen import EggRow, parse
 
 FRAME = Path(__file__).parent.parent / 'fixtures/hanjuku/g684-artemis-dark-elf.png'
+FRAME_IRON8 = Path(__file__).parent.parent / 'fixtures/hanjuku/g1874-ch6-summon-iron8.png'
 
 
 def encounter():
@@ -36,6 +37,31 @@ def test_real_panel_uses_egg_instead_of_attacking_240hp_monster():
     assert evidence['rule'] == 'enemy_monster_threat'
     assert evidence['enemy_hp'] == 11 and evidence['enemy_monster_hp'] == 240
     assert mem['battle']['enemy_hp'] == 11  # monster HP never rewrites the general's panel
+
+
+def test_real_ascii8_monster_name_is_still_a_summon_threat():
+    """g1874 2026-12-26 21:09:03: ラビオリ 87/87 vs てつじん8ごう 481 (ASCII 8).
+
+    The general panel said ココット 10 HP with 1 soldier, so the general-only
+    heuristic preserved the egg and ラビオリ fell with the white egg row unused.
+    The monster row must be recognized through the digit fold."""
+    frame = read_png(FRAME_IRON8)
+    screen = parse(frame)
+    assert screen.kind == 'egg_battle_menu'
+    assert [(r.name, r.hp, r.side) for r in screen.egg_rows] == [
+        ('ラビオリ', 87, 'ally'), ('てつじん8ごう', 481, 'enemy')]
+    mem = {'chapter': 6, 'egg_uses': {'ラビオリ': 4}, 'battle': {
+        'ally': 'ラビオリ', 'enemy': 'ココット', 'ally_hp': 87, 'enemy_hp': 10,
+        'ally_soldiers': 6, 'enemy_soldiers': 1, 'card_soldiers_current': True,
+        'start_ally_hp': 87, 'start_enemy_hp': 24, 'side': 'attack',
+        'planned_cards': [], 'cards_used': [], 'card_evidence_version': 1}}
+    assert policy._own_egg_needed(mem, mem['battle'], (87, 87))[0] is False
+    policy.egg_battle_step(screen, mem)
+    assert mem['egg_action'] == 'use_egg'
+    evidence = next(d for d in mem['_records'] if d['decision'] == 'egg_battle')['observed_metric']['egg_need']
+    assert evidence['rule'] == 'enemy_monster_threat'
+    assert evidence['enemy_monster_hp'] == 481
+    assert mem['battle']['enemy_hp'] == 10  # monster HP never rewrites the general's panel
 
 
 def test_learned_wins_never_overrule_the_current_summon_threat():
