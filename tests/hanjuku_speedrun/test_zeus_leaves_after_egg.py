@@ -1,4 +1,4 @@
-"""Owner 2026-12-26: ゼウス retreats as soon as his own egg has lost (v2340)."""
+"""Owner 2026-12-26: ゼウス leaves a boss as soon as his own egg has lost (v2340, v2341)."""
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -20,6 +20,10 @@ BOTTOM = FIXTURES / 'sim-ch11-summon-box-bottom.png'
 @pytest.fixture(autouse=True)
 def _chart_on(monkeypatch):
     monkeypatch.setenv('DOCICH_HANJUKU_RTA_CHART', '1')
+
+
+def note(cur, rows, boss=True):
+    return retreat.note_egg_lost_retreat(cur, rows, boss_fight=boss)
 
 
 def _fight(**now):
@@ -59,14 +63,15 @@ def test_zeus_walks_past_the_grey_egg_row_and_the_cards_to_the_retreat(monkeypat
     assert state['policy']['battle']['hero_retreat']['selected'] == 1
 
 
-def test_only_zeus_and_only_on_an_attack():
+def test_only_zeus_and_only_on_a_boss():
     row = type('Row', (), {'hp': 396})()
     lost = {'ally': 'ゼウス', 'ally_egg_lost': True, 'ally_egg_lost_tick': 7, 'side': 'attack'}
-    assert retreat.note_egg_lost_retreat(dict(lost), [row])
+    assert note(dict(lost), [row])
     for change in ({'ally': 'ヴィーナス'}, {'side': 'defense'}, {'ally_egg_lost': False}):
-        assert not retreat.note_egg_lost_retreat({**lost, **change}, [row])
+        assert not note({**lost, **change}, [row])
+    assert not note(dict(lost), [row], boss=False)
     row.hp = 9
-    assert not retreat.note_egg_lost_retreat(dict(lost), [row])
+    assert not note(dict(lost), [row])
 
 
 def _lost(tick=7, **now):
@@ -79,7 +84,7 @@ def _rows(*hps):
 
 def test_a_second_egg_starts_a_new_retreat():
     cur = _lost()
-    assert retreat.note_egg_lost_retreat(cur, _rows(396))
+    assert note(cur, _rows(396))
     retreat.retreat_walk(cur).update(unavailable=True, scrolls=4)
     assert retreat.retreat_walk(cur)['unavailable']
     cur['ally_egg_lost'] = False
@@ -87,20 +92,20 @@ def test_a_second_egg_starts_a_new_retreat():
     # The second egg falls to a general: no summon was seen, so nothing is latched.
     cur.update(ally_egg_lost=True, ally_egg_lost_tick=20)
     assert not retreat.egg_lost_retreat(cur)
-    assert retreat.note_egg_lost_retreat(cur, _rows(396))
+    assert note(cur, _rows(396))
     assert retreat.retreat_walk(cur) == {'egg_tick': 20}
 
 
 def test_a_flicker_of_either_panel_keeps_the_walk():
     cur = _lost()
-    assert not retreat.note_egg_lost_retreat(cur, [])
+    assert not note(cur, [])
     # Our own row unread: the older summon retreat walks first, on the same record.
     retreat.retreat_walk(cur).update(scrolls=2, scroll_cursor=192)
     for rows in (_rows(396), [], _rows(396, 396), _rows(None)):
-        assert retreat.note_egg_lost_retreat(cur, rows)
+        assert note(cur, rows)
         assert retreat.retreat_walk(cur) == {'egg_tick': 7, 'scrolls': 2, 'scroll_cursor': 192}
-    assert not retreat.note_egg_lost_retreat(cur, _rows(9))
-    assert retreat.note_egg_lost_retreat(cur, _rows(396))
+    assert not note(cur, _rows(9))
+    assert note(cur, _rows(396))
     assert retreat.retreat_walk(cur)['scrolls'] == 2
 
 
@@ -147,3 +152,12 @@ def test_the_same_frame_twice_on_the_grey_row_waits_then_gives_up():
     moves = [battle_menus._retreat_hidden_row_move(grey, flow) for _ in range(3)]
     assert moves == [pad('down'), [], None]
     assert flow['scrolls'] == 3
+
+
+def test_an_ordinary_castle_keeps_his_cards_in_play():
+    state = _fight(enemy='シュガー', castle='スペンソニア', entry_evidence=None)
+    state['policy']['plan']['attack']['castle'] = 'スペンソニア'
+    _, state = _walk(state, PAGES[:1])
+    battle = state['policy']['battle']
+    assert battle['ally_egg_lost'] is True and not retreat.egg_lost_retreat(battle)
+    assert not (battle.get('hero_retreat') or {}).get('scrolls')

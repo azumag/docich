@@ -5957,7 +5957,7 @@ def egg_battle_step(screen: Screen, mem):
                and (r.name in chart.BOSSES.values() or reference.is_boss_target(r.name))
                for r in enemy_rows)
     )
-    if general_reading and note_egg_lost_retreat(battle, enemy_rows):
+    if general_reading and note_egg_lost_retreat(battle, enemy_rows, boss_fight=boss_fight):
         retreat = _hero_retreat_menu(screen, mem, battle)
         if retreat is not None:
             return retreat

@@ -193,12 +193,12 @@ def _hopeless_attack_melee(cur, balance):
             and ours > 0 and theirs >= HOPELESS_MELEE_RATIO * ours)
 
 
-# Owner 2026-12-26: ゼウス leaves as soon as his own egg has lost, cards or not.
+# Owner 2026-12-26: ゼウス leaves a boss as soon as his own egg has lost, cards or not.
 LEAVES_AFTER_EGG = frozenset({'ゼウス'})
 EGG_LOST_FINISH_HP = 10     # a summon below this falls to one ordinary attack
 
 
-def note_egg_lost_retreat(cur, enemy_rows):
+def note_egg_lost_retreat(cur, enemy_rows, *, boss_fight):
     """Latch the owner's retreat once the egg is gone and its enemy still stands.
 
     g1874 2026-12-26 12:34:39: ゼウス 85/85 stood before クイーン's ヒュドラ 396
@@ -206,7 +206,7 @@ def note_egg_lost_retreat(cur, enemy_rows):
     """
     from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
     lost = cur.get('ally_egg_lost_tick')
-    if not (rta_chart.enabled() and cur.get('ally') in LEAVES_AFTER_EGG
+    if not (boss_fight and rta_chart.enabled() and cur.get('ally') in LEAVES_AFTER_EGG
             and cur.get('ally_egg_lost') is True and type(lost) is int
             and cur.get('side') == 'attack' and not cur.get('event_duel')):
         cur.pop('egg_lost_retreat', None)
