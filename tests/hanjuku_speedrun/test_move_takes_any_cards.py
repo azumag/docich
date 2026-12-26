@@ -6,6 +6,7 @@ import pytest
 
 from docich.hanjuku_speedrun import hanjuku_policy as policy
 from docich.hanjuku_speedrun.hanjuku.flows import deploy
+from docich.hanjuku_speedrun.hanjuku.state.regions import plan as _plan_region
 
 from .test_hanjuku_chapter9_cursor_order_cards import _card_memory, _step
 from .test_hanjuku_sortie_evidence import measured_card_select
@@ -51,3 +52,21 @@ def test_only_a_move_takes_any_card(mem):
     order = {'step': 'x', 'source': 'アルマムーン', 'target': 'ヘリオポリス'}
     assert deploy._move_takes_any_cards({**order, 'purpose': 'move'}, mem) is True
     assert deploy._move_takes_any_cards({**order, 'purpose': 'attack'}, mem) is False
+
+
+def test_a_chart_move_with_no_planned_cards_still_takes_screen_cards(mem):
+    """g1874 2026-12-27 ch8: タピオカ moved to おだわら with an empty chart kit.
+
+    The card list was closed with B because the move had no planned cards, so
+    the general later attacked ミント after おだわら fell with nothing carried.
+    """
+    mem['chart_adjust']['interim_order'].update(
+        purpose='move', cards=[], general='タピオカ', source='ながはま',
+        target='おだわら', note='チャート8-stage: タピオカでおだわらへ')
+    rows = ('ダイチスイム', 'フットバース', 'ノリウツール', 'ハリケーン')
+    stocks = ['1', '21', '10', '10']
+    assert _step(mem, measured_card_select(rows, selected=0, stocks=stocks)) == [policy.pad('down')]
+    actions = _step(mem, measured_card_select(rows, selected=1, stocks=stocks))
+    assert [a for a in actions if a.get('type') != 'wait'] == [policy.pad('a')] * 3
+    assert mem['picked'] == ['フットバース'] * 3
+    assert _plan_region(mem)['card_override'][mem['_test_step']] == ['フットバース'] * 3

@@ -4159,7 +4159,7 @@ def deploy_step(screen: Screen, mem, *, frame=None):
                                  '第9話の自城間移動は切り札を選ばず携行確認へ進む')
         if _cursor_order_cards(order, mem):
             return _cursor_card_step(screen, mem, order, inventory, picked)
-        if (wanted or picked) and _move_takes_any_cards(order, mem):
+        if _move_takes_any_cards(order, mem):
             return _move_card_step(screen, mem, order, inventory, picked)
         boss_actions = _chapter_two_balmung_inventory(mem, order, inventory)
         if boss_actions is not None:

@@ -36,6 +36,20 @@ def test_partial_stock_without_fillers_carries_other_safe_cards():
     assert cards == ['ノリウツール', 'ビッグウェイブ']
 
 
+def test_partial_filler_kit_fills_remaining_slots_from_safe_stock():
+    # g1874 2026-12-27 ch8: シュガー carried only ミックミー, spent it on the
+    # road, and met ブリオッシュ with no card while ノリウツール stayed home.
+    mem = partial_memory()
+    mem['card_stock'] = {
+        'ミックミー': 1, 'ノリウツール': 10, 'ハリケーン': 10,
+        'ビッグウェイブ': 3, 'ころぼぐんだん': 20,
+        'フットバース': 21, 'ダイチスイム': 1,
+    }
+    cards = rta_chart._castle_kit(
+        mem, ('ブラッキー', 'クースカン', 'ファバード'), 'シュガー', 'いちじょうだに')
+    assert cards == ['ミックミー', 'ノリウツール']
+
+
 def test_chapter_eight_shimabara_order_carries_cards_from_partial_stock():
     mem = partial_memory()
     orders = replan.interim_candidates(mem)
