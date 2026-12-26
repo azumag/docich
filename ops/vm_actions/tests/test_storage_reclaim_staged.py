@@ -452,6 +452,10 @@ class StagedTests(unittest.TestCase):
                                (tsuitate_records, 10), (generator, 4), (png, 10)):
             stamp = time.time() - age_days * 86400
             os.utime(path, (stamp, stamp))
+        eval_dir_stamp = int(time.time() - 2 * 86400)
+        variant_dir_stamp = int(time.time() - 2.5 * 86400)
+        os.utime(eval_dir, (eval_dir_stamp, eval_dir_stamp))
+        os.utime(variant_dir, (variant_dir_stamp, variant_dir_stamp))
         env = {'STORAGE_RECLAIM_TEST_ALLOW_CUSTOM_SYS_TMP': '1'}
         applied = self.run_helper(apply=True, stage='sys_tmp_test_artifacts', extra=['--sys-tmp', str(p)], env_override=env)
         self.assertEqual(applied.returncode, 0, applied.stderr)
@@ -470,6 +474,8 @@ class StagedTests(unittest.TestCase):
             self.assertFalse(Path(str(kept) + '.gz').exists(), kept)
         self.assertTrue(eval_dir.exists())
         self.assertTrue(variant_dir.exists())
+        self.assertLessEqual(abs(eval_dir.stat().st_mtime - eval_dir_stamp), 1)
+        self.assertLessEqual(abs(variant_dir.stat().st_mtime - variant_dir_stamp), 1)
 
     def test_sys_tmp_eval_output_never_overwrites_existing_gzip(self):
         tempdir = tempfile.TemporaryDirectory()
