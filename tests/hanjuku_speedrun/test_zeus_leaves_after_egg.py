@@ -67,38 +67,46 @@ def test_only_zeus_and_only_on_an_attack():
     assert not retreat.note_egg_lost_retreat(dict(lost), [row])
 
 
+def _lost(tick=7, **now):
+    return {'ally': 'ゼウス', 'ally_egg_lost': True, 'ally_egg_lost_tick': tick, 'side': 'attack', **now}
+
+
+def _rows(*hps):
+    return [type('Row', (), {'hp': hp})() for hp in hps]
+
+
 def test_a_second_egg_starts_a_new_retreat():
-    row = type('Row', (), {'hp': 396})()
-    cur = {'ally': 'ゼウス', 'ally_egg_lost': True, 'ally_egg_lost_tick': 7, 'side': 'attack'}
-    assert retreat.note_egg_lost_retreat(cur, [row])
-    cur['hero_retreat'].update(unavailable=True, scrolls=4)
-    assert retreat.note_egg_lost_retreat(cur, [row]) and cur['hero_retreat']['unavailable']
+    cur = _lost()
+    assert retreat.note_egg_lost_retreat(cur, _rows(396))
+    retreat.retreat_walk(cur).update(unavailable=True, scrolls=4)
+    assert retreat.retreat_walk(cur)['unavailable']
     cur['ally_egg_lost'] = False
     assert not retreat.egg_lost_retreat(cur)
     # The second egg falls to a general: no summon was seen, so nothing is latched.
     cur.update(ally_egg_lost=True, ally_egg_lost_tick=20)
     assert not retreat.egg_lost_retreat(cur)
-    assert retreat.note_egg_lost_retreat(cur, [row]) and cur['hero_retreat'] == {'egg_tick': 20}
+    assert retreat.note_egg_lost_retreat(cur, _rows(396))
+    assert retreat.retreat_walk(cur) == {'egg_tick': 20}
 
 
-def test_a_flicker_of_the_enemy_panel_keeps_the_walk():
-    row, unread, low = (type('Row', (), {'hp': hp})() for hp in (396, None, 9))
-    cur = {'ally': 'ゼウス', 'ally_egg_lost': True, 'ally_egg_lost_tick': 7, 'side': 'attack'}
+def test_a_flicker_of_either_panel_keeps_the_walk():
+    cur = _lost()
     assert not retreat.note_egg_lost_retreat(cur, [])
-    assert retreat.note_egg_lost_retreat(cur, [row])
-    cur['hero_retreat'].update(selected=1, wait=2)
-    for rows in ([], [row, row], [unread]):
+    # Our own row unread: the older summon retreat walks first, on the same record.
+    retreat.retreat_walk(cur).update(scrolls=2, scroll_cursor=192)
+    for rows in (_rows(396), [], _rows(396, 396), _rows(None)):
         assert retreat.note_egg_lost_retreat(cur, rows)
-    assert not retreat.note_egg_lost_retreat(cur, [low])
-    assert retreat.note_egg_lost_retreat(cur, [row])
-    assert cur['hero_retreat'] == {'egg_tick': 7, 'selected': 1, 'wait': 2}
+        assert retreat.retreat_walk(cur) == {'egg_tick': 7, 'scrolls': 2, 'scroll_cursor': 192}
+    assert not retreat.note_egg_lost_retreat(cur, _rows(9))
+    assert retreat.note_egg_lost_retreat(cur, _rows(396))
+    assert retreat.retreat_walk(cur)['scrolls'] == 2
 
 
-def test_a_retreat_already_chosen_is_not_chosen_again():
-    row = type('Row', (), {'hp': 396})()
-    cur = {'ally': 'ゼウス', 'ally_egg_lost': True, 'ally_egg_lost_tick': 7, 'side': 'attack',
-           'hero_retreat': {'selected': 1, 'wait': 0}}
-    assert retreat.note_egg_lost_retreat(cur, [row]) and cur['hero_retreat']['selected'] == 1
+def test_only_a_live_choice_outlasts_the_egg():
+    assert retreat.retreat_walk(_lost(hero_retreat={'selected': 1, 'wait': 0}))['selected'] == 1
+    for spent in ({'exhausted': True}, {'unavailable': True}):
+        assert retreat.retreat_walk(_lost(hero_retreat={'selected': 2, **spent})) == {'egg_tick': 7}
+    assert retreat.retreat_walk({'hero_retreat': {'unavailable': True}}) == {'unavailable': True}
 
 
 def test_a_grey_retreat_row_climbs_back_to_the_top_page():
@@ -109,7 +117,7 @@ def test_a_grey_retreat_row_climbs_back_to_the_top_page():
     grey.menu_rows = [line for line in screen.menu_rows if line.y != 208]
     cur = _fight()['policy']['battle']
     cur.update(ally_egg_lost=True, ally_egg_lost_tick=7, egg_lost_retreat=7, card_flow=None,
-               hero_retreat={'scrolls': 4, 'menu_ticks': 4, 'scroll_cursor': 208})
+               hero_retreat={'egg_tick': 7, 'scrolls': 4, 'menu_ticks': 4, 'scroll_cursor': 208})
     mem = {'chapter': 1, 'battle': cur}
     assert battle_menus._hero_retreat_menu(grey, mem, cur) == [pad('up')] * 4
     assert battle_menus._hero_retreat_menu(grey, mem, cur) is None

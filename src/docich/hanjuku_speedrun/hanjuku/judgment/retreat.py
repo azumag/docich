@@ -216,14 +216,25 @@ def note_egg_lost_retreat(cur, enemy_rows):
     if enemy_rows[0].hp < EGG_LOST_FINISH_HP:
         cur.pop('egg_lost_retreat', None)
         return False
-    # The walk to the row belongs to one fallen egg: a later egg starts it over,
-    # a flicker of the panel or a retreat already chosen never does.
-    walk = cur.get('hero_retreat') or {}
-    if walk.get('egg_tick') != lost and not (walk.get('egg_tick') is None and walk.get('selected')):
-        walk = {}
-    walk['egg_tick'] = lost
-    cur.update(hero_retreat=walk, egg_lost_retreat=lost)
+    cur['egg_lost_retreat'] = lost
     return True
+
+
+def retreat_walk(cur):
+    """The record of the way down to たいきゃく, one per fallen egg.
+
+    A later egg starts it over; a flicker of the panel, or a retreat chosen
+    just before the egg was seen to be gone, never does.
+    """
+    walk = cur.setdefault('hero_retreat', {})
+    lost = cur.get('ally_egg_lost_tick')
+    if cur.get('ally_egg_lost') is True and type(lost) is int and walk.get('egg_tick') != lost:
+        chosen = (walk.get('egg_tick') is None and walk.get('selected')
+                  and not walk.get('unavailable') and not walk.get('exhausted'))
+        if not chosen:
+            walk = cur['hero_retreat'] = {}
+        walk['egg_tick'] = lost
+    return walk
 
 
 def egg_lost_retreat(cur):
