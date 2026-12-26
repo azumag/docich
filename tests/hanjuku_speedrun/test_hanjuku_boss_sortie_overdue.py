@@ -81,6 +81,60 @@ def test_a_march_inside_the_limit_is_left_alone():
     assert not decisions(mem, 'boss_sortie_overdue')
 
 
+def moving_boss_memory(tick, *, status='en_route'):
+    step = 'A:boss:M1'
+    return {
+        'chapter': chart.MOVING_BOSS_CHAPTER, 'tick': tick,
+        'orders': {step: 'launched'},
+        'sorties': {step: {'general': 'タピオカ', 'source': 'イデ！', 'target': 'ボス',
+                           'status': status, 'tick': LAUNCH, 'confirmation_tick': LAUNCH - 6}},
+        'launched_orders': {step: {'step': step, 'general': 'タピオカ', 'source': 'イデ！',
+                                   'target': 'ボス', 'cards': []}},
+        'captured': [],
+        'lost': [],
+        'garrison': {'イデ！': ['どうし', 'ゼウス']},
+    }
+
+
+def test_an_unentered_moving_boss_overtime_is_wave_reinforcement():
+    """g1874 2026-12-27: chapter 9's pursuit kept タピオカ waiting on the boss
+    orbit, and he entered after the overtime relaunch. The relaunch is the wave
+    design, not proof that the first march failed."""
+    mem = moving_boss_memory(LAUNCH + O.MARCH_ARRIVAL_CAP)
+    step = 'A:boss:M1'
+    mem['boss_wave_generals'] = {'タピオカ': {'step': step, 'launched': LAUNCH,
+                                            'orbit_cell': [698, 677], 'unit_world': [700, 680],
+                                            'pursuit_tick': LAUNCH + 2000}}
+    O._relaunch_overdue_boss(mem)
+    assert _plan_region(mem)['orders'][step] == 'pending'
+    assert _sorties(mem)[step]['status'] == 'overdue'
+    assert mem['boss_relaunch'] == {step: 1}
+    assert not decisions(mem, 'boss_sortie_overdue')
+    (record,) = decisions(mem, 'boss_wave_reinforced')
+    assert record['chart_step'] == step and record['general'] == 'タピオカ'
+    assert record['observed_metric']['wave_pursuit']['unit_world'] == [700, 680]
+
+
+def test_an_entered_moving_boss_fight_without_a_result_is_still_overdue():
+    mem = moving_boss_memory(LAUNCH + O.MARCH_ARRIVAL_CAP, status='arrived')
+    step = 'A:boss:M1'
+    O._relaunch_overdue_boss(mem)
+    assert _plan_region(mem)['orders'][step] == 'pending'
+    assert not decisions(mem, 'boss_wave_reinforced')
+    (record,) = decisions(mem, 'boss_sortie_overdue')
+    assert record['chart_step'] == step and record['general'] == 'タピオカ'
+
+
+def test_an_untracked_moving_boss_march_is_still_overdue():
+    mem = moving_boss_memory(LAUNCH + O.MARCH_ARRIVAL_CAP)
+    step = 'A:boss:M1'
+    O._relaunch_overdue_boss(mem)
+    assert _plan_region(mem)['orders'][step] == 'pending'
+    assert not decisions(mem, 'boss_wave_reinforced')
+    (record,) = decisions(mem, 'boss_sortie_overdue')
+    assert record['chart_step'] == step and record['general'] == 'タピオカ'
+
+
 def test_the_limit_is_above_the_longest_measured_march():
     assert O.BOSS_ARRIVAL_LIMIT > 677
 
