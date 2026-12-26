@@ -86,7 +86,7 @@ rm_batch() {
 
 gzip_batch() {
   [[ $# -eq 0 ]] && return 0
-  nice -n 19 gzip -q -- "$@" 2>/dev/null
+  bash ops/vm_actions/gzip_batch_preserve_mtime.sh "$@"
 }
 
 should_run() {
