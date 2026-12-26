@@ -280,8 +280,10 @@ class Mt5AdapterTests(unittest.TestCase):
         return base
 
     def adapter(self, launcher, **changes):
+        caller = changes.pop("caller", Caller(workers=2, name="mbridge-mt5-test"))
+        self.addCleanup(lambda: caller.close(wait=True))
         params = dict(symbols=("EURUSD",), expected_server="Demo", expected_login=123,
-                      launcher=launcher, deadline_s=0.2, clock=lambda: NOW)
+                      launcher=launcher, deadline_s=0.2, clock=lambda: NOW, caller=caller)
         params.update(changes)
         return Mt5Adapter(**params)
 
@@ -369,14 +371,18 @@ class Mt5ChildTests(unittest.TestCase):
 class BridgeServerTests(unittest.TestCase):
     def setUp(self):
         self.adapter = FakeReadingAdapter(ready_reading())
+        self.caller = Caller(workers=4, name="mbridge-http-test")
         self.server = BridgeServer(market="stocks", adapter=self.adapter, secret=SECRET,
-                                   clock=lambda: NOW, request_deadline_s=0.2)
+                                   clock=lambda: NOW, request_deadline_s=0.2, caller=self.caller)
         self.server.start()
         self.base = "http://127.0.0.1:%d" % self.server.address[1]
         self.opener = urllib.request.build_opener()
 
     def tearDown(self):
-        self.server.stop()
+        try:
+            self.server.stop()
+        finally:
+            self.caller.close(wait=True)
 
     def _request(self, method, path, *, body=None, auth=True):
         reset_replay_cache()
@@ -421,10 +427,19 @@ class BridgeServerTests(unittest.TestCase):
 
     def test_hang_becomes_deadline_reason(self):
         hanging = HangingAdapter()
+        caller = Caller(workers=4, name="mbridge-http-hang-test")
         server = BridgeServer(market="stocks", adapter=hanging, secret=SECRET,
-                              clock=lambda: NOW, request_deadline_s=0.1)
+                              clock=lambda: NOW, request_deadline_s=0.1, caller=caller)
         server.start()
-        self.addCleanup(lambda: (hanging.release.set(), server.stop()))
+
+        def cleanup():
+            hanging.release.set()
+            try:
+                server.stop()
+            finally:
+                caller.close(wait=True)
+
+        self.addCleanup(cleanup)
         base = "http://127.0.0.1:%d" % server.address[1]
         headers = build_headers(SECRET, ts=int(NOW), nonce="a1b2c3d4")
         request = urllib.request.Request(base + "/v1/snapshot", headers=headers, method="GET")
@@ -727,10 +742,18 @@ class ProviderFaultInjectionTests(unittest.TestCase):
 class EndToEndTests(unittest.TestCase):
     def test_bridge_client_provider_over_loopback(self):
         adapter = FakeReadingAdapter(ready_reading())
+        caller = Caller(workers=4, name="mbridge-http-e2e-test")
         server = BridgeServer(market="stocks", adapter=adapter, secret=SECRET,
-                              clock=lambda: NOW, request_deadline_s=1.0)
+                              clock=lambda: NOW, request_deadline_s=1.0, caller=caller)
         server.start()
-        self.addCleanup(server.stop)
+
+        def cleanup():
+            try:
+                server.stop()
+            finally:
+                caller.close(wait=True)
+
+        self.addCleanup(cleanup)
         client = BridgeClient(url="http://127.0.0.1:%d" % server.address[1],
                               secret=SECRET, clock=lambda: NOW, deadline_s=1.0,
                               allow_insecure_http=True)
@@ -785,7 +808,7 @@ class EndToEndTests(unittest.TestCase):
 class CallerHangTests(unittest.TestCase):
     def test_capacity_is_reserved_before_submit_can_race(self):
         caller = Caller(workers=1, name="test-submit-race")
-        self.addCleanup(caller.close)
+        self.addCleanup(lambda: caller.close(wait=True))
         work_release = threading.Event()
         submit_entered = threading.Event()
         submit_release = threading.Event()
@@ -832,7 +855,7 @@ class CallerHangTests(unittest.TestCase):
 
     def test_full_pool_fails_closed_immediately(self):
         caller = Caller(workers=2, name="test-hang")
-        self.addCleanup(caller.close)
+        self.addCleanup(lambda: caller.close(wait=True))
         release = threading.Event()
 
         def hang():
