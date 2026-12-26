@@ -56,44 +56,44 @@ tags="emote-only=0;room-id=999000;subs-only=0"
 [ -z "$(twitch_tls_room_id_from_tags "" 2>/dev/null)" ] && ok || ng "empty tags -> empty room-id"
 [ -z "$(twitch_tls_room_id_from_tags "emote-only=0" 2>/dev/null)" ] && ok || ng "tags without room-id -> empty"
 
-payload=":tmi.twitch.tv ROOMSTATE #azumagbanjo"
-[ "$(twitch_tls_channel_from_payload "$payload")" = "azumagbanjo" ] && ok || ng "channel extraction from ROOMSTATE"
-[ -z "$(twitch_tls_channel_from_payload ":tmi.twitch.tv PRIVMSG #azumagbanjo :hi" 2>/dev/null)" ] && ok || ng "non-ROOMSTATE payload -> empty channel"
+payload=":tmi.twitch.tv ROOMSTATE #dociai"
+[ "$(twitch_tls_channel_from_payload "$payload")" = "dociai" ] && ok || ng "channel extraction from ROOMSTATE"
+[ -z "$(twitch_tls_channel_from_payload ":tmi.twitch.tv PRIVMSG #dociai :hi" 2>/dev/null)" ] && ok || ng "non-ROOMSTATE payload -> empty channel"
 
 # --- 6) channel identity一致判定 ---
 # 6a: 正しく一致 -> confirmed, rc=0
-out=$(twitch_tls_identity_confirmed "azumagbanjo" "999000" "azumagbanjo" "999000")
+out=$(twitch_tls_identity_confirmed "dociai" "999000" "dociai" "999000")
 rc=$?
 [ "$rc" -eq 0 ] && ok || ng "matching channel+room-id must confirm (rc=$rc)"
 case "$out" in confirmed:*) ok ;; *) ng "expected confirmed: prefix, got: $out" ;; esac
 
 # 6b: room-id不一致 -> reject, rc=1
-twitch_tls_identity_confirmed "azumagbanjo" "999000" "azumagbanjo" "111111" >/dev/null
+twitch_tls_identity_confirmed "dociai" "999000" "dociai" "111111" >/dev/null
 rc=$?
 [ "$rc" -eq 1 ] && ok || ng "room-id mismatch must reject (rc=$rc)"
 
 # 6c: channel名不一致(room-idは一致) -> reject
-twitch_tls_identity_confirmed "azumagbanjo" "999000" "someoneelse" "999000" >/dev/null
+twitch_tls_identity_confirmed "dociai" "999000" "someoneelse" "999000" >/dev/null
 rc=$?
 [ "$rc" -eq 1 ] && ok || ng "channel name mismatch must reject (rc=$rc)"
 
 # 6d: channel名の大文字小文字違いは一致とみなす(IRCの慣習)
-twitch_tls_identity_confirmed "AzumagBanjo" "999000" "azumagbanjo" "999000" >/dev/null
+twitch_tls_identity_confirmed "Dociai" "999000" "dociai" "999000" >/dev/null
 rc=$?
 [ "$rc" -eq 0 ] && ok || ng "channel name comparison must be case-insensitive (rc=$rc)"
 
 # 6e: expected_room_id(TWITCH_BROADCASTER_ID)未設定 -> 常にreject(fail closed既定)
-twitch_tls_identity_confirmed "azumagbanjo" "" "azumagbanjo" "999000" >/dev/null
+twitch_tls_identity_confirmed "dociai" "" "dociai" "999000" >/dev/null
 rc=$?
 [ "$rc" -eq 1 ] && ok || ng "missing expected broadcaster id must reject (fail closed default)"
 
 # 6f: actual(受信側)が欠落 -> reject
-twitch_tls_identity_confirmed "azumagbanjo" "999000" "" "" >/dev/null
+twitch_tls_identity_confirmed "dociai" "999000" "" "" >/dev/null
 rc=$?
 [ "$rc" -eq 1 ] && ok || ng "missing actual identity must reject"
 
 # 6g: expected_room_idが数字以外(設定ミス) -> reject
-twitch_tls_identity_confirmed "azumagbanjo" "not-a-number" "azumagbanjo" "999000" >/dev/null
+twitch_tls_identity_confirmed "dociai" "not-a-number" "dociai" "999000" >/dev/null
 rc=$?
 [ "$rc" -eq 1 ] && ok || ng "non-numeric expected broadcaster id must reject"
 
