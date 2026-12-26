@@ -65,3 +65,10 @@ def test_a_march_is_overdue_by_the_field_clock_not_by_observations():
     assert _long_march(942, 127) == 'en_route'
     assert _long_march(942, 0) == 'overdue'         # the road was long enough: she is lost
     assert _long_march(9000, 127) == 'overdue'      # never forever
+
+
+def test_a_road_of_chapter_three_leads_back_to_a_castle_lost_behind_the_army():
+    from docich.hanjuku_speedrun.hanjuku.strategy import routes
+    mem = memory(chapter=3, captured=['ドンダム'], lost=['イーピヨル', 'グリン'])
+    assert routes.order_allowed(mem, {'purpose': 'retake', 'target': 'イーピヨル'}, 'ドンダム')
+    assert not routes.order_allowed(mem, {'purpose': 'retake', 'target': 'グリン'}, 'ドンダム')     # no road there
