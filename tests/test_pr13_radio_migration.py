@@ -44,6 +44,8 @@ RADIO_CANONICAL_LIB_NAMES = [
     "radio_parser.py",
     "radio_mixed_language.py",
     "radio_game_context.py",
+    "fetch_news.py",
+    "fetch_market.py",
 ]
 
 
