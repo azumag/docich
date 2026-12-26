@@ -73,7 +73,24 @@ def note(mem, phase, kind, text=''):
     return scene
 
 
-def step(screen, mem, phase, kind, actions, *, guarded=False):
+# The wooden cabinet left and right of the story's TV, one flat colour. No menu
+# is ever drawn over it: a hand on such a frame is a puppet of the show.
+CABINET = (123, 56, 0)
+CABINET_POINTS = tuple((x, y) for x in (4, 20, 36, 42, 214, 252) for y in (30, 50, 60))
+
+
+def _on_tv(frame):
+    """The frame shows the story's TV.
+
+    g1874 2026-12-26 13:41:04: the end of chapter 2 is told by puppets on a TV.
+    One reads as a hand, so four pages got one A each after seven observations.
+    """
+    return frame is not None and all(
+        abs(value - wood) <= 8
+        for x, y in CABINET_POINTS for value, wood in zip(frame.pixel(x, y), CABINET))
+
+
+def step(screen, mem, phase, kind, actions, *, guarded=False, frame=None):
     """The page-turning burst, or None to keep the planned input."""
     if not rta_chart.enabled():
         return None
@@ -83,7 +100,7 @@ def step(screen, mem, phase, kind, actions, *, guarded=False):
             or mem.get('bijin_pace')):
         return None
     party = mem.get('starter_party')
-    if (phase not in PHASES or kind not in ('text', 'unknown') or screen.hand is not None
+    if (phase not in PHASES or kind not in ('text', 'unknown') or (screen.hand is not None and not _on_tv(frame))
             or (isinstance(party, dict) and not party.get('confirm_sent'))):
         return None
     if actions and not (len(actions) == 1 and actions[0].get('buttons') == ['a']):

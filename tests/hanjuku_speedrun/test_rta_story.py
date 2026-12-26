@@ -1,9 +1,14 @@
 """Story pages are turned in bursts only where nothing can be asked."""
+import copy
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from docich.hanjuku_speedrun.hanjuku.flows import story
+from docich.hanjuku_speedrun.hanjuku.orchestrator import decide
+from docich.hanjuku_speedrun.hanjuku_pixels import read_png
+from docich.hanjuku_speedrun.hanjuku_screen import parse
 
 A = [{'type': 'pad', 'buttons': ['a'], 'hold_ms': 1000}]
 B = [{'type': 'pad', 'buttons': ['b'], 'hold_ms': 67}]
@@ -76,3 +81,28 @@ def test_the_first_line_of_the_fight_ends_the_boss_speech():
     line = SimpleNamespace(hand=None, text='ラズベリー の こうげき！')
     assert story.step(line, mem, 'dialogue', 'text', A) is None
     assert story.step(PAGE, mem, 'dialogue', 'unknown', []) is None
+
+
+FIXTURES = Path(__file__).parents[1] / 'fixtures/hanjuku'
+# The last fight's record outlives it: its summon pacing withholds the A too.
+CURTAIN = {'chapter': 2, 'story_scene': 'boss', 'boss_hp_seen': {'castle': 'ボス', 'hp': 40}}
+FIGHT = {'battle': {'castle': 'ボス', 'side': 'attack', 'ally': 'アテナ', 'enemy': 'ボス', 'summon_scene': True}}
+
+
+@pytest.mark.parametrize('extra', [{}, {'chapter_transition_pending': True}, FIGHT])
+@pytest.mark.parametrize('name', ['g1874-story-tv-puppet-lamp', 'g1874-story-tv-puppet-bye'])
+def test_the_puppet_on_the_tv_is_not_a_cursor(name, extra):
+    # g1874 2026-12-26 13:41:04-13:41:37: four pages of the chapter's end took 33 s.
+    frame = read_png(FIXTURES / f'{name}.png').resized()
+    screen = parse(frame)
+    assert screen.kind == 'text' and screen.hand is not None and not screen.menu_rows
+    actions, _ = decide(frame, {'phase': 'dialogue', 'policy': copy.deepcopy({**CURTAIN, **extra})})
+    assert sum(a.get('buttons') == ['a'] for a in actions) == story.TAPS
+
+
+@pytest.mark.parametrize('name', ['g749-hero-athena-30354', 'g1190-load-screen', 'g719-priest-list'])
+def test_a_hand_without_the_tv_still_stops_the_burst(name):
+    frame = read_png(FIXTURES / f'{name}.png').resized()
+    screen = parse(frame)
+    assert screen.hand is not None
+    assert story.step(screen, dict(CURTAIN), 'dialogue', 'text', [], frame=frame) is None
