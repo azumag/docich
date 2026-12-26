@@ -6015,3 +6015,57 @@ def test_boss_entry_matching_battle_row_is_not_mismatched(runtime_dir):
     assert event['battle_rows'] == 1
     assert event['battle_rows_mismatched'] == 0
     assert '帰属の合わない窓内の戦闘行: 0件' in audit.render(record)
+
+
+def test_blocked_startability_gates_are_projected_into_the_issue_table(runtime_dir):
+    # docich#8274-class: order_start_blocked records carry the first gate per
+    # step in observed_metric['blocked']; the issue must show them so the
+    # zero-sortie class is diagnosable without VM journal access.
+    _run_boss(runtime_dir)
+    records = audit.load_incidents(runtime_dir)
+    assert len(records) == 1
+    record = records[0]
+    before = record.setdefault('decisions', {}).setdefault('before', [])
+    # bounded rows keep the gates at top level (conversion in _decision_rows)
+    before.append({
+        'at': 1000.0, 'decision': 'order_start_blocked',
+        'reason': 'pending の指示が startability ゲートを通らず order_start に届かないため、'
+                  '命令ごとの最初の阻止条件を記録する',
+        'blocked': [
+            {'step': '4-V1', 'blocker': 'roster_stale', 'status': 'pending'},
+            {'step': '4-Z1', 'blocker': 'source_empty', 'status': 'pending'},
+        ],
+    })
+    # raw journal rows keep them inside observed_metric
+    before.append({
+        'at': 1001.0, 'decision': 'boss_order_no_start',
+        'reason': 'ボス注文は残っているが startability ゲートを通らない',
+        'observed_metric': {'blocked': [
+            {'step': '9-B1', 'blocker': 'probe_failed', 'status': 'pending'},
+        ], 'blocked_count': 1},
+    })
+    text = audit.render(record)
+    assert '4-V1:roster_stale' in text
+    assert '4-Z1:source_empty' in text
+    assert '9-B1:probe_failed' in text
+
+
+def test_reason_with_metric_unit():
+    row = {'reason': 'r',
+           'observed_metric': {'blocked': [
+               {'step': 's1', 'blocker': 'g1'},
+               {'step': 's2', 'blocker': 'g2'},
+               {'step': 's3', 'blocker': 'g3'},
+               {'step': 's4', 'blocker': 'g4'},
+               {'step': 's5', 'blocker': 'g5'},
+           ], 'blocked_count': 5}}
+    text = audit._reason_with_metric(row)
+    assert 's1:g1' in text and 's4:g4' in text and 's5:g5' not in text
+    assert '+1' in text
+    assert audit._reason_with_metric({'reason': 'r'}) == 'r'
+    assert audit._reason_with_metric({'reason': 'r', 'observed_metric': {'blocked': []}}) == 'r'
+    # bounded rows: list is truncated at 8 but blocked_count keeps the true total
+    bounded = {'reason': 'r', 'blocked_count': 11,
+               'blocked': [{'step': f's{i}', 'blocker': f'g{i}'} for i in range(8)]}
+    text = audit._reason_with_metric(bounded)
+    assert '+7' in text, text
