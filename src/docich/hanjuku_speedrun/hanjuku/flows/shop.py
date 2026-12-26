@@ -179,6 +179,8 @@ def _record_shop_exit(mem, shop, screen, reason, *, listed=None):
                              'listed': dict(listed or {}),
                              'bargain_cards': list((shop or {}).get('bargain_cards') or []),
                              'header_month': _month_key(screen.header),
+                             'gold': (screen.header or {}).get('gold'),
+                             'bargain_skip_reason': (shop or {}).get('bargain_skip_reason'),
                              'mem_month': mem.get('month'), 'merchant_done': (shop or {}).get('merchant_done')},
             reason='商人の品揃えを見ずに一覧から戻ったため、購入せず終了した理由を記録する')
 
