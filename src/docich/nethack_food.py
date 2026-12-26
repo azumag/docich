@@ -24,6 +24,7 @@ _SAFE_VISIBLE_FOODS = (
     ("slime mold", 250),
     ("pancake", 200),
     ("lump of royal jelly", 200),
+    ("lumps of royal jelly", 200),
     ("lichen corpse", 200),
     ("melon", 100),
     ("cream pie", 100),
@@ -34,11 +35,14 @@ _SAFE_VISIBLE_FOODS = (
     ("pear", 50),
     ("carrot", 50),
     ("sprig of wolfsbane", 40),
+    ("sprigs of wolfsbane", 40),
     ("clove of garlic", 40),
+    ("cloves of garlic", 40),
     ("fortune cookie", 40),
     ("lizard corpse", 40),
     ("kelp frond", 30),
     ("eucalyptus leaf", 30),
+    ("eucalyptus leaves", 30),
 )
 
 

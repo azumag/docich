@@ -12,6 +12,11 @@ from dataclasses import dataclass
 
 
 _ENTRY_RE = re.compile(r"^\s*([a-zA-Z$])\s*(?:-|\))\s+(.+?)\s*$")
+_ENTRY_TAIL_RE = re.compile(r"^([a-zA-Z$])\s*(?:-|\))\s+(.+?)\s*$")
+_OVERLAY_MARKERS = frozenset({
+    "(end)", "Amulets", "Armor", "Coins", "Comestibles", "Gems", "Potions",
+    "Rings", "Scrolls", "Spellbooks", "Tools", "Wands", "Weapons",
+})
 _QUANTITY_RE = re.compile(r"^(\d+)\s+(.+)$")
 
 _EQUIPPED_MARKERS = (
@@ -44,8 +49,11 @@ _CATEGORY_WORDS: tuple[tuple[str, tuple[str, ...]], ...] = (
         (
             "ration", "food", "corpse", "tin", "apple", "orange", "melon",
             "carrot", "egg", "cream pie", "candy bar", "slime mold", "pancake",
-            "fortune cookie", "lembas wafer", "banana", "kelp frond",
-            "eucalyptus leaf", "clove of garlic", "sprig of wolfsbane", "potato",
+            "fortune cookie", "lembas wafer", "banana", "kelp frond", "pear",
+            "lump of royal jelly", "lumps of royal jelly",
+            "eucalyptus leaf", "eucalyptus leaves",
+            "clove of garlic", "cloves of garlic",
+            "sprig of wolfsbane", "sprigs of wolfsbane", "potato",
         ),
     ),
     ("tool", ("lamp", "key", "pick-axe", "pickaxe", "mirror", "whistle", "bag", "box", "chest", "towel")),
@@ -102,6 +110,47 @@ def _quantity(description: str) -> int | None:
     return None
 
 
+def _overlay_menu_column(lines: list[str]) -> int | None:
+    """Find the fixed column of a right-hand tty inventory menu, if shown.
+
+    NetHack's tty port keeps the map visible on the left when the inventory
+    menu fits on the right.  Entries on those rows are therefore not anchored
+    at the start of the captured line.  A column is trusted only when both
+    entry-shaped rows and inventory furniture (a category header or ``(end)``)
+    align there; aligned random map/prose text is not enough evidence.
+    """
+    entry_counts: dict[int, int] = {}
+    marker_counts: dict[int, int] = {}
+    for line in lines:
+        for column in range(1, len(line)):
+            if _ENTRY_TAIL_RE.match(line[column:]) is not None:
+                entry_counts[column] = entry_counts.get(column, 0) + 1
+            if line[column:].rstrip() in _OVERLAY_MARKERS:
+                marker_counts[column] = marker_counts.get(column, 0) + 1
+    columns = set(entry_counts) & set(marker_counts)
+    if not columns:
+        return None
+    return min(
+        columns,
+        key=lambda column: (-entry_counts[column], -marker_counts[column], column),
+    )
+
+
+def _visible_item(letter: str, description: str) -> VisibleInventoryItem | None:
+    if not description:
+        return None
+    lower = description.lower()
+    return VisibleInventoryItem(
+        letter=letter,
+        description=description,
+        quantity=_quantity(description),
+        buc=_visible_buc(description),
+        equipped=any(marker in lower for marker in _EQUIPPED_MARKERS),
+        unpaid="unpaid" in lower,
+        category_hint=_category_hint(description),
+    )
+
+
 def parse_visible_inventory(text: str) -> tuple[VisibleInventoryItem, ...]:
     """Return only entries which visibly carry an inventory letter.
 
@@ -111,26 +160,22 @@ def parse_visible_inventory(text: str) -> tuple[VisibleInventoryItem, ...]:
     """
     items: list[VisibleInventoryItem] = []
     seen: set[str] = set()
-    for raw_line in text.splitlines():
+    lines = text.splitlines()
+    overlay_column = _overlay_menu_column(lines)
+    for raw_line in lines:
         match = _ENTRY_RE.match(raw_line)
+        if match is None and overlay_column is not None and len(raw_line) > overlay_column:
+            match = _ENTRY_TAIL_RE.match(raw_line[overlay_column:])
         if not match:
             continue
         letter, description = match.group(1), match.group(2).strip()
-        if letter in seen or not description:
+        if letter in seen:
+            continue
+        item = _visible_item(letter, description)
+        if item is None:
             continue
         seen.add(letter)
-        lower = description.lower()
-        items.append(
-            VisibleInventoryItem(
-                letter=letter,
-                description=description,
-                quantity=_quantity(description),
-                buc=_visible_buc(description),
-                equipped=any(marker in lower for marker in _EQUIPPED_MARKERS),
-                unpaid="unpaid" in lower,
-                category_hint=_category_hint(description),
-            )
-        )
+        items.append(item)
     return tuple(items)
 
 
