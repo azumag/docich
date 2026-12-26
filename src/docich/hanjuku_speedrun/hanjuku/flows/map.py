@@ -290,6 +290,8 @@ def observe_sortie_transition(screen, mem, previous_kind=None):
     mem.pop('expect_menu', None)
     mem.pop('expect_menu_reads', None)
     mem.pop('expect_menu_count_tick', None)
+PENDING_SURVEY_TICKS = 20       # a changed flag waits for its second reading
+PENDING_SURVEY_LIMIT = 3        # early surveys per wait; a flag they cannot settle keeps the ordinary pace
 WORLD_SURVEY_TICKS = 200       # observations between surveys (~5 min at 1.5 s)
 # Owner 2026-11-21: the ch9 boss runs a fixed track; to place generals on it
 # the trace has to be dense. While a boss wave is out, survey the whole-island
@@ -341,8 +343,9 @@ def _world_map_wanted(mem) -> bool:
         return False
     last = mem.get('world_map_tick')
     tick = int(mem.get('tick') or 0)
-    return (last is None or bool(mem.get('world_map_due'))
-            or tick - int(last) >= survey_interval(mem))
+    early = mem.get('world_map_pending') and (mem.get('pending_surveys') or 0) < PENDING_SURVEY_LIMIT
+    wait = PENDING_SURVEY_TICKS if early else survey_interval(mem)
+    return last is None or bool(mem.get('world_map_due')) or tick - int(last) >= wait
 
 
 BOSS_STALL_ESCAPE_TICKS = 400   # one bounded back-out per ~10 min while parked
@@ -3372,6 +3375,8 @@ def map_step(screen: Screen, mem, frame):
         if not floor_dispatch and not order_dispatch_starved(mem):
             mem['world_map_tick'] = int(mem.get('tick') or 0)   # bounded even if Y shows nothing
             mem.pop('world_map_due', None)
+            if mem.get('world_map_pending'):
+                mem['pending_surveys'] = (mem.get('pending_surveys') or 0) + 1
             _record(mem, 'world_map_open', screen=screen.kind,
                     reason='全城の所有を全体マップで確認するためYを押す')
             return [pad('y')]

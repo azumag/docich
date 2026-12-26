@@ -82,6 +82,10 @@ def observe_entry_return(screen, mem):
             side=entry.get('side'), general=entry.get('general'), screen=screen.kind,
             resulting_event='unclassified_entry_closed',
             reason='戦闘未開始のまま管理画面へ戻ったため古い城情報を解除')
+    if entry.get('side') == 'defense' and entry.get('castle') and not entry.get('fought'):
+        # Announced, never fought: nobody stood there. The next enemy flag on
+        # that castle is the second evidence of its loss, not a first misread.
+        mem.setdefault('defense_unfought', {})[entry['castle']] = int(mem.get('tick') or 0)
     _forget_boss_entry(mem, entry.get('general'))
     _plan_region(mem)['attack'] = None
     mem.pop('battle_seen', None)
@@ -647,7 +651,7 @@ def _defender_successor(mem, cur, b):
     if cur.get('successor_seen') != reading:
         cur['successor_seen'] = reading
         return False
-    context = {'castle': cur['castle'], 'side': 'defense', 'step': None,
+    context = {'castle': cur['castle'], 'side': 'defense', 'step': None, 'fought': True,
                'entry_evidence': cur.get('entry_evidence')}
     predecessor = cur['ally']
     battle_end(mem, 'defender_successor', defense_continues=True)
@@ -692,7 +696,7 @@ def follow_next_defender(screen, mem):
         return False         # another attacker: his own panel has to open the fight
     from docich.hanjuku_speedrun.hanjuku.os_layer.screen import Battle
     predecessor, defense = cur['ally'], cur.get('side') == 'defense' and bool(cur.get('castle'))
-    context = ({'castle': cur['castle'], 'side': 'defense', 'step': None,
+    context = ({'castle': cur['castle'], 'side': 'defense', 'step': None, 'fought': True,
                 'entry_evidence': cur.get('entry_evidence')} if defense else None)
     b = Battle(cur['enemy'], cur['enemy_hp'], name, hp)
     battle_end(mem, 'defender_successor', defense_continues=defense, actor_continues=not defense)
@@ -4114,6 +4118,7 @@ def battle_end(mem, next_kind, *, defense_continues=False, actor_continues=False
     mem['battle_seen'] = None
     mem.pop('battle_opening_panel', None)
     mem.pop('battle', None)
+    (mem.get('defense_unfought') or {}).pop(cur.get('castle'), None)    # it was fought for
     if not attack_continues:
         _forget_boss_entry(mem, cur.get('ally'))
     _plan_region(mem)['attack'] = None
