@@ -566,6 +566,49 @@ def _maker_limit_decision(decision: AllocationDecision, market: MarketInfo | Non
                    reference_notional=reference), None
 
 
+def _executable_buy(
+    decision: AllocationDecision,
+    *,
+    book: object,
+    frame: MarketFrame | None,
+    market: MarketInfo | None,
+    broker: PaperBroker,
+) -> tuple[AllocationDecision | None, str | None]:
+    """The buy decision after execution-cost adjustment, or why it cannot run.
+
+    The same pure check is used before capital allocation and again at the fill
+    boundary.  A candidate rejected here must not reserve this cycle's capital
+    and starve lower-ranked liquid entries.
+    """
+    # The liquidity gate only ever blocks NEW BUYS.  A sell must stay executable
+    # even in a wide or empty market.
+    block = entry_block(book, frame)
+    if block is not None:
+        return None, block
+    if paper_module.PAPER_ENTRY_EXECUTION == "maker":
+        top = best_bid_ask(book)
+        if top is None:
+            return None, "maker_book_unavailable"
+        placed, cap_reason = _maker_limit_decision(decision, market, top[0])
+        if cap_reason is not None or placed is None:
+            return None, cap_reason or "below_min_amount"
+        sell_fee, _fee_source = paper_module.resolve_fee_rate(market, "sell")
+        round_trip_cost = paper_module.paper_maker_round_trip_cost_bps(
+            placed.amount, book=book, taker_fee_rate=sell_fee)
+        if (round_trip_cost is not None
+                and round_trip_cost > paper_module.MAX_ENTRY_ROUND_TRIP_COST_BPS):
+            return None, "depth_cost_too_high"
+        return placed, None
+    try:
+        cost = broker.resolve_cost(decision, book=book)
+    except PaperFillSkipped as exc:
+        return None, exc.reason_code
+    adjusted, cap_reason = _cap_reduced_buy(decision, market, cost.vwap)
+    if cap_reason is not None or adjusted is None:
+        return None, cap_reason or "below_min_amount"
+    return adjusted, None
+
+
 def run_worker_cycle(
     g: GlobalConfig,
     *,
@@ -886,29 +929,61 @@ def run_worker_cycle(
             # Open resting maker buys hold their notional: never allocate it twice.
             deployed_before = ledger.deployed_reference() + ledger.resting_buy_reserved()
             available_jpy = max(D("0"), capital - deployed_before)
-            allocation = allocate_opportunities(
-                exit_opportunities + selection.selected,
-                markets=markets,
-                prices=prices,
-                quote_to_reference={"JPY": D("1")},
-                available_quote={"JPY": available_jpy},
-                capital_reference=capital,
-                deployed_reference=deployed_before,
-                available_base=ledger.positions(),
-                policy=CapitalPolicy(),
-                now=decision_now,
-            )
-
             broker = PaperBroker(ledger, markets=markets)
             books = dict(held_books)
-            books.update(_fetch_cycle_books(
-                gateway,
-                [item.symbol for item in allocation.decisions if item.symbol not in books],
-                now=decision_now,
-                book_top_store=book_top_store,
-            ))
             new_fill_count = maker_fill_count
             fill_skip_codes: list[SkipReason] = []
+            # Size and execution-screen buys together.  If a high-ranked candidate
+            # cannot actually rest/fill against the visible book, remove it and
+            # allocate again so its capital reservation does not starve a liquid
+            # lower-ranked candidate.  Each pass only shrinks the candidate set,
+            # so the loop is bounded by the number of entries.
+            entry_candidates = list(selection.selected)
+            blocked_opportunity_ids: set[str] = set()
+            allocation = None
+            for _filter_pass in range(len(selection.selected) + 1):
+                allocation = allocate_opportunities(
+                    exit_opportunities + tuple(entry_candidates),
+                    markets=markets,
+                    prices=prices,
+                    quote_to_reference={"JPY": D("1")},
+                    available_quote={"JPY": available_jpy},
+                    capital_reference=capital,
+                    deployed_reference=deployed_before,
+                    available_base=ledger.positions(),
+                    policy=CapitalPolicy(),
+                    now=decision_now,
+                )
+                books.update(_fetch_cycle_books(
+                    gateway,
+                    [item.symbol for item in allocation.decisions if item.symbol not in books],
+                    now=decision_now,
+                    book_top_store=book_top_store,
+                ))
+                rejected: dict[str, tuple[str, str]] = {}
+                for item in allocation.decisions:
+                    if item.side != "buy":
+                        continue
+                    _adjusted, reject_reason = _executable_buy(
+                        item,
+                        book=books.get(item.symbol),
+                        frame=frames.get(item.symbol),
+                        market=markets.get(item.symbol),
+                        broker=broker,
+                    )
+                    if reject_reason is not None:
+                        rejected[item.opportunity_id] = (item.symbol, reject_reason)
+                if not rejected:
+                    break
+                for opportunity_id, (symbol, reason) in rejected.items():
+                    if opportunity_id not in blocked_opportunity_ids:
+                        fill_skip_codes.append(SkipReason(reason, symbol=symbol, side="buy"))
+                    blocked_opportunity_ids.add(opportunity_id)
+                rejected_ids = set(rejected)
+                entry_candidates = [
+                    opportunity for opportunity in entry_candidates
+                    if opportunity.opportunity_id not in rejected_ids
+                ]
             checked_entry_gate = False
             # Realized losses become known on exits. Recheck before any buys,
             # not after executing all orders precomputed for this cycle.
@@ -948,12 +1023,16 @@ def run_worker_cycle(
                                                   now=decision_now):
                         maker_counts["maker_cancelled"] += 1
                 if decision.side == "buy":
-                    # The liquidity gate only ever blocks NEW BUYS.  A sell must
-                    # stay executable even in a wide or empty market.
-                    block = entry_block(book, frames.get(decision.symbol))
-                    if block is not None:
-                        fill_skip_codes.append(
-                            SkipReason(block, symbol=decision.symbol, side="buy"))
+                    executable, block_reason = _executable_buy(
+                        decision,
+                        book=book,
+                        frame=frames.get(decision.symbol),
+                        market=markets.get(decision.symbol),
+                        broker=broker,
+                    )
+                    if block_reason is not None or executable is None:
+                        fill_skip_codes.append(SkipReason(
+                            block_reason or "below_min_amount", symbol=decision.symbol, side="buy"))
                         continue
                     if paper_module.PAPER_ENTRY_EXECUTION == "maker":
                         # Design 2026-12-03 M1: rest a maker limit at the best bid
@@ -963,29 +1042,9 @@ def run_worker_cycle(
                             fill_skip_codes.append(SkipReason(
                                 "resting_order_exists", symbol=decision.symbol, side="buy"))
                             continue
-                        top = best_bid_ask(book)
-                        if top is None:
-                            fill_skip_codes.append(SkipReason(
-                                "maker_book_unavailable", symbol=decision.symbol, side="buy"))
-                            continue
-                        placed, cap_reason = _maker_limit_decision(
-                            decision, markets.get(decision.symbol), top[0])
-                        if cap_reason is not None or placed is None:
-                            fill_skip_codes.append(SkipReason(
-                                cap_reason or "below_min_amount", symbol=decision.symbol, side="buy"))
-                            continue
-                        sell_fee, _fee_source = paper_module.resolve_fee_rate(
-                            markets.get(decision.symbol), "sell")
-                        round_trip_cost = paper_module.paper_maker_round_trip_cost_bps(
-                            placed.amount, book=book, taker_fee_rate=sell_fee)
-                        if (round_trip_cost is not None
-                                and round_trip_cost > paper_module.MAX_ENTRY_ROUND_TRIP_COST_BPS):
-                            fill_skip_codes.append(SkipReason(
-                                "depth_cost_too_high", symbol=decision.symbol, side="buy"))
-                            continue
                         placed_frame = frames.get(decision.symbol)
                         order = ledger.place_resting_order(
-                            placed, experiment_key=experiment_key(gate_step.active),
+                            executable, experiment_key=experiment_key(gate_step.active),
                             signal_context=signal_context, now=decision_now,
                             expires_at=decision_now + paper_module.MAKER_TTL_S,
                             placed_bar_start=(
@@ -1001,19 +1060,7 @@ def run_worker_cycle(
                         resting_by_symbol[decision.symbol] = order.order_id
                         maker_counts["maker_placed"] += 1
                         continue
-                    try:
-                        cost = broker.resolve_cost(decision, book=book)
-                    except PaperFillSkipped as exc:
-                        fill_skip_codes.append(
-                            SkipReason(exc.reason_code, symbol=decision.symbol, side="buy"))
-                        continue
-                    adjusted, cap_reason = _cap_reduced_buy(
-                        decision, markets.get(decision.symbol), cost.vwap)
-                    if cap_reason is not None:
-                        fill_skip_codes.append(
-                            SkipReason(cap_reason, symbol=decision.symbol, side="buy"))
-                        continue
-                    decision = adjusted
+                    decision = executable
                 try:
                     fill = broker.fill(
                         decision, timestamp=decision_now, signal_context=signal_context,
