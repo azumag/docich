@@ -325,7 +325,10 @@ class TestNethackObservation(unittest.TestCase):
             "In what direction?": "direction",
             "Really attack? [yn]": "yes_no",
             "What do you want to drink?": "selection",
+            "What do you want to name? [abcde or ?*]": "selection",
             "Call a potion:": "text",
+            "What do you want to call the kitten?": "text",
+            "What do you want to name this long sword?": "text",
         }
         for message, expected in cases.items():
             with self.subTest(message=message):

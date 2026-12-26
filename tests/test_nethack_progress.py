@@ -38,8 +38,11 @@ def frame(neighbors=None, *, message="", hp="16(16)", condition="", turn=12, dep
     ])
 
 
-def brain():
-    return NethackPolicyBrain(SimpleNamespace(), SimpleNamespace(
+def brain(state_dir=None):
+    g = SimpleNamespace() if state_dir is None else SimpleNamespace(
+        state_dir=str(state_dir), repo_root=str(state_dir),
+    )
+    return NethackPolicyBrain(g, SimpleNamespace(
         name="nethack", adapter="cli", raw={"cli": {"cols": 80, "rows": 24}},
     ))
 
@@ -1151,6 +1154,33 @@ def test_same_more_frame_is_resent_a_bounded_number_of_times_until_frame_changes
         assert act(agent, text) == []
         assert agent.last_progress_decision.intent == "progress_blocked"
     assert act(agent, frame(message="Another page --More--", turn=None)) == [" "]
+
+
+@pytest.mark.parametrize("message", [
+    "Call a ruby potion:",
+    "What do you want to name this long sword?",
+])
+def test_blocking_text_prompt_gets_one_safe_escape_when_canonical_ready(message, tmp_path):
+    agent = brain(tmp_path)
+    text = frame(message=message)
+    assert normalize_tty(text).prompt == "text"
+
+    assert act(agent, text, canonical=READY) == ["Escape"]
+    assert agent.last_decision.intent == "prompt_decision"
+    assert act(agent, text, canonical=READY) == []
+
+
+@pytest.mark.parametrize("message", [
+    "Call a ruby potion:",
+    "What do you want to name this long sword?",
+])
+def test_blocking_text_prompt_answer_requires_ready_canonical(message, tmp_path):
+    agent = brain(tmp_path)
+    text = frame(message=message)
+
+    assert act(agent, text) == []
+    busy = {**READY, "request_id": "boundary-in-progress"}
+    assert act(agent, text, canonical=busy) == []
 
 
 def test_repeated_policy_hold_emits_one_bounded_stall_diagnostic(capsys):

@@ -256,10 +256,14 @@ def _prompt_kind(message: str, *, may_wrap: bool) -> str:
         return "direction"
     if "(y/n)" in msg or "[yn" in msg or "yes or no" in msg:
         return "yes_no"
+    if (
+        "call a" in msg
+        or "name an" in msg
+        or re.search(r"\bwhat do you want to (?:call|name) (?:this|these|the|a|an)\b", msg)
+    ):
+        return "text"
     if "what do you want to" in msg or "pick an object" in msg:
         return "selection"
-    if "call a" in msg or "name an" in msg:
-        return "text"
     # Unknown questions/menus are blocking, even with a stale map and status
     # behind them. Never interpret a movement key (notably diagonal y/n) as an
     # answer. A known question takes precedence over a stale More marker.
