@@ -3266,26 +3266,30 @@ def interim_candidates(mem, allow_sole=False) -> dict:
             # Of two roads as short, the castle that keeps somebody sends. By name
             # alone グリン gave up its only general while two stood idle at ドンダム
             # (g1874 2026-12-26 14:41).
-            _, probe, donor, route, free, spares = min(
-                options, key=lambda v: (v[0], v[1], rta_chart.active(mem) and len(set(v[4])) < 2, v[2]))
-            leg = (donor, route[1])
-            if leg in seen_legs:
-                continue
-            seen_legs.add(leg)
-            free_count = (len(set(free))
-                          + _hero_sequence_count_credit(mem, donor, hero_sequence_reserved))
-            general = (MOVE_ANY_GENERAL if free_count <= routes.source_keep(mem, donor)
-                       else (_defense_move_pick(mem, donor, route[1], spares) or spares[0]))
-            moves.append({'general': general, 'source': donor, 'target': route[1],
-                          'cards': [], 'after': None, 'purpose': 'move',
-                          'interim_relay': True,
-                          **({'boss_relay': True} if chart.is_boss_castle(target) else {}),
-                          'note': f'暫定: {target}への中継として{route[1]}へ移動',
-                          **({'source_probe': True} if general == MOVE_ANY_GENERAL else {})})
-            if general != MOVE_ANY_GENERAL:
-                # 同一将軍が別目標の中継に重複予約されないようにする（従来は前に予約した
-                # 将軍を次の目標でも選んでいた）。以降の目標の free 計算はこの busy を見る。
-                busy = busy | {general}
+            chosen = [min(
+                options, key=lambda v: (v[0], v[1], rta_chart.active(mem) and len(set(v[4])) < 2, v[2]))]
+            if rta_chart.active(mem) and rta_chart.short_handed(mem):
+                # One relay a target left three idle at コラダイン (14:55-15:08).
+                chosen += [v for v in options if v is not chosen[0] and len(set(v[4])) > rta_chart.CROWDED]
+            for _, probe, donor, route, free, spares in chosen:
+                leg = (donor, route[1])
+                if leg in seen_legs:
+                    continue
+                seen_legs.add(leg)
+                free_count = (len(set(free))
+                              + _hero_sequence_count_credit(mem, donor, hero_sequence_reserved))
+                general = (MOVE_ANY_GENERAL if free_count <= routes.source_keep(mem, donor)
+                           else (_defense_move_pick(mem, donor, route[1], spares) or spares[0]))
+                moves.append({'general': general, 'source': donor, 'target': route[1],
+                              'cards': [], 'after': None, 'purpose': 'move',
+                              'interim_relay': True,
+                              **({'boss_relay': True} if chart.is_boss_castle(target) else {}),
+                              'note': f'暫定: {target}への中継として{route[1]}へ移動',
+                              **({'source_probe': True} if general == MOVE_ANY_GENERAL else {})})
+                if general != MOVE_ANY_GENERAL:
+                    # 同一将軍が別目標の中継に重複予約されないようにする（従来は前に予約した
+                    # 将軍を次の目標でも選んでいた）。以降の目標の free 計算はこの busy を見る。
+                    busy = busy | {general}
     # A castle that was sent a move after its list was last read is not known
     # to be empty: past the busy window it was picked again and again (#3037).
     # Owner 2026-11-05: while the boss is open the spare generals are the
