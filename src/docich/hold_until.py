@@ -32,10 +32,12 @@ MENU_POINTS = ((60, 170, MENU_PANEL), (100, 190, MENU_PANEL),
 # The box is drawn whole in one frame, cursor included, and then only blinks: in
 # 13 turns recorded live (g1874 2026-12-26 13:11) it stood open for 1.8-2.8 s, of
 # which about a second went into watching the cursor toggle. The first look that
-# shows box and cursor is enough. A long narration box passes the four points too,
-# but has 90 warm pixels (its frame) where every cursor on file has 210 or more.
-CURSOR_AREA = (148, 162, 178, 214)
-CURSOR_PIXELS = 150
+# shows box and cursor is enough. The area is inside the box's frame and left of its
+# words; 56 boxes on file have 36 or more coloured pixels there, a narration box that
+# passes the four points has none.
+CURSOR_AREA = (151, 165, 176, 211)
+CURSOR_PIXELS = 20
+
 
 
 def _changed_box(a, b, width):
@@ -79,12 +81,13 @@ def command_box_ready(rgb, width):
     if not _command_box_open(rgb, width):
         return False
     left, top, right, bottom = CURSOR_AREA
-    warm = 0
+    coloured = 0
     for y in range(top, bottom):
         for i in range((y * width + left) * 3, (y * width + right) * 3, 3):
-            r, g, b = rgb[i:i + 3]
-            warm += r > g >= b - 10 and r - min(g, b) > 70
-    return warm >= CURSOR_PIXELS
+            pixel = rgb[i:i + 3]
+            coloured += (max(pixel) - min(pixel) > 60
+                         and any(abs(a - b) > TOLERANCE for a, b in zip(pixel, MENU_INSIDE)))
+    return coloured >= CURSOR_PIXELS
 
 
 def command_marks_blink(frames, width):
