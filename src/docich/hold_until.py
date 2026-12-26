@@ -11,7 +11,7 @@ from __future__ import annotations
 import time
 
 LOOK_AFTER_S = 3.0        # the shortest measured turn took about 4.5 s
-LOOK_EVERY_S = 0.1        # plus about 0.3 s for the capture itself
+LOOK_EVERY_S = 0.05       # plus about 0.3 s for the capture itself
 MAX_HOLD_S = 9.0          # other users of the input gate wait INPUT_WAIT_S
 LOOK_TIMEOUT_S = 2.0      # a stuck capture must not keep the button down
 INPUT_WAIT_S = 15.0       # longer than the longest hold plus one stuck capture
@@ -28,6 +28,14 @@ MENU_MARKS = (144, 164, 176, 218)     # left, top, right, bottom of cursor and a
 MENU_PANEL, MENU_INSIDE = (238, 238, 238), (16, 72, 57)
 MENU_POINTS = ((60, 170, MENU_PANEL), (100, 190, MENU_PANEL),
                (180, 172, MENU_INSIDE), (238, 190, MENU_INSIDE))
+
+# The box is drawn whole in one frame, cursor included, and then only blinks: in
+# 13 turns recorded live (g1874 2026-12-26 13:11) it stood open for 1.8-2.8 s, of
+# which about a second went into watching the cursor toggle. The first look that
+# shows box and cursor is enough. A long narration box passes the four points too,
+# but has 90 warm pixels (its frame) where every cursor on file has 210 or more.
+CURSOR_AREA = (148, 162, 178, 214)
+CURSOR_PIXELS = 150
 
 
 def _changed_box(a, b, width):
@@ -66,6 +74,19 @@ def _command_box_open(rgb, width):
                for x, y, colour in MENU_POINTS for channel, value in enumerate(colour))
 
 
+def command_box_ready(rgb, width):
+    """Whether one look shows the battle command box with its cursor."""
+    if not _command_box_open(rgb, width):
+        return False
+    left, top, right, bottom = CURSOR_AREA
+    warm = 0
+    for y in range(top, bottom):
+        for i in range((y * width + left) * 3, (y * width + right) * 3, 3):
+            r, g, b = rgb[i:i + 3]
+            warm += r > g >= b - 10 and r - min(g, b) > 70
+    return warm >= CURSOR_PIXELS
+
+
 def command_marks_blink(frames, width):
     """Whether an open command box changes only in its cursor/arrow column."""
     frames = frames[-MENU_LOOKS:]
@@ -96,7 +117,8 @@ def hold_until_command(xkit, keys, look, fallback_ms, *, clock=time.monotonic, s
                 sleep(max(0.0, fallback_ms / 1000 - (clock() - start)))
                 break
             frames = [*frames[1 - LOOKS:], bytes(rgb)]
-            if cursor_blinks(frames, width) or command_marks_blink(frames, width):
+            if (command_box_ready(frames[-1], width) or cursor_blinks(frames, width)
+                    or command_marks_blink(frames, width)):
                 break
             sleep(LOOK_EVERY_S)
     finally:
