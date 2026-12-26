@@ -2756,7 +2756,8 @@ def general_jump_candidate(mem):
     candidates = []
     for step, sortie in _sorties(mem).items():
         if (not isinstance(sortie, dict) or sortie.get('target') != boss_target
-                or sortie.get('status') != 'overdue' or not sortie.get('general')):
+                or sortie.get('status') != 'overdue' or not sortie.get('general')
+                or sortie.get('fell') is True):
             continue
         general = _canonical_general(sortie['general'])
         if _general_jump_skip_active(mem, general, tick):
@@ -2835,6 +2836,7 @@ def boss_door_candidate(mem):
         if (not isinstance(sortie, dict) or not sortie.get('general')
                 or boss not in (sortie.get('target'), sortie.get('planned_target'))
                 or sortie.get('status') not in ('en_route', 'launched_unconfirmed', 'overdue')
+                or sortie.get('fell') is True
                 or type(sortie.get('tick')) is not int
                 or tick - sortie['tick'] < BOSS_DOOR_AFTER):
             continue
@@ -2892,7 +2894,10 @@ def general_jump_step(screen, mem, frame):
         # out of the cursor's reach. The X menu only opens from the field,
         # so a month/menu frame must not arm it: arming there fires
         # 'unexpected_menu' and retries every observation.
-        if screen.kind != 'map' or isinstance(_flow(mem).get('boss_pursuit'), dict):
+        # A sortie's own jump is not cut in on either: its SELECT was answered
+        # behind the roster and the castle jump failed (g1874 2026-12-26 15:34).
+        if (screen.kind != 'map' or isinstance(_flow(mem).get('boss_pursuit'), dict)
+                or isinstance(mem.get('castle_jump'), dict)):
             return None
         door = boss_door_candidate(mem)
         candidate = door or general_jump_candidate(mem)

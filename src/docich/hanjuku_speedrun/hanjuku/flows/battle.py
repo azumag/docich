@@ -4574,6 +4574,8 @@ def battle_end(mem, next_kind, *, defense_continues=False, actor_continues=False
                 and sortie.get('status') in ('en_route', 'launched_unconfirmed')
                 and type(sortie.get('road_defeat')) is not int):
             sortie['road_defeat'] = int(mem.get('tick') or 0)
+            if ally_hp == 0:
+                sortie['fell'] = True       # he left the army: no camp to look for
             clear_sortie_launch_priority(mem, step)
             # The outcome ledger is what the march and the attack rules read
             # (``sortie_history`` consumers). A road defeat
