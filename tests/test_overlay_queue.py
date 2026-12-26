@@ -53,6 +53,15 @@ class TestOverlayQueue(unittest.TestCase):
             self.assertEqual([row["title"] for row in rows], ["PAPER 2", "PAPER 3"])
 
 
+    def test_exact_dedup_can_be_disabled_for_native_writer_contract(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "soren"
+            base = int(time.time())
+            first = event(ts=base, title="same second")
+            self.assertTrue(append_event(root, first, keep=5, strict=True, regenerate=False, dedupe_exact=False))
+            self.assertTrue(append_event(root, first, keep=5, strict=True, regenerate=False, dedupe_exact=False))
+            self.assertEqual(len(load_events(root, strict=True)), 2)
+
     def test_source_id_retry_refreshes_timestamp_without_duplicate_row(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "soren"
