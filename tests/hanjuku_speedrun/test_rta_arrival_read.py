@@ -51,3 +51,20 @@ def test_a_read_only_order_does_not_drop_the_plan():
     march = {**PROBE, 'source_probe': False, 'general': 'アテナ'}
     assert replan._plan_has_foreign_source(mem, {'orders': [march]})
     assert replan._plan_has_foreign_source(mem, {'orders': [{**PROBE, 'source': 'コラダイン'}]})
+
+
+def _long_march(age, due):
+    mem = memory(chapter=3, tick=4674 + age, captured=['グリン'], world={'sorties': {'r': {
+        'general': 'アルテミス', 'source': 'グリン', 'target': 'リグア', 'purpose': 'attack',
+        'status': 'en_route', 'tick': 4674, 'launch_confirmed': True}}},
+        plan={'orders': {'r': 'launched'}})
+    mem['rta_marches'] = {'アルテミス': {'target': 'リグア', 'due': due}} if due else {}
+    orders._relaunch_overdue_march(mem)
+    return mem['world']['sorties']['r']['status']
+
+
+def test_a_march_is_overdue_by_the_field_clock_not_by_observations():
+    # g1874 2026-12-26 14:07:19: 942 observations, most of them battles and menus.
+    assert _long_march(942, 127) == 'en_route'
+    assert _long_march(942, 0) == 'overdue'         # the road was long enough: she is lost
+    assert _long_march(9000, 127) == 'overdue'      # never forever

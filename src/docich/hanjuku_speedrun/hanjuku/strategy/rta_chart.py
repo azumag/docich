@@ -362,6 +362,17 @@ def waiting(mem) -> bool:
     return type(count) is int and count >= QUIET_OBSERVATIONS
 
 
+def still_walking(mem, sortie) -> bool:
+    """The field clock has not yet run long enough for this march to arrive.
+
+    Battles and the month's menus stop the field: アルテミス was written off on
+    the way to リグア after 942 observations, of which about 90 had moved her
+    (g1874 2026-12-26 14:07:19).
+    """
+    march = marches(mem).get(sortie.get('general'))
+    return isinstance(march, dict) and march.get('target') == sortie.get('target') and march.get('due', 0) > 0
+
+
 def tick(mem):
     """One free-map observation: menus stop the field clock, so only these count."""
     if marches(mem):
