@@ -499,6 +499,14 @@ def _normal_sortie_return_key(card):
             CARD_IDS.get(card, ENEMY_EGG_CARD_ID_SUM), card)
 
 
+def _egg_unknown_attack(mem, order) -> bool:
+    """A sortie against a castle whose holders this lap has not identified."""
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    return (rta_chart.enabled() and order.get('purpose') != 'move'
+            and order.get('target') not in (mem.get('captured') or ())
+            and capped_ids(order, mem))
+
+
 def select_normal_sortie_cards(mem, order, *, limit=CARRY_SLOTS, fixed=(),
                                max_id_sum=ENEMY_EGG_CARD_ID_SUM,
                                planned_reserve=None, excluded=(), trace=None):
@@ -582,6 +590,15 @@ def select_normal_sortie_cards(mem, order, *, limit=CARRY_SLOTS, fixed=(),
             kinds.append(name)
         elif need_denial and name in dropper_set:
             kinds.append(name)
+    if not kinds and enemy is None and _egg_unknown_attack(mem, order):
+        # Nobody has seen who holds it, so he may well have an egg. Leaving every
+        # egg-dropping card at home sent ココット (24 HP) and ヴィーナス out empty
+        # with 24 イッテツーン in stock (g1874 2026-12-26 12:48:03, 12:49:00).
+        from docich.hanjuku_speedrun.hanjuku.strategy.rta_chart import DROP_CARDS
+        for name in DROP_CARDS:     # the cheap, likeliest card first; the rare ones only to fill
+            if name in avail and sum(avail[kind] for kind in kinds) < rem_slots:
+                kinds.append(name)
+        dropper_room = limit
     kinds.sort(key=_normal_sortie_return_key)
     lethal = {}
     if enemy and type(enemy_max) is int and enemy_max > 0:

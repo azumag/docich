@@ -1,0 +1,51 @@
+"""A castle nobody has identified is not a castle without an egg (v2341)."""
+
+import pytest
+
+from docich.hanjuku_speedrun.hanjuku.strategy import kit, rta_chart
+
+# g1874 2026-12-26 12:49:00, chapter 2: ヴィーナス left for ハドリバーグ with none of these.
+STOCK = {'イッテツーン': 24, 'クースカン': 0, 'ゼンマイン': 2, 'ダイチスイム': 2, 'フットバース': 2}
+
+
+def _mem(**extra):
+    return {'chapter': 2, 'card_stock': dict(STOCK), **extra}
+
+
+def _order(**extra):
+    return {'step': 'S1', 'general': 'ヴィーナス', 'source': 'フーリック', 'target': 'ハドリバーグ',
+            'purpose': 'attack', 'cards': [], 'kit_policy': kit.NORMAL_SORTIE_KIT_POLICY, **extra}
+
+
+def test_the_unknown_defender_is_met_with_egg_dropping_cards(monkeypatch):
+    monkeypatch.setattr(rta_chart, 'fixed_kit', lambda mem, order: False)   # the chart stood down
+    assert kit._deploy_cards(_order(), _mem()) == ['イッテツーン'] * 3
+
+
+def test_a_card_already_picked_keeps_the_rest_of_the_kit():
+    assert kit.select_normal_sortie_cards(_mem(), _order(), fixed=('イッテツーン',)) == ['イッテツーン'] * 3
+
+
+def test_the_rarer_cards_only_fill_what_the_cheap_one_leaves():
+    mem = _mem(card_stock={**STOCK, 'イッテツーン': 1})
+    chosen = kit.select_normal_sortie_cards(mem, _order())
+    assert sorted(chosen) == ['イッテツーン', 'フットバース', 'フットバース']
+    assert sum(kit.CARD_IDS[card] for card in chosen) < 48
+
+
+@pytest.mark.parametrize('mem, order', [
+    (_mem(), _order(purpose='move')),
+    (_mem(captured=['ハドリバーグ']), _order()),
+])
+def test_a_walk_to_our_own_castle_takes_none(mem, order):
+    assert kit.select_normal_sortie_cards(mem, order) == []
+
+
+def test_a_castle_known_to_hold_no_egg_takes_none(monkeypatch):
+    monkeypatch.setattr(rta_chart, 'eggless_castle', lambda mem, target: True)
+    assert kit.select_normal_sortie_cards(_mem(), _order()) == []
+
+
+def test_any_other_card_to_carry_leaves_the_choice_as_it_was():
+    mem = _mem(card_stock={**STOCK, 'ミックミー': 1})
+    assert kit.select_normal_sortie_cards(mem, _order()) == ['ミックミー']
