@@ -199,10 +199,11 @@ def test_chapter_9_never_moves_a_kept_general():
                chart_plan={'orders': [order]})
     kept_actions = deploy_flow._cursor_order_pick(
         general_list(['バゲット', 'ゼウス', 'どうし']), mem, order)
-    assert kept_actions and kept_actions[-1].get('buttons') != ['a']
-    assert [r for r in mem['_records']
-            if r.get('decision') == 'kept_general_cursor_skip']
-    assert not (_plan_region(mem).get('general_override') or {})
+    # The cursor stands on the kept バゲット: one row down, then A on ゼウス
+    # (v2445 sends the weakest who may leave in the same input).
+    assert [a['buttons'] for a in kept_actions if a.get('type') == 'pad'] == [['down'], ['a']]
+    assert _plan_region(mem)['general_override'] == {order['step']: 'ゼウス'}
+    assert _plan_region(mem)['sortie_general'] == {order['step']: 'ゼウス'}
     assert deploy_flow._cursor_take(
         general_list(['バゲット', 'ゼウス', 'どうし']), mem, order, 'バゲット',
         ['バゲット', 'ゼウス', 'どうし']) is None
