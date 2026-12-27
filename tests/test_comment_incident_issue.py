@@ -120,6 +120,22 @@ def test_object_emphasis_comma_does_not_hide_prompt_edit_request():
     assert is_prompt_change_request("コメント返信プロンプトを、もう少し丁寧な口調になるように変更してください")
 
 
+def test_update_like_this_and_terminal_decoration_are_prompt_requests():
+    from docich.comment_classifier.prompt_feedback import is_prompt_change_request
+    for text in (
+            "プロンプトを毎回更新するようにして",
+            "プロンプトを更新してください🙏",
+            "プロンプトを更新してほしい…",
+            "プロンプトを更新してくださいね？",
+            "プロンプトを更新してくれ？"):
+        assert is_prompt_change_request(text), text
+
+
+def test_procedure_guidance_request_is_not_prompt_edit_request():
+    from docich.comment_classifier.prompt_feedback import is_prompt_change_request
+    assert not is_prompt_change_request("プロンプトを変えたいんだけど、手順を教えてください")
+
+
 def test_unquoted_reported_imperative_is_not_viewer_request():
     from docich.comment_classifier.prompt_feedback import is_prompt_change_request
     for text in (

@@ -14,7 +14,7 @@ import re
 # Bare gerunds are accepted only at a sentence boundary; otherwise statements
 # such as 「更新しています」 and negations such as 「更新していません」 would
 # look like the terse imperative 「更新して」.
-_ACTION_END = r"(?=$|[\s。！？!?、,」』])"
+_ACTION_END = r"(?=$|[\s。！？!?、,」』]|[^\w]+$)"
 _PROMPT_CHANGE_ACTION = (
     r"(?:アップデート|更新|変更|変え|書き換え)"
     rf"(?:(?:しておいてください|しておいて下さい|してください|して下さい|てください|て下さい)[ねよ]?{_ACTION_END}|"
@@ -26,6 +26,7 @@ _PROMPT_CHANGE_ACTION = (
     rf"(?:し)?たい(?:です|と思います|な|んだけど|んです)?[ねよ]?{_ACTION_END}|"
     rf"(?:したほうがいい|した方がいい|たほうがいい|た方がいい)(?:です|と思います)?{_ACTION_END}|"
     rf"(?:する|る)ように(?:してください|して下さい|してほしい(?:です|な|んだけど|んです)?|お願いします)[ねよ]?{_ACTION_END}|"
+    rf"(?:する|る)ようにして[ねよ]?{_ACTION_END}|"
     rf"(?:する|る)ように[ねよ]?{_ACTION_END}|(?:する|る)よう(?=お願い|{_ACTION_END})|"
     rf"(?:すべき|るべき|べき)(?:です|だ)?{_ACTION_END}|"
     rf"(?:を)?お願い(?:します|です)?[ねよ]?{_ACTION_END}|"
@@ -40,6 +41,11 @@ PROMPT_CHANGE_REQUEST = re.compile(
     re.IGNORECASE,
 )
 _ACTION_IN_TEXT = re.compile(_PROMPT_CHANGE_ACTION, re.IGNORECASE)
+_PROCEDURE_GUIDANCE = re.compile(
+    r"(?:手順|方法|やり方|どうすれば|どうやって|どこに|どこへ)[^\n。]{0,40}"
+    r"(?:教えて|教えろ|知りたい)",
+    re.IGNORECASE,
+)
 _KEEP_UNCHANGED_TERM = re.compile(
     r"(?:そのまま|このまま|今のまま|変えず|変更せず|更新せず|いじらず|触らず|いじらない|触らない)",
     re.IGNORECASE,
@@ -83,8 +89,8 @@ _QUOTED_SPAN = re.compile(r"「[^」\n]*」|『[^』\n]*』")
 _QUOTE_CLOSE = {"「": "」", "『": "』"}
 _EXPLICIT_EDIT_REQUEST = re.compile(
     r"(?:アップデート|更新|変更|変え|書き換え)"
-    r"(?:しておいてください|しておいて下さい|してください|して下さい|"
-    r"てください|て下さい|(?:して|て)[ねよ])"
+    r"(?:(?:しておいてください|しておいて下さい|してください|して下さい|"
+    r"てください|て下さい)[ねよ]?|(?:して|て)(?:くれ|[ねよ]))"
     r"[?？！!。、\s]*$"
 )
 
@@ -160,6 +166,8 @@ def is_prompt_change_request(text: str) -> bool:
     # verb and prompt object remain outside the quoted span.
     unquoted = _strip_nonobject_quotes(text)
     for clause in _clauses(unquoted):
+        if _PROCEDURE_GUIDANCE.search(clause):
+            continue
         if _keep_instruction_precedes_prompt_action(clause):
             continue
         if not PROMPT_CHANGE_REQUEST.search(clause):
