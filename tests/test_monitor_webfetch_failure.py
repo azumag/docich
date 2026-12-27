@@ -124,6 +124,38 @@ class MonitorWebfetchFailureTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertTrue(self.read_status()["ok"])
 
+    def test_malformed_overlay_timestamp_is_skipped_without_losing_later_rows(self):
+        overlay = self.runtime / "tmp" / "state" / "overlay_events.jsonl"
+        rows = [
+            {"ts": "not-an-epoch", "category": "radio", "title": "WebFetch failed", "body": "malformed"},
+            {"ts": 20, "category": "radio", "title": "WebFetch failed", "body": "valid"},
+        ]
+        overlay.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+
+        result = self.run_monitor(WEBFETCH_MONITOR_START_EPOCH="15")
+
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        status = self.read_status()
+        self.assertNotIn("scan_error", status)
+        self.assertTrue(any("valid" in line for line in status["hits"]))
+        self.assertFalse(any("malformed" in line for line in status["hits"]))
+
+    def test_overlay_scan_error_fails_closed_without_advancing_cursor(self):
+        overlay = self.runtime / "tmp" / "state" / "overlay_events.jsonl"
+        overlay.write_text("{}\n", encoding="utf-8")
+        overlay.chmod(0)
+        cursor = self.runtime / "tmp" / "state" / "webfetch_monitor_last_checked_epoch"
+        cursor.write_text("30\n", encoding="utf-8")
+
+        result = self.run_monitor()
+
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        status = self.read_status()
+        self.assertFalse(status["ok"])
+        self.assertNotIn("scan_error", status)
+        self.assertEqual(status["hits"], [])
+        self.assertEqual(cursor.read_text(encoding="utf-8").strip(), "30")
+
     def test_custom_state_paths_are_honored_inside_runtime(self):
         result = self.run_monitor(
             WEBFETCH_MONITOR_STATUS_FILE="tmp/state/custom_status.json",

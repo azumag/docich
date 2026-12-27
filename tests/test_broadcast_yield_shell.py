@@ -1,3 +1,4 @@
+from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
@@ -75,6 +76,24 @@ class BroadcastYieldShellTest(unittest.TestCase):
             for row in rows:
                 self.assertEqual(set(row), {"ts", "component", "action", "detail"})
                 self.assertEqual(row["component"], "comp")
+                self.assertRegex(row["ts"], r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+
+    def test_explicit_utc_audit_timestamp_throttles_in_non_utc_timezone(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            state = root / "state.json"
+            audit = root / "audit.jsonl"
+            recent_utc = datetime.now(timezone.utc) - timedelta(seconds=10)
+            row = {
+                "ts": recent_utc.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "component": "comp",
+                "action": "act",
+                "detail": "detail",
+            }
+            audit.write_text(json.dumps(row) + "\n", encoding="utf-8")
+            result = self.run_bash("TZ=Asia/Tokyo broadcast_yield_audit comp act detail", state, audit)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(len(audit.read_text(encoding="utf-8").splitlines()), 1)
 
     def test_suppress_or_exit_only_exits_while_active(self):
         with tempfile.TemporaryDirectory() as raw:

@@ -57,7 +57,7 @@ PY
 broadcast_yield_audit() {
 	local component="$1" action="$2" detail="${3:-}"
 	python3 - "$(broadcast_yield_audit_file)" "$component" "$action" "$detail" <<'PY' 2>/dev/null || true
-import json, os, sys, time
+import calendar, json, os, sys, time
 path, component, action, detail = sys.argv[1:5]
 try:
     # throttle: same component+action within 300s is a repeat (render loops
@@ -73,7 +73,15 @@ try:
                 continue
             if row.get("component") == component and row.get("action") == action:
                 try:
-                    last = time.mktime(time.strptime(row.get("ts", ""), "%Y-%m-%dT%H:%M:%S"))
+                    raw_ts = row.get("ts", "")
+                    if raw_ts.endswith("Z"):
+                        # New rows carry an explicit UTC marker.  calendar.timegm
+                        # must not use the host timezone, unlike time.mktime.
+                        last = calendar.timegm(time.strptime(raw_ts, "%Y-%m-%dT%H:%M:%SZ"))
+                    else:
+                        # Legacy rows had no timezone marker and were written in
+                        # host local time; keep interpreting only those as local.
+                        last = time.mktime(time.strptime(raw_ts, "%Y-%m-%dT%H:%M:%S"))
                 except Exception:
                     break
                 if now - last < 300:
@@ -84,7 +92,7 @@ try:
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     with open(path, "a", encoding="utf-8") as fh:
         fh.write(json.dumps({
-            "ts": time.strftime("%Y-%m-%dT%H:%M:%S"),
+            "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             "component": component,
             "action": action,
             "detail": detail,

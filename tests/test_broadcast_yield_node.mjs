@@ -77,5 +77,6 @@ test('audit appends fixed jsonl and throttles same component action', () => {
     assert.deepEqual(Object.keys(row).sort(), ['action', 'component', 'detail', 'ts']);
     assert.equal(row.component, 'component');
     assert.equal(row.detail, 'detail');
+    assert.match(row.ts, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
   }
 });
