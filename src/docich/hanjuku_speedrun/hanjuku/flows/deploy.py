@@ -26,7 +26,7 @@ from docich.hanjuku_speedrun.hanjuku.strategy.boss_cards import UNSEEN, boss_car
 from docich.hanjuku_speedrun.hanjuku.strategy import card_census as card_census_booking
 from docich.hanjuku_speedrun.hanjuku.strategy import unreadable_card_block
 from docich.hanjuku_speedrun.hanjuku.strategy.kit import CARD_IDS, CARD_MISS_LIMIT, CARD_SCROLL_LIMIT, CARD_UNREADABLE_LIMIT, CARRY_SLOTS, NORMAL_CARD_UNREADABLE_LIMIT, SORTIE_CONFIRM_UNREADABLE_LIMIT, ENEMY_EGG_CARD_ID_SUM, RARE_SCAN_LIMIT, SORTIE_CONFIRM_LIMIT, _cap_card_ids, capped_ids, _card_panel_complete, _deploy_cards, _extra_card_name, _is_boss_order, _order_general, _observe_card_stock, observe_full_card_inventory, _sortie_defender, _strict_boss_cards, strong_card_kit_cards
-from docich.hanjuku_speedrun.hanjuku.strategy.orders import SOURCE_LOCATION_RECHECK_LIMIT, SORTIE_CANCELLED_OBSERVED_LIMIT, SOURCE_DEFENDER_CANCEL_LIMIT, HERO_BROKEN_SORTIE_CANCEL_LIMIT, _boss_companion_wait_expired, _boss_egg_depleted, _boss_sole_consolidation_permitted, _boss_target_unlocked, _broken_hero_order, _boss_egg_depleted, _boss_target_unlocked, _broken_hero_order, clear_sortie_launch_priority, _continue_transit_sorties, _settle_listed_arrivals, _defense_move_pick, _few_castles, _finish_order, _garrison_move, _hero_source_alternative, _known_roster, _order, _site_king_down, drop_retired_step_context, _order_hero_alternatives, _record_source_defender_cancel, _sortie_ordered, hero_attack_sortie_allowed, _record_sortie_cancelled_observed, _reserve_source_guard, _retake_reserved, _sortie_general, _sortie_resume_due, _sortie_resume_owe, _sortie_resume_outcome, _source, _source_location_recheck, _source_spare_missing, _staffed_elsewhere, _unplaced_castle_generals
+from docich.hanjuku_speedrun.hanjuku.strategy.orders import SOURCE_LOCATION_RECHECK_LIMIT, SORTIE_CANCELLED_OBSERVED_LIMIT, SOURCE_DEFENDER_CANCEL_LIMIT, HERO_BROKEN_SORTIE_CANCEL_LIMIT, _boss_companion_wait_expired, _boss_egg_depleted, _boss_sole_consolidation_permitted, _boss_target_unlocked, _broken_hero_order, _boss_egg_depleted, _boss_target_unlocked, _broken_hero_order, clear_sortie_launch_priority, _continue_transit_sorties, _settle_listed_arrivals, _defense_move_pick, _few_castles, _finish_order, _garrison_move, _hero_source_alternative, _known_roster, _order, _site_king_down, drop_retired_step_context, _order_hero_alternatives, _record_source_defender_cancel, _march_ordered, _sortie_ordered, hero_attack_sortie_allowed, _record_sortie_cancelled_observed, _reserve_source_guard, _retake_reserved, _sortie_general, _sortie_resume_due, _sortie_resume_owe, _sortie_resume_outcome, _source, _source_location_recheck, _source_spare_missing, _staffed_elsewhere, _unplaced_castle_generals
 
 
 CARD_SCROLL_HOLD_MAX = 8        # rows one burst scroll may cross (#4884)
@@ -2036,7 +2036,7 @@ def _planned_general_on_page(screen, mem, order, present):
     return general
 
 
-def _general_list_scan(screen, mem, order):
+def _general_list_scan(screen, mem, order, *, compare_all=False):
     """Released down-press batches that walk this general list once, or None once read.
 
     Each observation sends up to VISIBLE_LIST_BATCH_MAX taps with
@@ -2046,7 +2046,8 @@ def _general_list_scan(screen, mem, order):
     or complete-page signature, else one careful press per observation),
     stops moving for GENERAL_LIST_SCAN_STALLS frames after a press, or after
     the press bound. A step that names its general ends the walk on the page
-    where he appears: the rest of the list cannot change who sorties. An
+    where he appears: the rest of the list cannot change who sorties
+    (``compare_all`` picks among everybody and reads on). An
     unreadable frame leaves the walk where it was and lets the callers hold
     as before.
     """
@@ -2072,6 +2073,8 @@ def _general_list_scan(screen, mem, order):
                                            'travels': 0, 'first_present': list(present),
                                            'prev_y': None, 'careful': False}
     scan['tick'] = now
+    # The roster recheck may carry on a walk the weakest pick began.
+    compare_all = scan['compare_all'] = compare_all or scan.get('compare_all') is True
     if scan['end']:
         return None
     scan['names'] += [g for g in present if g not in scan['names']]
@@ -2092,13 +2095,21 @@ def _general_list_scan(screen, mem, order):
         # no-ops, and counting those taps would end the walk as 'limit' before
         # the stall signature can.
         scan['travels'] = scan.get('travels', 0) + scan.get('pending', 0)
+        # Fewer rows than presses, and the cursor on the lowest row: the list
+        # ended under the batch, or a press was lost: two still frames tell.
+        rows = scan['names'].index(cur[2]) - (scan['names'].index(scan['last'])
+                                              if scan['last'] in scan['names'] else 0)
+        scan['short'] = (compare_all and contiguous and cur[2] == present[-1]
+                         and 0 < rows < scan.get('pending', 0))
     scan['pending'] = 0
     # Fewer names than the eight-row window means the whole roster is on
     # screen in every frame, so names == present proves the read complete —
     # provided the page never scrolled (present still matches the first
     # frame). A full eight-name page can still hide rows past the scroll
     # point, so it never qualifies.
-    static_page = (len(present) < GENERAL_LIST_ROWS
+    # Four rows are a full window here, though: a first batch the game never got
+    # looks the same, and the general to send may be below.
+    static_page = (not compare_all and len(present) < GENERAL_LIST_ROWS
                    and list(present) == scan.get('first_present')
                    and len(scan['names']) == len(present))
     wrapped = False
@@ -2131,7 +2142,8 @@ def _general_list_scan(screen, mem, order):
         scan['last'], scan['stalls'] = cur[2], 0
     elif scan['presses']:
         scan['stalls'] += 1
-        if scan['stalls'] >= GENERAL_LIST_SCAN_STALLS and not scan['end']:
+        if scan['stalls'] >= (GENERAL_LIST_SCAN_STALLS - 1 if scan.get('short') and not scan.get('careful')
+                               else GENERAL_LIST_SCAN_STALLS) and not scan['end']:
             scan['end'] = 'stalled'
     # docich#6072: careful mode verifies one press at a time, so it must not
     # switch the safety bound off. A roster whose anchor never matches (OCR
@@ -2148,7 +2160,7 @@ def _general_list_scan(screen, mem, order):
                  # down forever.
                  or scan.get('presses', 0) >= 4 * limit)):
         scan['end'] = 'limit'
-    if not scan['end'] and order.get('front_roster_recheck') is not True:
+    if not scan['end'] and not compare_all and order.get('front_roster_recheck') is not True:
         # A pair-wait recheck is the exception to the named-general shortcut:
         # the hidden rows below him are exactly what decides the sortie.
         found = _planned_general_on_page(screen, mem, order, present)
@@ -2276,6 +2288,9 @@ def _corridor_roster_recheck(screen, mem, order):
             or order.get('roster_probe') is True
             or (_plan_region(mem).get('orders') or {}).get(order['step']) == 'launched_unconfirmed')):
         return None
+    if (same_scan and scan.get('compare_all') is True
+            and order.get('front_roster_recheck') is not True):
+        return None                         # walked for ``_weakest_march_pick``, not for a wait
     present = _present_generals(screen)
     if present is None:
         return None                         # the normal path bounds the hold
@@ -2324,7 +2339,8 @@ def _corridor_roster_recheck(screen, mem, order):
             released = True
     thin = wait_applies and not released
     if not thin:
-        if scan_end:
+        from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+        if scan_end and not rta_chart.weakest_march(mem):
             restored = _restore_roster_scan_cursor(screen, mem, order, scan)
             if restored is not True:
                 return restored
@@ -2377,6 +2393,10 @@ def _cursor_order_pick(screen, mem, order):
         return _corridor_hero_pick(screen, mem, order, present, cur)
     from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
     selectable = [g for g in present if not rta_chart.kept(g)]
+    if rta_chart.weakest_march(mem) and not _keeps_hero_company(order, present):
+        weakest = _weakest_march_pick(screen, mem, order, present, name, busy)
+        if weakest is not None:
+            return weakest
     if rta_chart.kept(name):
         target = next((g for g in selectable if g != NAME), None)
         if target is None:
@@ -2455,6 +2475,44 @@ def _cursor_order_pick(screen, mem, order):
             return None
     downs.pop(step, None)
     return _cursor_take(screen, mem, order, name, present)
+
+
+WEAKEST_REASON = '第9話は移動も城攻めも、城にいる全員の中で一番弱い将軍から順に出す'
+
+
+def _weakest_march_pick(screen, mem, order, present, name, busy):
+    """Send the weakest general of the whole castle (owner 2026-12-28).
+
+    A list longer than the window is walked to its end first: the weakest of
+    the four rows on screen says nothing about the castle. None leaves the pick
+    to the list order.
+    """
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    walk = _general_list_scan(screen, mem, order, compare_all=True)
+    if walk is not None:
+        _note_general_select(screen, mem, order, 'scan')
+        return _deploy_input(screen, mem, order, walk, '一番弱い将軍を選ぶため、一覧を下まで送って全員を読む')
+    listed = _listed_generals(screen, mem, order)
+    candidates = [g for g in listed if g != NAME and g not in busy and not rta_chart.kept(g)]
+    ordered = _march_ordered(mem, candidates, attack=order.get('purpose') != 'move')
+    if not ordered:
+        return None
+    chosen, step = ordered[0], order['step']
+    downs = mem.setdefault('cursor_pick_downs', {})
+    if chosen == name:
+        downs.pop(step, None)
+        return _cursor_take(screen, mem, order, name, present, reason=WEAKEST_REASON)
+    move = _list_menu_to(screen, mem, order, chosen)
+    if not move or move == 'here' or int(downs.get(step) or 0) >= CURSOR_PICK_DOWNS:
+        return None
+    downs[step] = int(downs.get(step) or 0) + 1
+    _record(mem, 'weakest_march_pick', chart_step=step, general=chosen,
+            observed_metric={'listed': len(listed), 'cursor': name, 'order': ordered[:8]},
+            reason=WEAKEST_REASON)
+    actions = _general_selection_actions(screen, chosen, move, mem)
+    if actions[-1] == pad('a'):
+        return _cursor_take(screen, mem, order, chosen, present, actions, WEAKEST_REASON)
+    return _deploy_input(screen, mem, order, actions, '一番弱い将軍へカーソルを送る')
 
 
 MOVE_HP_MARGIN = 20            # HP a staged mover gains over the cursor one
@@ -2604,22 +2662,25 @@ def _corridor_hero_pick(screen, mem, order, present, cur):
     return [pad('b'), pad('b')]
 
 
-def _cursor_take(screen, mem, order, name, present):
+def _cursor_take(screen, mem, order, name, present, actions=None, reason=None):
     from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
     if rta_chart.kept(name):
         return None
     step = order['step']
-    _observe_garrison(screen, mem, order, complete=len(present) < GENERAL_LIST_FULL)
+    scan = mem.get('general_list_scan')
+    walked = (isinstance(scan, dict) and scan.get('end') in ('wrapped', 'stalled')
+              and _listed_generals(screen, mem, order) == scan.get('names'))
+    _observe_garrison(screen, mem, order, complete=walked or len(present) < GENERAL_LIST_FULL)
     _plan_region(mem).setdefault('general_override', {})[step] = name
     _plan_region(mem).setdefault('sortie_general', {})[step] = name
     _record(mem, 'cursor_order_pick', **_deploy_context(order, mem), castle=_source(order, mem),
             observed_metric={'general': name, 'planned': order.get('general'), 'visible': present[:8]},
-            reason='第9話は出撃将軍を選ばず、一覧のカーソル位置の将軍をそのまま出す（主人公は最後）')
+            reason=reason or '第9話は出撃将軍を選ばず、一覧のカーソル位置の将軍をそのまま出す（主人公は最後）')
     # The cursor path is still a list confirmation: note the A like every
     # other selection path so an A that never moves the list is counted as an
     # unconfirmed visit (and a hold after it cannot hide that receipt).
-    _note_general_select(screen, mem, order, 'a', target=name)
-    return _deploy_input(screen, mem, order, [pad('a')], '一覧のカーソル位置の将軍を出撃させる')
+    _note_general_select(screen, mem, order, 'a', target=name, move=actions)
+    return _deploy_input(screen, mem, order, actions or [pad('a')], '一覧のカーソル位置の将軍を出撃させる')
 
 
 CURSOR_CARD_DOWNS = 12          # rows walked past empty or over-cap cards before the list is closed

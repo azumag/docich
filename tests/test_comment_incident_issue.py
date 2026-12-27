@@ -110,6 +110,11 @@ def test_quoted_prompt_object_with_mo_particle_remains_edit_target():
     assert is_prompt_change_request("「コメント返信プロンプト」も更新してください")
 
 
+def test_terminal_quoted_prompt_without_object_particle_is_not_edit_target():
+    from docich.comment_classifier.prompt_feedback import is_prompt_change_request
+    assert not is_prompt_change_request("更新して 「コメント返信プロンプト」")
+
+
 def test_softened_casual_question_is_a_prompt_update_request():
     from docich.comment_classifier.prompt_feedback import is_prompt_change_request
     assert is_prompt_change_request("コメント返信プロンプトを更新してね？")

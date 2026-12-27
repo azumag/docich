@@ -121,6 +121,7 @@ def _strip_nonobject_quotes(text: str) -> str:
             and len(inner) <= 40
             and not any(mark in inner for mark in "。！？!?")
             and not _ACTION_IN_TEXT.search(inner)
+            and following
             and following in "をがはのも"
         )
         if is_object:

@@ -141,7 +141,7 @@ def process(queue, *, now=None):
                 # Per-event acceptance ID is saved by the script BEFORE polls.
                 # The global POST ambiguity guard is likewise saved BEFORE HTTP.
                 completed = subprocess.run(
-                    ["bash", "./twitch_clip.sh", row["event_msg"], "record", str(receipt)],
+                    ["bash", "./twitch_clip.sh", row["event_msg"], "record", str(receipt.resolve())],
                     timeout=100, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                     env={**os.environ, "TWITCH_CLIP_POLL_MAX": "1", "TWITCH_CLIP_POLL_INTERVAL_SEC": "0"},
                 )

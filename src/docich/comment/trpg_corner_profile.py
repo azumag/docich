@@ -16,7 +16,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -173,6 +175,24 @@ def recent_memo(state_dir, *, now: float | None = None) -> str:
             "このコーナーと関係のないコメントでは持ち出さない。")[:MEMO_LIMIT]
 
 
+def _atomic_write_text(path: Path, payload: str) -> None:
+    """Replace one text file without exposing a truncated destination."""
+    path = Path(path)
+    fd, temp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=str(path.parent))
+    temp_path = Path(temp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            stream.write(payload)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temp_path, path)
+    finally:
+        try:
+            temp_path.unlink()
+        except FileNotFoundError:
+            pass
+
+
 def drop_ballots(state_dir, batch: Path, metadata: Path, *, now: float | None = None) -> int:
     """Remove ballots from a reply batch and its aligned metadata, in place.
 
@@ -189,7 +209,8 @@ def drop_ballots(state_dir, batch: Path, metadata: Path, *, now: float | None = 
     counted = set(counted) if isinstance(counted, list) else set()
     live = _active_game(state_dir) == TRPG_VIEW
     lines = batch.read_text(encoding="utf-8").splitlines()
-    rows = metadata.read_text(encoding="utf-8").splitlines()
+    metadata_text = metadata.read_text(encoding="utf-8")
+    rows = metadata_text.splitlines()
     if len(rows) != len(lines):
         return 0
     kept_lines, kept_rows = [], []
@@ -207,8 +228,23 @@ def drop_ballots(state_dir, batch: Path, metadata: Path, *, now: float | None = 
         kept_rows.append(json.dumps(row, ensure_ascii=False, sort_keys=True))
     dropped = len(lines) - len(kept_lines)
     if dropped:
-        metadata.write_text("".join(row + "\n" for row in kept_rows), encoding="utf-8")
-        batch.write_text("".join(line + "\n" for line in kept_lines), encoding="utf-8")
+        metadata_payload = "".join(row + "\n" for row in kept_rows)
+        batch_payload = "".join(line + "\n" for line in kept_lines)
+        original_metadata = metadata_text
+        # 2ファイルを同時に rename する primitive はない。個々の置換を atomic
+        # にし、batch 側の置換失敗時は metadata を元へ戻して、通常の OS エラーで
+        # 行配列だけがずれた状態を残さない。プロセス強制終了がちょうど置換の
+        # 間に入る狭い窓は残るが、少なくとも中途半端に truncate されたファイルは
+        # 読み手へ見えない。
+        _atomic_write_text(metadata, metadata_payload)
+        try:
+            _atomic_write_text(batch, batch_payload)
+        except OSError:
+            try:
+                _atomic_write_text(metadata, original_metadata)
+            except OSError:
+                pass
+            raise
     return dropped
 
 
