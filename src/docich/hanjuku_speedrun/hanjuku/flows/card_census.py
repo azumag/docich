@@ -194,6 +194,26 @@ def _rearm_overdue(mem, due):
     return True
 
 
+def overdue_waiting(mem):
+    """Whether the overdue reservation still waits for a free map this month.
+
+    A reservation more than one measured month old should stop losing the
+    field to repeatable procedures: ``boss_pursuit`` re-queues every chase
+    cycle and g1874's ch9 (booked 7-11, read 8-1) deferred the ledger
+    re-read for ten minutes while イッテツーン fought cardless on the
+    drifted ledger.  Other flows consult this to yield the map to
+    ``start_step``; the live ``BUSY_KEYS`` collision guard stays there.
+    """
+    due = booking.due(mem)
+    if not isinstance(due, dict) or due.get('overdue') is not True:
+        return False
+    if (_flow(mem).get('card_census') or _disabled(mem)
+            or _aborted_this_month(mem)
+            or _flow(mem).get('card_census_rearm_hold') == mem.get('month')):
+        return False
+    return _post_month_ready(mem)
+
+
 def wait_step(screen, mem):
     """Record a wait when the reservation's fixed frame is busy. Never acts."""
     due = booking.due(mem)
