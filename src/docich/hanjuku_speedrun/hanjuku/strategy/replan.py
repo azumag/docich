@@ -3055,6 +3055,7 @@ def interim_candidates(mem, allow_sole=False) -> dict:
                 (c for c in owned
                  if c not in prefer_not
                  and not routes.roster_fresh(mem, c)
+                 and routes.roster_may_have_changed(mem, c)
                  and _known_residents(mem, garrison, c) is not None
                  and type(read_at.get(c)) is int
                  and now - int(read_at[c]) >= STALE_ROSTER_PROBE_INTERVAL
@@ -4298,7 +4299,8 @@ def interim_candidates(mem, allow_sole=False) -> dict:
                 last_tick = garrison_tick.get(candidate_source)
                 recently_read = (type(last_tick) is int
                                  and 0 <= now - last_tick < STALE_ROSTER_PROBE_INTERVAL)
-                if recently_read and not arrival_due:
+                if not arrival_due and (recently_read
+                                        or not routes.roster_may_have_changed(mem, candidate_source)):
                     continue
                 if arrival_due:
                     unread_ticks = [row.get('tick') for _, row in unread
@@ -4405,7 +4407,8 @@ def _stale_boss_roster_probe(mem, chapter, castles, owned, busy_sources):
     for castle in owned:
         if (castle in busy_sources or routes.source_unlisted(mem, castle)
                 or roster_probe_blocked(mem, castle)
-                or routes.roster_fresh(mem, castle)):
+                or routes.roster_fresh(mem, castle)
+                or not routes.roster_may_have_changed(mem, castle)):
             continue
         last_tick = garrison_tick.get(castle)
         if type(last_tick) is int and 0 <= now - last_tick < STALE_ROSTER_PROBE_INTERVAL:

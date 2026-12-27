@@ -315,8 +315,10 @@ def _traitor_gone(mem, row):
     if (not active(mem) or row.get('side') == 'attack' or row.get('ally') not in (NAME, chart.HERO)
             or not isinstance(traitor, str)):
         return
+    from docich.hanjuku_speedrun.hanjuku.strategy import routes
     garrison = _world(mem).get('garrison') or {}
     sorties = _world(mem).get('sorties') or {}
+    routes.forget_inbound(mem, traitor)
     steps = [step for step, sortie in sorties.items() if isinstance(sortie, dict)
              and sortie.get('general') == traitor and sortie.get('status') in ('en_route', 'launched_unconfirmed')]
     if not steps and traitor not in marches(mem) and not any(traitor in (names or ()) for names in garrison.values()):
@@ -344,6 +346,7 @@ def _traitor_gone(mem, row):
 
 def observe(mem, records):
     """Follow this observation's records: the month's end and arrivals."""
+    from docich.hanjuku_speedrun.hanjuku.strategy import routes
     _note_boss_appeared(mem)
     for row in records:
         kind = row.get('decision')
@@ -355,6 +358,8 @@ def observe(mem, records):
         elif kind == 'battle_result' and row.get('side') == 'defense' and row.get('outcome') == 'unclassified':
             _stood_unread(mem, row)
         if kind == 'battle_result':
+            if row.get('side') == 'defense':
+                routes.invalidate_roster_freshness(mem, row.get('castle'))
             _traitor_gone(mem, row)
         if kind in ('attack_observed', 'field_encounter_observed', 'sortie_outcome') and row.get('general') in marches(mem):
             mem['rta_marches'] = {g: march for g, march in marches(mem).items() if g != row['general']}
@@ -1385,6 +1390,8 @@ def hidden_army(mem):
     # 2026-12-24: started five times in 1300 observations, never read).
     if roster_read_under_way(mem) == castle:
         return castle
+    if not routes.roster_may_have_changed(mem, castle):
+        return None
     read = (world.get('garrison_tick') or {}).get(castle)
     asked = (mem.get('arrival_probe_tick') or {}).get(castle)
     # Three generals reach the castle with each month and none in between: every

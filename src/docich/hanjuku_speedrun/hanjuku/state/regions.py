@@ -109,6 +109,7 @@ KEY_OWNERSHIP = {
     'garrison_observed_at': {'region': WORLD, 'lifetime': 'chapter', 'migrated': True},
     'garrison_tick':    {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},
     'garrison_fresh':   {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # 完全名簿の測定スナップショット（重複読み抑止）
+    'garrison_inbound': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # 城へ着くかもしれない将軍 {城: {将軍: [読む時機, 期限]}}
     'garrison_partial_tick': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},
     'general_location_unknown': {'region': WORLD, 'lifetime': 'chapter', 'migrated': True},
     'sorties':         {'region': WORLD, 'lifetime': 'chapter', 'migrated': True},

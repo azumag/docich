@@ -3089,6 +3089,8 @@ def _repair_step(screen, mem, frame):
                     if sortie.get('general') == name and sortie.get('status') in ('en_route', 'launched_unconfirmed'):
                         transition_sortie_status(sortie, SortieStatus.REDIRECTED_HOUSE,
                                              reason='house_departure_redirect', strict=True)
+                from docich.hanjuku_speedrun.hanjuku.strategy import routes
+                routes.forget_inbound(mem, name)
                 tick = int(mem.get('tick') or 0)
                 note_station_left(mem, name)
                 _world(mem).setdefault('sorties', {})[f'HOUSE_OUT:{tick}'] = {
@@ -3239,6 +3241,8 @@ def _repair_step(screen, mem, frame):
             _world(mem).setdefault('sorties', {})[f'HOUSE:{tick}'] = {
                 'general': name, 'target': state['return_goal'], 'status': SortieStatus.EN_ROUTE,
                 'purpose': 'move', 'tick': tick}
+            from docich.hanjuku_speedrun.hanjuku.strategy import routes
+            routes.note_inbound(mem, name, None, state['return_goal'])
             _next_general(mem)
         return []
     return []
