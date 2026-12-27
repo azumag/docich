@@ -14,11 +14,14 @@ starvation once per episode — flagged ``boss_phase`` = False — but nothing
 yields: the yield stays a boss-phase-only guarantee.
 """
 from docich.hanjuku_speedrun import hanjuku_chart as chart
+from docich.hanjuku_speedrun.hanjuku.flows import deploy as deploy_flow
 from docich.hanjuku_speedrun.hanjuku.flows import map as M
 from docich.hanjuku_speedrun.hanjuku.flows import recall
 from docich.hanjuku_speedrun.hanjuku.os_layer.commands import pad
+from docich.hanjuku_speedrun.hanjuku.os_layer.screen import Screen
 from docich.hanjuku_speedrun.hanjuku.strategy import orders
 from .test_hanjuku_off_chart import map_screen, FRAME
+from .test_hanjuku_sortie_evidence import measured_card_select
 
 CH = 1
 CASTLES = chart.castles(CH)
@@ -161,6 +164,148 @@ def test_a_deliberate_start_hold_is_not_starvation():
     assert not [r for r in mem['_records'] if r['decision'] == 'order_dispatch_starved']
     mem['tick'] += 60
     assert orders.order_dispatch_starved(mem) is True
+
+
+def test_an_order_whose_dispatch_flow_is_live_is_not_starvation():
+    # g1906 2026-12-28 06:33: the active step still appeared in the pending
+    # order list during its card/target picker, so the starvation clock
+    # re-armed immediately after order_start and fired inside the dispatch
+    # itself.  A fresh receipt from the active order's own deploy/map/target
+    # owner ends that episode even though the step is not launched yet.
+    behind = plan_order(step='A:p:M2', target=NON_BOSS[2])
+    mem = boss_phase_mem(lost=[NON_BOSS[-1]], active='A:p:M1',
+                         chart_plan={'request_id': 'p', 'orders': [plan_order(), behind]})
+    orders.note_order_dispatch_activity(mem, 'A:p:M1')
+    assert orders.order_dispatch_starved(mem) is False
+    assert 'order_dispatch_since' not in mem
+    assert not [r for r in mem['_records'] if r['decision'] == 'order_dispatch_starved']
+
+
+def test_a_bare_active_pointer_does_not_hide_starvation():
+    # ``active`` is a plan pointer, not proof that any picker or map flow is
+    # alive.  Without a fresh owner receipt a later pending order's wait still
+    # records starvation, so hotload/plan residue cannot suppress detection.
+    behind = plan_order(step='A:p:M2', target=NON_BOSS[2])
+    mem = boss_phase_mem(lost=[NON_BOSS[-1]], active='A:p:M1',
+                         chart_plan={'request_id': 'p', 'orders': [plan_order(), behind]})
+    assert orders.order_dispatch_starved(mem) is True
+    starved = [r for r in mem['_records'] if r['decision'] == 'order_dispatch_starved']
+    assert starved
+    assert starved[0]['observed_metric']['pending'] == ['A:p:M1', 'A:p:M2']
+
+
+def test_active_dispatch_evidence_expires_when_the_flow_leaves_the_screen():
+    behind = plan_order(step='A:p:M2', target=NON_BOSS[2])
+    mem = boss_phase_mem(lost=[NON_BOSS[-1]], active='A:p:M1',
+                         chart_plan={'request_id': 'p', 'orders': [plan_order(), behind]})
+    orders.note_order_dispatch_activity(mem, 'A:p:M1')
+    assert orders.order_dispatch_starved(mem) is False
+    mem['tick'] += orders.ORDER_DISPATCH_ACTIVE_FLOW_TICKS + 1
+    mem['order_dispatch_since'] = mem['tick'] - STARVE - 1
+    assert orders.order_dispatch_starved(mem) is True
+    assert [r for r in mem['_records'] if r['decision'] == 'order_dispatch_starved']
+
+
+def test_deploy_input_writes_the_active_dispatch_receipt():
+    order = plan_order()
+    mem = boss_phase_mem(lost=[NON_BOSS[-1]], active=order['step'],
+                         chart_plan={'request_id': 'p', 'orders': [order]})
+    assert deploy_flow._deploy_input(map_screen(80, 90), mem, order, [], 'test') == []
+    assert mem['order_dispatch_active'] == {'step': order['step'], 'tick': mem['tick']}
+
+
+def card_select_mem(card):
+    return {'chapter': CH, 'tick': 10_000, 'active': '1-C2', 'variant': 'chart',
+            'captured': ['ジョンリギ'], 'orders': {'1-C2': 'pending'}, 'picked': [],
+            'rare_scan_month': 'chapter-1:unknown',
+            'card_override': {'1-C2': [card]}}
+
+
+def test_card_scroll_writes_the_active_dispatch_receipt():
+    mem = card_select_mem('エンジェリン')
+    screen = measured_card_select(('イッテツーン', 'ダイチスイム', 'ブラッキー', 'フットバース'))
+    actions = deploy_flow.deploy_step(screen, mem)
+    assert actions and all(action == pad('down') for action in actions)
+    assert mem['order_dispatch_active'] == {'step': '1-C2', 'tick': mem['tick']}
+
+
+def test_card_pick_writes_the_active_dispatch_receipt():
+    mem = card_select_mem('イッテツーン')
+    screen = measured_card_select(('イッテツーン', 'ダイチスイム', 'ブラッキー', 'フットバース'))
+    assert deploy_flow.deploy_step(screen, mem) == [pad('a')]
+    assert mem['order_dispatch_active'] == {'step': '1-C2', 'tick': mem['tick']}
+
+
+def test_card_cursor_move_writes_the_active_dispatch_receipt():
+    mem = card_select_mem('フットバース')
+    screen = measured_card_select(('イッテツーン', 'ダイチスイム', 'ブラッキー', 'フットバース'))
+    actions = deploy_flow.deploy_step(screen, mem)
+    assert actions and all(action == pad('down') for action in actions)
+    assert mem['order_dispatch_active'] == {'step': '1-C2', 'tick': mem['tick']}
+
+
+def test_a_single_bare_active_order_still_reaches_starvation_detection():
+    # Regression for the narrow suppression: only a fresh same-step owner
+    # receipt takes the active order out of the pending evidence. A bare or
+    # hotload-stale active pointer must not make a one-order plan look empty.
+    order = plan_order()
+    mem = boss_phase_mem(lost=[NON_BOSS[-1]], active=order['step'],
+                         chart_plan={'request_id': 'p', 'orders': [order]})
+    assert orders.order_dispatch_starved(mem) is True
+    starved = [r for r in mem['_records'] if r['decision'] == 'order_dispatch_starved']
+    assert starved[0]['observed_metric']['pending'] == [order['step']]
+
+
+def test_a_live_active_order_is_not_part_of_the_pending_evidence():
+    behind = plan_order(step='A:p:M2', target=NON_BOSS[2])
+    mem = boss_phase_mem(lost=[NON_BOSS[-1]], active='A:p:M1',
+                         chart_plan={'request_id': 'p', 'orders': [plan_order(), behind]})
+    orders.note_order_dispatch_activity(mem, 'A:p:M1')
+    assert orders._dispatch_pending(mem) == ['A:p:M2']
+    mem['tick'] += orders.ORDER_DISPATCH_ACTIVE_FLOW_TICKS + 1
+    assert orders._dispatch_pending(mem) == ['A:p:M1', 'A:p:M2']
+
+
+def test_map_step_without_dispatch_progress_does_not_write_the_receipt(monkeypatch):
+    # A stuck active order on a plain map frame is not dispatch progress. The
+    # unconditional map_step receipt used to refresh forever before the flow
+    # proved that it owned or advanced the screen.
+    order = plan_order()
+    mem = boss_phase_mem(active=order['step'],
+                         chart_plan={'request_id': 'p', 'orders': [order]},
+                         orders={order['step']: 'pending'})
+    monkeypatch.setattr(M, '_ready', lambda *args: True)
+    monkeypatch.setattr(M, '_measured_goal', lambda *args: None)
+    assert M.map_step(map_screen(80, 90), mem, FRAME) == []
+    assert 'order_dispatch_active' not in mem
+
+
+def _bare_screen(kind):
+    return Screen(lines=[], hand=None, text='', kind=kind, cursor=None)
+
+
+def test_castle_jump_interruptions_do_not_write_the_dispatch_receipt():
+    order = plan_order()
+
+    for kind in ('battle', 'text'):
+        mem = boss_phase_mem(active=order['step'],
+                             chart_plan={'request_id': 'p', 'orders': [order]},
+                             orders={order['step']: 'pending'})
+        mem['castle_jump'] = {'step': order['step'], 'source': HOME,
+                              'phase': 'menu', 'age': 0, 'total': 0, 'tick': 0}
+        assert M.castle_jump_step(_bare_screen(kind), mem, FRAME) is None
+        assert 'order_dispatch_active' not in mem
+
+
+def test_castle_jump_owned_map_wait_writes_the_dispatch_receipt():
+    order = plan_order()
+    mem = boss_phase_mem(active=order['step'],
+                         chart_plan={'request_id': 'p', 'orders': [order]},
+                         orders={order['step']: 'pending'}, cursor=[80, 90])
+    mem['castle_jump'] = {'step': order['step'], 'source': HOME,
+                          'phase': 'menu', 'age': 0, 'total': 0, 'tick': 0}
+    assert M.castle_jump_step(map_screen(80, 90), mem, FRAME) == []
+    assert mem['order_dispatch_active'] == {'step': order['step'], 'tick': mem['tick']}
 
 
 def test_an_episode_spanning_the_phase_boundary_records_each_side_once():
