@@ -575,6 +575,7 @@ DEADLINE_INCIDENT_KEYS = frozenset({
     "decision_risk_top_y_after_drop", "decision_top_y_after_drop",
     "decision_motion_margin", "decision_pocket_divergence",
     "decision_wall_hang_top_y", "decision_covers_nextnext_open_target",
+    "decision_merge_contact_overlap",
     "rescue_merge_lane_count", "rescue_merge_direct_count",
     "rescue_merge_best_x", "rescue_merge_best_top_y", "settle_fast_drop",
     "settle_awake", "settle_max_speed", "merge_opportunity_outcome",
@@ -777,7 +778,8 @@ def _deadline_incident_render_one(incident):
         out["reason_tags"] = tags
     for key in ("decision_risk_top_y_after_drop", "decision_top_y_after_drop",
                 "decision_motion_margin", "decision_pocket_divergence",
-                "decision_wall_hang_top_y", "rescue_merge_best_x",
+                "decision_merge_contact_overlap", "decision_wall_hang_top_y",
+                "rescue_merge_best_x",
                 "rescue_merge_best_top_y", "settle_max_speed"):
         number = _deadline_number(incident.get(key), 1000.0)
         if number is not None:

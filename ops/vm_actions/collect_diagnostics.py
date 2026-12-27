@@ -1031,6 +1031,7 @@ def _deadline_history_decision_context(record):
             "decision_top_y_after_drop",
             "decision_motion_margin",
             "decision_pocket_divergence",
+            "decision_merge_contact_overlap",
             "decision_wall_hang_top_y",
             "rescue_merge_best_x",
             "rescue_merge_best_top_y"):

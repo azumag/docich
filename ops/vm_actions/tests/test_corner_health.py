@@ -79,6 +79,7 @@ def deadline_incident_document():
             "decision_top_y_after_drop": 3.2,
             "decision_motion_margin": 0.125,
             "decision_pocket_divergence": 1.4567,
+            "decision_merge_contact_overlap": 0.034,
             "decision_wall_hang_top_y": 3.52,
             "decision_covers_nextnext_open_target": True,
             "rescue_merge_lane_count": 2,
@@ -1624,6 +1625,7 @@ class RunTests(unittest.TestCase):
         self.assertEqual(incident["curr_pieces"][1], [1, 11, -3.0, 2.43, 0.982])
         self.assertEqual(incident["decision_risk_top_y_after_drop"], 3.61)
         self.assertEqual(incident["decision_pocket_divergence"], 1.4567)
+        self.assertEqual(incident["decision_merge_contact_overlap"], 0.034)
         self.assertEqual(incident["decision_wall_hang_top_y"], 3.52)
         self.assertEqual(incident["decision_covers_nextnext_open_target"], True)
         self.assertEqual(incident["rescue_merge_lane_count"], 2)
