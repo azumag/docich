@@ -175,16 +175,17 @@ def test_production_profile_marks_common_rotation_enabled_with_auto_tsuitate():
     g = load_global(ROOT, ROOT / "config/docich.soren-live.toml")
     raw = rotation_config(g)
     assert raw["enabled"] is True
-    # 2026-12-09 オーナー判断: 自動抽選対象の増加に合わせた30分間隔。
-    assert raw["interval_minutes"] == 30
-    assert raw["short_gap_minutes"] == 15
+    # 2026-12-27 interval アンケート「5分短く」(2/2票) の結果を既定値へ
+    # 恒久化 (#8523): 30→25分間隔、短/中/長ギャップも1段短く。
+    assert raw["interval_minutes"] == 25
+    assert raw["short_gap_minutes"] == 10
     assert raw["very_short_gap_minutes"] == 5
-    assert raw["medium_gap_minutes"] == 30
-    assert raw["long_gap_minutes"] == 30
-    assert configured_post_corner_gap_seconds(g, "short") == 900
+    assert raw["medium_gap_minutes"] == 25
+    assert raw["long_gap_minutes"] == 25
+    assert configured_post_corner_gap_seconds(g, "short") == 600
     assert configured_post_corner_gap_seconds(g, "very_short") == 300
-    assert configured_post_corner_gap_seconds(g, "medium") == 1800
-    assert configured_post_corner_gap_seconds(g, "long") == 1800
+    assert configured_post_corner_gap_seconds(g, "medium") == 1500
+    assert configured_post_corner_gap_seconds(g, "long") == 1500
     assert raw["prediction_hold_wait_minutes"] == 90
     assert raw["prediction_handoff_seconds"] == 0
     catalog = load_catalog(g)

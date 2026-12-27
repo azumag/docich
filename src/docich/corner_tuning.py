@@ -5,7 +5,10 @@ and optional: deleting it returns rotation to the values in the TOML config.
 Only two kinds of adjustment are supported:
 
 * per-duration-class post-corner gap overrides (minutes, 5..60)
-* temporary popular-corner boosts (cooldown and post-corner gap factors)
+* popular-corner boosts (cooldown and post-corner gap factors). Boosts are
+  permanent: they stay active until the next popular poll replaces them or
+  the tuning file is edited (2026-12-27 owner decision). Entries written by
+  the old format keep their finite ``until`` and still expire.
 """
 from __future__ import annotations
 
@@ -21,7 +24,6 @@ MAX_BYTES = 16 * 1024
 DURATION_CLASSES = ("very_short", "short", "medium", "long")
 GAP_MIN_MINUTES = 5.0
 GAP_MAX_MINUTES = 60.0
-BOOST_DURATION_S = 24 * 3600
 BOOST_COOLDOWN_FACTOR = 0.5
 BOOST_GAP_FACTOR = 0.5
 MAX_BOOSTS = 32
@@ -61,12 +63,12 @@ def normalize(raw) -> dict:
             until = boost.get("until")
             cooldown_factor = boost.get("cooldown_factor", 1.0)
             gap_factor = boost.get("gap_factor", 1.0)
-            if (not _finite(until)
+            if ((until is not None and not _finite(until))
                     or not _finite(cooldown_factor) or not 0 < float(cooldown_factor) <= 1.0
                     or not _finite(gap_factor) or not 0 < float(gap_factor) <= 1.0):
                 continue
             boosts[corner] = {
-                "until": float(until),
+                "until": None if until is None else float(until),
                 "cooldown_factor": float(cooldown_factor),
                 "gap_factor": float(gap_factor),
                 "source": str(boost.get("source") or "poll")[:32],
@@ -111,7 +113,8 @@ def active_boosts(tuning: dict, now: float) -> dict:
         return {}
     return {
         corner: boost for corner, boost in boosts.items()
-        if isinstance(boost, dict) and boost.get("until", 0) > now
+        if isinstance(boost, dict)
+        and (boost.get("until") is None or boost.get("until", 0) > now)
     }
 
 
@@ -136,17 +139,26 @@ def apply_boost(g, corner_id: str, now: float) -> dict:
     tuning = read(g)
     boosts = {
         corner: boost for corner, boost in tuning["boosts"].items()
-        if isinstance(boost, dict) and boost.get("until", 0) > now
+        if isinstance(boost, dict)
+        and (boost.get("until") is None or boost.get("until", 0) > now)
+        # 人気アンケート由来のブーストは常に最新の勝者1件だけを残す。
+        and (corner == corner_id or boost.get("source") != "popular")
     }
     boosts[corner_id] = {
-        "until": float(now) + BOOST_DURATION_S,
+        # 期限なし — 次の人気アンケート結果または手動解除まで有効。
+        "until": None,
         "cooldown_factor": BOOST_COOLDOWN_FACTOR,
         "gap_factor": BOOST_GAP_FACTOR,
         "source": "popular",
         "at": float(now),
     }
     if len(boosts) > MAX_BOOSTS:
-        ordered = sorted(boosts.items(), key=lambda item: item[1].get("until", 0), reverse=True)
+        ordered = sorted(
+            boosts.items(),
+            key=lambda item: (
+                float("inf") if item[1].get("until") is None else item[1]["until"],
+                item[1].get("at", 0)),
+            reverse=True)
         boosts = dict(ordered[:MAX_BOOSTS])
     tuning["boosts"] = boosts
     tuning["updated_at"] = float(now)
