@@ -16,9 +16,10 @@ Important game invariants used here:
 * stage 1's fixed toilet is approached from the left; jumping must stop
   and the runner must make one small final lane/x adjustment or the jump
   invulnerability also suppresses the toilet collision;
-* stage 2 needs a short upward move before jump-locking;
-* the red 500cm HUD warning is the trigger to stop jumping and dash toward
-  the stage-2 toilet.
+* stage 2 keeps jump-locking through the 500cm warning because obstacles
+  still spawn; once the distance enters the 200cm/100cm finish window the
+  brain cancels Shift and Space, then moves Up while the moving toilet
+  traverses the runner's lane.
 
 The screenshot classifiers are intentionally narrow fixed-color probes.  They
 never store or print image content and are used only to distinguish the
@@ -35,26 +36,55 @@ import sys
 import tempfile
 import time
 
-RUN_PULSE_HOLD_MS = 30
-RUN_PULSE_GAP_MS = 10
-RUN_PULSES = 65
+SPACE_PULSE_HOLD_MS = 15
+SPACE_PULSE_GAP_MS = 1
+SPACE_PULSES = 300
 SHIFT_HOLD_MS = 100
-SHIFT_GAP_MS = 200
-SHIFT_PULSES = 9
-VERTICAL_HOLD_MS = 280
+SHIFT_GAP_MS = 100
+SHIFT_PULSES = 35
+HORIZONTAL_HOLD_MS = 200
+DOWN_HOLD_MS = 8000
+TARGET_X = 260
+STAGE1_TOILET_X = 260
+DISTANCE_FINISH_HAMMING_MAX = 72
 ENTER_PERIOD_S = 2.5
 STALE_AFTER_S = 15.0
 STAGE2_CYAN_MIN = 1500
 RED_HUD_MIN = 8
-STAGE1_TOILET_MIN = 500
-STATE_SCHEMA = 1
+STAGE1_TOILET_MIN = 80
+STATE_SCHEMA = 3
 # The stock Emscripten/HSP shell reserves a small fixed amount of vertical
 # space above the bordered canvas even after the loading spinner is hidden.
-# On the production 960x540 app window the canvas content begins 30 CSS pixels
+# On the production 960px-wide app window the canvas content begins 30 CSS pixels
 # below the outer browser window top.  The browser adapter can only publish
 # window geometry, so this game-specific probe calibration accounts for that
 # fixed shell layout here rather than complicating the generic adapter.
 HSP_SHELL_TOP_PX = 30
+
+# Exact red core bitmaps of HUD digits in the fixed HSP canvas font, packed
+# as 16 bits per row.  The game scales its internal 320x200 canvas by two, so
+# a digit occupies a deterministic 16x23 screenshot cell.  Tiny fixed bitmaps
+# are used instead of an OCR dependency: only leading "2" (299-200cm) and
+# fallback "1" are needed for the stage-2 finish safety window, and matching
+# is confined to the bottom HUD digit cell.
+DIGIT1_ROWS = (
+    0x0180, 0x0180, 0x1f80, 0x1f80, 0x0780, 0x0780, 0x0780, 0x0780,
+    0x0780, 0x0780, 0x0780, 0x0780, 0x0780, 0x0780, 0x0780, 0x0780,
+    0x0780, 0x0780, 0x0780, 0x0780, 0x0780, 0x0780, 0x0780,
+)
+DIGIT2_ROWS = (
+    0x3fc0, 0x3fc0, 0xc030, 0xc030, 0x003c, 0x003c, 0x003c, 0x003c,
+    0x003c, 0x0030, 0x0030, 0x00f0, 0x00f0, 0x00c0, 0x00c0, 0x0f00,
+    0x0f00, 0x3c00, 0x3c00, 0xf000, 0xf000, 0xfffc, 0xfffc,
+)
+# Black exact core bitmap of digit "6".  A leading black 6 means a fresh
+# sub-7000cm attempt (the exact 7000 initial value lasts only one decrement)
+# and is used only to clear a stale finish latch after death.
+DIGIT6_ROWS = (
+    0x00f0, 0x00f0, 0x0c0c, 0x0c0c, 0x3000, 0x3000, 0x3000, 0xf000,
+    0xf000, 0xf0f0, 0xf0f0, 0xf00c, 0xf00c, 0xc00c, 0xc00c, 0xf00c,
+    0xf00c, 0x300c, 0x300c, 0x300c, 0x300c, 0x0c30, 0x0c30,
+)
 
 RIGHT = "Right"
 LEFT = "Left"
@@ -100,6 +130,22 @@ def _count_near_rgb(data: bytes, width: int, height: int, box, target, tolerance
     bottom = max(top, min(height, int(box[3])))
     if right <= left or bottom <= top:
         return 0
+    if tolerance == 0:
+        needle = bytes((target[0], target[1], target[2]))
+        total = 0
+        row_len = (right - left) * 3
+        for y in range(top, bottom):
+            start = (y * width + left) * 3
+            end = start + row_len
+            pos = start
+            while True:
+                pos = data.find(needle, pos, end)
+                if pos < 0:
+                    break
+                if (pos - start) % 3 == 0:
+                    total += 1
+                pos += 1
+        return total
     total = 0
     for y in range(top, bottom):
         row = y * width * 3
@@ -110,6 +156,83 @@ def _count_near_rgb(data: bytes, width: int, height: int, box, target, tolerance
                     and abs(data[index + 2] - target[2]) <= tolerance):
                 total += 1
     return total
+
+
+def _red_digit_hamming(data: bytes, width: int, height: int, left: int, top: int, rows: tuple[int, ...]) -> int:
+    """Compare the first bottom-HUD digit cell with a fixed red digit bitmap."""
+    if left < 0 or top < 0 or left + 16 > width or top + len(rows) > height:
+        return 999
+    diff = 0
+    for yy, expected_row in enumerate(rows):
+        row = (top + yy) * width * 3
+        for xx in range(16):
+            index = row + (left + xx) * 3
+            red = (data[index] > 150 and data[index + 1] < 120 and data[index + 2] < 120
+                   and data[index] > data[index + 1] * 1.5 and data[index] > data[index + 2] * 1.5)
+            expected = bool(expected_row & (1 << (15 - xx)))
+            if red != expected:
+                diff += 1
+    return diff
+
+
+def _black_digit_hamming(data: bytes, width: int, height: int, left: int, top: int, rows: tuple[int, ...]) -> int:
+    """Compare the first bottom-HUD digit cell with a fixed black digit bitmap."""
+    if left < 0 or top < 0 or left + 16 > width or top + len(rows) > height:
+        return 999
+    diff = 0
+    for yy, expected_row in enumerate(rows):
+        row = (top + yy) * width * 3
+        for xx in range(16):
+            index = row + (left + xx) * 3
+            black = data[index] < 60 and data[index + 1] < 60 and data[index + 2] < 60
+            expected = bool(expected_row & (1 << (15 - xx)))
+            if black != expected:
+                diff += 1
+    return diff
+
+
+def _player_position(
+    data: bytes, width: int, height: int,
+    left: int, top: int, right: int, bottom: int,
+) -> tuple[float, float] | None:
+    """Locate the runner from its unique exact skin color in the scaled canvas.
+
+    The sprite is scaled by two.  In the first animation cell the leftmost
+    skin pixel is 10 internal pixels right of the sprite origin and its top is
+    6 internal pixels below it.  Those offsets are stable across the two run
+    frames in live captures, so integer internal coordinates are enough for
+    lane control and avoid any OCR/model dependency.
+    """
+    clipped_left = max(0, left)
+    clipped_top = max(0, top)
+    clipped_right = min(width, right)
+    clipped_bottom = min(height, bottom)
+    if clipped_right <= clipped_left or clipped_bottom <= clipped_top:
+        return None
+    needle = bytes((255, 162, 117))
+    count = 0
+    min_x = None
+    min_y = None
+    row_len = (clipped_right - clipped_left) * 3
+    for y in range(clipped_top, clipped_bottom):
+        start = (y * width + clipped_left) * 3
+        end = start + row_len
+        pos = start
+        while True:
+            pos = data.find(needle, pos, end)
+            if pos < 0:
+                break
+            if (pos - start) % 3 == 0:
+                count += 1
+                x = clipped_left + (pos - start) // 3
+                if min_x is None or x < min_x:
+                    min_x = x
+                if min_y is None:
+                    min_y = y
+            pos += 1
+    if count < 20 or min_x is None or min_y is None:
+        return None
+    return ((min_x - left - 20) / 2.0, (min_y - top) / 2.0 - 6.0)
 
 def _read_ffmpeg_rgb_image(path: str) -> tuple[int, int, bytes]:
     """Decode a local screenshot through the ffmpeg binary the adapter already requires.
@@ -167,19 +290,24 @@ def _canvas_origin(width: int, height: int, meta: dict | None) -> tuple[int, int
                 and type(window_width) is int and type(window_height) is int
                 and 0 <= x < width and 0 <= y < height
                 and 0 < window_width <= width - x and 0 < window_height <= height - y):
-            return x, y + HSP_SHELL_TOP_PX, window_width, max(0, window_height - HSP_SHELL_TOP_PX)
+            return (
+                x, y + HSP_SHELL_TOP_PX,
+                window_width, max(0, window_height - HSP_SHELL_TOP_PX),
+            )
     return 0, HSP_SHELL_TOP_PX, width, max(0, height - HSP_SHELL_TOP_PX)
 
 def screenshot_features(path: str | None, meta: dict | None = None) -> dict:
     """Return bounded stage probes, or neutral values when unavailable."""
     if not path:
-        return {"stage2_cyan": 0, "red_hud": 0, "stage1_toilet": 0}
+        return {"stage2_cyan": 0, "red_hud": 0, "stage1_toilet": 0,
+            "distance_finish_diff": 999, "restart_digit_diff": 999,
+            "player_x": None, "player_y": None}
     try:
         width, height, data = _read_rgb_image(path)
         # The game canvas is 640x410 and centered horizontally in the
-        # browser viewport.  Probe broad fixed bands rather than text or
-        # sprite templates so minor browser scaling differences do not
-        # disable the safety-critical stage distinction.
+        # browser viewport.  The large gameplay fills are exact flat colors
+        # in live Chrome captures, so exact byte scans stay cheap even at
+        # this game's short observation interval.
         window_x, window_y, window_width, _window_height = _canvas_origin(width, height, meta)
         canvas_left = max(0, window_x + (window_width - 640) // 2)
         canvas_right = min(width, canvas_left + 640)
@@ -191,7 +319,7 @@ def screenshot_features(path: str | None, meta: dict | None = None) -> dict:
             height,
             (canvas_left, canvas_top + 20, canvas_right, min(canvas_bottom, canvas_top + 180)),
             (0, 255, 255),
-            24,
+            0,
         )
         red = _count_near_rgb(
             data,
@@ -199,7 +327,7 @@ def screenshot_features(path: str | None, meta: dict | None = None) -> dict:
             height,
             (canvas_left, min(canvas_bottom, canvas_top + 370), canvas_right, canvas_bottom),
             (255, 0, 0),
-            36,
+            0,
         )
         # Stage 1's toilet is mostly exact RGB(192,192,192); no other large
         # gameplay sprite uses that flat gray.  It sits lower on the screen.
@@ -209,47 +337,89 @@ def screenshot_features(path: str | None, meta: dict | None = None) -> dict:
             height,
             (canvas_left, canvas_top + 145, canvas_right, min(canvas_bottom, canvas_top + 320)),
             (192, 192, 192),
-            8,
+            0,
+        )
+        digit1_diff = min(
+            _red_digit_hamming(
+                data, width, height,
+                canvas_left + 78 + dx, canvas_top + 384, DIGIT1_ROWS,
+            )
+            for dx in (-1, 0, 1)
+        )
+        digit2_diff = min(
+            _red_digit_hamming(
+                data, width, height,
+                canvas_left + 78 + dx, canvas_top + 384, DIGIT2_ROWS,
+            )
+            for dx in (-1, 0, 1)
+        )
+        distance_finish_diff = min(digit1_diff, digit2_diff)
+        restart_digit_diff = min(
+            _black_digit_hamming(
+                data, width, height,
+                canvas_left + 78 + dx, canvas_top + 384, DIGIT6_ROWS,
+            )
+            for dx in (-1, 0, 1)
+        )
+        player = _player_position(
+            data, width, height, canvas_left, canvas_top, canvas_right, min(canvas_bottom, canvas_top + 370),
         )
         return {
             "stage2_cyan": cyan,
             "red_hud": red,
             "stage1_toilet": stage1_toilet,
+            "distance_finish_diff": distance_finish_diff,
+            "restart_digit_diff": restart_digit_diff,
+            "player_x": player[0] if player is not None else None,
+            "player_y": player[1] if player is not None else None,
         }
     except Exception:
-        return {"stage2_cyan": 0, "red_hud": 0, "stage1_toilet": 0}
+        return {"stage2_cyan": 0, "red_hud": 0, "stage1_toilet": 0,
+            "distance_finish_diff": 999, "restart_digit_diff": 999,
+            "player_x": None, "player_y": None}
 
 def enter_action(state: dict, now: float) -> dict | None:
     last_enter = state.get("last_enter")
     if type(last_enter) not in (int, float) or now - float(last_enter) >= ENTER_PERIOD_S:
         state["last_enter"] = now
-        return {"type": "key", "keys": [ENTER], "hold_ms": 40}
+        # Enter is start/restart UI input, not movement.  Keep it as an
+        # independent bounded stream so it does not cancel the continuous
+        # Space/Shift streams and reopen a landing-frame collision window.
+        return {
+            "type": "tap_seq",
+            "keys": [ENTER],
+            "hold_ms": 40,
+            "gap_ms": 0,
+            "count": 1,
+            "background": True,
+        }
     return None
 
-def jump_run_actions(stage2: bool = False) -> list[dict]:
-    # HSP's stick bit for Space is edge-triggered for starting a jump.  One
-    # long keypress therefore does not chain jumps, while independent browser
-    # key actions lose too much time to process startup.  These bounded
-    # background tap_seq bursts let xdotool keep the press/release grid active
-    # while the agent is already capturing and classifying the next frame.
-    # Right+Space pulse every 40ms, so after a 72-frame jump arc the grounded
-    # vulnerable gap is bounded to a few game frames instead of the whole
-    # observe/decide cycle.  Bursts last slightly longer than five 500ms
-    # agent cycles, letting the adapter wait out only the final fraction of a
-    # second and renew them without an inputless seam.  Shift runs in an
-    # independent slower stream at a
-    # one-third duty cycle: each held frame costs one net stamina and each
-    # released frame regains one, so distance speed averages about 1.67x
-    # without emptying the stamina bar.  Stage 2 additionally keeps Up in its
-    # own stream; vertical input is ignored while airborne and moves the
-    # runner toward the toilet lane whenever a landing frame makes it valid.
+def continuous_run_actions(player_x: float | None) -> list[dict]:
+    """Keep the runner airborne with a dense bounded input grid.
+
+    Live browser measurements contradict the obvious level-triggered reading
+    of HSP's `stick` input: one continuous Space hold does not reliably chain
+    jumps.  The runner therefore uses a 15ms-down/1ms-up pulse grid.  At the
+    roughly 20fps rate observed under software rendering, a landing always
+    sees another edge before the next game frame; even at full 60fps the
+    exposed inputless interval is far shorter than with observe-blocking key
+    actions.  The stream is finite so a crashed agent cannot hold the keyboard
+    forever.  Down is held in its own stream: vertical input is ignored while
+    airborne, but each landing frame moves the lane downward.  The bottom lane
+    is intentionally used during the long run because random obstacle y
+    positions are least dense around its collision point.  Right/Left are
+    separate small streams because horizontal position does not affect forward
+    progress; the runner only needs to stay in the toilet's finish band
+    instead of drifting to the x=280 cap.
+    """
     actions = [
         {
             "type": "tap_seq",
-            "keys": [RIGHT, SPACE],
-            "hold_ms": RUN_PULSE_HOLD_MS,
-            "gap_ms": RUN_PULSE_GAP_MS,
-            "count": RUN_PULSES,
+            "keys": [SPACE],
+            "hold_ms": SPACE_PULSE_HOLD_MS,
+            "gap_ms": SPACE_PULSE_GAP_MS,
+            "count": SPACE_PULSES,
             "background": True,
         },
         {
@@ -260,17 +430,38 @@ def jump_run_actions(stage2: bool = False) -> list[dict]:
             "count": SHIFT_PULSES,
             "background": True,
         },
-    ]
-    if stage2:
-        actions.append({
+        {
             "type": "tap_seq",
-            "keys": [UP],
-            "hold_ms": 650,
+            "keys": [DOWN],
+            "hold_ms": DOWN_HOLD_MS,
             "gap_ms": 0,
-            "count": 4,
+            "count": 1,
             "background": True,
-        })
+        },
+    ]
+    if type(player_x) in (int, float):
+        if player_x < TARGET_X - 6:
+            horizontal = RIGHT
+        elif player_x > TARGET_X + 6:
+            horizontal = LEFT
+        else:
+            horizontal = None
+        if horizontal is not None:
+            actions.append({
+                "type": "tap_seq",
+                "keys": [horizontal],
+                "hold_ms": HORIZONTAL_HOLD_MS,
+                "gap_ms": 0,
+                "count": 1,
+                "background": True,
+            })
     return actions
+
+def cancel_streams_action() -> dict:
+    # Enter is inert during active gameplay but is a normal foreground action,
+    # so BrowserAdapter uses it to cancel every background movement stream.
+    # Dedicated finish inputs after this action can then be airborne-free.
+    return {"type": "key", "keys": [ENTER], "hold_ms": 40}
 
 def decide(obs: dict, *, state_path: Path | None = None) -> tuple[list[dict], dict]:
     now = obs.get("ts")
@@ -284,8 +475,8 @@ def decide(obs: dict, *, state_path: Path | None = None) -> tuple[list[dict], di
 
     # A corner restart tears down the browser and agent but not necessarily
     # this small cache.  Any observation gap far longer than the 500ms loop is
-    # therefore treated as a new run; otherwise a stale stage-2 flag could
-    # skip the mandatory lane adjustment in the new game.
+    # therefore treated as a new run; otherwise a stale finish latch could
+    # leave the next attempt grounded forever.
     last_seen = state.get("last_seen")
     if type(last_seen) in (int, float) and now - float(last_seen) > STALE_AFTER_S:
         state = {}
@@ -295,80 +486,123 @@ def decide(obs: dict, *, state_path: Path | None = None) -> tuple[list[dict], di
     probes = screenshot_features(obs.get("screenshot"), obs.get("meta"))
     stage2 = probes["stage2_cyan"] >= STAGE2_CYAN_MIN
     red_hud = probes["red_hud"] >= RED_HUD_MIN
-    # Do not use the dark entrance sprite as an OR trigger here: black-clad
-    # actors share nearly the same color and produced large false-positive
-    # counts in live captures.  The red HUD is a fixed gameplay signal and is
-    # present well before the moving stage-2 toilet appears.
-    stage2_finish = stage2 and red_hud
+    player_x = probes.get("player_x")
+
+    if probes["restart_digit_diff"] <= 28:
+        # A leading black 6 means a fresh sub-7000cm attempt.  This is stronger
+        # evidence than a missing red frame and must clear finish latches even
+        # when Enter restarts a failed attempt in less than two seconds.
+        for key in (
+            "stage1_finish", "stage1_cancel_sent", "stage1_red_last_seen",
+            "stage2_finish", "stage2_cancel_sent", "stage2_red_last_seen",
+        ):
+            state.pop(key, None)
 
     gameplay_actions: list[dict] = []
 
     if stage2:
-        if type(state.get("stage2_since")) not in (int, float):
-            state["stage2_since"] = now
-            state["stage2_up_pulses"] = 0
+        state.pop("stage1_finish", None)
+        state.pop("stage1_cancel_sent", None)
+        state.pop("stage1_red_last_seen", None)
+        if red_hud:
+            state["stage2_red_last_seen"] = now
+            # The leading 2 first appears at 299cm.  With Shift released the
+            # toilet activates 19 frames later and then needs about 60 more
+            # frames to reach the x=260 lane.  At the low software-rendering
+            # frame rate this is normally close to one 74-frame jump arc, so
+            # most chained jumps end just as the toilet arrives.  Holding Shift
+            # here would shorten that margin and is deliberately avoided.
+            if probes["distance_finish_diff"] <= DISTANCE_FINISH_HAMMING_MAX:
+                state["stage2_finish"] = True
+        elif (type(state.get("stage2_red_last_seen")) in (int, float)
+                and now - float(state["stage2_red_last_seen"]) > 4.0):
+            # Red distance text is persistent during this phase.  A long
+            # absence means death/clear/transition rather than a one-frame
+            # classification miss, so do not keep the next attempt grounded.
+            state.pop("stage2_finish", None)
+            state.pop("stage2_cancel_sent", None)
+            state.pop("stage2_red_last_seen", None)
 
-        up_pulses = state.get("stage2_up_pulses")
-        if type(up_pulses) is not int:
-            up_pulses = 0
-        if up_pulses < 2:
-            # Two short upward holds move the starting lane (y=60) into the
-            # toilet's collision band (around y=24, clamped at y=20).  They do
-            # not include Space: starting a jump first would make vertical
-            # input inert.  The second hold is deliberate input-loss redundancy.
+        if state.get("stage2_finish") is True:
+            if state.get("stage2_cancel_sent") is not True:
+                gameplay_actions.append(cancel_streams_action())
+                state["stage2_cancel_sent"] = True
+            # The stage-2 toilet collision band is high (y=24, with upward
+            # movement clamped at y=20).  Keep Up held in an independent
+            # bounded stream; it is inert while the final jump arc finishes
+            # and then moves the runner into that band.  No Space, Shift, or
+            # horizontal input is included: the moving toilet traverses every
+            # x position by itself.
             gameplay_actions.append({
-                "type": "key",
-                "keys": [RIGHT, UP, SHIFT],
-                "hold_ms": VERTICAL_HOLD_MS,
-            })
-            state["stage2_up_pulses"] = up_pulses + 1
-        elif stage2_finish:
-            # When the red 500cm warning appears, jumping must stop at once:
-            # it also suppresses the toilet collision, and the current jump
-            # arc cannot be cancelled.  The finish sprint holds Shift for
-            # nearly the whole observation cycle.
-            gameplay_actions.append({
-                "type": "key",
-                "keys": [RIGHT, UP, SHIFT],
-                "hold_ms": 480,
+                "type": "tap_seq",
+                "keys": [UP],
+                "hold_ms": 3000,
+                "gap_ms": 0,
+                "count": 1,
+                "background": True,
             })
         else:
-            gameplay_actions.extend(jump_run_actions(stage2=True))
+            gameplay_actions.extend(continuous_run_actions(player_x))
     else:
-        # In stage 1 the distance is clamped at 500cm for the whole toilet
-        # phase, so the red HUD is itself the earliest stable finish signal.
-        # The gray toilet sprite is a secondary confirmation; relying only on
-        # the sprite can leave the runner jump-locked through the first lethal
-        # boss frames because jump invulnerability also suppresses the toilet
-        # collision needed to finish.
+        for key in ("stage2_finish", "stage2_cancel_sent", "stage2_red_last_seen"):
+            state.pop(key, None)
+        # In stage 1 the distance is clamped at 500cm and the toilet is fixed
+        # at x=260,y=90.  The red HUD itself is therefore a stable finish
+        # signal; the gray sprite is only a secondary visual confirmation.
         if red_hud or probes["stage1_toilet"] >= STAGE1_TOILET_MIN:
-            align_pulses = state.get("stage1_align_pulses")
-            if type(align_pulses) is not int:
-                align_pulses = 0
-            # At the x=280 cap the starting lane is just outside the toilet
-            # circle.  Two short left pulses move inward; horizontal input
-            # works even during the finishing jump arc.  Down input is then
-            # kept bounded only by the finish signal itself.  Vertical input
-            # is ignored while airborne, so a fixed three-pulse budget could
-            # expire entirely inside one 1.2s jump arc and leave the runner
-            # stuck forever.  Once grounded, continued Down passes through
-            # the toilet's collision band before reaching the bottom clamp.
-            keys = [LEFT, DOWN] if align_pulses < 2 else [DOWN]
+            state["stage1_finish"] = True
+            state["stage1_red_last_seen"] = now
+        elif (type(state.get("stage1_red_last_seen")) in (int, float)
+                and now - float(state["stage1_red_last_seen"]) > 4.0):
+            state.pop("stage1_finish", None)
+            state.pop("stage1_cancel_sent", None)
+            state.pop("stage1_red_last_seen", None)
+
+        if state.get("stage1_finish") is True:
+            if state.get("stage1_cancel_sent") is not True:
+                gameplay_actions.append(cancel_streams_action())
+                state["stage1_cancel_sent"] = True
+            # Normal play intentionally uses the safer bottom lane, so the
+            # finish must climb back through the fixed toilet's y=90 collision
+            # band.  Up is bounded and independent; unlike the cancelled Down
+            # stream, it becomes effective as soon as the final jump lands.
             gameplay_actions.append({
-                "type": "key",
-                "keys": keys,
-                "hold_ms": 100,
+                "type": "tap_seq",
+                "keys": [UP],
+                "hold_ms": 3000,
+                "gap_ms": 0,
+                "count": 1,
+                "background": True,
             })
-            state["stage1_align_pulses"] = align_pulses + 1
+            # Grounded at the original y=60 the vertical margin is 20px, so
+            # the fixed toilet can be hit from x=245..274 while passing that
+            # band.  Normal play already keeps the runner near x=260; correct
+            # only outside that band instead of blindly holding Left/Right
+            # into the x cap.
+            if type(player_x) in (int, float):
+                horizontal = None
+                if player_x < STAGE1_TOILET_X - 15:
+                    horizontal = RIGHT
+                elif player_x > STAGE1_TOILET_X + 14:
+                    horizontal = LEFT
+                if horizontal is not None:
+                    gameplay_actions.append({
+                        "type": "tap_seq",
+                        "keys": [horizontal],
+                        "hold_ms": 100,
+                        "gap_ms": 0,
+                        "count": 1,
+                        "background": True,
+                    })
         else:
             # Title, intro, clear, game-over and normal stage-1 play all use
-            # the same safe movement script.  Enter is a separate non-repeated
-            # action below; embedding it in tap_seq would press it dozens of
-            # times and skip whole screens unintentionally.
-            gameplay_actions.extend(jump_run_actions())
-            state.pop("stage1_align_pulses", None)
-        state.pop("stage2_since", None)
-        state.pop("stage2_up_pulses", None)
+            # the same movement script.  Enter is a separate non-repeated
+            # action below; embedding it in the continuous movement stream
+            # would press it dozens of times and skip whole screens.
+            gameplay_actions.extend(continuous_run_actions(player_x))
+            state.pop("stage1_finish", None)
+            state.pop("stage1_cancel_sent", None)
+            state.pop("stage1_red_last_seen", None)
 
     enter = enter_action(state, now)
     actions = ([enter] if enter is not None else []) + list(gameplay_actions)

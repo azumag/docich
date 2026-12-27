@@ -403,6 +403,68 @@ class TestAct(BrowserAdapterTestBase):
         adapter.act(action)
         self.assertEqual(len(xkit.background_processes), 2)
 
+    def test_background_tap_seq_short_overrun_is_retried_without_killing_input(self):
+        xkit = FakeXKit(find_window_return="0x42")
+        ctx = self._make_ctx(
+            browser_raw={"url": "https://example.invalid/game", "binary": "/usr/bin/chromium"}, xkit=xkit
+        )
+        adapter = browser.BrowserAdapter(ctx)
+        action = Action(type="tap_seq", keys=["space"], hold_ms=30, gap_ms=10,
+                        count=1, background=True)
+        adapter.act(action)
+
+        class OverrunningProcess:
+            def poll(self):
+                return None
+
+            def wait(self, timeout=None):
+                raise browser.TimeoutExpired("xdotool", timeout or 0)
+
+            def kill(self):
+                raise AssertionError("short overrun must not kill the bounded stream")
+
+        adapter._background_taps[next(iter(adapter._background_taps))] = (
+            ["space"], OverrunningProcess(), browser.time.monotonic() + 0.1
+        )
+        adapter.act(action)
+        self.assertEqual(len(xkit.background_processes), 1)
+        self.assertFalse(any(c[0] == "keyup" for c in xkit.calls))
+        stored_process = adapter._background_taps[next(iter(adapter._background_taps))][1]
+        self.assertIsInstance(stored_process, OverrunningProcess)
+
+    def test_background_tap_seq_long_overrun_is_killed_as_stuck(self):
+        xkit = FakeXKit(find_window_return="0x42")
+        ctx = self._make_ctx(
+            browser_raw={"url": "https://example.invalid/game", "binary": "/usr/bin/chromium"}, xkit=xkit
+        )
+        adapter = browser.BrowserAdapter(ctx)
+        action = Action(type="tap_seq", keys=["space"], hold_ms=10, gap_ms=0,
+                        count=1, background=True)
+        adapter.act(action)
+
+        class StuckProcess:
+            def __init__(self):
+                self.killed = False
+
+            def poll(self):
+                return None
+
+            def wait(self, timeout=None):
+                if self.killed:
+                    return 0
+                raise browser.TimeoutExpired("xdotool", timeout or 0)
+
+            def kill(self):
+                self.killed = True
+
+        stuck = StuckProcess()
+        key = next(iter(adapter._background_taps))
+        adapter._background_taps[key] = (["space"], stuck, browser.time.monotonic() - 3.0)
+        with self.assertRaises(browser.AdapterError):
+            adapter.act(action)
+        self.assertTrue(stuck.killed)
+        self.assertEqual(adapter._background_taps, {})
+
     def test_key_action_cancels_background_tap_seq_before_finish_input(self):
         xkit = FakeXKit(find_window_return="0x42")
         ctx = self._make_ctx(
