@@ -74,21 +74,27 @@ def _looks(panel, mem, limit=40):
     raise AssertionError('the card list was never left')
 
 
-def test_three_cards_the_army_does_not_hold_are_settled_together(monkeypatch):
+def test_three_cards_the_army_does_not_hold_are_replaced_after_they_drop(monkeypatch):
+    """The long list drops the written kit together, then carries measured stock."""
     order, mem = _memory(monkeypatch, RULE)
     panel = Panel()
-    assert _looks(panel, mem) <= 5              # 27 in production
-    assert panel.closed and not panel.taken
+    assert _looks(panel, mem) <= 8              # 27 in production
+    assert not panel.closed
+    assert panel.taken == ['クースカン', 'ミックミー', 'ミックミー']
     dropped = [r['card'] for r in mem['_records'] if r['decision'] == 'card_dropped']
     assert dropped == list(RULE)
     assert all(mem['card_stock'][card] == 0 for card in RULE)
-    assert _deploy_cards(order, mem) == []
+    assert 'card_kit_rewritten' in [r['decision'] for r in mem['_records']]
+    assert _deploy_cards(order, mem) == ['クースカン', 'ミックミー', 'ミックミー']
 
 
 def test_every_listed_card_is_seen_on_the_way_to_an_unread_one(monkeypatch):
     _, mem = _memory(monkeypatch, RULE)
     _looks(Panel(), mem)
-    assert {card: mem['card_stock'][card] for card, _ in HELD} == dict(HELD)
+    left = dict(HELD)
+    left['クースカン'] -= 1
+    left['ミックミー'] -= 2
+    assert {card: mem['card_stock'][card] for card, _ in HELD} == left
 
 
 def test_the_last_page_on_the_live_screen_needs_no_more_downs(monkeypatch):
@@ -98,7 +104,9 @@ def test_the_last_page_on_the_live_screen_needs_no_more_downs(monkeypatch):
     assert [r['card'] for r in inventory['rows']] == ['クースカン', 'ミックミー', 'ころぼぐんだん', 'バグストーム']
     assert inventory['more_below'] is False
     assert policy.deploy_step(parse(frame), mem, frame=frame) == []
-    assert policy.deploy_step(parse(frame), mem, frame=frame) == [B]
+    assert policy.deploy_step(parse(frame), mem, frame=frame) == []
+    assert 'card_kit_rewritten' in [r['decision'] for r in mem['_records']]
+    assert _deploy_cards(order, mem) == ['クースカン', 'ミックミー', 'ミックミー']
 
 
 def test_three_copies_are_one_input_with_exactly_three_a(monkeypatch):

@@ -1,6 +1,8 @@
 """Observe -> brain -> act loop (architecture.md §6)."""
 from __future__ import annotations
 
+import signal
+import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -277,6 +279,23 @@ def run_agent(
         except Exception as exc:
             print(f"[agent] 警告: Hanjuku 予想 ticker を開始できませんでした: {exc}", flush=True)
 
+    # tmux/systemd termination otherwise uses Python's default SIGTERM/SIGHUP
+    # behavior, which exits without running finally blocks.  Convert those two
+    # shutdown signals into SystemExit on the main thread so the adapter can
+    # release held browser keys and kill bounded xdotool streams before the
+    # process disappears.  Non-main-thread embedding keeps the caller's signal
+    # policy unchanged because Python signal handlers are process-global.
+    previous_signal_handlers = {}
+    signals_installed = threading.current_thread() is threading.main_thread()
+
+    def _raise_system_exit(signum, _frame):
+        raise SystemExit(128 + signum)
+
+    if signals_installed:
+        for signum in (signal.SIGTERM, signal.SIGHUP):
+            previous_signal_handlers[signum] = signal.getsignal(signum)
+            signal.signal(signum, _raise_system_exit)
+
     save_clock = {'last': 0.0}
     try:
         while True:
@@ -309,9 +328,22 @@ def run_agent(
             time.sleep(remaining_s)
 
     finally:
+        # Input cleanup precedes brain shutdown: a browser adapter can have
+        # live background key streams even when the brain is only a subprocess
+        # wrapper.  Both hooks are best-effort so one broken cleanup cannot
+        # leave the other owned resource running.
+        cleanup = getattr(adapter, "cleanup", None)
+        if callable(cleanup):
+            try:
+                cleanup()
+            except Exception as exc:
+                print(f"[agent] 警告: adapter cleanup に失敗しました: {exc}", flush=True)
         close = getattr(brain, "close", None)
         if callable(close):
             try:
                 close()
             except Exception:
                 pass
+        if signals_installed:
+            for signum, previous in previous_signal_handlers.items():
+                signal.signal(signum, previous)

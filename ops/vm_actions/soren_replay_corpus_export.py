@@ -161,7 +161,9 @@ def _list_archives(history: Path) -> list[Path]:
     archives = sorted(archives, key=lambda p: p.name, reverse=True)
     latest = history / "latest.jsonl"
     if latest.is_file() and not latest.is_symlink():
-        archives.append(latest)
+        # 書き込み中の live game は全行の中でいちばん新しい。末尾に足すと
+        # 行予算の打ち切りで真っ先に落ちるので、新しい順の先頭へ置く。
+        archives.insert(0, latest)
     return archives
 
 
@@ -200,6 +202,10 @@ def collect_corpus(root: Path = PRODUCTION_ROOT, max_rows: int = MAX_ROWS) -> di
             rows.append(projected)
         if not rows:
             continue
+        # 試合単位アトミック性と行予算の両立: 追加すると予算を超える試合は
+        # 丸ごと見送る (最新1本だけは予算超過でも必ず残す)。
+        if games and total_rows + len(rows) > max_rows:
+            break
         is_live = path.name == "latest.jsonl"
         games.append({
             "name": "live_current_game.jsonl" if is_live else path.name,
@@ -252,10 +258,16 @@ def prepare(root: Path = PRODUCTION_ROOT, now_ms: int | None = None) -> dict:
     selected = list(corpus["games"])
     bundle = b""
     meta = dict(corpus["meta"])
+    # scan_games / dropped_rows は収集時点のスキャン実績 (トリムで変わらない)。
+    # トリムで落とした分は trimmed_* へ別途記録する。
+    scanned_games = len(selected)
+    scanned_rows = sum(len(g["rows"]) for g in selected)
     while selected:
         rows = sum(len(g["rows"]) for g in selected)
         meta["games"] = len(selected)
         meta["rows"] = rows
+        meta["trimmed_games"] = scanned_games - len(selected)
+        meta["trimmed_rows"] = scanned_rows - rows
         bundle = _render_bundle(selected, meta)
         if len(bundle) <= MAX_BUNDLE_BYTES:
             break
@@ -268,6 +280,9 @@ def prepare(root: Path = PRODUCTION_ROOT, now_ms: int | None = None) -> dict:
     if chunk_count < 1 or chunk_count > 256:
         raise RuntimeError("corpus chunk count outside contract")
     digest = hashlib.sha256(bundle).hexdigest()
+    runtime = exporter._runtime(root)
+    exporter._reject_symlink_chain(runtime, exporter._bundle_path(root))
+    exporter._reject_symlink_chain(runtime, exporter._state_path(root))
     exporter._write_private(exporter._bundle_path(root), bundle)
     exporter._write_private(
         exporter._state_path(root),

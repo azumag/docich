@@ -883,6 +883,56 @@ def _rewrite_unheld_kit(mem, order, card, inventory):
     return True
 
 
+def _rewrite_exhausted_fixed_kit(mem, order):
+    """Write a chart order's kit again after every written card was left behind.
+
+    v2360 rewrites only while a whole short panel is visible. A long list is a
+    four-row window, so the same first sortie can instead drop エンジェリン,
+    マグネガキン and ファバード one after another and confirm an empty kit even
+    though the scroll has measured positive stock (ゼウス, g1906 2026-12-28
+    02:11:48-02:12:07). Once every written card is in ``card_drop`` there is no
+    planned card left to protect; the measured ledger, with those dropped cards
+    excluded, is strictly better evidence than an empty fixed kit.
+    """
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    step = order.get('step')
+    if (not step or mem.get('picked') or not rta_chart.rule_order(order)
+            or chart.is_boss_castle(order.get('target'))):
+        return False
+    stock = mem.get('card_stock')
+    if not isinstance(stock, dict):
+        return False
+    dropped = list((mem.get('card_drop') or {}).get(step) or ())
+    written = list(order.get('cards') or ())
+    if not written or not dropped:
+        return False
+    left_behind = list(dropped)
+    for card in written:
+        if card not in left_behind:
+            return False
+        left_behind.remove(card)
+    excluded = set(dropped)
+    excluded.update((mem.get('kit_spent') or {}).get(step) or ())
+    excluded.update(reference.BOSS_ONLY_CARDS)
+    held = {name: count for name, count in stock.items()
+            if isinstance(name, str) and type(count) is int and count > 0 and name not in excluded}
+    if not held:
+        return False
+    kit = rta_chart.kit_from(mem, order, _order_general(order, mem), held)
+    if not kit:
+        return False
+    overrides = _plan_region(mem).setdefault('card_override', {})
+    if overrides.get(step) == kit:
+        return False
+    overrides[step] = kit
+    _clear_deploy_holds(mem, order)
+    _record(mem, 'card_kit_rewritten', **_deploy_context(order, mem),
+            observed_metric={'planned': list(order.get('cards') or ()), 'cards': kit,
+                             'stock': held, 'dropped': dropped, 'evidence': 'written_kit_exhausted'},
+            reason='書かれた札を全部外したあと手ぶらで確定しないため、実測した在庫から持つ札を決め直す')
+    return True
+
+
 def _card_proven_absent(card, inventory, *, bottom=False):
     """The readable panel proves this card is out of stock, not scrolled off.
 
@@ -4280,6 +4330,8 @@ def deploy_step(screen: Screen, mem, *, frame=None):
                     wanted.remove(card)
         strong = (mem.get('strong_card_kit') or {}).get(order['step'])
         if not wanted:
+            if fixed and not picked and _rewrite_exhausted_fixed_kit(mem, order):
+                return []
             return _deploy_input(screen, mem, order, [pad('b')], '予定切り札の選択入力後に携行確認へ進む')
         # Pick what is on screen first: a full 4-row panel scrolls, and a card
         # below it (g421 13:27: クースカン, bought x4) is reached by scrolling.
@@ -4355,6 +4407,8 @@ def deploy_step(screen: Screen, mem, *, frame=None):
                 if proven:
                     _drop_other_absent_cards(screen, mem, order, inventory, bottom)
                     if fixed and not _unpicked_cards(mem, order):
+                        if _rewrite_exhausted_fixed_kit(mem, order):
+                            return []
                         return _deploy_input(screen, mem, order, [pad('b')],
                                              '持てる予定切り札が残っていないため携行確認へ進む')
                 return dropped

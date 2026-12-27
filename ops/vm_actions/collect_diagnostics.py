@@ -13300,6 +13300,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2437-speedrun-shiro-madoushi-melee",
             "hanjuku-chart-v2439-speedrun-card-select-tempo",
             "hanjuku-chart-v2440-speedrun-boss-sortie-frozen-evidence",
+            "hanjuku-chart-v2441-speedrun-empty-fixed-kit-restock",
             "hanjuku-chart-v2442-speedrun-needless-roster-reads",
             "hanjuku-chart-v2176-recall-arrival-read",
             "hanjuku-chart-v2175-zero-power-skills",
