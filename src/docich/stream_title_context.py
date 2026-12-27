@@ -100,6 +100,19 @@ CHALLENGES = {
     'doushi-view': '同志諸君のカードを表彰。ランキングを私が発表する',
     'lawsim-view': '架空の共和国に法律を制定。私の条文で社会はどう動くか',
     'jiji-news-view': '気になる時事を私が解説。西側の見出しだけでは足りない',
+    'world-history-view': '世界史の転換点を私が解説。歴史も計画のうち',
+    'engineering-view': '工学の仕組みを私が解説。知識は共有の富だ',
+    'information_engineering-view': '情報工学を私が解説。計算機にも計画経済を',
+    'electronics-view': '電子工学を私が解説。回路にも社会主義の理がある',
+    'architecture-view': '建築の仕組みを私が解説。柱も計画が支える',
+    'meriken-economics-view': '米国経済を私が観察。資本主義の綻びを探る',
+    'meriken-business-view': '米国の商売を私が観察。市場の癖を読み解く',
+    'international-politics-view': '国際政治を私が解説。西側の思惑も見抜く',
+    'physics-view': '物理の原理を私が解説。自然法則は万人のもの',
+    'english-view': '英語を私と学ぼう。言葉の壁も計画で越える',
+    'geography-world-view': '地図から世界を私が解説。山河も戦略のうち',
+    'mega-infrastructure-view': '巨大インフラを私が解説。建設は国家の力だ',
+    'math-view': '数学の仕組みを私が解説。証明は修正できない',
 }
 
 

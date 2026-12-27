@@ -98,6 +98,21 @@ VIEW_CATEGORIES = {
     "doushi-view": _JUST_CHATTING,
     "lawsim-view": _JUST_CHATTING,
     "jiji-news-view": _JUST_CHATTING,
+    # Kenbun educational topics are data-driven program views. They are not in
+    # config/games, so enumerate the fixed viewer-facing rows here as well.
+    "world-history-view": _JUST_CHATTING,
+    "engineering-view": _SCIENCE,
+    "information_engineering-view": _SCIENCE,
+    "electronics-view": _SCIENCE,
+    "architecture-view": _SCIENCE,
+    "meriken-economics-view": _JUST_CHATTING,
+    "meriken-business-view": _JUST_CHATTING,
+    "international-politics-view": _JUST_CHATTING,
+    "physics-view": _SCIENCE,
+    "english-view": _JUST_CHATTING,
+    "geography-world-view": _SCIENCE,
+    "mega-infrastructure-view": _SCIENCE,
+    "math-view": _SCIENCE,
 }
 
 # Additional Twitch tags only. The reviewed updater prepends the invariant
@@ -120,6 +135,19 @@ VIEW_TAGS = {
     "doushi-view": ("カードゲーム", "視聴者参加"),
     "lawsim-view": ("法律シミュレーション",),
     "jiji-news-view": ("時事ニュース",),
+    "world-history-view": ("世界史", "見聞"),
+    "engineering-view": ("工学", "見聞"),
+    "information_engineering-view": ("情報工学", "見聞"),
+    "electronics-view": ("電子工学", "見聞"),
+    "architecture-view": ("建築", "見聞"),
+    "meriken-economics-view": ("経済", "見聞"),
+    "meriken-business-view": ("ビジネス", "見聞"),
+    "international-politics-view": ("国際政治", "見聞"),
+    "physics-view": ("物理学", "見聞"),
+    "english-view": ("英語学習", "見聞"),
+    "geography-world-view": ("世界地理", "見聞"),
+    "mega-infrastructure-view": ("インフラ", "見聞"),
+    "math-view": ("数学", "見聞"),
 }
 SPECIAL_VIEW_TAGS = ("特別企画",)
 
@@ -163,6 +191,19 @@ VIEWER_GAME_NAMES = {
     "doushi-view": "同志カード大賞",
     "lawsim-view": "共産主義法律シミュレーター",
     "jiji-news-view": "時事ニュース",
+    "world-history-view": "世界史",
+    "engineering-view": "工学",
+    "information_engineering-view": "情報工学",
+    "electronics-view": "電子工学",
+    "architecture-view": "建築",
+    "meriken-economics-view": "経済",
+    "meriken-business-view": "ビジネス",
+    "international-politics-view": "国際政治",
+    "physics-view": "物理学",
+    "english-view": "英語学習",
+    "geography-world-view": "世界地理",
+    "mega-infrastructure-view": "メガインフラ",
+    "math-view": "数学",
     FLYHOME_VIEW_NAME: "Fly Me To The Home!",
 }
 

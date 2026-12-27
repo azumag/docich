@@ -300,6 +300,8 @@ class TestRunningView(StreamCategoryTestBase):
         from docich.stream_title_context import CHALLENGES
 
         views = set(re.findall(r'"([a-z0-9-]+-view)"', inspect.getsource(adapters)))
+        from docich.new_corner_runtime import CORNER_SPECS
+        views.update(f"{corner_id}-view" for corner_id in CORNER_SPECS)
         self.assertIn("tsuitate-view", views)
         self.assertEqual(views - {SPECIAL_VIEW_NAME}, set(VIEW_CATEGORIES))
 
@@ -317,6 +319,30 @@ class TestRunningView(StreamCategoryTestBase):
                     self.assertTrue(tag.strip())
                     self.assertLessEqual(len(tag), 25)
                 self.assertEqual(last_announced_game(self.g), view)
+
+
+    def test_every_new_corner_runtime_view_has_stream_metadata(self) -> None:
+        from docich.new_corner_runtime import CORNER_SPECS
+        from docich.stream_category import VIEW_CATEGORIES, VIEW_TAGS
+        from docich.stream_title_context import CHALLENGES
+
+        for corner_id in CORNER_SPECS:
+            view = f"{corner_id}-view"
+            with self.subTest(view=view):
+                self.assertIn(view, VIEW_CATEGORIES)
+                self.assertIn(view, VIEW_TAGS)
+                self.assertIn(view, VIEWER_GAME_NAMES)
+                self.assertIn(view, CHALLENGES)
+                self.assertLessEqual(len(CHALLENGES[view]), 40)
+
+    def test_a_committed_kenbun_view_uses_explicit_metadata(self) -> None:
+        self._install_script()
+        self.assertTrue(announce_running_view(self.g, "geography-world-view", spawn=self._recorder))
+        argv = self.spawned[-1]["argv"]
+        self.assertEqual(argv[1:3], ["--category-id", PAPER_CATEGORY_ID])
+        self.assertIn("世界地理", argv)
+        self.assertIn("--tag", argv)
+        self.assertIn("世界地理", argv[argv.index("--tag") + 1:])
 
     def test_a_committed_game_uses_its_twitch_category(self) -> None:
         script = self._install_script()
