@@ -1137,7 +1137,7 @@ body = {
 with open(body_file, "w", encoding="utf-8") as f:
     json.dump(body, f, ensure_ascii=False)
 PY
-	output=$(timeout "$timeout_sec" curl -sS --max-time "$timeout_sec" \
+	output=$(timeout "$timeout_sec" curl -sS -f --max-time "$timeout_sec" \
 		"$base_url/v1/chat/completions" \
 		-H 'Content-Type: application/json' \
 		--data-binary @"$body_file" 2>"$stderr_file")
@@ -1682,7 +1682,7 @@ ai_generate() {
 	local fallback="${4:-}"
 	local timeout_override="${5:-}"
 	local validator="${6:-}"
-	local output
+	local output rc
 
 	AI_GENERATE_LAST_AGENT=""
 
@@ -1750,22 +1750,31 @@ _ai_stats_record() {
 	local ts day line
 	ts=$(date +%s)
 	day=$(date +%Y%m%d)
-	line=$(printf '{"ts":%s,"day":"%s","event":"%s","label":"%s","agent":"%s","rc":"%s","resolved_model":"%s"}' \
-		"$ts" "$day" "$event" "$label" "${agent:-}" "${rc:-}" "${resolved_model:-}")
-	if [ -n "$radio_generation" ]; then
-		line="${line%\}},\"radio_generation\":\"${radio_generation}\"}"
-	fi
-	if [ -n "$error_preview" ]; then
-		# JSON文字列として安全な形へエスケープしてから付与する
-		error_preview=${error_preview//\\/\\\\}
-		error_preview=${error_preview//\"/\\\"}
-		error_preview=${error_preview//$'\n'/ }
-		error_preview=${error_preview//$'\r'/ }
-		error_preview=${error_preview//$'\t'/ }
-		local base="${line%\}}"
-		line="${base},\"error\":\"${error_preview}\"}"
-	fi
-	printf '%s\n' "$line" >>"$stats_dir/${day}.jsonl" 2>/dev/null || true
+	# label/model/error は呼び出し経路によって quote・改行・ASCII制御文字を
+	# 含みうる。shell 置換で JSON を組み立てると一部だけエスケープした
+	# 壊れた JSONL になるため、構造化データの直列化は Python へ任せる。
+	line=$(python3 - "$ts" "$day" "$event" "$label" "${agent:-}" "${rc:-}" "${resolved_model:-}" "$radio_generation" "$error_preview" <<'PY'
+import json
+import sys
+
+ts, day, event, label, agent, rc, resolved_model, radio_generation, error_preview = sys.argv[1:10]
+row = {
+    "ts": int(ts),
+    "day": day,
+    "event": event,
+    "label": label,
+    "agent": agent,
+    "rc": rc,
+    "resolved_model": resolved_model,
+}
+if radio_generation:
+    row["radio_generation"] = radio_generation
+if error_preview:
+    row["error"] = error_preview
+print(json.dumps(row, ensure_ascii=False, separators=(",", ":")))
+PY
+)
+	[ -n "$line" ] && printf '%s\n' "$line" >>"$stats_dir/${day}.jsonl" 2>/dev/null || true
 }
 
 # === 失敗理由の観測 (ai_stats への error フィールド供給) ===

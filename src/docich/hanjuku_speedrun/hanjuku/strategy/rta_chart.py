@@ -1230,7 +1230,19 @@ EGGLESS_KIT = ('ファバード', 'ミックミー', 'ミックミー', 'ミッ�
 CASTLE_FILLERS = ('ブラッキー', 'クースカン', 'グリンボー', 'ミックミー')
 
 
-def _pick(mem, wish, names, used):
+# Chapters whose road is marched and stormed weakest general first (owner
+# 2026-12-28: 全部弱い順にして). ``list`` puts the order of the list back.
+WEAKEST_MARCH = frozenset({9})
+WEAKEST_MARCH_ENV = 'DOCICH_HANJUKU_CH9_MARCH_ORDER'
+
+
+def weakest_march(mem) -> bool:
+    return (mem.get('chapter') in WEAKEST_MARCH and active(mem)
+            and os.environ.get(WEAKEST_MARCH_ENV) != 'list')
+
+
+def _pick(mem, wish, names, used, target=None):
+    from docich.hanjuku_speedrun.hanjuku.strategy.orders import _march_ordered
     from docich.hanjuku_speedrun.hanjuku.strategy.replan import _strongest_first, _too_hurt_to_attack
     free = [g for g in names if g not in used and g not in marches(mem)
             and g != chart_adjust.PROBE_GENERAL and not _too_hurt_to_attack(mem, g)]
@@ -1239,7 +1251,8 @@ def _pick(mem, wish, names, used):
     free = [g for g in free if g != chart.HERO and not kept(g)]
     if wish != ANY:
         return wish if wish in free else None
-    return next(iter(_strongest_first(mem, free)), None)
+    weakest = weakest_march(mem) and not chart.is_boss_castle(target)
+    return next(iter(_march_ordered(mem, free, attack=True) if weakest else _strongest_first(mem, free)), None)
 
 
 def _wave_stay(names) -> int:
@@ -1687,7 +1700,7 @@ def arrange(mem, candidates, request) -> dict:
         free = [name for name in names if name not in used]
         general = (_pick(mem, ANY, _egg_drop_senders(mem, free, foe, target), used)
                    or _pick(mem, ANY, _egg_drop_senders(mem, free, foe), used)
-                   if foe and wish['general'] == ANY else None) or _pick(mem, wish['general'], names, used)
+                   if foe and wish['general'] == ANY else None) or _pick(mem, wish['general'], names, used, target)
         if general is None:
             continue
         cards = wish['cards']

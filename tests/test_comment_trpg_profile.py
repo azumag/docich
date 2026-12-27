@@ -98,6 +98,28 @@ def test_counted_and_open_window_ballots_are_not_answered(corner, tmp_path):
     assert [json.loads(r)["line_index"] for r in meta.read_text().splitlines()] == [0, 1]
 
 
+def test_failed_batch_replace_restores_metadata_and_leaves_batch_aligned(corner, tmp_path, monkeypatch):
+    rows = [("m1", "a: !2"), ("m2", "a: こんばんは")]
+    lines, meta = batch(tmp_path, *rows)
+    before_lines = lines.read_bytes()
+    before_meta = meta.read_bytes()
+    original_replace = trpg.os.replace
+    calls = 0
+
+    def fail_second_replace(source, target):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise OSError("simulated replace failure")
+        return original_replace(source, target)
+
+    monkeypatch.setattr(trpg.os, "replace", fail_second_replace)
+    with pytest.raises(OSError):
+        trpg.drop_ballots(corner("CLIMAX"), lines, meta)
+    assert lines.read_bytes() == before_lines
+    assert meta.read_bytes() == before_meta
+
+
 def test_after_the_corner_only_counted_ballots_are_dropped(corner, tmp_path):
     lines, meta = batch(tmp_path, ("m1", "a: !2"), ("m9", "b: !2"))
     assert trpg.drop_ballots(corner("END", ended=2000, ballot_ids=["m1"]), lines, meta) == 1

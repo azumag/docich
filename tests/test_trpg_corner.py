@@ -358,7 +358,7 @@ def test_parse_suspect_accepts_numbers_names_and_guesses(text, expected):
 
 
 @pytest.mark.parametrize("text", [
-    "", None, "0", "6", "!99", "2枚ください", "登山家は何をしてたの", "登山家じゃないと思う", "犯人は2人",
+    "", None, "0", "6", "!99", "²", "②", "!②", "2枚ください", "登山家は何をしてたの", "登山家じゃないと思う", "犯人は2人",
     "え、、、入力で選ぶんじゃないの", "!accuse", "!accuse 誰か", "登山家か管理人",
 ])
 def test_parse_suspect_leaves_ordinary_comments_alone(text):
