@@ -108,9 +108,16 @@ if pip_mode == "show" and pip_rect:
     state["pip_mode"] = "show"
     state["pip_rect"] = pip_rect
 fd, name = tempfile.mkstemp(prefix=os.path.basename(path), dir=os.path.dirname(path) or ".")
-with os.fdopen(fd, "w") as fh:
-    json.dump(state, fh, ensure_ascii=False)
-os.replace(name, path)
+try:
+    with os.fdopen(fd, "w") as fh:
+        json.dump(state, fh, ensure_ascii=False)
+    os.replace(name, path)
+except Exception:
+    try:
+        os.unlink(name)
+    except OSError:
+        pass
+    raise
 PY
 	broadcast_yield_audit "broadcast_yield_control" "activate" "corner=$corner ttl=$ttl"
 
@@ -126,21 +133,32 @@ PY
 
 	# 配信投影の抑止マーカー。ファイルが無ければ何もしない。
 	if [ -f "$PREDICTION_FILE" ]; then
-		python3 - "$PREDICTION_FILE" <<'PY' 2>/dev/null || true
+		if python3 - "$PREDICTION_FILE" <<'PY' 2>/dev/null
 import json, os, sys, tempfile
 path = sys.argv[1]
 try:
     state = json.load(open(path, encoding="utf-8"))
 except Exception:
-    state = {}
-if isinstance(state, dict):
-    state["broadcast_suppressed"] = True
-    fd, name = tempfile.mkstemp(prefix=os.path.basename(path), dir=os.path.dirname(path) or ".")
+    # 破損した帳簿を抑止マーカーだけのJSONで上書きしない。
+    sys.exit(1)
+if not isinstance(state, dict):
+    sys.exit(1)
+state["broadcast_suppressed"] = True
+fd, name = tempfile.mkstemp(prefix=os.path.basename(path), dir=os.path.dirname(path) or ".")
+try:
     with os.fdopen(fd, "w") as fh:
         json.dump(state, fh, ensure_ascii=False)
     os.replace(name, path)
+except Exception:
+    try:
+        os.unlink(name)
+    except OSError:
+        pass
+    raise
 PY
-		broadcast_yield_audit "current_prediction" "projection_suppressed"
+		then
+			broadcast_yield_audit "current_prediction" "projection_suppressed"
+		fi
 	fi
 	# 段階 3: pip_mode=show なら PiP へ、それ以外は必ずフルサイズへ収束。
 	# best-effort: CDP/X11 が掴めなくても yield の activate 自体は成功とする
@@ -170,9 +188,16 @@ except Exception:
 if isinstance(state, dict) and "broadcast_suppressed" in state:
     state.pop("broadcast_suppressed", None)
     fd, name = tempfile.mkstemp(prefix=os.path.basename(path), dir=os.path.dirname(path) or ".")
-    with os.fdopen(fd, "w") as fh:
-        json.dump(state, fh, ensure_ascii=False)
-    os.replace(name, path)
+    try:
+        with os.fdopen(fd, "w") as fh:
+            json.dump(state, fh, ensure_ascii=False)
+        os.replace(name, path)
+    except Exception:
+        try:
+            os.unlink(name)
+        except OSError:
+            pass
+        raise
 PY
 	fi
 	# 段階 3: 非 yield への復帰では必ずフルサイズへ戻す。状態ファイルは
@@ -198,7 +223,7 @@ renew)
 	# predictions cancel を行わない（rotation tick ごとの副作用再実行を防ぐ）。
 	# expires_at の fail-closed 検証は lib/broadcast_yield.sh と同じ契約:
 	# 欠損・非数値・非有限・非正・期限切れは refuse し、蘇生しない。
-	python3 - "$STATE_FILE" "$corner" "$ttl" <<'PY'
+	if python3 - "$STATE_FILE" "$corner" "$ttl" <<'PY'
 import json, math, os, sys, tempfile, time
 path, corner, ttl = sys.argv[1], sys.argv[2], int(sys.argv[3])
 try:
@@ -214,12 +239,19 @@ if (type(expires) not in (int, float) or not math.isfinite(expires)
     sys.exit(1)
 state["expires_at"] = int(time.time()) + ttl
 fd, name = tempfile.mkstemp(prefix=os.path.basename(path), dir=os.path.dirname(path) or ".")
-with os.fdopen(fd, "w") as fh:
-    json.dump(state, fh, ensure_ascii=False)
-os.replace(name, path)
+try:
+    with os.fdopen(fd, "w") as fh:
+        json.dump(state, fh, ensure_ascii=False)
+    os.replace(name, path)
+except Exception:
+    try:
+        os.unlink(name)
+    except OSError:
+        pass
+    raise
 sys.exit(0)
 PY
-	if [ $? -eq 0 ]; then
+	then
 		broadcast_yield_audit "broadcast_yield_control" "renew" "corner=$corner ttl=$ttl"
 		echo "broadcast_yield: renewed (corner=$corner ttl=${ttl}s)"
 	else
