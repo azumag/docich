@@ -22,6 +22,16 @@ class SharedOverlayReloadTests(unittest.TestCase):
         assert run.called
 
 
+    def test_transition_completion_after_deadline_does_not_restart(self):
+        before={'stream':[1,10],'encoder':[2,20],'audio':[3,30],'active':{'game':'hanjuku-hero'}}
+        with patch.object(mod,'snapshot',side_effect=[mod.GameTransitionUnderway('game transition underway'), before]) as snap, \
+                patch.object(mod.time,'monotonic',side_effect=[0,99,101]), patch.object(mod.time,'sleep'):
+            with self.assertRaises(mod.ReadinessTimeout) as raised:
+                mod.snapshot_after_game_transition(timeout=100)
+        assert raised.exception.exit_code == mod.EXIT_GAME_TRANSITION_NOT_READY
+        assert snap.call_count == 1
+
+
     def test_transition_wait_timeout_uses_fixed_readiness_code(self):
         with patch.object(mod,'snapshot',side_effect=mod.GameTransitionUnderway('game transition underway')), \
                 patch.object(mod.time,'monotonic',side_effect=[0,0,121]), patch.object(mod.time,'sleep'):

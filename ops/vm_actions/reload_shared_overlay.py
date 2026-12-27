@@ -127,7 +127,11 @@ def snapshot_after_game_transition(*, timeout=120):
     persistent unavailable or failed game-switch state.
     """
     deadline = time.monotonic() + timeout
+    first_attempt = True
     while True:
+        if not first_attempt and time.monotonic() >= deadline:
+            raise ReadinessTimeout(EXIT_GAME_TRANSITION_NOT_READY)
+        first_attempt = False
         try:
             return snapshot()
         except GameTransitionUnderway:
