@@ -4,7 +4,7 @@
 - small=192x108@(1072,596) は右レール右端寄せ（右・下16px余白）で、
   16:9 かつスロット下限（w>=160, h>=100）を満たす最小寸法。
 - 320p=320x180@(960,540) は #1095 前の既定（幅320px の16:9）。
-- top_right=256x144@(992,16) は jiji-news 右上端の PiP 予約枠（#8521）。
+- top_right=256x144@(992,16) は jiji-news/mystery 右上端の PiP 予約枠（#8521）。
 - プリセット名・明示矩形ともカタログのスロット外・非対応幾何は受理せず、
   show は hidden に倒す（fail-closed）。
 """
@@ -76,6 +76,7 @@ class TestBroadcastPipCatalog(unittest.TestCase):
     def test_slot_kind_classifies_sidebar_bottom_rail_and_rejects_other_geometry(self):
         cases = {
             "256x144@(992,560)": "sidebar",
+            "256x144@(992,16)": "sidebar",
             "320x180@(960,540)": "sidebar",
             "144x81@(808,635)": "bottom-rail",
             "120x60@(640,630)": "bottom-rail",
@@ -116,6 +117,7 @@ class TestPipSizePresets(unittest.TestCase):
             (" SMALL ", "192x108@(1072,596)"),
             ("320P", "320x180@(960,540)"),
             (" LIVE_STATUS ", "144x81@(808,635)"),
+            (" TOP_RIGHT ", "256x144@(992,16)"),
         ):
             with self.subTest(name=name):
                 self.assertEqual(normalize_pip_rect(name), expected)

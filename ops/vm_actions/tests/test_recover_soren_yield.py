@@ -3,6 +3,8 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -243,6 +245,96 @@ class RecoverSorenYieldTests(unittest.TestCase):
             self.assertEqual(value["corner"], "meriken")
             self.assertEqual(value["game"], "soren91")
             self.assertEqual(value["pip_mode"], "show")
+            self.assertEqual(value["pip_rect"], "256x144@(992,560)")
+
+    def test_non_game_mismatch_does_not_patch_game(self):
+        # activate 後に pip_rect が不一致かつ game も欠ける場合、game 差分
+        # だけではないので set_yield_state_game は呼ばず、game を書かずに
+        # yield_activate_failed で fail-closed する。
+        with tempfile.TemporaryDirectory() as tmp:
+            env = {
+                "SOREN_YIELD_MODE_ENABLED": "1",
+                "SOREN_YIELD_CORNER_ALLOWLIST": json.dumps({
+                    "meriken": {"pip_mode": "show", "pip_rect": "default"},
+                }),
+            }
+            recovery, soren, _state, _lifecycle, yield_file = self._fixture(
+                tmp, game="soren91", env=env)
+            config = soren.parent / "docich/config/docich.soren-live.toml"
+            config.write_text(
+                '[corner_rotation]\nenabled=true\n'
+                'corners=[{id="meriken",adapter="meriken",game="soren91"}]\n',
+                encoding="utf-8",
+            )
+            soren.joinpath("broadcast_yield_control.sh").write_text(
+                "#!/bin/bash\n"
+                "exec python3 - \"$@\" <<'PY'\n"
+                "import json, os, sys\n"
+                f"path = {str(yield_file)!r}\n"
+                "if sys.argv[1] == 'activate':\n"
+                "    value = {'active': True, 'corner': sys.argv[2], 'expires_at': 9999999999}\n"
+                "    if len(sys.argv) > 5 and sys.argv[4] == 'show' and sys.argv[5]:\n"
+                "        value.update(pip_mode='show', pip_rect='320x180@(960,540)')\n"
+                "    open(path, 'w').write(json.dumps(value))\n"
+                "elif sys.argv[1] == 'deactivate':\n"
+                "    try: os.unlink(path)\n"
+                "    except FileNotFoundError: pass\n"
+                "PY\n",
+                encoding="utf-8",
+            )
+            with mock.patch.object(
+                    recover_soren_yield.yield_driver, "set_yield_state_game",
+                    side_effect=AssertionError("patch must not run")):
+                result = recovery.run()
+
+            self.assertEqual(result["status"], "incomplete")
+            self.assertEqual(result["reason"], "yield_activate_failed")
+            value = json.loads(yield_file.read_text(encoding="utf-8"))
+            self.assertNotIn("game", value)
+
+    def test_game_patch_failure_fails_closed(self):
+        # game 差分だけでも set_yield_state_game が失敗したら復旧を完了に
+        # せず yield_activate_failed で fail-closed する。
+        with tempfile.TemporaryDirectory() as tmp:
+            env = {
+                "SOREN_YIELD_MODE_ENABLED": "1",
+                "SOREN_YIELD_CORNER_ALLOWLIST": json.dumps({
+                    "meriken": {"pip_mode": "show", "pip_rect": "default"},
+                }),
+            }
+            recovery, soren, _state, _lifecycle, yield_file = self._fixture(
+                tmp, game="soren91", env=env)
+            config = soren.parent / "docich/config/docich.soren-live.toml"
+            config.write_text(
+                '[corner_rotation]\nenabled=true\n'
+                'corners=[{id="meriken",adapter="meriken",game="soren91"}]\n',
+                encoding="utf-8",
+            )
+            soren.joinpath("broadcast_yield_control.sh").write_text(
+                "#!/bin/bash\n"
+                "exec python3 - \"$@\" <<'PY'\n"
+                "import json, os, sys\n"
+                f"path = {str(yield_file)!r}\n"
+                "if sys.argv[1] == 'activate':\n"
+                "    value = {'active': True, 'corner': sys.argv[2], 'expires_at': 9999999999}\n"
+                "    if len(sys.argv) > 5 and sys.argv[4] == 'show' and sys.argv[5]:\n"
+                "        value.update(pip_mode='show', pip_rect=sys.argv[5])\n"
+                "    open(path, 'w').write(json.dumps(value))\n"
+                "elif sys.argv[1] == 'deactivate':\n"
+                "    try: os.unlink(path)\n"
+                "    except FileNotFoundError: pass\n"
+                "PY\n",
+                encoding="utf-8",
+            )
+            with mock.patch.object(
+                    recover_soren_yield.yield_driver, "set_yield_state_game",
+                    return_value=SimpleNamespace(ok=False)):
+                result = recovery.run()
+
+            self.assertEqual(result["status"], "incomplete")
+            self.assertEqual(result["reason"], "yield_activate_failed")
+            value = json.loads(yield_file.read_text(encoding="utf-8"))
+            self.assertNotIn("game", value)
 
     def test_non_overlay_adapter_degrades_show_to_hidden(self):
         with tempfile.TemporaryDirectory() as tmp:

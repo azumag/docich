@@ -99,7 +99,7 @@ h1{font-size:26px;line-height:1.05;letter-spacing:.06em;margin:0;font-weight:800
 .tags{margin-right:210px}
 #status-line{height:20px;display:flex;align-items:center;justify-content:space-between;color:#a99fc0;font-size:11px;white-space:nowrap;overflow:hidden}.dot{display:inline-block;width:6px;height:6px;border-radius:50%;background:#8f7bd9;margin-right:6px}
 #participation{margin-right:210px}
-#case-line{margin:6px 0 4px;font-size:15px;line-height:1.4;color:#efe9ff;max-width:700px;min-height:32px}
+#case-line{margin:6px 0 4px;font-size:15px;line-height:1.4;color:#efe9ff;max-width:700px;min-height:32px;overflow-wrap:anywhere;word-break:break-word}
 #case-line b{color:#ffd67a}
 #board{display:flex;gap:10px;flex:1;min-height:0}
 #board[hidden],#matrix[hidden],#revealboard[hidden]{display:none}

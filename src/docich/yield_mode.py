@@ -80,13 +80,13 @@ FULLSCREEN_PIP_ADAPTERS = frozenset({"jiji_news", "mystery"})
 # PiP 対象を矩形系コーナーへ拡大）。env 未設定でもコード管理の既定として
 # 効き、SOREN_YIELD_CORNER_ALLOWLIST の各エントリがコーナー単位で上書きする。
 # フルスクリーン系（adapter が weather/yoso/doushi/puyo/trpg/
-# mystery/lawsim/kenbun/newcorner/research_paper/ai_civ_observer/watch_streak/paper/
+# lawsim/kenbun/newcorner/research_paper/ai_civ_observer/watch_streak/paper/
 # tsuitate の view コーナー）は共通オーバーレイが全面で覆われて
 # PiP の配置先が無いため、ここには入れない（allowlist 外 = legacy の
 # fail-closed。show を env で指定しても adapter 判定で hidden に縮退する）。
 # 例外は FULLSCREEN_PIP_ADAPTERS（view 側に予約枠を確保済みの adapter）で、
-# jiji-news は 2026-12-27 owner 指示で右上端の top_right プリセットに
-# PiP 144 を出す。
+# jiji-news と mystery は 2026-12-27 owner 指示で右上端の top_right
+# プリセットに PiP 144 を出す。
 # soren91/meriken は 2026-12-27 owner 指示で ADR 0009 の明示除外を解除し、
 # PiP 144（catalog default プリセット 256x144）でソ連ゲーム並行稼働の対象にした。
 # 既存の hanjuku-hero 設定はカタログの default プリセットで明示的に維持する。
