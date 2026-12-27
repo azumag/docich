@@ -35,12 +35,12 @@ class VoicevoxSingTests(unittest.TestCase):
             "    raise SystemExit(0)\n"
             "control=os.environ.get('MOCK_CURL_CONTROL_DIR','')\n"
             "if 'sing_frame_audio_query' in url:\n"
-            "    body=args[args.index('-d')+1] if '-d' in args else ''\n"
+            "    body=args[args.index('-d')+1] if '-d' in args else sys.stdin.read()\n"
             "    pathlib.Path(control,'query.json').write_text(body,encoding='utf-8')\n"
             "    pathlib.Path(control,'query.url').write_text(url,encoding='utf-8')\n"
             "    print(json.dumps({'f0':[1.0],'volume':[1.0]}))\n"
             "elif 'frame_synthesis' in url:\n"
-            "    body=args[args.index('-d')+1] if '-d' in args else ''\n"
+            "    body=args[args.index('-d')+1] if '-d' in args else sys.stdin.read()\n"
             "    pathlib.Path(control,'frame.json').write_text(body,encoding='utf-8')\n"
             "    pathlib.Path(control,'frame.url').write_text(url,encoding='utf-8')\n"
             "    out=args[args.index('--output')+1] if '--output' in args else ''\n"
@@ -106,6 +106,49 @@ class VoicevoxSingTests(unittest.TestCase):
         self.assertIn("f0", frame)
         self.assertIn("speaker=6000", (self.root / "query.url").read_text(encoding="utf-8"))
         self.assertIn("speaker=3016", (self.root / "frame.url").read_text(encoding="utf-8"))
+
+    def test_large_json_is_sent_on_stdin_not_curl_argument(self):
+        large_lyric = "あ" * 50000
+        score = self.score_file(json.dumps({"notes": [{"key": 60, "frame_length": 15, "lyric": large_lyric}]}, ensure_ascii=False))
+        output = self.root / "out.wav"
+
+        result = self.run_script("-o", str(output), str(score))
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        rows = [json.loads(line) for line in self.log.read_text(encoding="utf-8").splitlines()]
+        post_rows = [row for row in rows if "--data-binary" in row]
+        self.assertEqual(len(post_rows), 2)
+        for row in post_rows:
+            self.assertIn("@-", row)
+            self.assertNotIn("-d", row)
+        query = json.loads((self.root / "query.json").read_text(encoding="utf-8"))
+        self.assertEqual(query["notes"][0]["lyric"], large_lyric)
+
+    def test_explicit_voicevox_sing_values_win_over_runtime_env_file(self):
+        (self.runtime / ".env").write_text(
+            "VOICEVOX_SING_SPEAKER=5999\n"
+            "VOICEVOX_SING_TIMEOUT=9\n"
+            "VOICEVOX_SING_SPEAKER_MAIN=2999\n",
+            encoding="utf-8",
+        )
+        score = self.score_file()
+        output = self.root / "out.wav"
+
+        result = self.run_script(
+            "-o", str(output), str(score),
+            VOICEVOX_SING_SPEAKER="6123",
+            VOICEVOX_SING_TIMEOUT="37",
+            VOICEVOX_SING_SPEAKER_MAIN="3123",
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("speaker=6123", (self.root / "query.url").read_text(encoding="utf-8"))
+        self.assertIn("speaker=3123", (self.root / "frame.url").read_text(encoding="utf-8"))
+        rows = [json.loads(line) for line in self.log.read_text(encoding="utf-8").splitlines()]
+        post_rows = [row for row in rows if "--data-binary" in row]
+        self.assertTrue(post_rows)
+        for row in post_rows:
+            self.assertEqual(row[row.index("--max-time") + 1], "37")
 
     def test_runtime_env_file_supplies_voicevox_url(self):
         (self.runtime / ".env").write_text("VOICEVOX_URL=http://runtime-voicevox.invalid:50021\n", encoding="utf-8")
