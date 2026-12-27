@@ -30,3 +30,4 @@ requires = ["astroterm"]
 category_id = "1469308723"
 category_name = "Software and Game Development"
 title_prefix = "[astroterm]"
+tags = ["宇宙ゲーム", "ターミナル"]

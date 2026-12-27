@@ -32,6 +32,15 @@ class TestTwitchGameConfig(unittest.TestCase):
             "(ゲーム追加時は IGDB 照合して category を設定すること)",
         )
 
+    def test_every_game_has_additional_tags(self):
+        missing = []
+        for path in self._game_tomls():
+            with path.open("rb") as fh:
+                tags = tomllib.load(fh).get("twitch", {}).get("tags")
+            if not tags:
+                missing.append(path.name)
+        self.assertEqual(missing, [], f"追加 tags が無いゲーム定義: {missing}")
+
     def test_twitch_fields_valid(self):
         for path in self._game_tomls():
             with path.open("rb") as fh:
@@ -54,7 +63,7 @@ class TestTwitchGameConfig(unittest.TestCase):
                 tags = tw.get("tags")
                 if tags is not None:
                     self.assertIsInstance(tags, list, "tags は配列")
-                    self.assertLessEqual(len(tags), 10, "tags は10件以内")
+                    self.assertLessEqual(len(tags), 6, "baseline 4件と合わせて10件以内")
                     self.assertEqual(len(tags), len(set(tags)), "tags に重複がある")
                     for tag in tags:
                         self.assertIsInstance(tag, str, "tags の要素は文字列")
@@ -74,7 +83,7 @@ class TestTwitchGameConfig(unittest.TestCase):
         original = GAMES_DIR / "hanjuku-hero.toml"
         with original.open("rb") as fh:
             original_tw = tomllib.load(fh).get("twitch", {})
-        self.assertFalse(original_tw.get("tags"))
+        self.assertEqual(original_tw.get("tags"), ["半熟英雄", "レトロゲーム"])
 
     def test_known_category_ids(self):
         # IGDB 照合済みの対応表 (変更時は Twitch 実登録と再照合すること)。

@@ -29,3 +29,4 @@ requires = ["pokete"]
 category_id = "1469308723"
 category_name = "Software and Game Development"
 title_prefix = "[Pokete]"
+tags = ["Pokete", "RPG"]

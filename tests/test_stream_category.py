@@ -39,6 +39,7 @@ from docich.stream_category import (  # noqa: E402
     twitch_category,
     viewer_title_args,
     VIEWER_GAME_NAMES,
+    VIEW_TAGS,
     intended_stream_game,
     last_announced_game,
     reconcile_stream_metadata,
@@ -126,6 +127,7 @@ class TestAnnounceStreamGame(StreamCategoryTestBase):
                 "--category-name",
                 PAPER_CATEGORY_NAME,
                 "--activity", "暗号通貨", "--strategy", "私の売買判断を観察。仮想資金と本番資金で資本主義の綻びを検証",
+                "--tag", "暗号通貨", "--tag", "ペーパートレード",
             ],
         )
         self.assertNotIn("--game", call["argv"])
@@ -147,6 +149,7 @@ class TestAnnounceStreamGame(StreamCategoryTestBase):
                 MYSTERY_CATEGORY_NAME,
                 "--activity", "AI探偵ミステリー",
                 "--strategy", "視聴者参加の推理ゲーム。私と同志諸君で犯人を暴こう",
+                "--tag", "ミステリー", "--tag", "参加型",
             ],
         )
         self.assertEqual(MYSTERY_CATEGORY_ID, "509658")
@@ -173,6 +176,7 @@ class TestAnnounceStreamGame(StreamCategoryTestBase):
             str(script.resolve()), "--category-id", FLYHOME_CATEGORY_ID,
             "--category-name", FLYHOME_CATEGORY_NAME,
             "--activity", "Fly Me To The Home!", "--strategy", "全50面クリアに挑戦",
+            "--tag", "特別企画",
         ])
         self.assertEqual(FLYHOME_CATEGORY_ID, "1202315854")
 
@@ -188,6 +192,7 @@ class TestAnnounceStreamGame(StreamCategoryTestBase):
         self.assertEqual(self.spawned[-1]["argv"], [
             str(script.resolve()), "--category-id", "33214", "--category-name", "Game A",
             "--activity", "ゲームA", "--strategy", "初見クリアに挑戦",
+            "--tag", "特別企画",
         ])
         # The restore still announces the previous game through its own TOML.
         self.assertTrue(announce_running_view(self.g, "nethack", spawn=self._recorder))
@@ -215,6 +220,7 @@ class TestAnnounceStreamGame(StreamCategoryTestBase):
         self.assertEqual(self.spawned[-1]["argv"], [
             str(script.resolve()), "--category-id", "33214", "--category-name", "Game A",
             "--activity", "ゲームA", "--strategy", "挑戦A",
+            "--tag", "特別企画",
         ])
 
     def test_explicit_committed_settings_do_not_read_future_settings(self) -> None:
@@ -225,8 +231,9 @@ class TestAnnounceStreamGame(StreamCategoryTestBase):
         with mock.patch.object(category, "_special_settings", side_effect=AssertionError("future read")):
             self.assertTrue(category.announce_stream_special(self.g, settings=snapshot,
                                                             spawn=self._recorder))
-        self.assertEqual(self.spawned[-1]["argv"][-4:],
+        self.assertEqual(self.spawned[-1]["argv"][-6:-2],
                          ["--activity", "ゲームA", "--strategy", "挑戦A"])
+        self.assertEqual(self.spawned[-1]["argv"][-2:], ["--tag", "特別企画"])
 
     def test_commit_follow_routes_flyhome_and_restores_the_previous_game(self) -> None:
         self._install_script()
@@ -305,6 +312,10 @@ class TestRunningView(StreamCategoryTestBase):
                 self.assertIn(VIEWER_GAME_NAMES[view], argv)
                 self.assertIn(CHALLENGES[view], argv)
                 self.assertLessEqual(len(CHALLENGES[view]), 40)
+                self.assertIn(view, VIEW_TAGS)
+                for tag in VIEW_TAGS[view]:
+                    self.assertTrue(tag.strip())
+                    self.assertLessEqual(len(tag), 25)
                 self.assertEqual(last_announced_game(self.g), view)
 
     def test_a_committed_game_uses_its_twitch_category(self) -> None:
@@ -326,6 +337,7 @@ class TestRunningView(StreamCategoryTestBase):
                 "--category-name",
                 PAPER_CATEGORY_NAME,
                 "--activity", "暗号通貨", "--strategy", "私の売買判断を観察。仮想資金と本番資金で資本主義の綻びを検証",
+                "--tag", "暗号通貨", "--tag", "ペーパートレード",
             ],
         )
 
@@ -353,7 +365,8 @@ class TestRunningView(StreamCategoryTestBase):
         self.assertEqual(len(self.spawned), len(sequence))
         for game, call in zip(sequence, self.spawned):
             argv = call["argv"]
-            self.assertEqual(argv[-4:], viewer_title_args(game))
+            activity_at = argv.index("--activity")
+            self.assertEqual(argv[activity_at:activity_at + 4], viewer_title_args(game))
             self.assertNotIn("--category-only", argv)
             self.assertNotIn("--title-only", argv)
             self.assertNotIn("--day", argv)  # day stays owned by the reviewed updater

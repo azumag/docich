@@ -29,6 +29,7 @@
 #   tags = ["RTA", "Speedrun", "スピードラン"]  # 任意。通常切替で基本セットへ追加する
 # 通常切替は baseline tags ["AI", "自動プレイ", "automation", "ニュース"] に
 # [twitch].tags の追加分を連結して PATCH する (未指定・空配列でも基本セットは残す)。
+# game TOML を持たない合成コーナーは --tag TAG を繰り返して追加分を渡す。
 # --title-only / --category-only は現在のタグを変更しない。
 # --toml PATH / --category-id ID などで上書き・単独指定も可。
 # --title-prefix は後方互換のため受理するが、タイトル生成では使用しない。
@@ -101,6 +102,7 @@ _log() {
 MODE="update"
 GAME="" TOML="" GAMES_DIR="" CAT_ID_ARG="" CAT_NAME_ARG="" PREFIX_ARG=""
 TITLE_ONLY=0 CATEGORY_ONLY=0 RESOLVE_QUERY=""
+CLI_TAGS=()
 while [ "$#" -gt 0 ]; do
 	case "$1" in
 		--game) GAME="$2"; shift 2 ;;
@@ -111,6 +113,7 @@ while [ "$#" -gt 0 ]; do
 		--title-prefix) PREFIX_ARG="$2"; shift 2 ;;
 		--activity) ACTIVITY_ARG="$2"; shift 2 ;;
 		--strategy) STRATEGY_ARG="$2"; shift 2 ;;
+		--tag) CLI_TAGS+=("$2"); shift 2 ;;
 		--day) DAY_OVERRIDE="$2"; shift 2 ;;
 		--title-only) TITLE_ONLY=1; shift ;;
 		--category-only) CATEGORY_ONLY=1; shift ;;
@@ -250,9 +253,12 @@ if [ -n "$TOML" ] && [ -z "$CAT_ID_ARG" ] && [ ! -f "$TOML" ]; then
 fi
 
 IFS=$'\x1f' read -r CAT_ID CAT_NAME PREFIX TAGS_JSON <<EOF
-$(python3 - "$TOML" "$CAT_ID_ARG" "$CAT_NAME_ARG" "$PREFIX_ARG" <<'PY'
+$(python3 - "$TOML" "$CAT_ID_ARG" "$CAT_NAME_ARG" "$PREFIX_ARG" -- "${CLI_TAGS[@]}" <<'PY'
 import json, sys, tomllib
 toml_path, id_arg, name_arg, prefix_arg = sys.argv[1:5]
+if len(sys.argv) < 6 or sys.argv[5] != "--":
+    print("ERR internal --tag argument separator missing", file=sys.stderr); raise SystemExit(1)
+cli_tags = sys.argv[6:]
 cat_id, cat_name, prefix = id_arg, name_arg, prefix_arg
 baseline_tags = ["AI", "自動プレイ", "automation", "ニュース"]
 tags = list(baseline_tags)
@@ -277,7 +283,11 @@ if not cat_id and toml_path and toml_path != "":
         print("ERR [twitch].tags must be an array of strings", file=sys.stderr); raise SystemExit(1)
     if len(raw_tags) > 10:
         print("ERR [twitch].tags must have at most 10 entries", file=sys.stderr); raise SystemExit(1)
-    for tag in raw_tags:
+else:
+    raw_tags = []
+
+def validate_tags(values, label):
+    for tag in values:
         if (
             not isinstance(tag, str)
             or not tag.strip()
@@ -285,14 +295,17 @@ if not cat_id and toml_path and toml_path != "":
             or len(tag) > 25
             or any(c in tag for c in "\t\r\n")
         ):
-            print(f"ERR invalid [twitch].tags entry: {tag!r}", file=sys.stderr); raise SystemExit(1)
-    if len(set(raw_tags)) != len(raw_tags):
-        print("ERR [twitch].tags must not contain duplicates", file=sys.stderr); raise SystemExit(1)
-    for tag in raw_tags:
-        if tag not in tags:
-            tags.append(tag)
-    if len(tags) > 10:
-        print("ERR [twitch].tags plus baseline tags must have at most 10 entries", file=sys.stderr); raise SystemExit(1)
+            print(f"ERR invalid {label} entry: {tag!r}", file=sys.stderr); raise SystemExit(1)
+    if len(set(values)) != len(values):
+        print(f"ERR {label} must not contain duplicates", file=sys.stderr); raise SystemExit(1)
+
+validate_tags(raw_tags, "[twitch].tags")
+validate_tags(cli_tags, "--tag")
+for tag in [*raw_tags, *cli_tags]:
+    if tag not in tags:
+        tags.append(tag)
+if len(tags) > 10:
+    print("ERR additional tags plus baseline tags must have at most 10 entries", file=sys.stderr); raise SystemExit(1)
 if cat_id and not cat_id.isdigit():
     print(f"ERR category_id must be numeric: {cat_id!r}", file=sys.stderr); raise SystemExit(1)
 print(f"{cat_id}\x1f{cat_name}\x1f{prefix}\x1f{json.dumps(tags, ensure_ascii=False, separators=(',', ':'))}")

@@ -168,6 +168,23 @@ esac
         body = json.loads((self.runtime / "patch_body.json").read_text(encoding="utf-8"))
         self.assertEqual(body["tags"], ["AI", "自動プレイ", "automation", "ニュース", "RTA"])
 
+
+    def test_cli_tags_are_additional_for_synthetic_views(self):
+        result = self.run_script(
+            "--category-id", "11585", "--category-name", "Robots",
+            "--tag", "特別企画", "--tag", "AI",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        body = json.loads((self.runtime / "patch_body.json").read_text(encoding="utf-8"))
+        self.assertEqual(body["tags"], ["AI", "自動プレイ", "automation", "ニュース", "特別企画"])
+
+    def test_duplicate_cli_tags_are_rejected(self):
+        result = self.run_script(
+            "--category-id", "11585", "--tag", "特別企画", "--tag", "特別企画", "--dry-run",
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("--tag must not contain duplicates", result.stderr)
+
     def test_title_only_preserves_current_category(self):
         (self.runtime / "game_id.txt").write_text("999", encoding="utf-8")
         result = self.run_script(*self.base_args(), "--title-only")

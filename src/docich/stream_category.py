@@ -100,6 +100,36 @@ VIEW_CATEGORIES = {
     "jiji-news-view": _JUST_CHATTING,
 }
 
+# Additional Twitch tags only. The reviewed updater prepends the invariant
+# baseline set itself, so these rows name only what distinguishes the corner.
+# Keep them short, fixed and viewer-facing; never put state or generated text here.
+VIEW_TAGS = {
+    "paper-view": ("暗号通貨", "ペーパートレード"),
+    MYSTERY_VIEW_NAME: ("ミステリー", "参加型"),
+    "stock-paper-view": ("株式", "ペーパートレード"),
+    "fx-paper-view": ("FX", "ペーパートレード"),
+    "research-paper-view": ("研究紹介", "科学"),
+    "ai-civilization-observer-view": ("文明観察", "シミュレーション"),
+    "tsuitate-view": ("将棋", "ついたて将棋"),
+    "othello-view": ("オセロ", "参加型"),
+    "puyo-view": ("連鎖パズル", "参加型"),
+    "trpg-view": ("TRPG", "参加型"),
+    "weather-view": ("天気予報",),
+    "yosou-view": ("予想", "参加型"),
+    "watch-streak-view": ("ランキング", "視聴者参加"),
+    "doushi-view": ("カードゲーム", "視聴者参加"),
+    "lawsim-view": ("法律シミュレーション",),
+    "jiji-news-view": ("時事ニュース",),
+}
+SPECIAL_VIEW_TAGS = ("特別企画",)
+
+
+def _tag_cli_args(tags) -> list[str]:
+    argv = []
+    for tag in tags or ():
+        argv.extend(["--tag", tag])
+    return argv
+
 # Public viewer labels only: never use operational briefs, chart versions,
 # paths or generated/private text to compose an automatic broadcast title.
 VIEWER_GAME_NAMES = {
@@ -310,6 +340,7 @@ def _announce_explicit_category(
     category_name: str = "",
     view: str = "paper-view",
     title_args: list[str] | None = None,
+    tags=(),
     spawn=None,
 ) -> bool:
     """Ask the Soren updater to use a category without a game TOML.
@@ -329,6 +360,7 @@ def _announce_explicit_category(
     if category_name:
         argv.extend(["--category-name", str(category_name)])
     argv.extend(viewer_title_args(view, g) if title_args is None else title_args)
+    argv.extend(_tag_cli_args(tags))
     try:
         (spawn or _spawn)(
             argv,
@@ -585,6 +617,7 @@ def announce_stream_paper(g: GlobalConfig, *, spawn=None) -> bool:
         g,
         category_id=PAPER_CATEGORY_ID,
         category_name=PAPER_CATEGORY_NAME,
+        tags=VIEW_TAGS["paper-view"],
         spawn=spawn,
     )
 
@@ -602,6 +635,7 @@ def announce_stream_mystery(g: GlobalConfig, *, spawn=None) -> bool:
         category_id=MYSTERY_CATEGORY_ID,
         category_name=MYSTERY_CATEGORY_NAME,
         view=MYSTERY_VIEW_NAME,
+        tags=VIEW_TAGS[MYSTERY_VIEW_NAME],
         spawn=spawn,
     )
 
@@ -610,7 +644,8 @@ def _announce_view(g: GlobalConfig, view: str, *, spawn=None) -> bool:
     """Announce a synthetic view listed in ``VIEW_CATEGORIES``."""
     category_id, category_name = VIEW_CATEGORIES[view]
     return _announce_explicit_category(
-        g, category_id=category_id, category_name=category_name, view=view, spawn=spawn,
+        g, category_id=category_id, category_name=category_name, view=view,
+        tags=VIEW_TAGS[view], spawn=spawn,
     )
 
 
@@ -628,6 +663,7 @@ def announce_stream_special(g: GlobalConfig, *, spawn=None, settings=None) -> bo
         category_name=settings["category_name"],
         view=SPECIAL_VIEW_NAME,
         title_args=["--activity", settings["title"], "--strategy", settings["title_suffix"]],
+        tags=SPECIAL_VIEW_TAGS,
         spawn=spawn,
     )
 

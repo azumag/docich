@@ -41,3 +41,4 @@ requires = ["/usr/games/bastet"]
 category_id = "128844908"
 category_name = "Tetris"
 title_prefix = "[Bastet]"
+tags = ["テトリス", "パズル"]

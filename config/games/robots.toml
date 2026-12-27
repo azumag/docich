@@ -41,3 +41,4 @@ requires = ["/usr/games/robots"]
 category_id = "11585"
 category_name = "Robots"
 title_prefix = "[Robots]"
+tags = ["Robots", "パズル"]
