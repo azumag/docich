@@ -5475,6 +5475,10 @@ def _decision_rows(rows, limit):
             bounded_metric = _bounded_battle_transition_metric(metric)
             if bounded_metric:
                 item['observed_metric'] = bounded_metric
+        if row.get('decision') == 'input_silence_owner_snapshot':
+            bounded_silence = _bounded_silence_visual_metric(metric)
+            if bounded_silence:
+                item['observed_metric'] = bounded_silence
         if row.get('decision') in NAV_TARGET_METRIC_DECISIONS:
             bounded_nav = _bounded_nav_target_metric(metric)
             if bounded_nav:
@@ -8228,9 +8232,33 @@ def _metric_compact(row):
     return f"blocked({','.join(parts)}{extra})"
 
 
+def _silence_visual_compact(row):
+    """Render input-silence frame evidence inline for stall-class timelines.
+
+    docich#8514: a no-input streak on an unknown screen is either a dark
+    transition (wait is correct) or a lit unrecognized screen (recognizer
+    gap).  The bounded visual metrics decide which without opening VM
+    frames, so they ride the reason cell like the blocked gates do.
+    """
+    if row.get('decision') != 'input_silence_owner_snapshot':
+        return ''
+    metric = row.get('observed_metric')
+    bounded = _bounded_silence_visual_metric(metric)
+    if not bounded:
+        return ''
+    parts = []
+    if 'dark25' in bounded:
+        parts.append(f"dark={bounded['dark25']}")
+    if 'lit150' in bounded:
+        parts.append(f"lit={bounded['lit150']}")
+    if bounded.get('frame_sha256_12'):
+        parts.append(f"frame={bounded['frame_sha256_12']}")
+    return 'visual<' + ','.join(parts) + '>' if parts else ''
+
+
 def _reason_with_metric(row):
     reason = _md(row.get('reason'))
-    compact = _metric_compact(row)
+    compact = _metric_compact(row) or _silence_visual_compact(row)
     return f"{reason} [{compact}]" if compact else reason
 
 
@@ -8484,6 +8512,20 @@ def _bounded_nav_target_metric(metric):
                 bounded_roofs.append(entry)
         if bounded_roofs:
             out['roof_list'] = bounded_roofs
+    return out or None
+
+
+def _bounded_silence_visual_metric(metric):
+    if not isinstance(metric, dict):
+        return None
+    out = {}
+    for key in ('dark25', 'lit150'):
+        value = metric.get(key)
+        if type(value) in (int, float) and 0 <= value <= 1:
+            out[key] = value
+    digest = metric.get('frame_sha256_12')
+    if isinstance(digest, str) and re.fullmatch(r'[0-9a-f]{12}', digest):
+        out['frame_sha256_12'] = digest
     return out or None
 
 
