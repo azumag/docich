@@ -407,9 +407,19 @@ class TestRunningView(StreamCategoryTestBase):
         docich_root = self.root / "docich-root"
         (docich_root / "lib").mkdir(parents=True)
         shutil.copyfile(canonical, docich_root / "lib" / "stream_title_public.py")
+        # The pinned updater itself is also a delegation shim. Mirror the
+        # canonical executable under DOCICH_ROOT, while runtime-owned helpers
+        # stay beside the copied updater in the temporary Soren root.
+        canonical_updater = Path(__file__).resolve().parents[1] / "update_stream_game.sh"
+        self.assertTrue(canonical_updater.is_file(), "docich canonical stream game command missing")
+        shutil.copyfile(canonical_updater, docich_root / "update_stream_game.sh")
+        (docich_root / "update_stream_game.sh").chmod(0o755)
+        curl_secure = Path(__file__).resolve().parents[1] / "lib" / "curl_secure.sh"
+        self.assertTrue(curl_secure.is_file(), "docich curl secure helper missing")
+        shutil.copyfile(curl_secure, self.soren / "lib" / "curl_secure.sh")
         stub_dir = self.root / "stub-bin"
         stub_dir.mkdir()
-        result = self.root / "patch.json"
+        result = self.soren / "patch.json"
         stub = stub_dir / "curl"
         stub.write_text(
             f"#!{sys.executable}\n"
@@ -417,7 +427,7 @@ class TestRunningView(StreamCategoryTestBase):
             "a=sys.argv[1:]\n"
             "if '-X' in a:\n"
             " assert a[a.index('-X')+1]=='PATCH'\n"
-            " pathlib.Path(os.environ['TEST_PATCH']).write_text(a[a.index('-d')+1])\n"
+            " pathlib.Path('patch.json').write_text(a[a.index('-d')+1])\n"
             " pathlib.Path(a[a.index('-o')+1]).write_text('')\n"
             " print('204',end='')\n"
             "elif any('oauth2/validate' in x for x in a):\n"
@@ -430,7 +440,7 @@ class TestRunningView(StreamCategoryTestBase):
         env = {
             "PATH": str(stub_dir) + os.pathsep + os.environ.get("PATH", "/usr/bin:/bin"),
             "TWITCH_GAME_TOKEN": "test-only", "TWITCH_BROADCASTER_ID": "test-only",
-            "STREAM_GAME_STRATEGY": "PRIVATE-OLD-STRATEGY", "TEST_PATCH": str(result),
+            "STREAM_GAME_STRATEGY": "PRIVATE-OLD-STRATEGY",
             "OPS_BRIEF_FILE": str(self.root / "private-brief"),
             "DOCICH_ROOT": str(docich_root),
         }
