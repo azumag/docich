@@ -22,7 +22,10 @@ if [ -f lib/broadcast_yield.sh ]; then
 	source lib/broadcast_yield.sh
 	broadcast_yield_suppress_or_exit "twitch_clip"
 fi
-source lib/outbound_queue.sh 2>/dev/null || true
+source lib/outbound_queue.sh 2>/dev/null || {
+	echo "twitch_clip: outbound queue helper unavailable" >&2
+	exit 78
+}
 # shellcheck source=/dev/null
 source lib/curl_secure.sh || {
 	echo "twitch_clip: curl secure helper unavailable" >&2
@@ -55,6 +58,11 @@ CLIP_REQUEST_TIMEOUT_SEC=10
 # 長命ワーカーの継承envが古い場合に備え、.env ファイルからも直接読む。
 if [ -z "${TWITCH_CLIP_TOKEN:-}" ] && [ -f .env ]; then
     TWITCH_CLIP_TOKEN=$(grep -a '^TWITCH_CLIP_TOKEN=' .env 2>/dev/null | tail -n 1 | cut -d= -f2-)
+    # `.env` の空文字列指定を直接抽出すると引用符ごと token 扱いになる。
+    # 明示的な空指定は未設定として bot token fallback へ進める。
+    case "$TWITCH_CLIP_TOKEN" in
+        '""'|"''") TWITCH_CLIP_TOKEN="" ;;
+    esac
 fi
 TOKEN="${TWITCH_CLIP_TOKEN:-${TWITCH_BOT_TOKEN:-}}"
 CLIENT_ID="${TWITCH_CLIENT_ID:-}"

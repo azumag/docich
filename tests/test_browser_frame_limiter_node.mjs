@@ -441,6 +441,10 @@ test('dynamic fps switch rejects invalid values by restoring startup fps', () =>
     // 負・undefined は起動時 FPS へ復元（fail-closed: 低速のまま残さない）
     assert.equal(window.__sorenSetRenderFps(-3), 30);
     assert.equal(window.__sorenSetRenderFps(undefined), 30);
+    assert.equal(window.__sorenSetRenderFps('abc'), 30);
+    assert.equal(window.__sorenSetRenderFps(Infinity), 30);
+    assert.equal(window.__sorenSetRenderFps(Number.NaN), 30);
     assert.equal(window.__sorenRenderStats.limitedToFps, 30);
+    assert.equal(window.__sorenSetRenderFps('8'), 8);
   });
 });

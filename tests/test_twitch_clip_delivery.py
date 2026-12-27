@@ -111,6 +111,22 @@ class TwitchClipHTTPTests(TwitchClipHTTPSandbox):
         self.assertEqual(result.returncode, 78)
         self.assertFalse((self.work / "http_calls.txt").exists())
 
+    def test_empty_quoted_clip_token_in_env_file_falls_back_to_bot_token(self):
+        (self.work / ".env").write_text(
+            "TWITCH_CLIP_TOKEN=\"\"\nTWITCH_BOT_TOKEN=fallback-bot-token\n",
+            encoding="utf-8",
+        )
+        result = self.run_clip()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        headers = set((self.work / "auth_headers.txt").read_text().splitlines())
+        self.assertEqual(headers, {BEARER_PREFIX + "fallback-bot-token"})
+
+    def test_missing_outbound_queue_helper_fails_before_creating_clip(self):
+        (self.work / "lib/outbound_queue.sh").unlink()
+        result = self.run_clip()
+        self.assertEqual(result.returncode, 78)
+        self.assertFalse((self.work / "http_calls.txt").exists())
+
     def test_explicit_rejections_and_connection_failure_are_retryable(self):
         for mode in ("unavailable", "rate_limit", "dns"):
             with self.subTest(mode=mode):
