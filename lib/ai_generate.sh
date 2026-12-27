@@ -2029,6 +2029,16 @@ AI_GENERATE_LIST_LAST_AGENT=""
 _ai_generate_list_prepare() { :; }
 _ai_generate_list_prepare_dirs() { :; }
 _ai_generate_list_family_backoff_skip() { return 1; }
+_ai_generate_list_rate_backoff_skip() {
+	local label="$1" agent="$2" _rem
+	if ! _ai_backoff_check "$agent"; then
+		_rem=$(_ai_backoff_remaining "$agent")
+		log "[${label}] backoff skip: ${agent} (${_rem}s remaining)" >&2
+		skipped_rate_backoff+=("$agent")
+		return 0
+	fi
+	return 1
+}
 _ai_generate_list_failure_backoff_skip() { return 1; }
 _ai_generate_list_failure_streak_record() { _ai_fail_streak_record "$2"; }
 _ai_generate_list_failure_backoff_set() { _ai_backoff_set "$2" "$3"; }
@@ -2036,6 +2046,9 @@ _ai_generate_list_failure_scope() { :; }
 _ai_generate_list_after_success() { :; }
 _ai_generate_list_terminal() { :; }
 _ai_generate_list_rate_limit_observed() { :; }
+_ai_generate_list_all_rate_backoff_log() {
+	log "[${1}] all agents are in explicit rate-limit backoff; retry later" >&2
+}
 
 ai_generate_list() {
 	local label="$1" prompt_file="$2" agent_list_raw="$3"
@@ -2082,12 +2095,7 @@ ai_generate_list() {
 
 		_ai_generate_list_family_backoff_skip "$label" "$agent" && continue
 
-		if ! _ai_backoff_check "$agent"; then
-			_rem=$(_ai_backoff_remaining "$agent")
-			log "[${label}] backoff skip: ${agent} (${_rem}s remaining)" >&2
-			skipped_rate_backoff+=("$agent")
-			continue
-		fi
+		_ai_generate_list_rate_backoff_skip "$label" "$agent" && continue
 		_ai_generate_list_failure_backoff_skip "$label" "$agent" && continue
 
 		attempted_count=$((attempted_count + 1))
@@ -2187,11 +2195,7 @@ ai_generate_list() {
 	# 「末尾agentだけ強制再試行」は429を連打し、明示的なレート制限を
 	# 回避してしまうため廃止した。期限切れは次回の通常チェックで解除される。
 	if [ "$attempted_count" -eq 0 ] && { [ ${#skipped_rate_backoff[@]} -gt 0 ] || [ ${#skipped_family_backoff[@]} -gt 0 ]; }; then
-		if [ ${#skipped_family_backoff[@]} -gt 0 ]; then
-			log "[${label}] all available agents include explicit rate-limit or family backoff; retry later" >&2
-		else
-			log "[${label}] all agents are in explicit rate-limit backoff; retry later" >&2
-		fi
+		_ai_generate_list_all_rate_backoff_log "$label"
 		saw_rate_limit=1
 	elif [ "$attempted_count" -eq 0 ] \
 		&& [ ${#skipped_failure_backoff[@]} -gt 0 ] \

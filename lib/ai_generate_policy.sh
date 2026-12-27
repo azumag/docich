@@ -215,6 +215,18 @@ _ai_generate_list_family_backoff_skip() {
 	return 1
 }
 
+_ai_generate_list_rate_backoff_skip() {
+	local label="$1" agent="$2" _rem
+	# 明示的 429/quota backoff は用途を跨いで共有する。
+	if ! _ai_backoff_check "$agent"; then
+		_rem=$(_ai_backoff_remaining "$agent")
+		log "[${label}] rate-limit backoff skip: ${agent} (${_rem}s remaining)" >&2
+		skipped_rate_backoff+=("$agent")
+		return 0
+	fi
+	return 1
+}
+
 _ai_generate_list_failure_backoff_skip() {
 	local label="$1" agent="$2" _rem
 	# generic provider failure は prepass/main を分離する。
@@ -271,4 +283,8 @@ _ai_generate_list_rate_limit_observed() {
 		fi
 		;;
 	esac
+}
+
+_ai_generate_list_all_rate_backoff_log() {
+	log "[${1}] all available agents include explicit rate-limit or family backoff; retry later" >&2
 }
