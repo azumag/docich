@@ -1942,10 +1942,28 @@ def _relaunch_overdue_boss(mem):
         _plan_region(mem).setdefault('sortie_general', {}).pop(step, None)
         (_world(mem).get('launched_orders') or {}).pop(step, None)
         status[step] = 'pending'
-        _record(mem, 'boss_sortie_overdue', chart_step=step, general=sortie.get('general'),
+        wave = (mem.get('boss_wave_generals') or {}).get(sortie.get('general'))
+        wave_unit = wave.get('unit_world') if isinstance(wave, dict) else None
+        wave_measured = (isinstance(wave_unit, (list, tuple)) and len(wave_unit) == 2
+                         and all(type(v) is int for v in wave_unit)
+                         and chart.ch9_boss_approachable(wave_unit))
+        entered_once = entered or type(sortie.get('entry_closed_tick')) is int
+        wave_no_move = (wave.get('no_move_streak') or 0) if isinstance(wave, dict) else 0
+        moving_wave = (not entered_once and isinstance(wave, dict)
+                      and wave.get('step') == step and wave_measured
+                      and type(wave_no_move) is int and wave_no_move < 2
+                      and (mem.get('chapter') or 0) == chart.MOVING_BOSS_CHAPTER)
+        if moving_wave:
+            observed['wave_pursuit'] = {key: wave[key] for key in
+                                        ('orbit_cell', 'unit_world', 'pursuit_tick')
+                                        if wave.get(key) is not None}
+        _record(mem, 'boss_wave_reinforced' if moving_wave else 'boss_sortie_overdue',
+                chart_step=step, general=sortie.get('general'),
                 observed_metric=observed, resulting_event=f'relaunch:{relaunches.get(step, 0)}',
                 reason=('ボス城への突入後に勝敗の実測が残らず上限を超えたため、チャートの指示から出し直す'
-                        if entered else
+                        if entered_once else
+                        '動くボスへの行軍は追撃・待ち伏せに時間がかかるため、上限での出し直しを失敗でなく波状攻撃の増援として記録する'
+                        if moving_wave else
                         'ボス城への出撃が上限の観測内に入城しないため、チャートの指示から出し直す'))
 
 
