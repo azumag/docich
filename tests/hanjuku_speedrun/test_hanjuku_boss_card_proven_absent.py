@@ -3,7 +3,7 @@
 import pytest
 
 from docich.hanjuku_speedrun import hanjuku_policy as policy
-from docich.hanjuku_speedrun.hanjuku.flows.deploy import _card_proven_absent, _card_scroll_frames
+from docich.hanjuku_speedrun.hanjuku.flows.deploy import CARD_ABSENT_READINGS, _card_proven_absent, _card_scroll_frames
 from docich.hanjuku_speedrun.hanjuku.strategy.kit import _deploy_cards
 from .test_hanjuku_sortie_evidence import actor_panel, measured_card_select, menu
 from docich.hanjuku_speedrun.hanjuku.state.regions import plan as _plan_region
@@ -30,7 +30,7 @@ def panel(names=G825, stocks=None, remaining='2', selected=3, **arrows):
 
 def test_g825_missing_boss_card_is_dropped_and_the_sortie_continues():
     mem = memory()
-    for _ in range(policy.CARD_MISS_LIMIT - 1):
+    for _ in range(CARD_ABSENT_READINGS - 1):
         assert policy.deploy_step(panel(), mem) == []  # bounded readings, no scroll
     assert not mem.get('card_scroll')
     assert policy.deploy_step(panel(), mem) == []
@@ -43,7 +43,7 @@ def test_g825_missing_boss_card_is_dropped_and_the_sortie_continues():
     # クースカンを落とした残り枠は次の観測で埋まる。
     assert mem['strong_card_kit']['1-B1'] == ['バルムンク', 'フットバース']
     assert mem['picked'] == ['ノリウツール', 'バルムンク']
-    assert policy.deploy_step(panel(), mem) == [policy.pad('up')]
+    assert policy.deploy_step(panel(), mem) == [policy.pad('up')] * 2      # フットバース is two rows up
     assert _plan_region(mem)['orders']['1-B1'] == 'pending' and _plan_region(mem)['active'] == '1-B1'
 
 
@@ -109,7 +109,7 @@ def test_top_boundary_requires_two_delivered_ups_and_unchanged_panel():
     trace = {'decision_id': 'synthetic-2'}
     state['request_trace'] = trace
     mem['_card_scroll_input'] = {'request_trace': trace, 'up_inputs': 1}
-    for _ in range(policy.CARD_MISS_LIMIT):
+    for _ in range(CARD_ABSENT_READINGS):
         assert policy.deploy_step(screen, mem) == []
     assert mem['card_drop'] == {'1-B1': ['クースカン']}
 

@@ -3563,6 +3563,7 @@ def map_step(screen: Screen, mem, frame):
                 (mem.get(key) or {}).pop(order['step'], None)
         mem.pop('card_upper_boundary', None)
         mem.pop('card_scroll_last', None)
+        mem.pop('card_pick_batch', None)
         stock = mem.get('card_stock') if isinstance(mem.get('card_stock'), dict) else {}
         unseen = mem.get('card_bought_unseen') if isinstance(mem.get('card_bought_unseen'), dict) else {}
         mem['card_zero_at_start'] = {'step': order['step'], 'cards': sorted(

@@ -15,6 +15,7 @@ import pytest
 from docich.hanjuku_speedrun import hanjuku_policy as p
 from docich.hanjuku_speedrun.hanjuku.strategy import boss_cards, economy
 from docich.hanjuku_speedrun.hanjuku.flows import shop as shop_flow
+from docich.hanjuku_speedrun.hanjuku.flows.deploy import CARD_ABSENT_READINGS
 from docich.hanjuku_speedrun.hanjuku.strategy.kit import _deploy_cards, _observe_card_stock
 from docich.hanjuku_speedrun.hanjuku_screen import parse
 from .test_hanjuku_army_count_check import IDENTITY
@@ -272,7 +273,7 @@ def test_proven_absent_boss_card_never_listed_before_is_recorded_and_rebought():
            'captured': list(set(p.chart.CASTLE_NAMES[1]) - {'アルマムーン', 'けっかい'}),
            'sortie_general': {'1-B1': 'アンディーブ'}, 'card_drop': {}, 'card_scroll': {}}
     mem['card_stock'] = {}
-    for _ in range(p.CARD_MISS_LIMIT):
+    for _ in range(CARD_ABSENT_READINGS):
         p.deploy_step(panel(), mem)
     assert mem['card_drop'] == {'1-B1': ['クースカン']}
     assert mem['card_stock']['クースカン'] == 0

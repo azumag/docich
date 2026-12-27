@@ -439,6 +439,7 @@ KEY_OWNERSHIP = {
     'camp_hp_probe_counts': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 同上カウント
     'card_drop': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # カードドロップ手順状態
     'card_miss': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # カードミス手順状態
+    'card_pick_batch': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # まとめて選んだ札の枚数(あとNことの照合待ち)
     'card_scroll': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # カードスクロール手順状態
     'card_scroll_last': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 同上最終値
     'card_skip_departure': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # カード選択スキップ出撃の手順状態
