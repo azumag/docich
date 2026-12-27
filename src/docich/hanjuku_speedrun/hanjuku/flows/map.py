@@ -3935,6 +3935,22 @@ def target_step(screen: Screen, mem, frame):
                         observed_metric={'rejump_count': rejump_count},
                         reason='戦闘割り込みによるYジャンプのやり直しが上限に達したため、今月のこの注文を諦めて別の計画へ進む')
                 return [pad('b')]
+    confirmed_execution = order.get('_execution_bound') is True
+    if _is_boss_order(order, mem) and not confirmed_execution:
+        context = (_plan_region(mem).get('order_context') or {}).get(order['step']) or {}
+        confirmed = context.get('departure_order')
+        if (isinstance(confirmed, dict) and confirmed.get('step') == order['step']
+                and _valid_departure(confirmed, mem)):
+            plan = _plan_region(mem)
+            selected = ((plan.get('sortie_general') or {}).get(order['step'])
+                        or (plan.get('general_override') or {}).get(order['step'], order.get('general')))
+            planned_cards = _deploy_cards(order, mem)
+            if (selected == confirmed.get('general')
+                    and _source(order, mem) == confirmed.get('source')
+                    and all(isinstance(card, str) for card in planned_cards)
+                    and sorted(planned_cards) == sorted(confirmed.get('cards') or ())):
+                order = {**deepcopy(confirmed), '_execution_bound': True}
+                confirmed_execution = True
     locked = _hold_locked_boss(mem, order)
     if locked is not None:
         return locked
@@ -3962,7 +3978,8 @@ def target_step(screen: Screen, mem, frame):
         if not invalid and confirmed is not None:
             cards = observed.get('cards')
             confirmed_cards = confirmed.get('cards') if isinstance(confirmed, dict) else None
-            invalid = (not isinstance(confirmed, dict)
+            invalid = (not confirmed_execution
+                       or not isinstance(confirmed, dict)
                        or confirmed.get('step') != order['step']
                        or not _valid_departure(confirmed, mem)
                        or context.get('actual_general') != confirmed.get('general')
