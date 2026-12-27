@@ -5871,3 +5871,15 @@ def test_bounded_conversion_preserves_silence_visuals():
     metric = out[0].get('observed_metric')
     assert metric == {'dark25': 0.5, 'lit150': 0.1, 'frame_sha256_12': 'ab12cd34ef56'}
     assert 'owners' not in (metric or {})
+
+
+def test_semantic_stall_render_shows_input_tally(runtime_dir):
+    value = state(2, '2-1', 0)
+    record = _semantic_stall_record()
+    record['observed_metric']['observations_with_input'] = 33
+    audit.observe(runtime_dir, audit.capture(value), value, [record], now=1000)
+    records = audit.load_incidents(runtime_dir)
+    assert len(records) == 1
+    assert records[0]['semantic_stall']['observations_with_input'] == 33
+    rendered = audit.render(records[0])
+    assert 'うち入力計画あり: 33回' in rendered

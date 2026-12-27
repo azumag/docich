@@ -844,7 +844,7 @@ def phase_a_escape_step(mem, phase, kind, text, actions, *, step=None):
 SEMANTIC_STALL_OBSERVATIONS = 40
 
 
-def semantic_stall_observe(mem, phase, kind, screen, guarded=False):
+def semantic_stall_observe(mem, phase, kind, screen, guarded=False, actions=None):
     """Record a screen that keeps reading the same semantics, input aside.
 
     The g1190 defence egg battle sat 2.5 h on one readable command box while A
@@ -870,14 +870,23 @@ def semantic_stall_observe(mem, phase, kind, screen, guarded=False):
     same = isinstance(watch, dict) and watch.get('key') == key
     n = (int(watch.get('n') or 0) + 1) if same else 1
     reported = bool(same and watch.get('reported'))
+    # docich#8497: an identical-text episode is either inputs going out with no
+    # effect (A pressed every few observations, the g1190 defence egg class) or
+    # nothing being planned at all (an owner silently starving the advance).
+    # Those need opposite fixes, so the episode tallies how many observations
+    # carried a planned input.  Diagnostic only; the tally never feeds back
+    # into input planning.
+    with_input = (int(watch.get('with_input') or 0) if same else 0) + (1 if actions else 0)
     if n >= SEMANTIC_STALL_OBSERVATIONS and not reported:
         decision_log._record(
             mem, 'semantic_stall_observed', screen=kind, phase=phase,
             observed_metric={'observations': n, 'limit': SEMANTIC_STALL_OBSERVATIONS,
-                             'text': (screen.text or '')[:40], 'menu_rows': rows},
+                             'text': (screen.text or '')[:40], 'menu_rows': rows,
+                             'observations_with_input': with_input},
             reason='同一の画面種別・文言・メニュー行・phaseが連続して観測されたため、操作を変えず停滞を記録する')
         reported = True
-    mem['semantic_stall_watch'] = {'key': key, 'n': n, 'reported': reported}
+    mem['semantic_stall_watch'] = {'key': key, 'n': n, 'reported': reported,
+                                   'with_input': with_input}
 
 
 def _single_pad(actions, button):
@@ -3490,7 +3499,8 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
         blocked=scene_forced_blocked(mem, kind))
     if forced is not None:
         actions = forced
-    semantic_stall_observe(mem, phase, kind, screen, guarded=bounded_wait)
+    semantic_stall_observe(mem, phase, kind, screen, guarded=bounded_wait,
+                          actions=actions)
     if (not actions and not bounded_wait
             and not mem.get('_map_registration_hold')):
         nudge = map_unsteerable_nudge(screen, mem, kind, phase, streak, digest)

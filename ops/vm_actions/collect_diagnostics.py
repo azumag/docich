@@ -13277,6 +13277,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2421-speedrun-moving-boss-wave",
             "hanjuku-chart-v2423-speedrun-camp-unclassified-projection",
             "hanjuku-chart-v2424-speedrun-silence-visual-projection",
+            "hanjuku-chart-v2425-speedrun-stall-input-tally",
             "hanjuku-chart-v2176-recall-arrival-read",
             "hanjuku-chart-v2175-zero-power-skills",
             "hanjuku-chart-v2159-dark-eggman-melee",
