@@ -128,6 +128,17 @@ def test_a_copy_the_game_did_not_take_is_picked_again(monkeypatch):
     assert 'card_pick_short' in [r['decision'] for r in mem['_records']]
 
 
+def test_a_panel_not_redrawn_after_a_batch_is_not_ledger_drift(monkeypatch):
+    _, mem = _memory(monkeypatch, MICKMEE)
+    panel = Panel()
+    panel.cursor, panel.top = 6, 3
+    before = panel.screen()
+    assert policy.deploy_step(before, mem).count(A) == 3
+    assert policy.deploy_step(before, mem) == []
+    assert mem['card_stock']['ミックミー'] == 16 and mem['picked'] == list(MICKMEE)
+    assert 'ledger_drift' not in [r['decision'] for r in mem['_records']]
+
+
 def test_the_cursor_goes_to_a_visible_row_in_one_input_without_a(monkeypatch):
     _, mem = _memory(monkeypatch, ('グリンボー',))
     assert policy.deploy_step(Panel().screen(), mem) == [DOWN] * 3

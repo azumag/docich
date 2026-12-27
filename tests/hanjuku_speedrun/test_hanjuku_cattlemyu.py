@@ -178,8 +178,9 @@ def test_deploy_discovers_hidden_rare_then_plans_only_measured_selection():
     assert policy.deploy_step(screen,mem)==[policy.pad('up')]  # close and rewind the bounded sweep
     assert policy.deploy_step(screen,mem)==[]
     assert mem['picked']==[]
-    assert policy.deploy_step(screen,mem)==[policy.pad('a')]
-    assert mem['picked']==[RARE]
+    gap={'type':'wait','ms':150}
+    assert policy.deploy_step(screen,mem)==[policy.pad('a'),gap,policy.pad('a'),gap,policy.pad('a')]
+    assert mem['picked']==[RARE]*3
     assert mem['_records'][-1]['observed_metric']['stock']==5
 
 

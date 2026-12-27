@@ -4241,9 +4241,10 @@ def deploy_step(screen: Screen, mem, *, frame=None):
         # A measured card panel is positive evidence that this source is not
         # trapped in the unreadable-list state.
         unreadable_card_block.clear(mem, source=_source(order, mem))
-        _observe_card_stock(mem, inventory)
+        # Before the ledger: a panel not redrawn yet would read as drift and book a census.
         if not _reconcile_card_batch(mem, order, inventory):
             return _hold_deploy(screen, mem, order, 'まとめて選んだ切り札の枚数が「あとNこ」と合わないため、もう一度読む')
+        _observe_card_stock(mem, inventory)
         wanted = _deploy_cards(order, mem)
         for picked_card in picked:
             if picked_card in wanted:

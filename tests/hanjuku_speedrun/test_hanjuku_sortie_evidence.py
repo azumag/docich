@@ -14,7 +14,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'src'))
 from docich.hanjuku_speedrun import hanjuku_policy as policy
-from docich.hanjuku_speedrun.hanjuku.flows.deploy import CARD_ABSENT_READINGS
+from docich.hanjuku_speedrun.hanjuku.flows.deploy import CARD_ABSENT_READINGS, CARD_PICK_RELEASE_MS
 from docich.hanjuku_speedrun.hanjuku_font import TextLine, UNKNOWN
 from docich.hanjuku_speedrun.hanjuku_pixels import Frame, read_png
 from docich.hanjuku_speedrun.hanjuku_screen import Screen
@@ -606,8 +606,10 @@ def test_measured_two_digit_stock_row_keeps_cursor_and_moves_to_planned_card():
     assert mem['_records'][-1]['observed_metric']['target_stock'] == 2
     screen = measured_card_select(('イッテツーン', 'ダイチスイム', 'ブラッキー', 'フットバース'),
                                   stocks=('10', '2', '2', '2'), selected=1, remaining='3')
-    assert policy.deploy_step(screen, mem) == [policy.pad('a')]
-    assert mem['picked'] == ['ダイチスイム']
+    # Both planned copies come from this row in one input.
+    assert policy.deploy_step(screen, mem) == [policy.pad('a'), {'type': 'wait', 'ms': CARD_PICK_RELEASE_MS},
+                                               policy.pad('a')]
+    assert mem['picked'] == ['ダイチスイム'] * 2
 
 
 def test_measured_card_menu_ignores_background_and_moves_to_footbath():
@@ -700,7 +702,7 @@ def test_calibrated_card_cursor_decision_is_joined_to_action_plan(tmp_path, retr
     if retry:
         mem['retry_context'] = {'1-A2': context}
     actions = policy.deploy_step(measured_card_select(), mem)
-    assert actions == [policy.pad('down')]
+    assert actions == [policy.pad('down')] * 3
     assert mem['picked'] == []
     assert len(mem['_records']) == 1
     record = mem['_records'][0]
