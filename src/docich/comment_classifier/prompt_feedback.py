@@ -15,6 +15,7 @@ import re
 # such as 「更新しています」 and negations such as 「更新していません」 would
 # look like the terse imperative 「更新して」.
 _ACTION_END = r"(?=$|[\s。！？!?、,」』]|[^\w]+$)"
+_STRONG_ACTION_END = r"(?=$|[\s。！？!?」』]|[^\w、，,]+$)"
 _PROMPT_CHANGE_ACTION = (
     r"(?:アップデート|更新|変更|変え|書き換え)"
     rf"(?:(?:しておいてください|しておいて下さい|してください|して下さい|てください|て下さい)[ねよ]?{_ACTION_END}|"
@@ -26,7 +27,7 @@ _PROMPT_CHANGE_ACTION = (
     rf"(?:し)?たい(?:です|と思います|な|んだけど|んです)?[ねよ]?{_ACTION_END}|"
     rf"(?:したほうがいい|した方がいい|たほうがいい|た方がいい)(?:です|と思います)?{_ACTION_END}|"
     rf"(?:する|る)ように(?:してください|して下さい|してほしい(?:です|な|んだけど|んです)?|お願いします)[ねよ]?{_ACTION_END}|"
-    rf"(?:する|る)ようにして[ねよ]?{_ACTION_END}|"
+    rf"(?:する|る)ようにして[ねよ]?{_STRONG_ACTION_END}|"
     rf"(?:する|る)ように[ねよ]?{_ACTION_END}|(?:する|る)よう(?=お願い|{_ACTION_END})|"
     rf"(?:すべき|るべき|べき)(?:です|だ)?{_ACTION_END}|"
     rf"(?:を)?お願い(?:します|です)?[ねよ]?{_ACTION_END}|"
@@ -85,8 +86,8 @@ _REQUEST_QUESTION = re.compile(
 # Remove reported speech/payload quotations, but keep quoted objects such as
 # 「コメント返信プロンプト」を更新してください. The latter is the viewer's own
 # edit target, not a quotation of what the AI said.
-_QUOTED_SPAN = re.compile(r"「[^」\n]*」|『[^』\n]*』")
-_QUOTE_CLOSE = {"「": "」", "『": "』"}
+_QUOTED_SPAN = re.compile(r"「[^」\n]*」|『[^』\n]*』|“[^”\n]*”")
+_QUOTE_CLOSE = {"「": "」", "『": "』", "“": "”"}
 _EXPLICIT_EDIT_REQUEST = re.compile(
     r"(?:アップデート|更新|変更|変え|書き換え)"
     r"(?:(?:しておいてください|しておいて下さい|してください|して下さい|"

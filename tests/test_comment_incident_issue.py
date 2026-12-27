@@ -131,6 +131,14 @@ def test_update_like_this_and_terminal_decoration_are_prompt_requests():
         assert is_prompt_change_request(text), text
 
 
+def test_causal_update_result_and_curly_quoted_ai_reply_are_not_requests():
+    from docich.comment_classifier.prompt_feedback import is_prompt_change_request
+    for text in (
+            "プロンプトを毎回更新するようにして、返答が丁寧になりました",
+            "AIの返事は“プロンプトを更新してください”"):
+        assert not is_prompt_change_request(text), text
+
+
 def test_procedure_guidance_request_is_not_prompt_edit_request():
     from docich.comment_classifier.prompt_feedback import is_prompt_change_request
     assert not is_prompt_change_request("プロンプトを変えたいんだけど、手順を教えてください")
