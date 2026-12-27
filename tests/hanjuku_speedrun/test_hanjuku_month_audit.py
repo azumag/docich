@@ -6222,3 +6222,29 @@ def test_no_input_fallback_render_names_silence_owner(runtime_dir):
     # スナップショットが無ければ従来どおり行を出さない
     record['input_silence'] = None
     assert '無入力 owner' not in audit.render(record)
+
+
+def test_camp_group_screen_metric_is_bounded_and_rendered():
+    rows = [{'at': 1.0, 'decision': 'camp_group_screen',
+             'reason': 'ドーム型の野営で決定した後が実測済みのメニューでないため、画面を記録してBで閉じる',
+             'observed_metric': {'camp': [140, 120], 'screen': 'general_list',
+                                 'text': 'ぐれなでん たちを なかまに しますか',
+                                 'secret_extra': 'dropped'}}]
+    out = audit._decision_rows(rows, 10)
+    metric = out[0].get('observed_metric')
+    assert metric == {'camp': [140, 120], 'screen': 'general_list',
+                      'text': 'ぐれなでん たちを なかまに しますか'}
+    assert 'secret_extra' not in (metric or {})
+    text = audit._reason_with_metric(out[0])
+    assert 'camp<' in text and 'screen=general_list' in text
+    assert 'なかまに' in text
+    # 関係ない決定種には載らない
+    other = {'decision': 'prompt', 'reason': 'r',
+             'observed_metric': {'screen': 'general_list', 'text': 'x'}}
+    assert audit._reason_with_metric(other) == 'r'
+    # 不正な値は落とす
+    dirty = [{'at': 1.0, 'decision': 'camp_group_screen', 'reason': 'r',
+              'observed_metric': {'camp': [999, -1], 'screen': 'has space!',
+                                  'text': ''}}]
+    out2 = audit._decision_rows(dirty, 10)
+    assert not out2[0].get('observed_metric')

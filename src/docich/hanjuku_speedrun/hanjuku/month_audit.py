@@ -5513,6 +5513,10 @@ def _decision_rows(rows, limit):
             bounded_silence = _bounded_silence_visual_metric(metric)
             if bounded_silence:
                 item['observed_metric'] = bounded_silence
+        if row.get('decision') == 'camp_group_screen':
+            bounded_camp = _bounded_camp_group_metric(metric)
+            if bounded_camp:
+                item['observed_metric'] = bounded_camp
         if row.get('decision') in NAV_TARGET_METRIC_DECISIONS:
             bounded_nav = _bounded_nav_target_metric(metric)
             if bounded_nav:
@@ -8270,9 +8274,23 @@ def _silence_visual_compact(row):
     return 'visual<' + ','.join(parts) + '>' if parts else ''
 
 
+def _camp_group_compact(row):
+    if row.get('decision') != 'camp_group_screen':
+        return ''
+    metric = row.get('observed_metric')
+    if not isinstance(metric, dict):
+        return ''
+    parts = []
+    if metric.get('screen'):
+        parts.append(f"screen={metric['screen']}")
+    if metric.get('text'):
+        parts.append(f"text={_md(str(metric['text'])[:60])}")
+    return 'camp<' + ','.join(parts) + '>' if parts else ''
+
+
 def _reason_with_metric(row):
     reason = _md(row.get('reason'))
-    compact = _metric_compact(row) or _silence_visual_compact(row)
+    compact = _metric_compact(row) or _silence_visual_compact(row) or _camp_group_compact(row)
     return f"{reason} [{compact}]" if compact else reason
 
 
@@ -8540,6 +8558,31 @@ def _bounded_silence_visual_metric(metric):
     digest = metric.get('frame_sha256_12')
     if isinstance(digest, str) and re.fullmatch(r'[0-9a-f]{12}', digest):
         out['frame_sha256_12'] = digest
+    return out or None
+
+
+def _bounded_camp_group_metric(metric):
+    """Bounded projection of the unclassified dome-camp screen.
+
+    docich#8513: the recall closes a dome camp whose post-confirm screen is not
+    the measured menu, but the row bounding dropped the observed screen kind
+    and text, so the filing could never say WHICH menu actually opened without
+    VM frame access.  Keep the bounded kind/text/camp cell so the next filing
+    names the screen from GitHub alone.
+    """
+    if not isinstance(metric, dict):
+        return None
+    out = {}
+    screen = metric.get('screen')
+    if isinstance(screen, str) and re.fullmatch(r'[a-z_0-9]{1,32}', screen or ''):
+        out['screen'] = screen
+    text = metric.get('text')
+    if isinstance(text, str) and text:
+        out['text'] = text[:80]
+    camp = metric.get('camp')
+    if (isinstance(camp, (list, tuple)) and len(camp) == 2
+            and all(type(c) is int and 0 <= c <= 255 for c in camp)):
+        out['camp'] = list(camp)
     return out or None
 
 
