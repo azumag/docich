@@ -54,15 +54,16 @@ enabled = true
 schedule_mode = "interval"
 # 基準間隔（分）。medium/long gapの既定値であり、実行中予告とlegacy ledgerでは
 # start+この値をfallbackに使う。未設定なら 24h/N。
-# 2026-12-09 オーナー判断: コーナー数の増加に合わせて30分間隔へ短縮する。
-interval_minutes = 30
-# 通常終了後から次コーナー開始までの待ち時間（分）。2026-12-20 オーナー判断:
-# 短いコーナーは15分、中程度は30分、半熟英雄など長時間も暫定30分。
-short_gap_minutes = 15
+# 2026-12-27 視聴者アンケート（interval）「5分短く」が過半数 → gap各classを-5分。
+# 同日オーナー指示で corner_tuning.json の上書き値をTOMLへ恒久化した。
+interval_minutes = 25
+# 通常終了後から次コーナー開始までの待ち時間（分）。2026-12-27 アンケート決定を恒久化:
+# 短いコーナーは10分、中程度は25分、半熟英雄など長時間も25分。
+short_gap_minutes = 10
 # ごく短い枠（連続視聴ランキング等）の終了後ギャップ。2026-12-23 オーナー指定: 5分。
 very_short_gap_minutes = 5
-medium_gap_minutes = 30
-long_gap_minutes = 30
+medium_gap_minutes = 25
+long_gap_minutes = 25
 # 同一cornerの再選択を許すまでのrolling窓。予約・実開始・終了・手動使用を数える。
 # 全eligible cornerがcooldown中になった場合だけ、残りが最短のcornerを次の枠で開始する
 # （24h cooldownの唯一の例外、2026-11-22 オーナー決定）。

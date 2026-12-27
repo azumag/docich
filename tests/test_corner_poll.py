@@ -105,13 +105,33 @@ def test_popular_result_boosts_unique_top_choice(tmp_path, monkeypatch):
     winner = plan["values"][winner_index]
     tuning = corner_tuning.read(g)
     boost = tuning["boosts"][winner]
-    assert boost["until"] == 2000 + corner_tuning.BOOST_DURATION_S
+    # ブーストは期限なし — 次の人気アンケートか手動解除まで有効。
+    assert boost["until"] is None
     assert (boost["cooldown_factor"], boost["gap_factor"]) == (
         corner_tuning.BOOST_COOLDOWN_FACTOR, corner_tuning.BOOST_GAP_FACTOR)
+    # 24hを超えても失効しない。
+    tuning = corner_tuning.read(g)
+    assert winner in corner_tuning.active_boosts(tuning, now=2000 + 30 * 86400)
     # The same history row is never applied twice.
     corner_tuning.write(g, {"schema": 1, "updated_at": 0, "gaps": {}, "boosts": {}})
     corner_poll.tick(g, now=3000, eligible=["alpha", "bravo", "charlie", "delta"])
     assert corner_tuning.read(g)["boosts"] == {}
+
+
+def test_legacy_boost_with_finite_until_still_expires(tmp_path):
+    # 旧フォーマット（有限 until を持つエントリ）は従来どおり失効する。
+    g, _soren = make_env(tmp_path)
+    now = 100_000.0
+    corner_tuning.write(g, {
+        "schema": 1, "updated_at": now, "gaps": {},
+        "boosts": {
+            "alpha": {"until": now + 3600, "cooldown_factor": 0.5,
+                      "gap_factor": 0.5, "source": "popular", "at": now},
+        },
+    })
+    tuning = corner_tuning.read(g)
+    assert "alpha" in corner_tuning.active_boosts(tuning, now + 10)
+    assert "alpha" not in corner_tuning.active_boosts(tuning, now + 7200)
 
 
 @pytest.mark.parametrize("votes", [[0, 0, 0, 0], [2, 2, 0, 0]])

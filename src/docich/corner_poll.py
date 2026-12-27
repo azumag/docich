@@ -300,7 +300,7 @@ def _apply_entry(g, entry, now):
         corner_tuning.apply_boost(g, corner_id, now)
         return {
             "kind": kind, "applied": True, "corner": corner_id,
-            "votes": votes, "until": float(now) + corner_tuning.BOOST_DURATION_S,
+            "votes": votes, "until": None,
         }
     if kind == "interval":
         if top * 2 <= total:

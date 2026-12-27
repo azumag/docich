@@ -417,7 +417,8 @@ class CornerRotationManager:
 
     def _boost_for(self, corner_id, at):
         boost = self._tuning.get("boosts", {}).get(corner_id)
-        if isinstance(boost, dict) and boost.get("until", 0) > at:
+        if isinstance(boost, dict) and (
+                boost.get("until") is None or boost.get("until", 0) > at):
             return boost
         return None
 
