@@ -62,14 +62,26 @@ DEFAULT_PIP_MODE = "hidden"
 # の view 描画で矩形系ではないため含めない（live_eligible=false でもある）。
 OVERLAY_VISIBLE_ADAPTERS = frozenset({"game", "text_game", "nethack", "meriken", "soren91"})
 
+# (b) フルスクリーン view 系でも、コーナー側レイアウトに PiP 予約枠
+# （セーフエリア）を持つ adapter（ADR 0009 §5.4 の「表示したいコーナーだけ
+# 予約枠を設けたうえで pip_rect を許可」に対応）。jiji_news は 2026-12-27
+# owner 指示で view の右上端 256x144@(992,16) に PiP を置くため、
+# jiji_news_view の右上に予約枠を確保してある。
+# この系では予約枠に一致する明示 pip_rect のみを受理し、既定矩形への
+# フォールバックは行わない（予約していない領域を隠さないため）。
+FULLSCREEN_PIP_ADAPTERS = frozenset({"jiji_news"})
+
 # 共通オーバーレイ可視系コーナーの既定 allowlist（owner 指示 2026-12-20:
 # PiP 対象を矩形系コーナーへ拡大）。env 未設定でもコード管理の既定として
 # 効き、SOREN_YIELD_CORNER_ALLOWLIST の各エントリがコーナー単位で上書きする。
-# フルスクリーン系（adapter が weather/jiji_news/yoso/doushi/puyo/trpg/
+# フルスクリーン系（adapter が weather/yoso/doushi/puyo/trpg/
 # mystery/lawsim/kenbun/newcorner/research_paper/ai_civ_observer/watch_streak/paper/
 # tsuitate の view コーナー）は共通オーバーレイが全面で覆われて
 # PiP の配置先が無いため、ここには入れない（allowlist 外 = legacy の
 # fail-closed。show を env で指定しても adapter 判定で hidden に縮退する）。
+# 例外は FULLSCREEN_PIP_ADAPTERS（view 側に予約枠を確保済みの adapter）で、
+# jiji-news は 2026-12-27 owner 指示で右上端の top_right プリセットに
+# PiP 144 を出す。
 # soren91/meriken は 2026-12-27 owner 指示で ADR 0009 の明示除外を解除し、
 # PiP 144（catalog default プリセット 256x144）でソ連ゲーム並行稼働の対象にした。
 # 既存の hanjuku-hero 設定はカタログの default プリセットで明示的に維持する。
@@ -82,6 +94,10 @@ DEFAULT_CORNER_ALLOWLIST: Mapping[str, object] = {
     # 旧来のコーナー識別名（soren91_corner.json の fixed identity）でも
     # 同じ挙動にするため併記する。
     "soren91": {"pip_mode": "show", "pip_rect": "default"},
+    # フルスクリーン view 系だが右上端に PiP 予約枠を持つ（owner 指示
+    # 2026-12-27）。jiji_news_view が右上 x>=744,y<=120（stage 座標）を
+    # セーフエリアとして空けてある。
+    "jiji-news": {"pip_mode": "show", "pip_rect": "top_right"},
 }
 
 # PiP スロットが対応できる幾何は overlays/broadcast_pip_presets.json を
@@ -273,13 +289,22 @@ def decide_corner_yield(corner: str, config: YieldConfig | None = None,
         # 経路を決定の時点で断つ。
         pip_rect = None
     if pip_mode == "show":
+        overlay_visible = adapter in OVERLAY_VISIBLE_ADAPTERS
+        fullscreen_pip = adapter in FULLSCREEN_PIP_ADAPTERS
         # (b) フルスクリーン系 / adapter 不明では show は成立させない。
+        # 予約枠を持つ FULLSCREEN_PIP_ADAPTERS だけ例外とする。
         # yield（裏進行）自体は行い、表示だけ hidden に縮退する。
-        if adapter not in OVERLAY_VISIBLE_ADAPTERS:
+        if not overlay_visible and not fullscreen_pip:
             pip_mode = DEFAULT_PIP_MODE
             pip_rect = None
             reason = ("allowlisted; pip_mode=show は共通オーバーレイ可視系"
                       f"（adapter={adapter!r} では不可）ではないため hidden に縮退")
+        elif fullscreen_pip and not overlay_visible and pip_rect is None:
+            # フルスクリーン系は予約枠に一致する明示 pip_rect だけを受理し、
+            # 既定矩形へのフォールバックはしない（予約していない領域を隠す）。
+            pip_mode = DEFAULT_PIP_MODE
+            reason = ("allowlisted; フルスクリーン系では予約枠に一致する"
+                      "明示 pip_rect が必須のため hidden に縮退")
         else:
             # pip_rect 未指定は既定矩形。指定がスロット非対応なら hidden へ縮退
             # （ずれた矩形はレール要素をかき消すため、表示しない側に倒す）。

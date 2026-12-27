@@ -25,6 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 from docich.yield_mode import (  # noqa: E402
     DEFAULT_CORNER_ALLOWLIST,
     DEFAULT_PIP_MODE,
+    FULLSCREEN_PIP_ADAPTERS,
     HARD_EXCLUDED_CORNERS,
     OVERLAY_VISIBLE_ADAPTERS,
     YieldConfig,
@@ -62,10 +63,13 @@ class TestDefaultOffRegression(unittest.TestCase):
 class TestDefaultOverlayAllowlist(unittest.TestCase):
     """PiP 対象コーナーのコード管理既定 allowlist（owner 指示 2026-12-20）。
 
-    共通オーバーレイ可視系（adapter が game/text_game/nethack/meriken）だけを
-    show 対象にし、フルスクリーン系は既定 allowlist に入れない。
+    共通オーバーレイ可視系（adapter が game/text_game/nethack/meriken）と、
+    view 側に PiP 予約枠を持つ FULLSCREEN_PIP_ADAPTERS のコーナーだけを
+    show 対象にし、それ以外のフルスクリーン系は既定 allowlist に入れない。
     soren91/meriken は 2026-12-27 owner 指示で ADR 0009 の明示除外を解除し、
     PiP 144 でソ連ゲームを並行稼働する対象に加えた。
+    jiji-news も同日 owner 指示で右上端 top_right プリセットの PiP 対象に
+    なった（jiji_news_view に予約枠あり）。
     """
 
     @classmethod
@@ -83,13 +87,19 @@ class TestDefaultOverlayAllowlist(unittest.TestCase):
         }
         self.assertEqual(overlay, {"text-game", "nethack", "hanjuku-hero",
                                    "hanjuku-speedrun", "meriken"})
+        reserved = {
+            row["id"] for row in self.rows
+            if row["adapter"] in FULLSCREEN_PIP_ADAPTERS
+        }
+        self.assertEqual(reserved, {"jiji-news"})
         # "soren91" はカタログにコーナー id として存在しないが、旧来の
         # fixed identity でも同じ挙動にするため既定 allowlist に併記する。
-        self.assertEqual(set(DEFAULT_CORNER_ALLOWLIST), overlay | {"soren91"})
+        self.assertEqual(set(DEFAULT_CORNER_ALLOWLIST),
+                         overlay | {"soren91"} | reserved)
 
     def test_fullscreen_and_excluded_corners_not_in_default_allowlist(self):
         for row in self.rows:
-            if row["adapter"] in OVERLAY_VISIBLE_ADAPTERS:
+            if row["adapter"] in OVERLAY_VISIBLE_ADAPTERS | FULLSCREEN_PIP_ADAPTERS:
                 continue
             with self.subTest(corner=row["id"]):
                 self.assertNotIn(row["id"], DEFAULT_CORNER_ALLOWLIST)
@@ -128,6 +138,11 @@ class TestDefaultOverlayAllowlist(unittest.TestCase):
                     self.assertEqual(decision.mode, "yield")
                     self.assertEqual(decision.pip_mode, "show")
                     self.assertEqual(decision.pip_rect, expected_rect)
+                elif adapter in FULLSCREEN_PIP_ADAPTERS:
+                    # jiji-news: view の右上予約枠に合わせた top_right プリセット。
+                    self.assertEqual(decision.mode, "yield")
+                    self.assertEqual(decision.pip_mode, "show")
+                    self.assertEqual(decision.pip_rect, "256x144@(992,16)")
                 else:
                     self.assertEqual(decision.mode, "legacy")
 
@@ -163,9 +178,13 @@ class TestDefaultOverlayAllowlist(unittest.TestCase):
                 self.assertEqual(decision.mode, "yield")
                 self.assertEqual(decision.pip_mode, "show")
                 self.assertEqual(decision.pip_rect, expected_rect)
+        # jiji-news は view 予約枠つきで top_right プリセットの PiP が出る。
+        decision = decide_corner_yield("jiji-news", config, adapter="jiji_news")
+        self.assertEqual(decision.mode, "yield")
+        self.assertEqual(decision.pip_mode, "show")
+        self.assertEqual(decision.pip_rect, "256x144@(992,16)")
         for corner, adapter in (
             ("weather", "weather"),
-            ("jiji-news", "jiji_news"),
         ):
             with self.subTest(corner=corner):
                 self.assertEqual(
@@ -323,8 +342,11 @@ class TestPipModeValidation(unittest.TestCase):
     """ADR 0009 §5.4 / 段階 3: pip_mode の 2 系統バリデーション。
 
     (a) 共通オーバーレイ可視系（game/text_game/nethack）でのみ show + pip_rect
-    を許可し、(b) フルスクリーン系（weather・jiji-news 等の view 系）は
+    を許可し、(b) フルスクリーン系（weather・tsuitate 等の view 系）は
     hidden へ縮退する。adapter 不明でも show は成立させない（fail-closed）。
+    例外は FULLSCREEN_PIP_ADAPTERS（view 側に PiP 予約枠を持つ adapter。
+    2026-12-27 時点では jiji_news のみ）で、予約枠に一致する明示 pip_rect
+    のあるときだけ show が成立する。
     """
 
     def test_show_degrades_to_hidden_for_fullscreen_weather(self):
@@ -335,10 +357,31 @@ class TestPipModeValidation(unittest.TestCase):
         self.assertIsNone(decision.pip_rect)
         self.assertIn("hidden", decision.reason)
 
-    def test_show_degrades_to_hidden_for_jiji_news(self):
+    def test_jiji_news_show_degrades_to_hidden_without_explicit_rect(self):
+        # フルスクリーン系は予約枠に一致する明示 pip_rect が必須。
+        # rect 未指定の "show" だけでは既定矩形へフォールバックせず hidden。
         config = YieldConfig(enabled=True, allowlist={"jiji-news": "show"})
         decision = decide_corner_yield("jiji-news", config, adapter="jiji_news")
+        self.assertEqual(decision.mode, "yield")
         self.assertEqual(decision.pip_mode, "hidden")
+        self.assertIsNone(decision.pip_rect)
+
+    def test_jiji_news_show_with_top_right_rect(self):
+        config = YieldConfig(enabled=True, allowlist={
+            "jiji-news": {"pip_mode": "show", "pip_rect": "top_right"},
+        })
+        decision = decide_corner_yield("jiji-news", config, adapter="jiji_news")
+        self.assertEqual(decision.mode, "yield")
+        self.assertEqual(decision.pip_mode, "show")
+        self.assertEqual(decision.pip_rect, "256x144@(992,16)")
+
+    def test_jiji_news_yields_via_default_allowlist(self):
+        # 既定 allowlist は top_right プリセット（右上端 256x144@(992,16)）。
+        config = YieldConfig.from_env({"SOREN_YIELD_MODE_ENABLED": "1"})
+        decision = decide_corner_yield("jiji-news", config, adapter="jiji_news")
+        self.assertEqual(decision.mode, "yield")
+        self.assertEqual(decision.pip_mode, "show")
+        self.assertEqual(decision.pip_rect, "256x144@(992,16)")
 
     def test_show_degrades_to_hidden_when_adapter_unknown(self):
         config = YieldConfig(enabled=True, allowlist={"hanjuku-hero": "show"})

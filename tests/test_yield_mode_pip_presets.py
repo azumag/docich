@@ -48,6 +48,7 @@ class TestBroadcastPipCatalog(unittest.TestCase):
         })
         self.assertEqual(catalog["presets"], {
             "default": {"rect": "256x144@(992,560)", "slot": "sidebar"},
+            "top_right": {"rect": "256x144@(992,16)", "slot": "sidebar"},
             "small": {"rect": "192x108@(1072,596)", "slot": "sidebar"},
             "320p": {"rect": "320x180@(960,540)", "slot": "sidebar"},
             "live_status": {"rect": "144x81@(808,635)", "slot": "bottom-rail"},

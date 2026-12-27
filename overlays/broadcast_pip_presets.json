@@ -33,6 +33,10 @@
       "rect": "256x144@(992,560)",
       "slot": "sidebar"
     },
+    "top_right": {
+      "rect": "256x144@(992,16)",
+      "slot": "sidebar"
+    },
     "small": {
       "rect": "192x108@(1072,596)",
       "slot": "sidebar"

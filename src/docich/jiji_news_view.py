@@ -33,10 +33,12 @@ HTML = r'''<!doctype html>
 #stage:before{content:"";position:absolute;inset:0;background:radial-gradient(circle at 78% 12%,rgba(43,118,164,.22),transparent 32%),linear-gradient(90deg,rgba(255,255,255,.025) 1px,transparent 1px);background-size:auto,48px 48px;pointer-events:none}
 header{position:relative;height:58px;display:flex;align-items:center;justify-content:space-between;padding:10px 22px 8px;border-bottom:1px solid rgba(141,184,214,.35)}
 h1{font-size:22px;line-height:1;margin:0;letter-spacing:.05em;color:#f2d28a}.eyebrow{display:block;font-size:9px;letter-spacing:.32em;color:#79b8d8;margin-bottom:3px}
-#progress{display:flex;align-items:center;gap:6px}.dot{width:9px;height:9px;border-radius:50%;background:#243346;border:1px solid #42536b}.dot.on{background:#f2d28a;border-color:#f2d28a;box-shadow:0 0 8px #f2d28a88}
+/* 右上端 x>=744,y<=120 は PiP 予約枠（1280x720 の 256x144@(992,16) に相当）。
+   進捗ドットとタイトルをその手前に収める（ADR 0009 §5.4 セーフエリア）。 */
+#progress{display:flex;align-items:center;gap:6px;margin-right:260px}.dot{width:9px;height:9px;border-radius:50%;background:#243346;border:1px solid #42536b}.dot.on{background:#f2d28a;border-color:#f2d28a;box-shadow:0 0 8px #f2d28a88}
 #slide{position:absolute;left:44px;right:44px;top:86px;bottom:54px;display:flex;flex-direction:column}
 #badge{align-self:flex-start;border:1px solid #d8ad59;background:rgba(216,173,89,.12);color:#f2d28a;padding:4px 12px;border-radius:99px;font-size:13px;font-weight:700;letter-spacing:.1em}
-#title{font-size:34px;line-height:1.28;font-weight:850;margin:14px 0 4px;color:#f5f8fc;text-shadow:0 2px 8px #000}
+#title{font-size:34px;line-height:1.28;font-weight:850;margin:14px 0 4px;color:#f5f8fc;text-shadow:0 2px 8px #000;max-width:690px}
 #topic{font-size:14px;line-height:1.5;color:#94bed4;min-height:22px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #bullets{margin:16px 0 0;padding:0;list-style:none;display:grid;gap:10px;max-width:790px}
 #bullets li{position:relative;padding:8px 12px 8px 34px;border-left:3px solid #4f9ec3;background:rgba(16,30,48,.72);border-radius:0 8px 8px 0;font-size:19px;line-height:1.45;color:#e7eef7}
