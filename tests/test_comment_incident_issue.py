@@ -111,6 +111,20 @@ def test_posting_destination_question_is_not_a_prompt_edit_request():
     assert not is_prompt_change_request(text)
 
 
+def test_prompt_change_request_accepts_softened_and_kanji_imperatives():
+    from docich.comment_classifier.prompt_feedback import is_prompt_change_request
+    for text in (
+            "コメント返信プロンプトをアップデートしてね！",
+            "コメント返信プロンプトを更新して下さい"):
+        assert is_prompt_change_request(text), text
+
+
+def test_habitual_prompt_update_description_is_not_a_request():
+    from docich.comment_classifier.prompt_feedback import is_prompt_change_request
+    text = "コメント返信プロンプトは、配信ごとに書き換えるようにしています"
+    assert not is_prompt_change_request(text)
+
+
 def test_prompt_change_request_boundaries_accept_common_request_forms():
     from docich.comment_classifier.prompt_feedback import is_prompt_change_request
     for text in (
