@@ -111,18 +111,30 @@ def _launch_probe_busy(mem, probes) -> bool:
     (docich#8581). The census must only yield to a launch that is still
     being committed -- one matching a live sortie, not yet kept, and not
     already handed to the roster wait. A ``blind`` probe is passive residue
-    of an unconfirmed launch and does not block either.
+    once its roster wait is over, but the wait itself is live verification
+    work: g1906 ch5 2026-12-28 05:28:52 opened the census in the same
+    observation as a self-castle move, and the unit's field encounter cut in
+    before even one list page was read.
     """
     if not isinstance(probes, dict):
         return False
+    from docich.hanjuku_speedrun.hanjuku.flows.map import LAUNCH_PROBE_ROSTER_TICKS
     from docich.hanjuku_speedrun.hanjuku.strategy.orders import (
         _launch_probe_matches_live_sortie, _sorties)
     sorties = _sorties(mem)
+    now = mem.get('tick')
     for step, probe in probes.items():
         if not isinstance(probe, dict):
             continue
-        if probe.get('kept') or probe.get('roster_wait_expired') or probe.get('blind'):
+        if probe.get('kept') or probe.get('roster_wait_expired'):
             continue
+        if probe.get('blind'):
+            since = probe.get('blind_tick')
+            if type(since) is not int:
+                since = probe.get('tick')
+            if (type(since) is not int or type(now) is not int
+                    or now - since >= LAUNCH_PROBE_ROSTER_TICKS):
+                continue
         if _launch_probe_matches_live_sortie(probe, sorties.get(step)):
             return True
     return False
