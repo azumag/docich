@@ -3958,7 +3958,13 @@ def target_step(screen: Screen, mem, frame):
         observed = context.get('observed_metric') or {}
         confirmed = context.get('departure_order') if isinstance(context.get('departure_order'), dict) else {}
         confirmed_cards = confirmed.get('cards') if confirmed else observed.get('cards')
+        binding = confirmed.get('departure_binding') if isinstance(confirmed.get('departure_binding'), dict) else {}
+        attempt = _flow(mem).get('sortie_attempt') or {}
+        same_confirmation = (attempt.get('step') == order['step']
+                             and type(attempt.get('confirmation_tick')) is int
+                             and attempt.get('confirmation_tick') == binding.get('confirm_tick'))
         if (not context.get('actual_general')
+                or (confirmed and not same_confirmation)
                 or (confirmed and context.get('actual_general') != confirmed.get('general'))
                 or (_plan_region(mem).get('sortie_general') or {}).get(order['step']) != context.get('actual_general')
                 or not isinstance(observed.get('cards'), list)
