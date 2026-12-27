@@ -3234,7 +3234,7 @@ def _event_audition_done(mem, state, screen, outcome):
 def _event_audition_note_joins(screen, mem, state):
     joined_names = state.setdefault('joined_names', [])
     for line in screen.lines:
-        joined = re.fullmatch(r'([^�]+)がはいかにくわわった!',
+        joined = re.fullmatch(r'(.+)がはいかにくわわった!',
                               line.known.replace(' ', '').replace('！', '!'))
         if not joined or joined[1] in joined_names:
             continue
