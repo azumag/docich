@@ -1283,8 +1283,9 @@ def _camp_event(record):
                             (metric.get('recent_screens')
                              if isinstance(metric.get('recent_screens'), list) else [])[:6])
                            if kind is not None],
-        'screen': _bounded_text(metric.get('screen_kind') or record.get('screen_kind'), 32),
-        'screen_text': _bounded_text(metric.get('screen_text'), 120),
+        'screen': _bounded_text(metric.get('screen_kind') or metric.get('screen')
+                                or record.get('screen_kind'), 32),
+        'screen_text': _bounded_text(metric.get('screen_text') or metric.get('text'), 120),
         'observed_general': _bounded_text(metric.get('observed_general'), 48),
         'at': record.get('at') if type(record.get('at')) in (int, float) else None,
     }
@@ -8686,6 +8687,12 @@ def render(record):
                f" / 文言: {_md(camp.get('screen_text') or 'なし')}"
                ] if any(camp.get(key) is not None for key in
                         ('fort_menu_observations', 'fort_list_observations', 'fort_status_observations')) else []),
+            *([f"- 未分類画面: kind {BT}{camp.get('screen') or '不明'}{BT}"
+               f" / 文言: {_md(camp.get('screen_text') or 'なし')}"]
+              if camp.get('resulting_event') == 'unclassified_screen_closed'
+              and not any(camp.get(key) is not None for key in
+                          ('fort_menu_observations', 'fort_list_observations', 'fort_status_observations'))
+              else []),
             '',
         ]
     if boss:
