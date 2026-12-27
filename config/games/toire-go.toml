@@ -1,0 +1,36 @@
+[game]
+name = "toire-go"
+title = "トイレへGO"
+adapter = "browser"
+
+[browser]
+url = "https://toire-7684c.web.app/1and2/main.html"
+use_viewport = true
+window_pattern = "トイレへGO"
+# Xvfb配信環境ではGPU WebGLがblocklistされ真っ白になる。固定URLの自動プレイ用に
+# Chrome公式のsoftware WebGL fallbackだけを有効化する。
+extra_args = ["--enable-unsafe-swiftshader"]
+
+[agent]
+enabled = true
+brain = "command"
+command = ["python3", "brains/toire-go/brain.py"]
+interval_ms = 500
+
+[lifecycle]
+# ブラウザゲームには save/round-boundary waiter がない。コーナー終了時は
+# runtime cleanup が browser と agent を閉じる。
+require_round_boundary = false
+
+[corner]
+intro = "トイレへGOは、漏れそうな主人公を操作して障害物を避けながらトイレを目指すブラウザゲームです。AIがジャンプとダッシュを使って自動で挑戦します。"
+
+[retro_corner]
+unattended = true
+
+[twitch]
+# IGDBに独立項目がない自作ブラウザゲームのため、配信カテゴリは Just Chatting に寄せる。
+category_id = "509658"
+category_name = "Just Chatting"
+title_prefix = "[トイレへGO]"
+tags = ["トイレへGO", "ブラウザゲーム"]

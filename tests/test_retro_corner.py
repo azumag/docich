@@ -796,12 +796,37 @@ class TestProductionProfile(unittest.TestCase):
                 "ninvaders", "nsnake", "bastet", "moon-buggy", "pacman4console",
                 "robots", "gnurobots",
                 "twenty48", "minesweeper", "sokoban", "connect4", "astroterm", "chess-tui",
-                "pokete", "wumpus", "awkaster", "astra", "hanjuku-speedrun",
+                "pokete", "wumpus", "awkaster", "astra", "hanjuku-speedrun", "toire-go",
             ],
         )
         self.assertTrue(live_cfg.daily_each_game)
         self.assertTrue(live_cfg.randomize_start)
         self.assertEqual(live_cfg.target_matches, 3)
+
+    def test_browser_game_is_not_playable_when_browser_preflight_fails(self):
+        root = Path(__file__).resolve().parents[1]
+        live_g = config.load_global(root, root / "config/docich.soren-live.toml")
+        cfg = load_retro_corner_config(live_g)
+        cfg = replace(cfg, games=["toire-go"])
+        manager = RetroCornerManager(live_g, config=cfg)
+        with patch(
+            "docich.adapters.browser.validate_browser_preflight",
+            side_effect=RuntimeError("missing browser"),
+        ):
+            self.assertEqual(manager._playable_games(), [])
+
+    def test_browser_game_requires_input_and_screenshot_binaries(self):
+        root = Path(__file__).resolve().parents[1]
+        live_g = config.load_global(root, root / "config/docich.soren-live.toml")
+        cfg = load_retro_corner_config(live_g)
+        cfg = replace(cfg, games=["toire-go"])
+        manager = RetroCornerManager(live_g, config=cfg)
+        with patch("docich.adapters.browser.validate_browser_preflight", lambda *_: None), \
+                patch.object(
+                    RetroCornerManager, "_executable_exists",
+                    staticmethod(lambda path: path != "xdotool"),
+                ):
+            self.assertEqual(manager._playable_games(), [])
 
 
 class TestRetroCornerSelection(unittest.TestCase):

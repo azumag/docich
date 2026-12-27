@@ -27,6 +27,9 @@ class FakeXKit:
     def tap(self, keys, hold_ms):
         self.calls.append(("tap", list(keys), hold_ms))
 
+    def tap_seq(self, keys, hold_ms=100, gap_ms=50, count=1):
+        self.calls.append(("tap_seq", list(keys), hold_ms, gap_ms, count))
+
     def type_text(self, text):
         self.calls.append(("type_text", text))
 
@@ -80,6 +83,32 @@ class TestCommandBuild(BrowserAdapterTestBase):
         self.assertIn("--kiosk", cmd)
         self.assertEqual(cmd[-1], "https://example.invalid/game")
 
+    def test_viewport_command_uses_broadcast_rectangle(self):
+        self.g.display.viewport_x = 0
+        self.g.display.viewport_y = 90
+        self.g.display.viewport_width = 960
+        self.g.display.viewport_height = 540
+        ctx = self._make_ctx(browser_raw={
+            "url": "https://example.invalid/game",
+            "binary": "/usr/bin/chromium",
+            "use_viewport": True,
+        })
+        cmd = browser.BrowserAdapter(ctx).command()
+        self.assertIn("--window-size=960,540", cmd)
+        self.assertIn("--window-position=0,90", cmd)
+        self.assertIn("--app=https://example.invalid/game", cmd)
+        self.assertNotIn("--kiosk", cmd)
+        self.assertNotIn(f"--window-size={self.g.display.width},{self.g.display.height}", cmd)
+
+    def test_viewport_requires_positive_display_viewport(self):
+        ctx = self._make_ctx(browser_raw={
+            "url": "https://example.invalid/game",
+            "binary": "/usr/bin/chromium",
+            "use_viewport": True,
+        })
+        with self.assertRaises(base.AdapterError):
+            browser.BrowserAdapter(ctx).command()
+
     def test_kiosk_false_omits_flag(self):
         ctx = self._make_ctx(
             browser_raw={"url": "https://example.invalid/game", "binary": "/usr/bin/chromium", "kiosk": False}
@@ -112,6 +141,23 @@ class TestCommandBuild(BrowserAdapterTestBase):
         adapter = browser.BrowserAdapter(ctx)
         with self.assertRaises(base.AdapterError):
             adapter.command()
+
+    def test_viewport_observation_publishes_window_geometry_only(self):
+        self.g.display.viewport_x = 0
+        self.g.display.viewport_y = 90
+        self.g.display.viewport_width = 960
+        self.g.display.viewport_height = 540
+        xkit = FakeXKit()
+        ctx = self._make_ctx(browser_raw={
+            "url": "https://example.invalid/game",
+            "binary": "/usr/bin/chromium",
+            "use_viewport": True,
+        }, xkit=xkit)
+        observation = browser.BrowserAdapter(ctx).observe()
+        self.assertEqual(observation.meta, {
+            "browser_window": {"x": 0, "y": 90, "width": 960, "height": 540},
+        })
+
 
 
 class TestLaunchCommandOverride(BrowserAdapterTestBase):
@@ -217,6 +263,22 @@ class TestAct(BrowserAdapterTestBase):
         adapter = browser.BrowserAdapter(ctx)
         adapter.act(Action(type="key", keys=["Tab"], hold_ms=100))
         self.assertIn(("find_window", "soren"), xkit.calls)
+
+    def test_tap_seq_action_focuses_then_repeats_keys(self):
+        xkit = FakeXKit(find_window_return="0x42")
+        ctx = self._make_ctx(
+            browser_raw={"url": "https://example.invalid/game", "binary": "/usr/bin/chromium"}, xkit=xkit
+        )
+        adapter = browser.BrowserAdapter(ctx)
+        adapter.act(Action(type="tap_seq", keys=["space"], hold_ms=30, gap_ms=20, count=12))
+        self.assertIn(("focus", "0x42"), xkit.calls)
+        self.assertIn(("tap_seq", ["space"], 30, 20, 12), xkit.calls)
+
+    def test_pad_style_tap_seq_fails_closed(self):
+        ctx = self._make_ctx(browser_raw={"url": "https://example.invalid/game", "binary": "/usr/bin/chromium"})
+        adapter = browser.BrowserAdapter(ctx)
+        with self.assertRaises(base.AdapterError):
+            adapter.act(Action(type="tap_seq", buttons=["a"], hold_ms=30, gap_ms=20, count=2))
 
     def test_text_action_focuses_then_types(self):
         xkit = FakeXKit(find_window_return="0x42")

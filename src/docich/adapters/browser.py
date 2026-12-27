@@ -93,6 +93,9 @@ def validate_browser_preflight(game) -> None:
         extra_args = raw.get("extra_args", []) or []
         if not isinstance(extra_args, list):
             raise AdapterError("[browser] extra_args はリストである必要があります")
+        use_viewport = raw.get("use_viewport", False)
+        if type(use_viewport) is not bool:
+            raise AdapterError("[browser] use_viewport は boolean である必要があります")
         for arg in extra_args:
             text = str(arg)
             if any(text == flag or text.startswith(f"{flag}=") for flag in RUNTIME_OWNED_FLAGS):
@@ -150,10 +153,21 @@ def browser_launch_command(
             )
 
     d = g.display
+    use_viewport = raw.get("use_viewport", False)
+    if type(use_viewport) is not bool:
+        raise AdapterError("[browser] use_viewport は boolean である必要があります")
+    if use_viewport:
+        if d.viewport_width <= 0 or d.viewport_height <= 0:
+            raise AdapterError("[browser] use_viewport には正の display viewport が必要です")
+        width, height = d.viewport_width, d.viewport_height
+        x, y = d.viewport_x, d.viewport_y
+    else:
+        width, height = d.width, d.height
+        x, y = 0, 0
     cmd = [
         binary,
-        f"--window-size={d.width},{d.height}",
-        "--window-position=0,0",
+        f"--window-size={width},{height}",
+        f"--window-position={x},{y}",
         "--no-first-run",
         "--disable-infobars",
         "--disable-session-crashed-bubble",
@@ -163,9 +177,16 @@ def browser_launch_command(
     ]
     if debug_port is not None:
         cmd.append(f"--remote-debugging-port={debug_port}")
-    if kiosk:
-        cmd.append("--kiosk")
-    cmd.append(url)
+    if use_viewport:
+        # Kiosk mode intentionally ignores window geometry and takes the whole
+        # X screen.  Chrome app mode still removes browser chrome, but remains
+        # a normal window and is the mode that can be constrained to the
+        # broadcast viewport rectangle.
+        cmd.append(f"--app={url}")
+    else:
+        if kiosk:
+            cmd.append("--kiosk")
+        cmd.append(url)
     return cmd
 
 
@@ -216,6 +237,19 @@ class BrowserAdapter(Adapter):
         d = self.ctx.g.display
         out_path = self.ctx.state.screenshots_dir / "latest.png"
         result = self.ctx.xkit.screenshot(out_path, d.width, d.height)
+        raw = self._browser_raw()
+        meta = {}
+        if raw.get("use_viewport") is True:
+            # The browser is deliberately placed inside the broadcast viewport.
+            # Screen-reading brains need that fixed placement because the
+            # observation image is still the full X display, not a cropped
+            # browser-window bitmap.  Values are dimensions only, never pixels.
+            meta["browser_window"] = {
+                "x": d.viewport_x,
+                "y": d.viewport_y,
+                "width": d.viewport_width,
+                "height": d.viewport_height,
+            }
         return Observation(
             game=self.ctx.game.name,
             title=self.ctx.game.title,
@@ -223,6 +257,7 @@ class BrowserAdapter(Adapter):
             ts=time.time(),
             kind="screenshot",
             screenshot=str(result),
+            meta=meta,
         )
 
     def _focus(self) -> None:
@@ -241,6 +276,12 @@ class BrowserAdapter(Adapter):
         if action.type == "key":
             self._focus()
             self.ctx.xkit.tap(action.keys, action.hold_ms)
+            return
+        if action.type == "tap_seq":
+            if not action.keys:
+                raise AdapterError("browser の tap_seq アクションには keys が必要です")
+            self._focus()
+            self.ctx.xkit.tap_seq(action.keys, action.hold_ms, action.gap_ms, action.count)
             return
         if action.type == "text":
             self._focus()
