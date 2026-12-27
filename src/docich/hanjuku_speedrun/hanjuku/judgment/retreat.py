@@ -196,12 +196,24 @@ def _hopeless_attack_melee(cur, balance):
 EGG_LOST_FINISH_HP = 10     # a summon below this falls to one ordinary attack
 
 
+def may_leave_battle(cur):
+    """Every fight but a castle defense and an event duel offers たいきゃく.
+
+    An encounter on the road has no castle and no side. g1906 2026-12-28
+    01:16:49: ヴィーナス 71/82 met アポロン on the way to ドンダム, her egg fell
+    before コーヒービート 172, and she fought on until she died because only a
+    fight read as 'attack' was allowed to leave. She had left another encounter
+    by たいきゃく at 00:43:20 of the same lap.
+    """
+    return cur.get('side') in (None, 'attack') and not cur.get('event_duel')
+
+
 def note_egg_lost_retreat(cur, enemy_rows, *, lethal_card=False):
     """Latch the owner's retreat once the egg is gone and its enemy still stands.
 
     Owner 2026-12-27: every general who may retreat leaves an attack battle as
     soon as his own egg has lost, with or without cards left. A normal castle
-    attack now follows the same rule as a boss fight.
+    attack and an encounter on the road follow the same rule as a boss fight.
     When the enemy is at two-digit HP and a carried card can finish it, the
     card is used instead of retreating.
 
@@ -216,7 +228,7 @@ def note_egg_lost_retreat(cur, enemy_rows, *, lethal_card=False):
         return False
     if not (rta_chart.enabled() and retreat_allowed_general(cur.get('ally'))
             and cur.get('ally_egg_lost') is True and type(lost) is int
-            and cur.get('side') == 'attack' and not cur.get('event_duel')):
+            and may_leave_battle(cur)):
         cur.pop('egg_lost_retreat', None)
         return False
     if len(enemy_rows) != 1 or type(enemy_rows[0].hp) is not int:
@@ -252,7 +264,7 @@ def egg_lost_retreat(cur):
     """The latch above, for that one egg only: it holds the tick the egg fell."""
     return (type(cur.get('egg_lost_retreat')) is int and cur.get('ally_egg_lost') is True
             and cur['egg_lost_retreat'] == cur.get('ally_egg_lost_tick')
-            and cur.get('side') == 'attack' and not cur.get('event_duel'))
+            and may_leave_battle(cur))
 
 
 def _result(cur, profile, needed, reason, *, active=False, hp_floor=None, percent=None):

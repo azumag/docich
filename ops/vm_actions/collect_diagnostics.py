@@ -13294,6 +13294,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2432-speedrun-rta-month-egg-recovery",
             "hanjuku-chart-v2433-speedrun-rta-month-spare-recruit",
             "hanjuku-chart-v2434-speedrun-no-survey-after-launch",
+            "hanjuku-chart-v2435-speedrun-retreat-field-encounter",
             "hanjuku-chart-v2176-recall-arrival-read",
             "hanjuku-chart-v2175-zero-power-skills",
             "hanjuku-chart-v2159-dark-eggman-melee",

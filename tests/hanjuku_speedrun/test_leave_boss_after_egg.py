@@ -356,3 +356,54 @@ def test_battle_menu_opens_lethal_card_even_after_egg_battle_flag_clears(egg_bat
     assert not retreat.egg_lost_retreat(battle)
     assert (battle.get('card_flow') or {}).get('card') == 'ミックミー'
     assert actions
+
+
+def _encounter(**now):
+    """ヴィーナス meets アポロン on the road: no castle and no side (g1906 01:15:09)."""
+    state = _fight(ally='ヴィーナス', enemy='アポロン', ally_hp=71, start_ally_hp=82,
+                   enemy_hp=74, start_enemy_hp=74, castle=None, side=None,
+                   context='unclassified_location', march_purpose='attack',
+                   entry_evidence=None, planned_cards=[], carried_cards=[],
+                   card_flow=None, **now)
+    state['policy']['chapter'] = 3
+    state['policy']['plan']['attack'] = {}
+    return state
+
+
+def test_an_encounter_on_the_road_also_leaves_after_the_egg_falls():
+    # g1906 2026-12-28 01:16:49: she attacked コーヒービート 172 from here until she died.
+    sent, state = _walk(_encounter(), [FIXTURES / 'g1906-venus-encounter-egg-lost.png'] * 2)
+    battle = state['policy']['battle']
+    assert battle['side'] is None and battle['ally_egg_lost']
+    assert retreat.egg_lost_retreat(battle)
+    assert [['down']] in sent and [['a']] not in sent
+
+
+def test_only_a_defense_and_an_event_duel_keep_him_in_the_fight():
+    for side in ('attack', None):
+        cur = _lost(ally='ヴィーナス', side=side)
+        assert note(cur, _rows(172)) and retreat.egg_lost_retreat(cur)
+        assert not note(cur, _rows(9))
+        assert note(cur, _rows(172))
+        cur['event_duel'] = True
+        assert not retreat.egg_lost_retreat(cur)
+        assert not note(cur, _rows(172))
+    assert not note(_lost(ally='ヴィーナス', side='defense'), _rows(172))
+    assert not note(_lost(ally='ココット', side=None), _rows(172))
+
+
+def test_an_encounter_spends_the_lethal_card_before_the_retreat():
+    cur = {
+        'ally': 'ヴィーナス', 'enemy': 'キャロット', 'ally_hp': 50, 'enemy_hp': 60,
+        'start_ally_hp': 82, 'start_enemy_hp': 60, 'side': None, 'step': 'A:x',
+        'castle': None, 'planned_cards': ['ミックミー'], 'cards_used': [],
+        'cards_selected': [], 'cards_missing': [], 'cards_unclassified': [],
+        'ally_egg_lost': True, 'ally_egg_lost_tick': 7, 'card_evidence_version': 1,
+        'enemy_soldiers': 0, 'card_soldiers_current': True,
+    }
+    mem = {'chapter': 8, 'tick': 10, 'card_stock': {'ミックミー': 1}, '_records': []}
+    row = type('Row', (), {'hp': 60, 'name': 'キャロット'})()
+    assert battle_menus._egg_lost_lethal_card(mem, cur, 60, 'キャロット') == 'ミックミー'
+    assert not battle_menus._note_egg_lost_retreat(mem, cur, [row])
+    cur['enemy_soldiers'] = 6
+    assert battle_menus._note_egg_lost_retreat(mem, cur, [row])
