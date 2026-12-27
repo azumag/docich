@@ -93,6 +93,24 @@ def test_prompt_change_request_boundaries_reject_status_and_conditional_clauses(
         assert not is_prompt_change_request(text), text
 
 
+def test_quoted_exclamation_does_not_split_prompt_change_request():
+    from docich.comment_classifier.prompt_feedback import is_prompt_change_request
+    text = "返信プロンプトの定型文を「了解です！」に変えてほしい"
+    assert is_prompt_change_request(text)
+
+
+def test_procedure_question_with_exclamation_question_mark_is_not_a_request():
+    from docich.comment_classifier.prompt_feedback import is_prompt_change_request
+    text = "コメント返信プロンプトの『更新希望』はどこに書けばいいですか！？"
+    assert not is_prompt_change_request(text)
+
+
+def test_posting_destination_question_is_not_a_prompt_edit_request():
+    from docich.comment_classifier.prompt_feedback import is_prompt_change_request
+    text = "プロンプトを更新してほしい場合はどこに書けばいいか教えてもらえる？"
+    assert not is_prompt_change_request(text)
+
+
 def test_prompt_change_request_boundaries_accept_common_request_forms():
     from docich.comment_classifier.prompt_feedback import is_prompt_change_request
     for text in (

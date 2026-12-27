@@ -58,18 +58,49 @@ STREAM_MALFUNCTION_PATTERNS = tuple(
 
 
 _QUESTION = re.compile(r"[?？]\s*$")
+# Only a question whose requested verb is the prompt edit itself is a request.
+# A procedure question can end in 「教えてもらえる？」 while quoting or
+# mentioning an imperative; that final auxiliary is not the requested edit.
 _REQUEST_QUESTION = re.compile(
+    r"(?:アップデート|更新|変更|変え|書き換え)(?:して|て)"
     r"(?:くれ|もらえ|いただけ|頂け)(?:る|ない|ますか|ませんか)[?？]\s*$"
 )
-_CLAUSE = re.compile(r"[^。！？!?\n]+[。！？!?]?")
+_QUOTE_CLOSE = {"「": "」", "『": "』"}
+
+
+def _clauses(text: str):
+    """Yield sentence-like clauses, keeping punctuation inside JP quotes."""
+    start = 0
+    quote = None
+    i = 0
+    while i < len(text):
+        char = text[i]
+        if quote is not None:
+            if char == _QUOTE_CLOSE[quote]:
+                quote = None
+        elif char in _QUOTE_CLOSE:
+            quote = char
+        elif char == "\n":
+            if start < i:
+                yield text[start:i]
+            start = i + 1
+        elif char in "。！？!?":
+            end = i + 1
+            while end < len(text) and text[end] in "。！？!?":
+                end += 1
+            yield text[start:end]
+            start = end
+            i = end - 1
+        i += 1
+    if start < len(text):
+        yield text[start:]
 
 
 def is_prompt_change_request(text: str) -> bool:
     # Judge each sentence independently. A direct request followed by a separate
     # question about timing is still a request, while a topic/procedure question
     # that merely mentions the same prompt wording is not.
-    for match in _CLAUSE.finditer(text):
-        clause = match.group(0)
+    for clause in _clauses(text):
         if not PROMPT_CHANGE_REQUEST.search(clause):
             continue
         if _QUESTION.search(clause) and not _REQUEST_QUESTION.search(clause):
