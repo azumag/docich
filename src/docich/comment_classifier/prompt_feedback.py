@@ -57,14 +57,15 @@ STREAM_MALFUNCTION_PATTERNS = tuple(
 )
 
 
-_QUESTION = re.compile(r"[?？]\s*$")
+_QUESTION = re.compile(r"[?？][?？！!\s]*$")
 # Only a question whose requested verb is the prompt edit itself is a request.
 # A procedure question can end in 「教えてもらえる？」 while quoting or
 # mentioning an imperative; that final auxiliary is not the requested edit.
 _REQUEST_QUESTION = re.compile(
     r"(?:アップデート|更新|変更|変え|書き換え)(?:して|て)"
-    r"(?:くれ|もらえ|いただけ|頂け)(?:る|ない|ますか|ませんか)[?？]\s*$"
+    r"(?:くれ|もらえ|いただけ|頂け)(?:る|ない|ますか|ませんか)[?？]+[？?！!\s]*$"
 )
+_QUOTED_SPAN = re.compile(r"「[^」\n]*」|『[^』\n]*』")
 _QUOTE_CLOSE = {"「": "」", "『": "』"}
 
 
@@ -100,7 +101,11 @@ def is_prompt_change_request(text: str) -> bool:
     # Judge each sentence independently. A direct request followed by a separate
     # question about timing is still a request, while a topic/procedure question
     # that merely mentions the same prompt wording is not.
-    for clause in _clauses(text):
+    # Quoting the AI's words is not itself the viewer's instruction. Payload
+    # quotes in a real edit request do not matter here because the request
+    # verb and prompt object remain outside the quoted span.
+    unquoted = _QUOTED_SPAN.sub("", text)
+    for clause in _clauses(unquoted):
         if not PROMPT_CHANGE_REQUEST.search(clause):
             continue
         if _QUESTION.search(clause) and not _REQUEST_QUESTION.search(clause):

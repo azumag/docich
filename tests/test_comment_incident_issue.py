@@ -105,6 +105,23 @@ def test_procedure_question_with_exclamation_question_mark_is_not_a_request():
     assert not is_prompt_change_request(text)
 
 
+def test_mixed_terminal_punctuation_preserves_question_boundary():
+    from docich.comment_classifier.prompt_feedback import is_prompt_change_request
+    assert not is_prompt_change_request(
+        "コメント返信プロンプトの『更新希望』はどこに書けばいいですか？！")
+
+
+def test_repeated_question_mark_does_not_hide_direct_update_request():
+    from docich.comment_classifier.prompt_feedback import is_prompt_change_request
+    assert is_prompt_change_request("コメント返信プロンプトを更新してくれる？？")
+
+
+def test_quoted_ai_prompt_text_is_not_viewer_request():
+    from docich.comment_classifier.prompt_feedback import is_prompt_change_request
+    text = "「プロンプトは更新済みですか？更新してください」とAIが言っていました"
+    assert not is_prompt_change_request(text)
+
+
 def test_posting_destination_question_is_not_a_prompt_edit_request():
     from docich.comment_classifier.prompt_feedback import is_prompt_change_request
     text = "プロンプトを更新してほしい場合はどこに書けばいいか教えてもらえる？"
