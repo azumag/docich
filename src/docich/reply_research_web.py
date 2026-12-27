@@ -144,6 +144,37 @@ def _remaining(deadline):
     return remaining
 
 
+def _connect_validated(answers, deadline):
+    """Connect to one of the already validated DNS answers, without re-resolving.
+
+    Public resolvers normally return multiple equivalent addresses.  Trying
+    only the first answer makes a single unreachable edge address look like a
+    provider outage, while re-resolving here would invalidate the SSRF checks
+    above.  Every answer is validated before this helper runs, so falling back
+    across that fixed answer list preserves the pinned-address boundary.
+    """
+    last_error = None
+    for family, kind, proto, _, address in answers:
+        raw = None
+        try:
+            raw = socket.socket(family, kind, proto)
+            raw.settimeout(min(3.0, _remaining(deadline)))
+            raw.connect(address)
+            raw.settimeout(_remaining(deadline))
+            return raw
+        except OSError as error:
+            last_error = error
+            if raw is not None:
+                raw.close()
+        except Exception:
+            if raw is not None:
+                raw.close()
+            raise
+    if last_error is not None:
+        raise last_error
+    raise ValueError('dns')
+
+
 def fetch_worker(url: str, timeout: float) -> dict:
     """Runs only in a bounded, credential-free child. Never uses urlopen/proxy."""
     url = canonical_url(url)
@@ -160,18 +191,13 @@ def fetch_worker(url: str, timeout: float) -> dict:
                 or not public_address(ip) or address[1] != 443
                 or (family == socket.AF_INET6 and (len(address) != 4 or address[3] != 0))):
             raise ValueError('nonpublic_dns')
-    # The validated sockaddr is used directly, never re-resolved on connection.
-    family, kind, proto, _, address = answers[0]
     context = ssl.create_default_context()
     context.check_hostname = True
     context.verify_mode = ssl.CERT_REQUIRED
     # This process owns these stdlib limits; nothing changes in the host process.
     http.client._MAXLINE = 4096
     http.client._MAXHEADERS = 32
-    with socket.socket(family, kind, proto) as raw:
-        raw.settimeout(min(3.0, _remaining(deadline)))
-        raw.connect(address)
-        raw.settimeout(_remaining(deadline))
+    with _connect_validated(answers, deadline) as raw:
         with context.wrap_socket(raw, server_hostname=p.hostname) as conn:
             target = (p.path or '/') + ('?' + p.query if p.query else '')
             conn.settimeout(_remaining(deadline))
@@ -231,18 +257,13 @@ def search_worker(query: str, timeout: float) -> dict:
                 or not public_address(ip) or address[1] != 443
                 or (family == socket.AF_INET6 and (len(address) != 4 or address[3] != 0))):
             raise ValueError('nonpublic_dns')
-    # The validated sockaddr is used directly, never re-resolved on connection.
-    family, kind, proto, _, address = answers[0]
     context = ssl.create_default_context()
     context.check_hostname = True
     context.verify_mode = ssl.CERT_REQUIRED
     # This process owns these stdlib limits; nothing changes in the host process.
     http.client._MAXLINE = 4096
     http.client._MAXHEADERS = 32
-    with socket.socket(family, kind, proto) as raw:
-        raw.settimeout(min(3.0, _remaining(deadline)))
-        raw.connect(address)
-        raw.settimeout(_remaining(deadline))
+    with _connect_validated(answers, deadline) as raw:
         with context.wrap_socket(raw, server_hostname=p.hostname) as conn:
             target = (p.path or '/') + ('?' + p.query if p.query else '')
             conn.settimeout(_remaining(deadline))
@@ -337,7 +358,6 @@ def cloudflare_search_worker(
                 or (family == socket.AF_INET6 and (len(address) != 4 or address[3] != 0))):
             raise ValueError("nonpublic_dns")
 
-    family, kind, proto, _, address = answers[0]
     context = ssl.create_default_context()
     context.check_hostname = True
     context.verify_mode = ssl.CERT_REQUIRED
@@ -354,10 +374,7 @@ def cloudflare_search_worker(
     payload = json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     path = f"/client/v4/accounts/{account_id}/ai/websearch/"
 
-    with socket.socket(family, kind, proto) as raw:
-        raw.settimeout(min(3.0, _remaining(deadline)))
-        raw.connect(address)
-        raw.settimeout(_remaining(deadline))
+    with _connect_validated(answers, deadline) as raw:
         with context.wrap_socket(raw, server_hostname=host) as conn:
             conn.settimeout(_remaining(deadline))
             request = (
