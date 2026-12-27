@@ -109,8 +109,18 @@ _build_sandbox_argv() {
 			# no network namespace share, read-only bind of input+script,
 			# read-write bind of output only.
 			SANDBOX_BACKEND="linux-bwrap (UNVERIFIED in this environment)"
+			# Without the OS runtime mounts the sandboxed interpreter cannot
+			# even start: --unshare-all hides /usr//bin//lib, so execvp fails
+			# before python runs at all (verified on Linux, docich#8579).
+			# The mounts stay read-only and host-identical, so the probe still
+			# cannot reach the repo, credentials, or the network.
 			SANDBOX_ARGV=(
 				bwrap --unshare-all --die-with-parent
+				--ro-bind /usr /usr
+				--ro-bind /bin /bin
+				--ro-bind /lib /lib
+				--ro-bind-try /lib64 /lib64
+				--ro-bind-try /etc/ld.so.cache /etc/ld.so.cache
 				--ro-bind "$input_dir" "$input_dir"
 				--ro-bind "$script_abs" "$script_abs"
 				--bind "$output_dir" "$output_dir"
