@@ -159,6 +159,13 @@ def test_prompt_update_status_question_is_not_a_request():
                       source="twitch", now=1_800_000_000) == []
 
 
+def test_quoted_prompt_payload_is_not_stream_failure_evidence():
+    text = "定型文として「返信が来ません」と返信プロンプトに書き換えて"
+    built = ii.reports([row(text, category="comment_advice")],
+                       source="twitch", now=1_800_000_000)
+    assert len(built) == 1 and built[0].kind == "request"
+
+
 def test_general_comment_advice_is_not_auto_filed():
     text = "返信はもっと短いほうがいい"
     assert ii.reports([row(text, category="comment_advice")],
