@@ -43,10 +43,13 @@ h1{font-size:22px;line-height:1;margin:0;letter-spacing:.05em;color:#f2d28a}.eye
    自動最小高を 0 にするため flex-shrink:0 で縦潰れも防ぐ。 */
 #title{flex-shrink:0;font-size:34px;line-height:1.28;font-weight:850;margin:14px 0 4px;color:#f5f8fc;text-shadow:0 2px 8px #000;max-width:690px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #topic{flex-shrink:0;font-size:14px;line-height:1.5;color:#94bed4;min-height:22px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#bullets{margin:16px 0 0;padding:0;list-style:none;display:grid;gap:10px;max-width:790px}
+/* bullets は縮退可能領域: 本文が長いときは末尾の項目を切り詰めて要点
+   (#highlight) を 540px ステージ内に残す（要点の欠落より軽い退化）。
+   min-height:0 で flex の自動最小高を解除し overflow:hidden で切る。 */
+#bullets{margin:16px 0 0;padding:0;list-style:none;display:grid;gap:10px;max-width:790px;min-height:0;overflow:hidden}
 #bullets li{position:relative;padding:8px 12px 8px 34px;border-left:3px solid #4f9ec3;background:rgba(16,30,48,.72);border-radius:0 8px 8px 0;font-size:19px;line-height:1.45;color:#e7eef7}
 #bullets li:before{content:"";position:absolute;left:13px;top:18px;width:8px;height:8px;border-radius:50%;background:#f2d28a}
-#highlight{margin-top:auto;border:1px solid rgba(242,210,138,.52);background:linear-gradient(90deg,rgba(242,210,138,.16),rgba(79,158,195,.1));border-radius:10px;padding:12px 16px;font-size:21px;line-height:1.45;font-weight:750;color:#ffe4a3}
+#highlight{margin-top:auto;flex-shrink:0;border:1px solid rgba(242,210,138,.52);background:linear-gradient(90deg,rgba(242,210,138,.16),rgba(79,158,195,.1));border-radius:10px;padding:12px 16px;font-size:21px;line-height:1.45;font-weight:750;color:#ffe4a3}
 #footer{position:absolute;left:44px;right:44px;bottom:14px;height:28px;display:flex;align-items:center;justify-content:flex-end;color:#7890a5;font-size:11px;white-space:nowrap;overflow:hidden}
 #counter{color:#f2d28a;letter-spacing:.08em}
 #unavailable{position:absolute;inset:0;z-index:5;display:flex;align-items:center;justify-content:center;background:#070b12f2;color:#f2d28a;font-size:21px;text-align:center;padding:40px;line-height:1.8}#unavailable[hidden]{display:none}
