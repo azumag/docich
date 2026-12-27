@@ -120,6 +120,34 @@ def test_object_emphasis_comma_does_not_hide_prompt_edit_request():
     assert is_prompt_change_request("コメント返信プロンプトを、もう少し丁寧な口調になるように変更してください")
 
 
+def test_unquoted_reported_imperative_is_not_viewer_request():
+    from docich.comment_classifier.prompt_feedback import is_prompt_change_request
+    for text in (
+            "プロンプトを更新してくださいと言われた",
+            "AIがプロンプトを更新してくださいと言っていた",
+            "プロンプトを更新してくださいって",
+            "プロンプトを更新してほしいと言っていた"):
+        assert not is_prompt_change_request(text), text
+
+
+def test_sentence_final_particle_preserves_direct_prompt_edit_request():
+    from docich.comment_classifier.prompt_feedback import is_prompt_change_request
+    for text in (
+            "プロンプトを更新してくださいね",
+            "プロンプトを変えるようにしてくださいね",
+            "プロンプトを更新をお願いしますね"):
+        assert is_prompt_change_request(text), text
+
+
+def test_softened_desire_and_bare_kure_are_prompt_edit_requests():
+    from docich.comment_classifier.prompt_feedback import is_prompt_change_request
+    for text in (
+            "プロンプトを変えたいんだけど",
+            "プロンプトを更新してほしいんだけど",
+            "プロンプトを更新してくれ"):
+        assert is_prompt_change_request(text), text
+
+
 def test_quoted_ai_request_with_mo_particle_is_not_viewer_request():
     from docich.comment_classifier.prompt_feedback import is_prompt_change_request
     assert not is_prompt_change_request("AIは「コメント返信プロンプトを更新してください」も言っていた")
