@@ -515,6 +515,26 @@ def test_an_active_sortie_launch_latch_keeps_the_read_for_the_next_free_map():
     assert census_flow.start_step(map_screen(), mem) == [pad('x')]
 
 
+def test_a_live_launch_probe_keeps_the_read_for_the_next_free_map():
+    """g1906 2026-12-28 00:17:20: ココット's ジョンリギ launch was committed
+    on the same map observation that started the census; a defence cut in and
+    the read aborted ``interrupted``. ``launch_probe`` lives in FlowSession in
+    the map flow even though its declared ownership is chapter-scoped."""
+    mem = {'chapter': 1, 'month': '1-6', 'tick': 1163,
+           'shop': {'key': '1-6', 'closed': True}}
+    booking.book(mem, 'forget_picked', month='1-6')
+    _flow(mem)['launch_probe'] = {
+        'S1': {'general': 'ココット', 'source': 'アルマムーン',
+               'target': 'ジョンリギ', 'tick': 1163,
+               'baseline': [[115, 124, 121, 129]], 'reads': 0}}
+    assert census_flow.start_step(map_screen(), mem) is None
+    census_flow.wait_step(map_screen(), mem)
+    waits = [r for r in mem['_records'] if r['decision'] == 'card_census_wait']
+    assert waits and waits[0]['observed_metric']['blockers'] == ['launch_probe']
+    _flow(mem).pop('launch_probe')
+    assert census_flow.start_step(map_screen(), mem) == [pad('x')]
+
+
 def test_the_due_census_runs_before_boss_pursuit_registration_and_house(monkeypatch):
     """S3 ordering: on the post-month map the census starts before the later
     owners, so a due read is not starved behind boss pursuit / house."""

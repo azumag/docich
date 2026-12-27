@@ -345,6 +345,10 @@ def _world_map_wanted(mem) -> bool:
     launch_probe = (_flow(mem).get('launch_probe') or {}).get(launch_step)
     if launch_step and not isinstance(launch_probe, dict):
         return False
+    blockers = mem.get('order_start_blockers') or {}
+    if (isinstance(blockers, dict) and blockers
+            and all(blocker == 'hands_off' for blocker in blockers.values())):
+        return False
     last = mem.get('world_map_tick')
     tick = int(mem.get('tick') or 0)
     early = mem.get('world_map_pending') and (mem.get('pending_surveys') or 0) < PENDING_SURVEY_LIMIT

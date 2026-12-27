@@ -1882,3 +1882,36 @@ read-only probe は機械計画の後尾に残っていた。
 - 出撃コミット後の `launch_probe` がある間は、発射成立・不成立を読むY全体マップを従来どおり許可する。
 - idle field fallback の `field_idle_world_map_nudge` も、`launch_probe` が無い出撃画面遷移中だけYを送らない。
 - ラッチが解けた後は従来の `world_map_due`・定期間隔・`world_map_pending` をそのまま使う。
+
+## v2429: 出撃確認probeの生存中は全所持読みを始めない
+
+2026-12-28 00:17:20の本番（g1906 第1話、v2428）で、ココットをジョンリギへ出撃した
+同じmap観測で `card_census_start` が走り、Xを送った。直後の防衛割り込みで
+`card_census_abort`（`interrupted`）になった。`card_census._busy` は
+`owned_value` 経由で `launch_probe` を読んでいたが、宣言領域は WORLD、
+実際に map flow が書いているのは FlowSession だったため、発射確認probeを
+検出できていなかった。
+
+- `_busy` の `launch_probe` だけは、map flow と同じ FlowSession から読む。
+- probe が消えた後は従来どおり、月の処理を終えた空きmapで全所持読みを開始する。
+
+## v2430: 行軍待ちの hands_off 中も定期の全体マップを止める
+
+2026-12-28 00:16:20-22の本番（g1906 第1話、v2428）で、pending 指示がすべて
+`hands_off`（行軍待ち）で止まっている間にも、定期の全城確認 `world_map_open`
+がYを送っていた。出撃ラッチ中の抑止だけでは、操作保留中の定期確認を止めきれない。
+
+- `next_order` が命令ごとの直近の startability blocker を `order_start_blockers` に残す。
+- `_world_map_wanted` は、pending 指示がすべて `hands_off` で止まっている間は定期確認を開かない。
+- `hands_off` ではない blocker（所有状況や名簿確認が要るもの）を含む待ちでは、全城確認を従来どおり残す。
+
+## v2431: エクスカリバーの即死技は将軍単体だけに限定
+
+オーナー指示（2026-12-28）により、エクスカリバーの `エクスカリバる` は
+実測した将軍単体へだけ使ってよい技とし、それ以外の相手では `マサムネる`
+を使う。従来の攻撃データ評価でも初手は同じ結論になることが多かったが、
+正ダメージ技が敵HPを動かせなかったときの停滞切替では即死行へ逃げられた。
+
+- メニューが `エクスカリバる / マサムネる` と確認でき、相手が実測した将軍単体でない限り `マサムネる` を既定にする。敵パネルや敵名が読めない場合も、将軍単体と確認できないため `マサムネる` に倒す。
+- 経験学習・停滞切替でも `エクスカリバる` へ戻さない。戻そうとした場合は `monster_skill_stall` に `monster_stall_excalibur_masamune_only` を記録する。
+- 実測した兵士数が0の将軍戦では従来どおり `エクスカリバる` を選べる。
