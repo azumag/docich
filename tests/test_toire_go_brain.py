@@ -35,6 +35,33 @@ def run_brain(obs, state_path, extra_env=None):
     assert isinstance(parse_actions(payload), list)
     return payload["actions"]
 
+
+def load_brain_module():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("toire_brain", BRAIN)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+def draw_digit_rows(path, left, top, rows, color):
+    pytest.importorskip("PIL.Image")
+    from PIL import Image
+
+    image = Image.open(path).convert("RGB")
+    for yy, row in enumerate(rows):
+        for xx in range(16):
+            if row & (1 << (15 - xx)):
+                image.putpixel((left + xx, top + yy), color)
+    image.save(path)
+    return path
+
+def draw_digit2(path, left, top):
+    return draw_digit_rows(path, left, top, load_brain_module().DIGIT2_ROWS, (255, 0, 0))
+
+def draw_digit6(path, left, top):
+    return draw_digit_rows(path, left, top, load_brain_module().DIGIT6_ROWS, (0, 0, 0))
+
 def blank_image(path):
     pytest.importorskip("PIL.Image")
     from PIL import Image
@@ -135,84 +162,173 @@ def test_viewport_meta_offsets_canvas_probes(tmp_path):
     })
     assert probes["stage2_cyan"] > 1500
 
-def test_stage1_jump_locks_and_moves_right(tmp_path):
+def test_player_position_uses_viewport_canvas_coordinates(tmp_path):
+    pytest.importorskip("PIL.Image")
+    from PIL import Image, ImageDraw
+
+    shot = tmp_path / "player.png"
+    image = Image.new("RGB", (1280, 720), (0, 0, 0))
+    draw = ImageDraw.Draw(image)
+    # Browser x=0,y=90,width=960 means canvas_left=160,canvas_top=120.  A
+    # sprite at internal x=100,y=60 has its leftmost skin pixel 10 internal
+    # pixels right and 6 internal pixels down, scaled by two.
+    draw.rectangle((160 + 2 * (100 + 10), 120 + 2 * (60 + 6),
+                    160 + 2 * (100 + 10) + 3, 120 + 2 * (60 + 6) + 4), fill=(255, 162, 117))
+    image.save(shot)
+    module = load_brain_module()
+    probes = module.screenshot_features(str(shot), {
+        "browser_window": {"x": 0, "y": 90, "width": 960, "height": 440},
+    })
+    assert probes["player_x"] == 100
+    assert probes["player_y"] == 60
+
+def test_stage1_jump_locks_with_continuous_bounded_inputs(tmp_path):
     shot = blank_image(tmp_path / "blank.png")
     actions = run_brain({"ts": 1000.0, "screenshot": str(shot)}, tmp_path / "state.json")
-    assert actions[0] == {"type": "key", "keys": ["Return"], "hold_ms": 40}
+    assert actions[0] == {
+        "type": "tap_seq", "keys": ["Return"], "hold_ms": 40,
+        "gap_ms": 0, "count": 1, "background": True,
+    }
     assert actions[1]["type"] == "tap_seq"
-    assert actions[1]["keys"] == ["Right", "space"]
-    assert (actions[1]["hold_ms"], actions[1]["gap_ms"], actions[1]["count"]) == (30, 10, 65)
+    assert actions[1]["keys"] == ["space"]
+    assert (actions[1]["hold_ms"], actions[1]["gap_ms"], actions[1]["count"]) == (15, 1, 300)
     assert actions[1]["background"] is True
     assert actions[2]["type"] == "tap_seq"
     assert actions[2]["keys"] == ["Shift_L"]
-    assert (actions[2]["hold_ms"], actions[2]["gap_ms"], actions[2]["count"]) == (100, 200, 9)
+    assert (actions[2]["hold_ms"], actions[2]["gap_ms"], actions[2]["count"]) == (100, 100, 35)
     assert actions[2]["background"] is True
 
-def test_stage1_toilet_stops_jump_and_aligns_until_clear(tmp_path):
-    shot = stage1_toilet_image(tmp_path / "stage1-toilet.png")
+def test_continuous_run_horizontal_targeting():
+    module = load_brain_module()
+    right = module.continuous_run_actions(10.0)
+    assert any(action["keys"] == ["Right"] for action in right)
+    centered = module.continuous_run_actions(260.0)
+    assert not any(action["keys"] in (["Right"], ["Left"]) for action in centered)
+    left = module.continuous_run_actions(280.0)
+    assert any(action["keys"] == ["Left"] for action in left)
+
+def test_stage1_red_warning_cancels_jump_until_clear(tmp_path):
+    shot = red_hud_image(tmp_path / "stage1-red.png")
     state = tmp_path / "state.json"
     actions = run_brain({"ts": 1000.0, "screenshot": str(shot)}, state)
-    move = next(action for action in actions if action["keys"] != ["Return"])
-    assert "Left" in move["keys"]
-    assert "Down" in move["keys"]
-    assert "Right" not in move["keys"]
-    assert "space" not in move["keys"]
-    assert move["hold_ms"] == 100
-    run_brain({"ts": 1000.5, "screenshot": str(shot)}, state)
-    actions = run_brain({"ts": 1001.0, "screenshot": str(shot)}, state)
-    move = next(action for action in actions if action["keys"] != ["Return"])
-    assert move["keys"] == ["Down"]
-    actions = run_brain({"ts": 1001.5, "screenshot": str(shot)}, state)
-    move = next(action for action in actions if action["keys"] != ["Return"])
-    assert move["keys"] == ["Down"]
-
-def test_stage1_red_warning_stops_jump_and_aligns(tmp_path):
-    shot = red_hud_image(tmp_path / "stage1-red.png")
-    actions = run_brain({"ts": 1000.0, "screenshot": str(shot)}, tmp_path / "state.json")
-    move = next(action for action in actions if action["keys"] != ["Return"])
-    assert "Left" in move["keys"]
-    assert "Down" in move["keys"]
-    assert "space" not in move["keys"]
-
-def test_stage2_first_cycle_moves_up_without_jump(tmp_path):
-    shot = stage2_image(tmp_path / "stage2.png")
-    actions = run_brain({"ts": 1000.0, "screenshot": str(shot)}, tmp_path / "state.json")
-    move = next(action for action in actions if action["keys"] != ["Return"])
-    assert move["keys"][:2] == ["Right", "Up"]
-    assert "space" not in move["keys"]
-    assert move["hold_ms"] == 280
-
-def test_stage2_aligned_cycle_jump_locks(tmp_path):
-    shot = stage2_image(tmp_path / "stage2.png")
-    state = tmp_path / "state.json"
-    run_brain({"ts": 1000.0, "screenshot": str(shot)}, state)
+    cancel = next(action for action in actions if action["type"] == "key")
+    assert cancel["keys"] == ["Return"]
+    assert cancel["hold_ms"] == 40
+    assert not any("space" in action.get("keys", []) for action in actions)
+    assert not any("Shift_L" in action.get("keys", []) for action in actions)
     actions = run_brain({"ts": 1000.5, "screenshot": str(shot)}, state)
-    assert any("Up" in action.get("keys", []) for action in actions)
-    actions = run_brain({"ts": 1001.0, "screenshot": str(shot)}, state)
-    assert actions[0]["type"] == "tap_seq"
-    assert actions[0]["keys"] == ["Right", "space"]
-    assert (actions[0]["hold_ms"], actions[0]["gap_ms"], actions[0]["count"]) == (30, 10, 65)
-    assert actions[0]["background"] is True
-    assert actions[1]["keys"] == ["Shift_L"]
-    assert actions[2]["keys"] == ["Up"]
-    assert actions[2]["background"] is True
+    assert not any("space" in action.get("keys", []) for action in actions)
 
-def test_stage2_red_warning_stops_jump_and_forces_dash(tmp_path):
+def test_stage1_toilet_sprite_is_a_finish_fallback(tmp_path):
+    shot = stage1_toilet_image(tmp_path / "stage1-toilet.png")
+    actions = run_brain({"ts": 1000.0, "screenshot": str(shot)}, tmp_path / "state.json")
+    assert any(action["type"] == "key" and action["keys"] == ["Return"] for action in actions)
+    assert any(action["keys"] == ["Up"] for action in actions)
+    assert not any("space" in action.get("keys", []) for action in actions)
+
+def test_stage2_normal_cycle_uses_continuous_bounded_inputs(tmp_path):
+    shot = stage2_image(tmp_path / "stage2.png")
+    actions = run_brain({"ts": 1000.0, "screenshot": str(shot)}, tmp_path / "state.json")
+    assert any(action["keys"] == ["space"] and action["hold_ms"] == 15 for action in actions)
+    assert any(action["keys"] == ["Shift_L"] for action in actions)
+    assert not any(action["keys"] == ["Up"] for action in actions)
+
+def test_digit2_bitmap_matches_viewport_coordinates(tmp_path):
+    pytest.importorskip("PIL.Image")
+    from PIL import Image
+
+    shot = tmp_path / "digit2.png"
+    Image.new("RGB", (1280, 720), (0, 0, 0)).save(shot)
+    draw_digit2(shot, 238, 504)
+    module = load_brain_module()
+    probes = module.screenshot_features(str(shot), {
+        "browser_window": {"x": 0, "y": 90, "width": 960, "height": 440},
+    })
+    assert probes["distance_finish_diff"] == 0
+
+
+def test_digit2_bitmap_tolerates_one_pixel_horizontal_rounding(tmp_path):
+    pytest.importorskip("PIL.Image")
+    from PIL import Image
+
+    module = load_brain_module()
+    for shift in (-1, 1):
+        shot = tmp_path / f"digit2-shift{shift}.png"
+        Image.new("RGB", (1280, 720), (0, 0, 0)).save(shot)
+        draw_digit2(shot, 238 + shift, 504)
+        probes = module.screenshot_features(str(shot), {
+            "browser_window": {"x": 0, "y": 90, "width": 960, "height": 440},
+        })
+        assert probes["distance_finish_diff"] <= module.DISTANCE_FINISH_HAMMING_MAX
+
+
+def test_stage2_red_warning_waits_for_distance_280_window(tmp_path):
     normal = stage2_image(tmp_path / "stage2.png")
     red = stage2_image(tmp_path / "stage2-red.png", red=True)
+    red2 = stage2_image(tmp_path / "stage2-red-2.png", red=True)
+    # The default 1280px probe canvas is centered at x=320,y=30.  In the
+    # production-sized browser viewport the same cell is x=238,y=504.
+    draw_digit2(red2, 320 + 78, 30 + 384)
     state = tmp_path / "state.json"
     run_brain({"ts": 1000.0, "screenshot": str(normal)}, state)
     run_brain({"ts": 1000.5, "screenshot": str(normal)}, state)
     actions = run_brain({"ts": 1001.0, "screenshot": str(normal)}, state)
     assert any("space" in action.get("keys", []) for action in actions)
-    # Once the fixed 500cm warning is visible, jump input stops immediately
-    # and Shift is forced even on a cycle where the normal duty cycle is off.
+    # The 500cm warning appears before the moving stage-2 toilet activates at
+    # 280cm.  Keep jump-locking while the first distance digit is still 5/4/3;
+    # stopping there would leave the runner grounded and vulnerable.
     actions = run_brain({"ts": 1001.5, "screenshot": str(red)}, state)
-    move = next(action for action in actions if action["keys"] != ["Return"])
-    assert "space" not in move["keys"]
-    assert "Up" in move["keys"]
-    assert "Shift_L" in move["keys"]
-    assert move["hold_ms"] == 480
+    assert any("space" in action.get("keys", []) for action in actions)
+    actions = run_brain({"ts": 1002.0, "screenshot": str(red2)}, state)
+    cancel = next(action for action in actions if action["type"] == "key")
+    assert cancel["keys"] == ["Return"]
+    up = next(action for action in actions if action["keys"] == ["Up"])
+    assert up["background"] is True
+    assert up["hold_ms"] == 3000
+    assert not any("space" in action.get("keys", []) for action in actions)
+    assert not any("Shift_L" in action.get("keys", []) for action in actions)
+    assert not any("Right" in action.get("keys", []) for action in actions)
+
+
+
+def test_stage2_finish_latch_resets_on_black_restart_digits(tmp_path):
+    normal = stage2_image(tmp_path / "stage2.png")
+    red2 = stage2_image(tmp_path / "stage2-red-2.png", red=True)
+    restarted = stage2_image(tmp_path / "stage2-restarted.png")
+    draw_digit2(red2, 320 + 78, 30 + 384)
+    pytest.importorskip("PIL.Image")
+    from PIL import Image, ImageDraw
+
+    image = Image.open(restarted).convert("RGB")
+    draw = ImageDraw.Draw(image)
+    draw.rectangle((320 + 78, 30 + 384, 320 + 78 + 15, 30 + 384 + 22), fill=(255, 255, 255))
+    image.save(restarted)
+    draw_digit6(restarted, 320 + 78, 30 + 384)
+    state = tmp_path / "state.json"
+    run_brain({"ts": 1000.0, "screenshot": str(normal)}, state)
+    run_brain({"ts": 1000.5, "screenshot": str(normal)}, state)
+    run_brain({"ts": 1001.0, "screenshot": str(normal)}, state)
+    actions = run_brain({"ts": 1001.5, "screenshot": str(red2)}, state)
+    assert not any("space" in action.get("keys", []) for action in actions)
+    # A quick Enter restart can restore black six-thousand-digit distance text well
+    # before the two-second missing-red fallback.  That black digit ink is
+    # definitive evidence of a new attempt and must clear the finish latch.
+    actions = run_brain({"ts": 1002.0, "screenshot": str(restarted)}, state)
+    assert any("space" in action.get("keys", []) for action in actions)
+
+def test_stage2_red_memory_resets_after_a_restart_gap(tmp_path):
+    normal = stage2_image(tmp_path / "stage2.png")
+    red2 = stage2_image(tmp_path / "stage2-red-2.png", red=True)
+    draw_digit2(red2, 320 + 78, 30 + 384)
+    state = tmp_path / "state.json"
+    run_brain({"ts": 1000.0, "screenshot": str(normal)}, state)
+    run_brain({"ts": 1001.5, "screenshot": str(red2)}, state)
+    # A death/restart returns to the same cyan stage but without the red HUD.
+    # Once that absence is clearly longer than a transient bad frame, the old
+    # finish latch must not carry into the new attempt.
+    run_brain({"ts": 1002.0, "screenshot": str(normal)}, state)
+    actions = run_brain({"ts": 1006.0, "screenshot": str(normal)}, state)
+    assert any("space" in action.get("keys", []) for action in actions)
 
 def test_stale_gap_restarts_stage_memory(tmp_path):
     shot = stage2_image(tmp_path / "stage2.png")
@@ -220,9 +336,8 @@ def test_stale_gap_restarts_stage_memory(tmp_path):
     run_brain({"ts": 1000.0, "screenshot": str(shot)}, state)
     run_brain({"ts": 1000.5, "screenshot": str(shot)}, state)
     actions = run_brain({"ts": 1030.0, "screenshot": str(shot)}, state)
-    move = next(action for action in actions if action["keys"] != ["Return"])
-    assert move["keys"][:2] == ["Right", "Up"]
-    assert "space" not in move["keys"]
+    assert any(action["keys"] == ["space"] and action["hold_ms"] == 15 for action in actions)
+    assert any(action["keys"] == ["Shift_L"] for action in actions)
 
 @pytest.mark.parametrize("raw", ["not json", "", "[]", "null", "{}"])
 def test_bad_input_is_bounded_no_action(raw, tmp_path):

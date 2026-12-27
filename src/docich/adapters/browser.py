@@ -338,6 +338,15 @@ class BrowserAdapter(Adapter):
                 try:
                     process.wait(timeout=max(remaining, 0.0) + 0.5)
                 except TimeoutExpired:
+                    # xdotool incurs a small amount of per-action overhead in
+                    # addition to the nominal sleep grid, and a loaded X server
+                    # can stretch it further.  The process is still bounded;
+                    # leaving it registered and retrying on the next cycle
+                    # preserves input continuity instead of killing an active
+                    # pulse stream merely because it overran the estimate.
+                    # Only a long overrun is treated as a stuck xdotool.
+                    if time.monotonic() - end < 2.0:
+                        return
                     process.kill()
                     process.wait(timeout=1)
                     self.ctx.xkit.keyup(list(reversed(keys)))

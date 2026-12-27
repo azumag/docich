@@ -17,7 +17,9 @@ extra_args = ["--enable-unsafe-swiftshader"]
 enabled = true
 brain = "command"
 command = ["python3", "brains/toire-go/brain.py"]
-interval_ms = 500
+# ソフトウェア描画では約20fpsまで落ち、500msだと赤数字の終端窓を数十cm
+# 見落とす。画面特徴量は固定色走査のみで軽いため、このゲームだけ短周期にする。
+interval_ms = 250
 
 [lifecycle]
 # ブラウザゲームには save/round-boundary waiter がない。コーナー終了時は
