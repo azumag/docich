@@ -13296,6 +13296,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2434-speedrun-no-survey-after-launch",
             "hanjuku-chart-v2435-speedrun-retreat-field-encounter",
             "hanjuku-chart-v2436-speedrun-no-survey-after-won-defense",
+            "hanjuku-chart-v2437-speedrun-shiro-madoushi-melee",
             "hanjuku-chart-v2176-recall-arrival-read",
             "hanjuku-chart-v2175-zero-power-skills",
             "hanjuku-chart-v2159-dark-eggman-melee",

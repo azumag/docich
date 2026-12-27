@@ -301,7 +301,8 @@ CARD_RETRY_COPY_COUNT_WAITS = 4
 # Owner 2026-12-22: ダークエッグマン（敵のゼロ使用卵変種。エッグマンの
 # 技・能力を共有する）も同じく「こうげき」でよい。MONSTER_SKILLS には
 # 載らない卵変種なので enemy_monsters の既知判定でも個別に認める。
-MELEE_ONLY_SUMMONS = frozenset({'ゾンビ', 'ウゴカザル', 'ダークエッグマン'})
+# Owner 2026-12-28: しろまどうし（ケアル/ソーリー）も卵を使わず「こうげき」。
+MELEE_ONLY_SUMMONS = frozenset({'ゾンビ', 'ウゴカザル', 'ダークエッグマン', 'しろまどうし'})
 # Fields read from a real general status page (g1097 marching/camp/fort and
 # g1190 chapter 4 castle frames).  HP + ちんぎん alone also appear on a 砦
 # card and a sortie-confirm panel, so the page needs its battle/egg/hobby
@@ -6032,8 +6033,8 @@ def egg_battle_step(screen: Screen, mem):
     summon is answered with an egg rather than a stall or blind attack.
     This is original pattern ⑥ (own egg when melee is not enough); patterns
     ②④⑤ stay chart-directed. Messages inside it advance with A.
-    A measured ゾンビ summon is the exception: it is met with melee and the
-    egg is kept (owner 2026-11-24, ``MELEE_ONLY_SUMMONS``).
+    A measured melee-only summon is the exception: it is met with melee and
+    the egg is kept (owner 2026-11-24, ``MELEE_ONLY_SUMMONS``).
     """
     # owner 2026-12-16: mirror visible monster HP before every enemy-command
     # early return. The right overlay must not lose the summon state merely
@@ -6231,8 +6232,8 @@ def egg_battle_step(screen: Screen, mem):
         retreat = _hero_retreat_menu(screen, mem, battle)
         if retreat is not None:
             return retreat
-    # Owner 2026-11-24: 相手がゾンビなら卵を使わず白兵で対処する。HP比や
-    # 経験則より優先するが、実画面で敵召喚獣が1体だけ読めて名前が一致した
+    # Owner 2026-11-24: melee-only の敵召喚獣なら卵を使わず白兵で対処する。
+    # HP比や経験則より優先するが、実画面で敵召喚獣が1体だけ読めて名前が一致した
     # ときだけ適用する (未知・複数・未読の敵へは広げない)。
     melee_only = (len(enemy_rows) == len(enemy_monsters) == 1
                   and enemy_monsters[0].name in MELEE_ONLY_SUMMONS)
