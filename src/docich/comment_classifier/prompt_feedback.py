@@ -29,10 +29,14 @@ _PROMPT_CHANGE_ACTION = (
     rf"(?:を)?希望(?:します|です)?{_ACTION_END})"
 )
 PROMPT_CHANGE_REQUEST = re.compile(
-    rf"(?:プロンプト[^\n。]{{0,80}}{_PROMPT_CHANGE_ACTION}|"
-    rf"{_PROMPT_CHANGE_ACTION}[^\n。]{{0,80}}プロンプト)",
+    # A clause break separates the prompt mention from another object's edit
+    # request (for example, keeping the prompt unchanged while changing reply
+    # wording). Do not let the loose Japanese association span that boundary.
+    rf"(?:プロンプト[^\n。、，,]{{0,80}}{_PROMPT_CHANGE_ACTION}|"
+    rf"{_PROMPT_CHANGE_ACTION}[^\n。、，,]{{0,80}}プロンプト)",
     re.IGNORECASE,
 )
+_ACTION_IN_TEXT = re.compile(_PROMPT_CHANGE_ACTION, re.IGNORECASE)
 _QUOTED_PROMPT_PAYLOAD = re.compile(
     r"(?:(?:定型文|文言|返答例|テンプレート)として)?"
     r"(?:「[^」\n]{0,120}」|『[^』\n]{0,120}』)と"
@@ -90,6 +94,7 @@ def _strip_nonobject_quotes(text: str) -> str:
             "プロンプト" in inner
             and len(inner) <= 40
             and not any(mark in inner for mark in "。！？!?")
+            and not _ACTION_IN_TEXT.search(inner)
             and following in "をがはのも"
         )
         if is_object:

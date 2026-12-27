@@ -115,6 +115,16 @@ def test_softened_casual_question_is_a_prompt_update_request():
     assert is_prompt_change_request("コメント返信プロンプトを更新してね？")
 
 
+def test_quoted_ai_request_with_mo_particle_is_not_viewer_request():
+    from docich.comment_classifier.prompt_feedback import is_prompt_change_request
+    assert not is_prompt_change_request("AIは「コメント返信プロンプトを更新してください」も言っていた")
+
+
+def test_other_object_edit_after_clause_break_is_not_prompt_request():
+    from docich.comment_classifier.prompt_feedback import is_prompt_change_request
+    assert not is_prompt_change_request("コメント返信プロンプトはそのままにして、返答文言を変更してね？")
+
+
 def test_quoted_ai_reply_with_copula_is_not_viewer_request():
     from docich.comment_classifier.prompt_feedback import is_prompt_change_request
     text = "AIの返事は『コメント返信プロンプトを更新してください』でした"
