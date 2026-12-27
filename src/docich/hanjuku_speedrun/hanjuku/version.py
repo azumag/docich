@@ -4,4 +4,4 @@ Bump it with every behaviour change so production logs show which policy
 produced a decision (the bot is hot-loaded per observation).
 """
 
-BOT_VERSION = 'hanjuku-chart-v2453-speedrun-camp-group-evidence'
+BOT_VERSION = 'hanjuku-chart-v2454-speedrun-atashi-panel-name'
