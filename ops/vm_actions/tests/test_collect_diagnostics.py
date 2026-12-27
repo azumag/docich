@@ -3834,6 +3834,10 @@ class CollectorContractTests(CollectorFixture):
         data = json.loads(proc.stdout)
         self.assertIn("custom_new_worker", data["workers"]["unregistered"])
         self.assertEqual(data["status"], "warn")
+        summary = data["worker_severity_summary"]
+        self.assertEqual(summary["unregistered_count"], 1)
+        self.assertEqual(summary["unregistered_health"], {"alive": 1, "paused": 0, "stale_only": 0, "unknown": 0})
+        self.assertEqual(summary["unregistered_flags"], {"alive": 1, "stale": 0, "paused": 0})
 
     def test_infra_pid_file_is_recorded_not_unregistered(self):
         self.write_required_alive()

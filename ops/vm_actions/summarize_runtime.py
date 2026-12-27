@@ -310,6 +310,7 @@ def summarize(data):
         detached_claim_promoted = True
 
     workers = data.get("workers") or {}
+    worker_severity_summary = data.get("worker_severity_summary") or {}
     queues = data.get("queues") or {}
     ai = data.get("ai") or {}
     improvement = data.get("improvement") or {}
@@ -387,6 +388,13 @@ def summarize(data):
         and isinstance(bundle_storage.get("unreferenced_bytes"), int)
         and not isinstance(bundle_storage.get("unreferenced_bytes"), bool)
     )
+    unregistered_names = workers.get("unregistered")
+    unregistered_total = _nlist(workers, 'unregistered')
+    if not isinstance(unregistered_names, list):
+        unregistered_total = max(
+            unregistered_total,
+            _integer(worker_severity_summary, 'unregistered_count'),
+        )
     parts = [
         f"required_down={_nlist(workers, 'required_down')}",
         f"required_stale={_nlist(workers, 'required_stale')}",
@@ -394,7 +402,7 @@ def summarize(data):
         f"duplicates={_nlist(workers, 'duplicates')}",
         f"zombies={_nlist(workers, 'zombies')}",
         f"stale_pid_files={_nlist(workers, 'stale_pid_files')}",
-        f"unregistered={_nlist(workers, 'unregistered')}",
+        f"unregistered={unregistered_total}",
         f"stale_locks={_integer(queues, 'stale_locks')}",
     ]
     parts.extend(f"stale_lock_{lane}={stale_lock_counts[lane]}" for lane in STALE_LOCK_LANES)
