@@ -677,8 +677,8 @@ def _egg_recheck(mem):
 def _refresh_egg_priority(mem, shop, header):
     """Keep recoverable eggs first; a known skip must not starve the army."""
     if shop.get('rta'):
-        # The chart's month plan is final: recovery and hiring spent the
-        # 100-200G the boss cards needed (2 of 4 trials, 2026-12-23).
+        # The chart keeps recovery out of the pre-merchant priority path; the
+        # month flow checks it from the post-merchant remainder instead.
         return
     if refresh_soldier_egg_deferral(mem, shop, header):
         return
@@ -733,8 +733,8 @@ def _prepare_recruit_egg_check(mem, shop, gold):
     on adoption of this guard; an unverified payment is never retried.
     """
     if shop.get('rta'):
-        # The chart's month plan is final: recovery and hiring spent the
-        # 100-200G the boss cards needed (2 of 4 trials, 2026-12-23).
+        # Recruitment is chart-planned; a separately planned recovery waits for
+        # the post-merchant remainder instead of taking the boss-card budget.
         return
     if (shop.get('recruit') not in ('pending', 'check')
             or shop.get('egg') in ('done', 'not_needed')
@@ -1459,8 +1459,8 @@ def _prioritise_recruit(mem, shop, gold):
     the existing egg reserves are kept; unconfirmed deaths are not used.
     """
     if shop.get('rta'):
-        # The chart's month plan is final: recovery and hiring spent the
-        # 100-200G the boss cards needed (2 of 4 trials, 2026-12-23).
+        # The chart's recruit/card order is final; post-merchant egg recovery
+        # is owned by the month flow, not this cash reprioritisation.
         return
     # Hot-loaded fixes must also revive a cash hold recorded by the old
     # partial-roster gate earlier in the *same* month. Only revive when the

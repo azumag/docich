@@ -1488,9 +1488,23 @@ def _month_extra(screen, mem, shop, *, recruit_only=False, egg_only=False):
     if not _stop_unneeded_recruit(mem, shop):
         _stop_uneconomic_recruit(mem, shop)
     _prepare_recruit_egg_check(mem, shop, gold)
+    if shop.get('rta') and shop.get('merchant_done'):
+        targets = _egg_recovery_targets(mem)
+        if targets and shop.get('egg') in (None, 'pending', 'check'):
+            if shop.get('egg') is None:
+                _record(mem, 'rta_egg_recover_planned', month=shop.get('key'),
+                        observed_metric={'targets': targets, 'gold': gold},
+                        reason='チャート月一の商人・兵士の後の残金で、消耗した卵の回復を行う')
+            shop['egg'] = 'check'
+            shop['egg_cost'] = _egg_measured_cost(mem)
+        elif not targets and shop.get('egg') in ('pending', 'check'):
+            shop['egg'] = 'not_needed'
+            shop['egg_cost'] = 0
     for sub, label, cost in (('egg', 'たまごのかいふく', shop.get('reserve') or EGG_RECOVER_COST),
                              ('recruit', 'しょうぐんぼしゅう', RECRUIT_COST)):
         if (recruit_only and sub != 'recruit') or (egg_only and sub != 'egg'):
+            continue
+        if sub == 'egg' and shop.get('rta') and not shop.get('merchant_done'):
             continue
         if sub == 'egg' and (shop.get('egg_priority') or shop.get('egg_before_recruit')):
             # Before the refill the screen's own quote is the only exact

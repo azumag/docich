@@ -392,10 +392,13 @@ def month_plan(mem, key, gold):
         return None
     from docich.hanjuku_speedrun.hanjuku.strategy.economy import KNOWN_PRICES, SOLDIER_CAP
     from docich.hanjuku_speedrun.hanjuku.strategy.economy import RECRUIT_HIRE_CASH, RECRUIT_MINIMUM_GOLD
+    from docich.hanjuku_speedrun.hanjuku.strategy.economy import _egg_measured_cost, _egg_recovery_targets
     # Owner 2026-12-24: a short army hires before the boss cards and soldiers.
     generals = known_generals(mem)
     hire = (0 < generals < param(mem, 'full_army', FULL_ARMY)
             and gold >= RECRUIT_MINIMUM_GOLD)
+    egg_targets = _egg_recovery_targets(mem)
+    egg_recover = bool(egg_targets) and not hire
     stock, items = _stock(mem), []
     left = max(0, gold - RECRUIT_HIRE_CASH) if hire else gold
     for card, count in want['cards']:
@@ -412,13 +415,18 @@ def month_plan(mem, key, gold):
             left -= need * KNOWN_PRICES[card]
     soldiers = max(0, min(want['soldiers'], SOLDIER_CAP, left))
     _record(mem, 'month_plan', month=key, gold=gold, strategy_variant='rta_chart',
-            observed_metric={'generals': generals},
-            plan={'cards': [list(row) for row in items], 'soldiers': soldiers, 'recruit': hire},
+            observed_metric={'generals': generals, 'egg_targets': egg_targets},
+            plan={'cards': [list(row) for row in items], 'soldiers': soldiers,
+                  'recruit': hire, 'egg_recover': egg_recover},
             reason='チャートの資金計画: 将軍が足りないため募集費を先に確保し、残りで札と兵士を買う' if hire
-            else 'チャートの資金計画: ボス用の札を先に確保し、残りを兵士に回して月一を短く終える')
+            else ('チャートの資金計画: ボス用の札を先に確保し、残りを兵士と消耗卵の回復に回す'
+                  if egg_recover else
+                  'チャートの資金計画: ボス用の札を先に確保し、残りを兵士に回して月一を短く終える'))
     return {'key': key, 'items': items, 'soldiers': soldiers, 'soldiers_done': soldiers == 0,
             'merchant_done': not items, 'variant': 'rta_chart', 'gold_start': gold, 'rta': True,
-            'reserve': 0, 'egg': 'not_needed' if hire else None, 'recruit': 'check' if hire else None,
+            'reserve': 0, 'egg': 'not_needed' if hire else ('check' if egg_recover else None),
+            'egg_cost': _egg_measured_cost(mem) if egg_recover else 0,
+            'recruit': 'check' if hire else None,
             'rta_recruit': hire, 'recruit_priority': hire, 'recruit_measured_budget': hire, 'chikujou': 'skipped',
             'chikujou_last_eval': {'month': key, 'gold': gold, 'reserve': 0, 'affordable': False,
                                    'reason': 'rta_chart'},
