@@ -180,7 +180,7 @@ def test_a_chapter_nine_arrival_receipt_is_not_reminted_inside_the_probe_cooldow
 
 def test_the_boss_is_marched_on_from_the_gates_and_the_others_move_up_to_them():
     # Of 23 marches from ユージア and 13 from バビラリー on the sixth boss none
-    # arrived; all nine from オケアナ did (2026-12-24).
+    # arrived; all nine from オケアナ did (2026-12-24). Home marches too (2026-12-28).
     garrison = {'アルマムーン': ['ゼウス', 'ココット'], 'ユージア': ['マサラ', 'ディアナ'],
                 'オケアナ': ['ヘルメス', 'アポロン'], 'カバルッサ': ['シェーブル'], 'セレーネ': ['クレソン']}
     mem = memory(chapter=6, captured=[c for c in garrison if c != 'アルマムーン'], rta_boss_open=6, rta_shopped=6,
@@ -188,27 +188,53 @@ def test_the_boss_is_marched_on_from_the_gates_and_the_others_move_up_to_them():
     far = {'step': 'm', 'general': 'ディアナ', 'source': 'ユージア', 'target': 'ボス', 'purpose': 'attack',
            'cards': [], 'after': None, 'note': ''}
     orders = list(rta_chart.arrange(mem, {'far': far}, request(garrison, chapter=6)).values())
-    assert {o['source'] for o in orders if o['target'] == 'ボス'} == {'オケアナ'}
+    assert {o['source'] for o in orders if o['target'] == 'ボス'} == {'アルマムーン', 'オケアナ', 'セレーネ'}
     moves = {(o['source'], o['target']) for o in orders if o['purpose'] == 'move'}
-    assert {('アルマムーン', 'カバルッサ'), ('ユージア', 'セレーネ')} <= moves
-    # Every gate lost: the other castles try as before.
+    assert ('ユージア', 'セレーネ') in moves and not any(source == 'アルマムーン' for source, _ in moves)
+    # The gates on their way lost: the other castles walk home, which is one too.
     lost = {c: names for c, names in garrison.items() if c not in ('オケアナ', 'セレーネ')}
     mem = {**mem, 'captured': [c for c in lost if c != 'アルマムーン']}
     orders = list(rta_chart.arrange(mem, {'far': far}, request(lost, chapter=6)).values())
-    assert {o['source'] for o in orders if o['target'] == 'ボス'} == {'カバルッサ'}
-    assert not any(o['purpose'] == 'move' for o in orders)
+    assert {o['source'] for o in orders if o['target'] == 'ボス'} == {'アルマムーン'}
+    assert ('カバルッサ', 'アルマムーン') in {(o['source'], o['target']) for o in orders if o['purpose'] == 'move'}
+
+
+@pytest.mark.parametrize('count', (18, 7))
+def test_the_sixth_boss_is_marched_on_straight_from_home(count):
+    # g1906 2026-12-28 07:08: デュオニソス, キール, マカデミア and バジル were walked
+    # from home to カバルッサ and on to オケアナ with the boss castle open.
+    home = 'アルマムーン'
+    names = ['デュオニソス', 'キール', 'マカデミア', 'バジル']
+    garrison = {c: [] for c in chart.castles(6) if not chart.is_boss_castle(c)}
+    garrison[home] = ['どうし', *names]
+    identity = {'game': 'hanjuku-speedrun', 'generation': 1906, 'lease_id': 'x', 'runtime_id': 'g1906'}
+    mem = memory(chapter=6, month='4-2', _run_identity=identity, captured=[c for c in garrison if c != home],
+                 rta_boss_open=6, rta_shopped=6,
+                 country_general_count={'count': count, 'identity': identity, 'scope': [6, '4-2']})
+    assert rta_chart.known_generals(mem) == count
+    with chart.map_context(mem):
+        left, sent = list(names), []
+        while left:     # the plan is made again after every departure
+            orders = [o for o in rta_chart.arrange(
+                mem, {}, request({**garrison, home: ['どうし', *left]}, chapter=6)).values() if o['source'] == home]
+            assert orders and {(o['target'], o['purpose']) for o in orders} == {('ボス', 'attack')}
+            if count >= rta_chart.WAVE_ARMY:
+                assert len(orders) == len(left)
+            sent.append(orders[0]['general'])
+            left.remove(orders[0]['general'])
+    assert sorted(sent) == sorted(names)
 
 
 def test_everybody_spare_moves_up_and_a_dropped_home_list_is_read_again():
     # g1841 2026-12-24 23:21: eleven generals at home, one order to move up.
     home = 'アルマムーン'
-    garrison = {home: ['どうし', 'ゼウス', 'ココット', 'マサラ', 'ディアナ'], 'カバルッサ': ['シェーブル'],
+    garrison = {home: ['どうし'], 'カバルッサ': ['シェーブル', 'ゼウス', 'ココット', 'マサラ', 'ディアナ'],
                 'オケアナ': ['ヘルメス']}
     mem = memory(chapter=6, captured=['カバルッサ', 'オケアナ'], rta_boss_open=6, rta_shopped=6,
                  country_general_count={'count': 7})
     orders = rta_chart.arrange(mem, {}, request(garrison, chapter=6)).values()
-    moved = [o['general'] for o in orders if (o['source'], o['target']) == (home, 'カバルッサ')]
-    assert sorted(moved) == sorted(['ゼウス', 'ココット', 'マサラ', 'ディアナ'])
+    moved = [o['general'] for o in orders if (o['source'], o['target']) == ('カバルッサ', 'オケアナ')]
+    assert {'ゼウス', 'ココット', 'マサラ', 'ディアナ'} <= set(moved)
     known = {**mem, 'tick': 5000, 'country_general_count': {'count': 14}, 'rta_month_done_tick': 4000}
     world = {'garrison': dict(garrison), 'garrison_tick': {home: 4900}}
     assert rta_chart.hidden_army({**known, 'world': world}) is None
