@@ -911,6 +911,16 @@ def step(screen, mem, frame):
         # the active sortie, and the pursuit only starts from the field map.
         if (kind != 'map' or _plan_region(mem).get('active') or busy):
             return None
+        # An overdue card census waits for exactly this field; a pursuit
+        # re-queued every chase cycle starved it past the month bound in
+        # g1874 ch9 (card_census_overdue at 8-1, booked 7-11).  Yield it:
+        # the general keeps marching to its last aim while the ledger is
+        # re-read, and the next chase cycle still re-aims it.  Checked before
+        # the stale-wave resume so no fresh-cell restart is recorded while
+        # the field is yielded.
+        from docich.hanjuku_speedrun.hanjuku.flows import card_census as _card_census
+        if _card_census.overdue_waiting(mem):
+            return None
         # #4558: don't gate on a fresh boss cell here — the pursuit's own
         # SELECT whole-map jump re-measures it (_apply_skull_boss). Requiring
         # a fresh cell made a stale/expired reading self-reinforcing: no
@@ -935,14 +945,6 @@ def step(screen, mem, frame):
         mem.pop('boss_wave_stale_noted', None)
         pick = _candidate(mem)
         if pick is None:
-            return None
-        # An overdue card census waits for exactly this field; a pursuit
-        # re-queued every chase cycle starved it past the month bound in
-        # g1874 ch9 (card_census_overdue at 8-1, booked 7-11).  Yield it:
-        # the general keeps marching to its last aim while the ledger is
-        # re-read, and the next chase cycle still re-aims it.
-        from docich.hanjuku_speedrun.hanjuku.flows import card_census as _card_census
-        if _card_census.overdue_waiting(mem):
             return None
         now = int(mem.get('tick') or 0)
         last = _flow(mem).get('boss_pursuit_start_tick')

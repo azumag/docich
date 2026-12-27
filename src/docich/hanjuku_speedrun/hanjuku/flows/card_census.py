@@ -207,6 +207,12 @@ def overdue_waiting(mem):
     due = booking.due(mem)
     if not isinstance(due, dict) or due.get('overdue') is not True:
         return False
+    if not mem.get('chapter'):
+        return False
+    if (due.get('reason') == 'unknown_priority_stock'
+            and booking.ledger_satisfied(mem)):
+        # start_step would clear the reservation without reading; nothing waits.
+        return False
     if (_flow(mem).get('card_census') or _disabled(mem)
             or _aborted_this_month(mem)
             or _flow(mem).get('card_census_rearm_hold') == mem.get('month')):

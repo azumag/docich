@@ -210,21 +210,24 @@ def install() -> None:
         return
     _orders._equivalent_sortie_guard_installed = True
 
-    original_ready = _orders._ready
+    original_ready_gate = _orders._ready_gate
     original_hold = _deploy._hold_guarded_sortie
     original_cancelled = _orders._record_sortie_cancelled_observed
     original_rollback = _map._rollback_unverified_launch
     original_probe = _map._probe_launch_markers
 
-    def ready(order, mem):
+    def ready_gate(order, mem):
         # A logical sortie whose selection keeps failing is held for a bounded
         # backoff before it may run again. A changed world fingerprint alone is
         # not enough while that wait is still running: both must clear.
         if _deploy._general_select_backoff_active(order, mem):
-            return False
+            return 'general_select_backoff'
         if _equivalent_cancel_suppressed(order, mem):
-            return False
-        return original_ready(order, mem)
+            return 'equivalent_cancel_suppressed'
+        return original_ready_gate(order, mem)
+
+    def ready(order, mem):
+        return ready_gate(order, mem) is None
 
     def hold(mem, order, decision, reason, observed):
         actions = original_hold(mem, order, decision, reason, observed)
@@ -278,6 +281,7 @@ def install() -> None:
         return result
 
     _orders._ready = ready
+    _orders._ready_gate = ready_gate
     _replan._ready = ready
     _map._ready = ready
     _deploy._hold_guarded_sortie = hold
