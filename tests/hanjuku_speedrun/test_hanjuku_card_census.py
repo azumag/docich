@@ -573,9 +573,21 @@ def test_a_probe_without_a_live_sortie_does_not_block_the_census():
     census_flow.wait_step(map_screen(), fresh_blind)
     waits = [r for r in fresh_blind['_records'] if r['decision'] == 'card_census_wait']
     assert waits and waits[0]['observed_metric']['blockers'] == ['launch_probe']
+    # The last in-window observation still blocks; the exact boundary is residue.
+    edge = residue_mem(probe_extra={'blind': True, 'blind_tick': 964}, with_sortie=True)
+    assert 1163 - 964 == 199
+    assert census_flow.start_step(map_screen(), edge) is None
+    assert census_flow.start_step(
+        map_screen(), residue_mem(probe_extra={'blind': True, 'blind_tick': 963}, with_sortie=True)) == [pad('x')]
     # Once that bounded wait is over the probe is passive residue again.
     assert census_flow.start_step(
         map_screen(), residue_mem(probe_extra={'blind': True, 'blind_tick': 900}, with_sortie=True)) == [pad('x')]
+    # A future timestamp left by a tick reset is stale evidence, not a permanent block.
+    assert census_flow.start_step(
+        map_screen(), residue_mem(probe_extra={'blind': True, 'blind_tick': 1200}, with_sortie=True)) == [pad('x')]
+    # Hot-loaded probes from before blind_tick existed fall back to their launch tick.
+    assert census_flow.start_step(
+        map_screen(), residue_mem(probe_extra={'blind': True, 'tick': 900}, with_sortie=True)) == [pad('x')]
     # Roster wait expired: the launch is no longer being committed.
     assert census_flow.start_step(
         map_screen(), residue_mem(probe_extra={'roster_wait_expired': True}, with_sortie=True)) == [pad('x')]

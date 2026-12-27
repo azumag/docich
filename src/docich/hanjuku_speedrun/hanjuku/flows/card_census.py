@@ -133,7 +133,7 @@ def _launch_probe_busy(mem, probes) -> bool:
             if type(since) is not int:
                 since = probe.get('tick')
             if (type(since) is not int or type(now) is not int
-                    or now - since >= LAUNCH_PROBE_ROSTER_TICKS):
+                    or not 0 <= now - since < LAUNCH_PROBE_ROSTER_TICKS):
                 continue
         if _launch_probe_matches_live_sortie(probe, sorties.get(step)):
             return True
