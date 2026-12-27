@@ -21,7 +21,7 @@ HELD = [('イッテツーン', 8), ('ダイチスイム', 1), ('ブラッキー'
         ('クースカン', 4), ('ミックミー', 19), ('ころぼぐんだん', 2), ('バグストーム', 4)]
 A, DOWN, UP, B = (policy.pad(name) for name in ('a', 'down', 'up', 'b'))
 GAP = {'type': 'wait', 'ms': deploy.CARD_PICK_RELEASE_MS}
-MICKMEE = ('ミックミー',) * 3
+THREE = ('グリンボー',) * 3       # ID 5 each: the enemy-egg limit (47) does not cut the kit
 
 
 @pytest.fixture(autouse=True)
@@ -102,40 +102,40 @@ def test_the_last_page_on_the_live_screen_needs_no_more_downs(monkeypatch):
 
 
 def test_three_copies_are_one_input_with_exactly_three_a(monkeypatch):
-    _, mem = _memory(monkeypatch, MICKMEE)
+    _, mem = _memory(monkeypatch, THREE)
     panel = Panel()
-    panel.cursor, panel.top = 6, 3
+    panel.cursor = 3
     actions = policy.deploy_step(panel.screen(), mem)
     assert actions == [A, GAP, A, GAP, A]
-    assert panel.press(actions) and panel.taken == list(MICKMEE)
-    assert mem['picked'] == list(MICKMEE) and mem['card_stock']['ミックミー'] == 16
+    assert panel.press(actions) and panel.taken == list(THREE)
+    assert mem['picked'] == list(THREE) and mem['card_stock']['グリンボー'] == 18
 
 
 @pytest.mark.parametrize('stock, left, count', [(2, 3, 2), (19, 2, 2), (19, 1, 1)])
 def test_a_batch_stays_within_the_stock_and_the_free_slots(monkeypatch, stock, left, count):
-    _, mem = _memory(monkeypatch, MICKMEE)
-    panel = Panel([('ミックミー', stock)])
+    _, mem = _memory(monkeypatch, THREE)
+    panel = Panel([('グリンボー', stock)])
     panel.left = left
     assert policy.deploy_step(panel.screen(), mem).count(A) == count
 
 
 def test_a_copy_the_game_did_not_take_is_picked_again(monkeypatch):
-    _, mem = _memory(monkeypatch, MICKMEE)
+    _, mem = _memory(monkeypatch, THREE)
     panel = Panel(lost=1)
-    panel.cursor, panel.top = 6, 3
+    panel.cursor = 3
     assert _looks(panel, mem) == 3              # batch, one more reading, the missing copy
-    assert panel.taken == list(MICKMEE) == mem['picked'] and not panel.closed
+    assert panel.taken == list(THREE) == mem['picked'] and not panel.closed
     assert 'card_pick_short' in [r['decision'] for r in mem['_records']]
 
 
 def test_a_panel_not_redrawn_after_a_batch_is_not_ledger_drift(monkeypatch):
-    _, mem = _memory(monkeypatch, MICKMEE)
+    _, mem = _memory(monkeypatch, THREE)
     panel = Panel()
-    panel.cursor, panel.top = 6, 3
+    panel.cursor = 3
     before = panel.screen()
     assert policy.deploy_step(before, mem).count(A) == 3
     assert policy.deploy_step(before, mem) == []
-    assert mem['card_stock']['ミックミー'] == 16 and mem['picked'] == list(MICKMEE)
+    assert mem['card_stock']['グリンボー'] == 18 and mem['picked'] == list(THREE)
     assert 'ledger_drift' not in [r['decision'] for r in mem['_records']]
 
 
