@@ -230,9 +230,10 @@ class NewCornerProgramViewAdapter(ProgramViewAdapter):
         full_width = int(getattr(display, "width", 0) or 0)
         full_height = int(getattr(display, "height", 0) or 0)
         if self.fullscreen_display and full_width > 0 and full_height > 0:
-            # 見聞(kenbun)の各トピックは配信ネイティブの情報画面として、
-            # 全画面寸法が既知の環境ではステータス枠ごと配信フレームを占有する
-            # (2026-12-23 オーナー指示)。寸法が無い環境は従来の viewport へ
+            # 見聞(kenbun)の各トピック（2026-12-23）と AI文明観察
+            # （2026-12-27）は配信ネイティブの情報画面として、全画面寸法が
+            # 既知の環境ではステータス枠ごと配信フレームを占有する
+            # （オーナー指示）。寸法が無い環境は従来の viewport へ
             # fallback する。
             present_x, present_y = 0, 0
             present_width, present_height = full_width, full_height
@@ -375,6 +376,7 @@ def make_new_corner_view_adapter(g, spec: RuntimeSpec):
     _corner_id_for(spec.game)
     # Generic new-corner views are the kenbun topics in production. Their
     # parent corner owns the full broadcast frame (2026-12-23 owner request).
-    # research-paper and ai-civilization-observer use their own subclasses and
-    # keep the default viewport display.
+    # ai-civilization-observer uses its own fullscreen subclass (2026-12-27
+    # owner request); research-paper uses its own subclass and keeps the
+    # default viewport display.
     return NewCornerProgramViewAdapter(g, spec, fullscreen_display=True)

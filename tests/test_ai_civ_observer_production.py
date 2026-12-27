@@ -212,11 +212,40 @@ def test_coordinator_routes_ai_civ_view_to_custom_adapter_before_generic(tmp_pat
     assert len(set(PORTS.values())) == len(PORTS)
 
 
-def test_ai_civ_viewer_keeps_the_game_viewport(tmp_path, monkeypatch):
+def test_ai_civ_viewer_owns_the_full_display_when_known(tmp_path, monkeypatch):
+    """AI文明観察は全画面寸法が既知なら配信フレーム全体を占有する。
+
+    2026-12-27 オーナー指示 — 見聞・天気等の配信ネイティブ情報画面と
+    同じ扱いで、コーナー中だけステータス枠・通知枠を覆う。
+    """
     from docich.adapters import program
 
     monkeypatch.setattr(program, "_browser_bin", lambda: "/usr/bin/chromium")
     g = _global(tmp_path)
+    g.display.width = 1280
+    g.display.height = 720
+    g.display.viewport_x = 0
+    g.display.viewport_y = 90
+    g.display.viewport_width = 960
+    g.display.viewport_height = 540
+
+    viewer = make_coordinator_adapter(g, _spec(tmp_path))._viewer_command()
+
+    assert viewer[viewer.index("--x") + 1] == "0"
+    assert viewer[viewer.index("--y") + 1] == "0"
+    assert viewer[viewer.index("--width") + 1] == "1280"
+    assert viewer[viewer.index("--height") + 1] == "720"
+    assert "--window-size=1280,720" in viewer
+
+
+def test_ai_civ_viewer_falls_back_to_the_game_viewport(tmp_path, monkeypatch):
+    """display.width/height が無い環境では従来の viewport 提示を維持する。"""
+    from docich.adapters import program
+
+    monkeypatch.setattr(program, "_browser_bin", lambda: "/usr/bin/chromium")
+    g = _global(tmp_path)
+    g.display.width = 0
+    g.display.height = 0
     g.display.viewport_x = 0
     g.display.viewport_y = 90
     g.display.viewport_width = 960
@@ -317,7 +346,7 @@ def test_preflight_uses_passive_snapshot_and_writes_contract_payload(tmp_path, m
     )
     assert record["observation"]["individualSpotlights"] == [
         "視聴者指定: !civ focus <個体/地域>（解除 !civ clear）",
-        "agent-1（1観測、faction-a）",
+        "★ 今日の主役: agent-1（1観測、faction-a）",
         "agent-4（1観測、faction-a）",
         "agent-3（1観測、faction-a）",
     ]
@@ -490,6 +519,8 @@ def test_previous_record_filters_events_and_marks_introduced_events_pending(tmp_
     assert pending["persist"] is True
     assert set(pending["record"]["seenEventIds"]) == {"evt-1", "evt-2"}
     assert [entry["tick"] for entry in pending["record"]["metricsHistory"]] == [30, 42]
+    assert pending["record"]["episodeNumber"] == 2
+    assert payload["record"]["observation"]["title"].startswith("AI文明観察日記 第2回『")
     assert {
         key: pending["record"]["metricsHistory"][-1][key]
         for key in ("agentConversationEvents", "tradeCompletedEvents", "tradeFailedEvents")
@@ -1052,7 +1083,7 @@ def test_record_payload_places_the_flow_trend_in_current_metrics():
     ]
     assert payload["observation"]["individualSpotlights"] == [
         "視聴者指定: !civ focus <個体/地域>（解除 !civ clear）",
-        "Azure 35（2観測、若、世代2、azure）",
+        "★ 今日の主役: Azure 35（2観測、若、世代2、azure）",
         "Azure 9（1観測、現在は観測外）",
         "Azure 35系（子3体、最大世代2、2観測）",
         "Azure 9系（最後は子2体、現在は観測内で子孫不明）",
@@ -2020,7 +2051,7 @@ def test_cross_region_movement_evidence_reaches_second_observation_topics(tmp_pa
     second = AiCivObserverProgramViewAdapter(g, spec)
     payload = second.write_session_payload()
 
-    assert "隣接地域との個体集合一致から、流入1・流出1の移住が示唆される（cross_region_migration）" in payload["record"]["observation"]["topics"]
+    assert "◆移住 隣接地域との個体集合一致から、流入1・流出1の移住が示唆される" in payload["record"]["observation"]["topics"]
     stored_pending = json.loads(pending_path(g.state_dir).read_text(encoding="utf-8"))
     history = stored_pending["record"]["haloPopulationHistory"][0]["points"]
     assert [(point["tick"], point["populationLiving"]) for point in history] == [
@@ -2524,6 +2555,11 @@ def _speech_draft():
         "regionId": "garden-1",
         "tick": 42,
         "previousTick": 40,
+        "episodeNumber": 30,
+        "previousEpisode": [
+            "前回の観測（tick 40）: 人口 10 体",
+            "◆完成 新しい住居の建設が完了した",
+        ],
         "populationDelta": 2,
         "births": 2,
         "deaths": 0,
@@ -2597,11 +2633,12 @@ def test_observer_frame_narrations_are_speakable_japanese(tmp_path):
         assert len(observation[key]) <= 500
 
     frames = progress_frames(record, CORNER_ID)
-    assert len(frames) == 16
+    assert len(frames) == 17
     for frame in frames:
         speech = frame_narration_text(frame)
         assert speech, frame["key"]
         assert len(speech) <= 180
+        assert "◆" not in speech and "★" not in speech, frame["key"]
         for raw in ("▁", "▂", "▃", "→", "tick ", "census", "positive", "depleted",
                     "resource_depleted", "construction_completed",
                     "garden-1", "agent id", "simulation:"):
@@ -2616,6 +2653,8 @@ def test_observer_frame_narrations_are_speakable_japanese(tmp_path):
     assert "観測条件の答え合わせ" in speech_by_key["predictionReview"]
     assert "プラス2" in speech_by_key["weeklySummary"]
     assert "この地域の人口推移" in speech_by_key["nextFocus"]
+    assert "完成、新しい住居の建設が完了した" in speech_by_key["previousEpisode"]
+    assert record["observation"]["title"] == "AI文明観察日記 第30回『資源の試練』"
     assert speech_by_key["end"] == "AI文明観察日記を終わります。次回もこの世界の変化を定点観測します"
 
     payload_path = tmp_path / "new-corner.json"
@@ -2625,6 +2664,73 @@ def test_observer_frame_narrations_are_speakable_japanese(tmp_path):
     )
     loaded = load_payload(payload_path)
     assert all(frame.get("narration") for frame in loaded["frames"])
+
+
+def test_previous_episode_lines_rejects_malformed_legacy_shapes():
+    import docich.adapters.ai_civ_observer_program as program
+
+    assert program._previous_episode_lines(None) == [
+        "初回の観測 — これが第一回です。今回の記録が次回のあらすじになります。"
+    ]
+    assert program._previous_episode_lines({"journal": []}) == [
+        "前回の観測記録にあらすじ用のジャーナルがありません。"
+    ]
+    malformed = {
+        "journal": [
+            {"tick": "bad", "populationLiving": None, "topics": {"not": "a list"}}
+        ]
+    }
+    assert program._previous_episode_lines(malformed) == [
+        "前回の観測",
+        "前回は紹介すべき変化なし。",
+    ]
+    weird_topics = {
+        "journal": [
+            {
+                "tick": 40,
+                "populationLiving": 10,
+                "topics": [
+                    {"kind": ["unhashable"], "title": "   "},
+                    {"kind": {"also": "unhashable"}, "title": " 見出し  "},
+                ],
+            }
+        ]
+    }
+    assert program._previous_episode_lines(weird_topics) == [
+        "前回の観測（tick 40）: 人口 10 体",
+        "◆出来事 見出し",
+    ]
+    negative_counts = {
+        "journal": [
+            {
+                "tick": 40,
+                "populationLiving": 10,
+                "births": -1,
+                "deaths": 2,
+                "topics": [],
+            }
+        ]
+    }
+    assert program._previous_episode_lines(negative_counts) == [
+        "前回の観測（tick 40）: 人口 10 体",
+        "前回は紹介すべき変化なし。",
+    ]
+    assert program._speech_clean("◆完成 新しい住居の建設が完了した") == "完成、新しい住居の建設が完了した"
+
+
+def test_episode_number_advances_monotonically_past_history_cap():
+    import docich.adapters.ai_civ_observer_program as program
+
+    assert program._next_episode_number(None, {"tick": 1}) == 1
+    legacy = {
+        "tick": 50,
+        "metricsHistory": [{"tick": index} for index in range(24)],
+        "journal": [{"tick": index} for index in range(24)],
+    }
+    assert program._next_episode_number(legacy, {"tick": 51}) == 25
+    saved = {"tick": 51, "episodeNumber": 25}
+    assert program._next_episode_number(saved, {"tick": 51}) == 25
+    assert program._next_episode_number(saved, {"tick": 52}) == 26
 
 
 def test_observer_frame_narrations_prefer_llm_text_for_narrative_sections():

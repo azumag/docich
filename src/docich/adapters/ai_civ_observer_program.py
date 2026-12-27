@@ -160,10 +160,140 @@ def _material_item(response) -> dict:
     }
 
 
+# 「文明新報」— 出来事を種別バッジつきの見出しにする（生の kind は表示しない）。
+_HEADLINE_BADGES = {
+    "births": "◆誕生", "deaths": "◆訃報", "population_delta": "◆人口",
+    "cross_region_migration": "◆移住", "halo_population_shift": "◆周辺",
+    "construction_started": "◆建設", "construction_progress": "◆建設",
+    "construction_completed": "◆完成",
+    "trade_completed": "◆交易", "trade_failed": "◆交易",
+    "resource_gathered": "◆資源", "resources_deposited": "◆資源",
+    "resource_depleted": "◆資源", "resource_pressure": "◆資源",
+    "health_pressure": "◆健康", "pregnancy_lost": "◆健康",
+    "faction_growth": "◆勢力", "faction_decline": "◆勢力",
+    "role_shift": "◆役割", "structure_shift": "◆構造物",
+    "agent_conversation": "◆会話", "agent_died": "◆訃報",
+    "event_followup": "◆続報",
+}
+
+# エピソードタイトル — その回の主要出来事から決定論的に選ぶ（LLM不要）。
+_EPISODE_TITLE_BY_KIND = (
+    (("births",), "新しい命の芽吹き"),
+    (("deaths",), "別れと継続"),
+    (("cross_region_migration",), "新天地を目指す者"),
+    (("construction_started", "construction_completed", "structure_shift"), "築く者たち"),
+    (("trade_completed", "trade_failed"), "交易の季節"),
+    (("resource_depleted", "resource_pressure"), "資源の試練"),
+    (("health_pressure", "pregnancy_lost"), "忍び寄る影"),
+    (("faction_growth", "faction_decline"), "勢力の盛衰"),
+    (("population_delta",), "人口のうねり"),
+    (("role_shift",), "役割の転換"),
+    (("halo_population_shift",), "周辺のざわめき"),
+    (("event_followup",), "続く出来事"),
+)
+
+
+def _episode_title(topics) -> str:
+    for topic in topics or []:
+        kind = topic.get("kind") if isinstance(topic, dict) else None
+        for kinds, title in _EPISODE_TITLE_BY_KIND:
+            if kind in kinds:
+                return title
+    return "静かな観測窓"
+
+
+def _previous_episode_lines(previous) -> list[str]:
+    """「前回のあらすじ」— 前回レコードのジャーナル末尾から再構成する。"""
+    if not isinstance(previous, dict):
+        return ["初回の観測 — これが第一回です。今回の記録が次回のあらすじになります。"]
+    journal = previous.get("journal")
+    if not isinstance(journal, list) or not journal or not isinstance(journal[-1], dict):
+        return ["前回の観測記録にあらすじ用のジャーナルがありません。"]
+    last = journal[-1]
+    tick = last.get("tick")
+    if type(tick) is not int or tick < 0:
+        tick = None
+    population = last.get("populationLiving")
+    if type(population) is not int or population < 0:
+        population = None
+    if tick is not None and population is not None:
+        headline = f"前回の観測（tick {tick}）: 人口 {population} 体"
+    elif tick is not None:
+        headline = f"前回の観測（tick {tick}）"
+    elif population is not None:
+        headline = f"前回の観測: 人口 {population} 体"
+    else:
+        headline = "前回の観測"
+    delta = last.get("populationDelta")
+    if type(delta) is int:
+        headline += f"（前回比 {_signed(delta)}）"
+    births = last.get("births")
+    deaths = last.get("deaths")
+    if type(births) is int and births >= 0 and type(deaths) is int and deaths >= 0:
+        headline += f"、新規 {births} 体 / 消失 {deaths} 体"
+    lines = [headline]
+    topics = last.get("topics")
+    if not isinstance(topics, list):
+        topics = []
+    for topic in topics[:3]:
+        if isinstance(topic, dict):
+            title = topic.get("title")
+            if isinstance(title, str) and title.strip():
+                kind = topic.get("kind")
+                badge = (
+                    _HEADLINE_BADGES.get(kind, "◆出来事")
+                    if isinstance(kind, str)
+                    else "◆出来事"
+                )
+                lines.append(f"{badge} {title.strip()}")
+    if len(lines) == 1:
+        lines.append("前回は紹介すべき変化なし。")
+    return lines
+
+
+def _next_episode_number(previous, record) -> int:
+    """Monotonic episode number persisted on the observer record.
+
+    Legacy records (before ``episodeNumber`` was persisted) seed the counter
+    from their bounded history/journal length so the title no longer freezes
+    at the 24-point history cap. A same-tick re-observation keeps the number.
+    """
+    if not isinstance(previous, dict):
+        return 1
+    stored = previous.get("episodeNumber")
+    if type(stored) is int and stored > 0:
+        base = stored
+    else:
+        metrics_history = previous.get("metricsHistory")
+        journal = previous.get("journal")
+        base = max(
+            len(metrics_history) if isinstance(metrics_history, list) else 0,
+            len(journal) if isinstance(journal, list) else 0,
+        )
+        if base < 1:
+            base = 1
+    previous_tick = previous.get("tick")
+    current_tick = record.get("tick") if isinstance(record, dict) else None
+    if (type(previous_tick) is int
+            and type(current_tick) is int
+            and current_tick == previous_tick):
+        return base
+    return base + 1
+
+
+def _draft_episode_number(draft) -> int:
+    value = draft.get("episodeNumber") if isinstance(draft, dict) else None
+    if type(value) is int and value > 0:
+        return value
+    history = draft.get("metricsHistory") if isinstance(draft, dict) else None
+    return max(1, len(history) if isinstance(history, list) else 0)
+
+
 def _topic_texts(topics) -> list[str]:
     return _list(
-        (f"{topic['title']}（{topic['kind']}）" for topic in topics),
-        fallback="今回は紹介すべき変化なし。",
+        (f"{_HEADLINE_BADGES.get(topic['kind'], '◆出来事')} {topic['title']}"
+         for topic in topics),
+        fallback="本日は大きな出来事なし — 穏やかな観測窓でした。",
     )
 
 
@@ -2102,6 +2232,9 @@ def _focus_agent_rows(tracks) -> list[str]:
         if isinstance(faction_id, str) and faction_id:
             details.append(_clip(faction_id, 24))
         rows.append(f"{name}（{'、'.join(details)}）")
+    if rows:
+        # 先頭の継続追跡個体を「今日の主役」として目立たせる。
+        rows[0] = f"★ 今日の主役: {rows[0]}"
     return rows
 
 
@@ -2192,6 +2325,11 @@ def _speech_clean(value, *, region_id=None) -> str:
     text = text.replace("→", "から")
     text = text.replace(":", "、").replace("：", "、")
     text = text.replace(" / ", "、")
+    # 見出しバッジ（◆ラベル + 空白）はラベルと本文の間に読点を入れてから
+    # グリフを落とす。★主役印は直後の空白を残さずそのまま除去する。
+    text = re.sub(r"◆(\S+)\s+", r"\1、", text)
+    # 見出し用の装飾グリフ（◆バッジ・★主役印）は読み上げない。
+    text = text.replace("◆", "").replace("★", "")
     text = _SNAKE_EVENT_RE.sub(
         lambda match: _EVENT_KIND_SPEECH.get(match.group(1), "イベント"), text
     )
@@ -2456,6 +2594,19 @@ def _observer_frame_narrations(
 
     return {
         "summaryNarration": summary_narration,
+        "previousEpisodeNarration": _speech_join(
+            # 画面は最大3件のトピックを表示し、読み上げは170字上限に収めるため
+            # 先頭2行へ絞る（表示と読み上げのフォールバック文は共通）。
+            ["前回のあらすじです"]
+            + (
+                [
+                    line for line in (draft.get("previousEpisode") or [])
+                    if isinstance(line, str)
+                ][:2]
+                or ["前回の観測記録はありません。"]
+            ),
+            region_id=region_id,
+        ),
         "currentMetricsNarration": _speech_join(current_parts, region_id=region_id),
         "resourceCensusNarration": _observer_resource_speech(draft),
         "individualSpotlightsNarration": _observer_spotlight_speech(draft),
@@ -2640,10 +2791,15 @@ def observer_record_payload(draft: dict, responses, *, narration_status="determi
     snapshot_url = next((url for url in urls if "/api/world/snapshot" in url), urls[0])
     items = [_material_item(response) for response in responses]
     observation = {
-        "title": "AI文明観察日記",
+        # エピソード番号＝持続レコードへ保存する単調カウンタ。
+        "title": (
+            f"AI文明観察日記 第{_draft_episode_number(draft)}回"
+            f"『{_episode_title(draft.get('topics'))}』"
+        ),
         "topicId": f"ai-civ-{draft['regionId']}-{draft['tick']}",
         "question": f"{draft['regionId']} のAI社会で前回から何が変わったか",
         "summary": _clip(summary_source, 300),
+        "previousEpisode": draft.get("previousEpisode") or ["前回の観測記録はありません。"],
         "currentMetrics": _list(current_metrics, fallback="主要指標を取得できない。"),
         "resourceCensus": resource_lines,
         "individualSpotlights": focus_lines,
@@ -2819,7 +2975,11 @@ class AiCivObserverProgramViewAdapter(NewCornerProgramViewAdapter):
     """A generation-bound local server showing one passive civilization observation."""
 
     def __init__(self, g, spec):
-        super().__init__(g, spec)
+        # AI文明観察は配信ネイティブの情報画面として、全画面寸法が既知の
+        # 環境ではステータス枠・通知枠ごと配信フレームを占有する
+        # （2026-12-27 オーナー指示）。寸法が無い環境は従来の viewport
+        # へ fallback する。
+        super().__init__(g, spec, fullscreen_display=True)
         self._pending_observer_record = None
         self._pending_persist = False
 
@@ -2902,8 +3062,10 @@ class AiCivObserverProgramViewAdapter(NewCornerProgramViewAdapter):
                 seen_event_ids=seen_event_ids,
                 preferred_focus_agent_id=preferred_focus_agent_id,
             )
+            observer_record["episodeNumber"] = _next_episode_number(previous, observer_record)
             # The narration and overlay must see the same bounded trend that is
             # about to be persisted, including the current observation point.
+            draft["episodeNumber"] = observer_record["episodeNumber"]
             draft["metricsHistory"] = [dict(entry) for entry in observer_record["metricsHistory"]]
             draft["haloPopulationHistory"] = [
                 {"regionId": entry["regionId"], "direction": entry["direction"], "points": [dict(point) for point in entry["points"]]}
@@ -2915,6 +3077,8 @@ class AiCivObserverProgramViewAdapter(NewCornerProgramViewAdapter):
             draft["longTermChronicle"] = list(chronicle_summary(observer_record["chronicle"]))
             draft["focusAgentTracks"] = [dict(entry) for entry in observer_record["focusAgentTracks"]]
             draft["focusFamilyTracks"] = [dict(entry) for entry in observer_record["focusFamilyTracks"]]
+            # 「前回のあらすじ」— 前回レコードのジャーナル末尾から再構成する。
+            draft["previousEpisode"] = _previous_episode_lines(previous)
             narration_status = "deterministic-disabled"
             agents = str(config.get("narration_agents") or "").strip()
             if agents:

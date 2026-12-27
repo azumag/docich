@@ -834,16 +834,19 @@ AI_CIVILIZATION_OBSERVER_SPEC = CornerRuntimeSpec(
     question_key="question",
     summary_key="summary",
     sections=(
-        Section("currentMetrics", "fact", "世界の主要指標"),
-        Section("resourceCensus", "fact", "資源・食料 census"),
-        Section("individualSpotlights", "fact", "注目個体・家系"),
+        # ドキュメンタリー順（2026-12-27 オーナー依頼）: あらすじ→出来事→
+        # 主役→地図の物語経路を先に、テレメトリーを後に置く。
+        Section("previousEpisode", "fact", "前回のあらすじ"),
+        Section("whatChanged", "fact", "前回からの変化"),
+        Section("topics", "fact", "今回の出来事"),
+        Section("individualSpotlights", "fact", "今日の主役"),
         Section("worldMap", "fact", "世界の簡易地図"),
         Section("haloWorldMap", "fact", "周辺を含む合成地図"),
         Section("predictionReview", "fact", "前回の自動観測条件"),
         Section("weeklySummary", "fact", "直近7日の観測まとめ"),
         Section("longTermChronicle", "fact", "長期文明史年表"),
-        Section("whatChanged", "fact", "前回からの変化"),
-        Section("topics", "fact", "今回のトピック"),
+        Section("currentMetrics", "fact", "世界の主要指標"),
+        Section("resourceCensus", "fact", "資源・食料 census"),
         Section("whyItMatters", "analysis", "なぜ重要か"),
         Section("nextFocus", "forecast", "次回の注目点"),
         Section("limitations", "caveat", "観測の限界"),
@@ -854,6 +857,7 @@ AI_CIVILIZATION_OBSERVER_SPEC = CornerRuntimeSpec(
         "topicId",
         "question",
         "summary",
+        "previousEpisode",
         "currentMetrics",
         "resourceCensus",
         "individualSpotlights",
@@ -922,6 +926,7 @@ MAX_OBSERVER_NARRATION_CHARS = 500
 MAX_OBSERVER_MAP_VISUAL_NARRATION = MAX_OBSERVER_NARRATION_CHARS
 OBSERVER_NARRATION_KEYS = (
     "summaryNarration",
+    "previousEpisodeNarration",
     "currentMetricsNarration",
     "resourceCensusNarration",
     "individualSpotlightsNarration",
