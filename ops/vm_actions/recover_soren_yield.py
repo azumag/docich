@@ -126,8 +126,17 @@ class YieldRecovery:
         return matches[0] if len(matches) == 1 else None
 
     @staticmethod
-    def _yield_matches(current, corner: str, decision) -> bool:
+    def _yield_matches(current, corner: str, decision, game: str | None = None) -> bool:
         if not current or current.get("corner") != corner:
+            return False
+        # コーナー id と切替 target がずれるコーナー（meriken -> soren91,
+        # jiji-news -> jiji-news-view）では game キーが drain/stop スキップ
+        # 照合に必須なので、欠損も不一致として張り直す。id=game のコーナーは
+        # corner 一致で照合できるため、旧スクリプトが残さない game 欠損では
+        # 張り直さない。
+        recorded_game = current.get("game")
+        if (game and recorded_game != game
+                and (recorded_game is not None or game != corner)):
             return False
         if decision.pip_mode == "show":
             return (current.get("pip_mode") == "show"
@@ -158,17 +167,36 @@ class YieldRecovery:
 
         state_file = self._yield_state_file()
         current = yield_driver.read_yield_state(state_file=str(state_file))
-        if not self._yield_matches(current, corner, decision):
+        if not self._yield_matches(current, corner, decision, game=spec.game):
             result = yield_driver.activate_yield(
                 corner,
                 pip_mode=decision.pip_mode,
                 pip_rect=decision.pip_rect,
+                game=spec.game,
                 script=str(self.soren_root / "broadcast_yield_control.sh"),
             )
             if not result.ok:
                 return self._refuse("yield_activate_failed")
             current = yield_driver.read_yield_state(state_file=str(state_file))
-            if not self._yield_matches(current, corner, decision):
+            if (not self._yield_matches(current, corner, decision, game=spec.game)
+                    and spec.game and spec.game != corner
+                    and self._yield_matches(current, corner, decision)
+                    and current.get("game") != spec.game):
+                # 旧 control script が第6引数を落とす混在期は activate が
+                # 成功しても game キーが残らない/古いままになる。game 差分だけ
+                # （corner・pip が既に一致）なら set_yield_state_game で
+                # 補正してから再検証する。
+                # pip 等の game 以外が不一致なら patch では治らないため game を
+                # 書かず、補正失敗時も含め従来どおり失敗扱い（fail-closed）。
+                patched = yield_driver.set_yield_state_game(
+                    corner, spec.game,
+                    script=str(self.soren_root / "broadcast_yield_control.sh"),
+                    state_file=str(state_file),
+                )
+                if patched.ok:
+                    current = yield_driver.read_yield_state(
+                        state_file=str(state_file))
+            if not self._yield_matches(current, corner, decision, game=spec.game):
                 return self._refuse("yield_activate_failed")
 
         lifecycle = self.soren_root / "tmp/state/game_lifecycle"

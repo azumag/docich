@@ -128,14 +128,24 @@ _comment_merge_agent_chains() {
 # 通常チェーン COMMENT_AGENTS の未使用候補を末尾へ連結して多段化する。
 # soren91固有チェーンが短いままだと、チェーン内 provider の障害時に返信が
 # 全滅する (2026-12-27 本番障害: amd+muse-spark の2本が同時 scoped backoff)。
+# ピーク帯の _peak_priority_agent_list は各セグメント内だけに適用する。
+# 結合後のリスト全体へ適用すると、通常チェーンの候補が専用フォールバックを
+# 追い越して先に返信してしまう。
 _comment_reply_agent_list() {
-	local mode="${1:-}" list=""
+	# 第2引数 "no_peak" はピーク帯並べ替えをスキップする（観測用の
+	# 未並べ替え比較に使う）。
+	local mode="${1:-}" peak_opt="${2:-}" list=""
 	if [ "$mode" = "soren91" ]; then
 		list="${COMMENT_SOREN91_AGENT:-amd:DeepSeek-V4.1-Flash}"
 		if [ -n "${COMMENT_SOREN91_FALLBACK:-}" ] && [ "$COMMENT_SOREN91_FALLBACK" != "$list" ]; then
 			list="${list},${COMMENT_SOREN91_FALLBACK}"
 		fi
-		list=$(_comment_merge_agent_chains "$list" "${COMMENT_AGENTS:-amd:DeepSeek-V4.1-Flash}")
+		local tail="${COMMENT_AGENTS:-amd:DeepSeek-V4.1-Flash}"
+		if [ "$peak_opt" != "no_peak" ] && declare -F _peak_priority_agent_list >/dev/null 2>&1; then
+			list=$(_peak_priority_agent_list "$list")
+			tail=$(_peak_priority_agent_list "$tail")
+		fi
+		list=$(_comment_merge_agent_chains "$list" "$tail")
 	else
 		list="${COMMENT_AGENTS:-amd:DeepSeek-V4.1-Flash}"
 	fi
@@ -4674,9 +4684,20 @@ PY
 		local comment_agent_list=""
 		comment_agent_list=$(_comment_reply_agent_list "$_comment_mode_generated")
 		# ピーク時間帯は設定された候補の順序だけを入れ替える。
+		# soren91 は _comment_reply_agent_list が専用/通常セグメントごとに
+		# 適用済みのため、ここで全体を並べ替えると通常候補が専用候補を
+		# 追い越してしまう。
 		local comment_agent_list_before="$comment_agent_list"
 		local comment_peak_note=""
-		comment_agent_list=$(_peak_priority_agent_list "$comment_agent_list")
+		if [ "$_comment_mode_generated" = "soren91" ]; then
+			# soren91 の並べ替えは _comment_reply_agent_list 内で適用済み。
+			# 未並べ替えのチェーンと比べて peak=1 マーカーを維持する。
+			local comment_agent_list_nopeak
+			comment_agent_list_nopeak=$(_comment_reply_agent_list "$_comment_mode_generated" no_peak)
+			comment_agent_list_before="$comment_agent_list_nopeak"
+		else
+			comment_agent_list=$(_peak_priority_agent_list "$comment_agent_list")
+		fi
 		if [ "$comment_agent_list" != "$comment_agent_list_before" ]; then
 			comment_peak_note=" peak=1"
 		fi
@@ -4829,7 +4850,14 @@ RETRYCOMMENT
 				translation_prompt_file=$(mktemp /tmp/eloop_comment_translation_prompt_XXXXXXXX 2>/dev/null || true)
 				if [ -n "$translation_prompt_file" ] && printf '%s' "$attempt_talk" | _comment_build_translation_prompt "$classification_json" >"$translation_prompt_file" 2>/dev/null; then
 					local translation_agents
-					translation_agents=$(_peak_priority_agent_list "${COMMENT_TRANSLATION_AGENTS:-$comment_agent_list}")
+					if [ -n "${COMMENT_TRANSLATION_AGENTS:-}" ]; then
+						translation_agents=$(_peak_priority_agent_list "$COMMENT_TRANSLATION_AGENTS")
+					else
+						# 返信チェーンの並びをそのまま使う。soren91 では
+						# セグメントごとのピーク適用済みのため、ここで全体を
+						# 並べ替えると通常候補が専用候補を追い越す。
+						translation_agents="$comment_agent_list"
+					fi
 					local translation_last_agent_file=""
 					translation_last_agent_file=$(mktemp /tmp/eloop_comment_translation_agent_XXXXXXXX 2>/dev/null || true)
 					translation_text=$(_comment_generate_translation "$translation_prompt_file" "$translation_agents" \

@@ -5,7 +5,7 @@
 # ために存在し、本番の自動経路からは呼ばれない。
 #
 # Usage:
-#   ./broadcast_yield_control.sh activate <corner> [ttl_sec] [pip_mode] [pip_rect]
+#   ./broadcast_yield_control.sh activate <corner> [ttl_sec] [pip_mode] [pip_rect] [game]
 #   ./broadcast_yield_control.sh deactivate
 #   ./broadcast_yield_control.sh status
 #
@@ -83,16 +83,23 @@ activate)
 	ttl="${3:-21600}"
 	pip_mode="${4:-${SOREN_YIELD_PIP_MODE:-hidden}}"
 	pip_rect="${5:-${SOREN_YIELD_PIP_RECT:-}}"
+	game="${6:-}"
 	mkdir -p "$(dirname "$STATE_FILE")"
-	python3 - "$STATE_FILE" "$corner" "$ttl" "$pip_mode" "$pip_rect" <<'PY'
+	python3 - "$STATE_FILE" "$corner" "$ttl" "$pip_mode" "$pip_rect" "$game" <<'PY'
 import json, os, sys, tempfile, time
-path, corner, ttl, pip_mode, pip_rect = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4], sys.argv[5]
+path, corner, ttl, pip_mode, pip_rect, game = (sys.argv[1], sys.argv[2],
+    int(sys.argv[3]), sys.argv[4], sys.argv[5], sys.argv[6])
 state = {
     "active": True,
     "corner": corner,
     "since": int(time.time()),
     "expires_at": int(time.time()) + ttl,
 }
+# コーナー id と game 名がずれるコーナー（meriken -> soren91）では
+# game_switch の切替 target は game 名になるため、drain/stop スキップの
+# マッチ用に game 名も状態へ載せる。未指定（旧 docich）ではキーを残さない。
+if game:
+    state["game"] = game
 # 段階 3: pip_mode=show のときだけ矩形を状態へ載せる。hidden や不正値では
 # PiP 用のキーを残さない（fail-closed: pip 側は show+正当 rect のときだけ動く）。
 # 矩形文字列は docich 側でプリセット解決済みのものをそのまま保存する。未知の値は
@@ -229,7 +236,7 @@ status)
 	fi
 	;;
 *)
-	echo "Usage: $0 activate <corner> [ttl_sec] [pip_mode] [pip_rect] | renew <corner> [ttl_sec] | deactivate | status" >&2
+	echo "Usage: $0 activate <corner> [ttl_sec] [pip_mode] [pip_rect] [game] | renew <corner> [ttl_sec] | deactivate | status" >&2
 	exit 2
 	;;
 esac

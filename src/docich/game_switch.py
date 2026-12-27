@@ -4883,8 +4883,8 @@ class GameSwitchCoordinator:
         game_switch はその状態を読むだけで自分では activate しない。
 
         #7525: スキップは「yield を活性化したコーナーへ切り替える切替」だけに
-        限る。状態ファイルが活性なまま別コーナー（手動割り込み・hard除外の
-        soren91/meriken 等）へ切り替わると、drain/stop をすべて飛ばして
+        限る。状態ファイルが活性なまま別コーナー（手動割り込み・allowlist 外の
+        コーナー等）へ切り替わると、drain/stop をすべて飛ばして
         sorengame がバックグラウンド残留し、AGENTS.md の資源解放契約に抵触
         していた。`SOREN_YIELD_MODE_ENABLED` を戻す緊急ロールバックでも
         スキップが効き続けないよう env フラグもここで確認する。
@@ -4907,7 +4907,14 @@ class GameSwitchCoordinator:
             if not state:
                 return False
             corner = state.get("corner")
-            if not isinstance(corner, str) or not isinstance(target, str) or corner != target:
+            # コーナー id と切替 target（game 名）がずれるコーナー（meriken の
+            # target は soren91）もスキップ対象にするため、状態の game キーでも
+            # 照合する（旧 control script が game を残さない場合は corner 一致
+            # のみに倒れる安全側）。
+            game = state.get("game")
+            if (not isinstance(target, str) or not target
+                    or (corner != target
+                        and not (isinstance(game, str) and game == target))):
                 return False
             return True
         except Exception:

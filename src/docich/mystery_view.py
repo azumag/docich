@@ -93,8 +93,13 @@ HTML = '''<html lang="ja" translate="no"><meta charset="utf-8"><meta name="viewp
 header{height:54px;display:flex;align-items:flex-end;justify-content:space-between;border-bottom:1px solid #3a2c50;padding-bottom:4px}
 h1{font-size:26px;line-height:1.05;letter-spacing:.06em;margin:0;font-weight:800}.eyebrow{font-size:8px;letter-spacing:.3em;color:#c9a7ff;display:block;margin-bottom:1px}
 .sub{font-size:11px;color:#b3a8c6;margin-top:1px}.tag{border:1px solid #55406e;background:#1c1430;color:#d9c2ff;padding:4px 8px;border-radius:99px;font-size:10px;white-space:nowrap}
+/* 右上端 x>=744,y<=120 は PiP 予約枠（1280x720 の 256x144@(992,16) に相当）。
+   ヘッダ右のタグ・参加情報・事件行をその手前に収め、ボード系を帯の下に
+   始める（ADR 0009 §5.4 セーフエリア、owner 指示 2026-12-27）。 */
+.tags{margin-right:210px}
 #status-line{height:20px;display:flex;align-items:center;justify-content:space-between;color:#a99fc0;font-size:11px;white-space:nowrap;overflow:hidden}.dot{display:inline-block;width:6px;height:6px;border-radius:50%;background:#8f7bd9;margin-right:6px}
-#case-line{margin:6px 0 4px;font-size:15px;line-height:1.4;color:#efe9ff}
+#participation{margin-right:210px}
+#case-line{margin:6px 0 4px;font-size:15px;line-height:1.4;color:#efe9ff;max-width:700px;min-height:32px;overflow-wrap:anywhere;word-break:break-word}
 #case-line b{color:#ffd67a}
 #board{display:flex;gap:10px;flex:1;min-height:0}
 #board[hidden],#matrix[hidden],#revealboard[hidden]{display:none}

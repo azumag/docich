@@ -1,9 +1,10 @@
-"""PiP サイズオプション（default/small/320p/live_status）の単体テスト。
+"""PiP サイズオプション（default/small/320p/live_status/top_right）の単体テスト。
 
 - 既定 256x144@(992,560) は不変。
 - small=192x108@(1072,596) は右レール右端寄せ（右・下16px余白）で、
   16:9 かつスロット下限（w>=160, h>=100）を満たす最小寸法。
 - 320p=320x180@(960,540) は #1095 前の既定（幅320px の16:9）。
+- top_right=256x144@(992,16) は jiji-news/mystery 右上端の PiP 予約枠（#8521）。
 - プリセット名・明示矩形ともカタログのスロット外・非対応幾何は受理せず、
   show は hidden に倒す（fail-closed）。
 """
@@ -48,6 +49,7 @@ class TestBroadcastPipCatalog(unittest.TestCase):
         })
         self.assertEqual(catalog["presets"], {
             "default": {"rect": "256x144@(992,560)", "slot": "sidebar"},
+            "top_right": {"rect": "256x144@(992,16)", "slot": "sidebar"},
             "small": {"rect": "192x108@(1072,596)", "slot": "sidebar"},
             "320p": {"rect": "320x180@(960,540)", "slot": "sidebar"},
             "live_status": {"rect": "144x81@(808,635)", "slot": "bottom-rail"},
@@ -74,6 +76,7 @@ class TestBroadcastPipCatalog(unittest.TestCase):
     def test_slot_kind_classifies_sidebar_bottom_rail_and_rejects_other_geometry(self):
         cases = {
             "256x144@(992,560)": "sidebar",
+            "256x144@(992,16)": "sidebar",
             "320x180@(960,540)": "sidebar",
             "144x81@(808,635)": "bottom-rail",
             "120x60@(640,630)": "bottom-rail",
@@ -104,14 +107,17 @@ class TestPipSizePresets(unittest.TestCase):
         self.assertEqual(PIP_SIZE_PRESETS["small"], "192x108@(1072,596)")
         self.assertEqual(PIP_SIZE_PRESETS["320p"], "320x180@(960,540)")
         self.assertEqual(PIP_SIZE_PRESETS["live_status"], "144x81@(808,635)")
+        self.assertEqual(PIP_SIZE_PRESETS["top_right"], "256x144@(992,16)")
         for name, expected in (
             ("default", "256x144@(992,560)"),
             ("small", "192x108@(1072,596)"),
             ("320p", "320x180@(960,540)"),
             ("live_status", "144x81@(808,635)"),
+            ("top_right", "256x144@(992,16)"),
             (" SMALL ", "192x108@(1072,596)"),
             ("320P", "320x180@(960,540)"),
             (" LIVE_STATUS ", "144x81@(808,635)"),
+            (" TOP_RIGHT ", "256x144@(992,16)"),
         ):
             with self.subTest(name=name):
                 self.assertEqual(normalize_pip_rect(name), expected)
@@ -154,6 +160,7 @@ class TestPipSizeOptionInYieldDecision(unittest.TestCase):
             ("small", "192x108@(1072,596)"),
             ("320p", "320x180@(960,540)"),
             ("live_status", "144x81@(808,635)"),
+            ("top_right", "256x144@(992,16)"),
         ):
             with self.subTest(name=name):
                 decision = self._decide(name)
@@ -175,6 +182,7 @@ class TestPipSizeOptionInYieldDecision(unittest.TestCase):
             "hanjuku-hero": {"pip_mode": "show", "pip_rect": "small"},
             "text-game": {"pip_mode": "show", "pip_rect": "320p"},
             "nethack": {"pip_mode": "show", "pip_rect": "live_status"},
+            "jiji-news": {"pip_mode": "show", "pip_rect": "top_right"},
         }), [])
         problems = validate_allowlist({
             "hanjuku-hero": {"pip_mode": "show", "pip_rect": "tiny"},

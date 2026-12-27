@@ -3304,10 +3304,12 @@ class CornerRotationManager:
                     corner = reservation["corner"]
                     break
             adapter = None
+            game = None
             if corner:
                 for spec in (getattr(self, "catalog", None) or ()):
                     if spec.id == corner:
                         adapter = spec.adapter
+                        game = getattr(spec, "game", None)
                         break
             else:
                 g = getattr(self, "g", None)
@@ -3344,6 +3346,7 @@ class CornerRotationManager:
                             if len(matches) == 1:
                                 corner = matches[0].id
                                 adapter = matches[0].adapter
+                                game = getattr(matches[0], "game", None)
                     else:
                         return
             decision = decide_corner_yield(corner or "", config, adapter=adapter)
@@ -3359,6 +3362,7 @@ class CornerRotationManager:
                     (not current)
                     or current.get("corner") != decision.corner
                     or current_rect != wants_rect
+                    or (game and current.get("game") != game)
                 )
                 if target_changed:
                     # docich#7599: ロック未取得の already-running 経路（state={}）では
@@ -3366,11 +3370,31 @@ class CornerRotationManager:
                     # 呼ぶとロック保持中の正当な切替と競合する。read-only 経路では
                     # ロック保持者に譲り、activate/deactivate は行わない。
                     if mutations_allowed:
-                        yield_driver.activate_yield(
-                            decision.corner,
-                            pip_mode=decision.pip_mode,
-                            pip_rect=decision.pip_rect,
-                        )
+                        if (current
+                                and current.get("corner") == decision.corner
+                                and current_rect == wants_rect
+                                and game
+                                and current.get("game") != game):
+                            # game キーの欠損・ずれだけなら activate（Twitch
+                            # 予想キャンセル・pip ensure）を飛ばして状態だけ
+                            # 直列化して補正する。旧 control script が game を
+                            # 残さない混在期に毎 tick activate が走るのを防ぐ。
+                            patched = yield_driver.set_yield_state_game(
+                                decision.corner, game)
+                            if not patched.ok:
+                                yield_driver.activate_yield(
+                                    decision.corner,
+                                    pip_mode=decision.pip_mode,
+                                    pip_rect=decision.pip_rect,
+                                    game=game,
+                                )
+                        else:
+                            yield_driver.activate_yield(
+                                decision.corner,
+                                pip_mode=decision.pip_mode,
+                                pip_rect=decision.pip_rect,
+                                game=game,
+                            )
                 elif yield_driver.yield_renewal_due(current):
                     res = yield_driver.renew_yield(decision.corner)
                     # renew 失敗時の activate 復帰もロック保持経路に限る。
@@ -3379,6 +3403,7 @@ class CornerRotationManager:
                             decision.corner,
                             pip_mode=decision.pip_mode,
                             pip_rect=decision.pip_rect,
+                            game=game,
                         )
             else:
                 if current and mutations_allowed:
