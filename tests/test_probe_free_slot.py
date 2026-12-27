@@ -52,6 +52,7 @@ class ProbeFreeSlotTests(unittest.TestCase):
             "if [ -f \"$PROBE_CONTROL/mode_fail\" ]; then echo error; exit 1; fi\n"
             "if [ -f \"$PROBE_CONTROL/mode_wrong\" ]; then echo no; exit 0; fi\n"
             "if [ -f \"$PROBE_CONTROL/mode_rate\" ]; then exit 79; fi\n"
+            "if [ -f \"$PROBE_CONTROL/mode_sleep\" ]; then sleep 5; fi\n"
             "printf 'はい\\n'\n",
             encoding="utf-8",
         )
@@ -129,6 +130,14 @@ class ProbeFreeSlotTests(unittest.TestCase):
 
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertRegex(self.state_file().read_text(encoding="utf-8"), r"^\d+ rate_limited\n$")
+
+    def test_timeout_is_recorded_as_fixed_reason(self):
+        (self.control / "mode_sleep").write_text("1", encoding="utf-8")
+
+        result = self.run_probe(FREE_PROBE_TIMEOUT="1")
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertRegex(self.state_file().read_text(encoding="utf-8"), r"^\d+ timeout 1s\n$")
 
     def test_queue_unavailable_skips_probe_without_invoking_model(self):
         (self.control / "queue_fail").write_text("1", encoding="utf-8")
