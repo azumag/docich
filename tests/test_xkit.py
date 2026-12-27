@@ -85,6 +85,19 @@ class TestTapSeq(TestCase):
             XKit(":98").tap_seq(["a"], hold_ms=50, gap_ms=50, count=3)
         self.assertAlmostEqual(run.call_args.kwargs["timeout"], 3 * 100 / 1000.0 + 2.0)
 
+    def test_tap_seq_in_background_starts_one_bounded_xdotool_process(self):
+        process = mock.Mock()
+        with mock.patch("docich.xkit.subprocess.Popen", return_value=process) as popen:
+            result = XKit(":98").tap_seq_in_background(["space"], hold_ms=30, gap_ms=10, count=4)
+        self.assertIs(result, process)
+        argv = popen.call_args.args[0]
+        self.assertEqual(argv.count("keydown"), 4)
+        self.assertEqual(argv.count("keyup"), 4)
+        self.assertIn("0.030", argv)
+        self.assertIn("0.010", argv)
+        self.assertEqual(popen.call_args.kwargs["env"]["DISPLAY"], ":98")
+        self.assertIs(popen.call_args.kwargs["stdin"], subprocess.DEVNULL)
+
 
 if __name__ == "__main__":
     import unittest

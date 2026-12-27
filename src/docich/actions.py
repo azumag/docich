@@ -32,6 +32,7 @@ class Action:
     until: str = ""          # pad only: "command" holds until a command cursor blinks
     gap_ms: int = 0          # tap_seq only: release time between taps
     count: int = 1           # tap_seq only: number of taps in one adapter call
+    background: bool = False # browser tap_seq only: keep injecting while observing
 
 
 def extract_json(text: str) -> str:
@@ -118,8 +119,13 @@ def _parse_one(item) -> Action:
             raise ActionError("tap_seq の hold_ms/gap_ms は0以上である必要があります")
         if not 1 <= count <= 1000:
             raise ActionError("tap_seq の count は1〜1000である必要があります")
+        background = item.get("background", False)
+        if type(background) is not bool:
+            raise ActionError("tap_seq の background は boolean である必要があります")
+        if background and buttons:
+            raise ActionError("tap_seq の background は browser keys 指定でのみ使用できます")
         return Action(type="tap_seq", buttons=list(buttons or []), keys=list(keys or []),
-                      hold_ms=hold_ms, gap_ms=gap_ms, count=count)
+                      hold_ms=hold_ms, gap_ms=gap_ms, count=count, background=background)
 
     if action_type == "key":
         keys = item.get("keys")

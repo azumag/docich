@@ -4231,6 +4231,27 @@ def _finished_on_map(cur, next_kind):
     return not (cur['enemy_hp'] == 0 and cur.get('side') == 'attack' and cur.get('castle'))
 
 
+def _ask_defense_survey(mem, castle):
+    """An attacked castle may fall without a battle: read the island's owners.
+
+    The request names its castle, so that a won defense can take it back. Any
+    other open request, another castle's included, makes it unconditional.
+    """
+    own = f'defense:{castle}'
+    mem['world_map_due'] = own if mem.get('world_map_due') in (None, False, own) else True
+
+
+def _drop_defense_survey(mem, castle):
+    """The defense was fought and won: the castle is ours without a look.
+
+    g1906 2026-12-28: five of nine views opened for an attacked castle came
+    after its defense had been won, one of them (01:31:25) four seconds after
+    the next sortie. Both castles that had really fallen fell without a battle.
+    """
+    if castle in (mem.get('captured') or ()) and mem.get('world_map_due') == f'defense:{castle}':
+        mem.pop('world_map_due')
+
+
 def battle_end(mem, next_kind, *, defense_continues=False, actor_continues=False,
                attack_continues=False, panel_changed=False, resume_post_month=None):
     _hold_general_loss_metric(mem)
@@ -4335,6 +4356,8 @@ def battle_end(mem, next_kind, *, defense_continues=False, actor_continues=False
             # defender is one resident, not the list: unread stays unread.
             and (_world(mem).get('garrison') or {}).get(castle) is not None):
         _garrison_move(mem, cur.get('ally'), target=castle)
+    if outcome == 'win' and cur.get('side') == 'defense' and not defense_continues:
+        _drop_defense_survey(mem, castle)
     if (outcome == 'loss' and castle and cur.get('side') == 'defense' and not seasonal_boss
             and not (defense_continues or defense_retained)):
         (mem.get('castle_income') or {}).pop(STATUS_NAMES.get(castle, castle), None)
@@ -5384,7 +5407,7 @@ def message_step(screen: Screen, mem):
             # オオキク was retaken at 14:05, counter-attacked from 14:15, and
             # lost again while the attack on ナッテ held only one defender).
             mem.setdefault('defense_seen', {})[castle] = int(mem.get('tick') or 0)
-            mem['world_map_due'] = True      # the castle may have fallen without a battle
+            _ask_defense_survey(mem, castle)
         mem.pop('battle_opening_panel', None)     # a new fight: its own panel is still to come
         _plan_region(mem)['attack'] = {'general': None, 'castle': castle, 'side': 'defense', 'step': None}
         return [hold_a(BATTLE_TEXT_HOLD_A_FRAMES)]

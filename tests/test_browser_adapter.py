@@ -12,9 +12,27 @@ from docich.adapters import base  # noqa: E402
 from docich.adapters import browser  # noqa: E402
 
 
+class FakeBackgroundProcess:
+    def __init__(self):
+        self.active = True
+        self.killed = False
+
+    def poll(self):
+        return None if self.active else 0
+
+    def wait(self, timeout=None):
+        self.active = False
+        return 0
+
+    def kill(self):
+        self.killed = True
+        self.active = False
+
+
 class FakeXKit:
     def __init__(self, find_window_return: str | None = "0xabc"):
         self.calls: list[tuple] = []
+        self.background_processes: list[FakeBackgroundProcess] = []
         self.find_window_return = find_window_return
 
     def find_window(self, pattern):
@@ -29,6 +47,15 @@ class FakeXKit:
 
     def tap_seq(self, keys, hold_ms=100, gap_ms=50, count=1):
         self.calls.append(("tap_seq", list(keys), hold_ms, gap_ms, count))
+
+    def tap_seq_in_background(self, keys, hold_ms=100, gap_ms=50, count=1):
+        self.calls.append(("tap_seq_in_background", list(keys), hold_ms, gap_ms, count))
+        process = FakeBackgroundProcess()
+        self.background_processes.append(process)
+        return process
+
+    def keyup(self, keys):
+        self.calls.append(("keyup", list(keys)))
 
     def type_text(self, text):
         self.calls.append(("type_text", text))
@@ -325,6 +352,71 @@ class TestAct(BrowserAdapterTestBase):
         adapter.act(Action(type="tap_seq", keys=["space"], hold_ms=30, gap_ms=20, count=12))
         self.assertIn(("focus", "0x42"), xkit.calls)
         self.assertIn(("tap_seq", ["space"], 30, 20, 12), xkit.calls)
+
+
+    def test_background_tap_seq_keeps_one_process_and_allows_independent_streams(self):
+        xkit = FakeXKit(find_window_return="0x42")
+        ctx = self._make_ctx(
+            browser_raw={"url": "https://example.invalid/game", "binary": "/usr/bin/chromium"}, xkit=xkit
+        )
+        adapter = browser.BrowserAdapter(ctx)
+        run = Action(type="tap_seq", keys=["Right", "space"], hold_ms=30, gap_ms=10,
+                     count=65, background=True)
+        shift = Action(type="tap_seq", keys=["Shift_L"], hold_ms=100, gap_ms=200,
+                       count=9, background=True)
+        adapter.act(run)
+        adapter.act(shift)
+        adapter.act(run)
+        adapter.act(shift)
+        self.assertEqual(len(xkit.background_processes), 2)
+        self.assertEqual(
+            xkit.calls.count(("tap_seq_in_background", ["Right", "space"], 30, 10, 65)), 1
+        )
+        self.assertEqual(
+            xkit.calls.count(("tap_seq_in_background", ["Shift_L"], 100, 200, 9)), 1
+        )
+
+
+    def test_overlapping_background_tap_seq_replaces_older_stream(self):
+        xkit = FakeXKit(find_window_return="0x42")
+        ctx = self._make_ctx(
+            browser_raw={"url": "https://example.invalid/game", "binary": "/usr/bin/chromium"}, xkit=xkit
+        )
+        adapter = browser.BrowserAdapter(ctx)
+        adapter.act(Action(type="tap_seq", keys=["Right", "space"], hold_ms=30, gap_ms=10,
+                           count=65, background=True))
+        adapter.act(Action(type="tap_seq", keys=["space"], hold_ms=20, gap_ms=20,
+                           count=10, background=True))
+        self.assertFalse(xkit.background_processes[0].active)
+        self.assertEqual(len(xkit.background_processes), 2)
+
+    def test_background_tap_seq_renews_after_process_exit(self):
+        xkit = FakeXKit(find_window_return="0x42")
+        ctx = self._make_ctx(
+            browser_raw={"url": "https://example.invalid/game", "binary": "/usr/bin/chromium"}, xkit=xkit
+        )
+        adapter = browser.BrowserAdapter(ctx)
+        action = Action(type="tap_seq", keys=["space"], hold_ms=30, gap_ms=10,
+                        count=65, background=True)
+        adapter.act(action)
+        xkit.background_processes[0].active = False
+        adapter.act(action)
+        self.assertEqual(len(xkit.background_processes), 2)
+
+    def test_key_action_cancels_background_tap_seq_before_finish_input(self):
+        xkit = FakeXKit(find_window_return="0x42")
+        ctx = self._make_ctx(
+            browser_raw={"url": "https://example.invalid/game", "binary": "/usr/bin/chromium"}, xkit=xkit
+        )
+        adapter = browser.BrowserAdapter(ctx)
+        adapter.act(Action(type="tap_seq", keys=["Right", "space"], hold_ms=30, gap_ms=10,
+                           count=65, background=True))
+        adapter.act(Action(type="key", keys=["Down"], hold_ms=100))
+        self.assertFalse(xkit.background_processes[0].active)
+        self.assertIn(("keyup", ["space", "Right"]), xkit.calls)
+        keyup_index = xkit.calls.index(("keyup", ["space", "Right"]))
+        tap_index = xkit.calls.index(("tap", ["Down"], 100))
+        self.assertLess(keyup_index, tap_index)
 
     def test_pad_style_tap_seq_fails_closed(self):
         ctx = self._make_ctx(browser_raw={"url": "https://example.invalid/game", "binary": "/usr/bin/chromium"})
