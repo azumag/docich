@@ -35,13 +35,12 @@ import sys
 import tempfile
 import time
 
-PULSE_HOLD_MS = 30
-PULSE_GAP_MS = 20
-DASH_PULSES = 20
-RECOVERY_PULSES = 4
-STAGE2_DASH_PULSES = 12
-STAGE2_RECOVERY_PULSES = 3
-STAGE2_ALIGN_HOLD_MS = 60
+RUN_PULSE_HOLD_MS = 30
+RUN_PULSE_GAP_MS = 10
+RUN_PULSES = 65
+SHIFT_HOLD_MS = 100
+SHIFT_GAP_MS = 200
+SHIFT_PULSES = 9
 VERTICAL_HOLD_MS = 280
 ENTER_PERIOD_S = 2.5
 STALE_AFTER_S = 15.0
@@ -230,37 +229,48 @@ def enter_action(state: dict, now: float) -> dict | None:
 def jump_run_actions(stage2: bool = False) -> list[dict]:
     # HSP's stick bit for Space is edge-triggered for starting a jump.  One
     # long keypress therefore does not chain jumps, while independent browser
-    # key actions lose too much time to process startup.  tap_seq keeps the
-    # precise press/release grid in one xdotool process.  Shift is present only
-    # in the first group.  The pulse grid itself keeps Shift down about half
-    # of the input sequence; observe/brain overhead lowers the effective duty
-    # cycle toward 35%.  That is stamina-positive while averaging roughly
-    # 1.7x distance speed, leaving enough margin inside the bladder timer.
-    # The short 50ms press grid also bounds the vulnerable grounded gap after
-    # each 72-frame jump arc far better than a slower pulse train.  Stage 2
-    # uses a shorter burst: its toilet starts moving as soon as the finish
-    # warning appears, so the brain must regain control before the next jump
-    # can carry the player through the collision.
-    dash_count = STAGE2_DASH_PULSES if stage2 else DASH_PULSES
-    recovery_count = STAGE2_RECOVERY_PULSES if stage2 else RECOVERY_PULSES
-    base_keys = [RIGHT, SPACE]
-    dash_keys = [RIGHT, SPACE, SHIFT]
-    return [
+    # key actions lose too much time to process startup.  These bounded
+    # background tap_seq bursts let xdotool keep the press/release grid active
+    # while the agent is already capturing and classifying the next frame.
+    # Right+Space pulse every 40ms, so after a 72-frame jump arc the grounded
+    # vulnerable gap is bounded to a few game frames instead of the whole
+    # observe/decide cycle.  Bursts last slightly longer than five 500ms
+    # agent cycles, letting the adapter wait out only the final fraction of a
+    # second and renew them without an inputless seam.  Shift runs in an
+    # independent slower stream at a
+    # one-third duty cycle: each held frame costs one net stamina and each
+    # released frame regains one, so distance speed averages about 1.67x
+    # without emptying the stamina bar.  Stage 2 additionally keeps Up in its
+    # own stream; vertical input is ignored while airborne and moves the
+    # runner toward the toilet lane whenever a landing frame makes it valid.
+    actions = [
         {
             "type": "tap_seq",
-            "keys": dash_keys,
-            "hold_ms": PULSE_HOLD_MS,
-            "gap_ms": PULSE_GAP_MS,
-            "count": dash_count,
+            "keys": [RIGHT, SPACE],
+            "hold_ms": RUN_PULSE_HOLD_MS,
+            "gap_ms": RUN_PULSE_GAP_MS,
+            "count": RUN_PULSES,
+            "background": True,
         },
         {
             "type": "tap_seq",
-            "keys": base_keys,
-            "hold_ms": PULSE_HOLD_MS,
-            "gap_ms": PULSE_GAP_MS,
-            "count": recovery_count,
+            "keys": [SHIFT],
+            "hold_ms": SHIFT_HOLD_MS,
+            "gap_ms": SHIFT_GAP_MS,
+            "count": SHIFT_PULSES,
+            "background": True,
         },
     ]
+    if stage2:
+        actions.append({
+            "type": "tap_seq",
+            "keys": [UP],
+            "hold_ms": 650,
+            "gap_ms": 0,
+            "count": 4,
+            "background": True,
+        })
+    return actions
 
 def decide(obs: dict, *, state_path: Path | None = None) -> tuple[list[dict], dict]:
     now = obs.get("ts")
@@ -323,17 +333,6 @@ def decide(obs: dict, *, state_path: Path | None = None) -> tuple[list[dict], di
                 "hold_ms": 480,
             })
         else:
-            # Vertical input is ignored for the whole jump arc, and a pulse
-            # containing both Up and Space is normally consumed as a jump
-            # before the lane move is applied.  Keep a short no-Space upward
-            # edge before every stage-2 burst as well: software rendering can
-            # run far below 60fps, so the two startup holds alone may cover
-            # only a few game frames and leave the runner below the toilet.
-            gameplay_actions.append({
-                "type": "key",
-                "keys": [RIGHT, UP, SHIFT],
-                "hold_ms": STAGE2_ALIGN_HOLD_MS,
-            })
             gameplay_actions.extend(jump_run_actions(stage2=True))
     else:
         # In stage 1 the distance is clamped at 500cm for the whole toilet
@@ -371,10 +370,8 @@ def decide(obs: dict, *, state_path: Path | None = None) -> tuple[list[dict], di
         state.pop("stage2_since", None)
         state.pop("stage2_up_pulses", None)
 
-    actions = list(gameplay_actions)
     enter = enter_action(state, now)
-    if enter is not None:
-        actions.append(enter)
+    actions = ([enter] if enter is not None else []) + list(gameplay_actions)
 
     save_state(path, state)
     return actions, state

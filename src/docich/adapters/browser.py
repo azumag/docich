@@ -229,6 +229,7 @@ class BrowserAdapter(Adapter):
     def __init__(self, ctx):
         super().__init__(ctx)
         self._binary: str | None = None
+        self._background_taps: dict[tuple, tuple[list[str], object, float]] = {}
 
     def _browser_raw(self) -> dict:
         return browser_raw(self.ctx.game)
@@ -295,23 +296,94 @@ class BrowserAdapter(Adapter):
             return
         self.ctx.xkit.focus(window_id)
 
+
+    def cleanup(self) -> None:
+        self._cancel_background_taps()
+
+    def _stop_background_tap(self, keys: list[str], process) -> None:
+        if process.poll() is None:
+            process.kill()
+            try:
+                process.wait(timeout=1)
+            except TimeoutExpired:
+                pass
+        try:
+            self.ctx.xkit.keyup(list(reversed(keys)))
+        except Exception:
+            pass
+
+    def _cancel_background_taps(self) -> None:
+        entries = list(self._background_taps.values())
+        self._background_taps.clear()
+        for keys, process, _end in entries:
+            self._stop_background_tap(keys, process)
+
+    def _act_background_tap_seq(self, action: Action) -> None:
+        if not action.keys:
+            raise AdapterError("browser の tap_seq アクションには keys が必要です")
+        keys = tuple(action.keys)
+        spec = (keys, action.hold_ms, action.gap_ms, action.count)
+        duration = action.count * (action.hold_ms + action.gap_ms) / 1000.0
+        now = time.monotonic()
+        current = self._background_taps.get(spec)
+        if current is not None:
+            _keys, process, end = current
+            if process.poll() is None:
+                remaining = end - now
+                # Most cycles only observe while the bounded burst is already
+                # injecting input.  Near expiry, wait out the small remainder
+                # so the next burst starts without a vulnerable inputless gap.
+                if remaining > 0.25:
+                    return
+                try:
+                    process.wait(timeout=max(remaining, 0.0) + 0.5)
+                except TimeoutExpired:
+                    process.kill()
+                    process.wait(timeout=1)
+                    self.ctx.xkit.keyup(list(reversed(keys)))
+                    self._background_taps.pop(spec, None)
+                    raise AdapterError("browser の background tap_seq が終了しませんでした")
+            else:
+                self.ctx.xkit.keyup(list(reversed(keys)))
+            self._background_taps.pop(spec, None)
+        # Independent streams are supported only while their key sets are
+        # disjoint.  If a later spec reuses a key, replace the older stream:
+        # otherwise its keyup would also clear the newer stream's key state.
+        wanted = set(keys)
+        for other_spec, (other_keys, other_process, _other_end) in list(self._background_taps.items()):
+            if wanted.intersection(other_keys):
+                self._stop_background_tap(other_keys, other_process)
+                self._background_taps.pop(other_spec, None)
+        self._focus()
+        process = self.ctx.xkit.tap_seq_in_background(
+            action.keys, action.hold_ms, action.gap_ms, action.count
+        )
+        self._background_taps[spec] = (list(keys), process, time.monotonic() + duration)
+
     def act(self, action: Action) -> None:
         self._check_fence()
         if action.type == "key":
+            self._cancel_background_taps()
             self._focus()
             self.ctx.xkit.tap(action.keys, action.hold_ms)
             return
         if action.type == "tap_seq":
+            if action.background:
+                self._act_background_tap_seq(action)
+                return
+            self._cancel_background_taps()
             if not action.keys:
                 raise AdapterError("browser の tap_seq アクションには keys が必要です")
             self._focus()
             self.ctx.xkit.tap_seq(action.keys, action.hold_ms, action.gap_ms, action.count)
             return
         if action.type == "text":
+            self._cancel_background_taps()
             self._focus()
             self.ctx.xkit.type_text(action.text)
             return
         if action.type == "mouse":
+            self._cancel_background_taps()
             self.ctx.xkit.mouse_click(action.x, action.y, action.button)
             return
         if action.type == "wait":

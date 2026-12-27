@@ -138,58 +138,64 @@ def test_viewport_meta_offsets_canvas_probes(tmp_path):
 def test_stage1_jump_locks_and_moves_right(tmp_path):
     shot = blank_image(tmp_path / "blank.png")
     actions = run_brain({"ts": 1000.0, "screenshot": str(shot)}, tmp_path / "state.json")
-    assert actions[0]["type"] == "tap_seq"
-    assert actions[0]["keys"] == ["Right", "space", "Shift_L"]
-    assert (actions[0]["hold_ms"], actions[0]["gap_ms"], actions[0]["count"]) == (30, 20, 20)
+    assert actions[0] == {"type": "key", "keys": ["Return"], "hold_ms": 40}
     assert actions[1]["type"] == "tap_seq"
     assert actions[1]["keys"] == ["Right", "space"]
-    assert actions[1]["count"] == 4
-    assert actions[2] == {"type": "key", "keys": ["Return"], "hold_ms": 40}
+    assert (actions[1]["hold_ms"], actions[1]["gap_ms"], actions[1]["count"]) == (30, 10, 65)
+    assert actions[1]["background"] is True
+    assert actions[2]["type"] == "tap_seq"
+    assert actions[2]["keys"] == ["Shift_L"]
+    assert (actions[2]["hold_ms"], actions[2]["gap_ms"], actions[2]["count"]) == (100, 200, 9)
+    assert actions[2]["background"] is True
 
 def test_stage1_toilet_stops_jump_and_aligns_until_clear(tmp_path):
     shot = stage1_toilet_image(tmp_path / "stage1-toilet.png")
     state = tmp_path / "state.json"
     actions = run_brain({"ts": 1000.0, "screenshot": str(shot)}, state)
-    assert "Left" in actions[0]["keys"]
-    assert "Down" in actions[0]["keys"]
-    assert "Right" not in actions[0]["keys"]
-    assert "space" not in actions[0]["keys"]
-    assert actions[0]["hold_ms"] == 100
+    move = next(action for action in actions if action["keys"] != ["Return"])
+    assert "Left" in move["keys"]
+    assert "Down" in move["keys"]
+    assert "Right" not in move["keys"]
+    assert "space" not in move["keys"]
+    assert move["hold_ms"] == 100
     run_brain({"ts": 1000.5, "screenshot": str(shot)}, state)
     actions = run_brain({"ts": 1001.0, "screenshot": str(shot)}, state)
-    assert actions[0]["keys"] == ["Down"]
+    move = next(action for action in actions if action["keys"] != ["Return"])
+    assert move["keys"] == ["Down"]
     actions = run_brain({"ts": 1001.5, "screenshot": str(shot)}, state)
-    assert actions[0]["keys"] == ["Down"]
+    move = next(action for action in actions if action["keys"] != ["Return"])
+    assert move["keys"] == ["Down"]
 
 def test_stage1_red_warning_stops_jump_and_aligns(tmp_path):
     shot = red_hud_image(tmp_path / "stage1-red.png")
     actions = run_brain({"ts": 1000.0, "screenshot": str(shot)}, tmp_path / "state.json")
-    assert "Left" in actions[0]["keys"]
-    assert "Down" in actions[0]["keys"]
-    assert "space" not in actions[0]["keys"]
+    move = next(action for action in actions if action["keys"] != ["Return"])
+    assert "Left" in move["keys"]
+    assert "Down" in move["keys"]
+    assert "space" not in move["keys"]
 
 def test_stage2_first_cycle_moves_up_without_jump(tmp_path):
     shot = stage2_image(tmp_path / "stage2.png")
     actions = run_brain({"ts": 1000.0, "screenshot": str(shot)}, tmp_path / "state.json")
-    assert actions[0]["keys"][:2] == ["Right", "Up"]
-    assert "space" not in actions[0]["keys"]
-    assert actions[0]["hold_ms"] == 280
+    move = next(action for action in actions if action["keys"] != ["Return"])
+    assert move["keys"][:2] == ["Right", "Up"]
+    assert "space" not in move["keys"]
+    assert move["hold_ms"] == 280
 
 def test_stage2_aligned_cycle_jump_locks(tmp_path):
     shot = stage2_image(tmp_path / "stage2.png")
     state = tmp_path / "state.json"
     run_brain({"ts": 1000.0, "screenshot": str(shot)}, state)
     actions = run_brain({"ts": 1000.5, "screenshot": str(shot)}, state)
-    assert "Up" in actions[0]["keys"]
+    assert any("Up" in action.get("keys", []) for action in actions)
     actions = run_brain({"ts": 1001.0, "screenshot": str(shot)}, state)
-    assert actions[0]["type"] == "key"
-    assert actions[0]["keys"] == ["Right", "Up", "Shift_L"]
-    assert actions[0]["hold_ms"] == 60
-    assert actions[1]["type"] == "tap_seq"
-    assert "space" in actions[1]["keys"]
-    assert "Up" not in actions[1]["keys"]
-    assert (actions[1]["hold_ms"], actions[1]["gap_ms"], actions[1]["count"]) == (30, 20, 12)
-    assert actions[2]["count"] == 3
+    assert actions[0]["type"] == "tap_seq"
+    assert actions[0]["keys"] == ["Right", "space"]
+    assert (actions[0]["hold_ms"], actions[0]["gap_ms"], actions[0]["count"]) == (30, 10, 65)
+    assert actions[0]["background"] is True
+    assert actions[1]["keys"] == ["Shift_L"]
+    assert actions[2]["keys"] == ["Up"]
+    assert actions[2]["background"] is True
 
 def test_stage2_red_warning_stops_jump_and_forces_dash(tmp_path):
     normal = stage2_image(tmp_path / "stage2.png")
@@ -198,14 +204,15 @@ def test_stage2_red_warning_stops_jump_and_forces_dash(tmp_path):
     run_brain({"ts": 1000.0, "screenshot": str(normal)}, state)
     run_brain({"ts": 1000.5, "screenshot": str(normal)}, state)
     actions = run_brain({"ts": 1001.0, "screenshot": str(normal)}, state)
-    assert "space" in actions[1]["keys"]
+    assert any("space" in action.get("keys", []) for action in actions)
     # Once the fixed 500cm warning is visible, jump input stops immediately
     # and Shift is forced even on a cycle where the normal duty cycle is off.
     actions = run_brain({"ts": 1001.5, "screenshot": str(red)}, state)
-    assert "space" not in actions[0]["keys"]
-    assert "Up" in actions[0]["keys"]
-    assert "Shift_L" in actions[0]["keys"]
-    assert actions[0]["hold_ms"] == 480
+    move = next(action for action in actions if action["keys"] != ["Return"])
+    assert "space" not in move["keys"]
+    assert "Up" in move["keys"]
+    assert "Shift_L" in move["keys"]
+    assert move["hold_ms"] == 480
 
 def test_stale_gap_restarts_stage_memory(tmp_path):
     shot = stage2_image(tmp_path / "stage2.png")
@@ -213,8 +220,9 @@ def test_stale_gap_restarts_stage_memory(tmp_path):
     run_brain({"ts": 1000.0, "screenshot": str(shot)}, state)
     run_brain({"ts": 1000.5, "screenshot": str(shot)}, state)
     actions = run_brain({"ts": 1030.0, "screenshot": str(shot)}, state)
-    assert actions[0]["keys"][:2] == ["Right", "Up"]
-    assert "space" not in actions[0]["keys"]
+    move = next(action for action in actions if action["keys"] != ["Return"])
+    assert move["keys"][:2] == ["Right", "Up"]
+    assert "space" not in move["keys"]
 
 @pytest.mark.parametrize("raw", ["not json", "", "[]", "null", "{}"])
 def test_bad_input_is_bounded_no_action(raw, tmp_path):
