@@ -229,7 +229,11 @@ def test_the_world_map_survey_waits_while_every_order_is_hands_off(monkeypatch):
     # observations later. The marker comes from next_order's gate breakdown.
     monkeypatch.setattr(orders, 'order_start_blocker',
                         lambda *a, **k: 'hands_off')
-    mem = boss_phase_mem(world_map_due=True)
+    # The g1906 incident was the *periodic* survey opening during a full
+    # march lockdown, so this fixture must not raise the emergency flag:
+    # since docich#8581 an explicit world_map_due (attacked castle, a beaten
+    # 四季王, an ownership mismatch) outranks the hands_off suppression.
+    mem = boss_phase_mem()
     assert orders.next_order(mem) is None
     # The adopted plan order and the base chart's remaining boss sortie are
     # both in the candidate sequence, so both blockers are recorded.
@@ -237,6 +241,33 @@ def test_the_world_map_survey_waits_while_every_order_is_hands_off(monkeypatch):
     assert M._world_map_wanted(mem) is False
     assert M.map_step(map_screen(80, 90), mem, FRAME) == []
     assert 'world_map_open' not in [r['decision'] for r in mem['_records']]
+
+
+def test_an_emergency_survey_outranks_the_hands_off_suppression(monkeypatch):
+    # docich#8581: defense:<castle> / a beaten 四季王 / an ownership mismatch
+    # all read the world map *because* everything is already committed --
+    # suppressing the read while every order is hands_off hid exactly the
+    # state the read exists to confirm.
+    monkeypatch.setattr(orders, 'order_start_blocker',
+                        lambda *a, **k: 'hands_off')
+    mem = boss_phase_mem(world_map_due=True)
+    assert orders.next_order(mem) is None
+    assert mem['order_start_blockers'] == {'A:p:M1': 'hands_off', '1-B1': 'hands_off'}
+    assert M._world_map_wanted(mem) is True
+
+
+def test_a_skip_scoped_next_order_does_not_overwrite_the_blockers_view(monkeypatch):
+    # docich#8581: _unheld_order queries next_order with a non-empty skip.
+    # The skipped steps never enter ``blocked``, so their hands_off absence
+    # must not rewrite the global aggregate the map suppression reads.
+    monkeypatch.setattr(orders, 'order_start_blocker',
+                        lambda *a, **k: 'hands_off')
+    mem = boss_phase_mem()
+    orders.next_order(mem)
+    before = dict(mem['order_start_blockers'])
+    assert before == {'A:p:M1': 'hands_off', '1-B1': 'hands_off'}
+    orders.next_order(mem, ('A:p:M1',))
+    assert mem['order_start_blockers'] == before
 
 
 def test_the_world_map_survey_still_runs_when_no_launch_is_possible():

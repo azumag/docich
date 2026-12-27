@@ -639,7 +639,11 @@ def rta_egg_keep(mem, shop, actor=None):
     Only one named egg about to run out may use it: that egg loses the next
     fight. The full recovery pays for whatever the game lists, so it never may.
     """
-    if actor and observed_uses((mem.get('egg_uses') or {}).get(actor)) in (0, 1):
+    # A full one-shot egg (いっぱつエッグ/キングエッグ) also reads one use, so
+    # the uses count alone would drop the next chapter's card reserve for an
+    # egg that needs no recovery (docich#8581).
+    if (actor and actor in _depleted_eggs(mem)
+            and observed_uses((mem.get('egg_uses') or {}).get(actor)) in (0, 1)):
         return 0
     return (shop or {}).get('rta_keep', 0)
 

@@ -357,12 +357,18 @@ def _world_map_wanted(mem) -> bool:
     launch_probe = (_flow(mem).get('launch_probe') or {}).get(launch_step)
     if launch_step and not isinstance(launch_probe, dict):
         return False
+    if mem.get('world_map_due'):
+        # An attacked castle, a defeated 四季王, a boss-stall escape, an
+        # ownership mismatch: the read itself is the urgent action and must
+        # not be suppressed by the all-hands_off steady-state guard below
+        # (docich#8581). The pre-commit launch_step guard above stays first:
+        # interrupting a half-committed sortie launch can corrupt the sortie
+        # itself, and the probe appears within a few ticks anyway.
+        return True
     blockers = mem.get('order_start_blockers') or {}
     if (isinstance(blockers, dict) and blockers
             and all(blocker == 'hands_off' for blocker in blockers.values())):
         return False
-    if mem.get('world_map_due'):
-        return True         # an attacked castle, an ownership mismatch: read it now
     if survey_interval(mem) == WORLD_SURVEY_TICKS and _just_launched(mem):
         return False        # chapter 9's boss trace keeps its own pace
     last = mem.get('world_map_tick')
@@ -4302,7 +4308,12 @@ def _read_source_roster(mem, castle):
 def _leave_launch_to_roster(mem, step, probe, markers, reason):
     """The world map cannot show this launch: let the source roster decide it."""
     probe['blind'] = True
-    probe['tick'] = int(mem.get('tick') or 0)
+    # ``probe['tick']`` is the launch time and downstream consumers (the
+    # roster-wait countdown, the overdue record's wait_ticks) read it as
+    # such. Overwriting it here restarted LAUNCH_PROBE_ROSTER_TICKS from the
+    # blind transition and stretched the wait to 300+200 ticks while
+    # misreporting the measured wait (docich#8581).
+    probe['blind_tick'] = int(mem.get('tick') or 0)
     _read_source_roster(mem, probe.get('source'))
     _record(mem, 'sortie_launch_unverified', chart_step=step,
             general=probe.get('general'),
@@ -4361,7 +4372,10 @@ def _probe_launch_markers(mem, markers):
                 # general (docich#3515: popping it on kept made the roster
                 # evidence useless and left a phantom en_route).
                 continue
-            since = probe.get('tick')
+            # The countdown starts at the blind transition, not the launch:
+            # the marker watch already consumed LAUNCH_PROBE_MARKER_TICKS
+            # before the handoff (docich#8581).
+            since = probe.get('blind_tick') if type(probe.get('blind_tick')) is int else probe.get('tick')
             if type(since) is int and now - since < LAUNCH_PROBE_ROSTER_TICKS:
                 continue
             portrait = mem.get('chapter') in PORTRAIT_MARCH_CHAPTERS

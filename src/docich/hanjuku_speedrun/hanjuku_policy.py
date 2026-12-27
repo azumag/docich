@@ -167,10 +167,14 @@ def _reprobe_stalled_season_boss_roster(mem) -> bool:
     return True
 
 
-def _next_order_with_boss_roster_reprobe(mem):
-    order = _next_order_without_boss_roster_reprobe(mem)
+def _next_order_with_boss_roster_reprobe(mem, skip=()):
+    # ``skip`` must round-trip: _unheld_order queries next_order with a
+    # skip set, and the compat rebinding makes this wrapper the function
+    # those callers reach. Dropping the parameter either crashed the scoped
+    # query or silently unscoped it (docich#8581).
+    order = _next_order_without_boss_roster_reprobe(mem, skip)
     if order is None and _reprobe_stalled_season_boss_roster(mem):
-        return _next_order_without_boss_roster_reprobe(mem)
+        return _next_order_without_boss_roster_reprobe(mem, skip)
     return order
 
 

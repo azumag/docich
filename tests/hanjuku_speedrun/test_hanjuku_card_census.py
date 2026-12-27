@@ -25,7 +25,7 @@ from docich.hanjuku_speedrun.hanjuku.strategy import card_census as booking
 from docich.hanjuku_speedrun.hanjuku.strategy.campaign import _enter_chapter
 from docich.hanjuku_speedrun.hanjuku.strategy.kit import CARD_IDS, CARD_STOCK_LIMIT, _observe_card_stock, observe_full_card_inventory
 from docich.hanjuku_speedrun.hanjuku_bot import decide
-from docich.hanjuku_speedrun.hanjuku.state.regions import flow as _flow
+from docich.hanjuku_speedrun.hanjuku.state.regions import flow as _flow, world as _world
 
 FIXTURES = Path(__file__).parent.parent / 'fixtures/hanjuku'
 ORDER = sorted(CARD_IDS, key=lambda name: CARD_IDS[name])
@@ -527,12 +527,49 @@ def test_a_live_launch_probe_keeps_the_read_for_the_next_free_map():
         'S1': {'general': 'ココット', 'source': 'アルマムーン',
                'target': 'ジョンリギ', 'tick': 1163,
                'baseline': [[115, 124, 121, 129]], 'reads': 0}}
+    # docich#8581: the probe only blocks while it describes a live in-flight
+    # launch -- the commit window itself is covered by the launch-priority
+    # latch. Register the matching launched sortie for the blocking case.
+    _world(mem).setdefault('sorties', {})['S1'] = {
+        'general': 'ココット', 'source': 'アルマムーン', 'target': 'ジョンリギ',
+        'status': 'launched_unconfirmed', 'tick': 1163}
     assert census_flow.start_step(map_screen(), mem) is None
     census_flow.wait_step(map_screen(), mem)
     waits = [r for r in mem['_records'] if r['decision'] == 'card_census_wait']
     assert waits and waits[0]['observed_metric']['blockers'] == ['launch_probe']
     _flow(mem).pop('launch_probe')
     assert census_flow.start_step(map_screen(), mem) == [pad('x')]
+
+
+def test_a_probe_without_a_live_sortie_does_not_block_the_census():
+    """docich#8581: an enemy-target launch whose marker was never confirmed
+    keeps ``reads: 0`` until the survey cycle, and a portrait/boss march
+    keeps ``kept`` for the whole walk. Neither may starve the census."""
+    def residue_mem(probe_extra=None, with_sortie=False):
+        mem = {'chapter': 1, 'month': '1-6', 'tick': 1163,
+               'shop': {'key': '1-6', 'closed': True}}
+        booking.book(mem, 'forget_picked', month='1-6')
+        probe = {'general': 'ココット', 'source': 'アルマムーン',
+                 'target': 'ジョンリギ', 'tick': 1163,
+                 'baseline': [[115, 124, 121, 129]], 'reads': 0}
+        probe.update(probe_extra or {})
+        _flow(mem)['launch_probe'] = {'S1': probe}
+        if with_sortie:
+            _world(mem).setdefault('sorties', {})['S1'] = {
+                'general': 'ココット', 'source': 'アルマムーン', 'target': 'ジョンリギ',
+                'status': 'en_route', 'tick': 1163}
+        return mem
+    # No matching live sortie: pure residue.
+    assert census_flow.start_step(map_screen(), residue_mem()) == [pad('x')]
+    # A matching live sortie whose probe is already kept: handoff complete.
+    assert census_flow.start_step(
+        map_screen(), residue_mem(probe_extra={'kept': True}, with_sortie=True)) == [pad('x')]
+    # A blind probe is passive waiting residue as well.
+    assert census_flow.start_step(
+        map_screen(), residue_mem(probe_extra={'blind': True}, with_sortie=True)) == [pad('x')]
+    # Roster wait expired: the launch is no longer being committed.
+    assert census_flow.start_step(
+        map_screen(), residue_mem(probe_extra={'roster_wait_expired': True}, with_sortie=True)) == [pad('x')]
 
 
 def test_the_due_census_runs_before_boss_pursuit_registration_and_house(monkeypatch):
