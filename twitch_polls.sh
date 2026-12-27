@@ -23,7 +23,10 @@ cd "$RUNTIME_ROOT" || exit 1
 
 [ -f .env ] && set -a && . ./.env && set +a
 # shellcheck source=/dev/null
-source ./lib/curl_secure.sh
+source ./lib/curl_secure.sh || {
+	echo "twitch_polls: curl secure helper unavailable" >&2
+	exit 78
+}
 
 COMMAND="${1:-status}"
 STATE_DIR="${TMP_STATE_DIR:-tmp/state}"
@@ -132,14 +135,23 @@ PY
 	code=$(_request POST "${TWITCH_API_BASE}/polls" "$tmp" "$payload")
 	if [ "$code" != "200" ]; then _api_error "$code" "$tmp"; rm -f "$tmp"; exit 0; fi
 	python3 - "$tmp" "$STATE_FILE" <<'PY'
-import json, os, sys, time
+import json, os, sys, tempfile, time
 response_path, state_path = sys.argv[1:3]
 item = (json.load(open(response_path, encoding="utf-8")).get("data") or [{}])[0]
 state = {"poll": item, "phase": "active", "created_at_epoch": int(time.time())}
-tmp = state_path + ".tmp"
-with open(tmp, "w", encoding="utf-8") as f:
-    json.dump(state, f, ensure_ascii=False)
-os.replace(tmp, state_path)
+directory = os.path.dirname(state_path) or "."
+os.makedirs(directory, exist_ok=True)
+fd, temp_path = tempfile.mkstemp(prefix=os.path.basename(state_path) + ".", dir=directory)
+try:
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(state, f, ensure_ascii=False)
+    os.replace(temp_path, state_path)
+except Exception:
+    try:
+        os.unlink(temp_path)
+    except OSError:
+        pass
+    raise
 print(json.dumps({"ok": True, "poll": item}, ensure_ascii=False))
 PY
 	rm -f "$tmp"

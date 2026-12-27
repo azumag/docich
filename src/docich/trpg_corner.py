@@ -606,6 +606,20 @@ _GUESS_SUFFIX = (
 )
 
 
+def _normalize_suspect_input(text: str) -> str:
+    chars = []
+    for char in text:
+        normalized = unicodedata.normalize("NFKC", char)
+        # NFKC は `²` や `②` まで ASCII 数字へ崩す。通常投票 parser は
+        # これらを受理しないため、犯人選択でも互換数字のうち decimal digit
+        # 以外は元の文字のまま残して数字入力へ寄せない。
+        if normalized != char and normalized.isdigit() and unicodedata.category(char) != "Nd":
+            chars.append(char)
+        else:
+            chars.append(normalized)
+    return "".join(chars)
+
+
 def parse_suspect(text: Any, suspects: Any) -> tuple[str, str] | None:
     """Resolve one accusation message to ``(suspect, trick)``, or None.
 
@@ -616,13 +630,13 @@ def parse_suspect(text: Any, suspects: Any) -> tuple[str, str] | None:
     """
     if not isinstance(text, str) or not isinstance(suspects, list) or not suspects:
         return None
-    t = unicodedata.normalize("NFKC", text).strip()
+    t = _normalize_suspect_input(text).strip()
     number = _SUSPECT_NUMBER.fullmatch(t.lower())
     if number:
         index = int(number.group(1))
         return (suspects[index - 1], "") if 1 <= index <= len(suspects) else None
     # longest first: one suspect's name may be the prefix of another's
-    names = sorted(((unicodedata.normalize("NFKC", s).strip(), s) for s in suspects),
+    names = sorted(((_normalize_suspect_input(s).strip(), s) for s in suspects),
                    key=lambda pair: len(pair[0]), reverse=True)
     if t.lower().startswith("!accuse"):
         rest = t[len("!accuse"):].strip()

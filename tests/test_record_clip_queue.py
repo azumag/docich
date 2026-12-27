@@ -53,6 +53,7 @@ def prepare_work(tmp_path: Path, *, first_rc: str = "0") -> tuple[Path, Path]:
     clip.write_text(
         "#!/usr/bin/env bash\n"
         "receipt=\"$3\"\n"
+        "case \"$receipt\" in /*) ;; *) exit 42 ;; esac\n"
         "count_file=clip_attempts\n"
         "count=0\n"
         "[ ! -f \"$count_file\" ] || count=$(cat \"$count_file\")\n"
