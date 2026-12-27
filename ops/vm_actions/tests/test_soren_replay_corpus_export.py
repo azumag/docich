@@ -163,6 +163,58 @@ class ReplayCorpusCollectTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             MODULE.prepare(self.root, now_ms=1000)
 
+    def test_live_game_is_collected_before_older_archives(self):
+        # docich#8579: latest.jsonl は全行でいちばん新しい。アーカイブの後ろに
+        # 置くと行予算の打ち切りで真っ先に落ちるため、先頭に来ることを固定する。
+        self._write_game("20261225_100000_score0100.jsonl", [_row(turn=1)])
+        self._write_game("latest.jsonl", [_row(turn=9)])
+        corpus = MODULE.collect_corpus(self.root)
+        self.assertEqual(corpus["games"][0]["name"], "live_current_game.jsonl")
+
+    def test_row_budget_is_not_exceeded_by_whole_game(self):
+        # docich#8579: 試合単位アトミック性のもとでも、追加で予算を超える試合は
+        # 丸ごと見送る (最新1本は必ず残る)。
+        self._write_game("20261225_100000_score0100.jsonl", [_row(turn=t) for t in range(40)])
+        self._write_game("20261226_100000_score0200.jsonl", [_row(turn=t) for t in range(40)])
+        corpus = MODULE.collect_corpus(self.root, max_rows=50)
+        # 最新40行 + 次の40行は予算超過になるため見送り
+        self.assertEqual(corpus["meta"]["rows"], 40)
+        self.assertEqual(corpus["meta"]["games"], 1)
+
+    def test_row_budget_always_keeps_newest_game(self):
+        self._write_game("20261226_100000_score0200.jsonl", [_row(turn=t) for t in range(80)])
+        corpus = MODULE.collect_corpus(self.root, max_rows=10)
+        self.assertEqual(corpus["meta"]["games"], 1)
+        self.assertEqual(corpus["meta"]["rows"], 80)
+
+    def test_prepare_records_trimmed_counts(self):
+        import unittest.mock as mock
+        # 行ごとにばらつきを入れて gzip 圧縮を効かせない (反復行だと極小に
+        # 潰れてトリムが発火しない)
+        rows = [_row(turn=t, score=1000 + t * 37, decision_x=-3.0 + (t % 61) * 0.097) for t in range(300)]
+        rows2 = [_row(turn=t, score=2000 + t * 53, decision_x=-2.9 + (t % 57) * 0.101) for t in range(300)]
+        self._write_game("20261225_100000_score0100.jsonl", rows)
+        self._write_game("20261226_100000_score0200.jsonl", rows2)
+        # バイト予算を小さくしてトリムを強制する
+        with mock.patch.object(MODULE, "MAX_BUNDLE_BYTES", 4096):
+            meta = MODULE.prepare(self.root, now_ms=1000)
+        self.assertEqual(meta["games"], 1)
+        self.assertEqual(meta["trimmed_games"], 1)
+        self.assertEqual(meta["trimmed_rows"], 300)
+        self.assertEqual(meta["scan_games"], 2)
+
+    def test_prepare_rejects_symlinked_staging_dir(self):
+        import unittest.mock as mock
+        self._write_game("20261226_100000_score0200.jsonl", [_row(turn=1)])
+        state_dir = self.root / "soren91/tmp/state"
+        target = self.root / "elsewhere"
+        target.mkdir()
+        state_dir.rmdir()
+        state_dir.symlink_to(target, target_is_directory=True)
+        # バンドルサイズをトリム不要なまま、symlink 途中経路で拒否されること
+        with self.assertRaises(Exception):
+            MODULE.prepare(self.root, now_ms=1000)
+
 
 class ReplayCorpusWorkflowTests(unittest.TestCase):
     def test_workflow_pins_owner_and_transport_contract(self):
