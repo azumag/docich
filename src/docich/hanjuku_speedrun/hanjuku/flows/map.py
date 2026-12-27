@@ -3955,10 +3955,15 @@ def target_step(screen: Screen, mem, frame):
         return _cancel_broken_hero_sortie(mem, order)
     if _is_boss_order(order, mem):
         context = (_plan_region(mem).get('order_context') or {}).get(order['step']) or {}
+        observed = context.get('observed_metric') or {}
+        confirmed = context.get('departure_order') if isinstance(context.get('departure_order'), dict) else {}
+        confirmed_cards = confirmed.get('cards') if confirmed else observed.get('cards')
         if (not context.get('actual_general')
-                or context.get('actual_general') != _sortie_general(order, mem)
+                or (confirmed and context.get('actual_general') != confirmed.get('general'))
                 or (_plan_region(mem).get('sortie_general') or {}).get(order['step']) != context.get('actual_general')
-                or (context.get('observed_metric') or {}).get('cards') != sorted(_deploy_cards(order, mem))):
+                or not isinstance(observed.get('cards'), list)
+                or not isinstance(confirmed_cards, list)
+                or sorted(observed.get('cards') or ()) != sorted(confirmed_cards)):
             return _hold_deploy(screen, mem, order, 'ボス出撃の選択本人と携行品の確認証拠がないため目標確定を保留')
     request = flow(mem).get('departure_request')
     if isinstance(request, dict):
