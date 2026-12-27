@@ -1,0 +1,232 @@
+name: Soren replay corpus export
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: Type production
+        required: true
+        default: ''
+        type: string
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: read
+
+concurrency:
+  # Shares the short-lived Soren91 evidence transport staging area, so serialize
+  # with the other exporters rather than racing their chunk selection.
+  group: soren91-evidence-export-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  export:
+    if: >-
+      github.actor_id == 9018513 &&
+      github.triggering_actor == 'azumag' &&
+      (
+        (github.event_name == 'workflow_dispatch' && inputs.confirm == 'production') ||
+        (
+          github.event_name == 'issue_comment' &&
+          github.event.issue.number == 414 &&
+          github.event.comment.user.id == 9018513 &&
+          github.event.comment.body == '/soren-replay-corpus-export'
+        )
+      )
+    environment: vm-operations
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout trusted exporter from current main
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: main
+          path: control
+          persist-credentials: false
+          submodules: false
+
+      - name: Authorize explicit replay corpus export
+        id: auth
+        env:
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_REPOSITORY_ID: ${{ github.repository_id }}
+          GITHUB_REPOSITORY_OWNER: ${{ github.repository_owner }}
+          GITHUB_REPOSITORY_OWNER_ID: ${{ github.repository_owner_id }}
+          GITHUB_ACTOR: ${{ github.actor }}
+          GITHUB_ACTOR_ID: ${{ github.actor_id }}
+          GITHUB_TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+          GITHUB_REF: ${{ github.ref }}
+          GITHUB_REF_PROTECTED: ${{ github.ref_protected }}
+          GITHUB_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          GITHUB_WORKFLOW_REF: ${{ github.workflow_ref }}
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          GITHUB_EVENT_ACTION: ${{ github.event.action }}
+          GITHUB_SHA: ${{ github.sha }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          COMMENT_BODY: ${{ github.event.comment.body }}
+          COMMENT_AUTHOR: ${{ github.event.comment.user.login }}
+          COMMENT_AUTHOR_ID: ${{ github.event.comment.user.id }}
+          INPUT_CONFIRM: ${{ inputs.confirm }}
+        run: python3 control/ops/vm_actions/authorize_soren_replay_corpus_export.py >/dev/null
+
+      - name: Resolve immutable current-main SHA
+        id: candidate
+        shell: bash
+        env:
+          EVENT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          sha="$(git -C control rev-parse HEAD)"
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$sha" == "$EVENT_SHA" ]]
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+      - name: Configure pinned SSH client
+        shell: bash
+        env:
+          VM_SSH_HOST: ${{ secrets.VM_SSH_HOST }}
+          VM_SSH_USER: ${{ secrets.VM_SSH_USER }}
+          VM_SSH_PORT: ${{ secrets.VM_SSH_PORT }}
+          VM_SSH_PRIVATE_KEY: ${{ secrets.VM_SSH_PRIVATE_KEY }}
+          VM_SSH_KNOWN_HOSTS: ${{ secrets.VM_SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          [[ "$VM_SSH_HOST" =~ ^[A-Za-z0-9][A-Za-z0-9.:-]*$ ]]
+          [[ "$VM_SSH_USER" =~ ^[a-z_][a-z0-9_-]*$ ]]
+          port="${VM_SSH_PORT:-22}"
+          [[ "$port" =~ ^[0-9]+$ ]] && (( port >= 1 && port <= 65535 ))
+          install -m 700 -d "$RUNNER_TEMP/vm-ssh"
+          printf '%s\n' "$VM_SSH_PRIVATE_KEY" > "$RUNNER_TEMP/vm-ssh/key"
+          printf '%s\n' "$VM_SSH_KNOWN_HOSTS" > "$RUNNER_TEMP/vm-ssh/known_hosts"
+          chmod 600 "$RUNNER_TEMP/vm-ssh/key" "$RUNNER_TEMP/vm-ssh/known_hosts"
+          printf 'port=%s\n' "$port" >> "$GITHUB_ENV"
+
+      - name: Require production at the deployed reviewed baseline
+        shell: bash
+        env:
+          VM_SSH_HOST: ${{ secrets.VM_SSH_HOST }}
+          VM_SSH_USER: ${{ secrets.VM_SSH_USER }}
+          SHA: ${{ steps.candidate.outputs.sha }}
+        run: |
+          set -euo pipefail
+          ssh_args=(-F /dev/null -T -p "$port" -i "$RUNNER_TEMP/vm-ssh/key" -o BatchMode=yes -o IdentitiesOnly=yes -o IdentityAgent=none -o ForwardAgent=no -o ClearAllForwardings=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/vm-ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o ConnectTimeout=20)
+          status_json="$(ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "status docich production $SHA")"
+          python3 -I control/ops/vm_actions/check_operator_parity.py "$status_json" "$SHA" control
+
+      - name: Prepare and transfer replay corpus bundle
+        id: transfer
+        shell: bash
+        env:
+          VM_SSH_HOST: ${{ secrets.VM_SSH_HOST }}
+          VM_SSH_USER: ${{ secrets.VM_SSH_USER }}
+          SHA: ${{ steps.candidate.outputs.sha }}
+        run: |
+          set -euo pipefail
+          ssh_args=(-F /dev/null -T -p "$port" -i "$RUNNER_TEMP/vm-ssh/key" -o BatchMode=yes -o IdentitiesOnly=yes -o IdentityAgent=none -o ForwardAgent=no -o ClearAllForwardings=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/vm-ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o ConnectTimeout=20)
+          archive="$RUNNER_TEMP/soren-replay-corpus.tar.gz"
+          meta="$RUNNER_TEMP/soren-replay-corpus-meta.json"
+          envelope="$RUNNER_TEMP/soren-replay-corpus-envelope.json"
+
+          command='python3 ops/vm_actions/soren_replay_corpus_export.py prepare'
+          if ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "exec docich production $SHA" <<< "$command" >/dev/null; then
+            prepare_rc=0
+          else
+            prepare_rc=$?
+          fi
+          if (( prepare_rc != 0 )); then
+            echo "::error::Soren replay corpus export failed: prepare_failed"
+            exit 1
+          fi
+
+          if diagnostics_json="$(ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "diagnostics docich production $SHA")"; then
+            diagnostics_rc=0
+          else
+            diagnostics_rc=$?
+          fi
+          if (( diagnostics_rc != 0 )); then
+            echo "::error::Soren replay corpus export failed: diagnostics_transport_failed"
+            exit 1
+          fi
+          printf '%s\n' "$diagnostics_json" > "$envelope"
+          chunk_count="$(python3 control/ops/vm_actions/extract_soren91_evidence.py append "$envelope" 0 "$archive" "$meta")"
+          [[ "$chunk_count" =~ ^[1-9][0-9]{0,2}$ ]] && (( chunk_count <= 256 ))
+
+          for (( index=1; index<chunk_count; index++ )); do
+            command="python3 ops/vm_actions/soren91_evidence_export.py select $index"
+            ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "exec docich production $SHA" <<< "$command" >/dev/null
+            if diagnostics_json="$(ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "diagnostics docich production $SHA")"; then
+              diagnostics_rc=0
+            else
+              diagnostics_rc=$?
+            fi
+            if (( diagnostics_rc != 0 )); then
+              echo "::error::Soren replay corpus export failed: selected_chunk_diagnostics_transport_failed"
+              exit 1
+            fi
+            printf '%s\n' "$diagnostics_json" > "$envelope"
+            returned="$(python3 control/ops/vm_actions/extract_soren91_evidence.py append "$envelope" "$index" "$archive" "$meta")"
+            [[ "$returned" == "$chunk_count" ]]
+          done
+
+          python3 control/ops/vm_actions/extract_soren91_evidence.py verify "$archive" "$meta" >/dev/null
+          echo "chunk_count=$chunk_count" >> "$GITHUB_OUTPUT"
+
+      - name: Validate fixed corpus bundle shape
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - "$RUNNER_TEMP/soren-replay-corpus.tar.gz" <<'PY'
+          import json, re, sys, tarfile
+
+          with tarfile.open(sys.argv[1], 'r:gz') as tf:
+              names = tf.getnames()
+              if 'corpus/meta.json' not in names:
+                  raise SystemExit('missing corpus meta')
+              games = [n for n in names if re.fullmatch(r'corpus/[\w.-]+\.jsonl', n or '')]
+              if not games:
+                  raise SystemExit('no corpus game members')
+              if len(names) != len(games) + 1:
+                  raise SystemExit('unexpected corpus bundle members')
+              handle = tf.extractfile('corpus/meta.json')
+              if handle is None:
+                  raise SystemExit('missing corpus meta')
+              meta = json.loads(handle.read(4096))
+              if meta.get('schema') != 1 or not isinstance(meta.get('rows'), int) or meta['rows'] < 1:
+                  raise SystemExit('corpus meta schema mismatch')
+              rows = 0
+              for name in games:
+                  handle = tf.extractfile(name)
+                  if handle is None:
+                      raise SystemExit('unreadable corpus member')
+                  rows += sum(1 for line in handle if line.strip())
+              if rows != meta['rows']:
+                  raise SystemExit(f'corpus row count mismatch: members={rows} meta={meta["rows"]}')
+              print(f"corpus rows={rows} games={len(games)}")
+          PY
+
+      - name: Upload short-lived corpus artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: soren-replay-corpus-${{ github.run_id }}
+          path: ${{ runner.temp }}/soren-replay-corpus.tar.gz
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+          overwrite: false
+          include-hidden-files: false
+
+      - name: Clear VM export staging
+        if: ${{ always() }}
+        continue-on-error: true
+        shell: bash
+        env:
+          VM_SSH_HOST: ${{ secrets.VM_SSH_HOST }}
+          VM_SSH_USER: ${{ secrets.VM_SSH_USER }}
+          SHA: ${{ steps.candidate.outputs.sha }}
+        run: |
+          set -euo pipefail
+          [[ -n "${SHA:-}" && -f "$RUNNER_TEMP/vm-ssh/key" ]] || exit 0
+          ssh_args=(-F /dev/null -T -p "$port" -i "$RUNNER_TEMP/vm-ssh/key" -o BatchMode=yes -o IdentitiesOnly=yes -o IdentityAgent=none -o ForwardAgent=no -o ClearAllForwardings=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/vm-ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o ConnectTimeout=20)
+          command='python3 ops/vm_actions/soren91_evidence_export.py clear'
+          ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "exec docich production $SHA" <<< "$command" >/dev/null
