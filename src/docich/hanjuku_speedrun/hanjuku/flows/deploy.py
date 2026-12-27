@@ -2801,6 +2801,7 @@ def _cursor_card_step(screen, mem, order, inventory, picked):
                     resulting_event='selection_planned_not_yet_confirmed',
                     reason='一覧のカーソル位置の札を選び、残り枠をまとめて取る')
             _clear_deploy_holds(mem, order)
+            note_order_dispatch_activity(mem, order.get('step'))
             actions = [pad('a')]
             for _ in range(need - 1):
                 actions.extend([{'type': 'wait', 'ms': CARD_PICK_RELEASE_MS}, pad('a')])
@@ -2822,6 +2823,7 @@ def _cursor_card_step(screen, mem, order, inventory, picked):
                     resulting_event='selection_planned_not_yet_confirmed',
                     reason='第9話は切り札を選ばず、一覧のカーソル位置の札を上から順に携行する')
             _clear_deploy_holds(mem, order)
+            note_order_dispatch_activity(mem, order.get('step'))
             return [pad('a')]
         if int(downs.get(step) or 0) < CURSOR_CARD_DOWNS:
             downs[step] = int(downs.get(step) or 0) + 1
@@ -4442,6 +4444,7 @@ def deploy_step(screen: Screen, mem, *, frame=None):
             # advanced one row per four-frame hold). Send distinct taps instead;
             # the landing is read before any selection.
             _clear_deploy_holds(mem, order)
+            note_order_dispatch_activity(mem, order.get('step'))
             return [pad(direction) for _ in range(frames)]
         if row is None or row['stock'] == 0 or inventory['remaining'] == 0:
             proven = upper_absent or _card_proven_absent(card, inventory, bottom=bottom)
@@ -4500,6 +4503,7 @@ def deploy_step(screen: Screen, mem, *, frame=None):
                                      **_card_arrow_metric(inventory)},
                     resulting_event='selection_planned_not_yet_confirmed', reason=order['note'])
             _clear_deploy_holds(mem, order)
+            note_order_dispatch_activity(mem, order.get('step'))
             actions = [pad('a')]
             for _ in range(count - 1):
                 actions.extend([{'type': 'wait', 'ms': CARD_PICK_RELEASE_MS}, pad('a')])
@@ -4517,6 +4521,7 @@ def deploy_step(screen: Screen, mem, *, frame=None):
                                  **_card_arrow_metric(inventory)},
                 reason='実測配置の正数在庫と携行余枠を確認し、予定切り札へカーソルを移動')
         # The landing is read before A: six Downs once moved five rows (02:12:45).
+        note_order_dispatch_activity(mem, order.get('step'))
         return [move] * max(1, min(3, abs(row['y'] - inventory['selected_y']) // 16))
     if kind == 'sortie_confirm':
         _plan_region(mem).setdefault('order_context', {}).pop(order['step'], None)
@@ -4546,6 +4551,7 @@ def deploy_step(screen: Screen, mem, *, frame=None):
                     carried=carried,
                     observed_metric={'carried': carried, 'planned': want},
                     reason='第9話は切り札を選ばないため、読み取れた携行札をそのまま承認する')
+            note_order_dispatch_activity(mem, order.get('step'))
             return [pad('a')]
         if ambiguous or got != want:
             misses = mem.setdefault('sortie_confirm_miss', {})
@@ -4577,6 +4583,7 @@ def deploy_step(screen: Screen, mem, *, frame=None):
                         # Two presses: the confirmation panel takes the
                         # selection and then the うむッ! row (g1163 2026-11-10
                         # 04:04: a single blind A left the screen unchanged).
+                        note_order_dispatch_activity(mem, order.get('step'))
                         return [pad('a'), {'type': 'wait', 'ms': 150}, pad('a')]
                     misses.pop(order['step'], None)
                     _finish_order(mem, 'failed', deviation_reason='出撃確認の携行札を読めない',
@@ -4685,6 +4692,7 @@ def deploy_step(screen: Screen, mem, *, frame=None):
             mem['uncertain'] = False      # the target marker starts on the source castle
             mem.pop('nav_search', None)
             mem.pop('nav_search_leg', None)
+            note_order_dispatch_activity(mem, order.get('step'))
             return confirm_batch or [pad('a')]
         return _deploy_input(screen, mem, order, move_actions(move), '携行品一致を確認したため出撃承認項目へ移動')
     return []

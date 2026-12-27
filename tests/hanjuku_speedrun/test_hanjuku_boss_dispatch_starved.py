@@ -21,6 +21,7 @@ from docich.hanjuku_speedrun.hanjuku.os_layer.commands import pad
 from docich.hanjuku_speedrun.hanjuku.os_layer.screen import Screen
 from docich.hanjuku_speedrun.hanjuku.strategy import orders
 from .test_hanjuku_off_chart import map_screen, FRAME
+from .test_hanjuku_sortie_evidence import measured_card_select
 
 CH = 1
 CASTLES = chart.castles(CH)
@@ -211,6 +212,36 @@ def test_deploy_input_writes_the_active_dispatch_receipt():
                          chart_plan={'request_id': 'p', 'orders': [order]})
     assert deploy_flow._deploy_input(map_screen(80, 90), mem, order, [], 'test') == []
     assert mem['order_dispatch_active'] == {'step': order['step'], 'tick': mem['tick']}
+
+
+def card_select_mem(card):
+    return {'chapter': CH, 'tick': 10_000, 'active': '1-C2', 'variant': 'chart',
+            'captured': ['ジョンリギ'], 'orders': {'1-C2': 'pending'}, 'picked': [],
+            'rare_scan_month': 'chapter-1:unknown',
+            'card_override': {'1-C2': [card]}}
+
+
+def test_card_scroll_writes_the_active_dispatch_receipt():
+    mem = card_select_mem('エンジェリン')
+    screen = measured_card_select(('イッテツーン', 'ダイチスイム', 'ブラッキー', 'フットバース'))
+    actions = deploy_flow.deploy_step(screen, mem)
+    assert actions and all(action == pad('down') for action in actions)
+    assert mem['order_dispatch_active'] == {'step': '1-C2', 'tick': mem['tick']}
+
+
+def test_card_pick_writes_the_active_dispatch_receipt():
+    mem = card_select_mem('イッテツーン')
+    screen = measured_card_select(('イッテツーン', 'ダイチスイム', 'ブラッキー', 'フットバース'))
+    assert deploy_flow.deploy_step(screen, mem) == [pad('a')]
+    assert mem['order_dispatch_active'] == {'step': '1-C2', 'tick': mem['tick']}
+
+
+def test_card_cursor_move_writes_the_active_dispatch_receipt():
+    mem = card_select_mem('フットバース')
+    screen = measured_card_select(('イッテツーン', 'ダイチスイム', 'ブラッキー', 'フットバース'))
+    actions = deploy_flow.deploy_step(screen, mem)
+    assert actions and all(action == pad('down') for action in actions)
+    assert mem['order_dispatch_active'] == {'step': '1-C2', 'tick': mem['tick']}
 
 
 def test_a_single_bare_active_order_still_reaches_starvation_detection():
