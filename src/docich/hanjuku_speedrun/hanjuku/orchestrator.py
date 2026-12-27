@@ -3499,8 +3499,6 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
         blocked=scene_forced_blocked(mem, kind))
     if forced is not None:
         actions = forced
-    semantic_stall_observe(mem, phase, kind, screen, guarded=bounded_wait,
-                          actions=actions)
     if (not actions and not bounded_wait
             and not mem.get('_map_registration_hold')):
         nudge = map_unsteerable_nudge(screen, mem, kind, phase, streak, digest)
@@ -3858,6 +3856,13 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
         actions = [*menu_moves, *actions]
     from docich.hanjuku_speedrun.hanjuku.os_layer.commands import main_menu_wake
     actions = main_menu_wake(screen, actions)
+    # docich#8528 review: the tally must see the input actually sent, so the
+    # observation runs after every fallback/post-processor has composed the
+    # final actions (the last-resort no-input fallback fires later in the
+    # decision chain and would otherwise be missed, misreading an
+    # input-ineffective episode as starvation).
+    semantic_stall_observe(mem, phase, kind, screen, guarded=bounded_wait,
+                           actions=actions)
     updated['_records']=mem.pop('_records')
     updated['_experience']=mem.pop('_experience',None)
     updated['policy']=mem
