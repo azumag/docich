@@ -1516,7 +1516,12 @@ def _egg_rows(frame: Frame) -> list[EggRow]:
                 elif _near(pixel, ENEMY_MARK, 25):
                     blue += 1
         side = 'ally' if red >= 12 and red > blue else ('enemy' if blue >= 12 else None)
-        rows.append(EggRow(''.join(w for _, w in spans[:-1]), int(spans[-1][1]), side, line.y))
+        name = ''.join(w for _, w in spans[:-1])
+        # あ た し ♥ is drawn with gaps; joining its spans would yield あたし♥,
+        # which matches no monster table entry and left the menu owner unknown.
+        if name.replace(' ', '').rstrip('♥☆') == 'あたし':
+            name = 'あ た し ♥'
+        rows.append(EggRow(name, int(spans[-1][1]), side, line.y))
     return rows
 
 

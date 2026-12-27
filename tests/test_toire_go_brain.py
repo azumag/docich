@@ -191,7 +191,7 @@ def test_stage1_jump_locks_with_continuous_bounded_inputs(tmp_path):
     }
     assert actions[1]["type"] == "tap_seq"
     assert actions[1]["keys"] == ["space"]
-    assert (actions[1]["hold_ms"], actions[1]["gap_ms"], actions[1]["count"]) == (15, 1, 300)
+    assert (actions[1]["hold_ms"], actions[1]["gap_ms"], actions[1]["count"]) == (20, 20, 1000)
     assert actions[1]["background"] is True
     assert actions[2]["type"] == "tap_seq"
     assert actions[2]["keys"] == ["Shift_L"]
@@ -202,7 +202,7 @@ def test_continuous_run_horizontal_targeting():
     module = load_brain_module()
     right = module.continuous_run_actions(10.0)
     assert any(action["keys"] == ["Right"] for action in right)
-    centered = module.continuous_run_actions(260.0)
+    centered = module.continuous_run_actions(module.NORMAL_X)
     assert not any(action["keys"] in (["Right"], ["Left"]) for action in centered)
     left = module.continuous_run_actions(280.0)
     assert any(action["keys"] == ["Left"] for action in left)
@@ -211,17 +211,27 @@ def test_stage1_red_warning_cancels_jump_until_clear(tmp_path):
     shot = red_hud_image(tmp_path / "stage1-red.png")
     state = tmp_path / "state.json"
     actions = run_brain({"ts": 1000.0, "screenshot": str(shot)}, state)
+    # Residual pre-boss obstacles still cross the screen after the red 500cm
+    # phase begins.  The brain first keeps the collision-skipping jump chain
+    # alive for a bounded grace period instead of landing immediately.
+    assert any("space" in action.get("keys", []) for action in actions)
+    assert any("Shift_L" in action.get("keys", []) for action in actions)
+    actions = run_brain({"ts": 1009.9, "screenshot": str(shot)}, state)
+    assert any("space" in action.get("keys", []) for action in actions)
+    actions = run_brain({"ts": 1010.1, "screenshot": str(shot)}, state)
     cancel = next(action for action in actions if action["type"] == "key")
     assert cancel["keys"] == ["Return"]
     assert cancel["hold_ms"] == 40
     assert not any("space" in action.get("keys", []) for action in actions)
     assert not any("Shift_L" in action.get("keys", []) for action in actions)
-    actions = run_brain({"ts": 1000.5, "screenshot": str(shot)}, state)
+    actions = run_brain({"ts": 1010.6, "screenshot": str(shot)}, state)
     assert not any("space" in action.get("keys", []) for action in actions)
 
 def test_stage1_toilet_sprite_is_a_finish_fallback(tmp_path):
     shot = stage1_toilet_image(tmp_path / "stage1-toilet.png")
-    actions = run_brain({"ts": 1000.0, "screenshot": str(shot)}, tmp_path / "state.json")
+    state = tmp_path / "state.json"
+    run_brain({"ts": 1000.0, "screenshot": str(shot)}, state)
+    actions = run_brain({"ts": 1010.1, "screenshot": str(shot)}, state)
     assert any(action["type"] == "key" and action["keys"] == ["Return"] for action in actions)
     assert any(action["keys"] == ["Up"] for action in actions)
     assert not any("space" in action.get("keys", []) for action in actions)
@@ -229,7 +239,7 @@ def test_stage1_toilet_sprite_is_a_finish_fallback(tmp_path):
 def test_stage2_normal_cycle_uses_continuous_bounded_inputs(tmp_path):
     shot = stage2_image(tmp_path / "stage2.png")
     actions = run_brain({"ts": 1000.0, "screenshot": str(shot)}, tmp_path / "state.json")
-    assert any(action["keys"] == ["space"] and action["hold_ms"] == 15 for action in actions)
+    assert any(action["keys"] == ["space"] and action["hold_ms"] == 20 for action in actions)
     assert any(action["keys"] == ["Shift_L"] for action in actions)
     assert not any(action["keys"] == ["Up"] for action in actions)
 
@@ -284,7 +294,7 @@ def test_stage2_red_warning_waits_for_distance_280_window(tmp_path):
     assert cancel["keys"] == ["Return"]
     up = next(action for action in actions if action["keys"] == ["Up"])
     assert up["background"] is True
-    assert up["hold_ms"] == 3000
+    assert up["hold_ms"] == 8000
     assert not any("space" in action.get("keys", []) for action in actions)
     assert not any("Shift_L" in action.get("keys", []) for action in actions)
     assert not any("Right" in action.get("keys", []) for action in actions)
@@ -336,7 +346,7 @@ def test_stale_gap_restarts_stage_memory(tmp_path):
     run_brain({"ts": 1000.0, "screenshot": str(shot)}, state)
     run_brain({"ts": 1000.5, "screenshot": str(shot)}, state)
     actions = run_brain({"ts": 1030.0, "screenshot": str(shot)}, state)
-    assert any(action["keys"] == ["space"] and action["hold_ms"] == 15 for action in actions)
+    assert any(action["keys"] == ["space"] and action["hold_ms"] == 20 for action in actions)
     assert any(action["keys"] == ["Shift_L"] for action in actions)
 
 @pytest.mark.parametrize("raw", ["not json", "", "[]", "null", "{}"])
@@ -365,3 +375,62 @@ def test_production_rotation_contains_toire_go_browser_corner():
     assert game.raw["browser"]["window_pattern"] == "トイレへGO"
     assert game.raw["browser"]["extra_args"] == ["--enable-unsafe-swiftshader"]
     assert game.raw["lifecycle"]["require_round_boundary"] is False
+
+def test_stage1_finish_horizontal_correction_is_bounded_but_fast(tmp_path, monkeypatch):
+    module = load_brain_module()
+    monkeypatch.setattr(
+        module,
+        "screenshot_features",
+        lambda *_args: {
+            "stage2_cyan": 0,
+            "red_hud": 0,
+            "stage1_toilet": 0,
+            "distance_finish_diff": 999,
+            "restart_digit_diff": 999,
+            "player_x": 10.0,
+            "player_y": 148.0,
+        },
+    )
+    state_path = tmp_path / "state.json"
+    state_path.write_text(json.dumps({
+        "schema": module.STATE_SCHEMA,
+        "stage1_finish": True,
+        "stage1_finish_since": 1000.0,
+        "stage1_red_last_seen": 1009.0,
+    }))
+    actions, _state = module.decide(
+        {"ts": 1010.1, "screenshot": "unused.png"}, state_path=state_path,
+    )
+    right = next(action for action in actions if action.get("keys") == ["Right"])
+    assert right["hold_ms"] == module.FINISH_HORIZONTAL_HOLD_MS
+    assert right["background"] is True
+    assert not any(action.get("keys") == ["Up"] for action in actions)
+
+
+def test_stage1_finish_up_waits_only_for_horizontal_alignment(tmp_path, monkeypatch):
+    module = load_brain_module()
+    monkeypatch.setattr(
+        module,
+        "screenshot_features",
+        lambda *_args: {
+            "stage2_cyan": 0,
+            "red_hud": 0,
+            "stage1_toilet": 0,
+            "distance_finish_diff": 999,
+            "restart_digit_diff": 999,
+            "player_x": 260.0,
+            "player_y": 148.0,
+        },
+    )
+    state_path = tmp_path / "state.json"
+    state_path.write_text(json.dumps({
+        "schema": module.STATE_SCHEMA,
+        "stage1_finish": True,
+        "stage1_finish_since": 1000.0,
+        "stage1_red_last_seen": 1009.0,
+    }))
+    actions, _state = module.decide(
+        {"ts": 1010.1, "screenshot": "unused.png"}, state_path=state_path,
+    )
+    up = next(action for action in actions if action.get("keys") == ["Up"])
+    assert up["hold_ms"] == module.FINISH_UP_HOLD_MS

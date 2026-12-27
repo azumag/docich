@@ -13312,8 +13312,9 @@ def _project_corner_state(data):
             "hanjuku-chart-v2453-speedrun-camp-group-evidence",
             "hanjuku-chart-v2454-speedrun-event-audition-owner",
             "hanjuku-chart-v2455-speedrun-castle-jump-menu-interrupt",
-            "hanjuku-chart-v2456-speedrun-order-dispatch-active",
-            "hanjuku-chart-v2457-speedrun-arrival-probe-recheck",
+            "hanjuku-chart-v2458-speedrun-atashi-panel-name",
+            "hanjuku-chart-v2459-speedrun-order-dispatch-active",
+            "hanjuku-chart-v2460-speedrun-arrival-probe-recheck",
             "hanjuku-chart-v2176-recall-arrival-read",
             "hanjuku-chart-v2175-zero-power-skills",
             "hanjuku-chart-v2159-dark-eggman-melee",
@@ -25526,6 +25527,22 @@ def main(argv):
     title_sync = _collect_stream_title_sync(
         soren, now, meta.get("soren_gitlink_sha"), meta.get("soren_code")
     )
+    unregistered_names = workers.get("unregistered")
+    unregistered_names = unregistered_names if isinstance(unregistered_names, list) else []
+    unregistered_health = workers.get("unregistered_health")
+    unregistered_health = unregistered_health if isinstance(unregistered_health, dict) else {}
+    unregistered_flags = workers.get("unregistered_flags")
+    unregistered_flags = unregistered_flags if isinstance(unregistered_flags, dict) else {}
+    unregistered_health_summary = {
+        key: unregistered_health.get(key, 0)
+        if _nonnegative_int(unregistered_health.get(key, 0)) else 0
+        for key in UNREGISTERED_HEALTH
+    }
+    unregistered_flags_summary = {
+        key: unregistered_flags.get(key, 0)
+        if _nonnegative_int(unregistered_flags.get(key, 0)) else 0
+        for key in ("alive", "stale", "paused")
+    }
     payload = {
         "status": severity_report["status"],
         "severity_triggers": severity_report["triggers"],
@@ -25551,6 +25568,13 @@ def main(argv):
         "worker_severity_summary": {
             "required_down_categories": dict(workers.get("required_down_categories") or {}),
             "required_stale_categories": dict(workers.get("required_stale_categories") or {}),
+            # ``severity_triggers`` survives the hard ceiling by design, but the
+            # workers section that explains an unregistered-pid trigger can be
+            # dropped.  Keep only fixed counts here; dynamic pid-file stems and
+            # details never enter this hard-kept projection (#8624).
+            "unregistered_count": len(unregistered_names),
+            "unregistered_health": unregistered_health_summary,
+            "unregistered_flags": unregistered_flags_summary,
         },
         "lifecycle_pause": lifecycle_pause,
         "supervisor_identity": _collect_supervisor_identity(soren, meta.get("soren_gitlink_sha")),

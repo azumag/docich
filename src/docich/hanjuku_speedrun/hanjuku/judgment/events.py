@@ -73,6 +73,12 @@ _MONSTER_DISPLAY_ALIASES = {
     'フリージボーイ': 'フリージーボーイ',
     'タマゴキャリー': 'たまごキャリー',
     'てつじん8ごう': 'てつじん８ごう',
+    # あ た し ♥ is drawn with gaps, so panel rows can arrive concatenated or
+    # with the star/heart alias. Normalize them to the reference spelling.
+    'あたし♥': 'あ た し ♥',
+    'あたし☆': 'あ た し ♥',
+    'あ　た　し　♥': 'あ た し ♥',
+    'あ　た　し　☆': 'あ た し ♥',
 }
 _MONSTER_EFFECTS = frozenset(_fold_skill(s) for s in reference.MONSTER_EFFECT_SKILLS)
 _MONSTER_HEALS = frozenset(_fold_skill(s) for s in reference.MONSTER_HEAL_SKILLS)
