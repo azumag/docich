@@ -2023,21 +2023,40 @@ _ai_backoff_remaining() {
 #   LAST_AGENT_FILE を指定すると、command substitution の外側でも実使用モデルを読める。
 AI_GENERATE_LIST_LAST_AGENT=""
 
+# ai_generate_list の拡張点。base だけを読む利用者へは従来の共有 backoff
+# 挙動を残し、ai_generate_policy.sh が用途分離・provider-family breaker・
+# chain summary だけを上書きする。loop 本体は二重に持たない。
+_ai_generate_list_prepare() { :; }
+_ai_generate_list_prepare_dirs() { :; }
+_ai_generate_list_family_backoff_skip() { return 1; }
+_ai_generate_list_failure_backoff_skip() { return 1; }
+_ai_generate_list_failure_streak_record() { _ai_fail_streak_record "$2"; }
+_ai_generate_list_failure_backoff_set() { _ai_backoff_set "$2" "$3"; }
+_ai_generate_list_failure_scope() { :; }
+_ai_generate_list_after_success() { :; }
+_ai_generate_list_terminal() { :; }
+_ai_generate_list_rate_limit_observed() { :; }
+
 ai_generate_list() {
 	local label="$1" prompt_file="$2" agent_list_raw="$3"
 	local timeout_override="${4:-}"
 	local validator="${5:-}"
 	local last_agent_file="${6:-}"
 	local failure_kind_file="${7:-}"
-	local _bd agent output rc _rem attempted_count=0 saw_rate_limit=0
+	local _bd agent output rc _rem attempted_count=0 saw_rate_limit=0 failure_backoff_only=0 configured_candidate_count=0
+	local vercel_rate_limit_count=0
+	local vercel_rate_limit_agents=()
 
 	AI_GENERATE_LAST_AGENT=""
 	AI_GENERATE_LIST_LAST_AGENT=""
 	[ -n "$last_agent_file" ] && : >"$last_agent_file"
 	[ -n "$failure_kind_file" ] && : >"$failure_kind_file"
 
+	_ai_generate_list_prepare "$label" "$timeout_override"
+
 	_bd=$(_ai_backoff_dir)
 	mkdir -p "$_bd" 2>/dev/null || true
+	_ai_generate_list_prepare_dirs
 
 	# カンマ区切りをリストに展開 (bash配列)
 	local agents=()
@@ -2045,7 +2064,9 @@ ai_generate_list() {
 	IFS=',' read -ra agents <<< "$agent_list_raw"
 	IFS="$_IFS_save"
 
-	local skipped_backoff=()
+	local skipped_rate_backoff=()
+	local skipped_family_backoff=()
+	local skipped_failure_backoff=()
 
 	# 第1パス: バックオフ中でないエージェントを順に試行
 	for agent in "${agents[@]}"; do
@@ -2053,17 +2074,21 @@ ai_generate_list() {
 		agent="${agent#"${agent%%[![:space:]]*}"}"
 		agent="${agent%"${agent##*[![:space:]]}"}"
 		[ -z "$agent" ] && continue
+		configured_candidate_count=$((configured_candidate_count + 1))
 		if ! _ai_agent_spec_valid "$agent"; then
 			log "[${label}] invalid agent spec skipped: ${agent}" >&2
 			continue
 		fi
 
+		_ai_generate_list_family_backoff_skip "$label" "$agent" && continue
+
 		if ! _ai_backoff_check "$agent"; then
 			_rem=$(_ai_backoff_remaining "$agent")
 			log "[${label}] backoff skip: ${agent} (${_rem}s remaining)" >&2
-			skipped_backoff+=("$agent")
+			skipped_rate_backoff+=("$agent")
 			continue
 		fi
+		_ai_generate_list_failure_backoff_skip "$label" "$agent" && continue
 
 		attempted_count=$((attempted_count + 1))
 		# validator は dispatch 内で1回だけ実行し、結果を private file で受け取る。
@@ -2090,10 +2115,12 @@ ai_generate_list() {
 		# fallbackを続けると全候補へ偽のfail streak/backoffを付けるため、その場で伝播する。
 		if [ "$rc" -eq "$AI_GATE_GIVEUP_RC" ]; then
 			[ -n "$failure_kind_file" ] && printf 'gate_giveup\n' >"$failure_kind_file"
+			_ai_generate_list_terminal "$label" "gate_giveup"
 			return "$AI_GATE_GIVEUP_RC"
 		fi
 		if [ "$rc" -eq "$AI_QUEUE_GIVEUP_RC" ]; then
 			[ -n "$failure_kind_file" ] && printf 'queue_giveup\n' >"$failure_kind_file"
+			_ai_generate_list_terminal "$label" "queue_giveup"
 			return "$AI_QUEUE_GIVEUP_RC"
 		fi
 		if [ "$rc" -eq 0 ] && [ -n "$output" ] && [ "$output_valid" -eq 1 ]; then
@@ -2101,6 +2128,7 @@ ai_generate_list() {
 			AI_GENERATE_LIST_LAST_AGENT="$agent"
 			[ -n "$last_agent_file" ] && printf '%s\n' "$agent" >"$last_agent_file"
 			_ai_stats_record "winner" "$label" "$agent" "0" "$(_ai_resolved_model_from_agent "$agent")"
+			_ai_generate_list_after_success "$label" "$agent"
 			printf '%s' "$output"
 			return 0
 		fi
@@ -2111,6 +2139,7 @@ ai_generate_list() {
 		fi
 		if [ "$rc" -eq "$AI_RATE_LIMIT_RC" ]; then
 			saw_rate_limit=1
+			_ai_generate_list_rate_limit_observed "$label" "$agent"
 			local agent_backoff_sec
 			agent_backoff_sec=$(_ai_backoff_sec_for_agent "$agent" "$label")
 			log "[${label}] ${agent} explicit rate limit → backoff ${agent_backoff_sec}s" >&2
@@ -2133,15 +2162,21 @@ ai_generate_list() {
 				case "$_streak_max" in
 				'' | *[!0-9]*) _streak_max=3600 ;;
 				esac
-				_streak=$(_ai_fail_streak_record "$agent")
+				_streak=$(_ai_generate_list_failure_streak_record "$label" "$agent")
 				if [ "$_streak" -gt 1 ]; then
 					_shift=$((_streak - 1))
 					[ "$_shift" -gt 3 ] && _shift=3
 					failure_backoff_sec=$((failure_backoff_sec * (1 << _shift)))
 					[ "$failure_backoff_sec" -gt "$_streak_max" ] && failure_backoff_sec="$_streak_max"
 				fi
-				log "[${label}] ${agent} provider failure → short backoff ${failure_backoff_sec}s (outcome=${rc}, streak=${_streak})" >&2
-				_ai_backoff_set "$agent" "$failure_backoff_sec"
+				local _failure_scope
+				_failure_scope=$(_ai_generate_list_failure_scope "$label")
+				if [ -n "$_failure_scope" ]; then
+					log "[${label}] ${agent} provider failure → scoped short backoff ${failure_backoff_sec}s (outcome=${rc}, streak=${_streak}, scope=${_failure_scope})" >&2
+				else
+					log "[${label}] ${agent} provider failure → short backoff ${failure_backoff_sec}s (outcome=${rc}, streak=${_streak})" >&2
+				fi
+				_ai_generate_list_failure_backoff_set "$label" "$agent" "$failure_backoff_sec"
 			else
 				log "[${label}] ${agent} no model backoff (outcome=${rc})" >&2
 			fi
@@ -2151,9 +2186,21 @@ ai_generate_list() {
 	# 全候補がバックオフ中なら、期限を尊重して即時失敗する。以前の
 	# 「末尾agentだけ強制再試行」は429を連打し、明示的なレート制限を
 	# 回避してしまうため廃止した。期限切れは次回の通常チェックで解除される。
-	if [ "$attempted_count" -eq 0 ] && [ ${#skipped_backoff[@]} -gt 0 ]; then
-		log "[${label}] all agents are in explicit rate-limit backoff; retry later" >&2
+	if [ "$attempted_count" -eq 0 ] && { [ ${#skipped_rate_backoff[@]} -gt 0 ] || [ ${#skipped_family_backoff[@]} -gt 0 ]; }; then
+		if [ ${#skipped_family_backoff[@]} -gt 0 ]; then
+			log "[${label}] all available agents include explicit rate-limit or family backoff; retry later" >&2
+		else
+			log "[${label}] all agents are in explicit rate-limit backoff; retry later" >&2
+		fi
 		saw_rate_limit=1
+	elif [ "$attempted_count" -eq 0 ] \
+		&& [ ${#skipped_failure_backoff[@]} -gt 0 ] \
+		&& [ ${#skipped_failure_backoff[@]} -eq "$configured_candidate_count" ]; then
+		log "[${label}] all agents are in scoped provider-failure backoff; retry later" >&2
+		# The original provider failure already recorded all_failed and its
+		# chain summary. A later call that dispatches no provider at all is a
+		# healthy circuit-breaker skip, not a new model-chain failure.
+		failure_backoff_only=1
 	fi
 
 	log "[${label}] all agents failed (list=${agent_list_raw})" >&2
@@ -2168,7 +2215,10 @@ ai_generate_list() {
 			resolved_models="$(_ai_resolved_model_from_agent "$agent")"
 		fi
 	done
-	_ai_stats_record "all_failed" "$label" "" "" "$resolved_models"
+	if [ "$failure_backoff_only" -eq 0 ]; then
+		_ai_stats_record "all_failed" "$label" "" "" "$resolved_models"
+		_ai_generate_list_terminal "$label" "all_failed"
+	fi
 	if [ -n "$failure_kind_file" ]; then
 		if [ "$saw_rate_limit" -eq 1 ]; then
 			printf 'rate_limit\n' >"$failure_kind_file"

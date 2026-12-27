@@ -178,24 +178,11 @@ _ai_chain_summary_record() {
 		"vrl=${vercel_rate_limits};vda=${vercel_distinct_agents};nfs=${non_vercel_success};term=${terminal}"
 }
 
-# lib/ai_generate.sh の ai_generate_list を同じ public contract のまま上書きする。
-# 差分は generic failure backoff/streak のスコープ分離だけ。明示的 429 は
-# _ai_backoff_* を使い続けるため全用途で共有されれる。
-ai_generate_list() {
-	local label="$1" prompt_file="$2" agent_list_raw="$3"
-	local timeout_override="${4:-}"
-	local validator="${5:-}"
-	local last_agent_file="${6:-}"
-	local failure_kind_file="${7:-}"
-	local _bd agent output rc _rem attempted_count=0 saw_rate_limit=0 failure_backoff_only=0 configured_candidate_count=0
-	local vercel_rate_limit_count=0
-	local vercel_rate_limit_agents=()
-
-	AI_GENERATE_LAST_AGENT=""
-	AI_GENERATE_LIST_LAST_AGENT=""
-	[ -n "$last_agent_file" ] && : >"$last_agent_file"
-	[ -n "$failure_kind_file" ] && : >"$failure_kind_file"
-
+# lib/ai_generate.sh の loop は一つだけに保ち、このファイルでは用途分離と
+# 観測フックだけを上書きする。Bash の動的スコープで caller の集計変数を更新するが、
+# これらの関数は ai_generate_list 以外から直接呼ばない内部契約とする。
+_ai_generate_list_prepare() {
+	local label="$1" timeout_override="${2:-}"
 	# RADIO の長文生成は、eloop_lib.sh 読込後に環境値が再注入されても
 	# 20秒等の旧値へ戻らないよう dispatch 直前にも safety floor を再適用する。
 	# 明示 per-call timeout は呼び出し契約として優先し、ここでは触らない。
@@ -203,189 +190,85 @@ ai_generate_list() {
 		&& declare -F _normalize_radio_codex_timeout >/dev/null; then
 		_normalize_radio_codex_timeout
 	fi
+}
 
-	_bd=$(_ai_backoff_dir)
-	mkdir -p "$_bd" 2>/dev/null || true
+_ai_generate_list_prepare_dirs() {
 	mkdir -p "$(_ai_failure_backoff_dir)" 2>/dev/null || true
+}
 
-	local agents=()
-	local _IFS_save="$IFS"
-	IFS=',' read -ra agents <<< "$agent_list_raw"
-	IFS="$_IFS_save"
-
-	local skipped_rate_backoff=()
-	local skipped_family_backoff=()
-	local skipped_failure_backoff=()
-
-	for agent in "${agents[@]}"; do
-		agent="${agent#"${agent%%[![:space:]]*}"}"
-		agent="${agent%"${agent##*[![:space:]]}"}"
-		[ -z "$agent" ] && continue
-		configured_candidate_count=$((configured_candidate_count + 1))
-		if ! _ai_agent_spec_valid "$agent"; then
-			log "[${label}] invalid agent spec skipped: ${agent}" >&2
-			continue
-		fi
-
-		# A single Vercel 429 remains agent-scoped. Only a previous chain that
-		# proved >=2 distinct Vercel 429s, or this chain after its second distinct
-		# Vercel 429, activates the short provider-family breaker. Non-Vercel
-		# candidates are never suppressed by this check.
-		case "$agent" in
-		vercel:*)
-			if ! _ai_family_backoff_check "vercel"; then
-				_rem=$(_ai_family_backoff_remaining "vercel")
-				log "[${label}] Vercel family rate-limit backoff skip: ${agent} (${_rem}s remaining)" >&2
-				skipped_family_backoff+=("$agent")
-				continue
-			fi
-			;;
-		esac
-
-		# 明示的 429/quota backoff は用途を跨いで共有する。
-		if ! _ai_backoff_check "$agent"; then
-			_rem=$(_ai_backoff_remaining "$agent")
-			log "[${label}] rate-limit backoff skip: ${agent} (${_rem}s remaining)" >&2
-			skipped_rate_backoff+=("$agent")
-			continue
-		fi
-		# generic provider failure は prepass/main を分離する。
-		if ! _ai_failure_backoff_check "$label" "$agent"; then
-			_rem=$(_ai_failure_backoff_remaining "$label" "$agent")
-			log "[${label}] provider-failure backoff skip: ${agent} (${_rem}s remaining, scope=$(_ai_failure_backoff_scope "$label"))" >&2
-			skipped_failure_backoff+=("$agent")
-			continue
-		fi
-
-		attempted_count=$((attempted_count + 1))
-		# validator は dispatch 内で1回だけ実行し、結果を private file で受け取る。
-		# 候補ごとにファイルを作り直し、queue/gate の早期 return 前に必ず消す。
-		local validation_file="" validation_status="" output_valid=0
-		if [ -n "$validator" ]; then
-			validation_file=$(mktemp /tmp/ai_dispatch_validation_XXXXXXXX 2>/dev/null || true)
-		fi
-		output=$(_ai_dispatch_validated "$label" "$agent" "$prompt_file" "$timeout_override" "$validator" "$validation_file")
-		rc=$?
-		if [ -n "$validation_file" ]; then
-			validation_status=$(cat "$validation_file" 2>/dev/null || true)
-			rm -f "$validation_file" 2>/dev/null || true
-		fi
-		if [ -z "$validator" ]; then
-			output_valid=1
-		elif [ -n "$validation_file" ]; then
-			[ "$validation_status" = "valid" ] && output_valid=1
-		elif "$validator" "$output" "$prompt_file" "$label"; then
-			# mktemp だけが失敗した稀な経路では、従来どおり呼び出し側評価へ退く。
-			output_valid=1
-		fi
-		if [ "$rc" -eq "$AI_GATE_GIVEUP_RC" ]; then
-			[ -n "$failure_kind_file" ] && printf 'gate_giveup\n' >"$failure_kind_file"
-			_ai_chain_summary_record "$label" "$vercel_rate_limit_count" "${#vercel_rate_limit_agents[@]}" 0 "gate_giveup"
-			return "$AI_GATE_GIVEUP_RC"
-		fi
-		if [ "$rc" -eq "$AI_QUEUE_GIVEUP_RC" ]; then
-			[ -n "$failure_kind_file" ] && printf 'queue_giveup\n' >"$failure_kind_file"
-			_ai_chain_summary_record "$label" "$vercel_rate_limit_count" "${#vercel_rate_limit_agents[@]}" 0 "queue_giveup"
-			return "$AI_QUEUE_GIVEUP_RC"
-		fi
-		if [ "$rc" -eq 0 ] && [ -n "$output" ] && [ "$output_valid" -eq 1 ]; then
-			AI_GENERATE_LAST_AGENT="$agent"
-			AI_GENERATE_LIST_LAST_AGENT="$agent"
-			[ -n "$last_agent_file" ] && printf '%s\n' "$agent" >"$last_agent_file"
-			_ai_failure_streak_clear "$label" "$agent"
-			_ai_stats_record "winner" "$label" "$agent" "0" "$(_ai_resolved_model_from_agent "$agent")"
-			local non_vercel_success=0
-			if [ "$vercel_rate_limit_count" -gt 0 ]; then
-				case "$agent" in vercel:*) ;; *) non_vercel_success=1 ;; esac
-			fi
-			_ai_chain_summary_record "$label" "$vercel_rate_limit_count" "${#vercel_rate_limit_agents[@]}" "$non_vercel_success" "winner"
-			printf '%s' "$output"
+_ai_generate_list_family_backoff_skip() {
+	local label="$1" agent="$2" _rem
+	# A single Vercel 429 remains agent-scoped. Only a previous chain that
+	# proved >=2 distinct Vercel 429s, or this chain after its second distinct
+	# Vercel 429, activates the short provider-family breaker. Non-Vercel
+	# candidates are never suppressed by this check.
+	case "$agent" in
+	vercel:*)
+		if ! _ai_family_backoff_check "vercel"; then
+			_rem=$(_ai_family_backoff_remaining "vercel")
+			log "[${label}] Vercel family rate-limit backoff skip: ${agent} (${_rem}s remaining)" >&2
+			skipped_family_backoff+=("$agent")
 			return 0
 		fi
-		if [ "$rc" -eq 0 ] && [ -n "$output" ] && [ -n "$validator" ]; then
-			log "[${label}] ${agent} returned invalid output → fallback" >&2
-		else
-			log "[${label}] ${agent} failed → fallback" >&2
-		fi
-		if [ "$rc" -eq "$AI_RATE_LIMIT_RC" ]; then
-			saw_rate_limit=1
-			case "$agent" in
-			vercel:*)
-				vercel_rate_limit_count=$((vercel_rate_limit_count + 1))
-				local _vercel_seen=0 _vercel_agent
-				for _vercel_agent in "${vercel_rate_limit_agents[@]}"; do
-					[ "$_vercel_agent" = "$agent" ] && _vercel_seen=1 && break
-				done
-				[ "$_vercel_seen" -eq 1 ] || vercel_rate_limit_agents+=("$agent")
-				if [ "${#vercel_rate_limit_agents[@]}" -ge 2 ]; then
-					local family_backoff_sec
-					family_backoff_sec=$(_ai_family_backoff_sec "vercel")
-					_ai_family_backoff_set "vercel" "$family_backoff_sec"
-					log "[${label}] multiple distinct Vercel rate limits in one chain → family backoff ${family_backoff_sec}s" >&2
-				fi
-				;;
-			esac
-			local agent_backoff_sec
-			agent_backoff_sec=$(_ai_backoff_sec_for_agent "$agent" "$label")
-			log "[${label}] ${agent} explicit rate limit → backoff ${agent_backoff_sec}s" >&2
-			_ai_backoff_set "$agent" "$agent_backoff_sec"
-		else
-			if [ "$rc" -ne 0 ] && [ -n "$agent" ]; then
-				local failure_backoff_sec="${AI_BACKOFF_FAILURE_SEC:-300}"
-				case "$failure_backoff_sec" in ''|*[!0-9]*) failure_backoff_sec=300 ;; esac
-				[ "$failure_backoff_sec" -lt 1 ] && failure_backoff_sec=300
-				local _streak _shift _streak_max="${AI_FAILURE_STREAK_MAX_BACKOFF_SEC:-3600}"
-				case "$_streak_max" in ''|*[!0-9]*) _streak_max=3600 ;; esac
-				_streak=$(_ai_failure_streak_record "$label" "$agent")
-				if [ "$_streak" -gt 1 ]; then
-					_shift=$((_streak - 1))
-					[ "$_shift" -gt 3 ] && _shift=3
-					failure_backoff_sec=$((failure_backoff_sec * (1 << _shift)))
-					[ "$failure_backoff_sec" -gt "$_streak_max" ] && failure_backoff_sec="$_streak_max"
-				fi
-				log "[${label}] ${agent} provider failure → scoped short backoff ${failure_backoff_sec}s (outcome=${rc}, streak=${_streak}, scope=$(_ai_failure_backoff_scope "$label"))" >&2
-				_ai_failure_backoff_set "$label" "$agent" "$failure_backoff_sec"
-			else
-				log "[${label}] ${agent} no model backoff (outcome=${rc})" >&2
-			fi
-		fi
-	done
+		;;
+	esac
+	return 1
+}
 
-	if [ "$attempted_count" -eq 0 ] && { [ ${#skipped_rate_backoff[@]} -gt 0 ] || [ ${#skipped_family_backoff[@]} -gt 0 ]; }; then
-		log "[${label}] all available agents include explicit rate-limit or family backoff; retry later" >&2
-		saw_rate_limit=1
-	elif [ "$attempted_count" -eq 0 ] \
-		&& [ ${#skipped_failure_backoff[@]} -gt 0 ] \
-		&& [ ${#skipped_failure_backoff[@]} -eq "$configured_candidate_count" ]; then
-		log "[${label}] all agents are in scoped provider-failure backoff; retry later" >&2
-		# The original provider failure already recorded all_failed and its
-		# chain summary. A later call that dispatches no provider at all is a
-		# healthy circuit-breaker skip, not a new model-chain failure.
-		failure_backoff_only=1
-	fi
-
-	log "[${label}] all agents failed (list=${agent_list_raw})" >&2
-	local resolved_models=""
-	for agent in "${agents[@]}"; do
-		agent="${agent#"${agent%%[![:space:]]*}"}"
-		agent="${agent%"${agent##*[![:space:]]}"}"
-		[ -n "$agent" ] || continue
-		if [ -n "$resolved_models" ]; then
-			resolved_models="${resolved_models},$(_ai_resolved_model_from_agent "$agent")"
-		else
-			resolved_models="$(_ai_resolved_model_from_agent "$agent")"
-		fi
-	done
-	if [ "$failure_backoff_only" -eq 0 ]; then
-		_ai_stats_record "all_failed" "$label" "" "" "$resolved_models"
-		_ai_chain_summary_record "$label" "$vercel_rate_limit_count" "${#vercel_rate_limit_agents[@]}" 0 "all_failed"
-	fi
-	if [ -n "$failure_kind_file" ]; then
-		if [ "$saw_rate_limit" -eq 1 ]; then
-			printf 'rate_limit\n' >"$failure_kind_file"
-		else
-			printf 'failed\n' >"$failure_kind_file"
-		fi
+_ai_generate_list_failure_backoff_skip() {
+	local label="$1" agent="$2" _rem
+	# generic provider failure は prepass/main を分離する。
+	if ! _ai_failure_backoff_check "$label" "$agent"; then
+		_rem=$(_ai_failure_backoff_remaining "$label" "$agent")
+		log "[${label}] provider-failure backoff skip: ${agent} (${_rem}s remaining, scope=$(_ai_failure_backoff_scope "$label"))" >&2
+		skipped_failure_backoff+=("$agent")
+		return 0
 	fi
 	return 1
+}
+
+_ai_generate_list_failure_streak_record() {
+	_ai_failure_streak_record "$1" "$2"
+}
+
+_ai_generate_list_failure_backoff_set() {
+	_ai_failure_backoff_set "$1" "$2" "$3"
+}
+
+_ai_generate_list_failure_scope() {
+	_ai_failure_backoff_scope "$1"
+}
+
+_ai_generate_list_after_success() {
+	local label="$1" agent="$2" non_vercel_success=0
+	_ai_failure_streak_clear "$label" "$agent"
+	if [ "$vercel_rate_limit_count" -gt 0 ]; then
+		case "$agent" in vercel:*) ;; *) non_vercel_success=1 ;; esac
+	fi
+	_ai_chain_summary_record "$label" "$vercel_rate_limit_count" "${#vercel_rate_limit_agents[@]}" "$non_vercel_success" "winner"
+}
+
+_ai_generate_list_terminal() {
+	local label="$1" terminal="$2"
+	_ai_chain_summary_record "$label" "$vercel_rate_limit_count" "${#vercel_rate_limit_agents[@]}" 0 "$terminal"
+}
+
+_ai_generate_list_rate_limit_observed() {
+	local label="$1" agent="$2"
+	case "$agent" in
+	vercel:*)
+		vercel_rate_limit_count=$((vercel_rate_limit_count + 1))
+		local _vercel_seen=0 _vercel_agent
+		for _vercel_agent in "${vercel_rate_limit_agents[@]}"; do
+			[ "$_vercel_agent" = "$agent" ] && _vercel_seen=1 && break
+		done
+		[ "$_vercel_seen" -eq 1 ] || vercel_rate_limit_agents+=("$agent")
+		if [ "${#vercel_rate_limit_agents[@]}" -ge 2 ]; then
+			local family_backoff_sec
+			family_backoff_sec=$(_ai_family_backoff_sec "vercel")
+			_ai_family_backoff_set "vercel" "$family_backoff_sec"
+			log "[${label}] multiple distinct Vercel rate limits in one chain → family backoff ${family_backoff_sec}s" >&2
+		fi
+		;;
+	esac
 }
