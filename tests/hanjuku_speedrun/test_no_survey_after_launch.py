@@ -5,6 +5,7 @@ look for a unit marker that never confirmed a launch in the twenty runs kept.
 """
 import pytest
 
+from docich.hanjuku_speedrun.hanjuku import orchestrator
 from docich.hanjuku_speedrun.hanjuku.flows import map as M
 from docich.hanjuku_speedrun.hanjuku.state.regions import flow as _flow, sorties as _sorties
 from .test_hanjuku_departure_request import FIELD, TRACE, commit, request, sent, survey
@@ -39,6 +40,15 @@ def test_a_routine_survey_lets_the_next_sortie_go_first(routine):
     assert M._world_map_wanted(mem) is False
     mem['tick'] = start + M.LAUNCH_SURVEY_DEFER_TICKS
     assert M._world_map_wanted(mem) is True
+
+
+def test_the_idle_field_refresh_waits_too():
+    mem = launched()        # the plan's last sortie: nothing pending, nothing active
+    start = _sorties(mem)[STEP]['tick']
+    mem['world_map_tick'] = start - orchestrator.FIELD_IDLE_WORLD_MAP_INTERVAL
+    assert orchestrator.field_idle_world_map_nudge(mem, 'field', 'map', 1) is None
+    mem['tick'] = start + M.LAUNCH_SURVEY_DEFER_TICKS
+    assert orchestrator.field_idle_world_map_nudge(mem, 'field', 'map', 1) == [orchestrator.pad('y')]
 
 
 def test_an_attacked_castle_is_still_read_at_once():
