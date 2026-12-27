@@ -78,6 +78,55 @@ class CommentReplyAgentChainTest(unittest.TestCase):
         })
         self.assertEqual(chain, "amd:X,opencode:y")
 
+    # _peak_priority_agent_list の縮小スタブ。実装(soren core/helpers.sh)と
+    # 同じく PREFERENCE 掲載項目を前方へ、残りを元の順で末尾に置く。
+    _PEAK_STUB = (
+        '_peak_priority_agent_list() { python3 -c \''
+        'import sys; l=[x for x in sys.argv[1].split(",") if x]; '
+        'p=[x for x in sys.argv[2].split(",") if x]; '
+        'print(",".join([x for x in p if x in l]+[x for x in l if x not in p]))'
+        "' \"$1\" \"${PEAK_HOURS_AGENT_PREFERENCE:-}\"; }"
+    )
+
+    def test_soren91_peak_reorder_stays_within_each_segment(self):
+        # devin-review 指摘: 結合後リスト全体へのピーク並べ替えで通常候補が
+        # 専用フォールバックを追い越していた。並べ替えはセグメント内限定。
+        result = self.run_bash(
+            f'{self._PEAK_STUB}; _comment_reply_agent_list soren91',
+            {
+                "COMMENT_SOREN91_AGENT": "amd:X",
+                "COMMENT_SOREN91_FALLBACK": "spark:Y",
+                "COMMENT_AGENTS": "ember:Z,deepseek:W",
+                "PEAK_HOURS_AGENT_PREFERENCE": "ember:Z,amd:X",
+            })
+        self.assertEqual(result.returncode, 0, result.stderr)
+        # 全体並べ替えなら amd:X,ember:Z,spark:Y,deepseek:W になるところ、
+        # 専用チェーン amd:X,spark:Y の先頭優先が保たれる。
+        self.assertEqual(
+            result.stdout.strip(), "amd:X,spark:Y,ember:Z,deepseek:W")
+
+    def test_soren91_peak_reorder_applies_within_dedicated_chain(self):
+        # 専用チェーン内ではピーク優先順が反映される。
+        result = self.run_bash(
+            f'{self._PEAK_STUB}; _comment_reply_agent_list soren91',
+            {
+                "COMMENT_SOREN91_AGENT": "spark:Y",
+                "COMMENT_SOREN91_FALLBACK": "amd:X",
+                "COMMENT_AGENTS": "deepseek:W",
+                "PEAK_HOURS_AGENT_PREFERENCE": "amd:X",
+            })
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "amd:X,spark:Y,deepseek:W")
+
+    def test_generation_site_skips_global_peak_reorder_for_soren91(self):
+        # 呼び出し側で soren91 へ全体並べ替えしないことを構造的に確認する。
+        text = SCRIPT.read_text(encoding="utf-8")
+        self.assertIn(
+            'if [ "$_comment_mode_generated" != "soren91" ]; then\n'
+            '\t\t\tcomment_agent_list=$(_peak_priority_agent_list "$comment_agent_list")',
+            text,
+        )
+
     def test_non_soren91_modes_use_comment_agents_unchanged(self):
         expected = "amd:A,opencode-go:B,opencode:C"
         for mode in ("main", "hanjuku", "", "meriken"):
