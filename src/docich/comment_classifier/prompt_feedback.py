@@ -68,14 +68,35 @@ _REQUEST_QUESTION = re.compile(
 # Remove reported speech/payload quotations, but keep quoted objects such as
 # 「コメント返信プロンプト」を更新してください. The latter is the viewer's own
 # edit target, not a quotation of what the AI said.
-_QUOTED_SPAN = re.compile(r"(?:「[^」\n]*」|『[^』\n]*』)(?=と|って)")
+_QUOTED_SPAN = re.compile(r"「[^」\n]*」|『[^』\n]*』")
 _QUOTE_CLOSE = {"「": "」", "『": "』"}
 _EXPLICIT_EDIT_REQUEST = re.compile(
     r"(?:アップデート|更新|変更|変え|書き換え)"
     r"(?:しておいてください|しておいて下さい|してください|して下さい|"
-    r"てください|て下さい|(?:して|て)(?:みて)?[ねよ]?)"
+    r"てください|て下さい)"
     r"[?？！!。、\s]*$"
 )
+
+
+def _strip_nonobject_quotes(text: str) -> str:
+    parts = []
+    pos = 0
+    for match in _QUOTED_SPAN.finditer(text):
+        parts.append(text[pos:match.start()])
+        quoted = match.group(0)
+        inner = quoted[1:-1]
+        following = text[match.end():match.end() + 1]
+        is_object = (
+            "プロンプト" in inner
+            and len(inner) <= 40
+            and not any(mark in inner for mark in "。！？!?")
+            and following in "をがはの"
+        )
+        if is_object:
+            parts.append(inner)
+        pos = match.end()
+    parts.append(text[pos:])
+    return "".join(parts)
 
 
 def _clauses(text: str):
@@ -113,7 +134,7 @@ def is_prompt_change_request(text: str) -> bool:
     # Quoting the AI's words is not itself the viewer's instruction. Payload
     # quotes in a real edit request do not matter here because the request
     # verb and prompt object remain outside the quoted span.
-    unquoted = _QUOTED_SPAN.sub("", text)
+    unquoted = _strip_nonobject_quotes(text)
     for clause in _clauses(unquoted):
         if not PROMPT_CHANGE_REQUEST.search(clause):
             continue
