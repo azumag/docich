@@ -125,6 +125,11 @@ def test_quoted_ai_request_with_mo_particle_is_not_viewer_request():
     assert not is_prompt_change_request("AIは「コメント返信プロンプトを更新してください」も言っていた")
 
 
+def test_later_unrelated_keep_instruction_does_not_hide_prompt_edit_request():
+    from docich.comment_classifier.prompt_feedback import is_prompt_change_request
+    assert is_prompt_change_request("コメント返信プロンプトを更新して、配信設定は今のままでお願いします")
+
+
 def test_keep_prompt_current_while_editing_other_object_is_not_prompt_request():
     from docich.comment_classifier.prompt_feedback import is_prompt_change_request
     assert not is_prompt_change_request("コメント返信プロンプトは、今のままで返答文言だけ変更してください")

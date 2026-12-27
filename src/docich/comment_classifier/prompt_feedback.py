@@ -37,8 +37,7 @@ PROMPT_CHANGE_REQUEST = re.compile(
     re.IGNORECASE,
 )
 _ACTION_IN_TEXT = re.compile(_PROMPT_CHANGE_ACTION, re.IGNORECASE)
-_PROMPT_KEEP_UNCHANGED = re.compile(
-    r"プロンプト[^\n。]{0,30}"
+_KEEP_UNCHANGED_TERM = re.compile(
     r"(?:そのまま|このまま|今のまま|変えず|変更せず|更新せず|いじらず|触らず|いじらない|触らない)",
     re.IGNORECASE,
 )
@@ -85,6 +84,18 @@ _EXPLICIT_EDIT_REQUEST = re.compile(
     r"てください|て下さい|(?:して|て)[ねよ])"
     r"[?？！!。、\s]*$"
 )
+
+
+def _keep_instruction_precedes_prompt_action(clause: str) -> bool:
+    prompt = clause.find("プロンプト")
+    if prompt < 0:
+        return False
+    tail = clause[prompt:]
+    keep = _KEEP_UNCHANGED_TERM.search(tail)
+    if keep is None:
+        return False
+    action = _ACTION_IN_TEXT.search(tail)
+    return action is None or keep.start() < action.start()
 
 
 def _strip_nonobject_quotes(text: str) -> str:
@@ -146,7 +157,7 @@ def is_prompt_change_request(text: str) -> bool:
     # verb and prompt object remain outside the quoted span.
     unquoted = _strip_nonobject_quotes(text)
     for clause in _clauses(unquoted):
-        if _PROMPT_KEEP_UNCHANGED.search(clause):
+        if _keep_instruction_precedes_prompt_action(clause):
             continue
         if not PROMPT_CHANGE_REQUEST.search(clause):
             continue
