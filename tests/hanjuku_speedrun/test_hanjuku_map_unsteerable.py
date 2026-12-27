@@ -86,6 +86,13 @@ def test_decide_nudges_a_frozen_cursorless_map_before_the_generic_hold(monkeypat
             'survey_run_identity': dict(identity), 'plan': {'orders': {}},
             '_records': []}
     assert orchestrator.field_idle_world_map_nudge(idle, 'field', 'map', 1) == [orchestrator.pad('y')]
+    held = dict(idle)
+    held['_records'] = []
+    monkeypatch.setattr(orchestrator.strategy_orders, 'active_sortie_launch_priority',
+                        lambda mem: 'A:p:M1')
+    assert orchestrator.field_idle_world_map_nudge(held, 'field', 'map', 1) is None
+    monkeypatch.setattr(orchestrator.strategy_orders, 'active_sortie_launch_priority',
+                        lambda mem: None)
     state = {'policy': {
         'chapter': 1, '_run_identity': dict(identity),
         'survey_run_identity': dict(identity),

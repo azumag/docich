@@ -638,6 +638,8 @@ def field_idle_world_map_nudge(mem, phase, kind, streak):
         or not isinstance(identity.get('lease_id'), str) or not identity['lease_id']
     ):
         return None
+    if strategy_orders.active_sortie_launch_priority(mem):
+        return None
     from docich.hanjuku_speedrun.hanjuku.state.regions import plan as _plan_region
     plan = _plan_region(mem)
     orders = plan.get('orders')
