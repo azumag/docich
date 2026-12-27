@@ -2877,8 +2877,6 @@ def _observe_garrison(screen, mem, order, *, complete=True):
         return
     # Display-only evidence: decisions never consult this wall-clock field.
     _world(mem).setdefault('garrison_observed_at', {})[castle] = time.time()
-    read_before = (_world(mem).get('garrison_tick') or {}).get(castle)
-    listed_before = garrison.get(castle)
     # A complete read's tick: corridor._front_names prefers the newer of this
     # roster and an earlier page lower bound.
     _world(mem).setdefault('garrison_tick', {})[castle] = int(mem.get('tick') or 0)
@@ -2896,7 +2894,7 @@ def _observe_garrison(screen, mem, order, *, complete=True):
                 observed_metric=present[:8], reason='出撃元の将軍一覧から駐留将軍を記録')
     from docich.hanjuku_speedrun.hanjuku.strategy import routes
     routes.observed_roster(mem, castle, present)
-    routes.note_roster_fresh(mem, castle, present, before=listed_before, read_before=read_before)
+    routes.note_roster_fresh(mem, castle, present)
     scan = mem.get('general_list_scan') or {}
     active_scan = scan.get('castle') == castle and scan.get('step') == order['step']
     completed = (active_scan and scan.get('end') in ('wrapped', 'stalled'))

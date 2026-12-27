@@ -4918,12 +4918,17 @@ def _fort_recall_goal(mem, state):
 BOSS_TARGET_CANCEL_LIMIT = 4   # the boss sortie is worth more retries
 
 
-def _garrison_move(mem, general, source=None, target=None):
-    """A general left ``source`` and/or now holds ``target`` (known lists only)."""
+def _garrison_move(mem, general, source=None, target=None, searched=False):
+    """A general left ``source`` and/or now holds ``target`` (known lists only).
+
+    ``searched``: he is taken off every castle in turn, wherever he is booked,
+    so a list without his name has not changed.
+    """
     from docich.hanjuku_speedrun.hanjuku.os_layer.roster import dirty_status
     dirty_status(mem, [general] if general else None, fields=('hp', 'location'))
-    routes.invalidate_roster_freshness(mem, source, target)
     garrison = _world(mem).setdefault('garrison', {})
+    unchanged = searched and general not in (garrison.get(source) or ())
+    routes.invalidate_roster_freshness(mem, None if unchanged else source, target)
     # Movement-derived roster changes are not new observations.
     observed = _world(mem).setdefault('garrison_observed_at', {})
     observed.pop(source, None)

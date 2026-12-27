@@ -241,8 +241,9 @@ def observe_sortie_transition(screen, mem, previous_kind=None):
     if previous:
         _retire_unentered_sortie(mem, step, previous)
     note_station_left(mem, general)  # he left; a dropped row must not restore it
-    from docich.hanjuku_speedrun.hanjuku.strategy import routes
-    routes.note_inbound(mem, general, snapshot['source'], order['target'])
+    if departure_input_sent:
+        from docich.hanjuku_speedrun.hanjuku.strategy import routes
+        routes.note_inbound(mem, general, snapshot['source'], order['target'])
     (_flow(mem).get('launch_probe') or {}).pop(step, None)
     _world(mem).setdefault('sorties', {})[step] = {
         'general': general, 'source': snapshot['source'], 'target': None,
@@ -4636,6 +4637,8 @@ def _rollback_unverified_launch(mem, step, probe, markers, reason=None):
         if entry.get('step') == step:
             _world(mem)['launched'].pop(target, None)
     general, source = probe.get('general'), probe.get('source')
+    from docich.hanjuku_speedrun.hanjuku.strategy import routes
+    routes.forget_inbound(mem, general)
     garrison = _world(mem).get('garrison') or {}
     if general and isinstance(garrison.get(source), list) and general not in garrison[source]:
         garrison[source].append(general)

@@ -4402,7 +4402,9 @@ def battle_end(mem, next_kind, *, defense_continues=False, actor_continues=False
     if outcome == 'loss' and (cur.get('side') == 'attack' or defense_continues or defense_retained or actor_continues) and cur.get('ally'):
         general = cur['ally']
         for source in list(_world(mem).get('garrison') or {}):
-            _garrison_move(mem, general, source=source)
+            _garrison_move(mem, general, source=source, searched=True)
+        from docich.hanjuku_speedrun.hanjuku.strategy import routes
+        routes.forget_inbound(mem, general)
         unknown = _world(mem).setdefault('general_location_unknown', [])
         if general not in unknown:
             unknown.append(general)

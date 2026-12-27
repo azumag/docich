@@ -21,9 +21,8 @@ def speedrun(monkeypatch):
 def _read(mem, castle, names):
     """A whole list read, as ``_observe_garrison`` books it."""
     world = mem['world']
-    before, read_before = world['garrison'].get(castle), world['garrison_tick'].get(castle)
     world['garrison'][castle], world['garrison_tick'][castle] = list(names), mem['tick']
-    routes.note_roster_fresh(mem, castle, list(names), before=before, read_before=read_before)
+    routes.note_roster_fresh(mem, castle, list(names))
 
 
 def _mem():
@@ -107,7 +106,8 @@ def test_an_army_sent_to_attack_our_castle_is_looked_for():
     _read(mem, 'フヌイヌム', ['ゼウス', 'ココット'])
     assert 'フヌイヌム' not in _changed(mem) and not mem['world']['garrison_inbound']
     routes.note_inbound(mem, 'ピオーネ', 'ビクトリア', 'フヌイヌム')
-    mem['tick'] += until                          # never arrived: one read after the limit settles it
+    until = mem['world']['garrison_inbound']['フヌイヌム']['ピオーネ'][1]
+    mem['tick'] = until                           # never arrived: one read after the limit settles it
     assert 'フヌイヌム' in _changed(mem)
     _read(mem, 'フヌイヌム', ['ゼウス', 'ココット'])
     assert 'フヌイヌム' not in _changed(mem)
@@ -146,3 +146,90 @@ def test_the_live_list_keeps_the_names_it_had_before(monkeypatch):
         assert mem['world']['garrison_fresh']['ビクトリア']['dry'] is dry
         mem['tick'] += 100
         mem['rta_month_done_tick'] = mem['tick'] - 10
+
+
+def test_a_newcomer_first_seen_on_a_status_screen_still_counts_as_new():
+    mem = _mem()
+    row = mem['world']['garrison_fresh']['ビクトリア']
+    row['dry'] = False
+    mem['rta_month_done_tick'] = mem['tick'] - 10
+    mem['world']['garrison']['ビクトリア'] = [HERO, 'A']         # the monthly status walk booked him
+    _read(mem, 'ビクトリア', [HERO, 'A'])
+    assert mem['world']['garrison_fresh']['ビクトリア']['dry'] is False
+
+
+def test_an_army_lost_elsewhere_leaves_the_other_lists_alone():
+    mem = _mem()
+    for castle in G1906:
+        orders._garrison_move(mem, 'アルテミス', source=castle, searched=True)
+    assert _changed(mem) == {'アルカ'}
+
+
+def test_a_march_nobody_made_is_forgotten():
+    mem = _mem()
+    routes.note_inbound(mem, 'ココット', 'ビクトリア', 'フヌイヌム')
+    routes.forget_inbound(mem, 'ココット')
+    mem['tick'] += 5000
+    assert _changed(mem) == set()
+
+
+def test_marches_from_before_the_record_are_taken_over():
+    mem = _mem()
+    mem['world'].pop('garrison_inbound')
+    mem['world']['sorties'] = {'A:1': {'general': 'ココット', 'source': 'ビクトリア', 'target': 'フヌイヌム',
+                                       'status': 'en_route', 'purpose': 'attack', 'tick': mem['tick'] - 100}}
+    _read(mem, 'フヌイヌム', ['ゼウス'])
+    mem['tick'] += 300
+    assert 'フヌイヌム' in _changed(mem)
+
+
+def _road():
+    castles = list(rta_chart.chart.corridor(9))
+    mem = {'chapter': 9, 'tick': 1000, 'captured': castles, 'lost': [],
+           'world': {'garrison': {}, 'garrison_tick': {}, 'sorties': {}}}
+    for castle in castles:
+        _read(mem, castle, [])
+    return mem, castles
+
+
+def test_a_road_march_may_stop_in_every_castle_on_the_road():
+    mem, castles = _road()
+    routes.note_inbound(mem, 'ギー', castles[0], castles[3])
+    assert set(mem['world']['garrison_inbound']) == set(castles[1:4])
+    routes.note_inbound(mem, 'ギー', castles[-3], rta_chart.chart.boss_castle(9))
+    assert set(mem['world']['garrison_inbound']) == set(castles[-2:])
+
+
+def test_a_request_in_the_screens_spelling_reaches_the_castle():
+    mem, _ = _road()
+    front = 'イデ！'
+    assert not routes.roster_may_have_changed(mem, front)
+    mem['roster_read_due'] = {'イデ!': mem['tick']}
+    assert routes.roster_may_have_changed(mem, front)
+    mem['roster_read_due'] = {'イデ!': mem['tick'] - routes.ROSTER_READ_DUE_TTL - 1}
+    assert routes.roster_may_have_changed(mem, front) and not mem['roster_read_due']
+
+
+def test_the_records_survive_the_state_file():
+    import json
+    mem = _mem()
+    routes.note_inbound(mem, 'ココット', 'ビクトリア', 'フヌイヌム')
+    mem = json.loads(json.dumps(mem))
+    mem['tick'] += 600
+    assert _changed(mem) == {'フヌイヌム'}
+
+
+def test_the_boss_wave_rereads_an_old_front_list_only_after_a_march_there():
+    from docich.hanjuku_speedrun import hanjuku_chart as chart
+    from .test_hanjuku_boss_stale_front_roster import CH9, FRONT, _boss_orders, _mem as stale
+    chart.set_boss_cell(9, (914, 437))
+    try:
+        mem = stale(front_read_tick=25938)
+        now, mem['tick'] = mem['tick'], 25938
+        routes.note_roster_fresh(mem, FRONT, ['どうし'])
+        mem['tick'] = now
+        assert not [o for o in _boss_orders(mem) if o['source'] == FRONT]
+        routes.note_inbound(mem, 'ギー', CH9[-2], FRONT, sent=26000)
+        assert [o for o in _boss_orders(mem) if o['source'] == FRONT and o.get('roster_probe') is True]
+    finally:
+        chart.DYNAMIC_BOSS_CELLS.pop(9, None)

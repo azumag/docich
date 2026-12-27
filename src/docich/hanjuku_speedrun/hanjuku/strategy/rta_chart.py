@@ -321,6 +321,8 @@ def _traitor_gone(mem, row):
              and sortie.get('general') == traitor and sortie.get('status') in ('en_route', 'launched_unconfirmed')]
     if not steps and traitor not in marches(mem) and not any(traitor in (names or ()) for names in garrison.values()):
         return
+    from docich.hanjuku_speedrun.hanjuku.strategy import routes
+    routes.forget_inbound(mem, traitor)
     for step in steps:
         sorties.pop(step)
         (_world(mem).get('launched_orders') or {}).pop(step, None)

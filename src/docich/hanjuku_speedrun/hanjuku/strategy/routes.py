@@ -21,32 +21,63 @@ ROSTER_FRESH_TICKS = 200         # a same-month complete list needs no second pr
 ROAD_ARRIVAL_PROBE_DELAY = 200   # ch9 road hop arrives well before SORTIE_BUSY_TICKS (800)
 
 
-def note_roster_fresh(mem, castle, roster, *, before=None, read_before=None):
+def note_roster_fresh(mem, castle, roster):
     """Mark a complete live general-list read as fresh evidence for ``castle``.
 
-    ``before`` and ``read_before`` are the names and the tick on record until
-    this read. ``dry`` means that a month's end brought nobody new here
-    (``roster_may_have_changed``).
+    ``dry`` means that a month's end brought nobody new here
+    (``roster_may_have_changed``). It compares two whole reads: the garrison
+    book also takes names from the status screens, which would hide a newcomer.
     """
     if not isinstance(castle, str) or not castle or not isinstance(roster, list):
         return
     now = int(mem.get('tick') or 0)
     fresh = _world(mem).setdefault('garrison_fresh', {})
-    month = mem.get('rta_month_done_tick')
-    over_month = type(month) is int and type(read_before) is int and read_before < month <= now
-    dry = (isinstance(before, list) and not set(roster) - set(before)
-           and (over_month or (fresh.get(castle) or {}).get('dry') is True))
+    month, last = mem.get('rta_month_done_tick'), fresh.get(castle) or {}
+    over_month = type(month) is int and type(last.get('tick')) is int and last['tick'] < month <= now
+    dry = (isinstance(last.get('roster'), list) and not set(roster) - set(last['roster'])
+           and (over_month or last.get('dry') is True))
+    if 'garrison_inbound' not in _world(mem):
+        # Marches that left before this record existed (hot-loaded mid-chapter).
+        _world(mem)['garrison_inbound'] = {}
+        for step, sortie in _sorties(mem).items():
+            if isinstance(sortie, dict) and sortie.get('status') in ('en_route', 'launched_unconfirmed'):
+                note_inbound(mem, sortie.get('general'), sortie.get('source'),
+                             _reserved_move_target(mem, step, sortie), sent=sortie.get('tick'))
     fresh[castle] = {'month': mem.get('month'), 'tick': now, 'roster': list(roster), 'dry': dry}
-    inbound = _world(mem).get('garrison_inbound') or {}
-    for name, rows in list(inbound.items()):
-        for general, (_, until) in list(rows.items()):
-            if general in roster or name == castle and now >= until:
-                rows.pop(general)
+    inbound = _world(mem)['garrison_inbound']
+    forget_inbound(mem, *roster)
+    for general, (_, until) in list((inbound.get(castle) or {}).items()):
+        if now >= until:
+            inbound[castle].pop(general)
+    if not inbound.get(castle):
+        inbound.pop(castle, None)
+
+
+def forget_inbound(mem, *generals):
+    """These generals are no longer on the road we remembered."""
+    book = _world(mem).get('garrison_inbound') or {}
+    for name, rows in list(book.items()):
+        for general in generals:
+            rows.pop(general, None)
         if not rows:
-            inbound.pop(name)
+            book.pop(name)
 
 
-def note_inbound(mem, general, source, target):
+def _stops_on_the_way(mem, source, target):
+    """Our castles a march from ``source`` to ``target`` may stop in, short of the target."""
+    chapter = mem.get('chapter') or 0
+    owned = set(_owned(mem)) & set(chart.castles(chapter))
+    if not is_road(chapter):
+        return {chart.march_blocker(chapter, source, target, owned)}
+    route = path(mem, source, target, owned)
+    if route is not None:
+        return set(route)
+    # The boss stands past the end of chapter 9's road.
+    road = chart.corridor(chapter)
+    return set(road[road.index(source):]) & owned if source in road else set()
+
+
+def note_inbound(mem, general, source, target, *, sent=None):
     """Remember which of our castles a departure may put ``general`` in.
 
     Whatever its purpose (g1906 2026-12-28 02:53:44: two generals sent to
@@ -58,19 +89,15 @@ def note_inbound(mem, general, source, target):
         return
     from docich.hanjuku_speedrun.hanjuku.os_layer.world import march_arrival_limit
     from docich.hanjuku_speedrun.hanjuku.strategy.campaign import canonical_castle_name
-    chapter, now = mem.get('chapter') or 0, int(mem.get('tick') or 0)
+    sent = sent if type(sent) is int else int(mem.get('tick') or 0)
     book = _world(mem).setdefault('garrison_inbound', {})
-    for name, rows in list(book.items()):
-        rows.pop(general, None)          # he left again: only the new road counts
-        if not rows:
-            book.pop(name)
-    stops = {target, chart.march_blocker(chapter, source, target, set(_owned(mem)))}
-    for stop in stops - {None, source}:
+    forget_inbound(mem, general)         # he left again: only the new road counts
+    for stop in ({target} | _stops_on_the_way(mem, source, target)) - {None, source}:
         if chart.is_boss_castle(stop):
             continue
         limit = max(SORTIE_BUSY_TICKS, march_arrival_limit(mem, {'source': source, 'target': stop}))
         book.setdefault(canonical_castle_name(mem, stop) or stop, {})[general] = [
-            now + SORTIE_BUSY_TICKS, now + limit]
+            sent + SORTIE_BUSY_TICKS, sent + limit]
 
 
 def roster_may_have_changed(mem, castle):
@@ -86,13 +113,15 @@ def roster_may_have_changed(mem, castle):
     hero's castle three a month. That list is read after each month's end until
     one of those reads shows nobody new.
     """
+    due = roster_read_due(mem)           # first: a request that ran out drops the row
     row = (_world(mem).get('garrison_fresh') or {}).get(castle)
     if not isinstance(row, dict) or 'dry' not in row or type(row.get('tick')) is not int:
         return True          # never read whole, dropped, or read before these records existed
     current, roster = (_world(mem).get('garrison') or {}).get(castle), row.get('roster')
     if not isinstance(current, list) or not isinstance(roster, list) or sorted(current) != sorted(roster):
         return True
-    if castle in roster_read_due(mem):
+    from docich.hanjuku_speedrun.hanjuku.strategy.campaign import canonical_castle_name
+    if any(canonical_castle_name(mem, name) == castle for name in due):
         return True
     now = int(mem.get('tick') or 0)
     inbound = (_world(mem).get('garrison_inbound') or {}).get(castle) or {}
@@ -1166,7 +1195,9 @@ def roster_read_due(mem):
     for castle, tick in list(raw.items()):
         if type(tick) is not int or now - tick > ROSTER_READ_DUE_TTL:
             raw.pop(castle, None)          # stale past due: drop, never re-read
-            invalidate_roster_freshness(mem, castle)     # the list it asked for was never read
+            # The list it asked for was never read. Some requests carry the screen's spelling.
+            from docich.hanjuku_speedrun.hanjuku.strategy.campaign import canonical_castle_name
+            invalidate_roster_freshness(mem, castle, canonical_castle_name(mem, castle))
     return {castle: tick for castle, tick in raw.items() if tick <= now}
 
 
