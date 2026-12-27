@@ -87,6 +87,31 @@ def test_the_month_menu_releases_the_session_with_a_receipt():
     assert done and done[-1]['observed_metric']['outcome'] == 'closed'
 
 
+def test_a_battle_or_field_phase_releases_the_session_instead_of_owning_it():
+    mem = {'chapter': 5, 'month': '3-6', 'tick': 100, '_records': []}
+    month.event_audition_step(screen_for('ミュージックスタートッ!!'), mem, 'concert')
+    assert month.event_audition_step(screen_for('敵の攻撃'), mem, 'battle') is None
+    assert 'event_audition' not in _flow(mem)
+    done = [r for r in mem['_records'] if r['decision'] == 'event_audition_done']
+    assert done and done[-1]['observed_metric']['outcome'] == 'closed'
+
+
+def test_a_foreign_pending_menu_releases_the_session():
+    mem = {'chapter': 5, 'month': '3-6', 'tick': 100, '_records': []}
+    month.event_audition_step(screen_for('ミュージックスタートッ!!'), mem, 'concert')
+    assert month.event_audition_step(screen_for('', kind='battle_menu_pending'), mem, 'battle') is None
+    assert 'event_audition' not in _flow(mem)
+
+
+def test_the_spoken_introduction_rapid_press_is_recorded_as_owned_input():
+    mem = {'chapter': 5, 'month': '3-6', 'tick': 100, '_records': []}
+    month.event_audition_step(screen_for('「おめにかかれて こうえいです。このたび'), mem, 'concert')
+    actions = month.event_audition_step(screen_for('「おめにかかれて こうえいです。このたび'), mem, 'concert')
+    assert actions and actions[0]['type'] == 'tap_seq'
+    advances = [r for r in mem['_records'] if r['decision'] == 'event_audition_advance']
+    assert advances and advances[-1]['observed_metric']['stage'] == 'spoken_introduction'
+
+
 def test_an_unrelated_concert_text_does_not_start_the_owner():
     mem = {'chapter': 5, 'month': '3-6', 'tick': 100, '_records': []}
     assert month.event_audition_step(screen_for('すぎやまこういちです'), mem, 'concert') is None

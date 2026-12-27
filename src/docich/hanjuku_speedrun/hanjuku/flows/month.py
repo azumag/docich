@@ -3214,7 +3214,15 @@ EVENT_AUDITION_OVERDUE_B_LIMIT = 3
 EVENT_AUDITION_START_PAGES = ('おめにかかれてこうえい', 'それではいって', 'ミュージック')
 EVENT_AUDITION_END_KINDS = frozenset(MONTH_SUB_EXIT_KINDS | {
     'month_menu', 'main_menu', 'world_map', 'yes_no', 'shop_list',
-    'shop_quantity_prompt', 'shop_quantity', 'shop_exit_confirm'})
+    'shop_quantity_prompt', 'shop_quantity', 'shop_exit_confirm',
+    'field_encounter_started', 'battle_menu_pending', 'egg_battle_menu_pending',
+    'monster_menu_pending', 'okunote_menu', 'barrier_removed', 'general_list',
+    'card_select', 'sortie_confirm', 'discharge_menu', 'gift_request',
+    'summer_bonus', 'summer_bonus_message', 'castle_info', 'sealed_castle',
+    'field_card_list'})
+EVENT_AUDITION_END_PHASES = frozenset({
+    'battle', 'battle_intro', 'field', 'field_menu', 'shop', 'title',
+    'title_or_intro'})
 
 
 def _event_audition_text(screen):
@@ -3271,7 +3279,8 @@ def event_audition_step(screen, mem, phase):
     state = flow.get('event_audition')
     kind = screen.kind
     if isinstance(state, dict):
-        if kind in EVENT_AUDITION_END_KINDS or month_menu_ready(screen):
+        if (kind in EVENT_AUDITION_END_KINDS or month_menu_ready(screen)
+                or phase in EVENT_AUDITION_END_PHASES):
             _event_audition_done(mem, state, screen, 'closed')
             return None
     elif not isinstance(state, dict):
@@ -3327,6 +3336,10 @@ def event_audition_step(screen, mem, phase):
         rapid = _recruit_rapid_a(screen, state, True)
         if rapid is not None:
             state['rapid_pages'] = int(state.get('rapid_pages') or 0) + 1
+            _record(mem, 'event_audition_advance', screen=kind,
+                    observed_metric={'stage': 'spoken_introduction',
+                                     'rapid_pages': state['rapid_pages']},
+                    reason='月イチ将軍オーディションの選択肢のない導入を所有者付きで連打する')
             return rapid
 
     if state.get('recruit_picked') or state.get('joined_names'):
