@@ -21,6 +21,7 @@ EXISTING = [
     "robots", "gnurobots", "twenty48", "minesweeper", "sokoban", "connect4",
     "astroterm", "chess-tui", "pokete", "wumpus", "awkaster", "astra",
 ]
+ROLLING_GAMES = [*EXISTING, "hanjuku-speedrun", "toire-go"]
 
 
 @pytest.fixture
@@ -91,13 +92,14 @@ def test_missing_executables_still_exclude_existing_games(manager, monkeypatch):
 def test_immediate_start_uses_only_playable_candidates(manager, monkeypatch, mode):
     manager.config = replace(manager.config, mode=mode)
     monkeypatch.setattr(manager, "_executable_exists", lambda _: True)
+    monkeypatch.setattr("docich.adapters.browser.validate_browser_preflight", lambda *_: None)
     monkeypatch.setattr(manager, "_wait_and_finish", manager._state_result)
     manager.coordinator.start.return_value = SimpleNamespace(status="succeeded")
     # Exercise the adapter's legacy immediate-start eligibility; unified manual
     # entry/locking/cooldown is covered by test_corner_rotation.
     result = manager._start_direct()
     assert result.status == "active"
-    assert result.game in EXISTING
+    assert result.game in ROLLING_GAMES
     assert manager.coordinator.start.call_args.args == (result.game,)
     manager._ensure_runtime.assert_called_once()
 
