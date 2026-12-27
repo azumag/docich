@@ -67,7 +67,8 @@ PREPARE_STATUSES = PRODUCTION_STATUSES | frozenset({
 # exceptions, or generated text.
 PREPARE_REASONS = INVALID_OUTPUT_REASONS | frozenset({
     "discovery_timeout", "search_transport_failure", "search_empty",
-    "candidates_rejected", "mixed_discovery_failure",
+    "candidates_rejected", "mixed_discovery_failure", "material_fetch_failure",
+    "search_invalid_config",
 })
 # Generation can spend up to the produce_record 60 s cap in preflight: theme
 # generation, verified-web collection, the first draft chain, and one bounded

@@ -300,11 +300,11 @@ def test_real_shared_collector_only_search_fetch_io_is_synthetic(monkeypatch):
                       hashlib.sha256(text.encode()).hexdigest(), text)
     def search(query, timeout, *, env):
         calls.append((query, timeout, env.get("DOCICH_REPLY_WEB_SEARCH_BACKEND")))
-        return [receipt.url]
+        return [receipt.url], "ok"
     def fetch(self, url):
         assert url in self._candidates
         fetched.append(url); return receipt
-    monkeypatch.setattr(web_material, "search_public", search)
+    monkeypatch.setattr(web_material, "search_public_with_status", search)
     monkeypatch.setattr(web_material.WebBroker, "fetch", fetch)
     def transport(request, **kwargs):
         decisions.append(request); return _answer()
@@ -322,7 +322,7 @@ def test_shared_search_failure_does_not_start_cli_or_generation(monkeypatch):
     calls = []
     def search(*a, **k):
         calls.append(True); raise RuntimeError("SYNTHETIC_PROVIDER_SECRET")
-    monkeypatch.setattr(web_material, "search_public", search)
+    monkeypatch.setattr(web_material, "search_public_with_status", search)
     result = research.plan_and_collect("topic", ["query"], env=ENV,
         transport=lambda *a, **k: _answer())
     assert calls == [True] and result.status == "material_unavailable"

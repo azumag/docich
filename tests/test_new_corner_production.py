@@ -444,6 +444,18 @@ def test_produce_record_reports_unavailable_material():
     assert result.status == "material_unavailable"
 
 
+def test_produce_record_projects_material_failure_reason():
+    bundle = VerifiedWebBundle("unavailable", (), ("synthetic query",), "search_empty")
+    result = produce_record(
+        CORNER_ID, env=_env(), agents=AGENTS,
+        collector=_collector(bundle),
+        generator=_generator(),
+    )
+    assert result.status == "material_unavailable"
+    assert result.phase == "material"
+    assert result.reason == "search_empty"
+
+
 def test_produced_record_passes_the_same_contract_as_the_fixture():
     result = produce_record(
         CORNER_ID, env=_env(), agents=AGENTS, generation=3,
@@ -1747,6 +1759,26 @@ def test_program_adapter_preserves_the_fixed_production_phase_in_prepare_evidenc
     assert entry["status"] == "invalid_output"
     assert entry["stage"] == "draft"
     assert entry["reason"] == "missing_keys"
+
+
+def test_program_adapter_preserves_material_failure_reason_in_prepare_evidence(tmp_path, monkeypatch):
+    from docich.adapters import new_corner_program
+    from docich.new_corner_production import ProductionResult
+
+    monkeypatch.setattr(
+        new_corner_program, "produce_record",
+        lambda *a, **k: ProductionResult(
+            "material_unavailable", phase="material", reason="search_invalid_config"
+        ),
+    )
+    adapter = _program_adapter(tmp_path)
+    with pytest.raises(AdapterError, match="material_unavailable"):
+        adapter.build_session_payload()
+    evidence = json.loads((tmp_path / "run" / PREPARE_STATE_FILENAME).read_text(encoding="utf-8"))
+    entry = evidence["entries"][VIEW_NAME]
+    assert entry["status"] == "material_unavailable"
+    assert entry["stage"] == "material"
+    assert entry["reason"] == "search_invalid_config"
 
 
 def test_program_adapter_records_an_unexpected_production_exception(tmp_path, monkeypatch):
