@@ -28,6 +28,11 @@ EXIT_OVERLAY_NOT_READY = 24
 EXIT_HEALTH_NOT_READY = 25
 EXIT_GAME_GAP_DISABLED = 26
 EXIT_STATE_UNREACHABLE = 27
+EXIT_GAME_TRANSITION_NOT_READY = 28
+
+
+class GameTransitionUnderway(RuntimeError):
+    pass
 
 
 class ReadinessTimeout(RuntimeError):
@@ -62,7 +67,7 @@ def snapshot():
     switch = _read(DOCICH_STATE / 'game_switch.json')
     active = switch.get('active')
     if switch.get('phase') != 'ready' or not isinstance(active, dict):
-        raise RuntimeError('game transition underway')
+        raise GameTransitionUnderway('game transition underway')
     groups = []
     runtime_id = active.get('runtime_id')
     if isinstance(runtime_id, str) and '/' not in runtime_id:
@@ -111,9 +116,35 @@ def ready():
     return readiness()[0]
 
 
-def reload_shared_overlay(*, timeout=45, unit=None):
+def snapshot_after_game_transition(*, timeout=120):
+    """Wait briefly for a corner switch before taking the protected snapshot.
+
+    Automatic deploys are not aligned to corner boundaries.  Restarting the
+    shared browser during a switch is still prohibited, but a bounded wait is
+    better than failing the post-deploy reload immediately and leaving a newly
+    reviewed overlay payload unloaded.  States that never reach ``ready``
+    still fail closed after this bounded wait, so the retry cannot hide a
+    persistent unavailable or failed game-switch state.
+    """
+    deadline = time.monotonic() + timeout
+    first_attempt = True
+    while True:
+        if not first_attempt and time.monotonic() >= deadline:
+            raise ReadinessTimeout(EXIT_GAME_TRANSITION_NOT_READY)
+        first_attempt = False
+        try:
+            return snapshot()
+        except GameTransitionUnderway:
+            if time.monotonic() >= deadline:
+                raise ReadinessTimeout(EXIT_GAME_TRANSITION_NOT_READY)
+            time.sleep(.25)
+
+
+def reload_shared_overlay(*, timeout=45, unit=None, wait_for_transition=False,
+                          transition_timeout=120):
     target = unit or _resolve_overlay_unit(env_file=ENV_FILE)
-    before = snapshot()
+    before = (snapshot_after_game_transition(timeout=transition_timeout)
+              if wait_for_transition else snapshot())
     subprocess.run(['sudo', '-n', 'systemctl', 'restart', target], check=True,
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
     deadline = time.monotonic() + timeout
@@ -132,7 +163,7 @@ def reload_shared_overlay(*, timeout=45, unit=None):
 
 if __name__ == '__main__':
     try:
-        receipt = reload_shared_overlay()
+        receipt = reload_shared_overlay(wait_for_transition=True)
         path = ROOT / 'tmp/state/shared_overlay_reload_receipt.json'
         temporary = path.with_suffix('.tmp')
         temporary.write_text(json.dumps(receipt, separators=(',', ':')) + '\n')
