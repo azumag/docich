@@ -49,3 +49,4 @@ requires = ["/usr/games/pacman4console"]
 category_id = "140023"
 category_name = "PAC-MAN"
 title_prefix = "[PacMan]"
+tags = ["PacMan", "アクション"]

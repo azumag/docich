@@ -37,3 +37,4 @@ requires = ["/usr/local/bin/gnurobots"]
 category_id = "1469308723"
 category_name = "Software and Game Development"
 title_prefix = "[GnuRobots]"
+tags = ["GNURobots", "プログラミング"]

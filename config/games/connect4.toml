@@ -28,3 +28,4 @@ requires = ["python3"]
 category_id = "1469308723"
 category_name = "Software and Game Development"
 title_prefix = "[ConnectFour]"
+tags = ["ConnectFour", "ボードゲーム"]

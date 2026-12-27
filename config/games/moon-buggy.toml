@@ -42,3 +42,4 @@ requires = ["/usr/games/moon-buggy"]
 category_id = "207111248"
 category_name = "Moon Buggy"
 title_prefix = "[MoonBuggy]"
+tags = ["MoonBuggy", "アクション"]

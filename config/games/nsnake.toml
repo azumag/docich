@@ -49,3 +49,4 @@ requires = ["/usr/games/nsnake"]
 category_id = "458463"
 category_name = "Snake"
 title_prefix = "[Snake]"
+tags = ["Snake", "アクション"]

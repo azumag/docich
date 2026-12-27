@@ -48,3 +48,4 @@ requires = ["/usr/games/ninvaders"]
 category_id = "4669"
 category_name = "Space Invaders"
 title_prefix = "[NInvaders]"
+tags = ["SpaceInvaders", "シューティング"]

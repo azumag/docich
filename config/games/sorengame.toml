@@ -32,3 +32,4 @@ root = "/home/ubuntu/soren"
 category_id = "1530787860"
 category_name = "Soren Game"
 title_prefix = "[Soren]"
+tags = ["ソ連ゲーム", "Unity"]
