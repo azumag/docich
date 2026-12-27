@@ -1869,3 +1869,15 @@ read-only probe は機械計画の後尾に残っていた。
 - ボスへ突入した後に勝敗の実測が残らない場合（overdue 後の再試行で `entry_closed_tick`
   だけが残る場合を含む）、実位置を追えていない行軍、到達不能側の行軍、連続して動かない
   行軍は、従来どおり `boss_sortie_overdue` にする。固定ボスの章での未突入出し直しも変えない。
+
+## v2428: 出撃確定待ちの間は全体マップの定期確認を止める
+
+2026-12-27 15:32〜15:41の本番（g1874 第12話、v2420）で、house が
+`sortie_launch_pending` ラッチの出撃確定を待つ `house_deferred_sortie` を
+出している間も、定期の全城確認 `world_map_open` が少なくとも6回挟まっていた。
+同じ間に `order_start`・`castle_jump_open`・出撃確認のための画面遷移が続いており、
+保留中の操作へYで割り込む必要はない。
+
+- `_world_map_wanted` は `active_sortie_launch_priority` が返す出撃ラッチがある間 False を返す。
+- idle field fallback の `field_idle_world_map_nudge` も、同じラッチではYを送らない。
+- ラッチが解けた後は従来の `world_map_due`・定期間隔・`world_map_pending` をそのまま使う。

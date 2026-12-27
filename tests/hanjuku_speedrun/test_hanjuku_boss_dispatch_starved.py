@@ -187,6 +187,22 @@ def test_the_world_map_survey_yields_to_a_starved_normal_phase_dispatch():
     assert 'order_dispatch_since' not in mem
 
 
+def test_the_world_map_survey_waits_for_a_launch_confirmation():
+    # g1874 ch12/v2420: while house deferred to a held sortie launch, the
+    # periodic whole-map survey kept reopening between deferred_sortie records.
+    order = plan_order(step='A:p:M2', purpose='attack')
+    mem = boss_phase_mem(world_map_due=True,
+                         chart_plan={'request_id': 'p', 'orders': [order]},
+                         orders={order['step']: 'pending'},
+                         sortie_launch_pending=order['step'],
+                         departure_request={'step': order['step']})
+    assert orders.active_sortie_launch_priority(mem) == order['step']
+    assert M._world_map_wanted(mem) is False
+    actions = M.map_step(map_screen(80, 90), mem, FRAME)
+    assert actions != [pad('y')]
+    assert 'world_map_open' not in [r['decision'] for r in mem['_records']]
+
+
 def test_the_world_map_survey_still_runs_when_no_launch_is_possible():
     # #5125: starved but nothing can launch (no staffed source) — the
     # repeated survey keeps its frames.
