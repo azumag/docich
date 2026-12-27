@@ -1168,7 +1168,7 @@ def run_store_backtest(
                     filled_s = float(filled_at)
                 except (TypeError, ValueError):
                     continue
-                if math.isfinite(filled_s) and filled_s <= cutoff_s:
+                if math.isfinite(filled_s) and filled_s < cutoff_s:
                     bounded.append(value_raw)
             fill_values = tuple(bounded)
         value, source = store_proxy_spread_bps(

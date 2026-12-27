@@ -537,7 +537,7 @@ def test_run_store_backtest_bounds_paper_fill_spread_evidence_to_replay_end(tmp_
             experiment(exit_threshold="0"),
             ["BTC/JPY"],
             scope="symbol",
-            paper_fill_spread_samples={"BTC/JPY": [("10", replay_end_s), ("50", replay_end_s + 1)]},
+            paper_fill_spread_samples={"BTC/JPY": [("10", replay_end_s - 1), ("50", replay_end_s)]},
             include_v3_comparison=False,
             bootstrap_iterations=100,
         )
@@ -548,7 +548,7 @@ def test_run_store_backtest_bounds_paper_fill_spread_evidence_to_replay_end(tmp_
             experiment(exit_threshold="0", experiment_id="bt_after_only"),
             ["BTC/JPY"],
             scope="symbol",
-            paper_fill_spread_samples={"BTC/JPY": [("50", replay_end_s + 1)]},
+            paper_fill_spread_samples={"BTC/JPY": [("50", replay_end_s)]},
             include_v3_comparison=False,
             bootstrap_iterations=100,
         )
