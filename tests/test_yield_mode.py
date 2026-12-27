@@ -2,7 +2,7 @@
 
 必須不変条件:
 1. 既定 OFF で既存挙動が一切変わらない（全コーナー legacy）
-2. soren91 は allowlist に書かれても強制拒否
+2. soren91/meriken も yield 対象（2026-12-27 owner 指示で ADR 0009 除外解除）
 3. allowlist 外・壊れた設定は fail-closed で legacy
 4. yield 決定時は skip_drain=True・must_not_steal_focus=True
 5. yield 状態は再起動を跨いで継承される（ファイル駆動）
@@ -62,9 +62,10 @@ class TestDefaultOffRegression(unittest.TestCase):
 class TestDefaultOverlayAllowlist(unittest.TestCase):
     """PiP 対象コーナーのコード管理既定 allowlist（owner 指示 2026-12-20）。
 
-    共通オーバーレイ可視系（adapter が game/text_game/nethack）だけを
+    共通オーバーレイ可視系（adapter が game/text_game/nethack/meriken）だけを
     show 対象にし、フルスクリーン系は既定 allowlist に入れない。
-    soren91/meriken は ADR 0009 の明示除外を維持する。
+    soren91/meriken は 2026-12-27 owner 指示で ADR 0009 の明示除外を解除し、
+    PiP 144 でソ連ゲームを並行稼働する対象に加えた。
     """
 
     @classmethod
@@ -81,8 +82,10 @@ class TestDefaultOverlayAllowlist(unittest.TestCase):
             if row["adapter"] in OVERLAY_VISIBLE_ADAPTERS
         }
         self.assertEqual(overlay, {"text-game", "nethack", "hanjuku-hero",
-                                   "hanjuku-speedrun"})
-        self.assertEqual(set(DEFAULT_CORNER_ALLOWLIST), overlay)
+                                   "hanjuku-speedrun", "meriken"})
+        # "soren91" はカタログにコーナー id として存在しないが、旧来の
+        # fixed identity でも同じ挙動にするため既定 allowlist に併記する。
+        self.assertEqual(set(DEFAULT_CORNER_ALLOWLIST), overlay | {"soren91"})
 
     def test_fullscreen_and_excluded_corners_not_in_default_allowlist(self):
         for row in self.rows:
@@ -90,8 +93,8 @@ class TestDefaultOverlayAllowlist(unittest.TestCase):
                 continue
             with self.subTest(corner=row["id"]):
                 self.assertNotIn(row["id"], DEFAULT_CORNER_ALLOWLIST)
-        for corner in ("soren91", "meriken", "sorengame"):
-            self.assertNotIn(corner, DEFAULT_CORNER_ALLOWLIST)
+        # sorengame 自身への yield は意味を持たないため既定 allowlist に入れない。
+        self.assertNotIn("sorengame", DEFAULT_CORNER_ALLOWLIST)
 
     def test_default_allowlist_entries_are_valid(self):
         self.assertEqual(validate_allowlist(DEFAULT_CORNER_ALLOWLIST), [])
@@ -150,6 +153,8 @@ class TestDefaultOverlayAllowlist(unittest.TestCase):
             ("text-game", "text_game"),
             ("nethack", "nethack"),
             ("hanjuku-speedrun", "game"),
+            ("meriken", "meriken"),
+            ("soren91", "meriken"),
         ):
             with self.subTest(corner=corner):
                 expected_rect = ("144x81@(808,635)" if corner == "nethack"
@@ -161,8 +166,6 @@ class TestDefaultOverlayAllowlist(unittest.TestCase):
         for corner, adapter in (
             ("weather", "weather"),
             ("jiji-news", "jiji_news"),
-            ("meriken", "meriken"),
-            ("soren91", "meriken"),
         ):
             with self.subTest(corner=corner):
                 self.assertEqual(
@@ -180,39 +183,48 @@ class TestDefaultOverlayAllowlist(unittest.TestCase):
         self.assertIsNone(decision.pip_rect)
 
 
-class TestSoren91HardRejection(unittest.TestCase):
-    """soren91 は allowlist に書かれても強制拒否（ADR 0009 明示除外）。"""
+class TestSoren91Yield(unittest.TestCase):
+    """soren91/meriken は 2026-12-27 owner 指示で ADR 0009 明示除外を解除し、
+    PiP 144 でソ連ゲームを並行稼働する yield 対象になった。"""
 
     def config_with(self, corner, pip_mode="hidden"):
         return YieldConfig(enabled=True, allowlist={corner: pip_mode})
 
-    def test_soren91_rejected_even_when_allowlisted(self):
-        config = self.config_with("soren91")
+    def test_soren91_yields_with_pip_when_allowlisted(self):
+        config = self.config_with("soren91", "show")
+        decision = decide_corner_yield("soren91", config, adapter="meriken")
+        self.assertEqual(decision.mode, "yield")
+        self.assertEqual(decision.pip_mode, "show")
+        self.assertEqual(decision.pip_rect, "256x144@(992,560)")
+
+    def test_soren91_show_degrades_to_hidden_without_adapter(self):
+        config = self.config_with("soren91", "show")
         decision = decide_corner_yield("soren91", config)
-        self.assertEqual(decision.mode, "legacy")
-        self.assertIn("除外", decision.reason)
+        self.assertEqual(decision.mode, "yield")
+        self.assertEqual(decision.pip_mode, "hidden")
+        self.assertIsNone(decision.pip_rect)
 
-    def test_soren91_rejected_via_env_allowlist(self):
-        config = YieldConfig.from_env({
-            "SOREN_YIELD_MODE_ENABLED": "1",
-            "SOREN_YIELD_CORNER_ALLOWLIST": json.dumps({"soren91": "show"}),
-        })
-        self.assertEqual(decide_corner_yield("soren91", config).mode, "legacy")
+    def test_soren91_yields_via_default_allowlist(self):
+        config = YieldConfig.from_env({"SOREN_YIELD_MODE_ENABLED": "1"})
+        decision = decide_corner_yield("soren91", config, adapter="meriken")
+        self.assertEqual(decision.mode, "yield")
+        self.assertEqual(decision.pip_mode, "show")
+        self.assertEqual(decision.pip_rect, "256x144@(992,560)")
 
-    def test_validate_allowlist_flags_soren91(self):
+    def test_validate_allowlist_accepts_soren91(self):
         problems = validate_allowlist({"soren91": "hidden", "weather": "hidden"})
-        self.assertTrue(any("soren91" in p for p in problems))
+        self.assertFalse(any("soren91" in p for p in problems))
         self.assertFalse(any("weather" in p for p in problems))
 
-    def test_meriken_rejected_even_when_allowlisted(self):
-        # corner id "meriken" は game=soren91 のコーナー。ADR 0009 の soren91
-        # 明示除外に照らし、allowlist に書かれても yield させない。
+    def test_meriken_yields_with_pip_when_allowlisted(self):
+        # corner id "meriken" は game=soren91 のコーナー。
         config = YieldConfig(enabled=True, allowlist={"meriken": "show"})
         decision = decide_corner_yield("meriken", config, adapter="meriken")
-        self.assertEqual(decision.mode, "legacy")
-        self.assertIn("除外", decision.reason)
+        self.assertEqual(decision.mode, "yield")
+        self.assertEqual(decision.pip_mode, "show")
+        self.assertEqual(decision.pip_rect, "256x144@(992,560)")
 
-    def test_meriken_rejected_via_env_allowlist(self):
+    def test_meriken_yields_via_env_allowlist(self):
         for value in ("show", {"pip_mode": "show",
                                "pip_rect": "256x144@(992,560)"}):
             with self.subTest(value=value):
@@ -221,16 +233,18 @@ class TestSoren91HardRejection(unittest.TestCase):
                     "SOREN_YIELD_CORNER_ALLOWLIST": json.dumps({"meriken": value}),
                 })
                 decision = decide_corner_yield("meriken", config, adapter="meriken")
-                self.assertEqual(decision.mode, "legacy")
+                self.assertEqual(decision.mode, "yield")
+                self.assertEqual(decision.pip_mode, "show")
+                self.assertEqual(decision.pip_rect, "256x144@(992,560)")
 
-    def test_validate_allowlist_flags_meriken(self):
+    def test_validate_allowlist_accepts_meriken(self):
         problems = validate_allowlist({"meriken": "hidden", "weather": "hidden"})
-        self.assertTrue(any("meriken" in p for p in problems))
+        self.assertFalse(any("meriken" in p for p in problems))
         self.assertFalse(any("weather" in p for p in problems))
 
-    def test_every_catalog_soren91_corner_is_hard_excluded(self):
-        # カタログ上 game=soren91 のコーナーはすべて HARD_EXCLUDED_CORNERS に
-        # 入っていること（soren91 明示除外の取りこぼし防止）。
+    def test_every_catalog_soren91_corner_is_in_default_allowlist(self):
+        # カタログ上 game=soren91 のコーナーはすべて既定 allowlist に入り、
+        # PiP 付き yield 対象であること（soren91 並行稼働の取りこぼし防止）。
         import tomllib
         root = Path(__file__).resolve().parent.parent
         raw = tomllib.loads(
@@ -240,7 +254,12 @@ class TestSoren91HardRejection(unittest.TestCase):
         self.assertTrue(soren91)
         for corner in soren91:
             with self.subTest(corner=corner):
-                self.assertIn(corner, HARD_EXCLUDED_CORNERS)
+                self.assertIn(corner, DEFAULT_CORNER_ALLOWLIST)
+
+    def test_soren91_family_not_hard_excluded(self):
+        # 2026-12-27 owner 指示で soren91/meriken の hard 除外は解除済み。
+        self.assertNotIn("soren91", HARD_EXCLUDED_CORNERS)
+        self.assertNotIn("meriken", HARD_EXCLUDED_CORNERS)
 
     def test_sorengame_itself_never_yielded(self):
         config = self.config_with("sorengame")
@@ -329,7 +348,7 @@ class TestPipModeValidation(unittest.TestCase):
 
     def test_overlay_visible_adapters_all_accept_show(self):
         config = YieldConfig(enabled=True, allowlist={"x": "show"})
-        for adapter in ("game", "text_game", "nethack"):
+        for adapter in ("game", "text_game", "nethack", "meriken", "soren91"):
             with self.subTest(adapter=adapter):
                 decision = decide_corner_yield("x", config, adapter=adapter)
                 self.assertEqual(decision.pip_mode, "show")
@@ -339,7 +358,7 @@ class TestPipModeValidation(unittest.TestCase):
         config = YieldConfig(enabled=True, allowlist={"x": "show"})
         for adapter in ("weather", "jiji_news", "tsuitate", "yoso", "doushi",
                         "trpg", "mystery", "lawsim", "kenbun", "newcorner",
-                        "research_paper", "ai_civ_observer", "paper", "meriken"):
+                        "research_paper", "ai_civ_observer", "paper"):
             with self.subTest(adapter=adapter):
                 decision = decide_corner_yield("x", config, adapter=adapter)
                 self.assertEqual(decision.pip_mode, "hidden")
@@ -685,10 +704,12 @@ class TestRotationReconcileWiring(unittest.TestCase):
         self._reconcile({"pending": {"corner": "jiji-news"}}, env)
         self.assertFalse(yield_driver.yield_active(state_file=self.state_file))
 
-    def test_soren91_reservation_never_activates(self):
+    def test_soren91_reservation_activates_yield(self):
+        # soren91 は 2026-12-27 から yield 対象。hidden 指定でも yield は活性化
+        # され、sorengame の drain/stop がスキップされる。
         env = self._enabled_env({"soren91": "hidden", "weather": "hidden"})
         self._reconcile({"pending": {"corner": "soren91"}}, env)
-        self.assertFalse(os.path.exists(self.state_file))
+        self.assertTrue(yield_driver.yield_active(state_file=self.state_file))
 
     def test_manual_pending_also_drives(self):
         env = self._enabled_env({"weather": "hidden"})
@@ -731,6 +752,9 @@ class TestRotationReconcilePip(unittest.TestCase):
             f"  printf '%s' '{{\"active\": true, \"corner\": \"'$2'\", \"pip_mode\": \"show\", \"pip_rect\": \"'$5'\", \"expires_at\": 9999999999}}' > '{self.state_file}';\n"
             "else\n"
             f"  printf '%s' '{{\"active\": true, \"corner\": \"'$2'\", \"expires_at\": 9999999999}}' > '{self.state_file}';\n"
+            "fi\n"
+            "if [ -n \"${6:-}\" ]; then\n"
+            f"  python3 -c 'import json,sys,os,tempfile; p=sys.argv[1]; s=json.load(open(p)); s[\"game\"]=sys.argv[2]; fd,n=tempfile.mkstemp(dir=os.path.dirname(p)); json.dump(s, os.fdopen(fd,\"w\")); os.replace(n,p)' '{self.state_file}' \"$6\";\n"
             "fi; echo ok ;;\n"
             f"deactivate) rm -f '{self.state_file}'; echo ok ;;\n"
             "esac\n", encoding="utf-8")
@@ -765,6 +789,21 @@ class TestRotationReconcilePip(unittest.TestCase):
         env = self._enabled_env({"hanjuku-hero": "show"})
         self._reconcile({"pending": {"corner": "hanjuku-hero"}}, env, catalog=self._catalog())
         state = self._state()
+        self.assertEqual(state.get("pip_mode"), "show")
+        self.assertEqual(state.get("pip_rect"), "256x144@(992,560)")
+
+    def test_meriken_corner_activates_with_default_pip_in_state(self):
+        # soren91 コーナー（id=meriken）は既定 allowlist で PiP 144（default
+        # プリセット）の show yield。adapter=meriken は共通オーバーレイ可視系。
+        # game キーは corner id と切替 target がずれるコーナーの drain スキップ
+        # 照合用（meriken -> soren91）。
+        from types import SimpleNamespace
+        catalog = [SimpleNamespace(id="meriken", adapter="meriken", game="soren91")]
+        env = self._enabled_env({})
+        self._reconcile({"pending": {"corner": "meriken"}}, env, catalog=catalog)
+        state = self._state()
+        self.assertEqual(state.get("corner"), "meriken")
+        self.assertEqual(state.get("game"), "soren91")
         self.assertEqual(state.get("pip_mode"), "show")
         self.assertEqual(state.get("pip_rect"), "256x144@(992,560)")
 

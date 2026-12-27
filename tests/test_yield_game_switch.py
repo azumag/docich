@@ -80,11 +80,12 @@ def _make_coordinator(tmp_path, adapters_tracker):
     )
 
 
-def _write_yield_state(tmp_path, *, active=True, corner="weather-view"):
+def _write_yield_state(tmp_path, *, active=True, corner="weather-view", game=None):
     """yield 状態ファイルを書く。
 
-    #7525: game_switch は切替先 target と state の corner が一致するときだけ
-    スキップするため、テストの corner は切替先（weather-view）に揃える。
+    #7525: game_switch は切替先 target と state の corner（または game キー）が
+    一致するときだけスキップするため、テストの corner は切替先
+    （weather-view）に揃える。
     """
     state_file = tmp_path / "broadcast_yield.json"
     import time
@@ -94,6 +95,8 @@ def _write_yield_state(tmp_path, *, active=True, corner="weather-view"):
         "activated_at": time.time(),
         "expires_at": time.time() + 3600,
     }
+    if game is not None:
+        state["game"] = game
     state_file.write_text(json.dumps(state), encoding="utf-8")
     return str(state_file)
 
@@ -279,13 +282,31 @@ class TestYieldSkipHelper:
         old_active = {"game": "sorengame", "generation": 1}
         assert GameSwitchCoordinator._yield_skip_for_old_active(old_active, "hanjuku-hero") is False
 
-    def test_soren91_target_does_not_skip(self, tmp_path, monkeypatch):
-        """#7525: 切替先が hard 除外の soren91 ならスキップしない。"""
+    def test_soren91_target_skips_drain(self, tmp_path, monkeypatch):
+        """切替先が soren91（yield 活性コーナーと一致）ならスキップする。
+
+        2026-12-27 owner 指示で soren91/meriken の hard 除外は解除され、
+        soren91 コーナー中も sorengame を PiP で並行稼働する。
+        """
         state_file = _write_yield_state(tmp_path, active=True, corner="soren91")
         monkeypatch.setenv("BROADCAST_YIELD_STATE_FILE", state_file)
         monkeypatch.setenv("SOREN_YIELD_MODE_ENABLED", "1")
         old_active = {"game": "sorengame", "generation": 1}
-        assert GameSwitchCoordinator._yield_skip_for_old_active(old_active, "soren91") is False
+        assert GameSwitchCoordinator._yield_skip_for_old_active(old_active, "soren91") is True
+
+    def test_meriken_corner_skips_drain_via_game_key(self, tmp_path, monkeypatch):
+        """corner id meriken の yield 状態は game キー経由で target=soren91 に一致する。
+
+        soren91 コーナー（id=meriken, game=soren91）への切替では game_switch の
+        target は game 名 soren91 になる。状態ファイルの game キーで照合しないと
+        drain/stop が走り、PiP 並行稼働の sorengame が止まってしまう。
+        """
+        state_file = _write_yield_state(
+            tmp_path, active=True, corner="meriken", game="soren91")
+        monkeypatch.setenv("BROADCAST_YIELD_STATE_FILE", state_file)
+        monkeypatch.setenv("SOREN_YIELD_MODE_ENABLED", "1")
+        old_active = {"game": "sorengame", "generation": 1}
+        assert GameSwitchCoordinator._yield_skip_for_old_active(old_active, "soren91") is True
 
     def test_env_disabled_does_not_skip(self, tmp_path, monkeypatch):
         """#7525: SOREN_YIELD_MODE_ENABLED 無効化後はスキップが効き続けない。

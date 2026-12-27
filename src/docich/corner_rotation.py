@@ -3303,10 +3303,12 @@ class CornerRotationManager:
                     corner = reservation["corner"]
                     break
             adapter = None
+            game = None
             if corner:
                 for spec in (getattr(self, "catalog", None) or ()):
                     if spec.id == corner:
                         adapter = spec.adapter
+                        game = getattr(spec, "game", None)
                         break
             else:
                 g = getattr(self, "g", None)
@@ -3343,6 +3345,7 @@ class CornerRotationManager:
                             if len(matches) == 1:
                                 corner = matches[0].id
                                 adapter = matches[0].adapter
+                                game = getattr(matches[0], "game", None)
                     else:
                         return
             decision = decide_corner_yield(corner or "", config, adapter=adapter)
@@ -3358,6 +3361,7 @@ class CornerRotationManager:
                     (not current)
                     or current.get("corner") != decision.corner
                     or current_rect != wants_rect
+                    or (game and current.get("game") != game)
                 )
                 if target_changed:
                     # docich#7599: ロック未取得の already-running 経路（state={}）では
@@ -3369,6 +3373,7 @@ class CornerRotationManager:
                             decision.corner,
                             pip_mode=decision.pip_mode,
                             pip_rect=decision.pip_rect,
+                            game=game,
                         )
                 elif yield_driver.yield_renewal_due(current):
                     res = yield_driver.renew_yield(decision.corner)
@@ -3378,6 +3383,7 @@ class CornerRotationManager:
                             decision.corner,
                             pip_mode=decision.pip_mode,
                             pip_rect=decision.pip_rect,
+                            game=game,
                         )
             else:
                 if current and mutations_allowed:

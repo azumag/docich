@@ -60,18 +60,28 @@ def _run_control(args: list[str], *, script: str, timeout_s: float = 15.0) -> Yi
 
 def activate_yield(corner: str, *, ttl_s: int = DEFAULT_ACTIVATE_TTL_S,
                    pip_mode: str | None = None, pip_rect: str | None = None,
+                   game: str | None = None,
                    script: str | None = None) -> YieldDriveResult:
     """yield 状態へ移行する（冪等: 既に活性なら状態が上書きされるだけ）。
 
     pip_mode/pip_rect は soviet_now#1081 の control script 第4/第5引数に
     対応し、``show`` かつ矩形があるときだけ引き渡す。hidden（既定）では
     引数自体を付けず、状態ファイルに pip キーは載らない（fail-closed）。
+
+    game はコーナー id と切替 target がずれるコーナー（meriken -> soren91）
+    の drain/stop スキップ照合用に control script 第6引数へ渡す。位置引数の
+    ため、game を渡すときは pip_mode/pip_rect を明示値（hidden/""）で埋める。
+    旧 control script は第6引数を無視して game キーを残さないだけで、
+    activate 自体は成功する（安全側に倒れる）。
     """
     if not isinstance(corner, str) or not corner:
         return YieldDriveResult(ok=False, action="activate", detail="corner empty")
     args = ["activate", corner, str(int(ttl_s))]
-    if pip_mode == "show" and isinstance(pip_rect, str) and pip_rect:
-        args.extend(["show", pip_rect])
+    show = pip_mode == "show" and isinstance(pip_rect, str) and pip_rect
+    if show or (isinstance(game, str) and game):
+        args.extend(["show" if show else "hidden", pip_rect if show else ""])
+        if isinstance(game, str) and game:
+            args.append(game)
     return _run_control(args, script=script or DEFAULT_CONTROL_SCRIPT)
 
 

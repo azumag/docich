@@ -3,6 +3,7 @@
 - 状態: **提案（2026-12-20、レビュー指摘反映版）**。本 ADR は方針と判断基準だけを定める。コード・設定・本番 `.env`・systemd は変更しない。§6 の各段階は独立 PR・独立ゲートで進める。
 - 関連: soviet_now#866（A/B 検出力不足）、soviet_now#977（投下スループット）、soviet_now#1073（スコア停滞の根本原因分解）、docich#7402（ローテーション占有時間の推計ツール）、[ADR 0006](./0006-soviet-game-only-repository-boundary.md)（配信副作用の責務境界。ラジオ・コメント・共通 BGM は docich 側）、[ADR 0008](./0008-vm-self-contained-external-offload-boundary.md)（VM 負荷の外部オフロード方針）
 - 経緯: 2026-12-20 に owner が「非常に小さい解像度なら CPU を抑えて、他コーナー中でも sorengame を常時起動できるか」と問い合わせ、両方（解像度検証と rotation 独立スロット化）の検討を指示した。
+- **補遺（2026-12-27）**: owner 指示「soren91 のとき PiP 144 モードでソ連ゲームも並行稼働してほしい」により、本文中の soren91 明示除外（§5.1 不変条件2・§6 段階4・§7）は解除された。soren91 コーナー（コーナー id `meriken`、adapter=meriken、game=soren91）は既定 allowlist で `pip_mode=show`・`default` プリセット（256x144）の yield 対象となり、画像解析系の設計差異があっても sorengame 側の並行稼働は変わらない（soren91 自身の描画は従来どおり）。コーナー id と切替 target がずれるため、yield 状態は `game` キー（=soren91）を保持して drain/stop スキップを照合する。
 
 ## 1. 解く問題
 

@@ -94,6 +94,24 @@ class BroadcastYieldControlTests(unittest.TestCase):
         self.assertEqual((self.runtime / "node_calls.txt").read_text(),
                          "tools/pip_control.mjs ensure\ntools/pip_control.mjs ensure\n")
 
+    def test_activate_records_game_key_when_sixth_arg_given(self):
+        # corner id と切替 target（game 名）がずれるコーナー（meriken -> soren91）
+        # では、game_switch の drain/stop スキップ照合用に game キーを状態へ載せる。
+        result = self.run_control(
+            "activate", "meriken", "3600", "show", "256x144@(992,560)", "soren91")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        state = self.read_state()
+        self.assertTrue(state["active"])
+        self.assertEqual(state["corner"], "meriken")
+        self.assertEqual(state["game"], "soren91")
+        self.assertEqual(state["pip_mode"], "show")
+        self.assertEqual(state["pip_rect"], "256x144@(992,560)")
+
+    def test_activate_without_game_arg_leaves_no_game_key(self):
+        result = self.run_control("activate", "weather", "60")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("game", self.read_state())
+
     def test_adapter_failures_do_not_turn_activate_or_deactivate_into_failures(self):
         self.write_prediction()
         (self.runtime / "prediction_fail").touch()

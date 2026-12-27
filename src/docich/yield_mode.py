@@ -12,10 +12,10 @@ drain スキップ配線）は別レイヤーで行い、このモジュール�
   既定運用の挙動は一切変わらない。
 - fail-closed: allowlist に無いコーナー、pip_mode が不明、設定が壊れている
   場合はすべて legacy に倒す。pip_mode の既定は hidden。
-- soren91 は allowlist に書かれても強制拒否する。ADR 0009 で明示除外と
-  定められた対象であり、設定ミスで yield 化されてはいけない。soren91 を
-  表示するコーナー id ``meriken``（adapter=meriken, game=soren91）も同じく
-  強制拒否する。
+- soren91 コーナー（id ``meriken``、adapter=meriken, game=soren91）は
+  2026-12-27 の owner 指示で yield 対象へ変更された。soren91 表示中も
+  ソ連ゲームをバックグラウンドで継続し、PiP（既定 256x144）で並行表示する。
+  ADR 0009 の明示除外はこの owner 指示で解除された。
 - yield 中に sorengame が再起動しても配信面・X11 フォーカスを奪わない
   契約は、実行レイヤーが引き継ぐ不変条件として decision に carry する
   （``must_not_steal_focus`` は常に True。呼び出し側が反しないための目印）。
@@ -45,36 +45,43 @@ from .broadcast_pip_catalog import (
     preset_rects,
 )
 
-# ADR 0009: soren91 は yield 対象から明示除外（owner 指示で触れない）。
-# allowlist に書かれても拒否する。コーナー id "soren91" に加え、soren91 を
-# 表示するコーナー id "meriken"（adapter=meriken, game=soren91）も除外する。
-HARD_EXCLUDED_CORNERS = frozenset({"soren91", "meriken"})
+# ADR 0009: soren91 は元々 yield 対象から明示除外されていたが、
+# 2026-12-27 の owner 指示「soren91 のとき PiP 144 モードでソ連ゲームを
+# 並行稼働する」で除外は解除された。allowlist に書かれても拒否したい
+# コーナーが今後出たらここへ追加する。
+HARD_EXCLUDED_CORNERS = frozenset()
 
 PIP_MODES = frozenset({"hidden", "show"})
 DEFAULT_PIP_MODE = "hidden"
 
 # 共通オーバーレイ可視系（960x540 ゲーム矩形＋共有レール）の adapter。
 # これ以外（view 系フルスクリーンコーナー）は共通オーバーレイが全面で
-# 覆われるため、共通オーバーレイの PiP スロットは配信に出ない。meriken は soren91
-# 自身で HARD_EXCLUDED なのでここには含めない。paper は game="paper-view"
+# 覆われるため、共通オーバーレイの PiP スロットは配信に出ない。meriken/soren91 は
+# soren91 コーナーの adapter で、標準ゲーム矩形（0,90,960,540）と共有レールを
+# 使うため PiP スロットが有効。paper は game="paper-view"
 # の view 描画で矩形系ではないため含めない（live_eligible=false でもある）。
-OVERLAY_VISIBLE_ADAPTERS = frozenset({"game", "text_game", "nethack"})
+OVERLAY_VISIBLE_ADAPTERS = frozenset({"game", "text_game", "nethack", "meriken", "soren91"})
 
 # 共通オーバーレイ可視系コーナーの既定 allowlist（owner 指示 2026-12-20:
 # PiP 対象を矩形系コーナーへ拡大）。env 未設定でもコード管理の既定として
 # 効き、SOREN_YIELD_CORNER_ALLOWLIST の各エントリがコーナー単位で上書きする。
 # フルスクリーン系（adapter が weather/jiji_news/yoso/doushi/puyo/trpg/
 # mystery/lawsim/kenbun/newcorner/research_paper/ai_civ_observer/watch_streak/paper/
-# tsuitate/meriken の view コーナー）は共通オーバーレイが全面で覆われて
+# tsuitate の view コーナー）は共通オーバーレイが全面で覆われて
 # PiP の配置先が無いため、ここには入れない（allowlist 外 = legacy の
 # fail-closed。show を env で指定しても adapter 判定で hidden に縮退する）。
-# soren91/meriken は ADR 0009 の明示除外で、HARD_EXCLUDED が強制拒否する。
+# soren91/meriken は 2026-12-27 owner 指示で ADR 0009 の明示除外を解除し、
+# PiP 144（catalog default プリセット 256x144）でソ連ゲーム並行稼働の対象にした。
 # 既存の hanjuku-hero 設定はカタログの default プリセットで明示的に維持する。
 DEFAULT_CORNER_ALLOWLIST: Mapping[str, object] = {
     "text-game": "show",
     "nethack": {"pip_mode": "show", "pip_rect": "live_status"},
     "hanjuku-hero": {"pip_mode": "show", "pip_rect": "default"},  # family: original-only
     "hanjuku-speedrun": "show",
+    "meriken": {"pip_mode": "show", "pip_rect": "default"},
+    # 旧来のコーナー識別名（soren91_corner.json の fixed identity）でも
+    # 同じ挙動にするため併記する。
+    "soren91": {"pip_mode": "show", "pip_rect": "default"},
 }
 
 # PiP スロットが対応できる幾何は overlays/broadcast_pip_presets.json を
@@ -87,7 +94,7 @@ DEFAULT_PIP_RECT = preset_rect("default") or ""
 
 
 # yield 対象になりうるのは sorengame が配信面を明け渡すコーナーだけであり、
-# sorengame 自身・soren91 は対象外。allowlist への明記が前提で、ここでは
+# sorengame 自身は対象外。allowlist への明記が前提で、ここでは
 # 防御的に sorengame 自身も拒否する（自分自身への yield は意味を持たない）。
 NEVER_YIELDED_FOR = frozenset({"sorengame"}) | HARD_EXCLUDED_CORNERS
 
