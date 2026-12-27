@@ -30,9 +30,12 @@ const phases={SCENE:'シーン紹介',CHOICE:'投票受付',RESOLVE:'投票結�
 function fit(){const s=Math.min(innerWidth/960,innerHeight/540);$('stage').style.transform=`scale(${s})`;$('stage').style.left=`${(innerWidth-960*s)/2}px`;$('stage').style.top=`${(innerHeight-540*s)/2}px`;}
 addEventListener('resize',fit);fit();
 async function poll(){try{const r=await fetch('/api/trpg',{cache:'no-store',signal:AbortSignal.timeout(2000)});if(!r.ok)throw Error();const d=await r.json();if(d.ok!==true)throw Error();
-$('title').textContent=d.title;$('phase').textContent=(phases[d.phase]||'準備中')+(d.remaining_seconds?' / 残り '+d.remaining_seconds+' 秒':'');$('scene').textContent=d.scene_text;$('choices').replaceChildren();
-d.choices.forEach((text,i)=>{const el=document.createElement('div');el.className='choice';const prefix=d.poll_active?`${i+1}. `:`!${i+1} `;const suffix=d.poll_active?'':` (${d.votes[i+1]||0}票)`;el.textContent=`${prefix}${text}${suffix}`;$('choices').append(el);});
-$('status').textContent=d.phase==='CLIMAX'?'!accuse <容疑者> [トリック] / '+d.suspects.join('・')+' / 提出 '+d.accusations+'件':(d.phase==='CHOICE'?(d.poll_active?'Twitch投票受付中':'投票 !1〜!'+d.choices.length+' / 参加 '+d.participants+'人'):'');
+const open=d.phase==='CHOICE'||d.phase==='CLIMAX';
+$('title').textContent=d.title;$('phase').textContent=(phases[d.phase]||'準備中')+(d.remaining_seconds?' / 残り '+d.remaining_seconds+' 秒':(open?' / まもなく締め切り':''));$('scene').textContent=d.scene_text;$('choices').replaceChildren();
+const climax=d.phase==='CLIMAX',items=climax?d.suspects:(['SCENE','CHOICE','RESOLVE'].includes(d.phase)?d.choices:[]),counts=climax?d.guesses:d.votes;
+items.forEach((text,i)=>{const el=document.createElement('div');el.className='choice';const shown=d.phase!=='SCENE'&&!(d.phase==='CHOICE'&&d.poll_active);el.textContent=`${i+1}. ${text}${shown?` (${counts[i+1]||0}票)`:''}`;$('choices').append(el);});
+const total=Object.values(d.votes).reduce((a,b)=>a+b,0);
+$('status').textContent=climax?'犯人だと思う人を、コメントで番号か名前で送信（例: 1）/ 提出 '+d.accusations+'件':d.phase==='CHOICE'?(d.poll_active?'Twitch投票受付中（コメントで番号を送ってもOK）':'コメントで番号を送って投票（例: 1）/ 参加 '+d.participants+'人'):d.phase==='SCENE'?'このあと投票を受け付けます':d.phase==='RESOLVE'?(total?'投票の多かった行動で進みます':'投票がなかったので 1 で進みます'):'';
 $('answer').textContent=d.answer?'正解: '+d.answer+' / '+d.trick+' / 的中 '+d.correct_count+'人':'';expires=performance.now()+5000;$('unavailable').hidden=true;
 }catch(_){$('unavailable').hidden=false;}}
 setInterval(()=>{if(performance.now()>expires)$('unavailable').hidden=false;},500);setInterval(poll,1000);poll();

@@ -128,7 +128,7 @@ corners = [
   # 無投票でも bounded に完走するため、自動抽選へ入れる。読み上げは承認済み。
   # 行動選択は mystery と同じ Twitchアンケート基盤を使い、利用できないときだけ
   # 従来のチャット投票 (!1..) へfallbackする。
-  { id = "trpg-corner", adapter = "trpg", duration_class = "short", game = "trpg-view", enabled = true, audio_enabled = true, duration_minutes = 8 },
+  { id = "trpg-corner", adapter = "trpg", duration_class = "short", game = "trpg-view", enabled = true, audio_enabled = true, duration_minutes = 12 },
   # AI探偵ミステリー: 視聴者参加型の1話完結推理コーナー（docich#684、2026-10-18
   # オーナー承認の案A＋統合判断）。事件の答え（犯人・手法・動機）は決定論エンジンが
   # 開始時にseed確定し、コミットメント（SHA-256）を配信ボードへ表示。調査の行動選択は

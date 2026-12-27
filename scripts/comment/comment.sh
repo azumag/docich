@@ -1218,6 +1218,18 @@ sys.stdout.write(text.strip("\n"))
 PY
 }
 
+# 参加型TRPGコーナー(docich.comment.trpg_corner_profile)。コーナーが直近に動いた時だけ
+# launcher を起動する。失敗・不在は「追加なし」= 従来どおり。
+_comment_trpg() {
+	local ctx="${DOCICH_GAME_SWITCH_CANONICAL_FILE:-/home/ubuntu/docich/run-soren-live/game_switch.json}"
+	local launcher="${DOCICH_COMMENT_TRPG:-$_COMMENT_DOCICH_ROOT/bin/docich-comment-trpg}"
+	local state
+	state="$(dirname "$ctx")/trpg_corner_state.json"
+	[ -x "$launcher" ] && [ -f "$state" ] || return 0
+	[ -n "$(find "$state" -mmin -40 2>/dev/null)" ] || return 0
+	DOCICH_GAME_SWITCH_CANONICAL_FILE="$ctx" timeout 10 "$launcher" "$@" 2>/dev/null || true
+}
+
 # soren91(メリケンAI)中に本編(ソレンゲーム)のスコア歴を読み上げさせないための
 # 差し替えメモ。ソ連ゲーム91はスコアの概念がなく順位で振り返るゲームなので、
 # 本編のスコア・建国統計を「いまの画面のゲームのもの」として注入すると誤読する。
@@ -4169,6 +4181,16 @@ generate_comment_response() {
 		fi
 	fi
 
+	# TRPGコーナーが集計した投票・推理は、雑談として返信しない。行は通常どおり ack される。
+	if [ "$comment_split_ok" = "1" ] && [ "$viewer_chat_source" = "twitch" ]; then
+		local comment_ballots_dropped=""
+		comment_ballots_dropped=$(_comment_trpg drop-ballots --batch "$comment_reply_raw_file" --metadata "$comment_reply_metadata_file") || true
+		case "$comment_ballots_dropped" in
+		'' | 0 | *[!0-9]*) ;;
+		*) log "[COMMENT] TRPGの投票・推理 ${comment_ballots_dropped}件を返信対象から除外" ;;
+		esac
+	fi
+
 	local comment_reply_lines=""
 	if [ "$comment_split_ok" = "1" ]; then
 		comment_reply_lines=$(cat "$comment_reply_raw_file" 2>/dev/null || true)
@@ -4556,6 +4578,10 @@ else:
 			_special_corner_memo=$(_comment_special_corner_memo)
 			[ -n "$_special_corner_memo" ] && _comment_ui_memo="${_comment_ui_memo}"$'\n'"${_special_corner_memo}"
 		fi
+		# TRPGの参加者への返信は、コーナー終了後に生成されることが多い。
+		local _recent_trpg_memo=""
+		_recent_trpg_memo=$(_comment_trpg recent-memo) || true
+		[ -n "$_recent_trpg_memo" ] && _comment_ui_memo="${_comment_ui_memo}"$'\n'"${_recent_trpg_memo}"
 		_comment_channel_intro=$(cat "$ELOOP_LIB_DIR/prompts/comment_channel_intro_${_mode_suffix}.md" 2>/dev/null)
 		if [ "$_comment_mode_generated" = "soren91" ]; then
 			_comment_length_policy=$'- メリケンAIモードの通常コメント返しは、質問・雑談・ゲーム話題・助言・訂正なら3〜5文（目安120〜220文字）を標準にすること。「結論・共感 → 具体的な理由・背景・実測メモからの補足1〜2点 → 内容に即したウィットや視点のひねり1文」の3段で返すこと\n- 1〜2文で短く終えてよいのは「なるほど」「笑」「www」「へえ」のような単独の相づち・短いリアクションだけとし、質問・訂正・通常の話題を1〜2文で切り上げないこと。水増しのための嘘の推測・架空の体験談・感情の決めつけ・会話を続けるためだけの質問返しは禁止\n- メリケンAIらしく、内容に合う時だけ短い皮肉・ツッコミ・意外な比喩を添えてよい。ただし質問の答えや真面目な話題を冗談で置き換えないこと\n- ただし azumagbanjo、azumagdev、または表示名「あずまぐ」の「AがBを獲得しました」のようなカードガチャ結果コメントだけは例外。そこだけは反応1文 + 本題2-3文を目安に、カード説明を長々広げすぎないこと'

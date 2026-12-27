@@ -26,6 +26,12 @@ from docich.naming import runtime_names
 from docich.overlay_queue import append_event, load_events
 
 
+# One scene, no narration queue: SCENE opens the ballot at 3 seconds.
+CHOICE_CLOSES = 3 + core.MAX_VOTE_WINDOW_DEFAULT + core.CLOSE_GRACE_SECONDS
+CLIMAX_OPENS = CHOICE_CLOSES + 3
+CLIMAX_CLOSES = CLIMAX_OPENS + core.MAX_ACCUSE_WINDOW_DEFAULT + core.CLOSE_GRACE_SECONDS
+
+
 @pytest.fixture
 def setup(tmp_path):
     story = {"id": "reviewed-fixture", "title": "人間レビュー用 fixture", "genre": "both",
@@ -82,18 +88,18 @@ def test_daemon_chat_to_core_reveal_ledger_and_real_overlay(setup, monkeypatch):
     assert '"123"' not in json.dumps(projected)
     tick(5)  # never replay the line
     assert session.load(path, expected)['state']['vote_order'] == {'123': '2'}
-    tick(63)
-    tick(66)
+    tick(CHOICE_CLOSES)
+    tick(CLIMAX_OPENS)
     assert session.load(path, expected)['state']['phase'] == 'CLIMAX'
     with chat.open('a') as stream:
         stream.write('id=acc\tuser-id=123\tlogin=alice\tdisplay=Alice\tflags=\tAlice: !accuse B\n')
-    tick(67)
-    tick(186)
-    projected = session.public(session.load(path, expected), now=186)
+    tick(CLIMAX_OPENS + 1)
+    tick(CLIMAX_CLOSES)
+    projected = session.public(session.load(path, expected), now=CLIMAX_CLOSES)
     assert projected['phase'] == 'REVEAL'
     assert projected['answer'] == 'B' and projected['correct_count'] == 1
-    assert tick(196) is True
-    assert tick(197) is True
+    assert tick(CLIMAX_CLOSES + 10) is True
+    assert tick(CLIMAX_CLOSES + 11) is True
     ledger = core.load_ledger(g.state_dir / 'trpg' / core.LEDGER_FILE)
     assert len(ledger['entries']) == 1
     assert ledger['entries'][0]['scores'] == {'123': 10}
@@ -270,7 +276,7 @@ def poll_factory(client):
     return lambda _g: (client, None)
 
 
-def test_native_twitch_poll_is_created_once_and_overrides_chat_fallback(setup, monkeypatch):
+def test_native_twitch_poll_is_created_once_and_adds_chat_ballots(setup, monkeypatch):
     g, spec = setup
     publishing = Mock()
     monkeypatch.setattr(narration, 'publish', publishing)
@@ -282,7 +288,7 @@ def test_native_twitch_poll_is_created_once_and_overrides_chat_fallback(setup, m
     assert len(client.created) == 1
     created = client.created[0]
     assert created["title"] == session.POLL_QUESTION
-    assert created["duration_s"] == 60
+    assert created["duration_s"] == core.MAX_VOTE_WINDOW_DEFAULT + core.CLOSE_GRACE_SECONDS
     assert len(created["choices"]) == 2
     assert all(0 < len(label) <= session.POLL_CHOICE_LIMIT for label in created["choices"])
     data = session.load(path, expected)
@@ -290,22 +296,22 @@ def test_native_twitch_poll_is_created_once_and_overrides_chat_fallback(setup, m
     choice_calls = [call for call in publishing.call_args_list if call.kwargs['kind'] == 'choice']
     assert 'Twitch投票' in choice_calls[-1].kwargs['overlay_body']
     append_chat(g, 'chat-user', '!1')
-    session.tick(g, path, expected, now=62, poll_client_factory=poll_factory(client))
+    session.tick(g, path, expected, now=CHOICE_CLOSES - 1, poll_client_factory=poll_factory(client))
     assert len(client.created) == 1  # restart/tick replay never creates a duplicate poll
-    session.tick(g, path, expected, now=63, poll_client_factory=poll_factory(client))
+    session.tick(g, path, expected, now=CHOICE_CLOSES, poll_client_factory=poll_factory(client))
     data = session.load(path, expected)
     assert data['state']['phase'] == 'RESOLVE'
     assert data['state']['vote_order'] == {'chat-user': '1'}
-    assert data['state']['tally'] == {'1': 0, '2': 4}
+    assert data['state']['tally'] == {'1': 1, '2': 4}
     assert data['state']['vote_source'] == 'twitch-poll'
     assert data['state']['poll_votes_total'] == 4
-    projected = session.public(data, now=63)
-    assert projected['votes'] == {'1': 0, '2': 4}
+    projected = session.public(data, now=CHOICE_CLOSES)
+    assert projected['votes'] == {'1': 1, '2': 4}
     assert projected['poll_active'] is False
     record = next(iter(data['polls'].values()))
     assert record['id'] == 'poll-1'
     assert record['counts'] == [0, 4]
-    session.tick(g, path, expected, now=66, poll_client_factory=poll_factory(client))
+    session.tick(g, path, expected, now=CLIMAX_OPENS, poll_client_factory=poll_factory(client))
     assert session.load(path, expected)['state']['phase'] == 'CLIMAX'
 
 
@@ -329,12 +335,12 @@ def test_poll_close_retries_transient_status_failure_before_tally(setup, monkeyp
     path, expected = spec.runtime_dir / session.SESSION_FILE, session.identity(spec)
     session.tick(g, path, expected, now=0, poll_client_factory=poll_factory(client))
     session.tick(g, path, expected, now=3, poll_client_factory=poll_factory(client))
-    session.tick(g, path, expected, now=63, poll_client_factory=poll_factory(client))
+    session.tick(g, path, expected, now=CHOICE_CLOSES, poll_client_factory=poll_factory(client))
     data = session.load(path, expected)
     assert data['state']['phase'] == 'CHOICE'
     record = next(iter(data['polls'].values()))
     assert record['status_attempts'] == 1
-    session.tick(g, path, expected, now=64, poll_client_factory=poll_factory(client))
+    session.tick(g, path, expected, now=CHOICE_CLOSES + 1, poll_client_factory=poll_factory(client))
     data = session.load(path, expected)
     assert data['state']['phase'] == 'RESOLVE'
     assert data['state']['tally'] == {'1': 0, '2': 4}
@@ -357,7 +363,7 @@ def test_poll_unavailable_falls_back_to_chat_voting(setup, monkeypatch):
     choice_calls = [call for call in publishing.call_args_list if call.kwargs['kind'] == 'choice']
     assert '!1' in choice_calls[-1].kwargs['overlay_body']
     append_chat(g, 'chat-user', '!2')
-    session.tick(g, path, expected, now=63, poll_client_factory=unavailable)
+    session.tick(g, path, expected, now=CHOICE_CLOSES, poll_client_factory=unavailable)
     data = session.load(path, expected)
     assert data['state']['tally'] == {'1': 0, '2': 1}
     assert data['state']['vote_source'] == 'chat'
@@ -407,11 +413,11 @@ def test_ballot_closing_drains_frozen_boundary_before_tally(setup, monkeypatch, 
     path, expected = spec.runtime_dir / session.SESSION_FILE, session.identity(spec)
     for now in (0, 3):
         session.tick(g, path, expected, now=now)
-    opened, closes = (3, 63) if phase == 'CHOICE' else (66, 186)
+    opened, closes = (3, CHOICE_CLOSES) if phase == 'CHOICE' else (CLIMAX_OPENS, CLIMAX_CLOSES)
     if phase == 'CLIMAX':
-        session.tick(g, path, expected, now=63)
+        session.tick(g, path, expected, now=CHOICE_CLOSES)
         append_chat(g, 'before-climax', command)
-        session.tick(g, path, expected, now=66)
+        session.tick(g, path, expected, now=CLIMAX_OPENS)
     session.tick(g, path, expected, now=closes-1)
     # More than one bounded poll, all written before the closing observation.
     users = {f'u{i}' for i in range(session.MAX_LINES + 2)}
@@ -427,7 +433,7 @@ def test_ballot_closing_drains_frozen_boundary_before_tally(setup, monkeypatch, 
     assert data['state']['phase'] == next_phase and 'closing' not in data
     accepted = data['state']['vote_order'] if phase == 'CHOICE' else data['state']['accusations']
     assert set(accepted) == users
-    assert data['cursor']['offset'] == boundary['offset']
+    assert data['cursor']['files'][0]['offset'] == boundary['files'][0]['offset']
     session.tick(g, path, expected, now=closes+1)
     data = session.load(path, expected)
     accepted = data['state']['vote_order'] if phase == 'CHOICE' else data['state']['accusations']
@@ -439,14 +445,148 @@ def test_last_ballot_before_deadline_is_counted_and_unterminated_tail_is_not(set
     monkeypatch.setattr(narration, 'publish', Mock())
     session.prepare(g, spec)
     path, expected = spec.runtime_dir / session.SESSION_FILE, session.identity(spec)
-    for now in (0, 3, 62):
+    for now in (0, 3, CHOICE_CLOSES - 1):
         session.tick(g, path, expected, now=now)
     append_chat(g, 'last', '!2')
     append_chat(g, 'unfinished', '!1', newline=False)
-    session.tick(g, path, expected, now=63)
+    session.tick(g, path, expected, now=CHOICE_CLOSES)
     data = session.load(path, expected)
     assert data['state']['phase'] == 'RESOLVE'
     assert data['state']['vote_order'] == {'last': '2'}
+
+
+def twitch(ident, user, text, name='Viewer'):
+    return f'id={ident}\tuser-id={user}\tlogin=v{user}\tdisplay={name}\tflags=\t{name}: {text}\n'
+
+
+def rotate(chat, pid):
+    """What ``twitch_chat.sh fetch`` does: drop the old snapshot, rename the log."""
+    for old in chat.parent.glob('.raw_fetch.*'):
+        old.unlink()
+    chat.rename(chat.parent / f'.raw_fetch.{pid}')
+
+
+def start_session(g, spec, *, scenes=1):
+    if scenes > 1:
+        path = g.repo_root / 'scenario.json'
+        story = json.loads(path.read_text())
+        story['scenes'] = [
+            {'id': f's{i}', 'text': f'場面{i}', 'choices': ['調べる', '話す'],
+             'next': {} if i == scenes else {'1': f's{i + 1}', '2': f's{i + 1}'}}
+            for i in range(1, scenes + 1)]
+        path.write_text(json.dumps(story, ensure_ascii=False))
+    session.prepare(g, spec, now=0)
+    path, expected = spec.runtime_dir / session.SESSION_FILE, session.identity(spec)
+    def tick(now, **kw):
+        session.tick(g, path, expected, now=now, **kw)
+        return session.load(path, expected)
+    return tick
+
+
+def test_ballots_survive_the_comment_worker_renaming_the_log(setup, monkeypatch):
+    g, spec = setup
+    monkeypatch.setattr(narration, 'publish', Mock())
+    chat = session.chat_path(g)
+    chat.write_text(twitch('before', 1, '!1'))
+    tick = start_session(g, spec)
+    tick(0), tick(3)
+    # renamed before the corner ever read the ballot
+    with chat.open('a') as stream:
+        stream.write(twitch('m1', 2, '!2'))
+    rotate(chat, 100)
+    assert tick(4)['state']['vote_order'] == {'2': '2'}
+    # a brand-new log, and one more rename between two polls
+    chat.write_text(twitch('m2', 3, '!1'))
+    rotate(chat, 200)
+    chat.write_text(twitch('m3', 4, '!2'))
+    data = tick(5)
+    assert data['state']['vote_order'] == {'2': '2', '3': '1', '4': '2'}
+    assert data['ballot_ids'] == ['m1', 'm2', 'm3']
+    # the last ballot is renamed away between the closing boundary and its read
+    with chat.open('a') as stream:
+        stream.write(twitch('m4', 5, '!2'))
+    boundary = session.cursor_at_end(g)
+    rotate(chat, 300)
+    chat.write_text(twitch('late', 6, '!1'))
+    data['closing'] = boundary
+    (spec.runtime_dir / session.SESSION_FILE).write_text(json.dumps(data))
+    data = tick(CHOICE_CLOSES)
+    assert data['state']['phase'] == 'RESOLVE'
+    assert data['state']['tally'] == {'1': 1, '2': 3}
+
+
+def test_number_and_name_comments_are_accusations_in_the_climax(setup, monkeypatch):
+    g, spec = setup
+    monkeypatch.setattr(narration, 'publish', Mock())
+    tick = start_session(g, spec)
+    tick(0), tick(3), tick(CHOICE_CLOSES)
+    assert tick(CLIMAX_OPENS)['state']['phase'] == 'CLIMAX'
+    chat = session.chat_path(g)
+    chat.write_text(twitch('a', 1, '!2') + twitch('b', 2, '犯人はAだと思う')
+                    + twitch('c', 3, 'え、、、入力で選ぶんじゃないの'))
+    data = tick(CLIMAX_OPENS + 1)
+    assert {u: a['suspect'] for u, a in data['state']['accusations'].items()} == {'1': 'B', '2': 'A'}
+    assert data['ballot_ids'] == ['a', 'b']
+    assert session.public(data, now=CLIMAX_OPENS + 1)['guesses'] == {'1': 1, '2': 1}
+
+
+def test_a_story_without_votes_visits_every_scene(setup, monkeypatch):
+    g, spec = setup
+    monkeypatch.setattr(narration, 'publish', Mock())
+    tick, now, visited = start_session(g, spec, scenes=3), 0, []
+    while now < 1000:
+        state = tick(now)['state']
+        if not visited or visited[-1] != (state['phase'], state['scene_id']):
+            visited.append((state['phase'], state['scene_id']))
+        if state['phase'] == 'CLIMAX':
+            break
+        now += 1
+    assert [scene for phase, scene in visited if phase == 'CHOICE'] == ['s1', 's2', 's3']
+    assert visited[-1] == ('CLIMAX', 's3')
+
+
+def test_same_number_from_one_viewer_counts_in_every_scene(setup, monkeypatch):
+    g, spec = setup
+    monkeypatch.setattr(narration, 'publish', Mock())
+    tick, chat = start_session(g, spec, scenes=2), session.chat_path(g)
+    tick(0), tick(3)
+    chat.write_text(twitch('one', 7, '!2'))
+    assert tick(4)['state']['vote_order'] == {'7': '2'}
+    tick(CHOICE_CLOSES), tick(CLIMAX_OPENS)
+    data = tick(CLIMAX_OPENS + 3)
+    assert (data['state']['phase'], data['state']['scene_id']) == ('CHOICE', 's2')
+    assert data['state']['vote_order'] == {}
+    with chat.open('a') as stream:
+        stream.write(twitch('two', 7, '!2'))
+    assert tick(CLIMAX_OPENS + 4)['state']['vote_order'] == {'7': '2'}
+
+
+def test_ballot_waits_for_the_scene_narration_within_a_bound(setup, monkeypatch):
+    g, spec = setup
+    monkeypatch.setattr(narration, 'publish', Mock())
+    queue = Path(g.webui.soren_root) / 'tmp/.comment_queue'
+    queue.mkdir(parents=True)
+    line = queue / 'comment_announce_1_2_3_trpg:scene.txt'
+    line.write_text('朗読')
+    client = FakePollClient([0, 0])
+    tick = start_session(g, spec)
+    kw = {'audio_enabled': True, 'poll_client_factory': poll_factory(client)}
+    tick(0, **kw)
+    assert tick(20, **kw)['state']['phase'] == 'SCENE'
+    playing = line.rename(line.with_suffix('.playing'))
+    assert tick(40, **kw)['state']['phase'] == 'SCENE' and client.created == []
+    playing.unlink()
+    assert tick(41, **kw)['state']['phase'] == 'CHOICE' and len(client.created) == 1
+
+
+def test_a_stuck_narration_cannot_hold_the_scene_forever(setup, monkeypatch):
+    g, spec = setup
+    monkeypatch.setattr(narration, 'publish', Mock())
+    monkeypatch.setattr(narration, 'pending', lambda _g: True)
+    tick = start_session(g, spec)
+    tick(0, audio_enabled=True)
+    assert tick(core.SCENE_MAX_SECONDS - 1, audio_enabled=True)['state']['phase'] == 'SCENE'
+    assert tick(core.SCENE_MAX_SECONDS, audio_enabled=True)['state']['phase'] == 'CHOICE'
 
 
 @pytest.fixture
@@ -941,7 +1081,7 @@ def test_real_manager_runs_session_audio_and_restores(setup, monkeypatch, ending
     state = json.loads(owner.state_path.read_text())
     assert state['end_reason'] == {'completed': 'game-completed', 'manual': 'manual', 'duration': 'duration'}[ending]
     assert store.canonical.load()[0]['active']['game'] == 'robots'
-    assert owner.manager.duration_minutes == (1 if ending == 'duration' else 8)
+    assert owner.manager.duration_minutes == (1 if ending == 'duration' else 12)
     ledger = core.load_ledger(g.state_dir / 'trpg' / core.LEDGER_FILE)
     assert ledger['entries'][0]['outcome'] == {'completed': 'completed', 'manual': 'aborted', 'duration': 'timeout'}[ending]
     from docich.corner_rotation import CornerRotationManager

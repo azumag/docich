@@ -5,6 +5,7 @@ No Twitch, game switch, VM or production writes.
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
 
 import pytest
@@ -336,8 +337,47 @@ def test_observe_chat_votes_and_accusations():
     assert st["phase"] == "CLIMAX"
     assert tc.observe_chat(st, "u4", "!accuse B 毒") == "accusation"
     assert "u4" in st["accusations"]
-    # wrong phase vote ignored
-    assert tc.observe_chat(st, "u5", "!1") == "ignored"
+    # the on-screen number is the suspect here, not a scene choice
+    assert tc.observe_chat(st, "u5", "!1") == "accusation"
+    assert st["accusations"]["u5"]["suspect"] == st["scenario"]["climax"]["suspects"][0]
+
+
+SUSPECTS = ["管理人", "登山家", "気象観測員", "山田", "山田 花子"]
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("!2", ("登山家", "")), ("2", ("登山家", "")), ("２番", ("登山家", "")), ("！２", ("登山家", "")),
+    ("登山家", ("登山家", "")), ("犯人は登山家だと思う", ("登山家", "")), ("登山家さんかな？", ("登山家", "")),
+    ("登山家が怪しい！", ("登山家", "")), ("!accuse 3 予備電池", ("気象観測員", "予備電池")),
+    ("!accuse 山田 花子 鍵", ("山田 花子", "鍵")), ("!accuse 山田 鍵", ("山田", "鍵")),
+])
+def test_parse_suspect_accepts_numbers_names_and_guesses(text, expected):
+    assert tc.parse_suspect(text, SUSPECTS) == expected
+
+
+@pytest.mark.parametrize("text", [
+    "", None, "0", "6", "!99", "2枚ください", "登山家は何をしてたの", "登山家じゃないと思う",
+    "え、、、入力で選ぶんじゃないの", "!accuse", "!accuse 誰か", "登山家か管理人",
+])
+def test_parse_suspect_leaves_ordinary_comments_alone(text):
+    assert tc.parse_suspect(text, SUSPECTS) is None
+
+
+def test_parse_suspect_is_bounded_on_hostile_input():
+    started = time.monotonic()
+    assert tc.parse_suspect("登山家" + "だと思う" * 250 + "x", SUSPECTS) is None
+    assert time.monotonic() - started < 1
+
+
+def test_poll_tally_includes_ballots_typed_in_chat():
+    st = tc.new_state()
+    tc.start(st, make_scenario())
+    tc.open_choice(st)
+    tc.observe_chat(st, "u1", "!2")
+    choices = len(st["scenario"]["scenes"][0]["choices"])
+    tc.close_choice(st, poll_counts=[1] + [0] * (choices - 1))
+    assert (st["tally"]["1"], st["tally"]["2"]) == (1, 1)
+    assert st["vote_source"] == "twitch-poll" and st["poll_votes_total"] == 1
 
 
 def test_observe_chat_aliases_and_keywords():
@@ -366,7 +406,7 @@ def test_close_choice_accepts_bounded_native_poll_counts():
     tc.open_choice(st)
     tc.record_vote(st, 'chat-user', 1)
     tc.close_choice(st, poll_counts=[0, 4])
-    assert st['tally'] == {'1': 0, '2': 4}
+    assert st['tally'] == {'1': 1, '2': 4}
     assert st['vote_source'] == 'twitch-poll'
     assert st['poll_votes_total'] == 4
     assert tc.winning_choice(st) == 2
@@ -398,7 +438,7 @@ def test_native_poll_counts_are_recorded_in_run_ledger_without_fake_user_ids():
     ledger = tc.new_ledger()
     assert tc.record_run(ledger, st) is True
     entry = ledger['entries'][0]
-    assert entry['votes_total'] == 4
+    assert entry['votes_total'] == 5  # four poll votes and one typed in chat
     assert entry['vote_source'] == 'twitch-poll'
     assert entry['poll_votes_total'] == 4
     assert 'chat-user' not in json.dumps(entry)
