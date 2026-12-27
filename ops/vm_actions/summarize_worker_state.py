@@ -67,6 +67,8 @@ def _count(mapping, name):
 def summarize_worker_state(data):
     workers = data.get("workers") if isinstance(data, dict) else None
     workers = workers if isinstance(workers, dict) else {}
+    severity_summary = data.get("worker_severity_summary") if isinstance(data, dict) else None
+    severity_summary = severity_summary if isinstance(severity_summary, dict) else {}
     details = workers.get("details")
     details = details if isinstance(details, dict) else {}
 
@@ -87,11 +89,7 @@ def summarize_worker_state(data):
     # deliberately preserved. The collector duplicates this tiny fixed-category
     # aggregate outside that section, so the public alert can still name which
     # worker family was down instead of showing a trigger next to zeroes.
-    severity_summary = data.get("worker_severity_summary")
-    required_down_categories = (
-        severity_summary.get("required_down_categories")
-        if isinstance(severity_summary, dict) else None
-    )
+    required_down_categories = severity_summary.get("required_down_categories")
     if isinstance(required_down_categories, dict):
         values = {category: _count(required_down_categories, category)
                   for category in WORKER_CATEGORIES}
@@ -169,8 +167,21 @@ def summarize_worker_state(data):
                 unregistered_counts[state] = aggregate
                 unregistered_by_category[state]["other"] += missing
 
+    # When the byte budget drops the whole workers section, the dynamic names
+    # are gone but the collector's hard-kept fixed projection still explains
+    # why severity_trigger_unregistered_workers_actionable fired (#8624).
+    summary_flags = severity_summary.get("unregistered_flags")
+    if not isinstance(workers.get("unregistered"), list) and isinstance(summary_flags, dict):
+        for state in ("alive", "stale", "paused"):
+            aggregate = summary_flags.get(state)
+            if isinstance(aggregate, int) and not isinstance(aggregate, bool) and aggregate >= 0:
+                unregistered_counts[state] = aggregate
+                unregistered_by_category[state]["other"] = aggregate
+
     pause_ownership = workers.get("pause_ownership")
     unregistered_health = workers.get("unregistered_health")
+    if not isinstance(workers.get("unregistered"), list) and not isinstance(unregistered_health, dict):
+        unregistered_health = severity_summary.get("unregistered_health")
 
     parts = []
     parts.extend(
