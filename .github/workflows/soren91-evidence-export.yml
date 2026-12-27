@@ -19,17 +19,17 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  # Issue #1922: sharing `vm-storage-monitor-*` with the scheduled storage
-  # monitor lets a queued run that never starts cancel every later
-  # owner-triggered evidence request. VM operations are already serialized by
-  # the gateway's fixed `vm-operations.lock`, so this workflow owns its own
-  # group instead of sharing the monitor's queue.
-  group: soren91-evidence-export-${{ github.repository }}
-  cancel-in-progress: false
 
 jobs:
   export:
+    concurrency:
+      # Shares the short-lived Soren91 evidence transport staging area, so
+      # serialize with the other exporters rather than racing their chunk
+      # selection. Job level, not workflow level: every issue_comment triggers
+      # both export workflows at once, and workflow-level occupancy would make
+      # the sibling run cancel this one before its if even evaluates.
+      group: soren91-evidence-export-${{ github.repository }}
+      cancel-in-progress: false
     if: >-
       github.actor_id == 9018513 &&
       github.triggering_actor == 'azumag' &&
