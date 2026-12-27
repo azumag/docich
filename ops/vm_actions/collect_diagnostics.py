@@ -24007,12 +24007,23 @@ def _hard_compact_storage_breakdown(section):
             else:
                 census[key] = dict(ranked[:3])
         # summarize_storage.py publishes the age histogram of the heaviest tail
-        # family only.
+        # family only. The heaviest row must be identified by the same size
+        # ranking used for trimming: when there are few enough rows that the
+        # sort above is skipped, insertion order is arbitrary and a positional
+        # [1:] strip can delete the histogram of the actual heaviest family
+        # while keeping a lighter one (docich#8579).
         features = census.get("other_dir_tail_features")
         if isinstance(features, dict):
-            for row in list(features.values())[1:]:
-                if isinstance(row, dict):
-                    row.pop("age_buckets", None)
+            rows = [row for row in features.values() if isinstance(row, dict)]
+            if rows:
+                heaviest = max(
+                    rows,
+                    key=lambda row: (int(row.get("allocated_bytes") or 0),
+                                     int(row.get("files") or 0),
+                                     int(row.get("trees") or row.get("count") or 0)))
+                for row in rows:
+                    if row is not heaviest:
+                        row.pop("age_buckets", None)
     return compact
 
 
