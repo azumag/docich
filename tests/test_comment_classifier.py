@@ -93,6 +93,11 @@ def test_quoted_prompt_payload_stays_comment_advice():
     assert heuristic.classify("viewer", text) == "comment_advice"
 
 
+def test_quoted_reply_example_stays_comment_advice():
+    text = "「返信が来ません」と返すようにコメント返信プロンプトを更新して"
+    assert heuristic.classify("viewer", text) == "comment_advice"
+
+
 def test_prompt_update_with_stream_failure_is_stream_bug_report():
     for text in (
             "「返信が来ません」状態です。返信プロンプトも更新して",
