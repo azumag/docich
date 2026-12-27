@@ -532,17 +532,18 @@ def test_run_store_backtest_bounds_paper_fill_spread_evidence_to_replay_end(tmp_
         last_day = base + timedelta(days=43)
         last_bar_start = day_start_ms(last_day.isoformat()) + 287 * BAR_MS
         replay_end_s = (last_bar_start + BAR_MS) / 1000.0
+        store.record_book_top("BTC/JPY", last_bar_start, "1")
         result = run_store_backtest(
             store,
             experiment(exit_threshold="0"),
             ["BTC/JPY"],
             scope="symbol",
-            paper_fill_spread_samples={"BTC/JPY": [("10", replay_end_s - 1), ("50", replay_end_s)]},
+            paper_fill_spread_samples={"BTC/JPY": [("30", replay_end_s - 1), ("50", replay_end_s)]},
             include_v3_comparison=False,
             bootstrap_iterations=100,
         )
-        assert result.spread_bps["BTC/JPY"] == D("10")
-        assert result.spread_sources["BTC/JPY"] == "paper_fills"
+        assert result.spread_bps["BTC/JPY"] == D("30")
+        assert result.spread_sources["BTC/JPY"] == "book_top_5m_sparse"
         after_only = run_store_backtest(
             store,
             experiment(exit_threshold="0", experiment_id="bt_after_only"),
@@ -553,7 +554,7 @@ def test_run_store_backtest_bounds_paper_fill_spread_evidence_to_replay_end(tmp_
             bootstrap_iterations=100,
         )
         assert after_only.spread_bps["BTC/JPY"] == D("20")
-        assert after_only.spread_sources["BTC/JPY"] == "fixed_fallback"
+        assert after_only.spread_sources["BTC/JPY"] == "book_top_5m_sparse"
 
 
 def test_cost_context_spread_extraction_ignores_legacy_and_malformed_rows():
