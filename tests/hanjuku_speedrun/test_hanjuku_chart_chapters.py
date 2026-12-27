@@ -346,6 +346,7 @@ def test_source_flags_are_the_games_own_castle_tiles_so_later_chapters_use_them(
     measured = set(chart.SEASON_SITE_CELLS) | {
         n for cells in chart.DEMON_CASTLE_CELLS.values() for n in cells} | {
         n for cells in chart.SECRET_BASE_CELLS.values() for n in cells} | {
+        n for cells in chart.GHOST_CASTLE_CELLS.values() for n in cells} | {
         n for cells in chart.WHITE_HOUSE_CELLS.values() for n in cells} | {
         n for cells in chart.CH12_TEMPLE_CELLS.values() for n in cells}
     for chapter in range(4, 13):
@@ -360,6 +361,7 @@ def test_source_flags_are_the_games_own_castle_tiles_so_later_chapters_use_them(
         expected = (set(chart.boss_sites(4)) if chapter == 4 else
                     set(chart.DEMON_CASTLE_CELLS.get(chapter) or ())
                     | set(chart.SECRET_BASE_CELLS.get(chapter) or ())
+                    | set(chart.GHOST_CASTLE_CELLS.get(chapter) or ())
                     | set(chart.WHITE_HOUSE_CELLS.get(chapter) or ())
                     | set(chart.CH12_TEMPLE_CELLS.get(chapter) or ())
                     | ({chart.boss_castle(chapter)} if chapter in chart.APPROX_BOSS_CELLS else set()))
@@ -370,12 +372,13 @@ def test_source_flags_are_the_games_own_castle_tiles_so_later_chapters_use_them(
             assert chart.CASTLES[chapter][chart.boss_castle(chapter)] == chart.APPROX_BOSS_CELLS[chapter]
         assert chart.Y_JUMP_OFFSET[chapter] == (63.0, 47.5) and chapter in chart.WORLD_MAP_OFFSET
         assert chart.orders(chapter)
-        # A generic boss order needs a boss cell: measured for 5/6/10/12, and
-        # seeded from the public flag for the single-site chapters 7/8/11. Chapter 4
+        # A generic boss order needs a boss cell: measured for 5/6/7/10/12, and
+        # seeded from the public flag for the single-site chapters 8/11. Chapter 4
         # uses its four site names and chapter 9's boss moves, so neither has
         # a reusable 'ボス' target.
         has_generic_boss = (chapter in chart.DEMON_CASTLE_CELLS
                             or chapter in chart.SECRET_BASE_CELLS
+                            or chapter in chart.GHOST_CASTLE_CELLS
                             or chapter in chart.WHITE_HOUSE_CELLS
                             or chapter in chart.CH12_TEMPLE_CELLS
                             or chapter in chart.APPROX_BOSS_CELLS)
@@ -440,6 +443,25 @@ def test_chapter_6_boss_cell_is_the_measured_entry_cell():
     assert chart.boss_probe_cell(6, 'ボス', 0) == cell
     assert chart.boss_probe_cell(6, 'ボス', 5) == cell
     assert 6 not in chart.MOVEABLE_BOSS_CELL_CHAPTERS
+
+
+def test_chapter_7_boss_cell_is_the_measured_entry_cell():
+    # owner 2026-12-28: 7わも座標おかしい. Marches from all nine castles enter at
+    # y 296-320 (production save), and a Y jump may stop 8 px off.
+    cell = (488, 308)
+    assert cell[1] - 8 >= 296 and cell[1] + 8 <= 320
+    assert chart.CASTLES[7]['ボス'] == cell
+    assert chart.castles(7)['ボス'] == cell
+    assert 7 not in chart.APPROX_BOSS_CELLS
+    # No probe ring sends a wave off it and no skull reading replaces it.
+    assert 7 not in chart.BOSS_PROBE_CHAPTERS and 7 not in chart.BOSS_CELL_PROBES
+    assert chart.boss_probe_cell(7, 'ボス', 5) == cell
+    chart.DYNAMIC_BOSS_CELLS[7] = (488, 330)     # stored by an older process
+    try:
+        assert chart.set_boss_cell(7, (488, 330)) is None
+        assert chart.castles(7)['ボス'] == cell
+    finally:
+        chart.DYNAMIC_BOSS_CELLS.pop(7, None)
 
 
 def test_chapter_6_skull_reading_never_replaces_the_secret_base_cell():

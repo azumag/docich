@@ -2051,8 +2051,11 @@ def _redirect_blocked_sources(mem):
         if chapter in chart.DIRECT_BOSS_CHAPTERS and chart.is_boss_castle(target):
             # The named general is not at the castle on the line. バビラリー's march
             # passes カバルッサ and arrives; アルブラーカ's rests at アルマムーン, whose
-            # list the arrival read opens, and he goes on from there.
-            overrides.pop(step, None)
+            # list the arrival read opens, and he goes on from there: that list
+            # names him, and the order keeps the castle.
+            garrison = _world(mem).get('garrison') or {}
+            if order.get('general') not in (garrison.get(overrides.get(step)) or ()):
+                overrides.pop(step, None)
             continue
         blocker = (source and target
                    and chart.march_blocker(chapter, source, target, owned))

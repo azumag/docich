@@ -202,6 +202,19 @@ def test_a_sixth_boss_order_stays_with_the_castle_of_its_general(monkeypatch, ch
     assert ('A:1:Ma' in mem['plan']['source_override']) is handed
 
 
+@pytest.mark.parametrize('names, kept', ((['どうし'], False), (['どうし', 'ゼウス'], True)))
+def test_a_sixth_boss_order_goes_on_from_the_castle_its_general_reached(monkeypatch, names, kept):
+    # アルブラーカ -> ボス rests at アルマムーン; the arrival read moved the order there.
+    from docich.hanjuku_speedrun.hanjuku.strategy import orders
+    order = {'step': 'A:1:Ma', 'general': 'ゼウス', 'source': 'アルブラーカ', 'target': 'ボス',
+             'purpose': 'attack', 'cards': []}
+    monkeypatch.setattr(orders, '_orders', lambda mem: [order])
+    mem = memory(chapter=6, plan={'orders': {'A:1:Ma': 'pending'}, 'source_override': {'A:1:Ma': 'アルマムーン'}},
+                 world={'garrison': {'アルマムーン': names}})
+    orders._redirect_blocked_sources(mem)
+    assert ('A:1:Ma' in mem['plan']['source_override']) is kept
+
+
 @pytest.mark.parametrize('count', (18, 7))
 def test_the_sixth_boss_is_marched_on_straight_from_home(count):
     # g1906 2026-12-28 07:08: デュオニソス, キール, マカデミア and バジル were walked

@@ -173,15 +173,15 @@ def test_a_measured_cell_overrides_a_chart_boss_cell():
     assert chart.castles(9)['ボス'] == (500, 600)
     assert chart.moving_boss_cell(9) == (500, 600)
     # An approximate chart cell is replaced by the measured one.
-    assert chart.castles(7)['ボス'] == (488, 320)
-    chart.set_boss_cell(7, (306, 141))
-    assert chart.castles(7)['ボス'] == (306, 141)
+    assert chart.castles(11)['ボス'] == (472, 192)
+    chart.set_boss_cell(11, (306, 141))
+    assert chart.castles(11)['ボス'] == (306, 141)
     # owner 2026-11-29: 5話ボスセルはミニマップで1タイル下に見えたため Y を 288 -> 280。
     assert chart.castles(5)['ボス'] == (744, 280)          # untouched
     chart.set_boss_cell(9, None)
-    chart.set_boss_cell(7, None)
+    chart.set_boss_cell(11, None)
     assert chart.castles(9).get('ボス') is None
-    assert chart.castles(7)['ボス'] == (488, 320)
+    assert chart.castles(11)['ボス'] == (472, 192)
 
 
 @pytest.mark.parametrize('cell', [(None, 5), (500, None), (-1, 5), (99999, 5), 'x'])
