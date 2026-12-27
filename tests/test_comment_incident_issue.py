@@ -82,39 +82,81 @@ def test_partial_event_id_list_is_not_misattributed():
     assert all("a" * 32 not in item.body for item in built)
 
 
-def test_prompt_change_request_is_not_filed_as_stream_bug():
+def test_prompt_change_request_is_filed_as_request_not_stream_bug():
     text = ("同志、原因を断定できない、や、修正ができない、というが、"
             "実際にはできるので、コメント返信プロンプトをそのようにアップデートしておいてください")
-    assert ii.reports([row(text)], source="twitch", now=1_800_000_000) == []
+    built = ii.reports([row(text)], source="twitch", now=1_800_000_000)
+    assert len(built) == 1
+    item = built[0]
+    assert item.kind == "request"
+    assert item.symptom == "comment"
+    assert item.title.startswith("[配信要望] コメント/字幕")
+    assert ii.REQUEST_MARKER in item.body and ii.MARKER not in item.body
+    assert "自動変更しないでください" in item.body
 
 
-def test_prompt_filter_preserves_later_event_id_mapping():
+def test_prompt_request_preserves_later_event_id_mapping():
     prompt = "コメント返信プロンプトをアップデートして"
     ids = ["a" * 32, "b" * 32]
     built = ii.reports([row(prompt), row("音が聞こえない")],
                        source="twitch", event_ids=ids, now=1_800_000_000)
-    assert len(built) == 1
-    assert "a" * 32 not in built[0].body
-    assert "b" * 32 in built[0].body
+    assert len(built) == 2
+    assert built[0].kind == "request" and "a" * 32 in built[0].body
+    assert built[1].kind == "bug" and "a" * 32 not in built[1].body
+    assert "b" * 32 in built[1].body
 
 
 def test_concrete_stream_evidence_wins_over_prompt_update_wording():
     text = "画面が消えている。ついでにコメント返信プロンプトをアップデートして"
     built = ii.reports([row(text)], source="twitch", now=1_800_000_000)
     assert len(built) == 1
-    assert built[0].symptom == "video"
+    assert built[0].kind == "bug" and built[0].symptom == "video"
 
 
 def test_reply_failure_wins_over_prompt_update_wording():
     text = "返信が来ません。コメント返信プロンプトをアップデートして"
     built = ii.reports([row(text)], source="twitch", now=1_800_000_000)
     assert len(built) == 1
-    assert built[0].symptom == "comment"
+    assert built[0].kind == "bug" and built[0].symptom == "comment"
 
 
-def test_audio_style_prompt_change_is_not_malfunction_evidence():
+def test_reply_delay_wins_over_prompt_update_wording():
+    text = "返信が大幅に遅延しています。返信プロンプトも更新して"
+    built = ii.reports([row(text)], source="twitch", now=1_800_000_000)
+    assert len(built) == 1
+    assert built[0].kind == "bug"
+
+
+def test_progressive_audio_failure_wins_over_prompt_update_wording():
+    text = "音声が聞こえなくなる。返信プロンプトも更新して"
+    built = ii.reports([row(text)], source="twitch", now=1_800_000_000)
+    assert len(built) == 1
+    assert built[0].kind == "bug" and built[0].symptom == "audio"
+
+
+def test_audio_style_prompt_change_is_a_request():
     text = "音声の口調を変えるようにコメント返信プロンプトをアップデートして"
-    assert ii.reports([row(text)], source="twitch", now=1_800_000_000) == []
+    built = ii.reports([row(text)], source="twitch", now=1_800_000_000)
+    assert len(built) == 1 and built[0].kind == "request"
+
+
+def test_conditional_reply_rule_prompt_change_is_a_request():
+    text = "コメントがないときは雑談するようにプロンプトを更新して"
+    built = ii.reports([row(text)], source="twitch", now=1_800_000_000)
+    assert len(built) == 1 and built[0].kind == "request"
+
+
+def test_comment_advice_prompt_change_is_accepted_as_a_request():
+    text = "コメント返信プロンプトをアップデートして"
+    built = ii.reports([row(text, category="comment_advice")],
+                       source="twitch", now=1_800_000_000)
+    assert len(built) == 1 and built[0].kind == "request"
+
+
+def test_general_comment_advice_is_not_auto_filed():
+    text = "返信はもっと短いほうがいい"
+    assert ii.reports([row(text, category="comment_advice")],
+                      source="twitch", now=1_800_000_000) == []
 
 
 def test_body_quotes_the_report_but_never_a_handle_or_contact_by_default():
@@ -423,6 +465,45 @@ def test_creates_one_issue_with_marker_and_labels(tmp_path):
     assert create[:3] == ["issue", "create", "--repo"]
     assert "--label" in create and "auto-generated" in create
     assert f"fingerprint={ii.fingerprint('音が聞こえない')}" in gh.created[0]["body"]
+
+
+def test_prompt_change_request_files_an_enhancement_issue(tmp_path):
+    gh = FakeGh()
+    text = "コメント返信プロンプトをアップデートして"
+    result = file_rows([row(text, category="comment_advice")], gh, tmp_path)
+    assert result["status"] == "ok" and len(result["filed"]) == 1
+    create = gh.created[0]["args"]
+    assert "enhancement" in create and "auto-generated" in create
+    assert create[create.index("--title") + 1].startswith("[配信要望] コメント/字幕")
+    body = gh.created[0]["body"]
+    assert ii.REQUEST_MARKER in body and ii.MARKER not in body
+    assert "不具合Issueではなく要望Issue" in body
+    assert "自動変更しないでください" in body
+
+
+def test_prior_bug_issue_with_same_text_does_not_suppress_the_request(tmp_path):
+    text = "コメント返信プロンプトをアップデートして"
+    bug_key = ii.fingerprint(text)
+    gh = FakeGh(issues=[{"number": 8518, "url": "u", "state": "closed",
+                         "body": f"<!-- jev-comment-bug fingerprint={bug_key} -->"}])
+    result = file_rows([row(text, category="comment_advice")], gh, tmp_path)
+    assert len(result["filed"]) == 1 and result["duplicate"] == 0
+    assert f"fingerprint={bug_key}" not in gh.created[0]["body"]
+
+
+def test_prompt_request_does_not_attach_incident_evidence(tmp_path):
+    gh = FakeGh()
+    uploads = []
+    evidence = ii.Evidence(screenshot_path="evidence.jpg", operation_log="captured_at: test")
+    result = file_rows([row("コメント返信プロンプトをアップデートして")], gh, tmp_path,
+                       evidence=evidence,
+                       uploader=lambda *args: uploads.append(args) or "asset")
+    assert len(result["filed"]) == 1
+    assert uploads == []
+    assert result["filed"][0]["screenshot"] is False
+    body = gh.created[0]["body"]
+    assert "### 検出時点の画面証拠" not in body
+    assert "### 動作ログ" not in body
 
 
 def test_existing_issue_with_the_marker_is_not_duplicated(tmp_path):
@@ -739,3 +820,6 @@ def test_comment_path_files_after_diag_ingestion_and_is_enabled_by_default():
     assert "docich.comment.screen_context" in text
     assert "screenshot_source:" in text
     assert "cleanup_evidence_dir" in text
+    assert "is_prompt_change_request" in text
+    assert 'category == "comment_advice"' in text
+    assert "*stream_bug_report* | *comment_advice*" in text

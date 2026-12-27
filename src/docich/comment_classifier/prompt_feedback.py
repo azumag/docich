@@ -1,0 +1,45 @@
+"""Shared detection for viewer requests to change reply prompts.
+
+The classifier, restricted diagnostics ingest, and issue filing all need the
+same boundary: a pure prompt-editing request is feedback, while concrete
+stream malfunction evidence in the same sentence must still be treated as an
+incident report.
+"""
+from __future__ import annotations
+
+import re
+
+# Keep this narrower than repair wording: "プロンプトを直して" can still
+# describe a broken comment pipeline rather than a process-feedback request.
+PROMPT_CHANGE_REQUEST = re.compile(
+    r"(?:プロンプト[^\n。]{0,80}(?:アップデート|更新|変更|変え|書き換え)|"
+    r"(?:アップデート|更新|変更|変え|書き換え)[^\n。]{0,80}プロンプト)",
+    re.IGNORECASE,
+)
+
+# Failure phrases, not symptom topic words alone: "音声の口調" is style
+# feedback, while "音声が聞こえない" is malfunction evidence.
+STREAM_MALFUNCTION_PATTERNS = tuple(
+    re.compile(pattern, re.IGNORECASE)
+    for pattern in (
+        r"(?:画面|映像|オーバーレイ|overlay)[^。]{0,24}"
+        r"(?:消え|固ま|フリーズ|止ま|映ら|出てない|出ない|真っ黒|カク)",
+        r"(?:音声|音|声|bgm)[^。]{0,24}"
+        r"(?:聞こえない|聞こえなくなる|聞こえん|聞こえにくい|鳴らない|止ま|消え|出てない|出ない)",
+        r"(?:返信|返答|コメント|字幕)[^。]{0,24}"
+        r"(?:来ない|来ません|こない|出てない|出ない|遅延|止ま|消え|反応しない|拾えてない|拾ってない)",
+        r"(?:返信|返答|コメント|字幕)(?:が|は)?(?:ない|無い)(?!とき|時|場合|間|なら)",
+        r"無音|真っ黒|フリーズ|カクカク|カクつ",
+    )
+)
+
+
+def is_prompt_change_request(text: str) -> bool:
+    return bool(PROMPT_CHANGE_REQUEST.search(text))
+
+
+def is_prompt_change_only(text: str) -> bool:
+    return bool(
+        is_prompt_change_request(text)
+        and not any(pattern.search(text) for pattern in STREAM_MALFUNCTION_PATTERNS)
+    )

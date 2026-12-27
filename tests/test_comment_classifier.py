@@ -70,6 +70,23 @@ def test_empty_batch_is_unusable():
         heuristic.baseline([])
 
 
+def test_pure_prompt_update_request_is_comment_advice():
+    text = ("同志、原因を断定できない、や、修正ができない、というが、"
+            "実際にはできるので、コメント返信プロンプトをそのようにアップデートしておいてください")
+    assert heuristic.classify("viewer", text) == "comment_advice"
+    conditional = "コメントがないときは雑談するようにプロンプトを更新して"
+    assert heuristic.classify("viewer", conditional) == "comment_advice"
+
+
+def test_prompt_update_with_stream_failure_is_stream_bug_report():
+    for text in (
+            "返信が来ません。コメント返信プロンプトをアップデートして",
+            "返信が大幅に遅延しています。返信プロンプトも更新して",
+            "音声が聞こえなくなる。返信プロンプトも更新して",
+            "画面が消えている。ついでにコメント返信プロンプトをアップデートして"):
+        assert heuristic.classify("viewer", text) == "stream_bug_report", text
+
+
 def test_english_safety_restores_source_fields_and_clears_noise():
     rows = [{"index": 1, "user": "X", "comment": "echoed", "category": "chitchat", "is_english": True}]
     out = heuristic.enforce_english_safety(rows, ["viewer: LUL LUL LUL"])

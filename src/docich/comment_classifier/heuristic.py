@@ -20,6 +20,7 @@ import re
 from pathlib import Path
 
 from . import active_game
+from .prompt_feedback import is_prompt_change_only
 
 # --- lib/comment_bilingual.py (looks_like_english and its constants) --------
 
@@ -117,12 +118,18 @@ def classify(user: str, comment: str, *, game_hint=None) -> str:
     system_user = user.lower() in SYSTEM_USERS
     strategy_hint = re.search(r"戦略|盤面|併合|連鎖|next|nextnext|hold|type\s*[a-z0-9]+|高さ|左|右|置|積|デッドライン|ゲームオーバー|merge|drop|ピース|ロシア|ソ連|建国|おじゃま|相手|順位|盤面タイプ", text, re.I)
     advice_hint = re.search(r"したほうが|した方が|ほうが|方が|ほうがいい|方がいい|よくない|良くない|すべき|べき|狙|優先|避け|やめ|見るべき|考え|意識|改善|閾値|なら|よりも|だめ|ダメ|危ない|注意", text)
-    stream_bug_failure = re.search(r"不具合|バグ|壊れ|止ま|固ま|フリーズ|出てない|出ない|出なくなる|でなくなる|消え|拾えてない|拾ってない|反応しない|動いてない|動いてね[えぇ]|動かない|動かん|動いていない|聞こえない|聞こえん|聞こえなくなる|鳴らない|鳴らなくなる|無音|遅延|ずれ|ない|無い|なし|無し|不調|いつもと違う", text, re.I)
+    stream_bug_failure = re.search(r"不具合|バグ|壊れ|止ま|固ま|フリーズ|出てない|出ない|出なくなる|でなくなる|消え|拾えてない|拾ってない|反応しない|動いてない|動いてね[えぇ]|動かない|動かん|動いていない|来ない|来ません|こない|聞こえない|聞こえん|聞こえなくなる|鳴らない|鳴らなくなる|無音|遅延|ずれ|ない|無い|なし|無し|不調|いつもと違う", text, re.I)
     stream_bug_hint = any(term.lower().replace(" ", "") in compact for term in STREAM_BUG_TERMS)
     if system_user and ("raid" in lower or "レイド" in text):
         return "raid"
     if system_user or "配信が終了" in text or "配信が再開" in text or "新しいステータス" in text:
         return "other"
+    # A pure request to edit the reply prompt is feedback, even when the
+    # viewer uses broad negative wording such as "できない".  Concrete stream
+    # malfunction evidence in the same sentence still falls through to the
+    # incident-report branch below.
+    if is_prompt_change_only(text):
+        return "comment_advice"
     if stream_bug_hint and stream_bug_failure and not strategy_hint:
         return "stream_bug_report"
     if CARD_ACQUIRED_RE.search(text) or CARD_MULTI_RE.search(text):

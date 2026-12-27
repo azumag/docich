@@ -2546,18 +2546,26 @@ _ingest_stream_bug_reports_redacted() {
 		"${ELOOP_LIB_DIR:-.}" \
 		"${REDACTED_DIAG_EVENTS_DIR:-tmp/diag_events}" \
 		"${REDACTED_DIAG_SPOOL_DIR:-tmp/diag_restricted_spool}" \
-		"${REDACTED_DIAG_SPOOL_TTL_SEC:-86400}" <<'PY' 2>/dev/null
+		"${REDACTED_DIAG_SPOOL_TTL_SEC:-86400}" \
+		"${_COMMENT_DOCICH_ROOT}/src" <<'PY' 2>/dev/null
 import json
 import sys
 
-classification_raw, source, lib_dir, events_dir, spool_dir, ttl_sec_raw = sys.argv[1:7]
+classification_raw, source, lib_dir, events_dir, spool_dir, ttl_sec_raw, docich_src = sys.argv[1:8]
 if lib_dir and lib_dir not in sys.path:
     sys.path.insert(0, lib_dir)
+if docich_src and docich_src not in sys.path:
+    sys.path.insert(0, docich_src)
 
 try:
     from lib import redacted_diag_ingest as ingest
 except Exception:
     raise SystemExit(0)
+try:
+    from docich.comment_classifier.prompt_feedback import is_prompt_change_request
+except Exception:
+    def is_prompt_change_request(_text):
+        return False
 
 try:
     ttl_sec = int(ttl_sec_raw)
@@ -2575,15 +2583,17 @@ event_ids = []
 for item in rows:
     if not isinstance(item, dict):
         continue
-    if item.get("category") != "stream_bug_report":
-        continue
     comment = str(item.get("comment") or "")
     if not comment.strip():
+        continue
+    category = item.get("category")
+    if category != "stream_bug_report" and not (
+            category == "comment_advice" and is_prompt_change_request(comment)):
         continue
     user = str(item.get("user") or "")
     try:
         event = ingest.ingest_report(
-            category="stream_bug_report",
+            category=("comment_advice" if category == "comment_advice" else "stream_bug_report"),
             user=user,
             comment=comment,
             source=source,
@@ -2604,8 +2614,8 @@ if event_ids:
 PY
 }
 
-# Jevが stream_bug_report (配信・コーナーの挙動に問題あり) と判定したコメントを
-# 重複排除つきのGitHub Issueにする。Jev backend選択時は既定で有効
+# Jevが stream_bug_report (配信・コーナーの挙動に問題あり) または prompt変更を求める
+# comment_advice と判定したコメントを重複排除つきのGitHub Issueにする。Jev backend選択時は既定で有効
 # (COMMENT_BUG_ISSUE_ENABLED=0 で無効化できる)。視聴者名は書かず、本文は秘密情報・
 # URL・連絡先を伏字にして引用する(VMに入れないエージェントが何を直すか判断できる
 # ようにするため。COMMENT_BUG_ISSUE_TEXT_MODE=none で非掲載)。起票後、読み取り専用の
@@ -2614,7 +2624,7 @@ _file_stream_bug_issues_from_classification() {
 	local classification_json="$1" source="${2:-unknown}" batch_hash="${3:-}" event_ids="${4:-}"
 	[ -n "$classification_json" ] || return 0
 	case "$classification_json" in
-	*stream_bug_report*) ;;
+	*stream_bug_report* | *comment_advice*) ;;
 	*) return 0 ;;
 	esac
 	[ "${COMMENT_BUG_ISSUE_ENABLED:-1}" = "1" ] || return 0
@@ -2644,7 +2654,7 @@ _file_stream_bug_issues_from_classification() {
 		--diagnostics-root "${ELOOP_LIB_DIR:-$PWD}" 2>/dev/null) || true
 	case "$summary" in
 	'' | *'"status": "no_reports"'* | *'"status": "invalid_input"'*) ;;
-	*) log "[COMMENT] 配信不具合のissue起票: ${summary:0:500}" ;;
+	*) log "[COMMENT] 配信不具合/要望のissue起票: ${summary:0:500}" ;;
 	esac
 	return 0
 }
