@@ -1255,9 +1255,9 @@ def _pick(mem, wish, names, used, target=None):
     return next(iter(_march_ordered(mem, free, attack=True) if weakest else _strongest_first(mem, free)), None)
 
 
-def _wave_stay(names) -> int:
-    """Who a boss wave leaves behind: one, or two beside the hero."""
-    return 3 if chart.HERO in names else 1
+def _wave_stay(mem, names) -> int:
+    """Who a boss wave leaves behind: one, or the hero and his guards (two unless the chart says)."""
+    return 1 + param(mem, 'wave_hero_guards', 2) if chart.HERO in names else 1
 
 
 def _wave_guarded(mem, orders, garrison, leaving=None):
@@ -1276,7 +1276,7 @@ def _wave_guarded(mem, orders, garrison, leaving=None):
         if (order.get('purpose') != 'move' and chart.is_boss_castle(order.get('target'))
                 and order.get('source_probe') is not True):
             names = [name for name in garrison.get(source) or () if not kept(name)]
-            if sent.get(source, 0) >= len(names) - _wave_stay(names):
+            if sent.get(source, 0) >= len(names) - _wave_stay(mem, names):
                 if order.get('cards'):
                     spare.append(order['cards'])
                 continue
@@ -1623,7 +1623,7 @@ def arrange(mem, candidates, request) -> dict:
     def waving(source):
         """Generals a boss wave may take from this castle."""
         names = set(garrison.get(source) or ()) - away
-        return len(names) - leaving.get(source, 0) - _wave_stay(names)
+        return len(names) - leaving.get(source, 0) - _wave_stay(mem, names)
 
     def room(target):
         if not chart.is_boss_castle(target):
