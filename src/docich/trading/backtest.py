@@ -38,6 +38,7 @@ BOOTSTRAP_ITERATIONS = 2000
 BOOTSTRAP_LOWER_QUANTILE = D("0.20")
 FALLBACK_SPREAD_BPS = D("20")
 MIN_PROXY_SPREAD_BPS = D("2")
+MIN_BOOK_TOP_ROWS_FOR_PROXY = 200
 MIN_COMPLETE_DAYS = 44
 OOS_DAYS = 14
 MIN_IS_DAYS = MIN_COMPLETE_DAYS - OOS_DAYS
@@ -343,10 +344,26 @@ def resolve_proxy_spread_bps(
     book_top_medians: Iterable[object] = (),
     paper_fill_spreads: Iterable[object] = (),
 ) -> tuple[Decimal, str]:
-    """Resolve the symbol proxy by the documented priority and floor it at 2 bps."""
-    book_value = percentile_75_nearest_rank(book_top_medians)
+    """Resolve the symbol proxy by the documented priority and floor it at 2 bps.
+
+    Book-top rows are opportunistic observations rather than a continuous
+    sampler.  A handful of rows can therefore make an illiquid symbol look
+    artificially tight; below the evidence threshold the proxy is raised at
+    least to the fixed fallback, while genuinely wide observations remain wide.
+    When the book evidence itself is sparse, paper-fill evidence may only
+    widen the proxy, never hide a wide book observation.
+    """
+    book_values = tuple(book_top_medians)
+    book_value = percentile_75_nearest_rank(book_values)
     if book_value is not None:
-        return max(book_value, MIN_PROXY_SPREAD_BPS), "book_top_5m"
+        value = max(book_value, MIN_PROXY_SPREAD_BPS)
+        if len(book_values) >= MIN_BOOK_TOP_ROWS_FOR_PROXY:
+            return value, "book_top_5m"
+        fill_value = percentile_75_nearest_rank(paper_fill_spreads)
+        candidates = [value, FALLBACK_SPREAD_BPS]
+        if fill_value is not None:
+            candidates.append(max(fill_value, MIN_PROXY_SPREAD_BPS))
+        return max(candidates), "book_top_5m_sparse"
     fill_value = percentile_75_nearest_rank(paper_fill_spreads)
     if fill_value is not None:
         return max(fill_value, MIN_PROXY_SPREAD_BPS), "paper_fills"
@@ -1120,13 +1137,18 @@ def run_store_backtest(
     *,
     scope: str = "common",
     paper_fill_spreads: Mapping[str, Iterable[object]] | None = None,
+    paper_fill_spread_samples: Mapping[str, Iterable[tuple[object, object]]] | None = None,
     cost_model: str = "v4",
     include_v3_comparison: bool = True,
     bootstrap_iterations: int = BOOTSTRAP_ITERATIONS,
     timeout_s: float | None = DEFAULT_TIMEOUT_S,
     clock: Callable[[], float] = time.monotonic,
 ) -> BacktestResult:
-    """Load complete bars/spread observations from the private store and replay."""
+    """Load complete bars/spread observations from the private store and replay.
+
+    Timestamped paper-fill samples are truncated at the close of each symbol's
+    last complete bar so later fills cannot move the fixed replay horizon.
+    """
     selected = tuple(sorted(str(symbol) for symbol in symbols))
     bars: dict[str, tuple[dict[str, object], ...]] = {}
     spreads: dict[str, Decimal] = {}
@@ -1135,11 +1157,24 @@ def run_store_backtest(
         rows = load_complete_symbol_bars(store, symbol)
         bars[symbol] = rows
         reference = rows[-1]["ts_ms"] if rows else None
+        fill_values = (paper_fill_spreads or {}).get(symbol, ())
+        if paper_fill_spread_samples is not None:
+            cutoff_s = (int(reference) + BAR_MS) / 1000.0 if reference is not None else -1.0
+            bounded = []
+            for item in paper_fill_spread_samples.get(symbol, ()):
+                try:
+                    value_raw, filled_at = item
+                    filled_s = float(filled_at)
+                except (TypeError, ValueError):
+                    continue
+                if math.isfinite(filled_s) and filled_s < cutoff_s:
+                    bounded.append(value_raw)
+            fill_values = tuple(bounded)
         value, source = store_proxy_spread_bps(
             store,
             symbol,
             reference_ts_ms=int(reference) if reference is not None else None,
-            paper_fill_spreads=(paper_fill_spreads or {}).get(symbol, ()),
+            paper_fill_spreads=fill_values,
         )
         spreads[symbol] = value
         sources[symbol] = source

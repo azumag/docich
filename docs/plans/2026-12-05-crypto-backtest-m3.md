@@ -121,6 +121,8 @@ CREATE TABLE IF NOT EXISTS book_top_5m (
 代用スプレッドは `max(上記の値, 2bps)` とする。`MAX_ENTRY_SPREAD_BPS`（40bps）を超える銘柄は、バックテスト内でも新規買いを抑止する。
 これは実運用の流動性ゲートと同じ方向へ保守的にするためで、売りは抑止しない。
 
+2026-12-27 追補：`book_top_5m` は連続 sampler ではなく opportunistic evidence なので、直近30日の行数が200行未満なら少数観測だけで流動性があるとは扱わない。1〜199行では `max(book_top_5m の75パーセンタイル, 固定20bps, replay期間内 paper fill の75パーセンタイル)` を `book_top_5m_sparse` として使い、広いbook観測をpaper fillで隠さない。paper fillは `filled_at` が銘柄ごとの最終完全bar確定時刻より前のものだけを使い、固定されたreplay期間の後に起きた約定で過去窓の判定を動かさない。200行以上なら従来どおりbookの75パーセンタイルを使い、bookが無い場合だけpaper fillへfallbackする。
+
 ## 2. 対象期間と検証用期間（IS / OOS）
 
 ### 2.1 判定基準 T
