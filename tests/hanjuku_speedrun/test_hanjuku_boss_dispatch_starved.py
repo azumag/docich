@@ -231,7 +231,9 @@ def test_the_world_map_survey_waits_while_every_order_is_hands_off(monkeypatch):
                         lambda *a, **k: 'hands_off')
     mem = boss_phase_mem(world_map_due=True)
     assert orders.next_order(mem) is None
-    assert mem['order_start_blockers'] == {'A:p:M1': 'hands_off'}
+    # The adopted plan order and the base chart's remaining boss sortie are
+    # both in the candidate sequence, so both blockers are recorded.
+    assert mem['order_start_blockers'] == {'A:p:M1': 'hands_off', '1-B1': 'hands_off'}
     assert M._world_map_wanted(mem) is False
     assert M.map_step(map_screen(80, 90), mem, FRAME) == []
     assert 'world_map_open' not in [r['decision'] for r in mem['_records']]
