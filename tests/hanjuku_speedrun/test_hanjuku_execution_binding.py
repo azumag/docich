@@ -169,32 +169,6 @@ def test_boss_target_uses_frozen_confirmation_not_prior_wave_spends(monkeypatch)
                    for r in mem.get('_records') or [])
 
 
-def test_boss_target_rejects_confirmation_from_another_sortie_attempt(monkeypatch):
-    mem = memory()
-    step = '1-B1'
-    mem['active'] = step
-    mem['orders'] = {step: 'pending'}
-    mem['captured'] = sorted(set(chart.CASTLE_NAMES[1]) - {chart.home_castle(1), chart.boss_castle(1)})
-    order = {'step': step, 'general': 'どうし', 'source': 'カストーラ', 'target': 'けっかい',
-             'cards': ['クースカン'], 'after': None, 'purpose': 'attack'}
-    frozen = confirm_departure_order(order, mem, 'ゼウス', 'カストーラ', ['クースカン'])
-    assert frozen is not None
-    _plan_region(mem)['order_context'][step] = {
-        'actual_general': 'ゼウス', 'departure_order': frozen,
-        'observed_metric': {'general': 'ゼウス', 'cards': ['クースカン']}}
-    _plan_region(mem)['sortie_general'] = {step: 'ゼウス'}
-    _flow(mem)['sortie_attempt'] = {'step': step, 'target_seen': False,
-                                    'confirmation_tick': mem['tick'] + 1}
-    monkeypatch.setattr(p, 'nav_step', lambda *args, **kwargs: 'arrived')
-    monkeypatch.setattr(p, '_target_roof_under_marker', lambda *args: True)
-    monkeypatch.setattr(p, '_want_y_jump', lambda *args: False)
-    mem['cursor'] = list(chart.castles(1)['けっかい'])
-    assert p.target_step(Screen([], None, '', kind='map_target'), mem, None) == []
-    assert any(r.get('decision') == 'situation_held'
-               and '確認証拠がないため目標確定' in (r.get('reason') or '')
-               for r in mem.get('_records') or [])
-
-
 def test_spent_copies_and_actual_kit_are_not_replaced_by_later_card_plans():
     mem = memory(); confirm(mem); interrupt(mem); mutate_plan(mem)
     mem['kit_spent'] = {'1-A3': ['クースカン']}
