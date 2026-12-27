@@ -76,7 +76,13 @@ def kept_hub_transfer(mem, order, *, source=None) -> bool:
         return False
     from docich.hanjuku_speedrun.hanjuku.os_layer.world import _owned
     owned = _owned(mem) & set(chart.castles(chapter))
-    return target == hub or target in owned
+    if target == hub:
+        return True
+    # Defense in depth (docich#8581): the escort/follow exception is the hub
+    # pipeline only -- direct, or the first hop of the transfer route toward
+    # it. ``target in owned`` let the exception reach any owned castle.
+    from docich.hanjuku_speedrun.hanjuku.strategy import routes
+    return target == routes.transfer_hop(mem, source, hub, owned)
 
 
 def kept_count(mem) -> int:
@@ -400,12 +406,18 @@ def next_kit_cost(mem) -> int:
     chapter, stock, cost = mem.get('chapter') or 0, _stock(mem), 0
     later = next((rule['set']['month'] for rule in rules(chapter + 1)
                   if 'month' in rule.get('set', {})), None)
+    # Stock is consumed across the whole loop: subtracting the full inventory
+    # in every chapter double-counts it when two charts want the same card,
+    # and the reserve ends up short (docich#8581).
+    remaining = {card: max(0, stock.get(card) or 0) for card in stock}
     for want in (param(mem, 'month'), later):
         totals = {}
         for card, count in (want or {}).get('cards', ()):
             totals[card] = max(count, totals.get(card, 0))
-        cost += sum(max(0, count - max(0, stock.get(card) or 0)) * KNOWN_PRICES[card]
-                    for card, count in totals.items())
+        for card, count in totals.items():
+            have = max(0, remaining.get(card) or 0)
+            cost += max(0, count - have) * KNOWN_PRICES[card]
+            remaining[card] = max(0, have - count)
     return cost
 
 
