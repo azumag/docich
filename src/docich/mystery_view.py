@@ -218,6 +218,7 @@ function renderBoard(c,data){
   const d=div('card'+(room.searched?'':' dim'));
   d.append(div('name',room.name));
   if(room.searched)d.append(div('clue',room.clue?room.clue:'手がかりなし'));
+  if(room.clue_kind)d.append(div('meta','証拠分類：'+room.clue_kind+(room.clue_time?'／記録時刻：'+room.clue_time:'')));
   rooms.append(d);
  }
  const suspects=el('suspects');suspects.replaceChildren();
@@ -230,6 +231,9 @@ function renderBoard(c,data){
   const meta=suspectMeta(s);if(meta)d.append(div('meta',meta));
   if(s.alibi)d.append(div('alibi',s.alibi));
   if(s.sighting)d.append(div('meta','追加証言：'+s.sighting));
+  if(s.alibi_time)d.append(div('meta','証言時刻：'+s.alibi_time));
+  if(s.corroborated===true||s.corroborated===false)d.append(div('meta','アリバイ裏付け：'+(s.corroborated?'あり':'未確認')));
+  if(s.sighting_names&&s.sighting_names.length)d.append(div('meta','目撃証言に挙がる名前：'+s.sighting_names.join('、')));
   suspects.append(d);
  }
  const action=el('action');action.replaceChildren();
@@ -258,6 +262,7 @@ function renderMatrix(c){
   const d=div('mrow');
   d.append(div('who',room.name));
   d.append(div('cl',room.clue?room.clue:'手がかりなし'));
+  if(room.clue_kind)d.append(div('line trace','証拠分類：'+room.clue_kind+(room.clue_time?'／記録時刻：'+room.clue_time:'')));
   mr.append(d);
  }
  const ms=el('msusp');ms.replaceChildren();
@@ -270,6 +275,9 @@ function renderMatrix(c){
   const meta=suspectMeta(s);if(meta)d.append(div('line',meta));
   d.append(div('line say','証言：'+(s.alibi||'未聴取')));
   if(s.sighting)d.append(div('line say','追加証言：'+s.sighting));
+  if(s.alibi_time)d.append(div('line trace','証言時刻：'+s.alibi_time));
+  if(s.corroborated===true||s.corroborated===false)d.append(div('line trace','アリバイ裏付け：'+(s.corroborated?'あり':'未確認')));
+  if(s.sighting_names&&s.sighting_names.length)d.append(div('line trace','目撃証言に挙がる名前：'+s.sighting_names.join('、')));
   ms.append(d);
  }
 }

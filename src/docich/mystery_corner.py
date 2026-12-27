@@ -65,6 +65,7 @@ from .game_switch import (
 from .mystery_case import CaseError, ai_detective_choice, generate, new_seed
 from .mystery_case import VERSION as CASE_VERSION
 from .mystery_case import (
+    CLUE_KIND_LABELS,
     PATTERN_LABELS,
     clue_for_room,
     poll_actions,
@@ -768,6 +769,8 @@ class MysteryCornerManager:
                 "announced": {},
                 "revealed_rooms": [],
                 "revealed_suspects": [],
+                "voted_rooms": [],
+                "voted_suspects": [],
                 "revealed": False,
             }
             state["session"] = session
@@ -812,6 +815,8 @@ class MysteryCornerManager:
                 revealed_rooms=tuple(session.get("revealed_rooms") or ()),
                 revealed_suspects=tuple(session.get("revealed_suspects") or ()),
                 revealed=revealed,
+                detail_rooms=tuple(session.get("voted_rooms") or ()),
+                detail_suspects=tuple(session.get("voted_suspects") or ()),
             )
             payload = {
                 "schema": "mystery-view",
@@ -1216,6 +1221,10 @@ class MysteryCornerManager:
             winner_value, poll_view = self._run_poll(state, case, session, phase,
                                                      question, actions, client,
                                                      round_index)
+        # 投票が成立した対象だけ詳細（証拠分類・記録時刻・精密証言時刻・
+        # 裏付け状況）を解禁する。0票や失敗でソロ探偵に倒れた選択は
+        # 粗い公開のまま — 参加すると選んだ対象の情報が深くなる。
+        voted = winner_value is not None
         if winner_value is None:
             # Solo mode: the seeded AI detective investigates so the case still
             # advances with zero participation (and the reveal stays verifiable).
@@ -1234,6 +1243,15 @@ class MysteryCornerManager:
             fallback = investigate_text(room.name, clue.text if clue else None)
             overlay = f"調査「{room.name}」\n{clue.text if clue else '手がかりなし'}"
             facts = f"調査した部屋: {room.name}\n見つかった手がかり: {clue.text if clue else 'なし'}"
+            if voted and clue is not None:
+                voted_rooms = session.setdefault("voted_rooms", [])
+                if room.id not in voted_rooms:
+                    voted_rooms.append(room.id)
+                detail = f"証拠分類: {CLUE_KIND_LABELS.get(clue.kind, '所見')}"
+                if clue.time_label:
+                    detail += f"／記録時刻: {clue.time_label}"
+                overlay += f"\n{detail}"
+                facts += f"\n{detail}"
         else:
             from .mystery_narration import interrogate_text
 
@@ -1258,6 +1276,19 @@ class MysteryCornerManager:
                      f"関係: {suspect.relation}\nアリバイ: {alibi}")
             if sighting is not None:
                 facts += f"\n追加証言: {sighting.text}"
+            if voted:
+                voted_suspects = session.setdefault("voted_suspects", [])
+                if index not in voted_suspects:
+                    voted_suspects.append(index)
+                detail = f"証言時刻: {case.alibi_time_of(index)}"
+                if sighting is not None and sighting.suspects:
+                    names = "、".join(
+                        case.suspects[i].name for i in sighting.suspects
+                        if 0 <= i < len(case.suspects))
+                    if names:
+                        detail += f"／目撃証言に挙がる名前: {names}"
+                overlay += f"\n{detail}"
+                facts += f"\n{detail}"
         session["phase"] = phase
         poll_view = poll_view or {"question": question, "status": "solo"}
         self._write_view(state, case, session, phase=phase, poll=poll_view)

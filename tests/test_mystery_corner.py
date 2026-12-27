@@ -491,6 +491,52 @@ def test_mystery_corner_zero_votes_falls_back_to_the_seeded_detective(tmp_path, 
         expected.append(mystery_case.ai_detective_choice(
             case, "investigate", rng, exclude=expected))
     assert session["revealed_rooms"][:len(expected)] == expected
+    # 0票のソロ選択は粗い公開のみ（詳細解禁は投票が成立した対象だけ）
+    assert session.get("voted_rooms") in (None, [])
+    assert session.get("voted_suspects") in (None, [])
+    payload = read_payload(Path(g.state_dir) / PAYLOAD_FILENAME)
+    for entry in payload["case"]["rooms"]:
+        assert "clue_kind" not in entry
+    for entry in payload["case"]["suspects"]:
+        assert "alibi_time" not in entry
+
+
+def test_mystery_corner_voted_choices_unlock_their_detail(tmp_path, quiet_narration):
+    """投票が成立した対象だけ詳細（証拠分類・記録時刻・証言時刻・裏付け）を
+    解禁する。選ばれなかった公開対象は粗いまま — 参加すると自分の選択の
+    情報が深くなる投票インセンティブ。
+    """
+    g, now, _factory, store, switch = _setup(tmp_path, duration=30)
+    poll = FakePollClient(votes=[5, 1, 0, 0])
+
+    def sleep(seconds):
+        now[0] += seconds
+
+    adapter = _adapter(g, _corner(duration=30), switch, now, sleep, poll_factory=poll)
+    assert adapter.manager.run_rotation(str(uuid.uuid4())) == "completed"
+
+    state = json.loads(adapter.state_path.read_text())
+    session = state["session"]
+    case = mystery_case.generate(session["seed"])
+    # votes=[5,1,0,0] → 全4回とも index 0 が勝者 = 各ラウンドの先頭の未探索対象
+    investigate = mystery_case.poll_actions(case, "investigate")
+    interrogate = mystery_case.poll_actions(case, "interrogate")
+    assert session["voted_rooms"] == [investigate[0][0], investigate[1][0]]
+    assert session["voted_suspects"] == [int(interrogate[0][0]),
+                                       int(interrogate[1][0])]
+
+    payload = read_payload(Path(g.state_dir) / PAYLOAD_FILENAME)
+    for entry in payload["case"]["rooms"]:
+        if entry["id"] in session["voted_rooms"]:
+            assert entry.get("clue_kind") in mystery_case.CLUE_KIND_LABELS.values()
+        else:
+            assert "clue_kind" not in entry
+    for entry in payload["case"]["suspects"]:
+        if entry["index"] in session["voted_suspects"]:
+            assert entry.get("alibi_time") == case.alibi_time_of(entry["index"])
+            assert entry.get("corroborated") in (True, False)
+        else:
+            assert "alibi_time" not in entry
 
 
 def test_mystery_corner_settles_a_contested_prediction_with_the_engine_answer(
