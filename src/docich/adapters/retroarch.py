@@ -1024,7 +1024,11 @@ class RetroArchCoordinatorAdapter:
                     # attempt otherwise left no record at all and the input
                     # gate failed open (test_outer_deadline_does_not_authorize
                     # _forced_stop: record must read 'waiting' even when the
-                    # boundary wait is interrupted).
+                    # boundary wait is interrupted). This is the single write
+                    # per iteration: ``record`` is read once per loop pass, so
+                    # the trailing repeat of this block was guaranteed to
+                    # fire with the same stale precondition and has been
+                    # removed (docich#8579).
                     atomic_write_json(path, dict(identity(self.spec, request_id), status='waiting',
                                                 requested_ns=time.time_ns()))
                 terminal = hotload_module.terminal(
@@ -1060,9 +1064,6 @@ class RetroArchCoordinatorAdapter:
                     atomic_write_json(path, dict(identity(self.spec, request_id), status='reached',
                         outcome=terminal['terminal_reason'], frame_sha256=terminal['frame_sha256']))
                     return
-                if not record or record.get('status') == 'cancelled':
-                    atomic_write_json(path, dict(identity(self.spec, request_id), status='waiting',
-                                                requested_ns=time.time_ns()))
             if cancel is not None:
                 cancel.wait(.1)
             else:
