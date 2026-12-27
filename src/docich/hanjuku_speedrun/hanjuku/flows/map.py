@@ -24,7 +24,6 @@ from docich.hanjuku_speedrun.hanjuku.flows.recall import MENU_HOLD_LIMIT, MOVE_M
 from docich.hanjuku_speedrun.hanjuku.os_layer.commands import VISIBLE_LIST_BATCH_MAX, VISIBLE_LIST_RELEASE_MS, castle_list_batch, main_menu_choose, menu_to, pad, roster_list_batch
 from docich.hanjuku_speedrun.hanjuku.os_layer.navigation import ALIGN_RADIUS, Y_JUMP_LIMIT, Y_JUMP_OFFSET, Y_JUMP_TOL, _align_on_roof, _drop_stale_y_jump, _start_y_jump, _forget_failed_jump, _want_y_jump, _y_jump_step, _cell_pair, boss_probe_cell, forget_target_placement, nav_step, target_roof_walk_evidence, y_jump_unreachable
 from docich.hanjuku_speedrun.hanjuku.os_layer.readers import STATUS_NAMES, UNDER_CURSOR_PX, WORLD_MAP_OFFSET, _canonical_general, _cursor, _options, _roof_under_cursor, season_sites, world_cursor, world_flags, world_markers
-from docich.hanjuku_speedrun.hanjuku.os_layer.roster import run_identity
 from docich.hanjuku_speedrun.hanjuku.os_layer.world import CAPTURE_READ_DELAY, NAME, _apply_season_sites, _apply_skull_boss, _apply_world_flags, _hero_castle, _note_attack_successor_capture, _owned, observed_cursor_cell, update_world
 from docich.hanjuku_speedrun.hanjuku.strategy import goals
 from docich.hanjuku_speedrun.hanjuku.strategy.kit import _deploy_cards, _is_boss_order
@@ -3564,6 +3563,7 @@ def map_step(screen: Screen, mem, frame):
                 (mem.get(key) or {}).pop(order['step'], None)
         mem.pop('card_upper_boundary', None)
         mem.pop('card_scroll_last', None)
+        mem.pop('card_pick_batch', None)
         stock = mem.get('card_stock') if isinstance(mem.get('card_stock'), dict) else {}
         unseen = mem.get('card_bought_unseen') if isinstance(mem.get('card_bought_unseen'), dict) else {}
         mem['card_zero_at_start'] = {'step': order['step'], 'cards': sorted(
@@ -3937,7 +3937,8 @@ def target_step(screen: Screen, mem, frame):
                 return [pad('b')]
     confirmed_execution = order.get('_execution_bound') is True
     if _is_boss_order(order, mem) and not confirmed_execution:
-        context = (_plan_region(mem).get('order_context') or {}).get(order['step']) or {}
+        raw_context = (_plan_region(mem).get('order_context') or {}).get(order['step'])
+        context = raw_context if isinstance(raw_context, dict) else {}
         confirmed = context.get('departure_order')
         if (isinstance(confirmed, dict) and confirmed.get('step') == order['step']
                 and _valid_departure(confirmed, mem)):
@@ -3971,7 +3972,8 @@ def target_step(screen: Screen, mem, frame):
     if _broken_hero_order(order, mem):
         return _cancel_broken_hero_sortie(mem, order)
     if _is_boss_order(order, mem):
-        context = (_plan_region(mem).get('order_context') or {}).get(order['step']) or {}
+        raw_context = (_plan_region(mem).get('order_context') or {}).get(order['step'])
+        context = raw_context if isinstance(raw_context, dict) else {}
         observed = context.get('observed_metric')
         confirmed = context.get('departure_order')
         invalid = not isinstance(observed, dict) or not context.get('actual_general')
@@ -3987,7 +3989,7 @@ def target_step(screen: Screen, mem, frame):
                        or not isinstance(cards, list)
                        or not all(isinstance(card, str) for card in cards)
                        or sorted(cards) != sorted(confirmed_cards or ()))
-        elif not invalid and run_identity(mem.get('_run_identity')) is not None:
+        elif not invalid and mem.get('_run_identity') is not None:
             invalid = True
         elif not invalid:
             invalid = (context.get('actual_general') != _sortie_general(order, mem)

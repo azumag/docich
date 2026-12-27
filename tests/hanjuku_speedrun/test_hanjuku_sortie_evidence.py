@@ -14,6 +14,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'src'))
 from docich.hanjuku_speedrun import hanjuku_policy as policy
+from docich.hanjuku_speedrun.hanjuku.flows.deploy import CARD_ABSENT_READINGS, CARD_PICK_RELEASE_MS
 from docich.hanjuku_speedrun.hanjuku_font import TextLine, UNKNOWN
 from docich.hanjuku_speedrun.hanjuku_pixels import Frame, read_png
 from docich.hanjuku_speedrun.hanjuku_screen import Screen
@@ -605,8 +606,10 @@ def test_measured_two_digit_stock_row_keeps_cursor_and_moves_to_planned_card():
     assert mem['_records'][-1]['observed_metric']['target_stock'] == 2
     screen = measured_card_select(('イッテツーン', 'ダイチスイム', 'ブラッキー', 'フットバース'),
                                   stocks=('10', '2', '2', '2'), selected=1, remaining='3')
-    assert policy.deploy_step(screen, mem) == [policy.pad('a')]
-    assert mem['picked'] == ['ダイチスイム']
+    # Both planned copies come from this row in one input.
+    assert policy.deploy_step(screen, mem) == [policy.pad('a'), {'type': 'wait', 'ms': CARD_PICK_RELEASE_MS},
+                                               policy.pad('a')]
+    assert mem['picked'] == ['ダイチスイム'] * 2
 
 
 def test_measured_card_menu_ignores_background_and_moves_to_footbath():
@@ -614,7 +617,7 @@ def test_measured_card_menu_ignores_background_and_moves_to_footbath():
     for selected in range(3):
         screen = measured_card_select(selected=selected)
         assert any(UNKNOWN in line.text for line in screen.lines)
-        assert policy.deploy_step(screen, mem) == [policy.pad('down')]
+        assert policy.deploy_step(screen, mem) == [policy.pad('down')] * (3 - selected)
         assert mem['picked'] == []
     assert policy.deploy_step(measured_card_select(selected=3), mem) == [policy.pad('a')]
     assert mem['picked'] == ['フットバース']
@@ -699,7 +702,7 @@ def test_calibrated_card_cursor_decision_is_joined_to_action_plan(tmp_path, retr
     if retry:
         mem['retry_context'] = {'1-A2': context}
     actions = policy.deploy_step(measured_card_select(), mem)
-    assert actions == [policy.pad('down')]
+    assert actions == [policy.pad('down')] * 3
     assert mem['picked'] == []
     assert len(mem['_records']) == 1
     record = mem['_records'][0]
@@ -1083,7 +1086,8 @@ def test_a_card_absent_from_the_panel_is_left_behind_after_bounded_readings():
                                   stocks=('11', '1', '1', '1'))
     mem['card_scroll'] = {'1-C2': policy.CARD_SCROLL_LIMIT}      # already scrolled for it
     mem['picked'] = ['ブラッキー']                                # the visible card goes first
-    for _ in range(policy.CARD_MISS_LIMIT - 1):
+    # Its ID lies between two shown rows: proven absent, so two looks settle it.
+    for _ in range(CARD_ABSENT_READINGS - 1):
         assert policy.deploy_step(screen, mem) == []
         assert mem['_records'][-1]['decision'] == 'situation_held'
     assert policy.deploy_step(screen, mem) == []
@@ -1092,7 +1096,7 @@ def test_a_card_absent_from_the_panel_is_left_behind_after_bounded_readings():
     assert rec['observed_metric']['complete_list'] is False      # 4 rows may hide more
     assert rec['deviation_reason'] == 'ダイチスイムを選べないため携行せずに出撃する'
     assert policy._deploy_cards(policy._order(mem), mem) == ['ブラッキー', 'フットバース']
-    assert policy.deploy_step(screen, mem) == [policy.pad('down')]
+    assert policy.deploy_step(screen, mem) == [policy.pad('down')] * 2
     # ノリウツールはボスkitの現有枚数を崩さないため、残枠が増えてもこの通常出撃へは足さない。
     assert policy._deploy_cards(policy._order(mem), mem) == ['ブラッキー', 'フットバース']
 

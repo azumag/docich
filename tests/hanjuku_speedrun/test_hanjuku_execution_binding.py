@@ -185,6 +185,18 @@ def test_boss_target_accepts_valid_frozen_confirmation_after_hotload(monkeypatch
     assert request['snapshot']['source'] == 'カストーラ'
 
 
+def test_boss_target_does_not_use_frozen_confirmation_after_replan(monkeypatch):
+    mem, step = _boss_target_state(monkeypatch, attempt=False)
+    plan = _plan_region(mem)
+    plan['sortie_general'].pop(step, None)
+    plan['general_override'][step] = 'ヴィーナス'
+    plan.setdefault('source_override', {})[step] = 'ゴーメン'
+    plan['card_override'] = {step: ['イッテツーン']}
+    assert p.target_step(Screen([], None, '', kind='map_target'), mem, None) == []
+    assert mem['_records'][-1]['decision'] == 'situation_held'
+    assert '確認証拠がないため目標確定' in mem['_records'][-1]['reason']
+
+
 @pytest.mark.parametrize('mode', ['missing', 'empty', 'corrupt', 'foreign', 'wrong_step'])
 def test_boss_target_holds_when_scoped_confirmation_is_not_valid(monkeypatch, mode):
     mem, step = _boss_target_state(monkeypatch)
