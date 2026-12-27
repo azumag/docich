@@ -26,7 +26,7 @@ from docich.hanjuku_speedrun.hanjuku.strategy.boss_cards import UNSEEN, boss_car
 from docich.hanjuku_speedrun.hanjuku.strategy import card_census as card_census_booking
 from docich.hanjuku_speedrun.hanjuku.strategy import unreadable_card_block
 from docich.hanjuku_speedrun.hanjuku.strategy.kit import CARD_IDS, CARD_MISS_LIMIT, CARD_SCROLL_LIMIT, CARD_UNREADABLE_LIMIT, CARRY_SLOTS, NORMAL_CARD_UNREADABLE_LIMIT, SORTIE_CONFIRM_UNREADABLE_LIMIT, ENEMY_EGG_CARD_ID_SUM, RARE_SCAN_LIMIT, SORTIE_CONFIRM_LIMIT, _cap_card_ids, capped_ids, _card_panel_complete, _deploy_cards, _extra_card_name, _is_boss_order, _order_general, _observe_card_stock, observe_full_card_inventory, _sortie_defender, _strict_boss_cards, strong_card_kit_cards
-from docich.hanjuku_speedrun.hanjuku.strategy.orders import SOURCE_LOCATION_RECHECK_LIMIT, SORTIE_CANCELLED_OBSERVED_LIMIT, SOURCE_DEFENDER_CANCEL_LIMIT, HERO_BROKEN_SORTIE_CANCEL_LIMIT, _boss_companion_wait_expired, _boss_egg_depleted, _boss_sole_consolidation_permitted, _boss_target_unlocked, _broken_hero_order, _boss_egg_depleted, _boss_target_unlocked, _broken_hero_order, clear_sortie_launch_priority, _continue_transit_sorties, _settle_listed_arrivals, _defense_move_pick, _few_castles, _finish_order, _garrison_move, _hero_source_alternative, _known_roster, _order, _site_king_down, drop_retired_step_context, _order_hero_alternatives, _record_source_defender_cancel, _sortie_ordered, hero_attack_sortie_allowed, _record_sortie_cancelled_observed, _reserve_source_guard, _retake_reserved, _sortie_general, _sortie_resume_due, _sortie_resume_owe, _sortie_resume_outcome, _source, _source_location_recheck, _source_spare_missing, _staffed_elsewhere, _unplaced_castle_generals
+from docich.hanjuku_speedrun.hanjuku.strategy.orders import SOURCE_LOCATION_RECHECK_LIMIT, SORTIE_CANCELLED_OBSERVED_LIMIT, SOURCE_DEFENDER_CANCEL_LIMIT, HERO_BROKEN_SORTIE_CANCEL_LIMIT, _boss_companion_wait_expired, _boss_egg_depleted, _boss_sole_consolidation_permitted, _boss_target_unlocked, _broken_hero_order, _boss_egg_depleted, _boss_target_unlocked, _broken_hero_order, clear_sortie_launch_priority, _continue_transit_sorties, _settle_listed_arrivals, _defense_move_pick, _few_castles, _finish_order, _garrison_move, _hero_source_alternative, _known_roster, _order, _site_king_down, drop_retired_step_context, _order_hero_alternatives, _record_source_defender_cancel, _march_ordered, _sortie_ordered, hero_attack_sortie_allowed, _record_sortie_cancelled_observed, _reserve_source_guard, _retake_reserved, _sortie_general, _sortie_resume_due, _sortie_resume_owe, _sortie_resume_outcome, _source, _source_location_recheck, _source_spare_missing, _staffed_elsewhere, _unplaced_castle_generals
 
 
 CARD_SCROLL_HOLD_MAX = 8        # rows one burst scroll may cross (#4884)
@@ -2377,6 +2377,11 @@ def _cursor_order_pick(screen, mem, order):
         return _corridor_hero_pick(screen, mem, order, present, cur)
     from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
     selectable = [g for g in present if not rta_chart.kept(g)]
+    if rta_chart.weakest_march(mem) and not _keeps_hero_company(order, present):
+        weakest = _weakest_march_pick(screen, mem, order, present, name,
+                                      [g for g in selectable if g != NAME and g not in busy])
+        if weakest is not None:
+            return weakest
     if rta_chart.kept(name):
         target = next((g for g in selectable if g != NAME), None)
         if target is None:
@@ -2455,6 +2460,34 @@ def _cursor_order_pick(screen, mem, order):
             return None
     downs.pop(step, None)
     return _cursor_take(screen, mem, order, name, present)
+
+
+def _weakest_march_pick(screen, mem, order, present, name, candidates):
+    """Send the weakest general on screen (owner 2026-12-28).
+
+    Only the rows on screen are compared: walking a longer list down and back
+    costs more than it tells, and the next army opens the list again. None
+    leaves the pick to the list order.
+    """
+    ordered = _march_ordered(mem, candidates, attack=order.get('purpose') != 'move')
+    if not ordered:
+        return None
+    chosen, step = ordered[0], order['step']
+    downs = mem.setdefault('cursor_pick_downs', {})
+    if chosen == name:
+        downs.pop(step, None)
+        return _cursor_take(screen, mem, order, name, present)
+    move = menu_to(screen, chosen)
+    if not move or move == 'here' or int(downs.get(step) or 0) >= CURSOR_PICK_DOWNS:
+        return None
+    downs[step] = int(downs.get(step) or 0) + 1
+    _record(mem, 'weakest_march_pick', chart_step=step, general=chosen,
+            observed_metric={'present': present[:8], 'cursor': name, 'order': ordered[:8]},
+            reason='第9話は移動も城攻めも弱い将軍から順に出すため、カーソルを一番弱い将軍へ送る')
+    actions = _general_selection_actions(screen, chosen, move, mem)
+    if actions[-1] == pad('a'):
+        return _cursor_take(screen, mem, order, chosen, present, actions)
+    return _deploy_input(screen, mem, order, actions, '一番弱い将軍へカーソルを送る')
 
 
 MOVE_HP_MARGIN = 20            # HP a staged mover gains over the cursor one
@@ -2604,7 +2637,7 @@ def _corridor_hero_pick(screen, mem, order, present, cur):
     return [pad('b'), pad('b')]
 
 
-def _cursor_take(screen, mem, order, name, present):
+def _cursor_take(screen, mem, order, name, present, actions=None):
     from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
     if rta_chart.kept(name):
         return None
@@ -2618,8 +2651,8 @@ def _cursor_take(screen, mem, order, name, present):
     # The cursor path is still a list confirmation: note the A like every
     # other selection path so an A that never moves the list is counted as an
     # unconfirmed visit (and a hold after it cannot hide that receipt).
-    _note_general_select(screen, mem, order, 'a', target=name)
-    return _deploy_input(screen, mem, order, [pad('a')], '一覧のカーソル位置の将軍を出撃させる')
+    _note_general_select(screen, mem, order, 'a', target=name, move=actions)
+    return _deploy_input(screen, mem, order, actions or [pad('a')], '一覧のカーソル位置の将軍を出撃させる')
 
 
 CURSOR_CARD_DOWNS = 12          # rows walked past empty or over-cap cards before the list is closed

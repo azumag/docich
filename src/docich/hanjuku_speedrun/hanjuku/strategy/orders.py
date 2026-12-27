@@ -67,10 +67,38 @@ def _hero_alternatives(mem, names):
             and not rta_chart.kept(g)]
 
 
-def _sortie_key(mem, name, *, weakest_first=False, index=0):
+def _latest_hp(mem, name):
+    """The HP a battle left this general with, unless a status panel was read since."""
+    fought = (_world(mem).get('general_hp') or {}).get(name)
+    read = ((mem.get('general_statuses') or {}).get('statuses') or {}).get(name)
+    rows = [row for row in (fought, read)
+            if isinstance(row, dict) and type(row.get('hp')) is int and row['hp'] >= 0]
+    return max(rows, key=lambda row: int(row.get('tick') or 0))['hp'] if rows else None
+
+
+def _march_ordered(mem, names, *, attack=False):
+    """Weakest first for the chapter 9 road; who cannot fight goes last.
+
+    Owner 2026-12-28: 9わの行軍は全部弱い順にして. The road is long and every
+    general walks it for the boss, so the strong ones stay behind the front.
+    """
+    from docich.hanjuku_speedrun.hanjuku.strategy.replan import ATTACK_MIN_HP_RATIO
+
+    def key(item):
+        index, name = item
+        hp, full = _latest_hp(mem, name), general_max_hp(name)
+        spent = hp == 0 or (attack and hp is not None and type(full) is int
+                            and hp < full * ATTACK_MIN_HP_RATIO)
+        return (spent, *_sortie_key(mem, name, weakest_first=True, index=index, hp=hp))
+
+    return [name for _, name in sorted(enumerate(names), key=key)]
+
+
+def _sortie_key(mem, name, *, weakest_first=False, index=0, hp=None):
     """The shared sortie ordering key with this memory's live HP/egg state."""
     row = ((mem.get('general_statuses') or {}).get('statuses') or {}).get(name)
-    hp = row.get('hp') if isinstance(row, dict) else None
+    if hp is None:
+        hp = row.get('hp') if isinstance(row, dict) else None
     house = (mem.get('house_eggs') or {}).get(name) or {}
     if type(hp) is not int or hp < 0:
         hp = house.get('hp')

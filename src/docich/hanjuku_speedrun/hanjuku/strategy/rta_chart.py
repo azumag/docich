@@ -1230,7 +1230,19 @@ EGGLESS_KIT = ('ファバード', 'ミックミー', 'ミックミー', 'ミッ�
 CASTLE_FILLERS = ('ブラッキー', 'クースカン', 'グリンボー', 'ミックミー')
 
 
+# Chapters whose road is marched and stormed weakest general first (owner
+# 2026-12-28: 全部弱い順にして). ``list`` puts the order of the list back.
+WEAKEST_MARCH = frozenset({9})
+WEAKEST_MARCH_ENV = 'DOCICH_HANJUKU_CH9_MARCH_ORDER'
+
+
+def weakest_march(mem) -> bool:
+    return (mem.get('chapter') in WEAKEST_MARCH and active(mem)
+            and os.environ.get(WEAKEST_MARCH_ENV) != 'list')
+
+
 def _pick(mem, wish, names, used):
+    from docich.hanjuku_speedrun.hanjuku.strategy.orders import _march_ordered
     from docich.hanjuku_speedrun.hanjuku.strategy.replan import _strongest_first, _too_hurt_to_attack
     free = [g for g in names if g not in used and g not in marches(mem)
             and g != chart_adjust.PROBE_GENERAL and not _too_hurt_to_attack(mem, g)]
@@ -1239,7 +1251,7 @@ def _pick(mem, wish, names, used):
     free = [g for g in free if g != chart.HERO and not kept(g)]
     if wish != ANY:
         return wish if wish in free else None
-    return next(iter(_strongest_first(mem, free)), None)
+    return next(iter(_march_ordered(mem, free) if weakest_march(mem) else _strongest_first(mem, free)), None)
 
 
 def _wave_stay(names) -> int:
