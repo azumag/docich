@@ -79,7 +79,13 @@ def deadline_incident_document():
             "decision_top_y_after_drop": 3.2,
             "decision_motion_margin": 0.125,
             "decision_pocket_divergence": 1.4567,
+            "decision_merge_contact_overlap": 0.034,
             "decision_wall_hang_top_y": 3.52,
+            "decision_covers_nextnext_open_target": True,
+            "rescue_merge_lane_count": 2,
+            "rescue_merge_direct_count": 1,
+            "rescue_merge_best_x": -0.25,
+            "rescue_merge_best_top_y": 2.875,
             "settle_fast_drop": True,
             "settle_awake": 3,
             "settle_max_speed": 42.125,
@@ -1619,7 +1625,13 @@ class RunTests(unittest.TestCase):
         self.assertEqual(incident["curr_pieces"][1], [1, 11, -3.0, 2.43, 0.982])
         self.assertEqual(incident["decision_risk_top_y_after_drop"], 3.61)
         self.assertEqual(incident["decision_pocket_divergence"], 1.4567)
+        self.assertEqual(incident["decision_merge_contact_overlap"], 0.034)
         self.assertEqual(incident["decision_wall_hang_top_y"], 3.52)
+        self.assertEqual(incident["decision_covers_nextnext_open_target"], True)
+        self.assertEqual(incident["rescue_merge_lane_count"], 2)
+        self.assertEqual(incident["rescue_merge_direct_count"], 1)
+        self.assertEqual(incident["rescue_merge_best_x"], -0.25)
+        self.assertEqual(incident["rescue_merge_best_top_y"], 2.875)
         self.assertEqual(incident["settle_fast_drop"], True)
         self.assertEqual(incident["settle_awake"], 3)
         self.assertEqual(incident["merge_opportunity_outcome"], "selected")

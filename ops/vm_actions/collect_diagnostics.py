@@ -1031,7 +1031,10 @@ def _deadline_history_decision_context(record):
             "decision_top_y_after_drop",
             "decision_motion_margin",
             "decision_pocket_divergence",
-            "decision_wall_hang_top_y"):
+            "decision_merge_contact_overlap",
+            "decision_wall_hang_top_y",
+            "rescue_merge_best_x",
+            "rescue_merge_best_top_y"):
         number = _deadline_history_fixed_number(record, key)
         if number is not None:
             out[key] = number
@@ -1040,7 +1043,9 @@ def _deadline_history_decision_context(record):
             "deadline_safe_candidate_count",
             "deadline_clean_candidate_count",
             "reactor_reactive_pairs",
-            "danger_piece_count"):
+            "danger_piece_count",
+            "rescue_merge_lane_count",
+            "rescue_merge_direct_count"):
         number = record.get(key)
         if type(number) is int and 0 <= number <= 1000000:
             out[key] = number
@@ -1051,7 +1056,8 @@ def _deadline_history_decision_context(record):
             "decision_strategy_deadline_risk",
             "decision_merge_result_crosses_deadline",
             "danger_merge_available",
-            "danger_direct_merge_available"):
+            "danger_direct_merge_available",
+            "decision_covers_nextnext_open_target"):
         value = record.get(key)
         if type(value) is bool:
             out[key] = value

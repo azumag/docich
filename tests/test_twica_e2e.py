@@ -132,7 +132,7 @@ def test_real_browser_legacy_handoff_has_one_subscription_and_preserves_eight_ev
     import playwright
     driver=Path(playwright.__file__).parent/'driver/package'
     soren=Path(os.environ.get('DOCICH_SOREN_ROOT',str(ROOT/'games/soviet_now')))
-    env=dict(os.environ,DOCICH_NODE_PLAYWRIGHT=str(driver),DOCICH_SOREN_ROOT=str(soren))
+    env=dict(os.environ,DOCICH_NODE_PLAYWRIGHT=str(driver),DOCICH_SOREN_ROOT=str(soren),DOCICH_ROOT=str(ROOT))
     result=subprocess.run(['node',str(ROOT/'tests/twica_legacy_browser_fixture.mjs')],env=env,
                           capture_output=True,text=True,timeout=20)
     assert result.returncode==0,result.stderr
