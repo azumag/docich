@@ -31,6 +31,7 @@ COPY src/docich/hanjuku_family.py src/docich/hanjuku_reference.py \
      src/docich/hanjuku_egg_reference.py ./src/docich/
 COPY src/docich/comment/__init__.py src/docich/comment/hanjuku_glossary.py ./src/docich/comment/
 COPY src/docich/comment_classifier/__init__.py src/docich/comment_classifier/heuristic.py \
+     src/docich/comment_classifier/prompt_feedback.py \
      src/docich/comment_classifier/active_game.py \
      src/docich/comment_classifier/jev.py src/docich/comment_classifier/screen.py \
      src/docich/comment_classifier/reply_route.py ./src/docich/comment_classifier/
