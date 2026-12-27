@@ -574,7 +574,9 @@ DEADLINE_INCIDENT_KEYS = frozenset({
     "skipped_unusable_records", "decision_had_safety_override",
     "decision_risk_top_y_after_drop", "decision_top_y_after_drop",
     "decision_motion_margin", "decision_pocket_divergence",
-    "decision_wall_hang_top_y", "settle_fast_drop",
+    "decision_wall_hang_top_y", "decision_covers_nextnext_open_target",
+    "rescue_merge_lane_count", "rescue_merge_direct_count",
+    "rescue_merge_best_x", "rescue_merge_best_top_y", "settle_fast_drop",
     "settle_awake", "settle_max_speed", "merge_opportunity_outcome",
     "deadline_candidate_count", "deadline_safe_candidate_count",
     "deadline_clean_candidate_count", "reactor_reactive_pairs",
@@ -751,10 +753,16 @@ def _deadline_incident_render_one(incident):
     for key in ("deadline_crossed", "merge_available",
                 "decision_crosses_deadline", "decision_strategy_deadline_risk",
                 "decision_merge_result_crosses_deadline", "danger_merge_available",
-                "danger_direct_merge_available"):
+                "danger_direct_merge_available", "decision_covers_nextnext_open_target"):
         value = incident.get(key)
         if type(value) is bool:
             out[key] = value
+        elif key in incident:
+            return ""
+    for key in ("rescue_merge_lane_count", "rescue_merge_direct_count"):
+        number = _deadline_int(incident.get(key), 1000000)
+        if number is not None:
+            out[key] = number
         elif key in incident:
             return ""
     grade = incident.get("best_merge_grade")
@@ -769,7 +777,8 @@ def _deadline_incident_render_one(incident):
         out["reason_tags"] = tags
     for key in ("decision_risk_top_y_after_drop", "decision_top_y_after_drop",
                 "decision_motion_margin", "decision_pocket_divergence",
-                "decision_wall_hang_top_y", "settle_max_speed"):
+                "decision_wall_hang_top_y", "rescue_merge_best_x",
+                "rescue_merge_best_top_y", "settle_max_speed"):
         number = _deadline_number(incident.get(key), 1000.0)
         if number is not None:
             out[key] = number
