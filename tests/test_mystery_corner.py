@@ -491,6 +491,82 @@ def test_mystery_corner_zero_votes_falls_back_to_the_seeded_detective(tmp_path, 
         expected.append(mystery_case.ai_detective_choice(
             case, "investigate", rng, exclude=expected))
     assert session["revealed_rooms"][:len(expected)] == expected
+    # 0票のソロ選択は粗い公開のみ（詳細解禁は投票が成立した対象だけ）
+    assert session.get("voted_rooms") in (None, [])
+    assert session.get("voted_suspects") in (None, [])
+    payload = read_payload(Path(g.state_dir) / PAYLOAD_FILENAME)
+    for entry in payload["case"]["rooms"]:
+        assert "clue_kind" not in entry
+    for entry in payload["case"]["suspects"]:
+        assert "alibi_time" not in entry
+
+
+def test_mystery_corner_voted_choices_unlock_their_detail(tmp_path, quiet_narration):
+    """投票が成立した対象だけ詳細（証拠分類・記録時刻・証言時刻・裏付け）を
+    解禁する。選ばれなかった公開対象は粗いまま — 参加すると自分の選択の
+    情報が深くなる投票インセンティブ。
+    """
+    g, now, _factory, store, switch = _setup(tmp_path, duration=30)
+    poll = FakePollClient(votes=[5, 1, 0, 0])
+
+    def sleep(seconds):
+        now[0] += seconds
+
+    adapter = _adapter(g, _corner(duration=30), switch, now, sleep, poll_factory=poll)
+    assert adapter.manager.run_rotation(str(uuid.uuid4())) == "completed"
+
+    state = json.loads(adapter.state_path.read_text())
+    session = state["session"]
+    case = mystery_case.generate(session["seed"])
+    # votes=[5,1,0,0] → 全4回とも index 0 が勝者 = 各ラウンドの先頭の未探索対象
+    investigate = mystery_case.poll_actions(case, "investigate")
+    interrogate = mystery_case.poll_actions(case, "interrogate")
+    assert session["voted_rooms"] == [investigate[0][0], investigate[1][0]]
+    assert session["voted_suspects"] == [int(interrogate[0][0]),
+                                       int(interrogate[1][0])]
+
+    published_corr = {
+        i for clue in case.clues
+        if clue.kind == "corroboration"
+        and clue.room_id in session["revealed_rooms"]
+        for i in clue.suspects
+    }
+    payload = read_payload(Path(g.state_dir) / PAYLOAD_FILENAME)
+    for entry in payload["case"]["rooms"]:
+        if entry["id"] in session["voted_rooms"]:
+            assert entry.get("clue_kind") in mystery_case.CLUE_KIND_LABELS.values()
+        else:
+            assert "clue_kind" not in entry
+            assert "clue_time" not in entry
+    for entry in payload["case"]["suspects"]:
+        if entry["index"] in session["voted_suspects"]:
+            assert entry.get("alibi_time") == case.alibi_time_of(entry["index"])
+            if published_corr:
+                assert entry["corroborated"] == (entry["index"] in published_corr)
+            else:
+                assert "corroborated" not in entry
+        else:
+            assert "alibi_time" not in entry
+            assert "corroborated" not in entry
+            assert "sighting_names" not in entry
+
+    # ナレーションの overlay にも同じ詳細が載る（ボードだけの差にならない）。
+    # interrogate 時点の公開部屋は investigate の2室だけ（dossier 完成は
+    # その後）— 裏付け断言はその時点の集合で別途計算する。
+    interrogates = [item["overlay"] for item in quiet_narration
+                    if item["kind"] == "interrogate"]
+    assert len(interrogates) == 2
+    assert all("証言時刻:" in text for text in interrogates)
+    interrogate_corr = {
+        i for clue in case.clues
+        if clue.kind == "corroboration"
+        and clue.room_id in session["voted_rooms"]
+        for i in clue.suspects
+    }
+    if interrogate_corr:
+        assert all("アリバイ裏付け:" in text for text in interrogates)
+    else:
+        assert all("アリバイ裏付け:" not in text for text in interrogates)
 
 
 def test_mystery_corner_settles_a_contested_prediction_with_the_engine_answer(

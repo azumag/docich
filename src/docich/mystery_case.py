@@ -1576,15 +1576,50 @@ def verify_reveal(revealed: dict, case: Case) -> bool:
     return all(revealed.get(key) == expected[key] for key in REVEAL_KEYS)
 
 
+#: clue.kind → 配信向けの証拠分類ラベル。投票で選ばれた調査だけが載せる
+#: 詳細（アンケート参加の報酬: 選んだ対象の情報が深くなる）。
+CLUE_KIND_LABELS = {
+    "scene": "現場の状況",
+    "time_truth": "記録上の矛盾手がかり",
+    "corroboration": "在廊・点呼記録",
+    "scene_secret": "押収された細部",
+    "decoy_trace": "残置物",
+    "frame_link": "関係性メモ",
+    "factor_a": "条件証拠A",
+    "factor_b": "条件証拠B",
+    "motive": "動機の品",
+    "flavour": "所見",
+}
+
+
 def public_board(case: Case, *, revealed_rooms: tuple[str, ...] = (),
-                 revealed_suspects: tuple[int, ...] = (), revealed: dict | None = None) -> dict:
-    """The bounded broadcast payload: everything except the hidden truth."""
+                 revealed_suspects: tuple[int, ...] = (), revealed: dict | None = None,
+                 detail_rooms: tuple[str, ...] = (),
+                 detail_suspects: tuple[int, ...] = ()) -> dict:
+    """The bounded broadcast payload: everything except the hidden truth.
+
+    ``detail_rooms`` / ``detail_suspects`` は投票で選ばれた調査対象。
+    選ばれた対象には証拠分類・記録時刻・精密証言時刻・裏付け状況などの
+    詳細を載せる（選ばれなかった対象は従来どおり粗い公開のみ）。
+    裏付けは公開済み部屋の記録だけから計算し、未調査の証拠は漏らさない。
+    """
+    detail_rooms = set(detail_rooms)
+    detail_suspects = set(detail_suspects)
+    corroborated = set()
+    for clue in case.clues:
+        if clue.room_id in revealed_rooms and clue.kind == "corroboration":
+            corroborated.update(clue.suspects)
+
     rooms_state = []
     for room in case.rooms:
         entry = {"id": room.id, "name": room.name, "searched": room.id in revealed_rooms}
         if room.id in revealed_rooms:
             clue = clue_for_room(case, room.id)
             entry["clue"] = clue.text if clue is not None else None
+            if clue is not None and room.id in detail_rooms:
+                entry["clue_kind"] = CLUE_KIND_LABELS.get(clue.kind, "所見")
+                if clue.time_label:
+                    entry["clue_time"] = clue.time_label
         rooms_state.append(entry)
 
     suspects_state = []
@@ -1597,6 +1632,17 @@ def public_board(case: Case, *, revealed_rooms: tuple[str, ...] = (),
             sighting = case.sighting_of(index)
             if sighting is not None:
                 entry["sighting"] = sighting.text
+            if index in detail_suspects:
+                entry["alibi_time"] = case.alibi_time_of(index)
+                if corroborated:
+                    # 裏付け記録が一件でも公開済みのときだけ出す（記録ゼロで
+                    # 全員「未確認」だと、まだ判定不能なのに否の印象を与える）。
+                    entry["corroborated"] = index in corroborated
+                if sighting is not None and sighting.suspects:
+                    names = [case.suspects[i].name for i in sighting.suspects
+                             if 0 <= i < len(case.suspects)]
+                    if names:
+                        entry["sighting_names"] = names
         suspects_state.append(entry)
 
     board = {

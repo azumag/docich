@@ -33,6 +33,7 @@ from docich.mystery_case import (
     CaseError,
     COMMITMENT_PREFIX,
     ai_detective_choice,
+    clue_for_room,
     commitment,
     contradicted_suspects,
     generate,
@@ -43,6 +44,7 @@ from docich.mystery_case import (
     reveal,
     solve,
     verify_reveal,
+    CLUE_KIND_LABELS,
     _textual_contradicted,
 )
 
@@ -400,6 +402,105 @@ def test_public_board_hides_the_truth_until_the_reveal():
     assert final["reveal"]["pattern"] in PATTERN_LABELS.values()
     with pytest.raises(CaseError):
         public_board(case, revealed={**published, "culprit": {"name": "someone", "role": "x"}})
+
+
+def test_public_board_detail_follows_the_voted_targets():
+    """投票で選ばれた対象だけ詳細（証拠分類・時刻・裏付け）を解禁する。
+
+    アンケート参加の報酬: 選んだ調査・尋問の情報が深くなる。選ばれない
+    対象は従来どおり粗い公開のみ。
+    """
+    case = generate(99)
+    room = case.rooms[0]
+    board = public_board(
+        case,
+        revealed_rooms=(room.id,),
+        revealed_suspects=(0,),
+        detail_rooms=(room.id,),
+        detail_suspects=(0,),
+    )
+    room_entry = board["rooms"][0]
+    clue = clue_for_room(case, room.id)
+    if clue is not None:
+        assert room_entry["clue_kind"] in CLUE_KIND_LABELS.values()
+        if clue.time_label:
+            assert room_entry["clue_time"] == clue.time_label
+        else:
+            assert "clue_time" not in room_entry
+    suspect_entry = board["suspects"][0]
+    assert suspect_entry["alibi_time"] == case.alibi_time_of(0)
+    published_corr = {
+        i for clue in case.clues
+        if clue.kind == "corroboration" and clue.room_id == room.id
+        for i in clue.suspects
+    }
+    if published_corr:
+        assert suspect_entry["corroborated"] == (0 in published_corr)
+    else:
+        # 裏付け記録が一つも公開されていない間はキー自体を出さない
+        assert "corroborated" not in suspect_entry
+    sighting = case.sighting_of(0)
+    if sighting is not None and sighting.suspects:
+        assert suspect_entry["sighting_names"]
+
+    # 選ばれていない対象は粗い公開のまま（詳細キーなし）
+    plain = public_board(
+        case, revealed_rooms=(room.id,), revealed_suspects=(0,))
+    assert "clue_kind" not in plain["rooms"][0]
+    assert "clue_time" not in plain["rooms"][0]
+    assert "alibi_time" not in plain["suspects"][0]
+    assert "corroborated" not in plain["suspects"][0]
+    assert "sighting_names" not in plain["suspects"][0]
+
+    # 未公開の対象へ detail を指定しても詳細は出ず、生の suspects 構造も
+    # どのエントリにも現れない（frame_link/factor 系の漏えい防止）。
+    other_room = next(r for r in case.rooms if r.id != room.id)
+    hidden = public_board(
+        case,
+        revealed_rooms=(room.id,),
+        revealed_suspects=(0,),
+        detail_rooms=(other_room.id,),
+        detail_suspects=(1,),
+    )
+    assert "clue_kind" not in hidden["rooms"][1]
+    assert "clue_time" not in hidden["rooms"][1]
+    assert "alibi_time" not in hidden["suspects"][1]
+    assert "corroborated" not in hidden["suspects"][1]
+    assert "sighting_names" not in hidden["suspects"][1]
+    for entry in hidden["rooms"] + hidden["suspects"]:
+        assert "suspects" not in entry
+
+
+def test_public_board_corroboration_uses_only_published_rooms():
+    """裏付け状況は公開済み部屋の記録だけから計算する。
+
+    未調査の corroboration 記録があってもキー自体を出さない
+    （未公開証拠のリーク防止＋記録ゼロの一律「未確認」は誤認を招く）。
+    記録のある部屋を公開すると、記録に載るメンバーだけが裏付けありに
+    なり、載らないメンバーは「未確認」になる。
+    """
+    case = next(
+        generated for seed in range(64)
+        for generated in (generate(seed),)
+        if any(clue.kind == "corroboration" for clue in generated.clues))
+    corr_clue = next(clue for clue in case.clues
+                     if clue.kind == "corroboration")
+    member = corr_clue.suspects[0]
+    outsider = next(index for index in range(len(case.suspects))
+                    if index not in corr_clue.suspects)
+
+    hidden = public_board(case, revealed_suspects=(member,),
+                          detail_suspects=(member,))
+    assert "corroborated" not in hidden["suspects"][member]
+
+    shown = public_board(
+        case,
+        revealed_rooms=(corr_clue.room_id,),
+        revealed_suspects=(member, outsider),
+        detail_suspects=(member, outsider),
+    )
+    assert shown["suspects"][member]["corroborated"] is True
+    assert shown["suspects"][outsider]["corroborated"] is False
 
 
 def test_ai_detective_choice_is_seeded_and_bounded():
