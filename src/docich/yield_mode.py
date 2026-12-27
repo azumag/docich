@@ -22,11 +22,15 @@ drain スキップ配線）は別レイヤーで行い、このモジュール�
 
 pip_mode の 2 系統契約（ADR 0009 §5.4 / 段階 3）:
 
-- 共通オーバーレイ可視系のコーナー（adapter が game/text_game/nethack の
-  ゲーム矩形系）でのみ ``pip_mode = show`` + ``pip_rect`` が許可される。
-- 1280x720 フルスクリーン系（weather・jiji-news 等の view コーナー）は
+- 共通オーバーレイ可視系のコーナー（adapter が game/text_game/nethack/
+  meriken/soren91 のゲーム矩形系）でのみ ``pip_mode = show`` + ``pip_rect``
+  が許可される。
+- 1280x720 フルスクリーン系（weather 等の view コーナー）は
   共通オーバーレイが全面で覆われるため PiP の配置先が存在せず、
   ``show`` を設定しても hidden へ縮退する（fail-closed。yield 自体は行う）。
+  例外は ``FULLSCREEN_PIP_ADAPTERS`` — view 側に PiP 予約枠を持つ
+  adapter（jiji_news の右上端 256x144@(992,16)）で、予約枠に一致する
+  明示 ``pip_rect`` のみ受理する。
 - adapter が不明（catalog から引けない）なら show は成立させない。
   「分からないものは表示しない」が配置事故の最も安全な側だからである。
 """
@@ -91,8 +95,9 @@ DEFAULT_CORNER_ALLOWLIST: Mapping[str, object] = {
     "hanjuku-hero": {"pip_mode": "show", "pip_rect": "default"},  # family: original-only
     "hanjuku-speedrun": "show",
     "meriken": {"pip_mode": "show", "pip_rect": "default"},
-    # 旧来のコーナー識別名（soren91_corner.json の fixed identity）でも
-    # 同じ挙動にするため併記する。
+    # soren91_corner.json の fixed identity ("meriken", "soren91") の
+    # ゲーム名側。pending corner が game 名で来る経路でも同じ挙動にするため
+    # 併記する。
     "soren91": {"pip_mode": "show", "pip_rect": "default"},
     # フルスクリーン view 系だが右上端に PiP 予約枠を持つ（owner 指示
     # 2026-12-27）。jiji_news_view が右上 x>=744,y<=120（stage 座標）を

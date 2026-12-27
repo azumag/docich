@@ -71,8 +71,9 @@ def activate_yield(corner: str, *, ttl_s: int = DEFAULT_ACTIVATE_TTL_S,
     game はコーナー id と切替 target がずれるコーナー（meriken -> soren91）
     の drain/stop スキップ照合用に control script 第6引数へ渡す。位置引数の
     ため、game を渡すときは pip_mode/pip_rect を明示値（hidden/""）で埋める。
-    旧 control script は第6引数を無視して game キーを残さないだけで、
-    activate 自体は成功する（安全側に倒れる）。
+    旧 control script は第6引数を無視して game キーを残さず、activate 自体は
+    成功する。その混在期の欠損は reconcile 側が set_yield_state_game で
+    軽量に補正する（毎 tick activate し直さない）。
     """
     if not isinstance(corner, str) or not corner:
         return YieldDriveResult(ok=False, action="activate", detail="corner empty")
@@ -112,8 +113,13 @@ def renew_yield(corner: str, *, ttl_s: int = DEFAULT_ACTIVATE_TTL_S,
     return _extend_active_yield_state(corner, int(ttl_s), control_script)
 
 
-def _extend_active_yield_state(corner: str, ttl_s: int,
-                               script: str) -> YieldDriveResult:
+def _active_state_update(corner: str, script: str, action: str,
+                         mutate) -> YieldDriveResult:
+    """active yield state を lockfile 直列化で読み・検証・原子的に書き戻す。
+
+    ``mutate`` は検証済みの state dict を受け取り、書き戻す場合は変更して
+    ``(True, detail)``、書き戻さない場合は ``(False, detail)`` を返す。
+    """
     # docich#7599: 未設定時の既定は read_yield_state() と同じく script 基準ではなく
     # 本番配置基準の絶対パス。相対指定だけ script の隣へ解決する。
     path = Path(
@@ -131,25 +137,27 @@ def _extend_active_yield_state(corner: str, ttl_s: int,
     try:
         lock_fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
     except OSError:
-        return YieldDriveResult(ok=False, action="renew", detail="state lock unavailable")
+        return YieldDriveResult(ok=False, action=action, detail="state lock unavailable")
     try:
         fcntl.flock(lock_fd, fcntl.LOCK_EX)
         try:
             state = json.loads(path.read_text(encoding="utf-8"))
         except Exception:
-            return YieldDriveResult(ok=False, action="renew", detail="state unavailable")
+            return YieldDriveResult(ok=False, action=action, detail="state unavailable")
         if (not isinstance(state, dict)
                 or state.get("active") is not True
                 or state.get("corner") != corner):
-            return YieldDriveResult(ok=False, action="renew", detail="state mismatch")
+            return YieldDriveResult(ok=False, action=action, detail="state mismatch")
         # read_yield_state() と同じ fail-closed 検証: 既存 expires_at が
         # 欠損・非数値・非有限・非正・期限切れなら、activate の副作用を飛ばした
         # 蘇生を拒否する。
         expires = state.get("expires_at")
         if (type(expires) not in (int, float) or not math.isfinite(expires)
                 or expires <= 0 or time.time() > expires):
-            return YieldDriveResult(ok=False, action="renew", detail="state expired")
-        state["expires_at"] = int(time.time()) + ttl_s
+            return YieldDriveResult(ok=False, action=action, detail="state expired")
+        should_write, detail = mutate(state)
+        if not should_write:
+            return YieldDriveResult(ok=True, action=action, detail=detail)
         try:
             fd, temporary = tempfile.mkstemp(
                 prefix=path.name, dir=str(path.parent),
@@ -164,14 +172,45 @@ def _extend_active_yield_state(corner: str, ttl_s: int,
                 except FileNotFoundError:
                     pass
         except OSError:
-            return YieldDriveResult(ok=False, action="renew", detail="state write failed")
-        return YieldDriveResult(ok=True, action="renew", detail="ttl extended")
+            return YieldDriveResult(ok=False, action=action, detail="state write failed")
+        return YieldDriveResult(ok=True, action=action, detail=detail)
     finally:
         try:
             fcntl.flock(lock_fd, fcntl.LOCK_UN)
         except OSError:
             pass
         os.close(lock_fd)
+
+
+def _extend_active_yield_state(corner: str, ttl_s: int,
+                               script: str) -> YieldDriveResult:
+    def mutate(state: dict):
+        state["expires_at"] = int(time.time()) + ttl_s
+        return True, "ttl extended"
+
+    return _active_state_update(corner, script, "renew", mutate)
+
+
+def set_yield_state_game(corner: str, game: str, *,
+                         script: str | None = None) -> YieldDriveResult:
+    """active yield 状態の ``game`` キーだけを原子的に補正する。
+
+    control script を経由しないため Twitch 予想キャンセルや
+    ``pip_control.mjs ensure`` が走らない。旧 control script が ``game``
+    キーを残さない状態（ローリングデプロイの混在）や、recovery が書いた
+    欠損を毎 tick の activate なしに直すための軽量パス。
+    """
+    if not isinstance(game, str) or not game:
+        return YieldDriveResult(ok=False, action="patch", detail="game empty")
+
+    def mutate(state: dict):
+        if state.get("game") == game:
+            return False, "game already set"
+        state["game"] = game
+        return True, "game patched"
+
+    return _active_state_update(
+        corner, script or DEFAULT_CONTROL_SCRIPT, "patch", mutate)
 
 
 def yield_renewal_due(state: dict, *, ttl_s: int = DEFAULT_ACTIVATE_TTL_S,

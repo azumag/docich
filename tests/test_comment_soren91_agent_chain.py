@@ -120,10 +120,70 @@ class CommentReplyAgentChainTest(unittest.TestCase):
 
     def test_generation_site_skips_global_peak_reorder_for_soren91(self):
         # 呼び出し側で soren91 へ全体並べ替えしないことを構造的に確認する。
+        # soren91 は else 側に進まず、全体並べ替えは非 soren91 のみ。
         text = SCRIPT.read_text(encoding="utf-8")
         self.assertIn(
-            'if [ "$_comment_mode_generated" != "soren91" ]; then\n'
-            '\t\t\tcomment_agent_list=$(_peak_priority_agent_list "$comment_agent_list")',
+            'if [ "$_comment_mode_generated" = "soren91" ]; then',
+            text,
+        )
+        self.assertIn(
+            'else\n\t\t\tcomment_agent_list=$(_peak_priority_agent_list "$comment_agent_list")',
+            text,
+        )
+
+    def test_soren91_peak_note_compares_against_no_peak_chain(self):
+        # soren91 の peak=1 マーカーは no_peak 変種との差分で立つ。
+        # 並べ替えが変化しない設定では no_peak と一致する。
+        result = self.run_bash(
+            f'{self._PEAK_STUB}; '
+            '_comment_reply_agent_list soren91 no_peak',
+            {
+                "COMMENT_SOREN91_AGENT": "amd:X",
+                "COMMENT_SOREN91_FALLBACK": "spark:Y",
+                "COMMENT_AGENTS": "ember:Z,deepseek:W",
+                "PEAK_HOURS_AGENT_PREFERENCE": "ember:Z,amd:X",
+            })
+        self.assertEqual(result.returncode, 0, result.stderr)
+        # no_peak ではピーク並べ替えが効かず宣言順のまま。
+        self.assertEqual(
+            result.stdout.strip(), "amd:X,spark:Y,ember:Z,deepseek:W")
+
+    def test_soren91_peak_note_differs_when_reorder_changes_dedicated(self):
+        # 専用チェーン内の並べ替えが実際に順序を変えると peak 差分が現れる。
+        peaked = self.run_bash(
+            f'{self._PEAK_STUB}; _comment_reply_agent_list soren91',
+            {
+                "COMMENT_SOREN91_AGENT": "spark:Y",
+                "COMMENT_SOREN91_FALLBACK": "amd:X",
+                "COMMENT_AGENTS": "deepseek:W",
+                "PEAK_HOURS_AGENT_PREFERENCE": "amd:X",
+            })
+        no_peak = self.run_bash(
+            f'{self._PEAK_STUB}; _comment_reply_agent_list soren91 no_peak',
+            {
+                "COMMENT_SOREN91_AGENT": "spark:Y",
+                "COMMENT_SOREN91_FALLBACK": "amd:X",
+                "COMMENT_AGENTS": "deepseek:W",
+                "PEAK_HOURS_AGENT_PREFERENCE": "amd:X",
+            })
+        self.assertEqual(peaked.returncode, 0, peaked.stderr)
+        self.assertEqual(no_peak.returncode, 0, no_peak.stderr)
+        self.assertEqual(peaked.stdout.strip(), "amd:X,spark:Y,deepseek:W")
+        self.assertEqual(no_peak.stdout.strip(), "spark:Y,amd:X,deepseek:W")
+        self.assertNotEqual(peaked.stdout.strip(), no_peak.stdout.strip())
+
+    def test_translation_falls_back_to_reply_chain_unreordered(self):
+        # COMMENT_TRANSLATION_AGENTS 未設定時は返信チェーンをそのまま使い、
+        # 翻訳側で全体並べ替えしないことを構造的に確認する。
+        text = SCRIPT.read_text(encoding="utf-8")
+        self.assertIn('translation_agents="$comment_agent_list"', text)
+
+    def test_non_soren91_still_reorders_globally_at_generation_site(self):
+        # 非 soren91 では従来どおり全体並べ替えが適用されることを確認する
+        # （soren91 のガードで他モードが壊れていないこと）。
+        text = SCRIPT.read_text(encoding="utf-8")
+        self.assertIn(
+            'else\n\t\t\tcomment_agent_list=$(_peak_priority_agent_list "$comment_agent_list")',
             text,
         )
 

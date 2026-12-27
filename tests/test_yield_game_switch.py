@@ -308,6 +308,15 @@ class TestYieldSkipHelper:
         old_active = {"game": "sorengame", "generation": 1}
         assert GameSwitchCoordinator._yield_skip_for_old_active(old_active, "soren91") is True
 
+    def test_empty_target_never_skips_via_empty_game_key(self, tmp_path, monkeypatch):
+        """破損 state で game:"" が残っていても、空 target に一致してスキップしない。"""
+        state_file = _write_yield_state(
+            tmp_path, active=True, corner="weather", game="")
+        monkeypatch.setenv("BROADCAST_YIELD_STATE_FILE", state_file)
+        monkeypatch.setenv("SOREN_YIELD_MODE_ENABLED", "1")
+        old_active = {"game": "sorengame", "generation": 1}
+        assert GameSwitchCoordinator._yield_skip_for_old_active(old_active, "") is False
+
     def test_env_disabled_does_not_skip(self, tmp_path, monkeypatch):
         """#7525: SOREN_YIELD_MODE_ENABLED 無効化後はスキップが効き続けない。
 

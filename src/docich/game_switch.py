@@ -4912,9 +4912,9 @@ class GameSwitchCoordinator:
             # 照合する（旧 control script が game を残さない場合は corner 一致
             # のみに倒れる安全側）。
             game = state.get("game")
-            if not isinstance(target, str) or (
-                corner != target and game != target
-            ):
+            if (not isinstance(target, str) or not target
+                    or (corner != target
+                        and not (isinstance(game, str) and game == target))):
                 return False
             return True
         except Exception:

@@ -120,6 +120,18 @@ class BroadcastYieldControlTests(unittest.TestCase):
         self.assertEqual(self.run_control("deactivate").returncode, 0)
         self.assertFalse(self.state_path().exists())
 
+    def test_renew_preserves_game_key(self):
+        # renew は state 全体を保持して expires_at だけ更新するため、
+        # activate で記録した game キーが落ちないこと（drain スキップ照合用）。
+        result = self.run_control(
+            "activate", "meriken", "60", "show", "256x144@(992,560)", "soren91")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        result = self.run_control("renew", "meriken", "3600")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        state = self.read_state()
+        self.assertEqual(state["game"], "soren91")
+        self.assertEqual(state["pip_rect"], "256x144@(992,560)")
+
     def test_renew_extends_only_matching_unexpired_state(self):
         result = self.run_control("activate", "weather", "60")
         self.assertEqual(result.returncode, 0, result.stderr)

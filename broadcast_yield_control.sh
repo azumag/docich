@@ -236,7 +236,7 @@ status)
 	fi
 	;;
 *)
-	echo "Usage: $0 activate <corner> [ttl_sec] [pip_mode] [pip_rect] | renew <corner> [ttl_sec] | deactivate | status" >&2
+	echo "Usage: $0 activate <corner> [ttl_sec] [pip_mode] [pip_rect] [game] | renew <corner> [ttl_sec] | deactivate | status" >&2
 	exit 2
 	;;
 esac

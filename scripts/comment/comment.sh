@@ -132,14 +132,16 @@ _comment_merge_agent_chains() {
 # 結合後のリスト全体へ適用すると、通常チェーンの候補が専用フォールバックを
 # 追い越して先に返信してしまう。
 _comment_reply_agent_list() {
-	local mode="${1:-}" list=""
+	# 第2引数 "no_peak" はピーク帯並べ替えをスキップする（観測用の
+	# 未並べ替え比較に使う）。
+	local mode="${1:-}" peak_opt="${2:-}" list=""
 	if [ "$mode" = "soren91" ]; then
 		list="${COMMENT_SOREN91_AGENT:-amd:DeepSeek-V4.1-Flash}"
 		if [ -n "${COMMENT_SOREN91_FALLBACK:-}" ] && [ "$COMMENT_SOREN91_FALLBACK" != "$list" ]; then
 			list="${list},${COMMENT_SOREN91_FALLBACK}"
 		fi
 		local tail="${COMMENT_AGENTS:-amd:DeepSeek-V4.1-Flash}"
-		if declare -F _peak_priority_agent_list >/dev/null 2>&1; then
+		if [ "$peak_opt" != "no_peak" ] && declare -F _peak_priority_agent_list >/dev/null 2>&1; then
 			list=$(_peak_priority_agent_list "$list")
 			tail=$(_peak_priority_agent_list "$tail")
 		fi
@@ -4687,7 +4689,13 @@ PY
 		# 追い越してしまう。
 		local comment_agent_list_before="$comment_agent_list"
 		local comment_peak_note=""
-		if [ "$_comment_mode_generated" != "soren91" ]; then
+		if [ "$_comment_mode_generated" = "soren91" ]; then
+			# soren91 の並べ替えは _comment_reply_agent_list 内で適用済み。
+			# 未並べ替えのチェーンと比べて peak=1 マーカーを維持する。
+			local comment_agent_list_nopeak
+			comment_agent_list_nopeak=$(_comment_reply_agent_list "$_comment_mode_generated" no_peak)
+			comment_agent_list_before="$comment_agent_list_nopeak"
+		else
 			comment_agent_list=$(_peak_priority_agent_list "$comment_agent_list")
 		fi
 		if [ "$comment_agent_list" != "$comment_agent_list_before" ]; then

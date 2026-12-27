@@ -43,6 +43,8 @@ class RecoverSorenYieldTests(unittest.TestCase):
             "    value = {'active': True, 'corner': sys.argv[2], 'expires_at': 9999999999}\n"
             "    if len(sys.argv) > 5 and sys.argv[4] == 'show' and sys.argv[5]:\n"
             "        value.update(pip_mode='show', pip_rect=sys.argv[5])\n"
+            "    if len(sys.argv) > 6 and sys.argv[6]:\n"
+            "        value['game'] = sys.argv[6]\n"
             "    open(path, 'w').write(json.dumps(value))\n"
             "elif sys.argv[1] == 'deactivate':\n"
             "    try: os.unlink(path)\n"
@@ -138,6 +140,64 @@ class RecoverSorenYieldTests(unittest.TestCase):
             self.assertEqual(value["corner"], "text-game")
             self.assertEqual(value["pip_mode"], "show")
             self.assertEqual(value["pip_rect"], "144x81@(808,635)")
+
+    def test_meriken_records_game_key_for_drain_skip(self):
+        # コーナー id と切替 target がずれるコーナー（meriken -> soren91）は
+        # game キーが drain/stop スキップ照合に必須。activate へ第6引数で
+        # spec.game が渡され、state に game が記録されること。
+        with tempfile.TemporaryDirectory() as tmp:
+            env = {
+                "SOREN_YIELD_MODE_ENABLED": "1",
+                "SOREN_YIELD_CORNER_ALLOWLIST": json.dumps({
+                    "meriken": {"pip_mode": "show", "pip_rect": "default"},
+                }),
+            }
+            recovery, _soren, _state, _lifecycle, yield_file = self._fixture(
+                tmp, game="soren91", env=env)
+            config = _soren.parent / "docich/config/docich.soren-live.toml"
+            config.write_text(
+                '[corner_rotation]\nenabled=true\n'
+                'corners=[{id="meriken",adapter="meriken",game="soren91"}]\n',
+                encoding="utf-8",
+            )
+
+            result = recovery.run()
+
+            self.assertEqual(result["status"], "completed")
+            value = json.loads(yield_file.read_text(encoding="utf-8"))
+            self.assertEqual(value["corner"], "meriken")
+            self.assertEqual(value["game"], "soren91")
+            self.assertEqual(value["pip_mode"], "show")
+            self.assertEqual(value["pip_rect"], "256x144@(992,560)")
+
+    def test_meriken_reactivates_when_game_key_missing(self):
+        # 旧 control script が残した game 無し state（game != corner なので
+        # corner 一致だけでは照合できない）は張り直して game を記録する。
+        with tempfile.TemporaryDirectory() as tmp:
+            env = {
+                "SOREN_YIELD_MODE_ENABLED": "1",
+                "SOREN_YIELD_CORNER_ALLOWLIST": json.dumps({
+                    "meriken": {"pip_mode": "show", "pip_rect": "default"},
+                }),
+            }
+            recovery, _soren, _state, _lifecycle, yield_file = self._fixture(
+                tmp, game="soren91", env=env)
+            config = _soren.parent / "docich/config/docich.soren-live.toml"
+            config.write_text(
+                '[corner_rotation]\nenabled=true\n'
+                'corners=[{id="meriken",adapter="meriken",game="soren91"}]\n',
+                encoding="utf-8",
+            )
+            yield_file.write_text(json.dumps({
+                "active": True, "corner": "meriken", "expires_at": 9999999999,
+                "pip_mode": "show", "pip_rect": "256x144@(992,560)",
+            }), encoding="utf-8")
+
+            result = recovery.run()
+
+            self.assertEqual(result["status"], "completed")
+            value = json.loads(yield_file.read_text(encoding="utf-8"))
+            self.assertEqual(value["game"], "soren91")
 
     def test_non_overlay_adapter_degrades_show_to_hidden(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -445,11 +445,13 @@ class TestPipModeValidation(unittest.TestCase):
         self.assertIsNone(decision.pip_rect)
 
     def test_legacy_decisions_never_carry_rect(self):
+        # allowlist 外コーナーの legacy 判定には pip_rect を載せない。
+        # soren91 のコーナー id は meriken（game 名 soren91 ではない）。
         config = YieldConfig(enabled=True, allowlist={
             "hanjuku-hero": {"pip_mode": "show", "pip_rect": "320x180@(960,540)"},
         })
         self.assertIsNone(decide_corner_yield("other", config, adapter="game").pip_rect)
-        self.assertIsNone(decide_corner_yield("soren91", config, adapter="meriken").pip_rect)
+        self.assertIsNone(decide_corner_yield("meriken", config, adapter="meriken").pip_rect)
 
     def test_env_object_form_roundtrips(self):
         config = YieldConfig.from_env({
@@ -852,6 +854,38 @@ class TestRotationReconcilePip(unittest.TestCase):
         self.assertEqual(state.get("game"), "soren91")
         self.assertEqual(state.get("pip_mode"), "show")
         self.assertEqual(state.get("pip_rect"), "256x144@(992,560)")
+
+    def test_missing_game_key_is_patched_without_activate(self):
+        # 旧 control script が残した game 無し state（ローリングデプロイ混在）
+        # でも毎 tick activate せず、game キーだけを状態へ補正する。
+        # sentinel が残れば activate（state 全書き換え）ではなく補正経路と分かる。
+        from types import SimpleNamespace
+        catalog = [SimpleNamespace(id="meriken", adapter="meriken", game="soren91")]
+        env = self._enabled_env({})
+        Path(self.state_file).write_text(json.dumps({
+            "active": True, "corner": "meriken", "pip_mode": "show",
+            "pip_rect": "256x144@(992,560)", "expires_at": 9999999999,
+            "sentinel": "keep-me",
+        }), encoding="utf-8")
+        self._reconcile({"pending": {"corner": "meriken"}}, env, catalog=catalog)
+        state = self._state()
+        self.assertEqual(state.get("game"), "soren91")
+        self.assertEqual(state.get("sentinel"), "keep-me")
+
+    def test_stale_game_key_is_patched_without_activate(self):
+        # 記録済みの game がずれている場合も activate せず補正する。
+        from types import SimpleNamespace
+        catalog = [SimpleNamespace(id="meriken", adapter="meriken", game="soren91")]
+        env = self._enabled_env({})
+        Path(self.state_file).write_text(json.dumps({
+            "active": True, "corner": "meriken", "pip_mode": "show",
+            "pip_rect": "256x144@(992,560)", "expires_at": 9999999999,
+            "game": "jiji-news-view", "sentinel": "keep-me",
+        }), encoding="utf-8")
+        self._reconcile({"pending": {"corner": "meriken"}}, env, catalog=catalog)
+        state = self._state()
+        self.assertEqual(state.get("game"), "soren91")
+        self.assertEqual(state.get("sentinel"), "keep-me")
 
     def test_fullscreen_corner_show_degrades_and_state_has_no_pip(self):
         env = self._enabled_env({"weather": "show"})
