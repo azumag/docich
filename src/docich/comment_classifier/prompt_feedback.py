@@ -37,6 +37,11 @@ PROMPT_CHANGE_REQUEST = re.compile(
     re.IGNORECASE,
 )
 _ACTION_IN_TEXT = re.compile(_PROMPT_CHANGE_ACTION, re.IGNORECASE)
+_PROMPT_KEEP_UNCHANGED = re.compile(
+    r"プロンプト[^\n。]{0,30}"
+    r"(?:そのまま|このまま|今のまま|変えず|変更せず|更新せず|いじらず|触らず|いじらない|触らない)",
+    re.IGNORECASE,
+)
 _QUOTED_PROMPT_PAYLOAD = re.compile(
     r"(?:(?:定型文|文言|返答例|テンプレート)として)?"
     r"(?:「[^」\n]{0,120}」|『[^』\n]{0,120}』)と"
@@ -141,6 +146,8 @@ def is_prompt_change_request(text: str) -> bool:
     # verb and prompt object remain outside the quoted span.
     unquoted = _strip_nonobject_quotes(text)
     for clause in _clauses(unquoted):
+        if _PROMPT_KEEP_UNCHANGED.search(clause):
+            continue
         if not PROMPT_CHANGE_REQUEST.search(clause):
             continue
         if (_QUESTION.search(clause)
