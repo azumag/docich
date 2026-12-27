@@ -151,7 +151,10 @@ def test_recovery_waits_for_the_kit_but_still_opens_with_the_remainder():
     screen = parse(month_canvas(214, on='たまごのかいふく'))
     assert month_flow._month_extra(screen, mem, shop) is None
     assert not _flow(mem).get('month_sub')
-    shop.update(soldiers_done=True, merchant_done=True)
+    # Bought out: the list is empty, and nothing has marked the merchant done yet.
+    shop.update(items=[], soldiers_done=True)
+    mem['card_stock'] = {card: 24 for row in RULES[1] + RULES[2]
+                         for card, _count in row.get('set', {}).get('month', {}).get('cards', ())}
     assert month_flow._month_extra(screen, mem, shop) == [month_flow.pad('a')]
     assert _flow(mem)['month_sub']['kind'] == 'egg'
 

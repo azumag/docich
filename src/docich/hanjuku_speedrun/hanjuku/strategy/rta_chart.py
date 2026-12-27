@@ -385,6 +385,25 @@ def known_generals(mem) -> int:
     return len((names | set(marches(mem))) - set(world.get('general_location_unknown') or ()))
 
 
+def next_kit_cost(mem) -> int:
+    """What the cards the chart still wants will cost: this chapter's and the next's.
+
+    A card the shop did not sell this month is still wanted. The next chapter's
+    first visit may come before any income (g1906 1-7, 2026-12-28: 150G for 164G).
+    """
+    from docich.hanjuku_speedrun.hanjuku.strategy.economy import KNOWN_PRICES
+    chapter, stock, cost = mem.get('chapter') or 0, _stock(mem), 0
+    later = next((rule['set']['month'] for rule in rules(chapter + 1)
+                  if 'month' in rule.get('set', {})), None)
+    for want in (param(mem, 'month'), later):
+        totals = {}
+        for card, count in (want or {}).get('cards', ()):
+            totals[card] = max(count, totals.get(card, 0))
+        cost += sum(max(0, count - max(0, stock.get(card) or 0)) * KNOWN_PRICES[card]
+                    for card, count in totals.items())
+    return cost
+
+
 def month_plan(mem, key, gold):
     """The month's shopping when a rule states it, else None."""
     want = param(mem, 'month')
