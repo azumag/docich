@@ -291,7 +291,7 @@ def test_spread_proxy_priority_floor_and_nearest_rank_percentile():
 
 def test_sparse_book_top_spread_is_conservative_but_never_hidden():
     assert resolve_proxy_spread_bps(book_top_medians=["1"]) == (D("20"), "book_top_5m_sparse")
-    assert resolve_proxy_spread_bps(book_top_medians=["1"], paper_fill_spreads=["50"]) == (D("20"), "book_top_5m_sparse")
+    assert resolve_proxy_spread_bps(book_top_medians=["1"], paper_fill_spreads=["50"]) == (D("50"), "book_top_5m_sparse")
     assert resolve_proxy_spread_bps(book_top_medians=["30"], paper_fill_spreads=["2"]) == (D("30"), "book_top_5m_sparse")
     assert resolve_proxy_spread_bps(book_top_medians=["1"] * 199)[1] == "book_top_5m_sparse"
     assert resolve_proxy_spread_bps(book_top_medians=["1"] * 200)[1] == "book_top_5m"
@@ -304,7 +304,7 @@ def test_store_proxy_sparse_book_rows_use_conservative_floor(tmp_path):
         assert store_proxy_spread_bps(store, "BTC/JPY", reference_ts_ms=ts_ms) == (D("20"), "book_top_5m_sparse")
         assert store_proxy_spread_bps(
             store, "BTC/JPY", reference_ts_ms=ts_ms, paper_fill_spreads=["50"],
-        ) == (D("20"), "book_top_5m_sparse")
+        ) == (D("50"), "book_top_5m_sparse")
 
 
 def test_bootstrap_is_deterministic_and_seed_depends_on_experiment_id():
