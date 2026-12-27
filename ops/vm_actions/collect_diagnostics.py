@@ -24954,12 +24954,14 @@ def _diagnostics_budget(payload):
     # until the envelope fits, so the collector never hands the gateway a
     # document it must reject. Each dropped section is marked, so the omission is
     # visible in the envelope instead of looking like absent data.
+    hard_section_dropped = False
     for key in _HARD_DROP_ORDER:
         if len(text.encode("utf-8")) <= HARD_JSON_BYTES:
             break
         if not isinstance(payload.get(key), dict):
             continue
         payload[key] = _section_omission_stub(key, payload[key])
+        hard_section_dropped = True
         text = _nethack_history_budget(payload)
     # Pathological fallback: a payload whose surviving sections are individually
     # small but numerous. Drop the remaining top-level sections largest-first,
@@ -24973,6 +24975,7 @@ def _diagnostics_budget(payload):
             if key in _HARD_KEEP or not isinstance(value, dict):
                 continue
             payload[key] = _section_omission_stub(key, value)
+            hard_section_dropped = True
             text = _nethack_history_budget(payload)
             if len(text.encode("utf-8")) <= HARD_JSON_BYTES:
                 break
@@ -24983,17 +24986,36 @@ def _diagnostics_budget(payload):
     text = _headroom_compact_budget(payload, text, trim_arrays=True,
                                              preserve_host_floor=not host_floor_fits)
     # #8446: a payload that had to shed must also land below the headroom alert.
-    if over_ceiling:
+    # The trigger is an actual whole-section drop in the hard-ceiling cascade
+    # above, not the stale pre-reduction latch: detail reduction alone can fit
+    # an envelope that never needed a drop, and shedding then would destroy
+    # evidence for no pressure (docich#8579).
+    if hard_section_dropped:
         def compact_bytes(value):
             return len(json.dumps(value, sort_keys=True, ensure_ascii=False,
                                   separators=(",", ":")).encode("utf-8"))
 
         excess = compact_bytes(payload) - SHED_TARGET_JSON_BYTES
-        for key, value in sorted(payload.items(),
-                                 key=lambda item: -compact_bytes(item[1])):
+        # Respect the hard drop order (host_metrics last) instead of pure
+        # size order; sections absent from the order -- notably
+        # hanjuku_tactical, whose reduced form is the live-status evidence --
+        # are only touched by the size-order fallback after every ordered
+        # section, and hanjuku_tactical not at all in this best-effort pass.
+        ordered_keys = [k for k in _HARD_DROP_ORDER
+                        if isinstance(payload.get(k), dict)]
+        fallback_keys = [k for k, v in sorted(
+            payload.items(), key=lambda item: -compact_bytes(item[1]))
+            if k not in _HARD_DROP_ORDER and k != "hanjuku_tactical"
+            and isinstance(v, dict)]
+        for key in ordered_keys + fallback_keys:
             if excess <= 0:
                 break
-            if key in _HARD_KEEP or not isinstance(value, dict):
+            if key in _HARD_KEEP:
+                continue
+            value = payload[key]
+            if not isinstance(value, dict):
+                continue
+            if value.get("status") == "output_omitted":
                 continue
             stub = _section_omission_stub(key, value)
             saved = compact_bytes(value) - compact_bytes(stub)
