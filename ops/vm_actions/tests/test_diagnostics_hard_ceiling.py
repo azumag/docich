@@ -214,6 +214,9 @@ class HardCeilingTests(unittest.TestCase):
         summary = {
             "required_down_categories": {"radio": 1},
             "required_stale_categories": {},
+            "unregistered_count": 1,
+            "unregistered_health": {"alive": 1, "paused": 0, "stale_only": 0, "unknown": 0},
+            "unregistered_flags": {"alive": 1, "stale": 0, "paused": 0},
         }
         payload = self._assert_bounded(production_scale_payload(
             workers=workers,

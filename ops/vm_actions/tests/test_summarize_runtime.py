@@ -74,6 +74,18 @@ class RuntimeSummaryTests(unittest.TestCase):
         self.assertNotIn("SECRET_VALUE", summary)
         self.assertNotIn("hidden-worker", summary)
 
+    def test_unregistered_count_survives_workers_section_omission(self):
+        data = {
+            "status": "warn",
+            "workers": {"status": "output_omitted", "reason": "hard_ceiling"},
+            "worker_severity_summary": {"unregistered_count": 2},
+            "queues": {},
+            "ai": {},
+            "improvement": {},
+        }
+        _severity, summary = self.mod.summarize(data)
+        self.assertIn("unregistered=2", summary)
+
     def test_full_window_all_failed_attribution_survives_recent_omission(self):
         data = {
             "status": "warn",
