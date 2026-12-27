@@ -9787,7 +9787,8 @@ NEW_CORNER_PREPARE_REASONS = frozenset({
     "wrong_type", "invalid_text", "unsafe_url", "invalid_items",
     "invalid_map_spec", "invalid_output",
     "discovery_timeout", "search_transport_failure", "search_empty",
-    "candidates_rejected", "mixed_discovery_failure",
+    "candidates_rejected", "mixed_discovery_failure", "material_fetch_failure",
+    "search_invalid_config",
 })
 
 def _prepare_safe_id(value):

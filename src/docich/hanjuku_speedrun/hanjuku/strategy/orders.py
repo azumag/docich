@@ -20,7 +20,7 @@ from docich.hanjuku_speedrun.hanjuku.strategy import edition
 from docich.hanjuku_speedrun.hanjuku.strategy import final_boss
 from docich.hanjuku_speedrun.hanjuku.strategy import routes
 from docich.hanjuku_speedrun.hanjuku.strategy import unreadable_card_block
-from docich.hanjuku_speedrun.hanjuku.strategy.execution import bound_fields, execution_claimed, execution_order
+from docich.hanjuku_speedrun.hanjuku.strategy.execution import bound_fields, execution_claimed, execution_order, _valid_departure
 from docich.hanjuku_speedrun.hanjuku.state import egg_memory
 from docich.hanjuku_speedrun.hanjuku.state.lifecycle import LIVE_ORDER_STATES, RETIRED_ORDER_STATES, SortieStatus, transition_sortie_status
 from docich.hanjuku_speedrun.hanjuku.state.regions import world as _world, flow as _flow, journal as _journal, sorties as _sorties, plan as _plan_region
@@ -46,6 +46,9 @@ def _sortie_general(order, mem):
     if order.get('_execution_bound') is True:
         return bound['general'] if bound is not None else None
     context = (_plan_region(mem).get('order_context') or {}).get(step) or {}
+    confirmed = context.get('departure_order')
+    if isinstance(confirmed, dict) and confirmed.get('step') == step and _valid_departure(confirmed, mem):
+        return confirmed['general']
     if _plan_region(mem).get('active') == step and 'departure_order' not in context:
         selected = context.get('actual_general') or (_plan_region(mem).get('sortie_general') or {}).get(step)
         if selected:
@@ -4559,8 +4562,12 @@ def _source(order, mem):
     bound = bound_fields(order, mem)
     if order.get('_execution_bound') is True:
         return bound['source'] if bound is not None else None
-    override = _plan_region(mem).get('source_override') or {}
     step = order.get('step')
+    context = (_plan_region(mem).get('order_context') or {}).get(step) or {}
+    confirmed = context.get('departure_order')
+    if isinstance(confirmed, dict) and confirmed.get('step') == step and _valid_departure(confirmed, mem):
+        return confirmed['source']
+    override = _plan_region(mem).get('source_override') or {}
     if step in override:
         return override[step]
     # A rebuilt plan gives the same content a new execution id (“A:<rid>:M1”),
