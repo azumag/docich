@@ -97,10 +97,11 @@ def test_chitchat_prompt_includes_praise_guard(tmp_path):
 def test_reply_contract_does_not_deny_fix_capability(tmp_path):
     """#8518: 視聴者報告 — 「原因を断定できない」「修正できない」と返信しない。
 
-    不具合報告は ===CODEX_ADVICE=== として記録され、運用（自動起票・エージェント
-    修正・デプロイ）が実際に原因調査と修正を行う。返信が運用の能力を否定する
-    のは事実とずれるため、契約で明示的に抑止する。レンダリング済みプロンプト
-    にも載ることを確認する。
+    不具合報告は改善メモ（CODEX_ADVICE）や不具合診断の記録・起票の仕組み
+    （stream_bug_report 分類 → redacted diag event + GitHub issue）に載り、
+    運用（自動起票・エージェント修正・デプロイ）が実際に原因調査と修正を
+    行う。返信が運用の能力を否定するのは事実とずれるため、契約で明示的に
+    抑止する。レンダリング済みプロンプトにも載ることを確認する。
     """
     contract = prompt.asset("comment_reply_contract.md")
     assert "「原因を断定できない」「修正できない」「直せない」" in contract
