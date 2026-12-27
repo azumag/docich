@@ -19,6 +19,7 @@ from subprocess import TimeoutExpired
 
 from .. import procs
 from ..actions import Action
+from ..broadcast_view import BROADCAST_TRANSLATE_ARGS
 from ..game_switch import DeadlineExceededError, ReadinessTimeoutError, RuntimeSpec
 from ..tmux import SESSION, Tmux, TmuxOwnership
 from ..xkit import XKit
@@ -96,12 +97,6 @@ def validate_browser_preflight(game) -> None:
         use_viewport = raw.get("use_viewport", False)
         if type(use_viewport) is not bool:
             raise AdapterError("[browser] use_viewport は boolean である必要があります")
-        window_height = raw.get("window_height")
-        if window_height is not None:
-            if type(window_height) is not int or window_height <= 0:
-                raise AdapterError("[browser] window_height は正の整数である必要があります")
-            if use_viewport is not True:
-                raise AdapterError("[browser] window_height は use_viewport=true のときだけ指定できます")
         for arg in extra_args:
             text = str(arg)
             if any(text == flag or text.startswith(f"{flag}=") for flag in RUNTIME_OWNED_FLAGS):
@@ -140,16 +135,7 @@ def browser_window_rect(g, game) -> tuple[int, int, int, int]:
             raise AdapterError("[browser] use_viewport には正の display viewport が必要です")
         width, height = d.viewport_width, d.viewport_height
         x, y = d.viewport_x, d.viewport_y
-        window_height = raw.get("window_height")
-        if window_height is not None:
-            if type(window_height) is not int or window_height <= 0:
-                raise AdapterError("[browser] window_height は正の整数である必要があります")
-            if window_height > d.viewport_height:
-                raise AdapterError("[browser] window_height は display viewport 以下である必要があります")
-            height = window_height
     else:
-        if raw.get("window_height") is not None:
-            raise AdapterError("[browser] window_height は use_viewport=true のときだけ指定できます")
         width, height = d.width, d.height
         x, y = 0, 0
     return x, y, width, height
@@ -195,6 +181,11 @@ def browser_launch_command(
         "--disable-infobars",
         "--disable-session-crashed-bubble",
         "--autoplay-policy=no-user-gesture-required",
+        # Browser-managed game pages are still broadcast views: a Chromium
+        # translation tip over the game area would be visible on air.  The
+        # shared switch list tracks both the legacy and current TranslateUI
+        # gates instead of duplicating version-specific flags per game.
+        *BROADCAST_TRANSLATE_ARGS,
         f"--user-data-dir={profile_dir}",
         *[str(a) for a in extra_args],
     ]
@@ -347,9 +338,7 @@ class BrowserAdapter(Adapter):
                     # Only a long overrun is treated as a stuck xdotool.
                     if time.monotonic() - end < 2.0:
                         return
-                    process.kill()
-                    process.wait(timeout=1)
-                    self.ctx.xkit.keyup(list(reversed(keys)))
+                    self._stop_background_tap(list(keys), process)
                     self._background_taps.pop(spec, None)
                     raise AdapterError("browser の background tap_seq が終了しませんでした")
             else:

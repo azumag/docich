@@ -106,6 +106,8 @@ class TestCommandBuild(BrowserAdapterTestBase):
         self.assertIn("--disable-infobars", cmd)
         self.assertIn("--disable-session-crashed-bubble", cmd)
         self.assertIn("--autoplay-policy=no-user-gesture-required", cmd)
+        self.assertIn("--disable-translate", cmd)
+        self.assertIn("--disable-features=Translate,TranslateUI,BackForwardCache", cmd)
         self.assertTrue(any(a.startswith("--user-data-dir=") for a in cmd))
         self.assertIn("--kiosk", cmd)
         self.assertEqual(cmd[-1], "https://example.invalid/game")
@@ -126,41 +128,6 @@ class TestCommandBuild(BrowserAdapterTestBase):
         self.assertIn("--app=https://example.invalid/game", cmd)
         self.assertNotIn("--kiosk", cmd)
         self.assertNotIn(f"--window-size={self.g.display.width},{self.g.display.height}", cmd)
-
-    def test_viewport_window_height_override_shrinks_managed_window(self):
-        self.g.display.viewport_x = 0
-        self.g.display.viewport_y = 90
-        self.g.display.viewport_width = 960
-        self.g.display.viewport_height = 540
-        ctx = self._make_ctx(browser_raw={
-            "url": "https://example.invalid/game",
-            "binary": "/usr/bin/chromium",
-            "use_viewport": True,
-            "window_height": 440,
-        })
-        cmd = browser.BrowserAdapter(ctx).command()
-        self.assertIn("--window-size=960,440", cmd)
-
-    def test_viewport_window_height_must_fit_viewport(self):
-        self.g.display.viewport_width = 960
-        self.g.display.viewport_height = 540
-        ctx = self._make_ctx(browser_raw={
-            "url": "https://example.invalid/game",
-            "binary": "/usr/bin/chromium",
-            "use_viewport": True,
-            "window_height": 541,
-        })
-        with self.assertRaises(base.AdapterError):
-            browser.BrowserAdapter(ctx).command()
-
-    def test_window_height_requires_viewport_mode(self):
-        ctx = self._make_ctx(browser_raw={
-            "url": "https://example.invalid/game",
-            "binary": "/usr/bin/chromium",
-            "window_height": 440,
-        })
-        with self.assertRaises(base.AdapterError):
-            browser.BrowserAdapter(ctx).command()
 
     def test_viewport_requires_positive_display_viewport(self):
         ctx = self._make_ctx(browser_raw={
@@ -220,22 +187,6 @@ class TestCommandBuild(BrowserAdapterTestBase):
             "browser_window": {"x": 0, "y": 90, "width": 960, "height": 540},
         })
 
-    def test_viewport_observation_publishes_window_height_override(self):
-        self.g.display.viewport_x = 0
-        self.g.display.viewport_y = 90
-        self.g.display.viewport_width = 960
-        self.g.display.viewport_height = 540
-        xkit = FakeXKit()
-        ctx = self._make_ctx(browser_raw={
-            "url": "https://example.invalid/game",
-            "binary": "/usr/bin/chromium",
-            "use_viewport": True,
-            "window_height": 440,
-        }, xkit=xkit)
-        observation = browser.BrowserAdapter(ctx).observe()
-        self.assertEqual(observation.meta, {
-            "browser_window": {"x": 0, "y": 90, "width": 960, "height": 440},
-        })
 
 
 
@@ -463,6 +414,39 @@ class TestAct(BrowserAdapterTestBase):
         with self.assertRaises(browser.AdapterError):
             adapter.act(action)
         self.assertTrue(stuck.killed)
+        self.assertIn(("keyup", ["space"]), xkit.calls)
+        self.assertEqual(adapter._background_taps, {})
+
+    def test_background_tap_seq_stuck_process_still_releases_key_when_kill_wait_times_out(self):
+        xkit = FakeXKit(find_window_return="0x42")
+        ctx = self._make_ctx(
+            browser_raw={"url": "https://example.invalid/game", "binary": "/usr/bin/chromium"}, xkit=xkit
+        )
+        adapter = browser.BrowserAdapter(ctx)
+        action = Action(type="tap_seq", keys=["space"], hold_ms=10, gap_ms=0,
+                        count=1, background=True)
+        adapter.act(action)
+
+        class NeverExitingProcess:
+            def __init__(self):
+                self.killed = False
+
+            def poll(self):
+                return None
+
+            def wait(self, timeout=None):
+                raise browser.TimeoutExpired("xdotool", timeout or 0)
+
+            def kill(self):
+                self.killed = True
+
+        stuck = NeverExitingProcess()
+        key = next(iter(adapter._background_taps))
+        adapter._background_taps[key] = (["space"], stuck, browser.time.monotonic() - 3.0)
+        with self.assertRaises(browser.AdapterError):
+            adapter.act(action)
+        self.assertTrue(stuck.killed)
+        self.assertIn(("keyup", ["space"]), xkit.calls)
         self.assertEqual(adapter._background_taps, {})
 
     def test_key_action_cancels_background_tap_seq_before_finish_input(self):

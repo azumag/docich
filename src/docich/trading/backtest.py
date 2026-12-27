@@ -322,8 +322,8 @@ def normalize_bars(rows: Iterable[object]) -> tuple[NormalizedBar, ...]:
     return tuple(sorted(result, key=lambda item: item.ts_ms))
 
 
-def percentile_75_nearest_rank(values: Iterable[object]) -> Decimal | None:
-    """Conservative nearest-rank 75th percentile used for spread proxies."""
+def _valid_nonnegative_decimal_values(values: Iterable[object]) -> list[Decimal]:
+    """Parse proxy evidence rows, dropping malformed and negative samples."""
     clean: list[Decimal] = []
     for value in values:
         try:
@@ -332,11 +332,20 @@ def percentile_75_nearest_rank(values: Iterable[object]) -> Decimal | None:
             continue
         if number >= 0:
             clean.append(number)
+    return clean
+
+
+def _percentile_75_from_clean(clean: list[Decimal]) -> Decimal | None:
     if not clean:
         return None
-    clean.sort()
-    index = max(0, math.ceil(D("0.75") * len(clean)) - 1)
-    return clean[index]
+    ordered = sorted(clean)
+    index = max(0, math.ceil(D("0.75") * len(ordered)) - 1)
+    return ordered[index]
+
+
+def percentile_75_nearest_rank(values: Iterable[object]) -> Decimal | None:
+    """Conservative nearest-rank 75th percentile used for spread proxies."""
+    return _percentile_75_from_clean(_valid_nonnegative_decimal_values(values))
 
 
 def resolve_proxy_spread_bps(
@@ -354,10 +363,14 @@ def resolve_proxy_spread_bps(
     widen the proxy, never hide a wide book observation.
     """
     book_values = tuple(book_top_medians)
-    book_value = percentile_75_nearest_rank(book_values)
+    clean_book_values = _valid_nonnegative_decimal_values(book_values)
+    book_value = _percentile_75_from_clean(clean_book_values)
     if book_value is not None:
         value = max(book_value, MIN_PROXY_SPREAD_BPS)
-        if len(book_values) >= MIN_BOOK_TOP_ROWS_FOR_PROXY:
+        # Liquidity evidence is counted only after validation.  A long row of
+        # malformed/negative samples plus one valid tight median is still a
+        # sparse book and must not bypass the conservative fallback floor.
+        if len(clean_book_values) >= MIN_BOOK_TOP_ROWS_FOR_PROXY:
             return value, "book_top_5m"
         fill_value = percentile_75_nearest_rank(paper_fill_spreads)
         candidates = [value, FALLBACK_SPREAD_BPS]

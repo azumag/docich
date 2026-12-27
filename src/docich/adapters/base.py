@@ -99,7 +99,12 @@ class Adapter(ABC):
         """
 
     def cleanup(self) -> None:
-        """Post-stop hook. Only called by `docich stop`."""
+        """Post-stop hook for owned input/process state.
+
+        `docich stop` and the agent loop both use this hook.  Implementations
+        must make it idempotent because the two paths can race during corner
+        shutdown.
+        """
 
     @abstractmethod
     def observe(self) -> Observation:
