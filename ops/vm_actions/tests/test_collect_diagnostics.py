@@ -3927,6 +3927,14 @@ class CollectorContractTests(CollectorFixture):
         self.assertNotIn("attempt", kinds)
         fail_event = next(e for e in detailed_events if e["event"] == "fail" and e["rc"] == "79")
         self.assertEqual(fail_event["provider"], "opencode")
+        failure_summary = load_collector()._collect_ai(self.soren, self.now)["recent_failure_summary"]
+        self.assertEqual(failure_summary["schema"], 1)
+        self.assertEqual(failure_summary["sampled"], 2)
+        self.assertEqual(failure_summary["causes"], {"rate_limit": 1, "other": 1})
+        self.assertEqual(failure_summary["components"], {"radio_main": 2})
+        self.assertEqual(failure_summary["rate_limit_backends"], {"opencode": 1})
+        self.assertEqual(failure_summary["rate_limit_backend_distinct_agents"], {"opencode": 1})
+        self.assertNotIn("error_preview", json.dumps(failure_summary))
         self.assertEqual(data["status"], "warn")
 
     def test_queue_acquired_detail_is_fixed_aggregate_only(self):

@@ -4,10 +4,18 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / "ops" / "vm_actions" / "summarize_runtime.py"
+COLLECTOR = ROOT / "ops" / "vm_actions" / "collect_diagnostics.py"
 
 
 def load_module():
     spec = importlib.util.spec_from_file_location("summarize_runtime", str(SCRIPT))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def load_collector():
+    spec = importlib.util.spec_from_file_location("collect_diagnostics_for_summary_test", str(COLLECTOR))
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -114,6 +122,97 @@ class RuntimeSummaryTests(unittest.TestCase):
         self.assertIn("ai_all_failed_component_radio_main=1", summary)
         self.assertIn("ai_all_failed_component_comment=1", summary)
         self.assertIn("ai_all_failed_component_other=1", summary)
+
+    def test_fixed_recent_failure_summary_survives_recent_omission(self):
+        data = {
+            "status": "warn",
+            "workers": {},
+            "queues": {},
+            "ai": {
+                "recent_events": [],
+                "recent_events_omitted": True,
+                "recent_failure_summary": {
+                    "schema": 1,
+                    "sampled": 3,
+                    "causes": {"rate_limit": 2, "timeout": 1},
+                    "components": {"radio_main": 3},
+                    "rate_limit_backends": {"vercel": 2},
+                    "rate_limit_backend_distinct_agents": {"vercel": 2},
+                    "timeout_buckets": {"exact_20s": 1},
+                    "timeout_exact_20s_origins": {"local_budget": 1},
+                    "timeout_exact_20s_backends": {"amd": 1},
+                    "timeout_components": {"exact_20s": {"radio_main": 1}},
+                },
+            },
+            "improvement": {},
+        }
+        _, summary = self.mod.summarize(data)
+        self.assertIn("ai_recent_fail_sampled=3", summary)
+        self.assertIn("ai_recent_fail_rate_limit=2", summary)
+        self.assertIn("ai_recent_fail_timeout=1", summary)
+        self.assertIn("ai_recent_fail_component_radio_main=3", summary)
+        self.assertIn("ai_recent_rate_limit_backend_vercel=2", summary)
+        self.assertIn("ai_recent_rate_limit_backend_vercel_distinct_agents=2", summary)
+        self.assertIn("ai_recent_timeout_exact_20s=1", summary)
+        self.assertIn("ai_recent_timeout_exact_20s_origin_local_budget=1", summary)
+        self.assertIn("ai_recent_timeout_exact_20s_backend_amd=1", summary)
+        self.assertIn("ai_recent_timeout_exact_20s_component_radio_main=1", summary)
+
+    def test_fixed_recent_failure_summary_fails_closed_on_mismatch(self):
+        data = {
+            "status": "warn",
+            "workers": {},
+            "queues": {},
+            "ai": {
+                "recent_events": [],
+                "recent_events_omitted": True,
+                "recent_failure_summary": {
+                    "schema": 1,
+                    "sampled": 2,
+                    "causes": {"rate_limit": 2, "SECRET_CAUSE": 99},
+                    "components": {"radio_main": 2},
+                },
+            },
+            "improvement": {},
+        }
+        _, summary = self.mod.summarize(data)
+        self.assertIn("ai_recent_fail_sampled=0", summary)
+        self.assertIn("ai_recent_fail_rate_limit=0", summary)
+        self.assertIn("ai_recent_fail_component_radio_main=0", summary)
+        self.assertNotIn("SECRET_CAUSE", summary)
+
+    def test_fixed_recent_failure_summary_matches_detailed_event_classification(self):
+        events = [
+            {"event": "fail", "component": "RADIO:news:prepass", "provider": "vercel", "model": "m1", "rc": "79", "error_preview": "429 slow down"},
+            {"event": "fail", "component": "RADIO:main", "provider": "amd", "model": "m2", "rc": "1", "error_preview": "timeout after 20s"},
+            {"event": "fail", "component": "COMMENT", "provider": "codex", "model": "m3", "rc": "1", "error_preview": "403 RestrictedModelsError"},
+            {"event": "fail", "component": "IMPROVE:candidate", "provider": "opencode", "model": "m4", "rc": "1", "error_preview": "503 service unavailable"},
+            {"event": "fail", "component": "NEWS:brief", "provider": "local", "model": "m5", "rc": "1", "error_preview": "model not found"},
+            {"event": "fail", "component": "other-component", "provider": "other", "model": "m6", "rc": "1", "error_preview": "validator rejected empty output"},
+        ]
+        detailed = {
+            "status": "warn", "workers": {}, "queues": {}, "improvement": {},
+            "ai": {"recent_events": events},
+        }
+        fixed = {
+            "status": "warn", "workers": {}, "queues": {}, "improvement": {},
+            "ai": {
+                "recent_events": [],
+                "recent_events_omitted": True,
+                "recent_failure_summary": load_collector()._recent_failure_summary(events),
+            },
+        }
+        _, detailed_summary = self.mod.summarize(detailed)
+        _, fixed_summary = self.mod.summarize(fixed)
+
+        def relevant(summary):
+            return {
+                part.split("=", 1)[0]: part.split("=", 1)[1]
+                for part in summary.split(",")
+                if part.startswith(("ai_recent_fail_", "ai_recent_rate_limit_backend_", "ai_recent_timeout_"))
+            }
+
+        self.assertEqual(relevant(detailed_summary), relevant(fixed_summary))
 
     def test_full_window_all_failed_attribution_fails_closed_on_mismatch(self):
         data = {

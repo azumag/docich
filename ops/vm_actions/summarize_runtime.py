@@ -146,6 +146,82 @@ def _fixed_component_counts(mapping, name, total):
     return True, counts
 
 
+def _fixed_count_map(value, allowed):
+    """Validate a compact fixed-enum count map; omitted keys mean zero."""
+    if not isinstance(value, dict) or not set(value).issubset(set(allowed)):
+        return None
+    counts = Counter()
+    for key in allowed:
+        count = value.get(key, 0)
+        if not isinstance(count, int) or isinstance(count, bool) or count < 0:
+            return None
+        counts[key] = count
+    return counts
+
+
+def _fixed_recent_failure_summary(ai):
+    """Read the collector's pre-budget fixed failure attribution fail-closed."""
+    value = ai.get("recent_failure_summary") if isinstance(ai, dict) else None
+    if not isinstance(value, dict) or value.get("schema") != 1:
+        return None
+    allowed_keys = {
+        "schema", "sampled", "causes", "components",
+        "rate_limit_backends", "rate_limit_backend_distinct_agents",
+        "timeout_buckets", "timeout_exact_20s_origins",
+        "timeout_exact_20s_backends", "timeout_components",
+    }
+    if not set(value).issubset(allowed_keys):
+        return None
+    sampled = value.get("sampled")
+    if not isinstance(sampled, int) or isinstance(sampled, bool) or sampled < 0:
+        return None
+    causes = _fixed_count_map(value.get("causes", {}), CAUSES)
+    components = _fixed_count_map(value.get("components", {}), COMPONENTS)
+    backends = _fixed_count_map(value.get("rate_limit_backends", {}), BACKEND_FAMILIES)
+    distinct_agents = _fixed_count_map(value.get("rate_limit_backend_distinct_agents", {}), BACKEND_FAMILIES)
+    timeout_buckets = _fixed_count_map(value.get("timeout_buckets", {}), TIMEOUT_BUCKETS)
+    timeout_origins = _fixed_count_map(value.get("timeout_exact_20s_origins", {}), TIMEOUT_ORIGINS)
+    timeout_backends = _fixed_count_map(value.get("timeout_exact_20s_backends", {}), BACKEND_FAMILIES)
+    if None in (causes, components, backends, distinct_agents, timeout_buckets, timeout_origins, timeout_backends):
+        return None
+    nested_value = value.get("timeout_components", {})
+    if not isinstance(nested_value, dict) or not set(nested_value).issubset(set(TIMEOUT_BUCKETS)):
+        return None
+    timeout_components = {}
+    for bucket in TIMEOUT_BUCKETS:
+        counts = _fixed_count_map(nested_value.get(bucket, {}), COMPONENTS)
+        if counts is None:
+            return None
+        timeout_components[bucket] = counts
+    if sum(causes.values()) != sampled or sum(components.values()) != sampled:
+        return None
+    if sum(timeout_buckets.values()) != causes["timeout"]:
+        return None
+    if sum(backends.values()) != causes["rate_limit"]:
+        return None
+    if sum(timeout_origins.values()) != timeout_buckets["exact_20s"]:
+        return None
+    if sum(timeout_backends.values()) != timeout_buckets["exact_20s"]:
+        return None
+    for family in BACKEND_FAMILIES:
+        if distinct_agents[family] > backends[family]:
+            return None
+    for bucket in TIMEOUT_BUCKETS:
+        if sum(timeout_components[bucket].values()) != timeout_buckets[bucket]:
+            return None
+    return {
+        "sampled": sampled,
+        "causes": causes,
+        "components": components,
+        "backends": backends,
+        "distinct_agents": distinct_agents,
+        "timeout_buckets": timeout_buckets,
+        "timeout_origins": timeout_origins,
+        "timeout_backends": timeout_backends,
+        "timeout_components": timeout_components,
+    }
+
+
 def _fixed_status_is(mapping, allowed):
     """Return a boolean for an allowlisted lifecycle state without echoing it."""
     if not isinstance(mapping, dict):
@@ -322,6 +398,7 @@ def summarize(data):
     cause_counts = Counter()
     rate_limit_backend_counts = Counter()
     rate_limit_backend_agents = {family: set() for family in BACKEND_FAMILIES}
+    fixed_distinct_agent_counts = None
     timeout_counts = Counter()
     exact_20s_origin_counts = Counter()
     exact_20s_backend_counts = Counter()
@@ -358,13 +435,26 @@ def summarize(data):
             if isinstance(event, dict) and event.get("event") == "all_failed":
                 all_failed_component_counts[_component_bucket(event)] += 1
 
-    sampled = sum(cause_counts.values())
     sampled_queue_giveups = sum(queue_giveup_component_counts.values())
     sampled_all_failed = sum(all_failed_component_counts.values())
     all_failed_attribution_consistent, full_all_failed_component_counts = _fixed_component_counts(
         ai, "all_failed_components", "all_failed_15m"
     )
     recent_events_omitted = isinstance(ai, dict) and ai.get("recent_events_omitted") is True
+    if recent_events_omitted:
+        fixed_recent = _fixed_recent_failure_summary(ai)
+        if fixed_recent is not None:
+            cause_counts.update(fixed_recent["causes"])
+            fail_component_counts.update(fixed_recent["components"])
+            rate_limit_backend_counts.update(fixed_recent["backends"])
+            timeout_counts.update(fixed_recent["timeout_buckets"])
+            exact_20s_origin_counts.update(fixed_recent["timeout_origins"])
+            exact_20s_backend_counts.update(fixed_recent["timeout_backends"])
+            fixed_distinct_agent_counts = fixed_recent["distinct_agents"]
+            for bucket in TIMEOUT_BUCKETS:
+                for component in COMPONENTS:
+                    timeout_component_counts[(bucket, component)] += fixed_recent["timeout_components"][bucket][component]
+    sampled = sum(cause_counts.values())
     retro = corners.get("retro_corner") if isinstance(corners, dict) else None
     fifo = corners.get("game_switch_fifo") if isinstance(corners, dict) else None
     paper = corners.get("paper_corner") if isinstance(corners, dict) else None
@@ -428,7 +518,7 @@ def summarize(data):
         for family in BACKEND_FAMILIES
     )
     parts.extend(
-        f"ai_recent_rate_limit_backend_{family}_distinct_agents={len(rate_limit_backend_agents[family])}"
+        f"ai_recent_rate_limit_backend_{family}_distinct_agents={(fixed_distinct_agent_counts[family] if fixed_distinct_agent_counts is not None else len(rate_limit_backend_agents[family]))}"
         for family in BACKEND_FAMILIES
     )
     parts.extend(f"ai_recent_timeout_{bucket}={timeout_counts[bucket]}" for bucket in TIMEOUT_BUCKETS)
