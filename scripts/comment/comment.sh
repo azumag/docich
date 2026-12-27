@@ -92,6 +92,56 @@ _comment_dedup_key() {
 	printf '%s' "$line"
 }
 
+# 2つのカンマ区切りエージェントリストを結合する。先頭リストの順序を保ち、
+# 後続リストからは未出の項目だけを末尾へ追加する（重複除外・空白トリム）。
+# 使い方: MERGED=$(_comment_merge_agent_chains "$HEAD" "$TAIL")
+# 注意: 呼び出し側が $( ) で受けるため、この関数は stdout に結果以外を出力しない。
+_comment_merge_agent_chains() {
+	local head_list="${1:-}" tail_list="${2:-}" merged="" seen="|" item remaining
+	for remaining in "$head_list" "$tail_list"; do
+		while [ -n "$remaining" ]; do
+			case "$remaining" in
+			*,*)
+				item="${remaining%%,*}"
+				remaining="${remaining#*,}"
+				;;
+			*)
+				item="$remaining"
+				remaining=""
+				;;
+			esac
+			item="${item#"${item%%[![:space:]]*}"}"
+			item="${item%"${item##*[![:space:]]}"}"
+			[ -n "$item" ] || continue
+			case "$seen" in
+			*"|$item|"*) continue ;;
+			esac
+			seen="${seen}${item}|"
+			merged="${merged:+$merged,}${item}"
+		done
+	done
+	printf '%s' "$merged"
+}
+
+# 返信生成に使うエージェントリストをモード別に決定する。
+# soren91 では COMMENT_SOREN91_AGENT (+COMMENT_SOREN91_FALLBACK) を先頭に維持し、
+# 通常チェーン COMMENT_AGENTS の未使用候補を末尾へ連結して多段化する。
+# soren91固有チェーンが短いままだと、チェーン内 provider の障害時に返信が
+# 全滅する (2026-12-27 本番障害: amd+muse-spark の2本が同時 scoped backoff)。
+_comment_reply_agent_list() {
+	local mode="${1:-}" list=""
+	if [ "$mode" = "soren91" ]; then
+		list="${COMMENT_SOREN91_AGENT:-amd:DeepSeek-V4.1-Flash}"
+		if [ -n "${COMMENT_SOREN91_FALLBACK:-}" ] && [ "$COMMENT_SOREN91_FALLBACK" != "$list" ]; then
+			list="${list},${COMMENT_SOREN91_FALLBACK}"
+		fi
+		list=$(_comment_merge_agent_chains "$list" "${COMMENT_AGENTS:-amd:DeepSeek-V4.1-Flash}")
+	else
+		list="${COMMENT_AGENTS:-amd:DeepSeek-V4.1-Flash}"
+	fi
+	printf '%s' "$list"
+}
+
 _comment_hash_file() {
 	local file="${1:-}"
 	[ -f "$file" ] || return 1
@@ -4622,14 +4672,7 @@ PY
 		[ "$comment_retry_max" -lt 1 ] && comment_retry_max=1
 		local attempt=1 generation_ok=false
 		local comment_agent_list=""
-		if [ "$_comment_mode_generated" = "soren91" ]; then
-			comment_agent_list="${COMMENT_SOREN91_AGENT:-amd:DeepSeek-V4.1-Flash}"
-			if [ -n "${COMMENT_SOREN91_FALLBACK:-}" ] && [ "$COMMENT_SOREN91_FALLBACK" != "$comment_agent_list" ]; then
-				comment_agent_list="${comment_agent_list},${COMMENT_SOREN91_FALLBACK}"
-			fi
-		else
-			comment_agent_list="${COMMENT_AGENTS:-amd:DeepSeek-V4.1-Flash}"
-		fi
+		comment_agent_list=$(_comment_reply_agent_list "$_comment_mode_generated")
 		# ピーク時間帯は設定された候補の順序だけを入れ替える。
 		local comment_agent_list_before="$comment_agent_list"
 		local comment_peak_note=""
