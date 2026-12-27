@@ -37,11 +37,12 @@ h1{font-size:22px;line-height:1;margin:0;letter-spacing:.05em;color:#f2d28a}.eye
    進捗ドット・バッジ・タイトルをその手前に収める（ADR 0009 §5.4 セーフエリア）。 */
 #progress{display:flex;align-items:center;gap:6px;margin-right:260px}.dot{width:9px;height:9px;border-radius:50%;background:#243346;border:1px solid #42536b}.dot.on{background:#f2d28a;border-color:#f2d28a;box-shadow:0 0 8px #f2d28a88}
 #slide{position:absolute;left:44px;right:44px;top:86px;bottom:54px;display:flex;flex-direction:column}
-#badge{align-self:flex-start;border:1px solid #d8ad59;background:rgba(216,173,89,.12);color:#f2d28a;padding:4px 12px;border-radius:99px;font-size:13px;font-weight:700;letter-spacing:.1em;max-width:690px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#badge{align-self:flex-start;flex-shrink:0;border:1px solid #d8ad59;background:rgba(216,173,89,.12);color:#f2d28a;padding:4px 12px;border-radius:99px;font-size:13px;font-weight:700;letter-spacing:.1em;max-width:690px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 /* タイトルは常に1行（折り返しで高さが増えると末尾の要点が固定ステージ外に
-   見切れるため、長い見出しは省略記号で切る）。 */
-#title{font-size:34px;line-height:1.28;font-weight:850;margin:14px 0 4px;color:#f5f8fc;text-shadow:0 2px 8px #000;max-width:690px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#topic{font-size:14px;line-height:1.5;color:#94bed4;min-height:22px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+   見切れるため、長い見出しは省略記号で切る）。overflow:hidden は flex の
+   自動最小高を 0 にするため flex-shrink:0 で縦潰れも防ぐ。 */
+#title{flex-shrink:0;font-size:34px;line-height:1.28;font-weight:850;margin:14px 0 4px;color:#f5f8fc;text-shadow:0 2px 8px #000;max-width:690px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#topic{flex-shrink:0;font-size:14px;line-height:1.5;color:#94bed4;min-height:22px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #bullets{margin:16px 0 0;padding:0;list-style:none;display:grid;gap:10px;max-width:790px}
 #bullets li{position:relative;padding:8px 12px 8px 34px;border-left:3px solid #4f9ec3;background:rgba(16,30,48,.72);border-radius:0 8px 8px 0;font-size:19px;line-height:1.45;color:#e7eef7}
 #bullets li:before{content:"";position:absolute;left:13px;top:18px;width:8px;height:8px;border-radius:50%;background:#f2d28a}

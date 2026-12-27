@@ -106,11 +106,13 @@ class TestPipSizePresets(unittest.TestCase):
         self.assertEqual(PIP_SIZE_PRESETS["small"], "192x108@(1072,596)")
         self.assertEqual(PIP_SIZE_PRESETS["320p"], "320x180@(960,540)")
         self.assertEqual(PIP_SIZE_PRESETS["live_status"], "144x81@(808,635)")
+        self.assertEqual(PIP_SIZE_PRESETS["top_right"], "256x144@(992,16)")
         for name, expected in (
             ("default", "256x144@(992,560)"),
             ("small", "192x108@(1072,596)"),
             ("320p", "320x180@(960,540)"),
             ("live_status", "144x81@(808,635)"),
+            ("top_right", "256x144@(992,16)"),
             (" SMALL ", "192x108@(1072,596)"),
             ("320P", "320x180@(960,540)"),
             (" LIVE_STATUS ", "144x81@(808,635)"),
@@ -156,6 +158,7 @@ class TestPipSizeOptionInYieldDecision(unittest.TestCase):
             ("small", "192x108@(1072,596)"),
             ("320p", "320x180@(960,540)"),
             ("live_status", "144x81@(808,635)"),
+            ("top_right", "256x144@(992,16)"),
         ):
             with self.subTest(name=name):
                 decision = self._decide(name)
@@ -177,6 +180,7 @@ class TestPipSizeOptionInYieldDecision(unittest.TestCase):
             "hanjuku-hero": {"pip_mode": "show", "pip_rect": "small"},
             "text-game": {"pip_mode": "show", "pip_rect": "320p"},
             "nethack": {"pip_mode": "show", "pip_rect": "live_status"},
+            "jiji-news": {"pip_mode": "show", "pip_rect": "top_right"},
         }), [])
         problems = validate_allowlist({
             "hanjuku-hero": {"pip_mode": "show", "pip_rect": "tiny"},
