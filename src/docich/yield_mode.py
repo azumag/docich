@@ -29,8 +29,8 @@ pip_mode の 2 系統契約（ADR 0009 §5.4 / 段階 3）:
   共通オーバーレイが全面で覆われるため PiP の配置先が存在せず、
   ``show`` を設定しても hidden へ縮退する（fail-closed。yield 自体は行う）。
   例外は ``FULLSCREEN_PIP_ADAPTERS`` — view 側に PiP 予約枠を持つ
-  adapter（jiji_news の右上端 256x144@(992,16)）で、予約枠に一致する
-  明示 ``pip_rect`` のみ受理する。
+  adapter（jiji_news/mystery の右上端 256x144@(992,16)）で、予約枠に
+  一致する明示 ``pip_rect`` のみ受理する。
 - adapter が不明（catalog から引けない）なら show は成立させない。
   「分からないものは表示しない」が配置事故の最も安全な側だからである。
 """

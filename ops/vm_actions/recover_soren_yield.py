@@ -183,8 +183,9 @@ class YieldRecovery:
                     and self._yield_matches(current, corner, decision)
                     and current.get("game") != spec.game):
                 # 旧 control script が第6引数を落とす混在期は activate が
-                # 成功しても game キーが残らない。game 差分だけ（corner・pip が
-                # 既に一致）なら set_yield_state_game で補正してから再検証する。
+                # 成功しても game キーが残らない/古いままになる。game 差分だけ
+                # （corner・pip が既に一致）なら set_yield_state_game で
+                # 補正してから再検証する。
                 # pip 等の game 以外が不一致なら patch では治らないため game を
                 # 書かず、補正失敗時も含め従来どおり失敗扱い（fail-closed）。
                 patched = yield_driver.set_yield_state_game(

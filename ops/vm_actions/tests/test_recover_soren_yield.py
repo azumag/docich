@@ -328,9 +328,10 @@ class RecoverSorenYieldTests(unittest.TestCase):
             )
             with mock.patch.object(
                     recover_soren_yield.yield_driver, "set_yield_state_game",
-                    return_value=SimpleNamespace(ok=False)):
+                    return_value=SimpleNamespace(ok=False)) as patch_game:
                 result = recovery.run()
 
+            patch_game.assert_called_once()
             self.assertEqual(result["status"], "incomplete")
             self.assertEqual(result["reason"], "yield_activate_failed")
             value = json.loads(yield_file.read_text(encoding="utf-8"))
