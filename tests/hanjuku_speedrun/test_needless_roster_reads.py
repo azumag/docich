@@ -219,9 +219,10 @@ def test_the_records_survive_the_state_file():
     assert _changed(mem) == {'フヌイヌム'}
 
 
-def test_the_boss_wave_rereads_an_old_front_list_only_after_a_march_there():
+def test_the_boss_wave_rereads_an_old_front_list_only_after_a_march_there(monkeypatch):
     from docich.hanjuku_speedrun import hanjuku_chart as chart
     from .test_hanjuku_boss_stale_front_roster import CH9, FRONT, _boss_orders, _mem as stale
+    monkeypatch.setenv('DOCICH_HANJUKU_RTA_CHART', '0')          # the mechanical plan alone
     chart.set_boss_cell(9, (914, 437))
     try:
         mem = stale(front_read_tick=25938)
