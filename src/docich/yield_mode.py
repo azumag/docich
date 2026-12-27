@@ -70,10 +70,11 @@ OVERLAY_VISIBLE_ADAPTERS = frozenset({"game", "text_game", "nethack", "meriken",
 # （セーフエリア）を持つ adapter（ADR 0009 §5.4 の「表示したいコーナーだけ
 # 予約枠を設けたうえで pip_rect を許可」に対応）。jiji_news は 2026-12-27
 # owner 指示で view の右上端 256x144@(992,16) に PiP を置くため、
-# jiji_news_view の右上に予約枠を確保してある。
+# jiji_news_view の右上に予約枠を確保してある。mystery も同日の owner
+# 指示で右上端に同じ PiP を置くため mystery_view の右上に予約枠を確保。
 # この系では予約枠に一致する明示 pip_rect のみを受理し、既定矩形への
 # フォールバックは行わない（予約していない領域を隠さないため）。
-FULLSCREEN_PIP_ADAPTERS = frozenset({"jiji_news"})
+FULLSCREEN_PIP_ADAPTERS = frozenset({"jiji_news", "mystery"})
 
 # 共通オーバーレイ可視系コーナーの既定 allowlist（owner 指示 2026-12-20:
 # PiP 対象を矩形系コーナーへ拡大）。env 未設定でもコード管理の既定として
@@ -103,6 +104,10 @@ DEFAULT_CORNER_ALLOWLIST: Mapping[str, object] = {
     # 2026-12-27）。jiji_news_view が右上 x>=744,y<=120（stage 座標）を
     # セーフエリアとして空けてある。
     "jiji-news": {"pip_mode": "show", "pip_rect": "top_right"},
+    # フルスクリーン view 系だが右上端に PiP 予約枠を持つ（owner 指示
+    # 2026-12-27）。mystery_view が右上 x>=744,y<=120（stage 座標）を
+    # セーフエリアとして空けてある。
+    "mystery": {"pip_mode": "show", "pip_rect": "top_right"},
 }
 
 # PiP スロットが対応できる幾何は overlays/broadcast_pip_presets.json を
@@ -144,12 +149,13 @@ def normalize_pip_rect(text) -> str | None:
     return f"{w}x{h}@({x},{y})"
 
 
-# FULLSCREEN_PIP_ADAPTERS ごとの予約枠正本矩形（正規形）。jiji_news は
-# view 右上端の top_right プリセット相当だけをセーフエリアとして確保
-# してある。それ以外の矩形（default 等の右下系）は本文・要点欄に重なる
-# ため受理しない（hidden へ縮退）。
+# FULLSCREEN_PIP_ADAPTERS ごとの予約枠正本矩形（正規形）。jiji_news と
+# mystery は view 右上端の top_right プリセット相当だけをセーフエリア
+# として確保してある。それ以外の矩形（default 等の右下系）は本文・
+# 要点欄に重なるため受理しない（hidden へ縮退）。
 FULLSCREEN_PIP_RESERVED_RECTS = {
     "jiji_news": frozenset(r for r in {normalize_pip_rect("top_right")} if r),
+    "mystery": frozenset(r for r in {normalize_pip_rect("top_right")} if r),
 }
 
 

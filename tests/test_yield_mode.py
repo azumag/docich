@@ -91,7 +91,7 @@ class TestDefaultOverlayAllowlist(unittest.TestCase):
             row["id"] for row in self.rows
             if row["adapter"] in FULLSCREEN_PIP_ADAPTERS
         }
-        self.assertEqual(reserved, {"jiji-news"})
+        self.assertEqual(reserved, {"jiji-news", "mystery"})
         # "soren91" はカタログにコーナー id として存在しないが、旧来の
         # fixed identity でも同じ挙動にするため既定 allowlist に併記する。
         self.assertEqual(set(DEFAULT_CORNER_ALLOWLIST),
@@ -139,7 +139,8 @@ class TestDefaultOverlayAllowlist(unittest.TestCase):
                     self.assertEqual(decision.pip_mode, "show")
                     self.assertEqual(decision.pip_rect, expected_rect)
                 elif adapter in FULLSCREEN_PIP_ADAPTERS:
-                    # jiji-news: view の右上予約枠に合わせた top_right プリセット。
+                    # jiji-news / mystery: view の右上予約枠に合わせた
+                    # top_right プリセット。
                     self.assertEqual(decision.mode, "yield")
                     self.assertEqual(decision.pip_mode, "show")
                     self.assertEqual(decision.pip_rect, "256x144@(992,16)")
@@ -178,11 +179,15 @@ class TestDefaultOverlayAllowlist(unittest.TestCase):
                 self.assertEqual(decision.mode, "yield")
                 self.assertEqual(decision.pip_mode, "show")
                 self.assertEqual(decision.pip_rect, expected_rect)
-        # jiji-news は view 予約枠つきで top_right プリセットの PiP が出る。
-        decision = decide_corner_yield("jiji-news", config, adapter="jiji_news")
-        self.assertEqual(decision.mode, "yield")
-        self.assertEqual(decision.pip_mode, "show")
-        self.assertEqual(decision.pip_rect, "256x144@(992,16)")
+        # jiji-news / mystery は view 予約枠つきで top_right プリセットの
+        # PiP が出る。
+        for corner, adapter in (("jiji-news", "jiji_news"),
+                                ("mystery", "mystery")):
+            with self.subTest(corner=corner):
+                decision = decide_corner_yield(corner, config, adapter=adapter)
+                self.assertEqual(decision.mode, "yield")
+                self.assertEqual(decision.pip_mode, "show")
+                self.assertEqual(decision.pip_rect, "256x144@(992,16)")
         for corner, adapter in (
             ("weather", "weather"),
         ):
@@ -392,6 +397,32 @@ class TestPipModeValidation(unittest.TestCase):
             "jiji-news": {"pip_mode": "show", "pip_rect": "256x144@(992,16)"},
         })
         decision = decide_corner_yield("jiji-news", config, adapter="jiji_news")
+        self.assertEqual(decision.mode, "yield")
+        self.assertEqual(decision.pip_mode, "show")
+        self.assertEqual(decision.pip_rect, "256x144@(992,16)")
+
+    def test_mystery_show_with_top_right_rect(self):
+        # AI探偵ミステリーも 2026-12-27 owner 指示で右上端の PiP 予約枠を持つ。
+        config = YieldConfig(enabled=True, allowlist={
+            "mystery": {"pip_mode": "show", "pip_rect": "top_right"},
+        })
+        decision = decide_corner_yield("mystery", config, adapter="mystery")
+        self.assertEqual(decision.mode, "yield")
+        self.assertEqual(decision.pip_mode, "show")
+        self.assertEqual(decision.pip_rect, "256x144@(992,16)")
+
+    def test_mystery_non_reserved_rect_degrades_to_hidden(self):
+        config = YieldConfig(enabled=True, allowlist={
+            "mystery": {"pip_mode": "show", "pip_rect": "default"},
+        })
+        decision = decide_corner_yield("mystery", config, adapter="mystery")
+        self.assertEqual(decision.mode, "yield")
+        self.assertEqual(decision.pip_mode, "hidden")
+        self.assertIsNone(decision.pip_rect)
+
+    def test_mystery_yields_via_default_allowlist(self):
+        config = YieldConfig.from_env({"SOREN_YIELD_MODE_ENABLED": "1"})
+        decision = decide_corner_yield("mystery", config, adapter="mystery")
         self.assertEqual(decision.mode, "yield")
         self.assertEqual(decision.pip_mode, "show")
         self.assertEqual(decision.pip_rect, "256x144@(992,16)")
