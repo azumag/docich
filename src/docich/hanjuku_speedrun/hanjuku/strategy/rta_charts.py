@@ -517,8 +517,8 @@ RULES = {
              {'general': '*', 'source': '*', 'target': 'ボス',
               'cards': ('エンジェリン', 'マグネガキン', 'マグネガキン')},
          ),
-         # Everybody at the hero's castle marches on the boss from there; none
-         # of them waits for another march (g1906 2026-12-28).
+         # Everybody marches straight on the boss from the castle he is in; none
+         # of them waits for another march (owner 2026-12-28).
          'set': {'boss_marches': 8, 'boss_only': True, 'wave_hero_guards': 0}},
         {'id': '6-open', 'when': {'boss_open': False},
          'send': (
@@ -652,20 +652,16 @@ RULES[9] = _road(9, 'アルマムーン', ('クースカン', 'クースカン',
 # ユージア 0/23, ダーラント 0/15, バビラリー 0/13. Chapter 8: おだわら 6/8,
 # まつやま 3/3, いちじょうだに 0/4. The rest stood still on the way and came
 # back into the books 2200 observations later. (gates, then the way to them)
-# The home figure of chapter 6 is older than v2263: the aim was the edge where
-# marches camp at the door, and nobody sent a camper in from there. Home is 429
-# chart units from the boss with no castle of ours between; by カバルッサ and
-# オケアナ it is 791, in three marches (owner 2026-12-28, g1906: アルファルファ left
-# home about 06:50 and was still on his way to オケアナ at 07:18).
+# Chapter 6 has no gates: those marches missed because the aim sat on the edge
+# of the entry, not because of their castle (``chart.SECRET_BASE_CELLS``). The walk
+# from home by カバルッサ and オケアナ took 791 chart units against 429 straight, and
+# seven generals were on it with the boss open (g1906 2026-12-28). Owner:
+# 他から直接ボスにむかえ - every castle marches straight on it.
 BOSS_GATES = {
     5: (('カルーン', 'ジュメルズ', 'テラビル', 'バスカビル'),
         (('アルマムーン', 'カルーン'), ('オトラント', 'カルーン'), ('クロチェット', 'ジュメルズ'),
          ('ヒュペルボレア', 'ジュメルズ'), ('ボッサール', 'ジュメルズ'), ('アイアイエー', 'ジュメルズ'),
          ('プトレマイス', 'バスカビル'))),
-    6: (('アルマムーン', 'オケアナ', 'セレーネ', 'トウトウ'),
-        (('カバルッサ', 'オケアナ'), ('ダーラント', 'セレーネ'),
-         ('ユージア', 'セレーネ'), ('イカリア', 'アルマムーン'), ('バビラリー', 'セレーネ'),
-         ('アブダレ', 'トウトウ'), ('アルブラーカ', 'アルマムーン'), ('グルーポフ', 'バビラリー'))),
     # One road: a march stops at the next castle of ours. Three armies left イデ！
     # and seven generals stayed at シマウ to the end of a trial (2026-12-24).
     9: (('イデ！',),
@@ -678,11 +674,8 @@ BOSS_GATES = {
          ('しまばら', 'いちじょうだに'))),
 }
 
-# The boss of chapter 6 stood open for 800 observations before the first army
-# left for it (seed 1): the walk to the gates starts while the last castles
-# fall. Same seeds 2026-12-24: 5585/5293/5546 s against 5781/6107/6502. Chapter 5
-# had no such gap and gained nothing.
-STAGE_LEFT = {6: 2, 8: 2}
+# The walk to the gates starts while the last castles fall.
+STAGE_LEFT = {8: 2}
 
 def _with_gates(number, gates, relays):
     rows = [{**rule, 'set': {**rule['set'], 'boss_gates': gates}} if rule['id'] == f'{number}-boss' else rule
@@ -698,18 +691,6 @@ def _with_gates(number, gates, relays):
 
 
 RULES.update({number: _with_gates(number, *row) for number, row in BOSS_GATES.items()})
-
-# Home is always a gate of chapter 6, so "every gate lost" never frees the other
-# castles: with the next castle of their way lost they walk to another gate.
-RULES[6] = (*RULES[6][:-1],
-            *({'id': f'6-relay-without-{n}', 'when': {'boss_open': True, 'not_captured': (gone,)},
-               'send': tuple({'general': '*', 'source': source, 'target': target, 'purpose': 'move',
-                              'relay': True, 'cards': ()} for source, target in ways)}
-              for n, (gone, ways) in enumerate((
-                  ('オケアナ', (('カバルッサ', 'アルマムーン'),)),
-                  ('セレーネ', (('ダーラント', 'アルマムーン'), ('バビラリー', 'アルマムーン'), ('ユージア', 'ダーラント'))),
-                  ('トウトウ', (('アブダレ', 'セレーネ'),))), 1)),
-            RULES[6][-1])
 
 # Chapter 8, two seeds 2026-12-24: 8279/6540 s with three armies to a castle and
 # the gates above, 7938/9682 with two armies, 6629/12285 with neither.

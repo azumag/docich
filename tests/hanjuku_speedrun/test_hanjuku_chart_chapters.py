@@ -429,10 +429,11 @@ def test_chapter_6_boss_cell_is_the_measured_entry_cell():
     # v449 (2026-11-05, ブリオッシュ) is the only march measured to enter the
     # secret base; it aimed east of the building and crossed it from the
     # west. From the eastern castles that aim never crosses the base, so X
-    # is the flag/WRAM anchor (tile (100, 18) + (3, 4)). The owner watched
-    # live sorties pass north of the base at the one-step-up Y=176
-    # (2026-12-17), so Y keeps the measured-entry/forest-centre 184.
-    cell = (820, 176)
+    # is the flag/WRAM anchor (tile (100, 18) + (3, 4)). Marches from all
+    # twelve castles enter at y 144-176 (production save, 2026-12-28); a Y jump
+    # may stop 8 px off, so the aim keeps that much and more on both sides.
+    cell = (820, 160)
+    assert cell[1] - 8 >= 144 and cell[1] + 8 <= 176
     assert chart.CASTLES[6]['ボス'] == cell
     assert chart.castles(6)['ボス'] == cell
     assert 6 not in chart.BOSS_PROBE_CHAPTERS and 6 not in chart.BOSS_CELL_PROBES
@@ -446,7 +447,7 @@ def test_chapter_6_skull_reading_never_replaces_the_secret_base_cell():
     try:
         assert chart.set_boss_cell(6, (818, 184)) is None
         assert 6 not in chart.DYNAMIC_BOSS_CELLS
-        assert chart.castles(6)['ボス'] == (820, 176)
+        assert chart.castles(6)['ボス'] == (820, 160)
     finally:
         chart.DYNAMIC_BOSS_CELLS.pop(6, None)
 

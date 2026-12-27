@@ -302,7 +302,16 @@ def confirmed_boss_probe_cell(mem):
 # (820, 192) a march aimed at y 142-184 enters (x 800-836 tried), one aimed at
 # y 186-190 camps there. (824, 184) was that edge itself, so a Y jump landing a
 # few px low left six generals in one camp on the doorstep.
-SECRET_BASE_CELLS = {6: {'ボス': (820, 176)}}
+# y 176 was still the last row that lets everybody in. Measured 2026-12-28 on
+# the production g1906 save (WRAM record 0xe8, tile (100, 18)), one march from the
+# direction of each of the twelve castles: at x 820 all enter for y 144-176, and
+# at y 184 those from the south camp at the door. A Y jump stops within 8 px, so
+# アルテミス and ロックフォール camped there that morning. y 160 is the middle: x
+# 804-836 enters from every castle, アルマムーン included.
+SECRET_BASE_CELLS = {6: {'ボス': (820, 160)}}
+# Every castle marches straight on the boss here (owner 2026-12-28), also where
+# the line passes a castle of ours: an order is not handed to that castle.
+DIRECT_BOSS_CHAPTERS = frozenset({6})
 for _chapter, _cells in SECRET_BASE_CELLS.items():
     CASTLES[_chapter].update(_cells)
 del _chapter, _cells

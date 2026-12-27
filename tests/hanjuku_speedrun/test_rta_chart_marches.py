@@ -178,25 +178,28 @@ def test_a_chapter_nine_arrival_receipt_is_not_reminted_inside_the_probe_cooldow
                    for o in out)
 
 
-def test_the_boss_is_marched_on_from_the_gates_and_the_others_move_up_to_them():
-    # Of 23 marches from ユージア and 13 from バビラリー on the sixth boss none
-    # arrived; all nine from オケアナ did (2026-12-24). Home marches too (2026-12-28).
-    garrison = {'アルマムーン': ['ゼウス', 'ココット'], 'ユージア': ['マサラ', 'ディアナ'],
+def test_every_castle_marches_straight_on_the_sixth_boss():
+    # Owner 2026-12-28: 他から直接ボスにむかえ. Nobody gathers at another castle.
+    garrison = {'アルマムーン': ['どうし', 'ココット'], 'ユージア': ['マサラ', 'ディアナ'], 'アルブラーカ': ['ゼウス'],
                 'オケアナ': ['ヘルメス', 'アポロン'], 'カバルッサ': ['シェーブル'], 'セレーネ': ['クレソン']}
-    mem = memory(chapter=6, captured=[c for c in garrison if c != 'アルマムーン'], rta_boss_open=6, rta_shopped=6,
-                 country_general_count={'count': 14})
-    far = {'step': 'm', 'general': 'ディアナ', 'source': 'ユージア', 'target': 'ボス', 'purpose': 'attack',
-           'cards': [], 'after': None, 'note': ''}
-    orders = list(rta_chart.arrange(mem, {'far': far}, request(garrison, chapter=6)).values())
-    assert {o['source'] for o in orders if o['target'] == 'ボス'} == {'アルマムーン', 'オケアナ', 'セレーネ'}
-    moves = {(o['source'], o['target']) for o in orders if o['purpose'] == 'move'}
-    assert ('ユージア', 'セレーネ') in moves and not any(source == 'アルマムーン' for source, _ in moves)
-    # The gates on their way lost: the other castles walk home, which is one too.
-    lost = {c: names for c, names in garrison.items() if c not in ('オケアナ', 'セレーネ')}
-    mem = {**mem, 'captured': [c for c in lost if c != 'アルマムーン']}
-    orders = list(rta_chart.arrange(mem, {'far': far}, request(lost, chapter=6)).values())
-    assert {o['source'] for o in orders if o['target'] == 'ボス'} == {'アルマムーン'}
-    assert ('カバルッサ', 'アルマムーン') in {(o['source'], o['target']) for o in orders if o['purpose'] == 'move'}
+    mem = memory(chapter=6, captured=[c for c in garrison if c != 'アルマムーン'], rta_boss_open=6, rta_shopped=6)
+    orders = list(rta_chart.arrange(mem, {}, request(garrison, chapter=6)).values())
+    assert {o['source'] for o in orders if o['target'] == 'ボス'} == set(garrison)
+    assert not any(o['purpose'] == 'move' for o in orders)
+
+
+@pytest.mark.parametrize('chapter, handed', ((6, False), (7, True)))
+def test_a_sixth_boss_order_stays_with_the_castle_of_its_general(monkeypatch, chapter, handed):
+    # The line from アルブラーカ passes アルマムーン, where he is not on the list.
+    from docich.hanjuku_speedrun.hanjuku.strategy import orders
+    order = {'step': 'A:1:Ma', 'general': 'ゼウス', 'source': 'アルブラーカ', 'target': 'ボス',
+             'purpose': 'attack', 'cards': []}
+    monkeypatch.setattr(chart, 'march_blocker', lambda *a: 'アルマムーン')
+    monkeypatch.setattr(orders, '_orders', lambda mem: [order])
+    mem = memory(chapter=chapter, plan={'orders': {'A:1:Ma': 'pending'}},
+                 world={'garrison': {'アルマムーン': ['どうし', 'ココット'], 'アルブラーカ': ['ゼウス']}})
+    orders._redirect_blocked_sources(mem)
+    assert ('A:1:Ma' in mem['plan']['source_override']) is handed
 
 
 @pytest.mark.parametrize('count', (18, 7))
@@ -225,17 +228,23 @@ def test_the_sixth_boss_is_marched_on_straight_from_home(count):
     assert sorted(sent) == sorted(names)
 
 
-def test_everybody_spare_moves_up_and_a_dropped_home_list_is_read_again():
+def test_everybody_spare_moves_up():
+    home = 'アルマムーン'
+    names = ['ゼウス', 'ココット', 'マサラ', 'ディアナ']
+    garrison = {home: ['どうし', *names], 'カルーン': ['ヘルメス']}
+    mem = memory(chapter=5, captured=['カルーン'], rta_boss_open=5, rta_shopped=5,
+                 country_general_count={'count': 7})
+    orders = rta_chart.arrange(mem, {}, request(garrison, chapter=5)).values()
+    assert sorted(o['general'] for o in orders if (o['source'], o['target']) == (home, 'カルーン')) == sorted(names)
+
+
+def test_a_dropped_home_list_is_read_again():
     # g1841 2026-12-24 23:21: eleven generals at home, one order to move up.
     home = 'アルマムーン'
-    garrison = {home: ['どうし'], 'カバルッサ': ['シェーブル', 'ゼウス', 'ココット', 'マサラ', 'ディアナ'],
+    garrison = {home: ['どうし', 'ゼウス', 'ココット', 'マサラ', 'ディアナ'], 'カバルッサ': ['シェーブル'],
                 'オケアナ': ['ヘルメス']}
-    mem = memory(chapter=6, captured=['カバルッサ', 'オケアナ'], rta_boss_open=6, rta_shopped=6,
-                 country_general_count={'count': 7})
-    orders = rta_chart.arrange(mem, {}, request(garrison, chapter=6)).values()
-    moved = [o['general'] for o in orders if (o['source'], o['target']) == ('カバルッサ', 'オケアナ')]
-    assert {'ゼウス', 'ココット', 'マサラ', 'ディアナ'} <= set(moved)
-    known = {**mem, 'tick': 5000, 'country_general_count': {'count': 14}, 'rta_month_done_tick': 4000}
+    known = memory(chapter=6, captured=['カバルッサ', 'オケアナ'], rta_boss_open=6, rta_shopped=6, tick=5000,
+                   country_general_count={'count': 14}, rta_month_done_tick=4000)
     world = {'garrison': dict(garrison), 'garrison_tick': {home: 4900}}
     assert rta_chart.hidden_army({**known, 'world': world}) is None
     world = {**world, 'garrison': {c: g for c, g in garrison.items() if c != home}}
@@ -278,14 +287,19 @@ def test_every_castle_leads_to_a_gate():
 
 
 def test_generals_walk_to_the_gates_while_the_last_castles_fall():
-    held = [c for c in chart.castles(6) if not chart.is_boss_castle(c) and c != 'アルマムーン']
-    garrison = {'カバルッサ': ['シェーブル', 'クレソン'], 'オケアナ': ['ヘルメス']}
-    def moves(captured):
-        mem = memory(chapter=6, captured=captured, country_general_count={'count': 14})
-        orders = rta_chart.arrange(mem, {}, request(garrison, chapter=6)).values()
+    home = chart.home_castle(8)
+    held = [c for c in chart.castles(8) if not chart.is_boss_castle(c) and c != home]
+    def moves(chapter, captured, garrison):
+        mem = memory(chapter=chapter, captured=captured, country_general_count={'count': 14})
+        orders = rta_chart.arrange(mem, {}, request(garrison, chapter=chapter)).values()
         return {(o['source'], o['target']) for o in orders if o['purpose'] == 'move'}
-    assert ('カバルッサ', 'オケアナ') in moves([c for c in held if c not in ('トウトウ', 'アブダレ')])
-    assert not moves([c for c in held if c not in ('トウトウ', 'アブダレ', 'セレーネ')])
+    spare = {'しらかわ': ['シェーブル', 'クレソン'], 'おだわら': ['ヘルメス']}
+    assert ('しらかわ', 'おだわら') in moves(8, [c for c in held if c not in ('ひめじ', 'まつやま')], spare)
+    assert not moves(8, [c for c in held if c not in ('ひめじ', 'まつやま', 'しまばら')], spare)
+    # Chapter 6 marches straight on its boss, so nobody walks ahead.
+    held = [c for c in chart.castles(6) if not chart.is_boss_castle(c) and c != 'アルマムーン']
+    assert not moves(6, [c for c in held if c not in ('トウトウ', 'アブダレ')],
+                     {'カバルッサ': ['シェーブル', 'クレソン'], 'オケアナ': ['ヘルメス']})
 
 
 def test_three_armies_go_to_one_castle_in_chapter_eight():
