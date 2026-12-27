@@ -3572,11 +3572,13 @@ def next_order(mem, skip=()):
             continue
         blocker = order_start_blocker(order, mem, status=status, owned=owned)
         if blocker is None:
+            mem['order_start_blockers'] = {}
             return order
         if isinstance(order.get('step'), str):
             blocked[order['step']] = blocker
             if chart.is_boss_castle(order.get('target')):
                 boss_blocked[order['step']] = blocker
+    mem['order_start_blockers'] = dict(blocked)
     _record_boss_order_no_start(mem, boss_blocked)
     _record_order_start_blocked(mem, blocked, boss_blocked)
     return None
