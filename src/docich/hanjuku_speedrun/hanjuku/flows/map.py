@@ -293,6 +293,7 @@ def observe_sortie_transition(screen, mem, previous_kind=None):
 PENDING_SURVEY_TICKS = 20       # a changed flag waits for its second reading
 PENDING_SURVEY_LIMIT = 3        # early surveys per wait; a flag they cannot settle keeps the ordinary pace
 WORLD_SURVEY_TICKS = 200       # observations between surveys (~5 min at 1.5 s)
+LAUNCH_SURVEY_DEFER_TICKS = 20  # a routine survey lets the next sortie go out first
 # Owner 2026-11-21: the ch9 boss runs a fixed track; to place generals on it
 # the trace has to be dense. While a boss wave is out, survey the whole-island
 # view far more often so boss_cell_track records the lap instead of a handful
@@ -338,6 +339,14 @@ def survey_interval(mem) -> int:
     return WORLD_SURVEY_TICKS
 
 
+def _just_launched(mem) -> bool:
+    """A unit left within the last observations: nothing on the island changed yet."""
+    now = int(mem.get('tick') or 0)
+    return any(isinstance(row, dict) and row.get('status') == 'en_route' and type(row.get('tick')) is int
+               and 0 <= now - row['tick'] < LAUNCH_SURVEY_DEFER_TICKS
+               for row in _sorties(mem).values())
+
+
 def _world_map_wanted(mem) -> bool:
     if (mem.get('chapter') or 0) not in WORLD_MAP_OFFSET:
         return False
@@ -349,11 +358,15 @@ def _world_map_wanted(mem) -> bool:
     if (isinstance(blockers, dict) and blockers
             and all(blocker == 'hands_off' for blocker in blockers.values())):
         return False
+    if mem.get('world_map_due'):
+        return True         # an attacked castle, an ownership mismatch: read it now
+    if survey_interval(mem) == WORLD_SURVEY_TICKS and _just_launched(mem):
+        return False        # chapter 9's boss trace keeps its own pace
     last = mem.get('world_map_tick')
     tick = int(mem.get('tick') or 0)
     early = mem.get('world_map_pending') and (mem.get('pending_surveys') or 0) < PENDING_SURVEY_LIMIT
     wait = PENDING_SURVEY_TICKS if early else survey_interval(mem)
-    return last is None or bool(mem.get('world_map_due')) or tick - int(last) >= wait
+    return last is None or tick - int(last) >= wait
 
 
 BOSS_STALL_ESCAPE_TICKS = 400   # one bounded back-out per ~10 min while parked
@@ -4183,8 +4196,10 @@ def _commit_departure(mem, order, context, snapshot):
         # A sent A plus a closed picker is still not proof the unit left.
         # g1097: three committed sorties produced no world-map ▲ at all
         # (the same marker idled for 40 min) and rotted into march_overdue.
-        # The next surveys must show a unit the baseline did not have.
-        _flow(mem).setdefault('launch_probe', {})[order['step']] = {
+        # Later surveys, the source roster, the entry message or a road fight
+        # settle it. None is opened for it: no launch in the twenty runs kept on
+        # 2026-12-28 was ever confirmed by a marker, at 3-7 s a view.
+        probe = _flow(mem).setdefault('launch_probe', {})[order['step']] = {
             'general': general, 'source': snapshot['source'],
             'target': order['target'], 'reads': 0,
             'baseline': deepcopy(mem.get('_world_units_prev') or []),
@@ -4194,7 +4209,10 @@ def _commit_departure(mem, order, context, snapshot):
         # owner 2026-11-27 (#5696/#5702): 出撃を開始したが発射を確認できていない
         # 間は、築城一覧・家来確認などの割り込みより発射確認を優先する。
         arm_sortie_launch_priority(mem, order)
-        mem['world_map_due'] = True
+        if order['target'] in _owned(mem):
+            # A move into our own castle never draws the marker.
+            _leave_launch_to_roster(mem, order['step'], probe, [],
+                                    '自城への移動は全体マップに部隊▲が出ないため、出撃元の将軍一覧で出撃の成立を確認する')
 
 
 BOSS_MARKER_CELL_PX = 24     # 3 tiles: the marker on the measured boss cell
@@ -4211,6 +4229,7 @@ DEPARTURE_UNKNOWN_HOLD_LIMIT = 3  # unverifiable receipt readings; never a blind
 # triangle after the third survey, so allow two more reads before the expensive
 # roster check: an absent marker costs 2 extra frames, a false miss costs a trip.
 LAUNCH_PROBE_READS = 5            # world-map surveys without the new unit before the roster check
+LAUNCH_PROBE_MARKER_TICKS = 300   # a survey this long after the launch goes to the roster check too
 LAUNCH_PROBE_RADIUS = 10        # world-map px from source/target flag counting as that unit
 LAUNCH_PROBE_NEW_MARKER_PX = 4  # centre distance that still counts as the same marker
 # A marching unit's triangle is ~7x6; a 3x3 red decoration must not confirm a
@@ -4236,6 +4255,21 @@ def _read_source_roster(mem, castle):
     due = mem.setdefault('roster_read_due', {})
     if castle not in due:
         due[castle] = int(mem.get('tick') or 0)
+
+
+def _leave_launch_to_roster(mem, step, probe, markers, reason):
+    """The world map cannot show this launch: let the source roster decide it."""
+    probe['blind'] = True
+    probe['tick'] = int(mem.get('tick') or 0)
+    _read_source_roster(mem, probe.get('source'))
+    _record(mem, 'sortie_launch_unverified', chart_step=step,
+            general=probe.get('general'),
+            observed_metric={'general': probe.get('general'),
+                             'source': probe.get('source'),
+                             'target': probe.get('target'),
+                             'markers': [list(b) for b in markers],
+                             'reads': probe.get('reads')},
+            resulting_event='roster_pending', reason=reason)
 
 
 def _marker_near_castle(mem, marker, castle):
@@ -4376,19 +4410,11 @@ def _probe_launch_markers(mem, markers):
         # move before the source roster receipt. One survey is enough there.
         own_target = probe.get('target') in _owned(mem)
         limit = 1 if own_target else LAUNCH_PROBE_READS
-        if probe['reads'] >= limit:
-            probe['blind'] = True
-            probe['tick'] = now
-            _read_source_roster(mem, probe.get('source'))
-            _record(mem, 'sortie_launch_unverified', chart_step=step,
-                    general=probe.get('general'),
-                    observed_metric={'general': probe.get('general'),
-                                     'source': probe.get('source'),
-                                     'target': probe.get('target'),
-                                     'markers': [list(b) for b in markers],
-                                     'reads': probe['reads']},
-                    resulting_event='roster_pending',
-                    reason='全体マップに部隊▲が現れないため、出撃元の将軍一覧で出撃の成立を確認する')
+        since = probe.get('tick')
+        if (probe['reads'] >= limit
+                or type(since) is int and now - since >= LAUNCH_PROBE_MARKER_TICKS):
+            _leave_launch_to_roster(mem, step, probe, markers,
+                                    '全体マップに部隊▲が現れないため、出撃元の将軍一覧で出撃の成立を確認する')
 
 
 def _month_sorties(mem):
