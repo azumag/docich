@@ -161,4 +161,23 @@ def test_the_whole_list_is_compared_not_the_window(purpose, where):
         if gone:
             break
     assert gone == low == sent(mem)
-    assert tick <= 9        # a walk down and back, not a wait
+    assert tick <= 6        # a walk down and back, the end checked once
+    assert mem['general_list_scan']['names'] == names
+
+
+@pytest.mark.parametrize('lost', [0, 1, 2, 3])
+def test_a_lost_batch_does_not_end_the_walk(lost):
+    """A whole batch of presses without effect is no end when nothing ran short."""
+    low = weakest(LONG)
+    names = [*[n for n in LONG if n != low], low]
+    mem, view = _memory('move'), List(names)
+    for tick in range(20):
+        mem['tick'] = tick + 1
+        with chart.map_context(mem):
+            actions = policy.deploy_step(view.screen(), mem)
+        if tick == lost:
+            continue                       # this batch never reached the game
+        gone = view.press(actions)
+        if gone:
+            break
+    assert gone == low

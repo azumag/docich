@@ -2093,13 +2093,21 @@ def _general_list_scan(screen, mem, order, *, compare_all=False):
         # no-ops, and counting those taps would end the walk as 'limit' before
         # the stall signature can.
         scan['travels'] = scan.get('travels', 0) + scan.get('pending', 0)
+        # Fewer rows than presses, and the cursor on the lowest row: the list
+        # ended under the batch. One more batch that moves nothing confirms it.
+        rows = scan['names'].index(cur[2]) - (scan['names'].index(scan['last'])
+                                              if scan['last'] in scan['names'] else 0)
+        scan['short'] = (compare_all and contiguous and cur[2] == present[-1]
+                         and 0 < rows < scan.get('pending', 0))
     scan['pending'] = 0
     # Fewer names than the eight-row window means the whole roster is on
     # screen in every frame, so names == present proves the read complete —
     # provided the page never scrolled (present still matches the first
     # frame). A full eight-name page can still hide rows past the scroll
     # point, so it never qualifies.
-    static_page = (len(present) < GENERAL_LIST_ROWS
+    # Four rows are a full window here, though: a first batch the game never got
+    # looks the same, and the general to send may be below.
+    static_page = (not compare_all and len(present) < GENERAL_LIST_ROWS
                    and list(present) == scan.get('first_present')
                    and len(scan['names']) == len(present))
     wrapped = False
@@ -2132,7 +2140,7 @@ def _general_list_scan(screen, mem, order, *, compare_all=False):
         scan['last'], scan['stalls'] = cur[2], 0
     elif scan['presses']:
         scan['stalls'] += 1
-        if scan['stalls'] >= GENERAL_LIST_SCAN_STALLS and not scan['end']:
+        if scan['stalls'] >= (1 if scan.get('short') else GENERAL_LIST_SCAN_STALLS) and not scan['end']:
             scan['end'] = 'stalled'
     # docich#6072: careful mode verifies one press at a time, so it must not
     # switch the safety bound off. A roster whose anchor never matches (OCR
