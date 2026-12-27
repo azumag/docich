@@ -310,8 +310,9 @@ def _egg_recovery_step(screen, mem, sub):
                 and gold >= EGG_RECOVER_COST + WAGE_SPEND_HOLD
                             + (mem.get('shop') or {}).get('hero_repair_reserve', 0)
                 and not sub.get('full_quote_short')
-                and any(observed_uses((mem.get('egg_uses') or {}).get(n)) in (0, 1)
-                        for n in _egg_recovery_targets(mem))):
+                # _urgent_eggs already excludes the full one-shot eggs whose
+                # single use is by design (docich#8581).
+                and _urgent_eggs(mem)):
             sub.update(full_selected=False, full_quote_short=True, gold_before=gold, stage=MonthSubStage.CHOOSING)
             _record(mem, 'egg_recover_partial_recheck', observed_metric={'gold': gold, 'full_cost': quoted_cost},
                     reason='全回復費は不足するが1個分の実費と修理予約を保持できるため、実一覧の残数0・少数の卵へ戻る')

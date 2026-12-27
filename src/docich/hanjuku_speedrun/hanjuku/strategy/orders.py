@@ -3572,13 +3572,20 @@ def next_order(mem, skip=()):
             continue
         blocker = order_start_blocker(order, mem, status=status, owned=owned)
         if blocker is None:
-            mem['order_start_blockers'] = {}
+            if not skip:
+                mem['order_start_blockers'] = {}
             return order
         if isinstance(order.get('step'), str):
             blocked[order['step']] = blocker
             if chart.is_boss_castle(order.get('target')):
                 boss_blocked[order['step']] = blocker
-    mem['order_start_blockers'] = dict(blocked)
+    # A skip-scoped query (_unheld_order) must not overwrite the global
+    # blockers view: the steps it skips never enter ``blocked``, so the
+    # surviving entries can be all-hands_off even when the unscoped reality
+    # is not -- and _world_map_wanted reads exactly that aggregate to
+    # suppress the world map (docich#8581).
+    if not skip:
+        mem['order_start_blockers'] = dict(blocked)
     _record_boss_order_no_start(mem, boss_blocked)
     _record_order_start_blocked(mem, blocked, boss_blocked)
     return None

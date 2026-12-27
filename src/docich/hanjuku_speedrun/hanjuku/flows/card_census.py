@@ -102,6 +102,32 @@ def _sortie_attempt_busy(mem, attempt):
     return 0 <= now - stamp <= SORTIE_ATTEMPT_TTL
 
 
+def _launch_probe_busy(mem, probes) -> bool:
+    """Whether any launch probe still describes an in-flight launch.
+
+    v2429 counted any non-empty probe dict as busy, but probes linger: an
+    enemy-target launch never confirmed keeps ``reads: 0`` until the survey
+    cycle, and a portrait/boss march keeps ``kept`` until the walk ends
+    (docich#8581). The census must only yield to a launch that is still
+    being committed -- one matching a live sortie, not yet kept, and not
+    already handed to the roster wait. A ``blind`` probe is passive residue
+    of an unconfirmed launch and does not block either.
+    """
+    if not isinstance(probes, dict):
+        return False
+    from docich.hanjuku_speedrun.hanjuku.strategy.orders import (
+        _launch_probe_matches_live_sortie, _sorties)
+    sorties = _sorties(mem)
+    for step, probe in probes.items():
+        if not isinstance(probe, dict):
+            continue
+        if probe.get('kept') or probe.get('roster_wait_expired') or probe.get('blind'):
+            continue
+        if _launch_probe_matches_live_sortie(probe, sorties.get(step)):
+            return True
+    return False
+
+
 def _busy(mem):
     """Keys of procedures that are in flight right now."""
     busy = []
@@ -114,6 +140,9 @@ def _busy(mem):
         value = _flow(mem).get(key) if key == 'launch_probe' else owned_value(mem, key)
         if key == 'sortie_attempt':
             if _sortie_attempt_busy(mem, value):
+                busy.append(key)
+        elif key == 'launch_probe':
+            if _launch_probe_busy(mem, value):
                 busy.append(key)
         elif value:
             busy.append(key)
