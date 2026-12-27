@@ -346,7 +346,7 @@ def test_preflight_uses_passive_snapshot_and_writes_contract_payload(tmp_path, m
     )
     assert record["observation"]["individualSpotlights"] == [
         "視聴者指定: !civ focus <個体/地域>（解除 !civ clear）",
-        "agent-1（1観測、faction-a）",
+        "★ 今日の主役: agent-1（1観測、faction-a）",
         "agent-4（1観測、faction-a）",
         "agent-3（1観測、faction-a）",
     ]
@@ -1081,7 +1081,7 @@ def test_record_payload_places_the_flow_trend_in_current_metrics():
     ]
     assert payload["observation"]["individualSpotlights"] == [
         "視聴者指定: !civ focus <個体/地域>（解除 !civ clear）",
-        "Azure 35（2観測、若、世代2、azure）",
+        "★ 今日の主役: Azure 35（2観測、若、世代2、azure）",
         "Azure 9（1観測、現在は観測外）",
         "Azure 35系（子3体、最大世代2、2観測）",
         "Azure 9系（最後は子2体、現在は観測内で子孫不明）",
@@ -2049,7 +2049,7 @@ def test_cross_region_movement_evidence_reaches_second_observation_topics(tmp_pa
     second = AiCivObserverProgramViewAdapter(g, spec)
     payload = second.write_session_payload()
 
-    assert "隣接地域との個体集合一致から、流入1・流出1の移住が示唆される（cross_region_migration）" in payload["record"]["observation"]["topics"]
+    assert "◆移住 隣接地域との個体集合一致から、流入1・流出1の移住が示唆される" in payload["record"]["observation"]["topics"]
     stored_pending = json.loads(pending_path(g.state_dir).read_text(encoding="utf-8"))
     history = stored_pending["record"]["haloPopulationHistory"][0]["points"]
     assert [(point["tick"], point["populationLiving"]) for point in history] == [
@@ -2626,7 +2626,7 @@ def test_observer_frame_narrations_are_speakable_japanese(tmp_path):
         assert len(observation[key]) <= 500
 
     frames = progress_frames(record, CORNER_ID)
-    assert len(frames) == 16
+    assert len(frames) == 17
     for frame in frames:
         speech = frame_narration_text(frame)
         assert speech, frame["key"]

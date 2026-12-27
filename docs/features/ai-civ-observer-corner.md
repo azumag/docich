@@ -1,5 +1,27 @@
 # AI文明観察日記 — MoYoGarden定点観察（企画・bounded入力契約段階）
 
+## 2026-12-27 ドキュメンタリー番組化（オーナー依頼）
+
+「何をやっているか分かりにくい」というオーナー指摘を受け、数値ダンプ中心の並びを
+ドキュメンタリー番組の構成へ組み替えた。
+
+- **エピソードタイトル**: `title` を `AI文明観察日記 第N回『タイトル』` にする。
+  N は永続レコードの `metricsHistory` 点数（= 観測回数）、タイトルは今回の topics の
+  先頭 kind から決定論的に選ぶ（`_episode_title`。LLM 不要・トピックなしは「静かな観測窓」）。
+- **前回のあらすじ**: 新セクション `previousEpisode` を先頭（start の次）に追加。
+  前回レコードの `journal` 末尾エントリから「前回の観測（tick N）: 人口 M 体…」と
+  直近トピック最大3件のバッジ付き見出しを再構成する。前回記録が無い場合は初回放送
+  として明示する。読み上げは `previousEpisodeNarration`。
+- **文明新報スタイルの見出し**: `topics` の各行を `title（kind）` から
+  `◆バッジ title`（例 `◆誕生`・`◆移住`・`◆資源`）へ変更し、生の kind 文字列を
+  画面に出さない（`_HEADLINE_BADGES`）。
+- **今日の主役**: `individualSpotlights` の先頭の継続追跡個体を
+  `★ 今日の主役:` として目立たせ、継続視聴のフックにする。
+- **セクション順**: あらすじ → 前回からの変化 → 出来事 → 主役 → 地図 → 予測答え合わせ
+  → 週次まとめ → 年表 → テレメトリー（currentMetrics/resourceCensus）→ 分析系、の
+  物語経路に並べ替えた（`AI_CIVILIZATION_OBSERVER_SPEC`）。`previousEpisode` は
+  `required_fields` に追加済みで、欠落時は fail-closed。
+
 ## 2026-12-27 全画面表示（オーナー依頼）
 
 AI文明観察は配信ネイティブの情報画面として、`display.width/height`（本番 1280×720）が
