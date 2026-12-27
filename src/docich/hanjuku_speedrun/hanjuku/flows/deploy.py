@@ -30,6 +30,8 @@ from docich.hanjuku_speedrun.hanjuku.strategy.orders import SOURCE_LOCATION_RECH
 
 
 CARD_SCROLL_HOLD_MAX = 8        # rows one burst scroll may cross (#4884)
+CARD_SCROLL_PAGE = 3            # rows past the edge that keep one row of the old window
+CARD_ABSENT_READINGS = 2        # readings of a panel that proves the card absent
 RARE_REWIND_STEPS = 4           # rows one rewind observation may return
 RTA_REWIND_STEPS = 8            # the same in the speedrun; the list stops at its top
 
@@ -270,13 +272,12 @@ BALMUNG_HELD = 'balmung_held'
 
 
 def _card_arrow_metric(inventory):
-    """The measured ▲/▼ readings of this panel, recorded but never acted on.
+    """The measured ▲/▼ readings of this panel, for the record of a decision.
 
     True / False is a measured scroll arrow; None means it could not be read.
-    The flow already consults them through ``_card_panel_complete`` when it
-    decides whether the visible rows are the whole inventory. Copying them
-    into ``observed_metric`` lets production verify that reading afterwards;
-    it changes no decision.
+    The scroll distance and the absence proof act on them
+    (``_card_scroll_frames``, ``_card_proven_absent``); copying them into
+    ``observed_metric`` lets production verify that reading afterwards.
     """
     return {'more_above': inventory.get('more_above'),
             'more_below': inventory.get('more_below')}
@@ -753,26 +754,85 @@ def _strong_card_inventory(mem, order, inventory, wanted) -> bool:
     return True
 
 
-def _drop_card(screen, mem, order, card, inventory):
+def _unpicked_cards(mem, order):
+    """The planned copies this attempt has not taken yet."""
+    wanted = _deploy_cards(order, mem)
+    for picked in mem.get('picked') or ():
+        if picked in wanted:
+            wanted.remove(picked)
+    return wanted
+
+
+def _note_card_absent(mem, card):
+    """Measured out of stock, even for a card never listed before.
+
+    A month plan buys a short boss card back (strategy.boss_cards).
+    """
+    mem.setdefault('card_stock', {})[card] = 0
+    (mem.get(UNSEEN) or {}).pop(card, None)
+
+
+def _drop_other_absent_cards(screen, mem, order, inventory, bottom):
+    """The panel that proved one card absent also settles the others.
+
+    Each used to wait for its own readings: ゼウス stood on the last page for
+    エンジェリン, マグネガキン and ファバード in turn (g1906 2026-12-28 02:11:53-02:12:05).
+    A drop can bring back a card the ID limit had cut, so the plan is read again.
+    """
+    for _ in range(len(CARD_IDS)):
+        card = next((c for c in _unpicked_cards(mem, order)
+                     if _card_proven_absent(c, inventory, bottom=bottom)), None)
+        if card is None:
+            return
+        _note_card_absent(mem, card)
+        _drop_card(screen, mem, order, card, inventory, readings=1)
+
+
+def _reconcile_card_batch(mem, order, inventory):
+    """Take back the copies of a batched pick that the あとNこ header did not count.
+
+    Returns False while the shortfall is seen only once (the panel may not have
+    been redrawn yet).
+    """
+    batch = mem.get('card_pick_batch')
+    if not isinstance(batch, dict):
+        return True
+    short = inventory['remaining'] - (batch['remaining'] - batch['count'])
+    if batch.get('step') != order['step'] or not 0 < short <= batch['count']:
+        mem.pop('card_pick_batch', None)
+        return True
+    if not batch.get('seen'):
+        batch['seen'] = True
+        return False
+    mem.pop('card_pick_batch', None)
+    picked = mem.get('picked') or []
+    for _ in range(short):
+        if batch['card'] in picked:
+            picked.remove(batch['card'])
+    _record(mem, 'card_pick_short', **_deploy_context(order, mem), card=batch['card'],
+            observed_metric={'count': batch['count'], 'short': short, 'remaining': inventory['remaining']},
+            reason='まとめて選んだ切り札のうち「あとNこ」に反映されていない枚数を選び直す')
+    return True
+
+
+def _drop_card(screen, mem, order, card, inventory, *, readings=CARD_MISS_LIMIT):
     """Leave a planned card behind after it stays unselectable (non-boss only).
 
     A measured panel shows at most four rows, so a card absent from a full
     panel is not proven to be out of stock (it may be scrolled off), but
     holding forever is worse: g401 21:16 an adjusted-chart order wanted
     ダイチスイム and the sortie screen stayed open for minutes. After
-    ``CARD_MISS_LIMIT`` readings the card is dropped with evidence; with no
-    carry slot left every remaining card is dropped.
+    ``readings`` looks the card is dropped with evidence (fewer when the panel
+    proves it absent); with no carry slot left every remaining card is dropped.
     """
     misses = mem.setdefault('card_miss', {})
     key = f"{order['step']}:{card}"
     misses[key] = misses.get(key, 0) + 1
-    if misses[key] < CARD_MISS_LIMIT:
+    seen = misses[key]
+    if seen < readings:
         return None
     misses.pop(key, None)
-    wanted = _deploy_cards(order, mem)
-    for picked in mem.get('picked') or ():
-        if picked in wanted:
-            wanted.remove(picked)
+    wanted = _unpicked_cards(mem, order)
     # One entry per unselectable copy: with no carry slot left every remaining
     # planned copy goes, otherwise every copy of the missing card does.
     dropped = (list(wanted) if inventory['remaining'] == 0
@@ -786,7 +846,7 @@ def _drop_card(screen, mem, order, card, inventory):
                              'remaining': inventory['remaining'],
                              # only the measured absence of both scroll arrows is complete
                              'complete_list': _card_panel_complete(inventory),
-                             'readings': CARD_MISS_LIMIT,
+                             'readings': seen,
                              **_card_arrow_metric(inventory)},
             reason='予定切り札の在庫・携行枠を確認できない状態が続いたため、その札を外して出撃を続ける')
     return []
@@ -829,7 +889,8 @@ def _card_proven_absent(card, inventory, *, bottom=False):
     Rows are listed in card-ID order and depleted cards disappear. A card shown
     with stock 0, missing from a panel that drew neither the ▲ nor the ▼ scroll
     arrow (so nothing is hidden above or below), or whose ID falls between two
-    visible rows' IDs cannot be elsewhere in the list. Row count alone is not
+    visible rows' IDs cannot be elsewhere in the list. Nor can a card that would
+    be listed past an end whose arrow is measured as not drawn. Row count alone is not
     proof: a three-row tail with ▲ is still a window (g1288 23:10:40).
     g825 2-9 (2026-10-17 09:3x): 1-B1 wanted クースカン(13); the panel showed
     ブラッキー/フットバース/ノリウツール(11)/バルムンク(16) and the strict boss
@@ -846,7 +907,8 @@ def _card_proven_absent(card, inventory, *, bottom=False):
     if target is None or None in ids or ids != sorted(ids):
         return False
     return (_card_panel_complete(inventory) or min(ids) < target < max(ids)
-            or (bottom and target > max(ids)))
+            or (target > max(ids) and (bottom or inventory.get('more_below') is False))
+            or (target < min(ids) and inventory.get('more_above') is False))
 
 
 def _card_scroll_frames(mem, card, inventory):
@@ -869,9 +931,13 @@ def _card_scroll_frames(mem, card, inventory):
     between = [c for c, cid in CARD_IDS.items()
                if type(cid) is int and lo < cid < hi and int(stock.get(c, 0) or 0) > 0]
     target_held = int(stock.get(card, 0) or 0) > 0
-    if not between and not target_held:
+    # A card the ledger does not hold is looked for a page at a time while ▼ is
+    # drawn: three rows past the edge leave one old row on screen, so no listed
+    # card is skipped (ゼウス, g1906 2026-12-28 02:11:48: one row per look).
+    page = CARD_SCROLL_PAGE if down and not target_held and inventory.get('more_below') is True else 0
+    if not between and not target_held and not page:
         return 1
-    steps = len(between) + (1 if target_held else 0)
+    steps = max(page, len(between) + (1 if target_held else 0))
     selected_y = inventory.get('selected_y')
     if type(selected_y) is int:
         edge_y = rows[-1]['y'] if down else rows[0]['y']
@@ -4175,6 +4241,9 @@ def deploy_step(screen: Screen, mem, *, frame=None):
         # A measured card panel is positive evidence that this source is not
         # trapped in the unreadable-list state.
         unreadable_card_block.clear(mem, source=_source(order, mem))
+        # Before the ledger: a panel not redrawn yet would read as drift and book a census.
+        if not _reconcile_card_batch(mem, order, inventory):
+            return _hold_deploy(screen, mem, order, 'まとめて選んだ切り札の枚数が「あとNこ」と合わないため、もう一度読む')
         _observe_card_stock(mem, inventory)
         wanted = _deploy_cards(order, mem)
         for picked_card in picked:
@@ -4263,10 +4332,7 @@ def deploy_step(screen: Screen, mem, *, frame=None):
         if row is None or row['stock'] == 0 or inventory['remaining'] == 0:
             proven = upper_absent or _card_proven_absent(card, inventory, bottom=bottom)
             if proven:
-                # Measured, even for a card never listed before: a month plan
-                # buys a short boss card back (strategy.boss_cards).
-                mem.setdefault('card_stock', {})[card] = 0
-                (mem.get(UNSEEN) or {}).pop(card, None)
+                _note_card_absent(mem, card)
             if (_corridor_nonboss_attack(order, mem)
                     and (inventory['remaining'] == 0 or (row is not None and row['stock'] == 0) or proven)):
                 _record(mem, 'corridor_strong_kit_fallback', **_deploy_context(order, mem), card=card,
@@ -4282,28 +4348,46 @@ def deploy_step(screen: Screen, mem, *, frame=None):
             # 切り札不足でも延期しない).
             if fixed and not picked and _rewrite_unheld_kit(mem, order, card, inventory):
                 return []
-            dropped = _drop_card(screen, mem, order, card, inventory)
+            # Two looks, not one: ``_rewrite_unheld_kit`` above acts on the second.
+            dropped = _drop_card(screen, mem, order, card, inventory,
+                                 readings=CARD_ABSENT_READINGS if proven else CARD_MISS_LIMIT)
             if dropped is not None:
+                if proven:
+                    _drop_other_absent_cards(screen, mem, order, inventory, bottom)
+                    if fixed and not _unpicked_cards(mem, order):
+                        return _deploy_input(screen, mem, order, [pad('b')],
+                                             '持てる予定切り札が残っていないため携行確認へ進む')
                 return dropped
             return _hold_deploy(screen, mem, order,
                                 '予定切り札の正数在庫と携行余枠を確認できないため選択せず保留', card=card)
         if inventory['selected_y'] == row['y']:
-            picked.append(card)
+            # Every planned copy of this card is taken from the same row: the
+            # cursor stays on it, and one look per copy cost 2 s a sortie. Never
+            # more than the free slots; an extra A would approve the departure.
+            count = max(1, min(wanted.count(card), row['stock'], inventory['remaining']))
+            picked.extend([card] * count)
+            if count > 1:
+                mem['card_pick_batch'] = {'step': order['step'], 'card': card, 'count': count,
+                                          'remaining': inventory['remaining']}
             mem.pop('card_upper_boundary', None)
-            # The row shows the field stock before this A; the carried copy
-            # leaves the field now (S0b), so the ledger is the row minus one.
-            note_card_carried(mem, card, row_stock(mem, row), 1)
+            # The row shows the field stock before these As; the carried copies
+            # leave the field now (S0b), so the ledger is the row minus them.
+            note_card_carried(mem, card, row_stock(mem, row), count)
             # A new card is a new bounded search; selection still needs the
             # existing carried-card confirmation before departure.
             (mem.get('card_scroll') or {}).pop(order['step'], None)
             _record(mem, 'card_pick', **_deploy_context(order, mem), card=card,
                     observed_metric={'stock': row['stock'], 'remaining': inventory['remaining'],
+                                     **({'count': count} if count > 1 else {}),
                                      'inventory_evidence': inventory['inventory_evidence'],
                                      'observed_rows': inventory['observed_rows'],
                                      **_card_arrow_metric(inventory)},
                     resulting_event='selection_planned_not_yet_confirmed', reason=order['note'])
             _clear_deploy_holds(mem, order)
-            return [pad('a')]
+            actions = [pad('a')]
+            for _ in range(count - 1):
+                actions.extend([{'type': 'wait', 'ms': CARD_PICK_RELEASE_MS}, pad('a')])
+            return actions
         move = pad('down' if row['y'] > inventory['selected_y'] else 'up')
         selected = next(item for item in inventory['rows'] if item['y'] == inventory['selected_y'])
         _record(mem, 'sortie_input',
@@ -4316,7 +4400,8 @@ def deploy_step(screen: Screen, mem, *, frame=None):
                                  'observed_rows': inventory['observed_rows'],
                                  **_card_arrow_metric(inventory)},
                 reason='実測配置の正数在庫と携行余枠を確認し、予定切り札へカーソルを移動')
-        return [move]
+        # The landing is read before A: six Downs once moved five rows (02:12:45).
+        return [move] * max(1, min(3, abs(row['y'] - inventory['selected_y']) // 16))
     if kind == 'sortie_confirm':
         _plan_region(mem).setdefault('order_context', {}).pop(order['step'], None)
         from docich.hanjuku_speedrun.hanjuku.flows.house import SORTIE_PANEL_OCCLUDED

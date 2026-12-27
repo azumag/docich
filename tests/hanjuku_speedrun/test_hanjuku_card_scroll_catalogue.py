@@ -51,7 +51,7 @@ def _walk(mem, catalogue, *, steps=80):
         rows = catalogue[offset:offset + 4]
         actions = policy.deploy_step(_panel(rows, selected), mem)
         seen.append(actions)
-        if (mem.get('_records') or [{}])[-1].get('decision') == 'card_dropped':
+        if any(r['decision'] == 'card_dropped' for r in mem.get('_records') or ()):
             return seen
         if actions == [policy.pad('a')]:
             return seen

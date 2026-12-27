@@ -58,5 +58,6 @@ def test_g1075_site_sortie_leaves_the_missing_cards_and_goes_on():
     assert dropped == ['エンジェリン', 'マグネガキン', 'ファバード']
     # Then a card the list does hold is picked; the sortie is still this one.
     assert records[-1]['decision'] == 'sortie_input' and records[-1]['card'] in BOTTOM
-    assert actions == [policy.pad('up')]
+    rows_up = (103 - records[-1]['observed_metric']['target_y']) // 16
+    assert rows_up > 0 and actions == [policy.pad('up')] * rows_up
     assert _plan_region(mem)['orders']['4-B1'] == 'pending' and _plan_region(mem)['active'] == '4-B1'

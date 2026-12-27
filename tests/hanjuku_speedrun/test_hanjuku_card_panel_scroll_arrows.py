@@ -160,8 +160,8 @@ def test_card_scroll_decision_records_both_arrow_readings():
 
     1-B1 wants クースカン (ID 13) below the visible four rows (0..11), so the
     flow takes the visible ノリウツール first and then scrolls. Both arrows are
-    measured on this panel and must appear in the card_scroll record; the
-    decision itself (one Down) is unchanged.
+    measured on this panel and must appear in the card_scroll record. ▼ is
+    drawn and クースカン was never read, so the next page is shown at once.
     """
     from .test_hanjuku_sortie_evidence import measured_card_select, memory
     mem = memory()
@@ -169,7 +169,7 @@ def test_card_scroll_decision_records_both_arrow_readings():
                                  stocks=('11', '1', '1', '2'), selected=3,
                                  more_above=True, more_below=True)
     assert policy.deploy_step(panel, mem) == [policy.pad('a')]
-    assert policy.deploy_step(panel, mem) == [policy.pad('down')]
+    assert policy.deploy_step(panel, mem) == [policy.pad('down')] * 3
     record = mem['_records'][-1]
     assert record['decision'] == 'card_scroll'
     assert record['observed_metric']['more_above'] is True

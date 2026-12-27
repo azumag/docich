@@ -250,8 +250,9 @@ def test_card_panel_stock_replans_an_empty_marker_kit_before_closing():
     _plan_region(mem)['chart_plan'] = {'orders': [order]}
     screen = measured_card_select(('ノリウツール',), stocks=[3],
                                   more_above=False, more_below=False)
-    assert policy.deploy_step(screen, mem) == [policy.pad('a')]
-    assert mem['picked'] == ['ノリウツール']
+    gap = {'type': 'wait', 'ms': 150}
+    assert policy.deploy_step(screen, mem) == [policy.pad('a'), gap, policy.pad('a'), gap, policy.pad('a')]
+    assert mem['picked'] == ['ノリウツール'] * 3
     assert sum(1 for r in mem['_records'] if r.get('decision') == 'cards_autocarried') == 1
 
 

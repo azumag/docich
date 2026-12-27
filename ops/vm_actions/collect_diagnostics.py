@@ -9788,6 +9788,7 @@ NEW_CORNER_PREPARE_REASONS = frozenset({
     "invalid_map_spec", "invalid_output",
     "discovery_timeout", "search_transport_failure", "search_empty",
     "candidates_rejected", "mixed_discovery_failure",
+    "material_fetch_failure", "search_invalid_config",
 })
 
 def _prepare_safe_id(value):
@@ -13297,6 +13298,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2435-speedrun-retreat-field-encounter",
             "hanjuku-chart-v2436-speedrun-no-survey-after-won-defense",
             "hanjuku-chart-v2437-speedrun-shiro-madoushi-melee",
+            "hanjuku-chart-v2439-speedrun-card-select-tempo",
             "hanjuku-chart-v2176-recall-arrival-read",
             "hanjuku-chart-v2175-zero-power-skills",
             "hanjuku-chart-v2159-dark-eggman-melee",
