@@ -22,6 +22,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import sys
 import tempfile
 import time
@@ -48,6 +49,19 @@ ALLOWLIST: dict[str, dict[str, Any]] = {
 
 class CollectorError(Exception):
     pass
+
+
+# Same strict token contract as redacted_diag_broker: event_id/evidence_ref
+# are single path components. Without this, collect()/write_snapshot() could
+# write the redacted JSON outside --out-dir via an event_id like "../.."
+# (docich#8579 item4).
+_TOKEN_RE = re.compile(r"^[A-Za-z0-9_.-]{1,128}$")
+
+
+def _validate_token(value: str, label: str) -> str:
+    if not value or not _TOKEN_RE.match(value) or ".." in value:
+        raise CollectorError(f"rejected: invalid {label}: {value!r}")
+    return value
 
 
 def _resolve_in_root(root: Path, relpath: str) -> Path:
@@ -81,6 +95,7 @@ def _tail_lines(path: Path, n: int) -> list[str]:
 def collect(name: str, *, root: Path, event_id: str, now: int | None = None) -> dict[str, Any]:
     if name not in ALLOWLIST:
         raise CollectorError(f"unknown collection source (not in allowlist): {name}")
+    _validate_token(event_id, "event_id")
     spec = ALLOWLIST[name]
     if now is None:
         now = int(time.time())
@@ -126,7 +141,11 @@ def collect(name: str, *, root: Path, event_id: str, now: int | None = None) -> 
         "kind": kind,
         "status": status,
         "captured_at": now,
-        "evidence_ref": f"{event_id}/{name}",
+        # broker/runner contract: evidence_ref is the bare source name (the
+        # strict token regex rejects "/"). The event scoping comes from the
+        # snapshot directory layout <snapshot_dir>/<event_id>/<name>.json,
+        # not from the ref itself (docich#8579 item4).
+        "evidence_ref": name,
         "content": content,
         "content_sha256": hashlib.sha256(content_json.encode("utf-8")).hexdigest(),
     }
@@ -134,8 +153,15 @@ def collect(name: str, *, root: Path, event_id: str, now: int | None = None) -> 
 
 
 def write_snapshot(snapshot: dict[str, Any], out_dir: Path) -> Path:
-    event_dir = out_dir / snapshot["event_id"]
+    event_id = _validate_token(str(snapshot["event_id"]), "event_id")
+    source = _validate_token(str(snapshot["source"]), "source")
+    root_real = out_dir.resolve()
+    event_dir = root_real / event_id
     event_dir.mkdir(parents=True, exist_ok=True)
+    # containment re-check after resolution: a symlinked event_dir must not
+    # let the write escape out_dir (defense in depth, same as broker).
+    if not str(event_dir.resolve()).startswith(str(root_real) + "/"):
+        raise CollectorError(f"rejected: event dir escapes out_dir: {event_id!r}")
     dest = event_dir / f"{snapshot['source']}.json"
     fd, tmp = tempfile.mkstemp(prefix=".tmp_", suffix=".json", dir=str(event_dir))
     try:

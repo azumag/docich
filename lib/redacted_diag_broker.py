@@ -59,9 +59,10 @@ def _resolve_snapshot_path(snapshot_dir: Path, event_id: str, evidence_ref: str)
 
 def list_evidence(snapshot_dir: Path, event_id: str) -> list[dict[str, Any]]:
     _validate_token(event_id, "event_id")
-    event_dir = (snapshot_dir.resolve() / event_id)
+    root = snapshot_dir.resolve()
+    event_dir = (root / event_id).resolve()
     try:
-        event_dir.relative_to(snapshot_dir.resolve())
+        event_dir.relative_to(root)
     except ValueError as exc:
         raise BrokerError(f"rejected: invalid event_id: {event_id!r}", code=3) from exc
     if not event_dir.is_dir():
