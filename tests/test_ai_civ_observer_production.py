@@ -519,6 +519,8 @@ def test_previous_record_filters_events_and_marks_introduced_events_pending(tmp_
     assert pending["persist"] is True
     assert set(pending["record"]["seenEventIds"]) == {"evt-1", "evt-2"}
     assert [entry["tick"] for entry in pending["record"]["metricsHistory"]] == [30, 42]
+    assert pending["record"]["episodeNumber"] == 2
+    assert payload["record"]["observation"]["title"].startswith("AI文明観察日記 第2回『")
     assert {
         key: pending["record"]["metricsHistory"][-1][key]
         for key in ("agentConversationEvents", "tradeCompletedEvents", "tradeFailedEvents")
@@ -2553,6 +2555,11 @@ def _speech_draft():
         "regionId": "garden-1",
         "tick": 42,
         "previousTick": 40,
+        "episodeNumber": 30,
+        "previousEpisode": [
+            "前回の観測（tick 40）: 人口 10 体",
+            "◆完成 新しい住居の建設が完了した",
+        ],
         "populationDelta": 2,
         "births": 2,
         "deaths": 0,
@@ -2631,6 +2638,7 @@ def test_observer_frame_narrations_are_speakable_japanese(tmp_path):
         speech = frame_narration_text(frame)
         assert speech, frame["key"]
         assert len(speech) <= 180
+        assert "◆" not in speech and "★" not in speech, frame["key"]
         for raw in ("▁", "▂", "▃", "→", "tick ", "census", "positive", "depleted",
                     "resource_depleted", "construction_completed",
                     "garden-1", "agent id", "simulation:"):
@@ -2645,6 +2653,8 @@ def test_observer_frame_narrations_are_speakable_japanese(tmp_path):
     assert "観測条件の答え合わせ" in speech_by_key["predictionReview"]
     assert "プラス2" in speech_by_key["weeklySummary"]
     assert "この地域の人口推移" in speech_by_key["nextFocus"]
+    assert "完成、新しい住居の建設が完了した" in speech_by_key["previousEpisode"]
+    assert record["observation"]["title"] == "AI文明観察日記 第30回『資源の試練』"
     assert speech_by_key["end"] == "AI文明観察日記を終わります。次回もこの世界の変化を定点観測します"
 
     payload_path = tmp_path / "new-corner.json"
@@ -2654,6 +2664,58 @@ def test_observer_frame_narrations_are_speakable_japanese(tmp_path):
     )
     loaded = load_payload(payload_path)
     assert all(frame.get("narration") for frame in loaded["frames"])
+
+
+def test_previous_episode_lines_rejects_malformed_legacy_shapes():
+    import docich.adapters.ai_civ_observer_program as program
+
+    assert program._previous_episode_lines(None) == [
+        "初回の観測 — これが第一回です。今回の記録が次回のあらすじになります。"
+    ]
+    assert program._previous_episode_lines({"journal": []}) == [
+        "前回の観測記録にあらすじ用のジャーナルがありません。"
+    ]
+    malformed = {
+        "journal": [
+            {"tick": "bad", "populationLiving": None, "topics": {"not": "a list"}}
+        ]
+    }
+    assert program._previous_episode_lines(malformed) == [
+        "前回の観測",
+        "前回は紹介すべき変化なし。",
+    ]
+    weird_topics = {
+        "journal": [
+            {
+                "tick": 40,
+                "populationLiving": 10,
+                "topics": [
+                    {"kind": ["unhashable"], "title": "   "},
+                    {"kind": {"also": "unhashable"}, "title": " 見出し  "},
+                ],
+            }
+        ]
+    }
+    assert program._previous_episode_lines(weird_topics) == [
+        "前回の観測（tick 40）: 人口 10 体",
+        "◆出来事 見出し",
+    ]
+    assert program._speech_clean("◆完成 新しい住居の建設が完了した") == "完成、新しい住居の建設が完了した"
+
+
+def test_episode_number_advances_monotonically_past_history_cap():
+    import docich.adapters.ai_civ_observer_program as program
+
+    assert program._next_episode_number(None, {"tick": 1}) == 1
+    legacy = {
+        "tick": 50,
+        "metricsHistory": [{"tick": index} for index in range(24)],
+        "journal": [{"tick": index} for index in range(24)],
+    }
+    assert program._next_episode_number(legacy, {"tick": 51}) == 25
+    saved = {"tick": 51, "episodeNumber": 25}
+    assert program._next_episode_number(saved, {"tick": 51}) == 25
+    assert program._next_episode_number(saved, {"tick": 52}) == 26
 
 
 def test_observer_frame_narrations_prefer_llm_text_for_narrative_sections():

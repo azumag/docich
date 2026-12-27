@@ -210,22 +210,83 @@ def _previous_episode_lines(previous) -> list[str]:
     if not isinstance(journal, list) or not journal or not isinstance(journal[-1], dict):
         return ["前回の観測記録にあらすじ用のジャーナルがありません。"]
     last = journal[-1]
-    headline = f"前回の観測（tick {last.get('tick')}）: 人口 {last.get('populationLiving')} 体"
+    tick = last.get("tick")
+    if type(tick) is not int or isinstance(tick, bool) or tick < 0:
+        tick = None
+    population = last.get("populationLiving")
+    if type(population) is not int or isinstance(population, bool) or population < 0:
+        population = None
+    if tick is not None and population is not None:
+        headline = f"前回の観測（tick {tick}）: 人口 {population} 体"
+    elif tick is not None:
+        headline = f"前回の観測（tick {tick}）"
+    elif population is not None:
+        headline = f"前回の観測: 人口 {population} 体"
+    else:
+        headline = "前回の観測"
     delta = last.get("populationDelta")
-    if type(delta) is int and not isinstance(delta, bool):
+    if type(delta) is int:
         headline += f"（前回比 {_signed(delta)}）"
-    if type(last.get("births")) is int and type(last.get("deaths")) is int:
-        headline += f"、新規 {last['births']} 体 / 消失 {last['deaths']} 体"
+    births = last.get("births")
+    deaths = last.get("deaths")
+    if type(births) is int and type(deaths) is int:
+        headline += f"、新規 {births} 体 / 消失 {deaths} 体"
     lines = [headline]
-    for topic in (last.get("topics") or [])[:3]:
+    topics = last.get("topics")
+    if not isinstance(topics, list):
+        topics = []
+    for topic in topics[:3]:
         if isinstance(topic, dict):
             title = topic.get("title")
-            if isinstance(title, str) and title:
-                badge = _HEADLINE_BADGES.get(topic.get("kind"), "◆出来事")
-                lines.append(f"{badge} {title}")
+            if isinstance(title, str) and title.strip():
+                kind = topic.get("kind")
+                badge = (
+                    _HEADLINE_BADGES.get(kind, "◆出来事")
+                    if isinstance(kind, str)
+                    else "◆出来事"
+                )
+                lines.append(f"{badge} {title.strip()}")
     if len(lines) == 1:
         lines.append("前回は紹介すべき変化なし。")
     return lines
+
+
+def _next_episode_number(previous, record) -> int:
+    """Monotonic episode number persisted on the observer record.
+
+    Legacy records (before ``episodeNumber`` was persisted) seed the counter
+    from their bounded history/journal length so the title no longer freezes
+    at the 24-point history cap. A same-tick re-observation keeps the number.
+    """
+    if not isinstance(previous, dict):
+        return 1
+    stored = previous.get("episodeNumber")
+    if type(stored) is int and not isinstance(stored, bool) and stored > 0:
+        base = stored
+    else:
+        metrics_history = previous.get("metricsHistory")
+        journal = previous.get("journal")
+        base = max(
+            len(metrics_history) if isinstance(metrics_history, list) else 0,
+            len(journal) if isinstance(journal, list) else 0,
+        )
+        if base < 1:
+            base = 1
+    previous_tick = previous.get("tick")
+    current_tick = record.get("tick") if isinstance(record, dict) else None
+    if (type(previous_tick) is int and not isinstance(previous_tick, bool)
+            and type(current_tick) is int and not isinstance(current_tick, bool)
+            and current_tick == previous_tick):
+        return base
+    return base + 1
+
+
+def _draft_episode_number(draft) -> int:
+    value = draft.get("episodeNumber") if isinstance(draft, dict) else None
+    if type(value) is int and not isinstance(value, bool) and value > 0:
+        return value
+    history = draft.get("metricsHistory") if isinstance(draft, dict) else None
+    return max(1, len(history) if isinstance(history, list) else 0)
 
 
 def _topic_texts(topics) -> list[str]:
@@ -2264,6 +2325,9 @@ def _speech_clean(value, *, region_id=None) -> str:
     text = text.replace("→", "から")
     text = text.replace(":", "、").replace("：", "、")
     text = text.replace(" / ", "、")
+    # 見出しバッジ（◆ラベル + 空白）はラベルと本文の間に読点を入れてから
+    # グリフを落とす。★主役印は直後の空白を残さずそのまま除去する。
+    text = re.sub(r"◆(\S+)\s+", r"\1、", text)
     # 見出し用の装飾グリフ（◆バッジ・★主役印）は読み上げない。
     text = text.replace("◆", "").replace("★", "")
     text = _SNAKE_EVENT_RE.sub(
@@ -2531,7 +2595,16 @@ def _observer_frame_narrations(
     return {
         "summaryNarration": summary_narration,
         "previousEpisodeNarration": _speech_join(
-            ["前回のあらすじです"] + list(draft.get("previousEpisode") or [])[:2],
+            # 画面は最大3件のトピックを表示し、読み上げは170字上限に収めるため
+            # 先頭2行へ絞る（表示と読み上げのフォールバック文は共通）。
+            ["前回のあらすじです"]
+            + (
+                [
+                    line for line in (draft.get("previousEpisode") or [])
+                    if isinstance(line, str)
+                ][:2]
+                or ["前回の観測記録はありません。"]
+            ),
             region_id=region_id,
         ),
         "currentMetricsNarration": _speech_join(current_parts, region_id=region_id),
@@ -2718,9 +2791,9 @@ def observer_record_payload(draft: dict, responses, *, narration_status="determi
     snapshot_url = next((url for url in urls if "/api/world/snapshot" in url), urls[0])
     items = [_material_item(response) for response in responses]
     observation = {
-        # エピソード番号＝持続レコードの観測回数（metricsHistory の点数）。
+        # エピソード番号＝持続レコードへ保存する単調カウンタ。
         "title": (
-            f"AI文明観察日記 第{len(draft.get('metricsHistory') or [0]) or 1}回"
+            f"AI文明観察日記 第{_draft_episode_number(draft)}回"
             f"『{_episode_title(draft.get('topics'))}』"
         ),
         "topicId": f"ai-civ-{draft['regionId']}-{draft['tick']}",
@@ -2989,8 +3062,10 @@ class AiCivObserverProgramViewAdapter(NewCornerProgramViewAdapter):
                 seen_event_ids=seen_event_ids,
                 preferred_focus_agent_id=preferred_focus_agent_id,
             )
+            observer_record["episodeNumber"] = _next_episode_number(previous, observer_record)
             # The narration and overlay must see the same bounded trend that is
             # about to be persisted, including the current observation point.
+            draft["episodeNumber"] = observer_record["episodeNumber"]
             draft["metricsHistory"] = [dict(entry) for entry in observer_record["metricsHistory"]]
             draft["haloPopulationHistory"] = [
                 {"regionId": entry["regionId"], "direction": entry["direction"], "points": [dict(point) for point in entry["points"]]}
