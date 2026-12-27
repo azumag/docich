@@ -12,6 +12,24 @@ class SharedOverlayReloadTests(unittest.TestCase):
         assert run.call_args.args[0]==['sudo','-n','systemctl','restart','soren-shared-overlay.service']
 
 
+    def test_wait_for_transition_retries_before_restart(self):
+        before={'stream':[1,10],'encoder':[2,20],'audio':[3,30],'active':{'game':'hanjuku-hero'}}
+        with patch.object(mod,'snapshot',side_effect=[mod.GameTransitionUnderway('game transition underway'), before, before, before]), \
+                patch.object(mod,'readiness',return_value=(True,0)), \
+                patch.object(mod.subprocess,'run') as run, patch.object(mod.time,'sleep'):
+            receipt=mod.reload_shared_overlay(wait_for_transition=True)
+        assert receipt['status'] == 'reloaded'
+        assert run.called
+
+
+    def test_transition_wait_timeout_uses_fixed_readiness_code(self):
+        with patch.object(mod,'snapshot',side_effect=mod.GameTransitionUnderway('game transition underway')), \
+                patch.object(mod.time,'monotonic',side_effect=[0,0,121]), patch.object(mod.time,'sleep'):
+            with self.assertRaises(mod.ReadinessTimeout) as raised:
+                mod.snapshot_after_game_transition(timeout=120)
+        assert raised.exception.exit_code == mod.EXIT_GAME_TRANSITION_NOT_READY
+
+
     def test_changed_encoder_is_never_reported_as_success(self):
         with patch.object(mod,'snapshot',side_effect=[{'encoder':[2,20]},{'encoder':[4,40]}]), patch.object(mod.subprocess,'run'), patch.object(mod,'readiness',return_value=(True,0)):
             with self.assertRaisesRegex(RuntimeError,'protected process'):

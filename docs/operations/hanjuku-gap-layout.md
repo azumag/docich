@@ -27,7 +27,7 @@
 
 ## 配備と確認
 
-Sorenの左余白対応をmainへ統合してから親のgitlinkを更新し、親PR/CI/mainを通してcanonical VM gatewayで配布する。Sorenの共有表示serviceは同じ固定routeを使うが、左cropと拡張カードを読むため表示serviceだけの再読込が必要。親の `shared_overlay_reload_epoch` が変わった正規deployで固定helperを実行し、4面のreadiness・encoder/audio/ゲームidentityとプロセス起動時刻の維持を照合する。未準備・切替中・実測不一致は失敗として報告し、成功扱いしない。encoder・共通音声・ゲームを再起動しない。
+Sorenの左余白対応をmainへ統合してから親のgitlinkを更新し、親PR/CI/mainを通してcanonical VM gatewayで配布する。Sorenの共有表示serviceは同じ固定routeを使うが、左cropと拡張カードを読むため表示serviceだけの再読込が必要。親の `shared_overlay_reload_epoch` が変わった正規deployで固定helperを実行し、4面のreadiness・encoder/audio/ゲームidentityとプロセス起動時刻の維持を照合する。切替中は有界に安定化を待ち、待機限界・未準備・実測不一致は失敗として報告し、成功扱いしない。encoder・共通音声・ゲームを再起動しない。
 
 投影プロセスは起動時に配置を読む。進行中の半熟試合は止めず、その試合が自然に終了して次に半熟が起動する境界で新しい配置が有効になる。旧投影にはrightの証拠がないため、新しい左余白契約として扱わない。自動切替を強制したり、確認用の試合を起動したりしない。
 
