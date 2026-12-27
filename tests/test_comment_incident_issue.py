@@ -160,6 +160,14 @@ def test_prompt_update_hope_is_a_request():
     assert len(built) == 1 and built[0].kind == "request"
 
 
+def test_prompt_update_negative_or_procedure_question_is_not_a_request():
+    for text in (
+            "コメント返信プロンプトの更新を希望しません",
+            "コメント返信プロンプトの更新を希望する場合はどこに書けばいいですか？"):
+        assert ii.reports([row(text, category="comment_advice")],
+                          source="twitch", now=1_800_000_000) == [], text
+
+
 def test_prompt_update_status_question_is_not_a_request():
     text = "コメント返信プロンプトは更新済みですか？"
     assert ii.reports([row(text, category="comment_advice")],
