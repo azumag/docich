@@ -15,7 +15,7 @@ from docich.hanjuku_speedrun.hanjuku.os_layer.readers import _current, _options,
 from docich.hanjuku_speedrun.hanjuku.os_layer.screen import egg_chant_line, egg_ritual_recitation_panel
 from docich.hanjuku_speedrun.hanjuku.os_layer.world import NAME
 from docich.hanjuku_speedrun.hanjuku.state import egg_memory
-from docich.hanjuku_speedrun.hanjuku.strategy.economy import EGG_RECOVER_COST, EGG_RITUAL_LIMIT, WAGE_SPEND_HOLD, _depleted_eggs, _egg_measured_cost, _egg_recovery_targets, _month_key, rta_egg_keep
+from docich.hanjuku_speedrun.hanjuku.strategy.economy import EGG_RECOVER_COST, EGG_RITUAL_LIMIT, WAGE_SPEND_HOLD, _depleted_eggs, _egg_measured_cost, _egg_recovery_targets, _month_key, _urgent_eggs, rta_egg_keep
 
 
 def _hero_only_egg_recovery(screen, mem, sub):
@@ -37,10 +37,12 @@ def _hero_only_egg_recovery(screen, mem, sub):
         return False
     gold = sub.get('gold_before')
     repair = shop.get('hero_repair_reserve', 0)
-    keep = 0 if observed_uses((mem.get('egg_uses') or {}).get(NAME)) in (0, 1) else shop.get('rta_keep', 0)
+    keep = rta_egg_keep(mem, shop, NAME)
+    if keep and _urgent_eggs(mem):
+        return False        # the general about to lose his egg comes before the hero's worn one
     return (type(gold) is int and gold >= EGG_RECOVER_COST + repair + keep + WAGE_SPEND_HOLD
             and (sub.get('full_quote_short') or gold < _egg_measured_cost(mem) + repair + WAGE_SPEND_HOLD
-                 + rta_egg_keep(mem, shop, len(_depleted_eggs(mem)))))
+                 + rta_egg_keep(mem, shop)))
 
 
 def _individual_egg_selected(mem, sub):
@@ -93,7 +95,7 @@ def _individual_egg_candidate(screen, mem, sub):
             or type(mem.get('chapter')) is not int or not 1 <= mem['chapter'] <= 12
             or type(gold) is not int or gold < EGG_RECOVER_COST + floor + repair
             or (not sub.get('full_quote_short') and gold >= _egg_measured_cost(mem) + floor + repair
-                + rta_egg_keep(mem, mem.get('shop'), len(_depleted_eggs(mem))))):
+                + rta_egg_keep(mem, mem.get('shop')))):
         return None
     shop = mem.get('shop') or {}
     paid = (shop.get('egg_paid_actors') or []) if shop.get('key') == mem.get('month') else []
@@ -304,7 +306,7 @@ def _egg_recovery_step(screen, mem, sub):
                 and quoted_count > 1 and quoted_cost == quoted_count * EGG_RECOVER_COST
                 and gold < quoted_cost + WAGE_SPEND_HOLD
                            + (mem.get('shop') or {}).get('hero_repair_reserve', 0)
-                           + rta_egg_keep(mem, mem.get('shop'), quoted_count)
+                           + rta_egg_keep(mem, mem.get('shop'))
                 and gold >= EGG_RECOVER_COST + WAGE_SPEND_HOLD
                             + (mem.get('shop') or {}).get('hero_repair_reserve', 0)
                 and not sub.get('full_quote_short')
@@ -320,8 +322,8 @@ def _egg_recovery_step(screen, mem, sub):
                 or (individual and _month_key(screen.header) != sub.get('key'))
                 or type(gold) is not int or gold < quoted_cost
                 + (mem.get('shop') or {}).get('hero_repair_reserve', 0)
-                # The chart's next cards; one general's row was gated when chosen.
-                + (0 if hero_only or individual else rta_egg_keep(mem, mem.get('shop'), quoted_count))
+                + rta_egg_keep(mem, mem.get('shop'),
+                               NAME if hero_only else sub['individual_actor'] if individual else None)
                 # Check the real quote and repair reservation before paying.
                 # Necessary recovery has no wage hold (Issue #2367).
                 + WAGE_SPEND_HOLD):

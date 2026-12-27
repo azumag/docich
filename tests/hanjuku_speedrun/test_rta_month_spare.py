@@ -109,6 +109,14 @@ def test_a_paid_recruit_nobody_read_hires_no_more_this_month():
     assert shop['recruit'] == 'done' and shop['rta_spare'] == 'recruit'
 
 
+@pytest.mark.parametrize('stale', [{'scope': [2, '1-7']}, {'identity': {**IDENTITY, 'generation': 1905}}])
+def test_a_name_read_in_another_month_or_run_is_not_this_months_recruit(stale):
+    mem, shop = visit(generals=3, gold=700, recruit='done')
+    mem['country_general_count'].update(joined=['ミント'], **stale)
+    economy.plan_rta_spare(mem, shop, 500)
+    assert shop['recruit'] == 'done' and shop['rta_spare'] == 'recruit'
+
+
 def test_a_visit_given_up_this_month_is_not_opened_again():
     mem, shop = visit(generals=3, gold=700, recruit='skipped')
     economy.plan_rta_spare(mem, shop, 700)
@@ -188,16 +196,43 @@ def quote(gold, count):
 
 
 def test_only_the_urgent_egg_is_recovered_out_of_the_kit_money():
-    mem, shop, sub = recovery(135, {**FULL_EGGS, 'ヴィーナス': 1, 'ゼウス': 3})
-    screen = recovery_list([('ヴィーナス', 1), ('ゼウス', 3)], on=71)
+    mem, shop, sub = recovery(135, {**FULL_EGGS, 'ココット': 1, 'ゼウス': 3})
+    screen = recovery_list([('ココット', 1), ('ゼウス', 3)], on=71)
     assert egg_recovery._egg_recovery_step(screen, mem, sub) == [month_flow.pad('a')]
-    assert sub['individual_actor'] == 'ヴィーナス' and not sub.get('full_selected')
-    # ヴィーナス paid: ゼウス alone is not worth the cards.
+    assert sub['individual_actor'] == 'ココット' and not sub.get('full_selected')
+    assert egg_recovery._egg_recovery_step(quote(135, 1), mem, sub) == [month_flow.pad('a')]
+    # ココット paid: ゼウス alone is not worth the cards.
     _flow(mem).pop('month_sub')
-    mem['egg_uses'].pop('ヴィーナス')
-    shop.update(egg='check', egg_paid_actors=['ヴィーナス'])
+    mem['egg_uses'].pop('ココット')
+    shop.update(egg='check', egg_paid_actors=['ココット'])
     month_flow._month_extra(parse(month_canvas(85, on='たまごのかいふく', month=6)), mem, shop)
     assert shop['egg'] == 'skipped' and not _flow(mem).get('month_sub')
+
+
+def test_a_stale_urgent_egg_never_pays_for_a_worn_one():
+    # ココット is not on the game's list; its one quoted egg is ゼウス's, with three uses.
+    mem, _shop, sub = recovery(135, {**FULL_EGGS, 'ココット': 1, 'ゼウス': 3})
+    screen = recovery_list([('ゼウス', 3)], on=47)
+    assert egg_recovery._egg_recovery_step(screen, mem, sub) == [month_flow.pad('a')]
+    assert sub['full_selected'] and not sub.get('individual_actor')
+    assert egg_recovery._egg_recovery_step(quote(135, 1), mem, sub) == [month_flow.pad('b')]
+    assert sub['aborted'] and not sub.get('quoted_cost')
+
+
+def test_a_full_one_shot_egg_is_not_urgent():
+    mem, shop = visit(chapter=1, month='1-6', gold=135, generals=4, stock=KIT_CHAPTER_1,
+                      eggs={**FULL_EGGS, 'ココット': 1, 'ゼウス': 3})
+    mem.update(egg_types={'ココット': 'いっぱつエッグ'}, egg_recheck=['ココット'])
+    economy.plan_rta_spare(mem, shop, 135)
+    assert shop['egg'] == 'skipped'
+
+
+def test_an_urgent_general_comes_before_the_heros_worn_egg():
+    mem, _shop, sub = recovery(220, {**FULL_EGGS, 'どうし': 3, 'ココット': 1})
+    sub['full_quote_short'] = True
+    screen = recovery_list([('どうし', 3), ('ココット', 1)], on=95)
+    assert egg_recovery._egg_recovery_step(screen, mem, sub) == [month_flow.pad('a')]
+    assert sub['individual_actor'] == 'ココット' and not sub.get('hero_selected')
 
 
 def test_a_quote_above_the_estimate_is_declined_when_it_reaches_the_kit_money():

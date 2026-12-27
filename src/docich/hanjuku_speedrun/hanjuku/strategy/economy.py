@@ -627,18 +627,21 @@ def _egg_recovery_targets(mem):
 
 
 def _urgent_eggs(mem):
-    """How many of the eggs to recover have no use or one use left."""
-    return sum(observed_uses((mem.get('egg_uses') or {}).get(name)) in (0, 1)
-               for name in _egg_recovery_targets(mem))
+    """The eggs a recovery can restore that have no use or one use left."""
+    return [name for name in _egg_recovery_targets(mem)
+            if name in _depleted_eggs(mem)      # a full one-shot egg reads one use too
+            and observed_uses((mem.get('egg_uses') or {}).get(name)) in (0, 1)]
 
 
-def rta_egg_keep(mem, shop, count):
-    """The chart's card money that a recovery of ``count`` eggs must leave.
+def rta_egg_keep(mem, shop, actor=None):
+    """The chart's card money that recovering ``actor``'s egg must leave.
 
-    Nothing while all of them are about to run out: such an egg loses the next
-    fight, so only its fee stops it. A worn one beside it waits for the cards.
+    Only one named egg about to run out may use it: that egg loses the next
+    fight. The full recovery pays for whatever the game lists, so it never may.
     """
-    return 0 if count <= _urgent_eggs(mem) else (shop or {}).get('rta_keep', 0)
+    if actor and observed_uses((mem.get('egg_uses') or {}).get(actor)) in (0, 1):
+        return 0
+    return (shop or {}).get('rta_keep', 0)
 
 
 def rta_egg_payable(mem, shop, gold):
@@ -1500,6 +1503,16 @@ def _rta_spare_ready(mem, shop):
             and shop.get('recruit') not in ('pending', 'check', 'opened'))
 
 
+def _joined_this_month(mem):
+    """Names read joining since this month's own general count (this run's)."""
+    from docich.hanjuku_speedrun.hanjuku.os_layer.roster import run_identity
+    country = mem.get('country_general_count')
+    if (not isinstance(country, dict) or country.get('scope') != [mem.get('chapter'), mem.get('month')]
+            or country.get('identity') != run_identity(mem.get('_run_identity'))):
+        return []
+    return country.get('joined') or []
+
+
 def plan_rta_spare(mem, shop, gold):
     """Spend what a chart month leaves: the worn eggs, then more generals.
 
@@ -1533,8 +1546,7 @@ def plan_rta_spare(mem, shop, gold):
     held = _month_held_reserve(shop)
     if shop.get('recruit') in ('unverified', 'skipped') or shop.get('recruit_full'):
         return      # a visit given up this month is not opened again
-    if (shop.get('rta_recruit') and shop.get('recruit') == 'done'
-            and not (mem.get('country_general_count') or {}).get('joined')):
+    if shop.get('rta_recruit') and shop.get('recruit') == 'done' and not _joined_this_month(mem):
         # Paid, but nobody read who joined: this month's count is one short, and
         # hiring on it could reach WAVE_ARMY. Next month counts him.
         _record(mem, 'rta_spare_recruit_skip', month=shop.get('key'),

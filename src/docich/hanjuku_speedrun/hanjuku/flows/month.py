@@ -2957,7 +2957,7 @@ def _finish_month_sub(screen, mem, shop) -> bool:
                                                            | set(sub.get('joined_names', []))),
                 'generals_before': sub.get('generals_before', []), 'placement': 'unclassified'}
     if (shop and paid and sub['kind'] == 'egg'
-            and (shop.get('egg_priority') or shop.get('egg_before_recruit'))):
+            and (shop.get('egg_priority') or shop.get('egg_before_recruit') or shop.get('rta'))):
         # The next clamp uses the actual balance after recovery. Its old
         # estimate is already paid and must not be reserved a second time.
         # No replan arming here: a paid recovery can be one general's, and
