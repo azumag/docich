@@ -3204,6 +3204,147 @@ def _recruit_rapid_a(screen, sub, paid_advance):
 RECRUIT_CONFIRM_GAP_MS = 400
 
 
+# The free monthly audition uses the same recruiters, dance and three-candidate
+# choice as the paid recruitment, but it starts before the month menu and has
+# no 50G transaction for month_sub to track.  Its fixed performance was measured
+# at 44 observations in g1906 2026-12-28 05:06; twice that is the fail-safe,
+# not the expected pace once the owner fast-forwards it.
+EVENT_AUDITION_OBSERVATION_LIMIT = 88
+EVENT_AUDITION_OVERDUE_B_LIMIT = 3
+EVENT_AUDITION_START_PAGES = ('おめにかかれてこうえい', 'それではいって', 'ミュージック')
+EVENT_AUDITION_END_KINDS = frozenset(MONTH_SUB_EXIT_KINDS | {
+    'month_menu', 'main_menu', 'world_map', 'yes_no', 'shop_list',
+    'shop_quantity_prompt', 'shop_quantity', 'shop_exit_confirm'})
+
+
+def _event_audition_text(screen):
+    return re.sub(r'\s', '', screen.text or '').replace('！', '!')
+
+
+def _event_audition_done(mem, state, screen, outcome):
+    _flow(mem).pop('event_audition', None)
+    _record(mem, 'event_audition_done', screen=screen.kind,
+            observed_metric={'outcome': outcome,
+                             'observations': int(state.get('observations') or 0),
+                             'picked': bool(state.get('recruit_picked')),
+                             'joined': list(state.get('joined_names') or ())},
+            reason='月イチ将軍オーディションの会場画面が閉じたため所有者を終える')
+
+
+def _event_audition_note_joins(screen, mem, state):
+    joined_names = state.setdefault('joined_names', [])
+    for line in screen.lines:
+        joined = re.fullmatch(r'([^�]+)がはいかにくわわった!',
+                              line.known.replace(' ', '').replace('！', '!'))
+        if not joined or joined[1] in joined_names:
+            continue
+        joined_names.append(joined[1])
+        state['recruit_picked'] = True
+        from docich.hanjuku_speedrun.hanjuku.os_layer.roster import invalidate, record_join
+        record_join(mem, joined[1])
+        invalidate(mem)
+        _schedule_recruit_roster_read(mem)
+        _record(mem, 'event_audition_join', general=joined[1], month=state.get('key'),
+                observed_metric={'placement': 'unclassified'},
+                reason='月イチ将軍オーディションの実加入告知を確認。配置は次の在城一覧で照合する')
+
+
+def event_audition_step(screen, mem, phase):
+    """Own the free monthly three-candidate audition.
+
+    g1906 2026-12-28 05:06: the monthly audition began while a measured boss
+    entry still guarded the scene.  The red-curtain ミュージック page therefore
+    fell to unknown_hold_advance/stuck_text_advance: one unowned A every few
+    observations for more than a minute, with no receipt that the intended
+    first candidate had been chosen.  The owner rule for auditions is the
+    default cursor (the first candidate).  The short spoken introduction can
+    use the same rapid A as a paid recruitment, but once the music/dance starts
+    the free event exits straight into the month menu rather than into the
+    tracked paid-recruit flow.  There use one measured fast-forward input per
+    observation, so a multi-tap batch cannot carry through the unseen choice
+    and reopen a month-menu item.  Stop at the measured choice/join pages and
+    never let a stale session own the month menu or a battle interruption.
+    """
+    if not _speedrun() or not isinstance(mem, dict):
+        return None
+    flow = _flow(mem)
+    state = flow.get('event_audition')
+    kind = screen.kind
+    if isinstance(state, dict):
+        if kind in EVENT_AUDITION_END_KINDS or month_menu_ready(screen):
+            _event_audition_done(mem, state, screen, 'closed')
+            return None
+    elif not isinstance(state, dict):
+        state = None
+    text = _event_audition_text(screen)
+    if state is None:
+        if (phase not in ('concert', 'event') or kind not in ('text', 'unknown')
+                or _flow(mem).get('month_sub')
+                or not any(token in text for token in EVENT_AUDITION_START_PAGES)):
+            return None
+        state = {'kind': 'recruit', 'key': mem.get('month'),
+                 'start_tick': mem.get('tick'), 'observations': 0}
+        flow['event_audition'] = state
+        _record(mem, 'event_audition_seen', screen=kind, phase=phase,
+                observed_metric={'month': mem.get('month'), 'text': (screen.text or '')[-60:]},
+                reason='月イチイベントの将軍オーディションを確認したため、既定カーソルの1人目を選ぶ所有者を開始する')
+    if kind not in ('text', 'unknown'):
+        return None
+
+    state['observations'] = int(state.get('observations') or 0) + 1
+    _event_audition_note_joins(screen, mem, state)
+
+    if int(state.get('observations') or 0) > EVENT_AUDITION_OBSERVATION_LIMIT:
+        backs = int(state.get('overdue_backs') or 0)
+        if not state.get('overdue'):
+            state['overdue'] = True
+            _record(mem, 'event_audition_overdue', screen=kind,
+                    observed_metric={'observations': state.get('observations'),
+                                     'limit': EVENT_AUDITION_OBSERVATION_LIMIT,
+                                     'text': (screen.text or '')[-60:]},
+                    reason='月イチ将軍オーディションが実測の2倍を超えても閉じないため、速送りを止めて有限のBで抜ける')
+        if backs < EVENT_AUDITION_OVERDUE_B_LIMIT:
+            state['overdue_backs'] = backs + 1
+            _record(mem, 'event_audition_advance', screen=kind,
+                    observed_metric={'overdue_back': backs + 1},
+                    reason='月イチ将軍オーディションの上限超過後、会場を閉じるBを送る')
+            return [pad('b')]
+        return None
+
+    if 'だれか' in text and not state.get('audition_pick_sent'):
+        state['audition_pick_sent'] = True
+        state['recruit_picked'] = True
+        _record(mem, 'event_audition_pick', screen=kind,
+                observed_metric={'choice': 'default_first', 'text': (screen.text or '')[-60:]},
+                reason='月イチ将軍オーディションの候補選択を確認したため、既定カーソルの1人目を決定する')
+        return [pad('a')]
+
+    if 'それではいって' in text or 'ミュージック' in text:
+        state['recruit_dance'] = True
+    if not state.get('recruit_dance'):
+        # Before the music starts the three-candidate choice cannot appear yet.
+        # Only that bounded spoken introduction reuses the paid-recruit taps.
+        rapid = _recruit_rapid_a(screen, state, True)
+        if rapid is not None:
+            state['rapid_pages'] = int(state.get('rapid_pages') or 0) + 1
+            return rapid
+
+    if state.get('recruit_picked') or state.get('joined_names'):
+        _record(mem, 'event_audition_advance', screen=kind,
+                observed_metric={'stage': 'after_pick'},
+                reason='月イチ将軍オーディションの加入告知・終了ページを1回ずつ進める')
+        return [pad('a')]
+
+    frames = (PAGE_TURN_HOLD_A_FRAMES
+              if _worded_page(screen) and not state.get('recruit_dance')
+              else FAST_FORWARD_HOLD_A_FRAMES)
+    _record(mem, 'event_audition_advance', screen=kind,
+            observed_metric={'stage': 'performance', 'worded': _worded_page(screen),
+                             'observations': state.get('observations')},
+            reason='月イチ将軍オーディションの選択肢のない導入・演技を所有者付きで速送りする')
+    return [hold_a(frames)]
+
+
 def _a_taps(count):
     return {'type': 'tap_seq', 'buttons': ['a'], 'hold_ms': 100, 'gap_ms': 50, 'count': count}
 

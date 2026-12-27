@@ -13306,6 +13306,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2444-speedrun-chart-stock-hub-transfer",
             "hanjuku-chart-v2446-speedrun-arrival-receipt-priority",
             "hanjuku-chart-v2447-speedrun-census-blind-launch-window",
+            "hanjuku-chart-v2448-speedrun-event-audition-owner",
             "hanjuku-chart-v2176-recall-arrival-read",
             "hanjuku-chart-v2175-zero-power-skills",
             "hanjuku-chart-v2159-dark-eggman-melee",
