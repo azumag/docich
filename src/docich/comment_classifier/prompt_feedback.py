@@ -49,20 +49,23 @@ STREAM_MALFUNCTION_PATTERNS = tuple(
 
 _QUESTION = re.compile(r"[?？]\s*$")
 _REQUEST_QUESTION = re.compile(
-    r"(?:くれ|くれない|もらえ|もらえない|いただけ|いただけない|頂け|頂けない)"
-    r"(?:ますか|ませんか)[?？]\s*$"
+    r"(?:くれ|もらえ|いただけ|頂け)(?:る|ない|ますか|ませんか)[?？]\s*$"
 )
+_CLAUSE = re.compile(r"[^。！？!?\n]+[。！？!?]?")
 
 
 def is_prompt_change_request(text: str) -> bool:
-    if not PROMPT_CHANGE_REQUEST.search(text):
-        return False
-    # Topic/procedure questions mention the same words as a request, but do not
-    # ask the stream to perform the edit. Direct polite questions such as
-    # 「更新してくれませんか？」 remain requests.
-    if _QUESTION.search(text) and not _REQUEST_QUESTION.search(text):
-        return False
-    return True
+    # Judge each sentence independently. A direct request followed by a separate
+    # question about timing is still a request, while a topic/procedure question
+    # that merely mentions the same prompt wording is not.
+    for match in _CLAUSE.finditer(text):
+        clause = match.group(0)
+        if not PROMPT_CHANGE_REQUEST.search(clause):
+            continue
+        if _QUESTION.search(clause) and not _REQUEST_QUESTION.search(clause):
+            continue
+        return True
+    return False
 
 
 def is_prompt_change_only(text: str) -> bool:

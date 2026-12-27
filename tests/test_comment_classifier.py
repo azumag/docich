@@ -91,6 +91,10 @@ def test_polite_prompt_update_question_is_comment_advice():
     assert heuristic.classify("viewer", "コメント返信プロンプトを更新してくれませんか？") == "comment_advice"
 
 
+def test_casual_prompt_update_question_is_comment_advice():
+    assert heuristic.classify("viewer", "コメント返信プロンプトを更新してくれる？") == "comment_advice"
+
+
 def test_prompt_update_procedure_question_is_not_comment_advice():
     assert heuristic.classify("viewer", "コメント返信プロンプトの更新を希望する場合はどこに書けばいいですか？") == "general_question"
 
