@@ -51,6 +51,7 @@ class UpdateStreamGameTests(unittest.TestCase):
             r'''#!/bin/bash
 config=$(cat)
 printf '%s\n' "$config" >> curl_configs.txt
+printf '%s\n' "$@" >> curl_argv_all.txt
 url="" method="GET" body="" out="" want_code=0
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -131,17 +132,29 @@ esac
         self.assertFalse((self.canonical / "tmp").exists())
 
     def test_patch_body_and_credentials_use_stdin_config_not_argv(self):
-        result = self.run_script(*self.base_args(), "--strategy", "root継続")
+        result = self.run_script(
+            *self.base_args(), "--strategy", "root継続",
+            env_extra={"TWITCH_API_CONNECT_TIMEOUT_SEC": "6", "TWITCH_API_MAX_TIME_SEC": "17"},
+        )
         self.assertEqual(result.returncode, 0, result.stderr)
         body = json.loads((self.runtime / "patch_body.json").read_text(encoding="utf-8"))
         self.assertEqual(body["game_id"], "11585")
         self.assertEqual(body["tags"], ["AI", "自動プレイ", "automation", "ニュース", "RTA", "Speedrun"])
         self.assertTrue(body["title"].startswith("[day"), body)
-        argv_text = (self.runtime / "patch_argv_lines.txt").read_text(encoding="utf-8")
+        argv_text = (self.runtime / "curl_argv_all.txt").read_text(encoding="utf-8")
         configs = (self.runtime / "curl_configs.txt").read_text(encoding="utf-8")
         self.assertNotIn(GOOD_TOKEN, argv_text)
         self.assertIn("Authorization: Bearer " + GOOD_TOKEN, configs)
         self.assertIn("Client-Id: cid", configs)
+        self.assertIn("--connect-timeout\n6\n", argv_text)
+        self.assertIn("--max-time\n17\n", argv_text)
+
+    def test_value_option_at_end_fails_instead_of_looping(self):
+        for args in (("--game",), ("--tag",), ("--resolve",)):
+            with self.subTest(args=args):
+                result = self.run_script(*args)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn("requires a value", result.stderr)
 
 
     def test_update_keeps_baseline_tags_when_game_has_no_additional_tags(self):

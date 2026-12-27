@@ -200,7 +200,7 @@ def test_chapter_9_never_moves_a_kept_general():
     kept_actions = deploy_flow._cursor_order_pick(
         general_list(['バゲット', 'ゼウス', 'どうし']), mem, order)
     # The cursor stands on the kept バゲット: one row down, then A on ゼウス
-    # (v2445 sends the weakest who may leave in the same input).
+    # (v2447 sends the weakest who may leave in the same input).
     assert [a['buttons'] for a in kept_actions if a.get('type') == 'pad'] == [['down'], ['a']]
     assert _plan_region(mem)['general_override'] == {order['step']: 'ゼウス'}
     assert _plan_region(mem)['sortie_general'] == {order['step']: 'ゼウス'}

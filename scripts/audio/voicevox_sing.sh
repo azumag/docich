@@ -14,7 +14,27 @@ SCRIPT_DIR="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd -P)" || 
 # canonical checkout. Delegation shims export SOREN_ROOT; direct compatibility
 # invocations keep the historical runtime-root behavior when run from that root.
 SOREN_ROOT="${SOREN_ROOT:-$PWD}"
+# .env は runtime の既定値供給源で、呼び出し側が明示した環境変数を上書きしない。
+# source は VOICEVOX_URL 以外の VOICEVOX_SING_* も置き換えうるため、明示値を先に退避する。
+explicit_voicevox_url_set="${VOICEVOX_URL+x}"
+explicit_voicevox_url="${VOICEVOX_URL-}"
+explicit_sing_speaker_set="${VOICEVOX_SING_SPEAKER+x}"
+explicit_sing_speaker="${VOICEVOX_SING_SPEAKER-}"
+explicit_sing_timeout_set="${VOICEVOX_SING_TIMEOUT+x}"
+explicit_sing_timeout="${VOICEVOX_SING_TIMEOUT-}"
+explicit_sing_host_mode_set="${VOICEVOX_SING_HOST_MODE+x}"
+explicit_sing_host_mode="${VOICEVOX_SING_HOST_MODE-}"
+explicit_sing_speaker_main_set="${VOICEVOX_SING_SPEAKER_MAIN+x}"
+explicit_sing_speaker_main="${VOICEVOX_SING_SPEAKER_MAIN-}"
+explicit_sing_speaker_soren91_set="${VOICEVOX_SING_SPEAKER_SOREN91+x}"
+explicit_sing_speaker_soren91="${VOICEVOX_SING_SPEAKER_SOREN91-}"
 [ -z "${VOICEVOX_URL:-}" ] && [ -f "$SOREN_ROOT/.env" ] && . "$SOREN_ROOT/.env"
+[ -n "$explicit_voicevox_url_set" ] && VOICEVOX_URL="$explicit_voicevox_url"
+[ -n "$explicit_sing_speaker_set" ] && VOICEVOX_SING_SPEAKER="$explicit_sing_speaker"
+[ -n "$explicit_sing_timeout_set" ] && VOICEVOX_SING_TIMEOUT="$explicit_sing_timeout"
+[ -n "$explicit_sing_host_mode_set" ] && VOICEVOX_SING_HOST_MODE="$explicit_sing_host_mode"
+[ -n "$explicit_sing_speaker_main_set" ] && VOICEVOX_SING_SPEAKER_MAIN="$explicit_sing_speaker_main"
+[ -n "$explicit_sing_speaker_soren91_set" ] && VOICEVOX_SING_SPEAKER_SOREN91="$explicit_sing_speaker_soren91"
 VOICEVOX_URL="${VOICEVOX_URL:-http://127.0.0.1:50021}"
 VOICEVOX_SING_SPEAKER="${VOICEVOX_SING_SPEAKER:-6000}"  # 波音リツ (sing用)
 VOICEVOX_SING_TIMEOUT="${VOICEVOX_SING_TIMEOUT:-120}"
@@ -90,10 +110,10 @@ synthesize_song() {
     # Step 1: sing_frame_audio_query
     echo "Generating frame audio query (speaker=$VOICEVOX_SING_SPEAKER)..." >&2
     local frame_query
-    frame_query=$(curl -s --max-time "$VOICEVOX_SING_TIMEOUT" \
+    frame_query=$(printf '%s' "$score_json" | curl -s --max-time "$VOICEVOX_SING_TIMEOUT" \
         -X POST "$VOICEVOX_URL/sing_frame_audio_query?speaker=$VOICEVOX_SING_SPEAKER" \
         -H "Content-Type: application/json" \
-        -d "$score_json")
+        --data-binary @-)
 
     if [ -z "$frame_query" ]; then
         echo "ERROR: sing_frame_audio_query returned empty response" >&2
@@ -115,10 +135,10 @@ synthesize_song() {
     echo "Synthesizing with frame_decode speaker=$synth_speaker..." >&2
 
     local http_code
-    http_code=$(curl -s --max-time "$VOICEVOX_SING_TIMEOUT" \
+    http_code=$(printf '%s' "$frame_query" | curl -s --max-time "$VOICEVOX_SING_TIMEOUT" \
         -X POST "$VOICEVOX_URL/frame_synthesis?speaker=$synth_speaker" \
         -H "Content-Type: application/json" \
-        -d "$frame_query" \
+        --data-binary @- \
         --output "$output" \
         -w '%{http_code}')
 

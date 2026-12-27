@@ -1172,6 +1172,31 @@ def arrival_probe_due(mem, castle, *, cooldown=False):
     return True
 
 
+def urgent_arrival_receipt(mem, castle, *, cooldown=True):
+    """Whether an unread move into ``castle`` is close to its overdue limit.
+
+    This is the shared form of the boss-wave urgency rule: the destination
+    list is due, the dispatch is still an in-flight launched order, and less
+    than one ordinary busy window remains before the march can be retired as
+    overdue.  The receipt is evidence gathering, so it may precede sorties in
+    that window; before it, staffed armies still go first.
+    """
+    if not arrival_probe_due(mem, castle, cooldown=cooldown):
+        return False
+    from docich.hanjuku_speedrun.hanjuku.os_layer.world import march_arrival_limit
+    now = int(mem.get('tick') or 0)
+    status = _plan_region(mem).get('orders') or {}
+    for step, sortie in unread_dispatches(mem, castle):
+        if sortie.get('status') != 'en_route' or status.get(step) != 'launched':
+            continue
+        tick = sortie.get('tick')
+        if type(tick) is not int:
+            continue
+        if now - tick >= march_arrival_limit(mem, sortie) - SORTIE_BUSY_TICKS:
+            return True
+    return False
+
+
 def probe_due(mem, castle):
     """A dispatched transfer permits opening a list, never guessing arrival."""
     if not is_road(mem.get('chapter')):
