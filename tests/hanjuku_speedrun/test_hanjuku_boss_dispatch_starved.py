@@ -203,6 +203,26 @@ def test_the_world_map_survey_waits_for_a_launch_confirmation():
     assert 'world_map_open' not in [r['decision'] for r in mem['_records']]
 
 
+def test_the_world_map_survey_still_confirms_a_committed_launch():
+    # The post-commit probe's one Y view is the launch receipt itself; only
+    # pre-commit housekeeping surveys are suppressed.
+    order = plan_order(step='A:p:M2', purpose='attack')
+    probe = {'general': 'ゼウス', 'source': HOME, 'target': order['target'],
+             'reads': 0, 'baseline': [], 'tick': 10_000, 'roster_read': False}
+    mem = boss_phase_mem(world_map_due=True,
+                         chart_plan={'request_id': 'p', 'orders': [order]},
+                         orders={order['step']: 'pending'},
+                         sortie_launch_pending=order['step'],
+                         flow={'launch_probe': {order['step']: probe}},
+                         world={'sorties': {order['step']: {
+                             'general': 'ゼウス', 'source': HOME,
+                             'target': order['target'], 'status': 'en_route'}}})
+    assert orders.active_sortie_launch_priority(mem) == order['step']
+    assert M._world_map_wanted(mem) is True
+    assert M.map_step(map_screen(80, 90), mem, FRAME) == [pad('y')]
+    assert 'world_map_open' in [r['decision'] for r in mem['_records']]
+
+
 def test_the_world_map_survey_still_runs_when_no_launch_is_possible():
     # #5125: starved but nothing can launch (no staffed source) — the
     # repeated survey keeps its frames.

@@ -341,7 +341,9 @@ def survey_interval(mem) -> int:
 def _world_map_wanted(mem) -> bool:
     if (mem.get('chapter') or 0) not in WORLD_MAP_OFFSET:
         return False
-    if active_sortie_launch_priority(mem):
+    launch_step = active_sortie_launch_priority(mem)
+    launch_probe = (_flow(mem).get('launch_probe') or {}).get(launch_step)
+    if launch_step and not isinstance(launch_probe, dict):
         return False
     last = mem.get('world_map_tick')
     tick = int(mem.get('tick') or 0)
