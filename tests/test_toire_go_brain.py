@@ -140,7 +140,7 @@ def test_stage1_jump_locks_and_moves_right(tmp_path):
     actions = run_brain({"ts": 1000.0, "screenshot": str(shot)}, tmp_path / "state.json")
     assert actions[0]["type"] == "tap_seq"
     assert actions[0]["keys"] == ["Right", "space", "Shift_L"]
-    assert (actions[0]["hold_ms"], actions[0]["gap_ms"], actions[0]["count"]) == (30, 20, 8)
+    assert (actions[0]["hold_ms"], actions[0]["gap_ms"], actions[0]["count"]) == (30, 20, 20)
     assert actions[1]["type"] == "tap_seq"
     assert actions[1]["keys"] == ["Right", "space"]
     assert actions[1]["count"] == 4
@@ -182,9 +182,14 @@ def test_stage2_aligned_cycle_jump_locks(tmp_path):
     actions = run_brain({"ts": 1000.5, "screenshot": str(shot)}, state)
     assert "Up" in actions[0]["keys"]
     actions = run_brain({"ts": 1001.0, "screenshot": str(shot)}, state)
-    assert actions[0]["type"] == "tap_seq"
-    assert "space" in actions[0]["keys"]
-    assert "Up" not in actions[0]["keys"]
+    assert actions[0]["type"] == "key"
+    assert actions[0]["keys"] == ["Right", "Up", "Shift_L"]
+    assert actions[0]["hold_ms"] == 60
+    assert actions[1]["type"] == "tap_seq"
+    assert "space" in actions[1]["keys"]
+    assert "Up" not in actions[1]["keys"]
+    assert (actions[1]["hold_ms"], actions[1]["gap_ms"], actions[1]["count"]) == (30, 20, 12)
+    assert actions[2]["count"] == 3
 
 def test_stage2_red_warning_stops_jump_and_forces_dash(tmp_path):
     normal = stage2_image(tmp_path / "stage2.png")
@@ -193,11 +198,12 @@ def test_stage2_red_warning_stops_jump_and_forces_dash(tmp_path):
     run_brain({"ts": 1000.0, "screenshot": str(normal)}, state)
     run_brain({"ts": 1000.5, "screenshot": str(normal)}, state)
     actions = run_brain({"ts": 1001.0, "screenshot": str(normal)}, state)
-    assert "space" in actions[0]["keys"]
+    assert "space" in actions[1]["keys"]
     # Once the fixed 500cm warning is visible, jump input stops immediately
     # and Shift is forced even on a cycle where the normal duty cycle is off.
     actions = run_brain({"ts": 1001.5, "screenshot": str(red)}, state)
     assert "space" not in actions[0]["keys"]
+    assert "Up" in actions[0]["keys"]
     assert "Shift_L" in actions[0]["keys"]
     assert actions[0]["hold_ms"] == 480
 

@@ -18,8 +18,7 @@ Important game invariants used here:
   invulnerability also suppresses the toilet collision;
 * stage 2 needs a short upward move before jump-locking;
 * the red 500cm HUD warning is the trigger to stop jumping and dash toward
-  the stage-2 toilet; the entrance sprite's distinctive exact dark color is
-  a secondary visual confirmation.
+  the stage-2 toilet.
 
 The screenshot classifiers are intentionally narrow fixed-color probes.  They
 never store or print image content and are used only to distinguish the
@@ -38,14 +37,16 @@ import time
 
 PULSE_HOLD_MS = 30
 PULSE_GAP_MS = 20
-DASH_PULSES = 8
+DASH_PULSES = 20
 RECOVERY_PULSES = 4
+STAGE2_DASH_PULSES = 12
+STAGE2_RECOVERY_PULSES = 3
+STAGE2_ALIGN_HOLD_MS = 60
 VERTICAL_HOLD_MS = 280
 ENTER_PERIOD_S = 2.5
 STALE_AFTER_S = 15.0
 STAGE2_CYAN_MIN = 1500
 RED_HUD_MIN = 8
-TOILET_DARK_MIN = 500
 STAGE1_TOILET_MIN = 500
 STATE_SCHEMA = 1
 # The stock Emscripten/HSP shell reserves a small fixed amount of vertical
@@ -173,7 +174,7 @@ def _canvas_origin(width: int, height: int, meta: dict | None) -> tuple[int, int
 def screenshot_features(path: str | None, meta: dict | None = None) -> dict:
     """Return bounded stage probes, or neutral values when unavailable."""
     if not path:
-        return {"stage2_cyan": 0, "red_hud": 0, "toilet_dark": 0, "stage1_toilet": 0}
+        return {"stage2_cyan": 0, "red_hud": 0, "stage1_toilet": 0}
     try:
         width, height, data = _read_rgb_image(path)
         # The game canvas is 640x410 and centered horizontally in the
@@ -201,17 +202,6 @@ def screenshot_features(path: str | None, meta: dict | None = None) -> dict:
             (255, 0, 0),
             36,
         )
-        # The stage-2 entrance sprite is the only large object using exact
-        # RGB(28,28,28).  A tight tolerance separates it from the window
-        # strips' RGB(20,20,20); large interior pixels survive canvas scaling.
-        toilet_dark = _count_near_rgb(
-            data,
-            width,
-            height,
-            (canvas_left, canvas_top + 30, canvas_right, min(canvas_bottom, canvas_top + 180)),
-            (28, 28, 28),
-            6,
-        )
         # Stage 1's toilet is mostly exact RGB(192,192,192); no other large
         # gameplay sprite uses that flat gray.  It sits lower on the screen.
         stage1_toilet = _count_near_rgb(
@@ -225,11 +215,10 @@ def screenshot_features(path: str | None, meta: dict | None = None) -> dict:
         return {
             "stage2_cyan": cyan,
             "red_hud": red,
-            "toilet_dark": toilet_dark,
             "stage1_toilet": stage1_toilet,
         }
     except Exception:
-        return {"stage2_cyan": 0, "red_hud": 0, "toilet_dark": 0, "stage1_toilet": 0}
+        return {"stage2_cyan": 0, "red_hud": 0, "stage1_toilet": 0}
 
 def enter_action(state: dict, now: float) -> dict | None:
     last_enter = state.get("last_enter")
@@ -238,27 +227,38 @@ def enter_action(state: dict, now: float) -> dict | None:
         return {"type": "key", "keys": [ENTER], "hold_ms": 40}
     return None
 
-def jump_run_actions() -> list[dict]:
+def jump_run_actions(stage2: bool = False) -> list[dict]:
     # HSP's stick bit for Space is edge-triggered for starting a jump.  One
     # long keypress therefore does not chain jumps, while independent browser
     # key actions lose too much time to process startup.  tap_seq keeps the
     # precise press/release grid in one xdotool process.  Shift is present only
-    # in the first group: its 40% duty cycle is slightly stamina-positive but
-    # still averages roughly 1.8x distance speed, enough for the bladder timer.
+    # in the first group.  The pulse grid itself keeps Shift down about half
+    # of the input sequence; observe/brain overhead lowers the effective duty
+    # cycle toward 35%.  That is stamina-positive while averaging roughly
+    # 1.7x distance speed, leaving enough margin inside the bladder timer.
+    # The short 50ms press grid also bounds the vulnerable grounded gap after
+    # each 72-frame jump arc far better than a slower pulse train.  Stage 2
+    # uses a shorter burst: its toilet starts moving as soon as the finish
+    # warning appears, so the brain must regain control before the next jump
+    # can carry the player through the collision.
+    dash_count = STAGE2_DASH_PULSES if stage2 else DASH_PULSES
+    recovery_count = STAGE2_RECOVERY_PULSES if stage2 else RECOVERY_PULSES
+    base_keys = [RIGHT, SPACE]
+    dash_keys = [RIGHT, SPACE, SHIFT]
     return [
         {
             "type": "tap_seq",
-            "keys": [RIGHT, SPACE, SHIFT],
+            "keys": dash_keys,
             "hold_ms": PULSE_HOLD_MS,
             "gap_ms": PULSE_GAP_MS,
-            "count": DASH_PULSES,
+            "count": dash_count,
         },
         {
             "type": "tap_seq",
-            "keys": [RIGHT, SPACE],
+            "keys": base_keys,
             "hold_ms": PULSE_HOLD_MS,
             "gap_ms": PULSE_GAP_MS,
-            "count": RECOVERY_PULSES,
+            "count": recovery_count,
         },
     ]
 
@@ -285,9 +285,11 @@ def decide(obs: dict, *, state_path: Path | None = None) -> tuple[list[dict], di
     probes = screenshot_features(obs.get("screenshot"), obs.get("meta"))
     stage2 = probes["stage2_cyan"] >= STAGE2_CYAN_MIN
     red_hud = probes["red_hud"] >= RED_HUD_MIN
-    stage2_finish = stage2 and (
-        red_hud or probes["toilet_dark"] >= TOILET_DARK_MIN
-    )
+    # Do not use the dark entrance sprite as an OR trigger here: black-clad
+    # actors share nearly the same color and produced large false-positive
+    # counts in live captures.  The red HUD is a fixed gameplay signal and is
+    # present well before the moving stage-2 toilet appears.
+    stage2_finish = stage2 and red_hud
 
     gameplay_actions: list[dict] = []
 
@@ -317,11 +319,22 @@ def decide(obs: dict, *, state_path: Path | None = None) -> tuple[list[dict], di
             # nearly the whole observation cycle.
             gameplay_actions.append({
                 "type": "key",
-                "keys": [RIGHT, SHIFT],
+                "keys": [RIGHT, UP, SHIFT],
                 "hold_ms": 480,
             })
         else:
-            gameplay_actions.extend(jump_run_actions())
+            # Vertical input is ignored for the whole jump arc, and a pulse
+            # containing both Up and Space is normally consumed as a jump
+            # before the lane move is applied.  Keep a short no-Space upward
+            # edge before every stage-2 burst as well: software rendering can
+            # run far below 60fps, so the two startup holds alone may cover
+            # only a few game frames and leave the runner below the toilet.
+            gameplay_actions.append({
+                "type": "key",
+                "keys": [RIGHT, UP, SHIFT],
+                "hold_ms": STAGE2_ALIGN_HOLD_MS,
+            })
+            gameplay_actions.extend(jump_run_actions(stage2=True))
     else:
         # In stage 1 the distance is clamped at 500cm for the whole toilet
         # phase, so the red HUD is itself the earliest stable finish signal.
