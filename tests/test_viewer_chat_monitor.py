@@ -60,7 +60,7 @@ class ViewerChatMonitorTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(result.stdout.strip(), "alice: hello world")
         payload = self.payload()
-        self.assertEqual(payload["source"], str(self.source))
+        self.assertEqual(payload["source"], os.path.realpath(self.source))
         self.assertEqual(payload["latest"], "alice: hello world")
         self.assertEqual(payload["count"], 1)
         self.assertIsInstance(payload["source_snapshot"], list)
