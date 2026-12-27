@@ -3239,6 +3239,8 @@ def _repair_step(screen, mem, frame):
             _world(mem).setdefault('sorties', {})[f'HOUSE:{tick}'] = {
                 'general': name, 'target': state['return_goal'], 'status': SortieStatus.EN_ROUTE,
                 'purpose': 'move', 'tick': tick}
+            from docich.hanjuku_speedrun.hanjuku.strategy import routes
+            routes.note_inbound(mem, name, None, state['return_goal'])
             _next_general(mem)
         return []
     return []

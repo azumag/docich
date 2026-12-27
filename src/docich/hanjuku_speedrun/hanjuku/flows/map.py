@@ -241,6 +241,8 @@ def observe_sortie_transition(screen, mem, previous_kind=None):
     if previous:
         _retire_unentered_sortie(mem, step, previous)
     note_station_left(mem, general)  # he left; a dropped row must not restore it
+    from docich.hanjuku_speedrun.hanjuku.strategy import routes
+    routes.note_inbound(mem, general, snapshot['source'], order['target'])
     (_flow(mem).get('launch_probe') or {}).pop(step, None)
     _world(mem).setdefault('sorties', {})[step] = {
         'general': general, 'source': snapshot['source'], 'target': None,
@@ -4210,6 +4212,8 @@ def _commit_departure(mem, order, context, snapshot):
     if previous:
         _retire_unentered_sortie(mem, order['step'], previous)
     note_station_left(mem, general)  # he left; a dropped row must not restore it
+    from docich.hanjuku_speedrun.hanjuku.strategy import routes
+    routes.note_inbound(mem, general, snapshot['source'], order['target'])
     (_flow(mem).get('launch_probe') or {}).pop(order['step'], None)
     chapter = mem.get('chapter') or 0
     castles = chart.castles(chapter)

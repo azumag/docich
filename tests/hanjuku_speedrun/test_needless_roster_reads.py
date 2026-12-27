@@ -1,0 +1,148 @@
+"""A castle nobody left, reached or fought in is not read again (owner 2026-12-28, g1906 chapter 4)."""
+import pytest
+
+from docich.hanjuku_speedrun.hanjuku.strategy import orders, replan, routes, rta_chart
+from .test_rta_chart import _chapter_four
+
+HERO = 'どうし'
+# g1906 2026-12-28 03:30: twelve generals in the country, five of them in our lists.
+G1906 = {'アルカ': ['アルテミス'], 'アルマムーン': [], 'ネクスドリア': [], 'ビクトリア': [HERO],
+         'フヌイヌム': ['ゼウス'], 'マラコビア': [], 'ミヒラギアン': ['ソーピニヨン']}
+READ = 10000
+
+
+@pytest.fixture(autouse=True)
+def speedrun(monkeypatch):
+    monkeypatch.setenv('DOCICH_HANJUKU_RTA_CHART', '1')
+    monkeypatch.setattr(orders, '_hero_station', lambda mem, owned: 'ビクトリア')
+    monkeypatch.setattr(routes, 'hero_station', lambda mem, owned=None: 'ビクトリア')
+
+
+def _read(mem, castle, names):
+    """A whole list read, as ``_observe_garrison`` books it."""
+    world = mem['world']
+    before, read_before = world['garrison'].get(castle), world['garrison_tick'].get(castle)
+    world['garrison'][castle], world['garrison_tick'][castle] = list(names), mem['tick']
+    routes.note_roster_fresh(mem, castle, list(names), before=before, read_before=read_before)
+
+
+def _mem():
+    mem = _chapter_four({}, 12)
+    mem['world'].update(garrison={}, garrison_tick={}, garrison_partial={})
+    mem['tick'] = READ - 700
+    for castle, names in G1906.items():
+        _read(mem, castle, names)
+    mem['rta_month_done_tick'] = READ - 100
+    mem['tick'] = READ
+    for castle, names in G1906.items():
+        _read(mem, castle, names)
+    mem['tick'] = READ + 500
+    return mem
+
+
+def _probe(mem):
+    return replan._stale_boss_roster_probe(mem, 4, rta_chart.chart.castles(4), replan._owned(mem), set())
+
+
+def _changed(mem):
+    return {castle for castle in G1906 if routes.roster_may_have_changed(mem, castle)}
+
+
+def test_untouched_castles_are_not_read_again():
+    mem = _mem()
+    assert _changed(mem) == set()
+    assert _probe(mem) is None
+    # The age of the list used to be the whole condition.
+    mem['world']['garrison_fresh'] = {}
+    assert _probe(mem) is not None
+
+
+def test_the_heros_castle_is_not_read_every_month_without_a_joiner():
+    mem = _mem()
+    mem['rta_month_done_tick'] = READ + 400
+    assert rta_chart.hidden_army(mem) is None
+    orders._garrison_move(mem, 'ゼウス', source='フヌイヌム', target='ビクトリア')
+    assert rta_chart.hidden_army(mem) == 'ビクトリア'
+
+
+def test_a_joiner_opens_the_heros_list():
+    mem = _mem()
+    mem['world']['garrison'].pop('ビクトリア')
+    routes.invalidate_roster_freshness(mem, 'ビクトリア')
+    assert rta_chart.hidden_army(mem) == 'ビクトリア'
+
+
+def test_the_last_chapters_army_is_read_until_a_month_brings_nobody():
+    mem = _mem()
+    home = 'ビクトリア'
+    for month, names, wanted in ((1, ['A', 'B'], True), (2, ['A', 'B', 'C'], True), (3, ['A', 'B', 'C'], False)):
+        mem['rta_month_done_tick'] = READ + 1000 * month
+        mem['tick'] = READ + 1000 * month + 20
+        _read(mem, home, [HERO, *names])
+        mem['tick'] += 400                      # no month's end since: nobody new
+        assert not routes.roster_may_have_changed(mem, home)
+        mem['rta_month_done_tick'] = mem['tick'] - 10
+        assert routes.roster_may_have_changed(mem, home) is wanted
+
+
+def test_a_departure_and_a_defence_open_the_list():
+    mem = _mem()
+    orders._garrison_move(mem, 'アルテミス', source='アルカ')
+    rta_chart.observe(mem, [{'decision': 'battle_result', 'side': 'defense', 'outcome': 'loss',
+                             'ally': 'ソーピニヨン', 'enemy': 'キッシュ', 'castle': 'ミヒラギアン'}])
+    assert _changed(mem) == {'アルカ', 'ミヒラギアン'}
+
+
+def test_an_army_sent_to_attack_our_castle_is_looked_for():
+    # 02:45-02:53: ココット and エシャロット, sent to フヌイヌム to attack, stood in its list.
+    mem = _mem()
+    routes.note_inbound(mem, 'ココット', 'ビクトリア', 'フヌイヌム')
+    opens, until = mem['world']['garrison_inbound']['フヌイヌム']['ココット']
+    mem['tick'] += 60
+    _read(mem, 'フヌイヌム', ['ゼウス'])          # read before he can be there
+    mem['world']['sorties'] = {}                  # and his row was retired
+    assert 'フヌイヌム' not in _changed(mem)
+    mem['tick'] = opens
+    assert 'フヌイヌム' in _changed(mem) and _probe(mem)['source'] == 'フヌイヌム'
+    _read(mem, 'フヌイヌム', ['ゼウス', 'ココット'])
+    assert 'フヌイヌム' not in _changed(mem) and not mem['world']['garrison_inbound']
+    routes.note_inbound(mem, 'ピオーネ', 'ビクトリア', 'フヌイヌム')
+    mem['tick'] += until                          # never arrived: one read after the limit settles it
+    assert 'フヌイヌム' in _changed(mem)
+    _read(mem, 'フヌイヌム', ['ゼウス', 'ココット'])
+    assert 'フヌイヌム' not in _changed(mem)
+
+
+def test_a_march_on_a_king_leaves_nothing_at_the_king():
+    mem = _mem()
+    routes.note_inbound(mem, 'ゼウス', 'フヌイヌム', '四季王城(北東)')
+    assert not any(rta_chart.chart.is_boss_castle(c) for c in mem['world']['garrison_inbound'])
+
+
+def test_a_read_request_that_ran_out_still_allows_one_read():
+    mem = _mem()
+    mem['roster_read_due'] = {'マラコビア': mem['tick'] - routes.ROSTER_READ_DUE_TTL - 1}
+    routes.roster_read_due(mem)                   # dropped unread
+    assert _changed(mem) == {'マラコビア'}
+    assert not mem['roster_read_due']
+
+
+def test_a_list_read_by_the_old_version_is_read_once_more():
+    mem = _mem()
+    mem['world']['garrison_fresh']['アルカ'].pop('dry')
+    assert _changed(mem) == {'アルカ'}
+
+
+def test_the_live_list_keeps_the_names_it_had_before(monkeypatch):
+    from docich.hanjuku_speedrun.hanjuku.flows import deploy
+    from docich.hanjuku_speedrun.hanjuku_screen import Screen
+    mem = _mem()
+    mem['_records'] = []
+    mem['rta_month_done_tick'] = mem['tick'] - 10
+    order = {'step': 'P1', 'source': 'ビクトリア', 'target': '四季王城(北西)', 'general': '—', 'roster_probe': True}
+    for names, dry in (([HERO, 'バジル'], False), ([HERO, 'バジル'], True)):
+        monkeypatch.setattr(deploy, '_listed_generals', lambda *_: list(names))
+        deploy._observe_garrison(Screen([], None, '', kind='general_list'), mem, order)
+        assert mem['world']['garrison_fresh']['ビクトリア']['dry'] is dry
+        mem['tick'] += 100
+        mem['rta_month_done_tick'] = mem['tick'] - 10
