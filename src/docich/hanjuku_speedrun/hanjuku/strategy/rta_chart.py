@@ -315,14 +315,14 @@ def _traitor_gone(mem, row):
     if (not active(mem) or row.get('side') == 'attack' or row.get('ally') not in (NAME, chart.HERO)
             or not isinstance(traitor, str)):
         return
+    from docich.hanjuku_speedrun.hanjuku.strategy import routes
     garrison = _world(mem).get('garrison') or {}
     sorties = _world(mem).get('sorties') or {}
+    routes.forget_inbound(mem, traitor)
     steps = [step for step, sortie in sorties.items() if isinstance(sortie, dict)
              and sortie.get('general') == traitor and sortie.get('status') in ('en_route', 'launched_unconfirmed')]
     if not steps and traitor not in marches(mem) and not any(traitor in (names or ()) for names in garrison.values()):
         return
-    from docich.hanjuku_speedrun.hanjuku.strategy import routes
-    routes.forget_inbound(mem, traitor)
     for step in steps:
         sorties.pop(step)
         (_world(mem).get('launched_orders') or {}).pop(step, None)

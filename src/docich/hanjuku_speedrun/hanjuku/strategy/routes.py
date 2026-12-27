@@ -40,9 +40,14 @@ def note_roster_fresh(mem, castle, roster):
         # Marches that left before this record existed (hot-loaded mid-chapter).
         _world(mem)['garrison_inbound'] = {}
         for step, sortie in _sorties(mem).items():
-            if isinstance(sortie, dict) and sortie.get('status') in ('en_route', 'launched_unconfirmed'):
-                note_inbound(mem, sortie.get('general'), sortie.get('source'),
-                             _reserved_move_target(mem, step, sortie), sent=sortie.get('tick'))
+            if (isinstance(sortie, dict)
+                    and sortie.get('status') in ('en_route', 'launched_unconfirmed', 'overdue')):
+                # An unconfirmed launch keeps its target in these two places only.
+                sent_to = (sortie.get('target') or sortie.get('planned_target')
+                           or ((_world(mem).get('launched_orders') or {}).get(step) or {}).get('target'))
+                if sent_to:
+                    note_inbound(mem, sortie.get('general'), sortie.get('source'), sent_to,
+                                 sent=sortie.get('tick'))
     fresh[castle] = {'month': mem.get('month'), 'tick': now, 'roster': list(roster), 'dry': dry}
     inbound = _world(mem)['garrison_inbound']
     forget_inbound(mem, *roster)
@@ -67,14 +72,16 @@ def _stops_on_the_way(mem, source, target):
     """Our castles a march from ``source`` to ``target`` may stop in, short of the target."""
     chapter = mem.get('chapter') or 0
     owned = set(_owned(mem)) & set(chart.castles(chapter))
-    if not is_road(chapter):
-        return {chart.march_blocker(chapter, source, target, owned)}
-    route = path(mem, source, target, owned)
+    route = path(mem, source, target, owned) if is_road(chapter) else None
     if route is not None:
         return set(route)
-    # The boss stands past the end of chapter 9's road.
     road = chart.corridor(chapter)
-    return set(road[road.index(source):]) & owned if source in road else set()
+    if source not in road:
+        return {chart.march_blocker(chapter, source, target, owned)}
+    # The boss stands past the end of chapter 9's road; an enemy castle may cut it.
+    at = road.index(source)
+    back = target in road and road.index(target) < at
+    return set(road[:at] if back else road[at:]) & owned
 
 
 def note_inbound(mem, general, source, target, *, sent=None):

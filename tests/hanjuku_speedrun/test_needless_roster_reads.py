@@ -234,3 +234,44 @@ def test_the_boss_wave_rereads_an_old_front_list_only_after_a_march_there(monkey
         assert [o for o in _boss_orders(mem) if o['source'] == FRONT and o.get('roster_probe') is True]
     finally:
         chart.DYNAMIC_BOSS_CELLS.pop(9, None)
+
+
+@pytest.mark.parametrize('row', [
+    {'status': 'en_route', 'target': None, 'planned_target': 'フヌイヌム'},
+    {'status': 'en_route', 'target': None},
+    {'status': 'overdue', 'target': 'フヌイヌム'},
+])
+def test_an_older_march_is_taken_over_wherever_its_target_is_kept(row):
+    mem = _mem()
+    mem['world'].pop('garrison_inbound')
+    mem['world']['launched_orders'] = {'A:1': {'general': 'ココット', 'target': 'フヌイヌム'}}
+    mem['world']['sorties'] = {'A:1': {'general': 'ココット', 'source': 'ビクトリア', 'purpose': 'attack',
+                                       'tick': mem['tick'] - 100, **row}}
+    _read(mem, 'アルカ', G1906['アルカ'])
+    assert 'ココット' in mem['world']['garrison_inbound']['フヌイヌム']
+
+
+def test_a_chapter_three_boss_march_may_stop_at_the_castle_on_the_line():
+    chart = rta_chart.chart
+    castles = [c for c in chart.castles(3) if not chart.is_boss_castle(c)]
+    mem = {'chapter': 3, 'tick': 1000, 'captured': castles, 'lost': [], 'world': {'garrison': {}, 'sorties': {}}}
+    boss = chart.boss_castle(3)
+    blocked = {c: chart.march_blocker(3, c, boss, set(castles)) for c in castles}
+    source = next(c for c, stop in blocked.items() if stop)
+    routes.note_inbound(mem, 'ギー', source, boss)
+    assert set(mem['world']['garrison_inbound']) == {blocked[source]}
+
+
+def test_a_way_back_cut_by_the_enemy_is_watched_on_the_near_side():
+    mem, castles = _road()
+    mem['captured'].remove(castles[2])
+    mem['lost'] = [castles[2]]
+    routes.note_inbound(mem, 'ギー', castles[4], castles[1])
+    assert castles[3] in mem['world']['garrison_inbound'] and castles[5] not in mem['world']['garrison_inbound']
+
+
+def test_a_traitor_is_not_waited_for():
+    mem = _mem()
+    routes.note_inbound(mem, 'ミント', 'ビクトリア', 'フヌイヌム')
+    rta_chart._traitor_gone(mem, {'enemy': 'ミント', 'ally': HERO, 'side': 'defense', 'castle': 'ビクトリア'})
+    assert not mem['world']['garrison_inbound']
