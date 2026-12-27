@@ -134,6 +134,29 @@ def test_legacy_boost_with_finite_until_still_expires(tmp_path):
     assert "alpha" not in corner_tuning.active_boosts(tuning, now + 7200)
 
 
+def test_new_popular_winner_replaces_previous_boost(tmp_path):
+    # 人気アンケートの勝者が替わったら、前の勝者のブーストは解除される
+    # （期限撤廃で旧勝者の優遇が残り続けないようにする）。
+    g, _soren = make_env(tmp_path)
+    now = 100_000.0
+    corner_tuning.apply_boost(g, "alpha", now)
+    corner_tuning.apply_boost(g, "bravo", now + 100)
+    boosts = corner_tuning.read(g)["boosts"]
+    assert set(boosts) == {"bravo"}
+    assert "bravo" in corner_tuning.active_boosts(
+        corner_tuning.read(g), now + 30 * 86400)
+    # 人気アンケート由来でないブーストは次の勝者でも解除しない。
+    corner_tuning.write(g, {
+        "schema": 1, "updated_at": now, "gaps": {},
+        "boosts": {
+            "manual": {"until": None, "cooldown_factor": 0.5,
+                       "gap_factor": 0.5, "source": "manual", "at": now},
+        },
+    })
+    corner_tuning.apply_boost(g, "alpha", now + 200)
+    assert set(corner_tuning.read(g)["boosts"]) == {"manual", "alpha"}
+
+
 @pytest.mark.parametrize("votes", [[0, 0, 0, 0], [2, 2, 0, 0]])
 def test_popular_tie_or_no_votes_changes_nothing(tmp_path, monkeypatch, votes):
     g, _soren = make_env(tmp_path)

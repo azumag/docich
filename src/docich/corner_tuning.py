@@ -141,6 +141,8 @@ def apply_boost(g, corner_id: str, now: float) -> dict:
         corner: boost for corner, boost in tuning["boosts"].items()
         if isinstance(boost, dict)
         and (boost.get("until") is None or boost.get("until", 0) > now)
+        # 人気アンケート由来のブーストは常に最新の勝者1件だけを残す。
+        and (corner == corner_id or boost.get("source") != "popular")
     }
     boosts[corner_id] = {
         # 期限なし — 次の人気アンケート結果または手動解除まで有効。

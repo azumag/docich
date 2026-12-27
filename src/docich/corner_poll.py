@@ -5,8 +5,8 @@ and writes its result to ``tmp/history/polls.jsonl``.  This module only keeps
 a small durable plan for the next poll and applies the result:
 
 * ``popular``: ask which eligible corner viewers want to see more often; the
-  unique top choice gets a 24-hour boost (shorter cooldown and shorter
-  post-corner gap).
+  unique top choice gets a boost (shorter cooldown and shorter post-corner
+  gap) that lasts until the next popular poll or a manual edit.
 * ``interval``: ask whether the corner gaps should be 5 minutes shorter,
   unchanged or 5 minutes longer; a strict majority moves every known
   ``*_gap_minutes`` value together within 5..60 minutes.
