@@ -78,6 +78,11 @@ def test_pure_prompt_update_request_is_comment_advice():
     assert heuristic.classify("viewer", conditional) == "comment_advice"
 
 
+def test_prompt_update_status_question_is_not_comment_advice():
+    text = "コメント返信プロンプトは更新済みですか？"
+    assert heuristic.classify("viewer", text) == "general_question"
+
+
 def test_prompt_update_with_stream_failure_is_stream_bug_report():
     for text in (
             "返信が来ません。コメント返信プロンプトをアップデートして",

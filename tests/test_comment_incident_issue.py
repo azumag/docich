@@ -153,6 +153,12 @@ def test_comment_advice_prompt_change_is_accepted_as_a_request():
     assert len(built) == 1 and built[0].kind == "request"
 
 
+def test_prompt_update_status_question_is_not_a_request():
+    text = "コメント返信プロンプトは更新済みですか？"
+    assert ii.reports([row(text, category="comment_advice")],
+                      source="twitch", now=1_800_000_000) == []
+
+
 def test_general_comment_advice_is_not_auto_filed():
     text = "返信はもっと短いほうがいい"
     assert ii.reports([row(text, category="comment_advice")],

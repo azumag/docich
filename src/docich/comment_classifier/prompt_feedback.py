@@ -11,9 +11,15 @@ import re
 
 # Keep this narrower than repair wording: "プロンプトを直して" can still
 # describe a broken comment pipeline rather than a process-feedback request.
+_PROMPT_CHANGE_ACTION = (
+    r"(?:アップデート|更新|変更|変え|書き換え)"
+    r"(?:しておいてください|してください|してほしい|てください|てほしい|して|て|"
+    r"たい|したほうがいい|した方がいい|たほうがいい|た方がいい|"
+    r"するように|ように|よう|すべき|るべき|べき|をお願い|お願い)"
+)
 PROMPT_CHANGE_REQUEST = re.compile(
-    r"(?:プロンプト[^\n。]{0,80}(?:アップデート|更新|変更|変え|書き換え)|"
-    r"(?:アップデート|更新|変更|変え|書き換え)[^\n。]{0,80}プロンプト)",
+    rf"(?:プロンプト[^\n。]{{0,80}}{_PROMPT_CHANGE_ACTION}|"
+    rf"{_PROMPT_CHANGE_ACTION}[^\n。]{{0,80}}プロンプト)",
     re.IGNORECASE,
 )
 
