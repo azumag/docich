@@ -10,7 +10,8 @@ from docich.hanjuku_speedrun.hanjuku.flows import month as month_flow
 from docich.hanjuku_speedrun.hanjuku.state.regions import flow as _flow
 from docich.hanjuku_speedrun.hanjuku.strategy import economy, rta_chart
 from docich.hanjuku_speedrun.hanjuku_screen import parse
-from .test_hanjuku_chart_bot import month_canvas
+from docich.hanjuku_speedrun.hanjuku.flows import egg_recovery
+from .test_hanjuku_chart_bot import Canvas, month_canvas
 
 IDENTITY = {'game': 'hanjuku-speedrun', 'generation': 1906,
             'runtime_id': 'g1906-spare', 'lease_id': 'spare-lease'}
@@ -95,10 +96,23 @@ def test_a_short_army_that_hired_first_goes_on_with_what_is_left():
     economy.plan_rta_spare(mem, shop, 700)
     assert shop.get('rta_spare') is None            # the planned hire comes first
     shop['recruit'] = 'done'
-    mem['country_general_count']['count'] = 4       # his joining was announced
+    mem['country_general_count'].update(count=4, joined=['ミント'])
     economy.plan_rta_spare(mem, shop, 500)
     assert shop['recruit'] == 'check' and shop['rta_recruit'] is False
     assert shop['recruit_batch']['initial'] == 3
+
+
+def test_a_paid_recruit_nobody_read_hires_no_more_this_month():
+    # The count is one short then, and four more would make eight.
+    mem, shop = visit(generals=3, gold=700, recruit='done')
+    economy.plan_rta_spare(mem, shop, 500)
+    assert shop['recruit'] == 'done' and shop['rta_spare'] == 'recruit'
+
+
+def test_a_visit_given_up_this_month_is_not_opened_again():
+    mem, shop = visit(generals=3, gold=700, recruit='skipped')
+    economy.plan_rta_spare(mem, shop, 700)
+    assert shop['recruit'] == 'skipped'
 
 
 def test_unbought_cards_come_before_eggs_and_generals():
@@ -130,6 +144,74 @@ def test_a_hire_that_would_touch_the_kit_money_is_not_opened():
     assert shop['egg'] == 'not_needed' and shop['recruit'] is None
     assert decisions(mem)[-1] == 'rta_spare_recruit_skip'
     assert economy._month_held_reserve(shop) == 164     # a batch stops at the same line
+
+
+@pytest.mark.parametrize('gold,ready', [(213, False), (214, True)])
+def test_the_payment_itself_still_leaves_the_kit_money(gold, ready):
+    mem, shop = visit(chapter=1, month='1-6', gold=300, generals=4, stock=KIT_CHAPTER_1)
+    economy.plan_rta_spare(mem, shop, 300)
+    assert shop['recruit'] == 'check'
+    assert economy._recruit_dialog_cash_ready(mem, shop, gold)[0] is ready
+
+
+# -- the recovery itself ----------------------------------------------------
+
+def recovery(gold, eggs):
+    """Chapter 1's 1-6 with the next kit (164G) unbought and the recovery open."""
+    mem, shop = visit(chapter=1, month='1-6', gold=gold, generals=4, stock=KIT_CHAPTER_1, eggs=eggs)
+    economy.plan_rta_spare(mem, shop, gold)
+    assert shop['egg'] == 'check'
+    shop['egg'] = 'opened'
+    sub = _flow(mem)['month_sub'] = {'kind': 'egg', 'gold_before': gold, 'presses': 0,
+                                     'key': '1-6', 'left_menu': True}
+    return mem, shop, sub
+
+
+def recovery_list(rows, on):
+    c = Canvas()
+    c.text(32, 47, 'ぜんかいふく')
+    for n, (name, uses) in enumerate(rows):
+        c.text(32, 71 + 24 * n, name)
+        c.text(104, 71 + 24 * n, str(uses))
+    c.hand(10, on - 6)
+    return parse(c.frame())
+
+
+def quote(gold, count):
+    c = Canvas()
+    c.text(48, 15, f'1ねん 6のつき {gold}G')
+    c.text(24, 183, f'{count}こで{50 * count}Gになりまんな')
+    c.text(184, 183, 'うむッ!')
+    c.text(184, 199, 'いかんッ!')
+    c.hand(162, 177)
+    return parse(c.frame())
+
+
+def test_only_the_urgent_egg_is_recovered_out_of_the_kit_money():
+    mem, shop, sub = recovery(135, {**FULL_EGGS, 'ヴィーナス': 1, 'ゼウス': 3})
+    screen = recovery_list([('ヴィーナス', 1), ('ゼウス', 3)], on=71)
+    assert egg_recovery._egg_recovery_step(screen, mem, sub) == [month_flow.pad('a')]
+    assert sub['individual_actor'] == 'ヴィーナス' and not sub.get('full_selected')
+    # ヴィーナス paid: ゼウス alone is not worth the cards.
+    _flow(mem).pop('month_sub')
+    mem['egg_uses'].pop('ヴィーナス')
+    shop.update(egg='check', egg_paid_actors=['ヴィーナス'])
+    month_flow._month_extra(parse(month_canvas(85, on='たまごのかいふく', month=6)), mem, shop)
+    assert shop['egg'] == 'skipped' and not _flow(mem).get('month_sub')
+
+
+def test_a_quote_above_the_estimate_is_declined_when_it_reaches_the_kit_money():
+    mem, _shop, sub = recovery(264, WORN_EGGS)
+    sub['full_selected'] = True
+    assert egg_recovery._egg_recovery_step(quote(264, 3), mem, sub) == [month_flow.pad('b')]
+    assert sub['aborted'] and not sub.get('quoted_cost')
+
+
+def test_a_quote_that_leaves_the_kit_money_is_paid():
+    mem, _shop, sub = recovery(264, WORN_EGGS)
+    sub['full_selected'] = True
+    assert egg_recovery._egg_recovery_step(quote(264, 2), mem, sub) == [month_flow.pad('a')]
+    assert sub['quoted_cost'] == 100
 
 
 def test_a_closed_month_is_not_opened_again():

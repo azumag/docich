@@ -26,7 +26,7 @@ from docich.hanjuku_speedrun.hanjuku.os_layer.readers import RECRUIT_FULL, RECRU
 from docich.hanjuku_speedrun.hanjuku.os_layer.world import NAME, _owned
 from docich.hanjuku_speedrun.hanjuku.strategy import goals
 from docich.hanjuku_speedrun.hanjuku.strategy.bargains import HOLD_CAP, RICH_MERCHANT_GOLD, chikujou_blocks_merchant, held, plan_bargains
-from docich.hanjuku_speedrun.hanjuku.strategy.economy import EGG_RECOVER_COST, EGG_RITUAL_LIMIT, MONTH_SUB_ABANDON_BACKS, MONTH_SUB_ABORT_B_LIMIT, MONTH_SUB_LIMIT, MONTH_SUB_MENU_WAIT, RECRUIT_CANDIDATE_LIMIT, RECRUIT_COST, RECRUIT_HIRE_CASH, RECRUIT_MINIMUM_GOLD, low_army_threshold, soldier_enough, WAGE_SPEND_HOLD, _affordable_repair_reserve, _army_count_increment, _batch_active, _chikujou_affordable, _chikujou_candidates, _chikujou_reserve, _collapsed_army, _collapsed_refill_budget, _defer_recruit_cash, _defer_recruit_for_egg, _depleted_eggs, _egg_before_soldiers, _egg_estimate, _egg_measured_cost, _egg_recovery_targets, _house_repair_reserve, _limit_soldier_refill, _merchant_alarm_spendable, _merchant_spendable, _soldier_spendable, _soldier_target, _low_army_planned, _low_army_refill, _month_held_reserve, _month_key, _plan, plan_rta_spare, _prepare_recruit_egg_check, _prioritise_recruit, _recruit_cash_floor, _recruit_dialog_cash_ready, _recruit_egg_ready, _recruit_fee_observed, _recruit_spare_after_necessities, _recruit_units, _refresh_egg_priority, _release_egg_reserve, _soldier_count_current, _soldier_count_scope, _soldiers_enough, _spare_recruit_cash, _stop_uneconomic_recruit, _stop_unneeded_recruit, low_army_first, refill_outcome
+from docich.hanjuku_speedrun.hanjuku.strategy.economy import EGG_RECOVER_COST, EGG_RITUAL_LIMIT, MONTH_SUB_ABANDON_BACKS, MONTH_SUB_ABORT_B_LIMIT, MONTH_SUB_LIMIT, MONTH_SUB_MENU_WAIT, RECRUIT_CANDIDATE_LIMIT, RECRUIT_COST, RECRUIT_HIRE_CASH, RECRUIT_MINIMUM_GOLD, low_army_threshold, soldier_enough, WAGE_SPEND_HOLD, _affordable_repair_reserve, _army_count_increment, _batch_active, _chikujou_affordable, _chikujou_candidates, _chikujou_reserve, _collapsed_army, _collapsed_refill_budget, _defer_recruit_cash, _defer_recruit_for_egg, _depleted_eggs, _egg_before_soldiers, _egg_estimate, _egg_measured_cost, _egg_recovery_targets, _house_repair_reserve, _limit_soldier_refill, _merchant_alarm_spendable, _merchant_spendable, _soldier_spendable, _soldier_target, _low_army_planned, _low_army_refill, _month_held_reserve, _month_key, _plan, plan_rta_spare, rta_egg_payable, _prepare_recruit_egg_check, _prioritise_recruit, _recruit_cash_floor, _recruit_dialog_cash_ready, _recruit_egg_ready, _recruit_fee_observed, _recruit_spare_after_necessities, _recruit_units, _refresh_egg_priority, _release_egg_reserve, _soldier_count_current, _soldier_count_scope, _soldiers_enough, _spare_recruit_cash, _stop_uneconomic_recruit, _stop_unneeded_recruit, low_army_first, refill_outcome
 
 
 MONTH_TEXT_ADVANCE_LIMIT = 6    # A presses per unread message over the month menu
@@ -1506,6 +1506,14 @@ def _month_extra(screen, mem, shop, *, recruit_only=False, egg_only=False):
             cost = min(_egg_estimate(shop), EGG_RECOVER_COST)
         status = shop.get(sub)
         if status not in ('pending', 'check'):
+            continue
+        if sub == 'egg' and shop.get('rta') and not rta_egg_payable(mem, shop, gold):
+            # Also after one general's recovery and after an interrupted one.
+            shop[sub] = 'skipped'
+            _record(mem, 'egg_recover_skip', month=shop.get('key'), gold=gold,
+                    observed_metric={'gold': gold, 'kept_for_cards': shop.get('rta_keep')},
+                    reason='次の札の代金を残すと卵の回復費が足りないため見送る')
+            goals.note_attempt(mem, 'egg_recover', 'skipped')
             continue
         if sub == 'recruit' and not _recruit_egg_ready(mem, shop):
             # A recovery already skipped as unaffordable spends nothing this

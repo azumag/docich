@@ -626,6 +626,31 @@ def _egg_recovery_targets(mem):
     return sorted(_eligible_recovery_actors(mem, targets).difference(paid))
 
 
+def _urgent_eggs(mem):
+    """How many of the eggs to recover have no use or one use left."""
+    return sum(observed_uses((mem.get('egg_uses') or {}).get(name)) in (0, 1)
+               for name in _egg_recovery_targets(mem))
+
+
+def rta_egg_keep(mem, shop, count):
+    """The chart's card money that a recovery of ``count`` eggs must leave.
+
+    Nothing while all of them are about to run out: such an egg loses the next
+    fight, so only its fee stops it. A worn one beside it waits for the cards.
+    """
+    return 0 if count <= _urgent_eggs(mem) else (shop or {}).get('rta_keep', 0)
+
+
+def rta_egg_payable(mem, shop, gold):
+    """Whether a chart month can recover now: one urgent egg, else all of them."""
+    repair = _house_repair_reserve(shop)
+    if type(gold) is not int or type(repair) is not int:
+        return False
+    if _urgent_eggs(mem):
+        return gold >= EGG_RECOVER_COST + shop.get('hero_repair_reserve', 0)
+    return gold >= EGG_RECOVER_COST * len(_egg_recovery_targets(mem)) + repair + shop.get('rta_keep', 0)
+
+
 def _extras_reserve(mem, header):
     """Reserve the cost of all observed depleted eggs before soldiers.
 
@@ -938,9 +963,10 @@ def _recruit_cash_floor(shop):
     repair = _house_repair_reserve(shop)
     egg = (shop.get('reserve', 0) if shop.get('recruit_priority')
            and (shop.get('egg') in ('pending', 'check') or _egg_before_soldiers(shop)) else 0)
-    if any(type(value) is not int or value < 0 for value in (repair, egg)):
+    keep = shop.get('rta_keep', 0)      # the chart's next cards, up to the payment itself
+    if any(type(value) is not int or value < 0 for value in (repair, egg, keep)):
         return None
-    return max(RECRUIT_MINIMUM_GOLD, RECRUIT_COST + repair + egg)
+    return max(RECRUIT_MINIMUM_GOLD, RECRUIT_COST + repair + egg + keep)
 
 
 def _recruit_dialog_cash_ready(mem, shop, gold):
@@ -1492,16 +1518,12 @@ def plan_rta_spare(mem, shop, gold):
         keep = shop['rta_keep'] = rta_chart.next_kit_cost(mem)
         shop['rta_spare'] = 'egg'
         targets = _egg_recovery_targets(mem)
-        # An egg about to run out loses the next fight: only the fee stops it.
-        urgent = any(observed_uses((mem.get('egg_uses') or {}).get(name)) in (0, 1) for name in targets)
-        held = _month_held_reserve(shop)
-        payable = (gold >= EGG_RECOVER_COST if urgent
-                   else type(held) is int and gold >= EGG_RECOVER_COST * len(targets) + held)
-        shop['egg'] = 'not_needed' if not targets else 'check' if payable else 'skipped'
+        shop['egg'] = ('not_needed' if not targets else
+                       'check' if rta_egg_payable(mem, shop, gold) else 'skipped')
         shop['egg_cost'] = _egg_measured_cost(mem)
         _record(mem, 'rta_spare_plan', month=shop.get('key'),
                 observed_metric={'gold': gold, 'kept_for_cards': keep, 'egg_targets': targets,
-                                 'egg_urgent': urgent, 'egg': shop['egg']},
+                                 'egg': shop['egg']},
                 reason='チャートの札と兵士を買い終えた残金から次の札の代金を除き、卵の回復、将軍の募集の順に使う')
         if shop['egg'] == 'skipped':
             goals.note_attempt(mem, 'egg_recover', 'skipped')
@@ -1509,7 +1531,15 @@ def plan_rta_spare(mem, shop, gold):
         return
     shop['rta_spare'] = 'recruit'
     held = _month_held_reserve(shop)
-    if shop.get('recruit') == 'unverified' or shop.get('recruit_full'):
+    if shop.get('recruit') in ('unverified', 'skipped') or shop.get('recruit_full'):
+        return      # a visit given up this month is not opened again
+    if (shop.get('rta_recruit') and shop.get('recruit') == 'done'
+            and not (mem.get('country_general_count') or {}).get('joined')):
+        # Paid, but nobody read who joined: this month's count is one short, and
+        # hiring on it could reach WAVE_ARMY. Next month counts him.
+        _record(mem, 'rta_spare_recruit_skip', month=shop.get('key'),
+                observed_metric={'gold': gold, 'held': held},
+                reason='先に募集した将軍の加入を読めておらず、今月の人数が確かでないため、追加の募集は来月に回す')
         return
     if type(held) is not int or gold < RECRUIT_HIRE_CASH + held:
         _record(mem, 'rta_spare_recruit_skip', month=shop.get('key'),
