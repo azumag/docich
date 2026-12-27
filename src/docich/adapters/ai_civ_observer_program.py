@@ -211,10 +211,10 @@ def _previous_episode_lines(previous) -> list[str]:
         return ["前回の観測記録にあらすじ用のジャーナルがありません。"]
     last = journal[-1]
     tick = last.get("tick")
-    if type(tick) is not int or isinstance(tick, bool) or tick < 0:
+    if type(tick) is not int or tick < 0:
         tick = None
     population = last.get("populationLiving")
-    if type(population) is not int or isinstance(population, bool) or population < 0:
+    if type(population) is not int or population < 0:
         population = None
     if tick is not None and population is not None:
         headline = f"前回の観測（tick {tick}）: 人口 {population} 体"
@@ -229,7 +229,7 @@ def _previous_episode_lines(previous) -> list[str]:
         headline += f"（前回比 {_signed(delta)}）"
     births = last.get("births")
     deaths = last.get("deaths")
-    if type(births) is int and type(deaths) is int:
+    if type(births) is int and births >= 0 and type(deaths) is int and deaths >= 0:
         headline += f"、新規 {births} 体 / 消失 {deaths} 体"
     lines = [headline]
     topics = last.get("topics")
@@ -261,7 +261,7 @@ def _next_episode_number(previous, record) -> int:
     if not isinstance(previous, dict):
         return 1
     stored = previous.get("episodeNumber")
-    if type(stored) is int and not isinstance(stored, bool) and stored > 0:
+    if type(stored) is int and stored > 0:
         base = stored
     else:
         metrics_history = previous.get("metricsHistory")
@@ -274,8 +274,8 @@ def _next_episode_number(previous, record) -> int:
             base = 1
     previous_tick = previous.get("tick")
     current_tick = record.get("tick") if isinstance(record, dict) else None
-    if (type(previous_tick) is int and not isinstance(previous_tick, bool)
-            and type(current_tick) is int and not isinstance(current_tick, bool)
+    if (type(previous_tick) is int
+            and type(current_tick) is int
             and current_tick == previous_tick):
         return base
     return base + 1
@@ -283,7 +283,7 @@ def _next_episode_number(previous, record) -> int:
 
 def _draft_episode_number(draft) -> int:
     value = draft.get("episodeNumber") if isinstance(draft, dict) else None
-    if type(value) is int and not isinstance(value, bool) and value > 0:
+    if type(value) is int and value > 0:
         return value
     history = draft.get("metricsHistory") if isinstance(draft, dict) else None
     return max(1, len(history) if isinstance(history, list) else 0)

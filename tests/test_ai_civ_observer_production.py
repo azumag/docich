@@ -2700,6 +2700,21 @@ def test_previous_episode_lines_rejects_malformed_legacy_shapes():
         "前回の観測（tick 40）: 人口 10 体",
         "◆出来事 見出し",
     ]
+    negative_counts = {
+        "journal": [
+            {
+                "tick": 40,
+                "populationLiving": 10,
+                "births": -1,
+                "deaths": 2,
+                "topics": [],
+            }
+        ]
+    }
+    assert program._previous_episode_lines(negative_counts) == [
+        "前回の観測（tick 40）: 人口 10 体",
+        "前回は紹介すべき変化なし。",
+    ]
     assert program._speech_clean("◆完成 新しい住居の建設が完了した") == "完成、新しい住居の建設が完了した"
 
 
