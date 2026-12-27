@@ -129,7 +129,8 @@ def normalize_pip_rect(text) -> str | None:
     """受理できる pip_rect を正規形 ``WxH@(X,Y)`` で返す。受理不能は None。
 
     カタログのプリセット名（``default`` / ``small`` / ``320p`` /
-    ``live_status``）も受理し、実矩形へ解決してからスロット整合を検証する。
+    ``live_status`` / ``top_right``）も受理し、実矩形へ解決してから
+    スロット整合を検証する。
     未知の名前・非対応矩形は None（fail-closed）。
     """
     if isinstance(text, str):
