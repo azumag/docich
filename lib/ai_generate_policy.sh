@@ -190,9 +190,7 @@ ai_generate_list() {
 	local _bd agent output rc _rem attempted_count=0 saw_rate_limit=0 failure_backoff_only=0 configured_candidate_count=0
 	local vercel_rate_limit_count=0
 	local vercel_rate_limit_agents=()
-	local saved_validator="${AI_DISPATCH_VALIDATOR:-}"
 
-	AI_DISPATCH_VALIDATOR="$validator"
 	AI_GENERATE_LAST_AGENT=""
 	AI_GENERATE_LIST_LAST_AGENT=""
 	[ -n "$last_agent_file" ] && : >"$last_agent_file"
@@ -260,22 +258,37 @@ ai_generate_list() {
 		fi
 
 		attempted_count=$((attempted_count + 1))
-		output=$(_ai_dispatch "$label" "$agent" "$prompt_file" "$timeout_override")
+		# validator は dispatch 内で1回だけ実行し、結果を private file で受け取る。
+		# 候補ごとにファイルを作り直し、queue/gate の早期 return 前に必ず消す。
+		local validation_file="" validation_status="" output_valid=0
+		if [ -n "$validator" ]; then
+			validation_file=$(mktemp /tmp/ai_dispatch_validation_XXXXXXXX 2>/dev/null || true)
+		fi
+		output=$(_ai_dispatch_validated "$label" "$agent" "$prompt_file" "$timeout_override" "$validator" "$validation_file")
 		rc=$?
+		if [ -n "$validation_file" ]; then
+			validation_status=$(cat "$validation_file" 2>/dev/null || true)
+			rm -f "$validation_file" 2>/dev/null || true
+		fi
+		if [ -z "$validator" ]; then
+			output_valid=1
+		elif [ -n "$validation_file" ]; then
+			[ "$validation_status" = "valid" ] && output_valid=1
+		elif "$validator" "$output" "$prompt_file" "$label"; then
+			# mktemp だけが失敗した稀な経路では、従来どおり呼び出し側評価へ退く。
+			output_valid=1
+		fi
 		if [ "$rc" -eq "$AI_GATE_GIVEUP_RC" ]; then
 			[ -n "$failure_kind_file" ] && printf 'gate_giveup\n' >"$failure_kind_file"
 			_ai_chain_summary_record "$label" "$vercel_rate_limit_count" "${#vercel_rate_limit_agents[@]}" 0 "gate_giveup"
-			AI_DISPATCH_VALIDATOR="$saved_validator"
 			return "$AI_GATE_GIVEUP_RC"
 		fi
 		if [ "$rc" -eq "$AI_QUEUE_GIVEUP_RC" ]; then
 			[ -n "$failure_kind_file" ] && printf 'queue_giveup\n' >"$failure_kind_file"
 			_ai_chain_summary_record "$label" "$vercel_rate_limit_count" "${#vercel_rate_limit_agents[@]}" 0 "queue_giveup"
-			AI_DISPATCH_VALIDATOR="$saved_validator"
 			return "$AI_QUEUE_GIVEUP_RC"
 		fi
-		AI_DISPATCH_VALIDATOR=""
-		if [ "$rc" -eq 0 ] && [ -n "$output" ] && { [ -z "$validator" ] || "$validator" "$output" "$prompt_file" "$label"; }; then
+		if [ "$rc" -eq 0 ] && [ -n "$output" ] && [ "$output_valid" -eq 1 ]; then
 			AI_GENERATE_LAST_AGENT="$agent"
 			AI_GENERATE_LIST_LAST_AGENT="$agent"
 			[ -n "$last_agent_file" ] && printf '%s\n' "$agent" >"$last_agent_file"
@@ -287,7 +300,6 @@ ai_generate_list() {
 			fi
 			_ai_chain_summary_record "$label" "$vercel_rate_limit_count" "${#vercel_rate_limit_agents[@]}" "$non_vercel_success" "winner"
 			printf '%s' "$output"
-			AI_DISPATCH_VALIDATOR="$saved_validator"
 			return 0
 		fi
 		if [ "$rc" -eq 0 ] && [ -n "$output" ] && [ -n "$validator" ]; then
@@ -375,6 +387,5 @@ ai_generate_list() {
 			printf 'failed\n' >"$failure_kind_file"
 		fi
 	fi
-	AI_DISPATCH_VALIDATOR="$saved_validator"
 	return 1
 }

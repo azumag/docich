@@ -236,5 +236,34 @@ class AiGenerateShellTests(unittest.TestCase):
         self.assertEqual(result.stdout.strip(), "rc=79")
 
 
+    def test_generate_list_validator_runs_once_in_base_and_policy_implementations(self):
+        result = self.run_bash(
+            r"""
+            set -u
+            log() {{ :; }}
+            source '{helper}'
+            printf 'prompt\n' >'{tmp}/prompt'
+            validator() {{ printf 'x\n' >>'{tmp}/count'; [ "$1" = good ]; }}
+            _ai_call_codex() {{ if [ "$2" = codex:bad ]; then printf 'bad'; else printf 'good'; fi; }}
+            export AI_GENERATION_QUEUE_ENABLED=0 AI_STATS_DIR='{tmp}/stats' AI_BACKOFF_DIR='{tmp}/backoff'
+            export AI_FAIL_STREAK_DIR='{tmp}/streak' AI_FAILURE_BACKOFF_DIR='{tmp}/failure'
+            export AI_FAMILY_BACKOFF_DIR='{tmp}/family' ELOOP_LIB_DIR='{tmp}'
+            mkdir -p "$AI_STATS_DIR" "$AI_BACKOFF_DIR" "$AI_FAIL_STREAK_DIR" "$AI_FAILURE_BACKOFF_DIR" "$AI_FAMILY_BACKOFF_DIR"
+            run_case() {{
+              : >'{tmp}/count'
+              out=$(ai_generate_list TEST '{tmp}/prompt' 'codex:bad,codex:good' '' validator)
+              printf '%s=%s:%s\n' "$1" "$out" "$(wc -l <'{tmp}/count')"
+            }}
+            run_case base
+            source '{root}/lib/ai_generate_policy.sh'
+            run_case policy
+            source '{root}/lib/ai_prepass_budget.sh'
+            run_case budget
+            """
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), ["base=good:2", "policy=good:2", "budget=good:2"])
+
+
 if __name__ == "__main__":
     unittest.main()
