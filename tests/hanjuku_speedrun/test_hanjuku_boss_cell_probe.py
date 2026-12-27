@@ -7,7 +7,7 @@ never entered it (v402 record: marching 1634, source_still_has_general false).
 Waiting one tile at a time costs a full march window per candidate, so each new
 boss order now takes the next candidate in rotation and the waves sweep the
 list in parallel. Chapter 6 has since been fixed at its measured entry cell
-(v2066) and chapter 7 (v2459); these rotation tests run on chapter 11.
+(v2066) and chapter 7 (v2461); these rotation tests run on chapter 11.
 """
 from docich.hanjuku_speedrun import hanjuku_chart as chart
 from docich.hanjuku_speedrun.hanjuku.os_layer import navigation as N

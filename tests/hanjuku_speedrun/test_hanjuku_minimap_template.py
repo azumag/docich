@@ -23,7 +23,7 @@ def _minimap_cells():
 # The pinned speedrun fork still owns the fallback table; it must not be
 # regenerated or hand-edited for an original-corner chart correction.
 # Chapter 6 (secret base) and chapter 10 (White House roof cell, #4922).
-# Chapter 7's aim is the measured middle of the entry cells (v2459).
+# Chapter 7's aim is the measured middle of the entry cells (v2461).
 # Chapter 12's aim sits one row above the temple's own cell (v2325).
 STATIC_FALLBACK_DIVERGENCES = {
     (6, 'ボス'): [818, 176],

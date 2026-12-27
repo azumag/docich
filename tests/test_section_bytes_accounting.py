@@ -30,7 +30,8 @@ def _nodes():
 
 def _namespace(hard_limit=65536):
     helper, _ = _nodes()
-    ns = {"json": json, "_SECTION_BYTES_TOP_N": 5, "HARD_JSON_BYTES": hard_limit}
+    ns = {"json": json, "_SECTION_BYTES_TOP_N": 5, "HARD_JSON_BYTES": hard_limit,
+          "UNREGISTERED_HEALTH": ("alive", "paused", "stale_only", "unknown")}
     exec(compile(ast.fix_missing_locations(ast.Module(body=[helper], type_ignores=[])), str(SOURCE), "exec"), ns)
     return ns
 

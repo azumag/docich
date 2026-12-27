@@ -29,7 +29,7 @@ from docich.hanjuku_speedrun.hanjuku.strategy import goals
 from docich.hanjuku_speedrun.hanjuku.strategy.kit import _deploy_cards, _is_boss_order
 from docich.hanjuku_speedrun.hanjuku.strategy.execution import departure_snapshot, _valid_departure
 from docich.hanjuku_speedrun.hanjuku.state.regions import world as _world, flow, journal, flow as _flow, journal as _journal, sorties as _sorties, plan as _plan_region
-from docich.hanjuku_speedrun.hanjuku.strategy.orders import BOSS_COMPANION_WAIT_TICKS, BOSS_TARGET_CANCEL_LIMIT, SOURCE_MISS_LIMIT, _boss_companion_wait_expired, _broken_hero_order, clear_sortie_launch_priority, drop_retired_step_context, _finish_order, note_failed_local_step, note_roster_probe_failed, _garrison_move, _give_up_source, _launch_probe_matches_live_sortie, _near_goal, _order, _order_for_step, _ready, _recall_goal, _retire_unentered_sortie, _sortie_general, _sortie_resume_arm, _sortie_resume_due, _sortie_resume_outcome, _sortie_resume_reconcile, _sortie_resume_resumed, _sortie_resume_target_unverified, _source, hero_attack_sortie_allowed, SORTIE_PICKER_RESUME_LIMIT, next_order, order_dispatch_starved, parked_boss_steps, active_sortie_floor_dispatch, arm_sortie_launch_priority, active_sortie_launch_priority
+from docich.hanjuku_speedrun.hanjuku.strategy.orders import BOSS_COMPANION_WAIT_TICKS, BOSS_TARGET_CANCEL_LIMIT, SOURCE_MISS_LIMIT, _boss_companion_wait_expired, _broken_hero_order, clear_sortie_launch_priority, drop_retired_step_context, _finish_order, note_failed_local_step, note_roster_probe_failed, _garrison_move, _give_up_source, _launch_probe_matches_live_sortie, _near_goal, _order, _order_for_step, _ready, _recall_goal, _retire_unentered_sortie, _sortie_general, _sortie_resume_arm, _sortie_resume_due, _sortie_resume_outcome, _sortie_resume_reconcile, _sortie_resume_resumed, _sortie_resume_target_unverified, _source, hero_attack_sortie_allowed, SORTIE_PICKER_RESUME_LIMIT, next_order, order_dispatch_starved, parked_boss_steps, active_sortie_floor_dispatch, arm_sortie_launch_priority, active_sortie_launch_priority, note_order_dispatch_activity
 from docich.hanjuku_speedrun.hanjuku.strategy.replan import _off_chart
 from docich.hanjuku_speedrun.hanjuku.judgment.battle import note_station_left
 from docich.hanjuku_speedrun.hanjuku.flows.result import FlowResult
@@ -773,6 +773,7 @@ def world_map_step(screen, mem, frame):
             routed = _hold_unrouted_sortie(mem, order)
             if routed is not None:
                 return routed
+            note_order_dispatch_activity(mem, order.get('step'))
         # A camp recall's first view opens on the camp: aim it at the nearest
         # own castle before the first move (owner 2026-12-15).
         rebind_recall_goal_from_view(mem, frame)
@@ -1841,6 +1842,7 @@ def _yield_jump_to_recall(screen, mem, frame, step):
 
 
 def _start_castle_jump(mem, order, source):
+    note_order_dispatch_activity(mem, order.get('step'))
     arm_sortie_launch_priority(mem, order)   # a recall may have released the lane
     if _hero_select_jump_allowed(mem, order, source):
         _mark_order_started(mem, order['step'])
@@ -2199,6 +2201,18 @@ def castle_jump_step(screen, mem, frame):
             order = adopted
 
     phase = jump.get('phase')
+    owns_screen = False
+    if phase == 'menu':
+        owns_screen = screen.kind in ('map', 'unknown', 'main_menu')
+    elif phase == 'list':
+        owns_screen = (screen.kind == 'main_menu'
+                       or _castle_list_rows(screen, mem.get('chapter')) is not None)
+    elif phase == 'confirm':
+        owns_screen = (screen.kind in ('map', 'main_menu', 'castle_info', 'castle_menu', 'general_list')
+                       or (screen.kind == 'unknown' and int(jump.get('age') or 0) <= CASTLE_JUMP_MENU_WAIT)
+                       or _castle_list_rows(screen) is not None)
+    if owns_screen:
+        note_order_dispatch_activity(mem, jump.get('step'))
     # docich#4718: the X menu never opened because the field cursor estimate was
     # already gone when the jump started — the failure metrics carried
     # cursor:null for every one of the 113 attempts on ユージア. X opened from a
@@ -3915,6 +3929,7 @@ def target_step(screen: Screen, mem, frame):
         # A marker we did not request: cancel instead of sending a general.
         _record(mem, 'unexpected_target', reason='指示中でない出撃先選択画面のためBで取消')
         return [pad('b')]
+    note_order_dispatch_activity(mem, order.get('step'))
     attempt = _flow(mem).get('sortie_attempt')
     if (isinstance(attempt, dict) and attempt.get('step') == order['step']
             and attempt.get('battle_interrupt')):
