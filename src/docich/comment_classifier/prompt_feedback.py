@@ -47,8 +47,22 @@ STREAM_MALFUNCTION_PATTERNS = tuple(
 )
 
 
+_QUESTION = re.compile(r"[?？]\s*$")
+_REQUEST_QUESTION = re.compile(
+    r"(?:くれ|くれない|もらえ|もらえない|いただけ|いただけない|頂け|頂けない)"
+    r"(?:ますか|ませんか)[?？]\s*$"
+)
+
+
 def is_prompt_change_request(text: str) -> bool:
-    return bool(PROMPT_CHANGE_REQUEST.search(text))
+    if not PROMPT_CHANGE_REQUEST.search(text):
+        return False
+    # Topic/procedure questions mention the same words as a request, but do not
+    # ask the stream to perform the edit. Direct polite questions such as
+    # 「更新してくれませんか？」 remain requests.
+    if _QUESTION.search(text) and not _REQUEST_QUESTION.search(text):
+        return False
+    return True
 
 
 def is_prompt_change_only(text: str) -> bool:
