@@ -1148,6 +1148,7 @@ def _build_boss_incident(runtime, state, after, records, now, current, rows=None
             'bot_version': current.get('bot_version') or after.get('bot_version'),
             'identity': identity,
         },
+        'input_silence': _input_silence_projection(rows),
         'context_missing': context is None,
         'created_at': float(now),
     }
@@ -3985,6 +3986,38 @@ def _track_no_input_fallback(runtime, state, after, records, now, on_sealed=None
     if len(table) > 30:
         for stale in sorted(table, key=lambda name: table[name].get('at') or 0)[:-30]:
             table.pop(stale, None)
+
+
+def _input_silence_projection(rows):
+    """Bounded projection of the newest input-silence owner snapshot.
+
+    The runtime snapshot names which bounded waits owned the screen while
+    nothing acted, but the timeline row bounding drops everything except the
+    visual metrics.  Without the owner projection the no-input/semantic-stall
+    filings stay undiagnosable from GitHub alone (same gap as docich#7479 for
+    corner stalls).  Keys and values are bounded the same way as the corner
+    stall extraction.
+    """
+    for row in reversed(rows or ()):
+        if not isinstance(row, dict) or row.get('decision') != 'input_silence_owner_snapshot':
+            continue
+        metric = row.get('observed_metric')
+        metric = metric if isinstance(metric, dict) else {}
+        owners = metric.get('owners')
+        return {
+            'screen': _bounded_text(row.get('screen'), 32),
+            'phase': _bounded_text(row.get('phase'), 32),
+            'threshold': _bounded_int(metric.get('threshold'), 0, 10 ** 6),
+            'owners': {
+                str(key)[:32]: (sorted(str(item)[:32] for item in value)[:8]
+                                if isinstance(value, list)
+                                else bool(value))
+                for key, value in list(owners.items())[:12]
+            } if isinstance(owners, dict) else None,
+            'active_plan': _bounded_text(metric.get('active_plan'), 64),
+            'frozen_streak': _bounded_int(metric.get('frozen_streak'), 0, 10 ** 9),
+        }
+    return None
 
 
 def _build_semantic_stall_incident(runtime, state, after, row, now,
@@ -7911,27 +7944,7 @@ def record_corner_stall(runtime, *, reason, run, identity, rotation_request_id=N
     # corner-stall filing stays undiagnosable from GitHub alone (docich#7479:
     # three snapshots were recorded before the stop but only the VM log
     # carried their content).
-    silence = None
-    for row in reversed(rows):
-        if row.get('decision') != 'input_silence_owner_snapshot':
-            continue
-        metric = row.get('observed_metric')
-        metric = metric if isinstance(metric, dict) else {}
-        owners = metric.get('owners')
-        silence = {
-            'screen': _bounded_text(row.get('screen'), 32),
-            'phase': _bounded_text(row.get('phase'), 32),
-            'threshold': _bounded_int(metric.get('threshold'), 0, 10 ** 6),
-            'owners': {
-                str(key)[:32]: (sorted(str(item)[:32] for item in value)[:8]
-                                if isinstance(value, list)
-                                else bool(value))
-                for key, value in list(owners.items())[:12]
-            } if isinstance(owners, dict) else None,
-            'active_plan': _bounded_text(metric.get('active_plan'), 64),
-            'frozen_streak': _bounded_int(metric.get('frozen_streak'), 0, 10 ** 9),
-        }
-        break
+    silence = _input_silence_projection(rows)
     kind = 'corner_stalled'
     signals = [kind, reason]
     for name in _signals(context, counts, None, departures, battle_count):
@@ -8809,6 +8822,11 @@ def render(record):
             '',
             f"- 画面: {BT}{fallback_event.get('screen')}{BT} / phase: {BT}{fallback_event.get('phase')}{BT}",
             f"- 無入力の連続観測: {fallback_event.get('frozen_observations')}回",
+            *([f"- 無入力 owner: screen {silence_nif.get('screen') or '不明'}"
+               f" / phase {silence_nif.get('phase') or '不明'}"
+               f" / owners {silence_nif.get('owners')}"
+               f" / plan {silence_nif.get('active_plan') or 'なし'}"]
+              if (silence_nif := record.get('input_silence')) else []),
             '',
         ]
     if kind == 'semantic_stall':
@@ -8820,6 +8838,11 @@ def render(record):
             f"- 連続観測: {stall_event.get('observations')}回（上限 {stall_event.get('limit')}）",
             f"- うち入力計画あり: {stall_event.get('observations_with_input')}回（多い=入力無効クラス / 0または少数=入力 starvation クラス）",
             f"- 文面: {_md(stall_event.get('text'))}",
+            *([f"- 無入力 owner: screen {silence_ss.get('screen') or '不明'}"
+               f" / phase {silence_ss.get('phase') or '不明'}"
+               f" / owners {silence_ss.get('owners')}"
+               f" / plan {silence_ss.get('active_plan') or 'なし'}"]
+              if (silence_ss := record.get('input_silence')) else []),
             '',
         ]
     if kind in ('brain_error', 'y_jump_stall', 'progress_stall', 'merchant_cards_unbought'):
