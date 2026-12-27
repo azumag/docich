@@ -25,6 +25,9 @@ GENERATION_TIMEOUT_S = 15
 GENERATION_OVERALL_TIMEOUT_S = 20.0
 DEFAULT_DURATION_MINUTES = 12
 MAX_PATH_SCENES = 3
+# The ballot opens after the scene is read out, bounded by SCENE_MAX_SECONDS.
+# The prompt asks for 160 characters; a little overshoot is still readable.
+MAX_SCENE_CHARS = 200
 SCENE_SECONDS = (core.SCENE_MAX_SECONDS + core.MAX_VOTE_WINDOW_DEFAULT
                  + core.CLOSE_GRACE_SECONDS + core.RESOLVE_SECONDS)
 REVEAL_SECONDS = core.REVEAL_MAX_SECONDS
@@ -89,6 +92,8 @@ def validate_generated_scenario(raw: Any, *, duration_minutes: int = DEFAULT_DUR
     if story.get("climax") is None:
         raise core.TrpgCornerError("generated trpg scenario requires a climax")
     _reject_controls(story)
+    if any(len(scene["text"]) > MAX_SCENE_CHARS for scene in story["scenes"]):
+        raise core.TrpgCornerError("generated trpg scene is too long to read out")
 
     by_id = {scene["id"]: scene for scene in story["scenes"]}
     reachable: set[str] = set()

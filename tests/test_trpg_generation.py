@@ -88,6 +88,15 @@ def test_generated_graph_rejects_a_path_that_cannot_fit_the_slot():
         gen.validate_generated_scenario(raw)
 
 
+def test_a_scene_too_long_to_read_before_the_ballot_is_rejected():
+    raw = _story()
+    raw["scenes"][0]["text"] = "あ" * gen.MAX_SCENE_CHARS
+    gen.validate_generated_scenario(raw)
+    raw["scenes"][0]["text"] += "あ"
+    with pytest.raises(TrpgCornerError, match="too long to read"):
+        gen.validate_generated_scenario(raw)
+
+
 def test_generate_uses_ai_candidate_once_and_records_auditable_history(tmp_path):
     g = SimpleNamespace(state_dir=tmp_path / "state")
     spec = SimpleNamespace(runtime_id="g7-aabbccdd", generation=7,

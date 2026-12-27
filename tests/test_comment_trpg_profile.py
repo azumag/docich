@@ -68,6 +68,13 @@ def test_profile_explains_numbers_and_hides_the_culprit_until_reveal(corner):
     assert all(len(t) <= 1500 and not set(t) & set("$`\\<>\x7f") for t in texts)
 
 
+def test_choices_are_not_offered_before_the_ballot_opens(corner):
+    memo = game_profile.build("trpg-view", state_dir=corner("SCENE"), now=1001)["ui_memo"]
+    assert "このあと投票を受け付ける" in memo and "1番=" not in memo
+    memo = game_profile.build("trpg-view", state_dir=corner("CHOICE"), now=1001)["ui_memo"]
+    assert "1番=電池を見る、2番=人を探す" in memo
+
+
 def test_profile_without_a_session_still_says_a_number_is_a_ballot(tmp_path):
     profile = game_profile.build("trpg-view", state_dir=tmp_path)
     assert "進行状況は未取得" in profile["ui_memo"] and "投票" in profile["ui_memo"]

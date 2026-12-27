@@ -105,7 +105,9 @@ def _facts(view) -> list[str]:
     facts = [f"題名は「{_clean(view['title'], 60)}」。いまは{_PHASES.get(phase, '進行中')}。"]
     if view["scene_text"]:
         facts.append(f"場面: {_clean(view['scene_text'], 260)}")
-    if phase in {"SCENE", "CHOICE", "RESOLVE"}:
+    # Not during SCENE: the ballot is still closed, so a listed number would
+    # invite votes that nobody counts.
+    if phase in {"CHOICE", "RESOLVE"}:
         facts.append(f"選択肢は{_numbered(view['choices'])}。")
     if phase in {"CLIMAX", "REVEAL"}:
         facts.append(f"容疑者は{_numbered(view['suspects'])}。")
