@@ -29,6 +29,7 @@ from docich.trading.backtest import (  # noqa: E402
     sell_execution_price,
     simulate_symbol,
     spread_samples_from_cost_contexts,
+    store_proxy_spread_bps,
     summarize_trades,
     v3_buy_execution_price,
 )
@@ -282,10 +283,28 @@ def test_v3_buy_and_sell_cost_signs_are_conservative():
 
 def test_spread_proxy_priority_floor_and_nearest_rank_percentile():
     assert percentile_75_nearest_rank(["10", "20", "30", "40"]) == D("30")
-    assert resolve_proxy_spread_bps(book_top_medians=["1"])[0] == D("2")
-    assert resolve_proxy_spread_bps(book_top_medians=["30"], paper_fill_spreads=["50"]) == (D("30"), "book_top_5m")
+    assert resolve_proxy_spread_bps(book_top_medians=["1"] * 200) == (D("2"), "book_top_5m")
+    assert resolve_proxy_spread_bps(book_top_medians=["30"] * 200, paper_fill_spreads=["50"]) == (D("30"), "book_top_5m")
     assert resolve_proxy_spread_bps(paper_fill_spreads=["25"]) == (D("25"), "paper_fills")
     assert resolve_proxy_spread_bps() == (D("20"), "fixed_fallback")
+
+
+def test_sparse_book_top_spread_is_conservative_but_never_hidden():
+    assert resolve_proxy_spread_bps(book_top_medians=["1"]) == (D("20"), "book_top_5m_sparse")
+    assert resolve_proxy_spread_bps(book_top_medians=["1"], paper_fill_spreads=["50"]) == (D("50"), "book_top_5m_sparse")
+    assert resolve_proxy_spread_bps(book_top_medians=["30"], paper_fill_spreads=["2"]) == (D("30"), "book_top_5m_sparse")
+    assert resolve_proxy_spread_bps(book_top_medians=["1"] * 199)[1] == "book_top_5m_sparse"
+    assert resolve_proxy_spread_bps(book_top_medians=["1"] * 200)[1] == "book_top_5m"
+
+
+def test_store_proxy_sparse_book_rows_use_conservative_floor(tmp_path):
+    ts_ms = day_start_ms("2026-12-01")
+    with OhlcvStore(tmp_path / "ohlcv.sqlite") as store:
+        store.record_book_top("BTC/JPY", ts_ms, "1")
+        assert store_proxy_spread_bps(store, "BTC/JPY", reference_ts_ms=ts_ms) == (D("20"), "book_top_5m_sparse")
+        assert store_proxy_spread_bps(
+            store, "BTC/JPY", reference_ts_ms=ts_ms, paper_fill_spreads=["50"],
+        ) == (D("50"), "book_top_5m_sparse")
 
 
 def test_bootstrap_is_deterministic_and_seed_depends_on_experiment_id():
@@ -486,7 +505,8 @@ def test_run_store_backtest_uses_only_complete_days_and_book_top_spread(tmp_path
         incomplete_start = day_start_ms(incomplete.isoformat())
         store.store_day("BTC/JPY", incomplete.isoformat(), rows([100] * 287, start_ts=incomplete_start))
         last_complete_start = day_start_ms((base + timedelta(days=43)).isoformat())
-        store.record_book_top("BTC/JPY", last_complete_start, "20")
+        for offset in range(200):
+            store.record_book_top("BTC/JPY", last_complete_start - offset * BAR_MS, "20")
         result = run_store_backtest(
             store,
             experiment(exit_threshold="0"),

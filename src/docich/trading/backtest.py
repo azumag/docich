@@ -38,6 +38,7 @@ BOOTSTRAP_ITERATIONS = 2000
 BOOTSTRAP_LOWER_QUANTILE = D("0.20")
 FALLBACK_SPREAD_BPS = D("20")
 MIN_PROXY_SPREAD_BPS = D("2")
+MIN_BOOK_TOP_ROWS_FOR_PROXY = 200
 MIN_COMPLETE_DAYS = 44
 OOS_DAYS = 14
 MIN_IS_DAYS = MIN_COMPLETE_DAYS - OOS_DAYS
@@ -343,10 +344,24 @@ def resolve_proxy_spread_bps(
     book_top_medians: Iterable[object] = (),
     paper_fill_spreads: Iterable[object] = (),
 ) -> tuple[Decimal, str]:
-    """Resolve the symbol proxy by the documented priority and floor it at 2 bps."""
-    book_value = percentile_75_nearest_rank(book_top_medians)
+    """Resolve the symbol proxy by the documented priority and floor it at 2 bps.
+
+    Book-top rows are opportunistic observations rather than a continuous
+    sampler.  A handful of rows can therefore make an illiquid symbol look
+    artificially tight; below the evidence threshold the proxy is raised at
+    least to the fixed fallback, while genuinely wide observations remain wide.
+    """
+    book_values = tuple(book_top_medians)
+    book_value = percentile_75_nearest_rank(book_values)
     if book_value is not None:
-        return max(book_value, MIN_PROXY_SPREAD_BPS), "book_top_5m"
+        value = max(book_value, MIN_PROXY_SPREAD_BPS)
+        if len(book_values) >= MIN_BOOK_TOP_ROWS_FOR_PROXY:
+            return value, "book_top_5m"
+        fill_value = percentile_75_nearest_rank(paper_fill_spreads)
+        candidates = [value, FALLBACK_SPREAD_BPS]
+        if fill_value is not None:
+            candidates.append(max(fill_value, MIN_PROXY_SPREAD_BPS))
+        return max(candidates), "book_top_5m_sparse"
     fill_value = percentile_75_nearest_rank(paper_fill_spreads)
     if fill_value is not None:
         return max(fill_value, MIN_PROXY_SPREAD_BPS), "paper_fills"
