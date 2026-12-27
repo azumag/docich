@@ -199,6 +199,51 @@ class RecoverSorenYieldTests(unittest.TestCase):
             value = json.loads(yield_file.read_text(encoding="utf-8"))
             self.assertEqual(value["game"], "soren91")
 
+    def test_meriken_recovers_with_old_control_script_via_game_patch(self):
+        # ローリングデプロイ混在期の旧 control script は第6引数（game）を
+        # 記録しない。activate 成功後も game が欠けるが、game 差分だけなら
+        # set_yield_state_game で補正して復旧を完了させる（activate 失敗扱いで
+        # 裏ゲームを止めたままにしない）。
+        with tempfile.TemporaryDirectory() as tmp:
+            env = {
+                "SOREN_YIELD_MODE_ENABLED": "1",
+                "SOREN_YIELD_CORNER_ALLOWLIST": json.dumps({
+                    "meriken": {"pip_mode": "show", "pip_rect": "default"},
+                }),
+            }
+            recovery, soren, _state, _lifecycle, yield_file = self._fixture(
+                tmp, game="soren91", env=env)
+            config = soren.parent / "docich/config/docich.soren-live.toml"
+            config.write_text(
+                '[corner_rotation]\nenabled=true\n'
+                'corners=[{id="meriken",adapter="meriken",game="soren91"}]\n',
+                encoding="utf-8",
+            )
+            soren.joinpath("broadcast_yield_control.sh").write_text(
+                "#!/bin/bash\n"
+                "exec python3 - \"$@\" <<'PY'\n"
+                "import json, os, sys\n"
+                f"path = {str(yield_file)!r}\n"
+                "if sys.argv[1] == 'activate':\n"
+                "    value = {'active': True, 'corner': sys.argv[2], 'expires_at': 9999999999}\n"
+                "    if len(sys.argv) > 5 and sys.argv[4] == 'show' and sys.argv[5]:\n"
+                "        value.update(pip_mode='show', pip_rect=sys.argv[5])\n"
+                "    open(path, 'w').write(json.dumps(value))\n"
+                "elif sys.argv[1] == 'deactivate':\n"
+                "    try: os.unlink(path)\n"
+                "    except FileNotFoundError: pass\n"
+                "PY\n",
+                encoding="utf-8",
+            )
+
+            result = recovery.run()
+
+            self.assertEqual(result["status"], "completed")
+            value = json.loads(yield_file.read_text(encoding="utf-8"))
+            self.assertEqual(value["corner"], "meriken")
+            self.assertEqual(value["game"], "soren91")
+            self.assertEqual(value["pip_mode"], "show")
+
     def test_non_overlay_adapter_degrades_show_to_hidden(self):
         with tempfile.TemporaryDirectory() as tmp:
             env = {

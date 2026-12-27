@@ -178,6 +178,20 @@ class YieldRecovery:
             if not result.ok:
                 return self._refuse("yield_activate_failed")
             current = yield_driver.read_yield_state(state_file=str(state_file))
+            if (not self._yield_matches(current, corner, decision, game=spec.game)
+                    and spec.game and spec.game != corner):
+                # 旧 control script が第6引数を落とす混在期は activate が
+                # 成功しても game キーが残らない。game 差分だけなら
+                # set_yield_state_game で補正してから再検証する（補正失敗や
+                # game 以外の不一致は従来どおり失敗扱いで fail-closed）。
+                patched = yield_driver.set_yield_state_game(
+                    corner, spec.game,
+                    script=str(self.soren_root / "broadcast_yield_control.sh"),
+                    state_file=str(state_file),
+                )
+                if patched.ok:
+                    current = yield_driver.read_yield_state(
+                        state_file=str(state_file))
             if not self._yield_matches(current, corner, decision, game=spec.game):
                 return self._refuse("yield_activate_failed")
 

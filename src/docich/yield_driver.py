@@ -114,7 +114,8 @@ def renew_yield(corner: str, *, ttl_s: int = DEFAULT_ACTIVATE_TTL_S,
 
 
 def _active_state_update(corner: str, script: str, action: str,
-                         mutate) -> YieldDriveResult:
+                         mutate, *, state_file: str | None = None
+                         ) -> YieldDriveResult:
     """active yield state を lockfile 直列化で読み・検証・原子的に書き戻す。
 
     ``mutate`` は検証済みの state dict を受け取り、書き戻す場合は変更して
@@ -123,7 +124,8 @@ def _active_state_update(corner: str, script: str, action: str,
     # docich#7599: 未設定時の既定は read_yield_state() と同じく script 基準ではなく
     # 本番配置基準の絶対パス。相対指定だけ script の隣へ解決する。
     path = Path(
-        os.environ.get(
+        state_file
+        or os.environ.get(
             "BROADCAST_YIELD_STATE_FILE",
             "/home/ubuntu/soren/tmp/state/broadcast_yield.json",
         )
@@ -192,7 +194,8 @@ def _extend_active_yield_state(corner: str, ttl_s: int,
 
 
 def set_yield_state_game(corner: str, game: str, *,
-                         script: str | None = None) -> YieldDriveResult:
+                         script: str | None = None,
+                         state_file: str | None = None) -> YieldDriveResult:
     """active yield 状態の ``game`` キーだけを原子的に補正する。
 
     control script を経由しないため Twitch 予想キャンセルや
@@ -210,7 +213,8 @@ def set_yield_state_game(corner: str, game: str, *,
         return True, "game patched"
 
     return _active_state_update(
-        corner, script or DEFAULT_CONTROL_SCRIPT, "patch", mutate)
+        corner, script or DEFAULT_CONTROL_SCRIPT, "patch", mutate,
+        state_file=state_file)
 
 
 def yield_renewal_due(state: dict, *, ttl_s: int = DEFAULT_ACTIVATE_TTL_S,
