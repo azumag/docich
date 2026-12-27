@@ -1645,10 +1645,18 @@ _ai_dispatch() {
 		[ -s "$_dispatch_output_file" ] || rm -f "$_dispatch_output_file" 2>/dev/null
 		return "$AI_QUEUE_GIVEUP_RC"
 	fi
+	local _dispatch_valid=0
 	if [ "$_dispatch_rc" -eq 0 ]; then
 		local _dispatch_output
 		_dispatch_output=$(cat "$_dispatch_output_file" 2>/dev/null || true)
-		if [ -n "$_dispatch_output" ] && { [ -z "$validator" ] || "$validator" "$_dispatch_output" "$prompt_file" "$label"; }; then
+		if [ -n "$_dispatch_output" ]; then
+			if [ -z "$validator" ]; then
+				_dispatch_valid=1
+			elif "$validator" "$_dispatch_output" "$prompt_file" "$label"; then
+				_dispatch_valid=1
+			fi
+		fi
+		if [ "$_dispatch_valid" -eq 1 ]; then
 			if [ "${AI_DISPATCH_RECORD_WINNER:-0}" = "1" ]; then
 				_ai_stats_record "winner" "$label" "$agent" "$_dispatch_rc" "$resolved_model"
 			fi
@@ -1664,9 +1672,32 @@ _ai_dispatch() {
 	else
 		_ai_stats_record "fail" "$label" "$agent" "$_dispatch_rc" "$resolved_model" "${_dispatch_error_preview:-${AI_DISPATCH_ERROR_PREVIEW:-}}"
 	fi
+	# validator は dispatch 内で1回だけ実行する。command substitution 経由でも
+	# 呼び出し側が同じ出力を再評価して二重実行しないよう、結果だけを要求時の
+	# private file へ固定語で返す。ファイル自体は呼び出し側が作成・削除する。
+	if [ -n "${AI_DISPATCH_VALIDATION_FILE:-}" ]; then
+		if [ "$_dispatch_valid" -eq 1 ]; then
+			printf 'valid\n' >"$AI_DISPATCH_VALIDATION_FILE" 2>/dev/null || true
+		else
+			printf 'invalid\n' >"$AI_DISPATCH_VALIDATION_FILE" 2>/dev/null || true
+		fi
+	fi
 	# 空出力ならログファイル削除
 	[ -s "$_dispatch_output_file" ] || rm -f "$_dispatch_output_file" 2>/dev/null
 	return "$_dispatch_rc"
+}
+
+# _ai_dispatch_validated LABEL AGENT PROMPT_FILE [TIMEOUT] [VALIDATOR] [VALIDATION_FILE]
+#   `_ai_dispatch` は通常 command substitution 経由なので、validator 結果を
+#   shell 変数ではなく呼び出し側指定のファイルへ返す。validator 未指定時は従来どおり。
+_ai_dispatch_validated() {
+	local validator="${5:-}" validation_file="${6:-}"
+	if [ -n "$validator" ]; then
+		AI_DISPATCH_VALIDATOR="$validator" AI_DISPATCH_VALIDATION_FILE="$validation_file" \
+			_ai_dispatch "$1" "$2" "$3" "$4"
+	else
+		_ai_dispatch "$1" "$2" "$3" "$4"
+	fi
 }
 
 # === フォールバック付き生成 ===
@@ -1999,9 +2030,6 @@ ai_generate_list() {
 	local last_agent_file="${6:-}"
 	local failure_kind_file="${7:-}"
 	local _bd agent output rc _rem attempted_count=0 saw_rate_limit=0
-	local saved_validator="${AI_DISPATCH_VALIDATOR:-}"
-
-	AI_DISPATCH_VALIDATOR="$validator"
 
 	AI_GENERATE_LAST_AGENT=""
 	AI_GENERATE_LIST_LAST_AGENT=""
@@ -2038,28 +2066,42 @@ ai_generate_list() {
 		fi
 
 		attempted_count=$((attempted_count + 1))
-		output=$(_ai_dispatch "$label" "$agent" "$prompt_file" "$timeout_override")
+		# validator は dispatch 内で1回だけ実行し、結果を private file で受け取る。
+		# 候補ごとにファイルを作り直し、queue/gate の早期 return 前に必ず消す。
+		local validation_file="" validation_status="" output_valid=0
+		if [ -n "$validator" ]; then
+			validation_file=$(mktemp /tmp/ai_dispatch_validation_XXXXXXXX 2>/dev/null || true)
+		fi
+		output=$(_ai_dispatch_validated "$label" "$agent" "$prompt_file" "$timeout_override" "$validator" "$validation_file")
 		rc=$?
+		if [ -n "$validation_file" ]; then
+			validation_status=$(cat "$validation_file" 2>/dev/null || true)
+			rm -f "$validation_file" 2>/dev/null || true
+		fi
+		if [ -z "$validator" ]; then
+			output_valid=1
+		elif [ -n "$validation_file" ]; then
+			[ "$validation_status" = "valid" ] && output_valid=1
+		elif "$validator" "$output" "$prompt_file" "$label"; then
+			# mktemp だけが失敗した稀な経路では、従来どおり呼び出し側評価へ退く。
+			output_valid=1
+		fi
 		# 改善ゲートの打ち切りはモデル非依存で、実際のprovider呼び出しも発生していない。
 		# fallbackを続けると全候補へ偽のfail streak/backoffを付けるため、その場で伝播する。
 		if [ "$rc" -eq "$AI_GATE_GIVEUP_RC" ]; then
 			[ -n "$failure_kind_file" ] && printf 'gate_giveup\n' >"$failure_kind_file"
-			AI_DISPATCH_VALIDATOR="$saved_validator"
 			return "$AI_GATE_GIVEUP_RC"
 		fi
 		if [ "$rc" -eq "$AI_QUEUE_GIVEUP_RC" ]; then
 			[ -n "$failure_kind_file" ] && printf 'queue_giveup\n' >"$failure_kind_file"
-			AI_DISPATCH_VALIDATOR="$saved_validator"
 			return "$AI_QUEUE_GIVEUP_RC"
 		fi
-		AI_DISPATCH_VALIDATOR=""
-		if [ "$rc" -eq 0 ] && [ -n "$output" ] && { [ -z "$validator" ] || "$validator" "$output" "$prompt_file" "$label"; }; then
+		if [ "$rc" -eq 0 ] && [ -n "$output" ] && [ "$output_valid" -eq 1 ]; then
 			AI_GENERATE_LAST_AGENT="$agent"
 			AI_GENERATE_LIST_LAST_AGENT="$agent"
 			[ -n "$last_agent_file" ] && printf '%s\n' "$agent" >"$last_agent_file"
 			_ai_stats_record "winner" "$label" "$agent" "0" "$(_ai_resolved_model_from_agent "$agent")"
 			printf '%s' "$output"
-			AI_DISPATCH_VALIDATOR="$saved_validator"
 			return 0
 		fi
 		if [ "$rc" -eq 0 ] && [ -n "$output" ] && [ -n "$validator" ]; then
@@ -2134,6 +2176,5 @@ ai_generate_list() {
 			printf 'failed\n' >"$failure_kind_file"
 		fi
 	fi
-	AI_DISPATCH_VALIDATOR="$saved_validator"
 	return 1
 }
