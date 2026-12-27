@@ -149,16 +149,28 @@ _PROMPT_CHANGE_REQUEST = re.compile(
 )
 # Concrete stream evidence wins over an embedded prompt-editing instruction:
 # "画面が消えた。ついでにプロンプトを更新して" is still a stream-bug report.
-_STREAM_MALFUNCTION_EVIDENCE = re.compile(
-    r"画面|映像|オーバーレイ|overlay|音|声|字幕|止ま|固ま|フリーズ|無音|遅延|"
-    r"カク|消え|出てない|出ない",
-    re.IGNORECASE,
+# These are failure phrases, not symptom topic words alone: "音声の口調" is
+# style feedback, while "音声が聞こえない" is malfunction evidence.
+_STREAM_MALFUNCTION_PATTERNS = tuple(
+    re.compile(pattern, re.IGNORECASE)
+    for pattern in (
+        r"(?:画面|映像|オーバーレイ|overlay)[^。]{0,24}"
+        r"(?:消え|固ま|フリーズ|止ま|映ら|出てない|出ない|真っ黒|カク)",
+        r"(?:音声|音|声|bgm)[^。]{0,24}"
+        r"(?:聞こえない|聞こえん|鳴らない|止ま|消え|出てない|出ない)",
+        r"(?:返信|返答|コメント|字幕)[^。]{0,24}"
+        r"(?:来ない|来ません|こない|出てない|出ない|止ま|消え|反応しない|拾えてない|拾ってない)",
+        r"(?:返信|返答|コメント|字幕)(?:が|は)?(?:ない|無い)",
+        r"無音|真っ黒|フリーズ|カクカク|カクつ",
+    )
 )
 
 
 def _is_prompt_change_only(text: str) -> bool:
-    return bool(_PROMPT_CHANGE_REQUEST.search(text)
-                and not _STREAM_MALFUNCTION_EVIDENCE.search(text))
+    return bool(
+        _PROMPT_CHANGE_REQUEST.search(text)
+        and not any(pattern.search(text) for pattern in _STREAM_MALFUNCTION_PATTERNS)
+    )
 
 
 def _redact_joined_secret(match, user=None):

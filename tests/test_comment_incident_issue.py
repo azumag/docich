@@ -105,6 +105,18 @@ def test_concrete_stream_evidence_wins_over_prompt_update_wording():
     assert built[0].symptom == "video"
 
 
+def test_reply_failure_wins_over_prompt_update_wording():
+    text = "返信が来ません。コメント返信プロンプトをアップデートして"
+    built = ii.reports([row(text)], source="twitch", now=1_800_000_000)
+    assert len(built) == 1
+    assert built[0].symptom == "comment"
+
+
+def test_audio_style_prompt_change_is_not_malfunction_evidence():
+    text = "音声の口調を変えるようにコメント返信プロンプトをアップデートして"
+    assert ii.reports([row(text)], source="twitch", now=1_800_000_000) == []
+
+
 def test_body_quotes_the_report_but_never_a_handle_or_contact_by_default():
     built = ii.reports([row("viewer_secret です。画面が固まって返信も出ない @other_viewer も同じ "
                             "a.b@example.com 090-1234-5678")],
