@@ -1882,3 +1882,15 @@ read-only probe は機械計画の後尾に残っていた。
 - 出撃コミット後の `launch_probe` がある間は、発射成立・不成立を読むY全体マップを従来どおり許可する。
 - idle field fallback の `field_idle_world_map_nudge` も、`launch_probe` が無い出撃画面遷移中だけYを送らない。
 - ラッチが解けた後は従来の `world_map_due`・定期間隔・`world_map_pending` をそのまま使う。
+
+## v2429: 出撃確認probeの生存中は全所持読みを始めない
+
+2026-12-28 00:17:20の本番（g1906 第1話、v2428）で、ココットをジョンリギへ出撃した
+同じmap観測で `card_census_start` が走り、Xを送った。直後の防衛割り込みで
+`card_census_abort`（`interrupted`）になった。`card_census._busy` は
+`owned_value` 経由で `launch_probe` を読んでいたが、宣言領域は WORLD、
+実際に map flow が書いているのは FlowSession だったため、発射確認probeを
+検出できていなかった。
+
+- `_busy` の `launch_probe` だけは、map flow と同じ FlowSession から読む。
+- probe が消えた後は従来どおり、月の処理を終えた空きmapで全所持読みを開始する。

@@ -106,7 +106,12 @@ def _busy(mem):
     """Keys of procedures that are in flight right now."""
     busy = []
     for key in BUSY_KEYS:
-        value = owned_value(mem, key)
+        # ``launch_probe`` is declared as chapter scope in KEY_OWNERSHIP, but
+        # the map flow keeps its live surveys in FlowSession. Reading the
+        # declared region here misses the probe and starts the census on the
+        # same observation that commits a sortie (g1906 ch1 2026-12-28
+        # 00:17:20).
+        value = _flow(mem).get(key) if key == 'launch_probe' else owned_value(mem, key)
         if key == 'sortie_attempt':
             if _sortie_attempt_busy(mem, value):
                 busy.append(key)
