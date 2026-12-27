@@ -385,6 +385,25 @@ def known_generals(mem) -> int:
     return len((names | set(marches(mem))) - set(world.get('general_location_unknown') or ()))
 
 
+def next_kit_cost(mem) -> int:
+    """What the cards the chart still wants will cost: this chapter's and the next's.
+
+    A card the shop did not sell this month is still wanted. The next chapter's
+    first visit may come before any income (g1906 1-7, 2026-12-28: 150G for 164G).
+    """
+    from docich.hanjuku_speedrun.hanjuku.strategy.economy import KNOWN_PRICES
+    chapter, stock, cost = mem.get('chapter') or 0, _stock(mem), 0
+    later = next((rule['set']['month'] for rule in rules(chapter + 1)
+                  if 'month' in rule.get('set', {})), None)
+    for want in (param(mem, 'month'), later):
+        totals = {}
+        for card, count in (want or {}).get('cards', ()):
+            totals[card] = max(count, totals.get(card, 0))
+        cost += sum(max(0, count - max(0, stock.get(card) or 0)) * KNOWN_PRICES[card]
+                    for card, count in totals.items())
+    return cost
+
+
 def month_plan(mem, key, gold):
     """The month's shopping when a rule states it, else None."""
     want = param(mem, 'month')
@@ -392,10 +411,13 @@ def month_plan(mem, key, gold):
         return None
     from docich.hanjuku_speedrun.hanjuku.strategy.economy import KNOWN_PRICES, SOLDIER_CAP
     from docich.hanjuku_speedrun.hanjuku.strategy.economy import RECRUIT_HIRE_CASH, RECRUIT_MINIMUM_GOLD
+    from docich.hanjuku_speedrun.hanjuku.strategy.economy import _egg_measured_cost, _egg_recovery_targets
     # Owner 2026-12-24: a short army hires before the boss cards and soldiers.
     generals = known_generals(mem)
     hire = (0 < generals < param(mem, 'full_army', FULL_ARMY)
             and gold >= RECRUIT_MINIMUM_GOLD)
+    egg_targets = _egg_recovery_targets(mem)
+    egg_recover = bool(egg_targets) and not hire
     stock, items = _stock(mem), []
     left = max(0, gold - RECRUIT_HIRE_CASH) if hire else gold
     for card, count in want['cards']:
@@ -412,13 +434,18 @@ def month_plan(mem, key, gold):
             left -= need * KNOWN_PRICES[card]
     soldiers = max(0, min(want['soldiers'], SOLDIER_CAP, left))
     _record(mem, 'month_plan', month=key, gold=gold, strategy_variant='rta_chart',
-            observed_metric={'generals': generals},
-            plan={'cards': [list(row) for row in items], 'soldiers': soldiers, 'recruit': hire},
+            observed_metric={'generals': generals, 'egg_targets': egg_targets},
+            plan={'cards': [list(row) for row in items], 'soldiers': soldiers,
+                  'recruit': hire, 'egg_recover': egg_recover},
             reason='チャートの資金計画: 将軍が足りないため募集費を先に確保し、残りで札と兵士を買う' if hire
-            else 'チャートの資金計画: ボス用の札を先に確保し、残りを兵士に回して月一を短く終える')
+            else ('チャートの資金計画: ボス用の札を先に確保し、残りを兵士と消耗卵の回復に回す'
+                  if egg_recover else
+                  'チャートの資金計画: ボス用の札を先に確保し、残りを兵士に回して月一を短く終える'))
     return {'key': key, 'items': items, 'soldiers': soldiers, 'soldiers_done': soldiers == 0,
             'merchant_done': not items, 'variant': 'rta_chart', 'gold_start': gold, 'rta': True,
-            'reserve': 0, 'egg': 'not_needed' if hire else None, 'recruit': 'check' if hire else None,
+            'reserve': 0, 'egg': 'not_needed' if hire else ('check' if egg_recover else None),
+            'egg_cost': _egg_measured_cost(mem) if egg_recover else 0,
+            'recruit': 'check' if hire else None,
             'rta_recruit': hire, 'recruit_priority': hire, 'recruit_measured_budget': hire, 'chikujou': 'skipped',
             'chikujou_last_eval': {'month': key, 'gold': gold, 'reserve': 0, 'affordable': False,
                                    'reason': 'rta_chart'},
