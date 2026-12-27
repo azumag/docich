@@ -21,7 +21,7 @@ import time
 from typing import Callable, Mapping, Sequence
 from urllib.parse import urlsplit
 
-from .reply_research_web import WebBroker, Receipt, canonical_url, search_public
+from .reply_research_web import WebBroker, Receipt, canonical_url, search_public_with_status
 from .reply_routing import _has_private_route_input
 
 MAX_QUERIES = 3
@@ -57,6 +57,10 @@ class VerifiedWebBundle:
     status: str
     items: tuple[VerifiedWebMaterial, ...] = ()
     queries_used: tuple[str, ...] = ()
+    # Coarse fixed failure vocabulary for operational evidence.  It is not
+    # part of the prompt/record wire shape and never carries provider names,
+    # queries, URLs, exceptions, or snippets.
+    failure_reason: str = ""
 
     @property
     def ok(self) -> bool:
@@ -208,23 +212,42 @@ def collect_verified_web_material(
     hosts = _allowed_hosts(allowed_hosts)
 
     deadline = clock() + float(timeout_sec)
-    search = searcher or (lambda query, timeout: search_public(query, timeout, env=env))
+
+    def unavailable(used: list[str], reason: str) -> VerifiedWebBundle:
+        return VerifiedWebBundle("unavailable", (), tuple(used), reason)
 
     def run(active_broker) -> VerifiedWebBundle:
         candidates: list[str] = []
         candidate_queries: dict[str, set[int]] = {}
         used: list[str] = []
+        search_statuses: list[str] = []
+        saw_raw_result = False
+        search_deadline_exhausted = False
         for query_index, query in enumerate(planned):
             remaining = deadline - clock()
             if remaining <= 0:
+                search_deadline_exhausted = True
                 break
             used.append(query)
-            try:
-                found = search(query, min(8.0, remaining))
-            except Exception:
-                found = ()
+            if searcher is None:
+                try:
+                    found, search_status = search_public_with_status(
+                        query, min(8.0, remaining), env=env
+                    )
+                except Exception:
+                    found, search_status = (), "transport_failure"
+            else:
+                try:
+                    found = searcher(query, min(8.0, remaining))
+                    search_status = "ok"
+                except Exception:
+                    found, search_status = (), "transport_failure"
+            search_statuses.append(search_status)
             if not isinstance(found, (list, tuple)):
+                search_statuses[-1] = "transport_failure"
                 continue
+            if found:
+                saw_raw_result = True
             for value in found[:8]:
                 url = canonical_url(value)
                 if not url or not _host_allowed(url, hosts):
@@ -235,12 +258,24 @@ def collect_verified_web_material(
                 if url in candidate_queries:
                     candidate_queries[url].add(query_index)
         if not candidates:
-            return VerifiedWebBundle("unavailable", (), tuple(used))
+            if len(used) < len(planned) and search_deadline_exhausted:
+                reason = "discovery_timeout"
+            elif search_statuses and all(status == "invalid_config" for status in search_statuses):
+                reason = "search_invalid_config"
+            elif search_statuses and all(status == "transport_failure" for status in search_statuses):
+                reason = "search_transport_failure"
+            elif "transport_failure" in search_statuses or "invalid_config" in search_statuses:
+                reason = "mixed_discovery_failure"
+            elif saw_raw_result:
+                reason = "candidates_rejected"
+            else:
+                reason = "search_empty"
+            return unavailable(used, reason)
 
         try:
             active_broker.authorize(candidates)
         except Exception:
-            return VerifiedWebBundle("unavailable", (), tuple(used))
+            return unavailable(used, "candidates_rejected")
         items: list[VerifiedWebMaterial] = []
         fetch_attempts = 0
         attempted_domains = set()
@@ -264,7 +299,8 @@ def collect_verified_web_material(
             if item is not None and all(existing.url != item.url for existing in items):
                 items.append(item)
         if not items:
-            return VerifiedWebBundle("unavailable", (), tuple(used))
+            reason = "discovery_timeout" if clock() >= deadline else "material_fetch_failure"
+            return unavailable(used, reason)
         status = "ok" if len(items) >= min(max_sources, len(candidates)) else "partial"
         return VerifiedWebBundle(status, tuple(items), tuple(used))
 

@@ -248,6 +248,7 @@ def test_expired_deadline_returns_without_fetch():
         clock=lambda: next(clock),
     )
     assert result.status == "unavailable"
+    assert result.failure_reason == "discovery_timeout"
     assert broker.fetched == []
 
 
@@ -273,3 +274,64 @@ def test_domain_diverse_collection_skips_duplicate_registered_domains_before_fet
 
     assert [item.url for item in result.items] == [first, second, third]
     assert duplicate not in broker.fetched
+
+
+def test_unavailable_material_projects_fixed_search_failure_reasons():
+    def failing_search(query, timeout):
+        raise RuntimeError("synthetic transport failure")
+
+    result = m.collect_verified_web_material(
+        ["one", "two"], env={}, searcher=failing_search, broker=Broker({})
+    )
+    assert result.status == "unavailable"
+    assert result.failure_reason == "search_transport_failure"
+    assert "failure_reason" not in result.wire()
+
+    result = m.collect_verified_web_material(
+        ["one"], env={}, searcher=lambda *args: [], broker=Broker({})
+    )
+    assert result.failure_reason == "search_empty"
+
+    calls = []
+
+    def mixed_search(query, timeout):
+        calls.append(query)
+        if len(calls) == 1:
+            raise RuntimeError("synthetic transport failure")
+        return []
+
+    result = m.collect_verified_web_material(
+        ["one", "two"], env={}, searcher=mixed_search, broker=Broker({})
+    )
+    assert result.failure_reason == "mixed_discovery_failure"
+
+
+def test_rejected_or_unfetchable_material_has_fixed_failure_reason():
+    result = m.collect_verified_web_material(
+        ["one"], env={}, allowed_hosts=["example.com"],
+        searcher=lambda *args: ["https://example.org/rejected"], broker=Broker({})
+    )
+    assert result.failure_reason == "candidates_rejected"
+
+    class RejectingBroker(Broker):
+        def authorize(self, urls):
+            raise RuntimeError("synthetic rejection")
+
+    result = m.collect_verified_web_material(
+        ["one"], env={}, searcher=lambda *args: [URL1], broker=RejectingBroker({})
+    )
+    assert result.failure_reason == "candidates_rejected"
+
+    result = m.collect_verified_web_material(
+        ["one"], env={}, searcher=lambda *args: [URL1],
+        broker=Broker({URL1: RuntimeError("synthetic fetch failure")})
+    )
+    assert result.failure_reason == "material_fetch_failure"
+
+
+def test_invalid_search_backend_is_not_misreported_as_empty():
+    result = m.collect_verified_web_material(
+        ["one"], env={"DOCICH_REPLY_WEB_SEARCH_BACKEND": "unknown"}, broker=Broker({})
+    )
+    assert result.status == "unavailable"
+    assert result.failure_reason == "search_invalid_config"

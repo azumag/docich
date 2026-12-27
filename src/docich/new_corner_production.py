@@ -914,7 +914,8 @@ def produce_record(
     except Exception:
         return ProductionResult("material_unavailable", phase="material")
     if not isinstance(bundle, VerifiedWebBundle) or not bundle.ok:
-        return ProductionResult("material_unavailable", phase="material")
+        reason = bundle.failure_reason if isinstance(bundle, VerifiedWebBundle) else ""
+        return ProductionResult("material_unavailable", phase="material", reason=reason)
 
     try:
         prompt = _prompt(corner_id, theme, bundle)
