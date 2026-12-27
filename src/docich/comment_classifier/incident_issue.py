@@ -139,6 +139,26 @@ _MASKED_URL_ASSIGNMENT = re.compile(
     r"(?P<key><url>)(?P<sep>\s*[:=]\s*)"
     r"(?P<value>\"[^\"]*\"|'[^']*'|\S+)"
 )
+# A request to edit the reply prompt is process feedback, not evidence that
+# the stream itself malfunctioned.  Keep this narrower than repair wording:
+# "プロンプトを直して" can still describe a broken comment pipeline.
+_PROMPT_CHANGE_REQUEST = re.compile(
+    r"(?:プロンプト[^\n。]{0,80}(?:アップデート|更新|変更|変え|書き換え)|"
+    r"(?:アップデート|更新|変更|変え|書き換え)[^\n。]{0,80}プロンプト)",
+    re.IGNORECASE,
+)
+# Concrete stream evidence wins over an embedded prompt-editing instruction:
+# "画面が消えた。ついでにプロンプトを更新して" is still a stream-bug report.
+_STREAM_MALFUNCTION_EVIDENCE = re.compile(
+    r"画面|映像|オーバーレイ|overlay|音|声|字幕|止ま|固ま|フリーズ|無音|遅延|"
+    r"カク|消え|出てない|出ない",
+    re.IGNORECASE,
+)
+
+
+def _is_prompt_change_only(text: str) -> bool:
+    return bool(_PROMPT_CHANGE_REQUEST.search(text)
+                and not _STREAM_MALFUNCTION_EVIDENCE.search(text))
 
 
 def _redact_joined_secret(match, user=None):
@@ -449,6 +469,8 @@ def reports(rows, *, source: str, batch_hash: str = "", event_ids=(),
     built, seen = [], set()
     for position, (text, user) in enumerate(texts):
         event_id = ids[position] if ids else None
+        if _is_prompt_change_only(text):
+            continue
         key = fingerprint(text)
         if key in seen:
             continue

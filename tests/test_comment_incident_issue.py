@@ -82,6 +82,29 @@ def test_partial_event_id_list_is_not_misattributed():
     assert all("a" * 32 not in item.body for item in built)
 
 
+def test_prompt_change_request_is_not_filed_as_stream_bug():
+    text = ("同志、原因を断定できない、や、修正ができない、というが、"
+            "実際にはできるので、コメント返信プロンプトをそのようにアップデートしておいてください")
+    assert ii.reports([row(text)], source="twitch", now=1_800_000_000) == []
+
+
+def test_prompt_filter_preserves_later_event_id_mapping():
+    prompt = "コメント返信プロンプトをアップデートして"
+    ids = ["a" * 32, "b" * 32]
+    built = ii.reports([row(prompt), row("音が聞こえない")],
+                       source="twitch", event_ids=ids, now=1_800_000_000)
+    assert len(built) == 1
+    assert "a" * 32 not in built[0].body
+    assert "b" * 32 in built[0].body
+
+
+def test_concrete_stream_evidence_wins_over_prompt_update_wording():
+    text = "画面が消えている。ついでにコメント返信プロンプトをアップデートして"
+    built = ii.reports([row(text)], source="twitch", now=1_800_000_000)
+    assert len(built) == 1
+    assert built[0].symptom == "video"
+
+
 def test_body_quotes_the_report_but_never_a_handle_or_contact_by_default():
     built = ii.reports([row("viewer_secret です。画面が固まって返信も出ない @other_viewer も同じ "
                             "a.b@example.com 090-1234-5678")],
