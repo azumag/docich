@@ -194,6 +194,12 @@ def test_quoted_stream_failure_still_wins_over_prompt_update_wording():
     assert len(built) == 1 and built[0].kind == "bug"
 
 
+def test_reported_quoted_failure_still_wins_over_prompt_update_wording():
+    text = "「返信が来ません」と言う人がいる。返信プロンプトも更新して"
+    built = ii.reports([row(text)], source="twitch", now=1_800_000_000)
+    assert len(built) == 1 and built[0].kind == "bug"
+
+
 def test_general_comment_advice_is_not_auto_filed():
     text = "返信はもっと短いほうがいい"
     assert ii.reports([row(text, category="comment_advice")],

@@ -105,6 +105,7 @@ def test_quoted_reply_example_stays_comment_advice():
 def test_prompt_update_with_stream_failure_is_stream_bug_report():
     for text in (
             "「返信が来ません」状態です。返信プロンプトも更新して",
+            "「返信が来ません」と言う人がいる。返信プロンプトも更新して",
             "返信が来ません。コメント返信プロンプトをアップデートして",
             "返信が大幅に遅延しています。返信プロンプトも更新して",
             "音声が聞こえなくなる。返信プロンプトも更新して",
