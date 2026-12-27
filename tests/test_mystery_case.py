@@ -463,8 +463,10 @@ def test_public_board_detail_follows_the_voted_targets():
         detail_suspects=(1,),
     )
     assert "clue_kind" not in hidden["rooms"][1]
+    assert "clue_time" not in hidden["rooms"][1]
     assert "alibi_time" not in hidden["suspects"][1]
     assert "corroborated" not in hidden["suspects"][1]
+    assert "sighting_names" not in hidden["suspects"][1]
     for entry in hidden["rooms"] + hidden["suspects"]:
         assert "suspects" not in entry
 

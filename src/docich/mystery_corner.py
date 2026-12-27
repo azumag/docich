@@ -760,10 +760,10 @@ class MysteryCornerManager:
                 or not isinstance(session.get("announced"), dict)
                 or not isinstance(session.get("revealed_rooms"), list)
                 or not isinstance(session.get("revealed_suspects"), list)
-                or (session.get("voted_rooms") is not None
-                    and not isinstance(session.get("voted_rooms"), list))
-                or (session.get("voted_suspects") is not None
-                    and not isinstance(session.get("voted_suspects"), list))):
+                or ("voted_rooms" in session
+                    and not isinstance(session["voted_rooms"], list))
+                or ("voted_suspects" in session
+                    and not isinstance(session["voted_suspects"], list))):
             raise MysteryCornerError("mystery session progress is invalid")
         if session is None:
             session = {

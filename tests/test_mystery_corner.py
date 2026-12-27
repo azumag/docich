@@ -550,13 +550,23 @@ def test_mystery_corner_voted_choices_unlock_their_detail(tmp_path, quiet_narrat
             assert "corroborated" not in entry
             assert "sighting_names" not in entry
 
-    # ナレーションの overlay にも同じ詳細が載る（ボードだけの差にならない）
+    # ナレーションの overlay にも同じ詳細が載る（ボードだけの差にならない）。
+    # interrogate 時点の公開部屋は investigate の2室だけ（dossier 完成は
+    # その後）— 裏付け断言はその時点の集合で別途計算する。
     interrogates = [item["overlay"] for item in quiet_narration
                     if item["kind"] == "interrogate"]
     assert len(interrogates) == 2
     assert all("証言時刻:" in text for text in interrogates)
-    if published_corr:
+    interrogate_corr = {
+        i for clue in case.clues
+        if clue.kind == "corroboration"
+        and clue.room_id in session["voted_rooms"]
+        for i in clue.suspects
+    }
+    if interrogate_corr:
         assert all("アリバイ裏付け:" in text for text in interrogates)
+    else:
+        assert all("アリバイ裏付け:" not in text for text in interrogates)
 
 
 def test_mystery_corner_settles_a_contested_prediction_with_the_engine_answer(
