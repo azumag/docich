@@ -350,6 +350,8 @@ def resolve_proxy_spread_bps(
     sampler.  A handful of rows can therefore make an illiquid symbol look
     artificially tight; below the evidence threshold the proxy is raised at
     least to the fixed fallback, while genuinely wide observations remain wide.
+    Paper fills keep their documented fallback role and do not override a
+    sparse book observation.
     """
     book_values = tuple(book_top_medians)
     book_value = percentile_75_nearest_rank(book_values)
@@ -357,11 +359,7 @@ def resolve_proxy_spread_bps(
         value = max(book_value, MIN_PROXY_SPREAD_BPS)
         if len(book_values) >= MIN_BOOK_TOP_ROWS_FOR_PROXY:
             return value, "book_top_5m"
-        fill_value = percentile_75_nearest_rank(paper_fill_spreads)
-        candidates = [value, FALLBACK_SPREAD_BPS]
-        if fill_value is not None:
-            candidates.append(max(fill_value, MIN_PROXY_SPREAD_BPS))
-        return max(candidates), "book_top_5m_sparse"
+        return max(value, FALLBACK_SPREAD_BPS), "book_top_5m_sparse"
     fill_value = percentile_75_nearest_rank(paper_fill_spreads)
     if fill_value is not None:
         return max(fill_value, MIN_PROXY_SPREAD_BPS), "paper_fills"
