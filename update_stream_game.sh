@@ -81,6 +81,12 @@ fi
 # script creates private regardless of the caller's umask (cron/CLI/unit).
 umask 077
 
+# Twitch API 呼び出しが配信メタデータ更新ロックを持ったまま滞留しないよう、
+# 接続・全体時間を明示する。 validate は読み取りなので少し短くする。
+TWITCH_API_CONNECT_TIMEOUT_SEC="${TWITCH_API_CONNECT_TIMEOUT_SEC:-5}"
+TWITCH_API_MAX_TIME_SEC="${TWITCH_API_MAX_TIME_SEC:-15}"
+TWITCH_VALIDATE_MAX_TIME_SEC="${TWITCH_VALIDATE_MAX_TIME_SEC:-10}"
+
 # Shared with the daily title updater so concurrent PATCHes cannot overwrite each other.
 if command -v flock >/dev/null 2>&1; then
     mkdir -p tmp/state
@@ -104,6 +110,14 @@ GAME="" TOML="" GAMES_DIR="" CAT_ID_ARG="" CAT_NAME_ARG="" PREFIX_ARG=""
 TITLE_ONLY=0 CATEGORY_ONLY=0 RESOLVE_QUERY=""
 CLI_TAGS=()
 while [ "$#" -gt 0 ]; do
+	case "$1" in
+		--game|--toml|--games-dir|--category-id|--category-name|--title-prefix|--activity|--strategy|--tag|--day|--resolve)
+			if [ "$#" -lt 2 ] || [ -z "${2-}" ]; then
+				_log "ERROR: $1 requires a value"
+				exit 1
+			fi
+			;;
+	esac
 	case "$1" in
 		--game) GAME="$2"; shift 2 ;;
 		--toml) TOML="$2"; shift 2 ;;
@@ -176,7 +190,7 @@ for token_name in TWITCH_GAME_TOKEN TWITCH_TITLE_TOKEN TWITCH_BOT_TOKEN TWITCH_P
     # A failed/expired or wrong-scope first candidate must not hide a valid one.
     # Bound each validation and never expose the response or credential in logs.
     validate_cfg=$(_curl_cfg_build header "Authorization: OAuth ${candidate}")
-    VALIDATE_JSON="$(printf '%s' "$validate_cfg" | _curl_secure_run -s --max-time 10 https://id.twitch.tv/oauth2/validate -K - 2>/dev/null)"
+    VALIDATE_JSON="$(printf '%s' "$validate_cfg" | _curl_secure_run -s --connect-timeout "$TWITCH_API_CONNECT_TIMEOUT_SEC" --max-time "$TWITCH_VALIDATE_MAX_TIME_SEC" https://id.twitch.tv/oauth2/validate -K - 2>/dev/null)"
     TOK_CLIENT_ID=$(printf '%s' "$VALIDATE_JSON" | python3 -c '
 import json, sys
 try:
@@ -211,7 +225,7 @@ fi
 
 CHANNEL_CFG=$(_curl_cfg_build header "Authorization: Bearer ${TOKEN}" header "Client-Id: ${EFFECTIVE_CLIENT_ID}")
 _twitch_get() {
-	printf '%s' "$CHANNEL_CFG" | _curl_secure_run -s "$1" -K - 2>/dev/null
+	printf '%s' "$CHANNEL_CFG" | _curl_secure_run -s --connect-timeout "$TWITCH_API_CONNECT_TIMEOUT_SEC" --max-time "$TWITCH_API_MAX_TIME_SEC" "$1" -K - 2>/dev/null
 }
 
 # --- --resolve: IGDB カテゴリー候補の表示のみ (書込なし) ---
@@ -523,7 +537,7 @@ PY
 )"
 mkdir -p tmp/state 2>/dev/null || true
 PATCH_RESP_FILE="$(mktemp tmp/state/.stream_game_patch_resp.XXXXXXXX)" || exit 4
-HTTP_CODE="$(printf '%s' "$CHANNEL_CFG" | _curl_secure_run -s -o "$PATCH_RESP_FILE" -w '%{http_code}' \
+HTTP_CODE="$(printf '%s' "$CHANNEL_CFG" | _curl_secure_run -s --connect-timeout "$TWITCH_API_CONNECT_TIMEOUT_SEC" --max-time "$TWITCH_API_MAX_TIME_SEC" -o "$PATCH_RESP_FILE" -w '%{http_code}' \
 	-X PATCH "https://api.twitch.tv/helix/channels?broadcaster_id=${BROADCASTER_ID}" \
 	-H "Content-Type: application/json" \
 	-d "$BODY" \
