@@ -117,7 +117,9 @@ test('proxy relays WebSocket upgrade and echoes frames', async () => {
       'HTTP/1.1 101 Switching Protocols\r\n'
       + 'Upgrade: websocket\r\n'
       + 'Connection: Upgrade\r\n'
-      + `Sec-WebSocket-Accept: ${accept}\r\n\r\n`,
+      + `Sec-WebSocket-Accept: ${accept}\r\n`
+      + (req.headers['sec-websocket-protocol'] ? `Sec-WebSocket-Protocol: ${req.headers['sec-websocket-protocol']}\r\n` : '')
+      + '\r\n',
     );
     socket.on('data', (buf) => {
       // unmask the client frame and echo it back unmasked
@@ -169,7 +171,8 @@ test('proxy relays WebSocket upgrade and echoes frames', async () => {
         + 'Upgrade: websocket\r\n'
         + 'Connection: Upgrade\r\n'
         + `Sec-WebSocket-Key: ${key}\r\n`
-        + 'Sec-WebSocket-Version: 13\r\n\r\n',
+        + 'Sec-WebSocket-Version: 13\r\n'
+        + 'Sec-WebSocket-Protocol: chat\r\n\r\n',
       );
     });
     let data = '';
@@ -185,6 +188,7 @@ test('proxy relays WebSocket upgrade and echoes frames', async () => {
   try {
     assert.match(handshake.data, /^HTTP\/1\.1 101 Switching Protocols/i);
     assert.ok(handshake.data.includes(handshake.expectedAccept));
+    assert.match(handshake.data, /Sec-WebSocket-Protocol: chat\r\n/i);
 
     // 確立後の長時間 idle は正常なので、ハンドシェイク用 timeout が残っていないことを確認する。
     await new Promise((resolve) => setTimeout(resolve, 90));
