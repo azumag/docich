@@ -1708,9 +1708,13 @@ class RetroCornerManager:
                 raise RetroCornerError(f"{name} の retro_corner.enabled はtrue/falseが必要です")
             if not enabled:
                 raise RetroCornerError(f"retro corner対象は登録済みですが無効です: {name}")
-            if game.adapter not in {"cli", "retroarch"}:
+            if game.adapter not in {"cli", "retroarch", "browser"}:
                 raise RetroCornerError(
-                    f"retro corner対象はCLIまたはRetroArchゲームに限定されます: {name}"
+                    f"retro corner対象はCLI、RetroArchまたはBrowserゲームに限定されます: {name}"
+                )
+            if game.adapter == "browser" and game.lifecycle.require_round_boundary is not False:
+                raise RetroCornerError(
+                    f"Browserのretro corner対象はlifecycle.require_round_boundary=falseが必要です: {name}"
                 )
             if game.adapter == "retroarch" and game.lifecycle.require_round_boundary is not True:
                 raise RetroCornerError(
@@ -4549,6 +4553,21 @@ class RetroCornerManager:
                     required.append(binary)
         return all(self._executable_exists(path) for path in required)
 
+    def _browser_ready(self, game) -> bool:
+        """Check the local runtime prerequisites for a browser game corner."""
+        from .adapters.browser import validate_browser_preflight
+
+        validate_browser_preflight(game)
+        browser = game.raw.get("browser", {}) if isinstance(game.raw, dict) else {}
+        if (isinstance(browser, dict) and browser.get("use_viewport") is True
+                and (self.g.display.viewport_width <= 0 or self.g.display.viewport_height <= 0)):
+            raise RetroCornerError("browser use_viewport には正の display viewport が必要です")
+        required = self._required_executables(game)
+        for binary in ("ffmpeg", "xdotool"):
+            if binary not in required:
+                required.append(binary)
+        return all(self._executable_exists(path) for path in required)
+
     def _playable_games(self) -> list[str]:
         """設定と実行環境が揃ったゲームだけを抽選候補にする。
 
@@ -4565,6 +4584,8 @@ class RetroCornerManager:
                 game = load_game(self.g, name)
                 if game.adapter == "retroarch":
                     ready = self._retroarch_ready(game)
+                elif game.adapter == "browser":
+                    ready = self._browser_ready(game)
                 else:
                     ready = all(
                         self._executable_exists(path)

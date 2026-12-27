@@ -175,6 +175,7 @@ VIEWER_GAME_NAMES = {
     "wumpus": "Hunt the Wumpus",
     "awkaster": "awkaster",
     "astra": "Astra 3D",
+    "toire-go": "トイレへGO",
     "paper-view": "暗号通貨",
     MYSTERY_VIEW_NAME: "AI探偵ミステリー",
     "stock-paper-view": "株ペーパートレード",

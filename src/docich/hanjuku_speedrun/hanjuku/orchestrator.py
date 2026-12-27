@@ -642,6 +642,8 @@ def field_idle_world_map_nudge(mem, phase, kind, streak):
     launch_probe = (_flow(mem).get('launch_probe') or {}).get(launch_step)
     if launch_step and not isinstance(launch_probe, dict):
         return None
+    if map_flow._just_launched(mem):
+        return None         # owner 2026-12-28: no Y view right after a sortie
     from docich.hanjuku_speedrun.hanjuku.state.regions import plan as _plan_region
     plan = _plan_region(mem)
     orders = plan.get('orders')

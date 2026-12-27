@@ -3,8 +3,12 @@ import copy
 import pytest
 
 from docich.hanjuku_speedrun import hanjuku_chart as chart
+from docich.hanjuku_speedrun.hanjuku.flows import month as month_flow
+from docich.hanjuku_speedrun.hanjuku.state.regions import flow as _flow
 from docich.hanjuku_speedrun.hanjuku.strategy import economy, orders, rta_chart
 from docich.hanjuku_speedrun.hanjuku.strategy.rta_charts import KIT_1, KIT_2, PARAMS, RULES
+from docich.hanjuku_speedrun.hanjuku_screen import parse
+from .test_hanjuku_chart_bot import month_canvas
 
 # Rules whose chart sends the hero himself (1話の開幕と3話の主人公担当).
 HERO_RULES = {'1-open', '3-boss', '3-hero-pata'}
@@ -129,19 +133,39 @@ def test_the_month_buys_a_full_kit_before_a_spare_one(gold, cards, soldiers):
 FULL = {'garrison': {'アルマムーン': ['どうし', 'ゼウス', 'ヴィーナス', 'ココット']}}
 
 
-def test_recovery_and_hiring_cannot_take_a_full_armys_kit_money():
+def test_recovery_waits_for_the_kit_but_still_opens_with_the_remainder():
     # Two of four trials paid 150G for eggs and 50G for a recruit first and
-    # met the boss with no card (2026-12-23).
+    # met the boss with no card (2026-12-23). The kit stays first; a recovery
+    # the remainder can pay still runs before the month closes.
     header = {'year': 1, 'month': 5, 'gold': 214}
     mem = memory(month='1-5', gold=214, soldiers_seen=5, egg_recheck=['ゼウス', 'ココット'], world=FULL)
     shop = economy._plan(mem, header)
-    assert shop['rta'] and shop['recruit'] is None
+    assert shop['rta'] and shop['recruit'] is None and shop['egg'] == 'check'
     before = dict(shop)
     economy._refresh_egg_priority(mem, shop, header)
     economy._prepare_recruit_egg_check(mem, shop, 214)
     economy._prioritise_recruit(mem, shop, 214)
     assert shop == before
     assert economy._plan(mem, header) is shop
+
+    screen = parse(month_canvas(214, on='たまごのかいふく'))
+    assert month_flow._month_extra(screen, mem, shop) is None
+    assert not _flow(mem).get('month_sub')
+    # Bought out: the list is empty, and nothing has marked the merchant done yet.
+    shop.update(items=[], soldiers_done=True)
+    mem['card_stock'] = {card: 24 for row in RULES[1] + RULES[2]
+                         for card, _count in row.get('set', {}).get('month', {}).get('cards', ())}
+    assert month_flow._month_extra(screen, mem, shop) == [month_flow.pad('a')]
+    assert _flow(mem)['month_sub']['kind'] == 'egg'
+
+
+def test_the_rta_month_prices_a_measured_depleted_egg_for_the_remainder():
+    mem = memory(month='1-5', gold=852, soldiers_seen=5,
+                 egg_uses={'どうし': 4, 'ココット': 4, 'ゼウス': 3, 'ヴィーナス': 3},
+                 world=FULL)
+    shop = economy._plan(mem, {'year': 1, 'month': 5, 'gold': 852})
+    assert shop['egg'] == 'check' and shop['egg_cost'] == 100 and shop['reserve'] == 0
+    assert mem['_records'][-1]['observed_metric']['egg_targets'] == ['ゼウス', 'ヴィーナス']
 
 
 def test_a_short_army_hires_before_the_cards():

@@ -53,8 +53,9 @@ PARAMS = {
     # Mechanical side sorties carry no cards: the held ones are for the boss.
     'bare': bool,
     # What a month's visit does, instead of the mechanical money plan:
-    # ``cards`` in buying order, then soldiers up to ``soldiers``. Nothing
-    # else (egg recovery, hiring, building) is opened.
+    # ``cards`` in buying order, then soldiers up to ``soldiers``. Only cash the
+    # next kit does not need goes on, to worn eggs and then to more generals
+    # (``economy.plan_rta_spare``); nothing is built.
     'month': dict,
     # Read every general again after the month / look for damaged eggs.
     'month_scan': bool,

@@ -530,6 +530,8 @@ class RetroArchAdapter(Adapter):
             self.ctx.xkit.tap(keys, action.hold_ms)
             return
         if action.type == "tap_seq":
+            if action.keys or not action.buttons:
+                raise AdapterError("retroarch の tap_seq アクションには pad buttons が必要です")
             buttons = self._resolved_buttons()
             keys = []
             for button_name in action.buttons:
