@@ -36,15 +36,46 @@ import sys
 import tempfile
 import time
 
-SPACE_PULSE_HOLD_MS = 15
-SPACE_PULSE_GAP_MS = 1
-SPACE_PULSES = 300
+SPACE_PULSE_HOLD_MS = 20
+SPACE_PULSE_GAP_MS = 20
+# A thousand pulses is the action-contract maximum.  At the measured xdotool
+# period this is roughly forty seconds of input, while remaining finite and
+# explicitly cancellable at the finish.
+SPACE_PULSES = 1000
 SHIFT_HOLD_MS = 100
 SHIFT_GAP_MS = 100
 SHIFT_PULSES = 35
 HORIZONTAL_HOLD_MS = 200
 DOWN_HOLD_MS = 8000
-TARGET_X = 260
+# A jump arc is 74 game frames.  Under the software renderer observed in
+# production-like Xvfb this can take close to four wall-clock seconds, and the
+# bottom-to-stage1-toilet climb then needs about two more seconds at 2 internal
+# pixels per frame.  A three-second Up burst therefore often expired just before
+# the final landing and the runner stayed in the bottom lane.  Eight seconds is
+# still bounded, but covers the worst final jump plus the climb.  Overshooting
+# upward is safe here: the fixed/moving toilet collision is checked while the
+# runner passes through its band, so the input need not stop at an exact lane.
+FINISH_UP_HOLD_MS = 8000
+# Stage 1 stops spawning new obstacles as soon as the 500cm boss/toilet phase
+# starts, but already spawned walkers/cars keep crossing the screen.  Cancelling
+# the jump chain immediately leaves the runner grounded while those residual
+# obstacles can still overlap the landing frame.  Keep the protective jump chain
+# for a bounded grace period first; at the observed software-rendering frame
+# rate this lets even the slow residual walker leave the screen before the final
+# landing/climb begins.
+STAGE1_FINISH_JUMP_CLEAR_S = 10.0
+# Post-grace horizontal correction happens only after residual obstacles are
+# expected to be gone.  A half-second pulse is intentionally longer than the
+# normal targeting nudge: software rendering otherwise turns a 100ms key hold
+# into only a couple of game frames, making the left-side-to-toilet crossing
+# take most of the remaining stamina.
+FINISH_HORIZONTAL_HOLD_MS = 500
+# Forward distance decreases regardless of the runner's x position.  Normal
+# play therefore keeps the runner far left, where a newly spawned obstacle at
+# x=320 leaves several seconds of reaction time even under software rendering.
+# Moving toward the fixed stage-1 toilet x is delayed until residual finish
+# obstacles have cleared; there is no rush because that toilet is stationary.
+NORMAL_X = 40
 STAGE1_TOILET_X = 260
 DISTANCE_FINISH_HAMMING_MAX = 72
 ENTER_PERIOD_S = 2.5
@@ -52,7 +83,7 @@ STALE_AFTER_S = 15.0
 STAGE2_CYAN_MIN = 1500
 RED_HUD_MIN = 8
 STAGE1_TOILET_MIN = 80
-STATE_SCHEMA = 3
+STATE_SCHEMA = 4
 # The stock Emscripten/HSP shell reserves a small fixed amount of vertical
 # space above the bordered canvas even after the loading spinner is hidden.
 # On the production 960px-wide app window the canvas content begins 30 CSS pixels
@@ -398,20 +429,22 @@ def enter_action(state: dict, now: float) -> dict | None:
 def continuous_run_actions(player_x: float | None) -> list[dict]:
     """Keep the runner airborne with a dense bounded input grid.
 
-    Live browser measurements contradict the obvious level-triggered reading
-    of HSP's `stick` input: one continuous Space hold does not reliably chain
-    jumps.  The runner therefore uses a 15ms-down/1ms-up pulse grid.  At the
-    roughly 20fps rate observed under software rendering, a landing always
-    sees another edge before the next game frame; even at full 60fps the
-    exposed inputless interval is far shorter than with observe-blocking key
-    actions.  The stream is finite so a crashed agent cannot hold the keyboard
-    forever.  Down is held in its own stream: vertical input is ignored while
+    Live browser measurement is decisive for the input shape here: one long
+    Space hold jumps once but does not reliably re-arm after landing in this
+    Emscripten/HSP build, while a 20ms-down/20ms-up pulse grid keeps the
+    runner chaining jumps.  The exact browser input coalescing mechanism is
+    not part of the contract; the bounded grid simply keeps ordered release
+    and press transitions shorter than the roughly 50ms software-rendered
+    frame interval.  The stream is finite so a crashed agent cannot hold the
+    keyboard forever, but long enough that adapter-side replacement seams are
+    rare.
+    Down is held in its own stream: vertical input is ignored while
     airborne, but each landing frame moves the lane downward.  The bottom lane
     is intentionally used during the long run because random obstacle y
     positions are least dense around its collision point.  Right/Left are
     separate small streams because horizontal position does not affect forward
-    progress; the runner only needs to stay in the toilet's finish band
-    instead of drifting to the x=280 cap.
+    progress.  Normal play uses the left side for reaction time; finish logic
+    uses its own post-grace horizontal correction toward the toilet.
     """
     actions = [
         {
@@ -440,9 +473,9 @@ def continuous_run_actions(player_x: float | None) -> list[dict]:
         },
     ]
     if type(player_x) in (int, float):
-        if player_x < TARGET_X - 6:
+        if player_x < NORMAL_X - 6:
             horizontal = RIGHT
-        elif player_x > TARGET_X + 6:
+        elif player_x > NORMAL_X + 6:
             horizontal = LEFT
         else:
             horizontal = None
@@ -494,7 +527,8 @@ def decide(obs: dict, *, state_path: Path | None = None) -> tuple[list[dict], di
         # when Enter restarts a failed attempt in less than two seconds.
         for key in (
             "stage1_finish", "stage1_cancel_sent", "stage1_red_last_seen",
-            "stage2_finish", "stage2_cancel_sent", "stage2_red_last_seen",
+            "stage1_finish_since", "stage2_finish", "stage2_cancel_sent",
+            "stage2_red_last_seen",
         ):
             state.pop(key, None)
 
@@ -504,6 +538,7 @@ def decide(obs: dict, *, state_path: Path | None = None) -> tuple[list[dict], di
         state.pop("stage1_finish", None)
         state.pop("stage1_cancel_sent", None)
         state.pop("stage1_red_last_seen", None)
+        state.pop("stage1_finish_since", None)
         if red_hud:
             state["stage2_red_last_seen"] = now
             # The leading 2 first appears at 299cm.  With Shift released the
@@ -536,7 +571,7 @@ def decide(obs: dict, *, state_path: Path | None = None) -> tuple[list[dict], di
             gameplay_actions.append({
                 "type": "tap_seq",
                 "keys": [UP],
-                "hold_ms": 3000,
+                "hold_ms": FINISH_UP_HOLD_MS,
                 "gap_ms": 0,
                 "count": 1,
                 "background": True,
@@ -552,48 +587,69 @@ def decide(obs: dict, *, state_path: Path | None = None) -> tuple[list[dict], di
         if red_hud or probes["stage1_toilet"] >= STAGE1_TOILET_MIN:
             state["stage1_finish"] = True
             state["stage1_red_last_seen"] = now
+            if type(state.get("stage1_finish_since")) not in (int, float):
+                state["stage1_finish_since"] = now
         elif (type(state.get("stage1_red_last_seen")) in (int, float)
                 and now - float(state["stage1_red_last_seen"]) > 4.0):
             state.pop("stage1_finish", None)
             state.pop("stage1_cancel_sent", None)
             state.pop("stage1_red_last_seen", None)
+            state.pop("stage1_finish_since", None)
 
         if state.get("stage1_finish") is True:
-            if state.get("stage1_cancel_sent") is not True:
-                gameplay_actions.append(cancel_streams_action())
-                state["stage1_cancel_sent"] = True
-            # Normal play intentionally uses the safer bottom lane, so the
-            # finish must climb back through the fixed toilet's y=90 collision
-            # band.  Up is bounded and independent; unlike the cancelled Down
-            # stream, it becomes effective as soon as the final jump lands.
-            gameplay_actions.append({
-                "type": "tap_seq",
-                "keys": [UP],
-                "hold_ms": 3000,
-                "gap_ms": 0,
-                "count": 1,
-                "background": True,
-            })
-            # Grounded at the original y=60 the vertical margin is 20px, so
-            # the fixed toilet can be hit from x=245..274 while passing that
-            # band.  Normal play already keeps the runner near x=260; correct
-            # only outside that band instead of blindly holding Left/Right
-            # into the x cap.
-            if type(player_x) in (int, float):
-                horizontal = None
-                if player_x < STAGE1_TOILET_X - 15:
-                    horizontal = RIGHT
-                elif player_x > STAGE1_TOILET_X + 14:
-                    horizontal = LEFT
-                if horizontal is not None:
+            finish_since = state.get("stage1_finish_since")
+            if type(finish_since) not in (int, float):
+                finish_since = now
+                state["stage1_finish_since"] = now
+            if now - float(finish_since) < STAGE1_FINISH_JUMP_CLEAR_S:
+                gameplay_actions.extend(continuous_run_actions(player_x))
+            else:
+                if state.get("stage1_cancel_sent") is not True:
+                    gameplay_actions.append(cancel_streams_action())
+                    state["stage1_cancel_sent"] = True
+                # Normal play intentionally uses the safer bottom lane, so the
+                # finish must climb back through the fixed toilet's y=90 collision
+                # band.  Up is bounded and independent; unlike the cancelled Down
+                # stream, it becomes effective as soon as the final jump lands.
+                # It starts only once horizontal detection is inside the fixed
+                # toilet's x band: otherwise the runner would pass the whole
+                # vertical band before reaching x=245 and then wait uselessly at
+                # the ceiling.  Missing player detection keeps the previous
+                # optimistic fallback rather than deadlocking the finish.
+                horizontal_aligned = True
+                if type(player_x) in (int, float):
+                    horizontal_aligned = (
+                        STAGE1_TOILET_X - 15 <= player_x <= STAGE1_TOILET_X + 14
+                    )
+                if horizontal_aligned:
                     gameplay_actions.append({
                         "type": "tap_seq",
-                        "keys": [horizontal],
-                        "hold_ms": 100,
+                        "keys": [UP],
+                        "hold_ms": FINISH_UP_HOLD_MS,
                         "gap_ms": 0,
                         "count": 1,
                         "background": True,
                     })
+                # Grounded at the original y=60 the vertical margin is 20px, so
+                # the fixed toilet can be hit from x=245..274 while passing that
+                # band.  Normal play now stays far left for reaction time, so
+                # the finish phase corrects toward x=260 only after residual
+                # obstacles have had time to leave the screen.
+                if type(player_x) in (int, float):
+                    horizontal = None
+                    if player_x < STAGE1_TOILET_X - 15:
+                        horizontal = RIGHT
+                    elif player_x > STAGE1_TOILET_X + 14:
+                        horizontal = LEFT
+                    if horizontal is not None:
+                        gameplay_actions.append({
+                            "type": "tap_seq",
+                            "keys": [horizontal],
+                            "hold_ms": FINISH_HORIZONTAL_HOLD_MS,
+                            "gap_ms": 0,
+                            "count": 1,
+                            "background": True,
+                        })
         else:
             # Title, intro, clear, game-over and normal stage-1 play all use
             # the same movement script.  Enter is a separate non-repeated
@@ -603,6 +659,7 @@ def decide(obs: dict, *, state_path: Path | None = None) -> tuple[list[dict], di
             state.pop("stage1_finish", None)
             state.pop("stage1_cancel_sent", None)
             state.pop("stage1_red_last_seen", None)
+            state.pop("stage1_finish_since", None)
 
     enter = enter_action(state, now)
     actions = ([enter] if enter is not None else []) + list(gameplay_actions)
