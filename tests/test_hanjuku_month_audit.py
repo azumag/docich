@@ -5784,3 +5784,39 @@ def test_the_render_names_the_previous_month_when_present(runtime_dir):
     previous_line = body.index('- 前月: ')
     assert previous_line > month_line
     assert '12-4' in body and '観測 900回' in body
+
+
+def test_unclassified_camp_screen_evidence_is_projected():
+    # docich#8513: recall.py records the unclassified dome screen as
+    # screen/text in the metric; the audit must not show 不明 when the
+    # journal already carries the answer.
+    row = audit._camp_event(_camp_record(
+        'camp_group_screen', event='unclassified_screen_closed', reason='未分類',
+        metric={'camp': [140, 120], 'screen': 'unknown', 'text': 'テスト文言サンプル'}))
+    assert row['screen'] == 'unknown'
+    assert row['screen_text'] == 'テスト文言サンプル'
+    # screen_kind/screen_text 形状も従来どおり読む
+    row2 = audit._camp_event(_camp_record(
+        'camp_group_screen', event='unclassified_screen_closed', reason='未分類',
+        metric={'camp': [140, 120], 'screen_kind': 'battle_menu', 'screen_text': '別文言'}))
+    assert row2['screen'] == 'battle_menu'
+    assert row2['screen_text'] == '別文言'
+
+
+def test_unclassified_camp_render_shows_kind_and_text(runtime_dir):
+    value = state(9, '1-1', 0)
+    audit.observe(runtime_dir, audit.capture(value), value,
+                  [_camp_record('camp_group_screen',
+                                event='unclassified_screen_closed',
+                                reason='ドーム型の野営で決定した後が実測済みのメニューでないため、画面を記録してBで閉じる',
+                                metric={'camp': [140, 120], 'screen': 'unknown',
+                                        'text': 'ドーム内の未測文言'})],
+                  now=1000)
+    records = audit.load_incidents(runtime_dir)
+    assert len(records) == 1
+    record = records[0]
+    assert record['camp_event']['screen'] == 'unknown'
+    assert record['camp_event']['screen_text'] == 'ドーム内の未測文言'
+    rendered = audit.render(record)
+    assert 'kind `unknown`' in rendered
+    assert 'ドーム内の未測文言' in rendered
