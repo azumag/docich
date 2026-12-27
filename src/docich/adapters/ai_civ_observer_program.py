@@ -208,7 +208,7 @@ def _previous_episode_lines(previous) -> list[str]:
         return ["初回の観測 — これが第一回です。今回の記録が次回のあらすじになります。"]
     journal = previous.get("journal")
     if not isinstance(journal, list) or not journal or not isinstance(journal[-1], dict):
-        return ["前回の観測記録はありません（初回放送または記録なし）。"]
+        return ["前回の観測記録にあらすじ用のジャーナルがありません。"]
     last = journal[-1]
     headline = f"前回の観測（tick {last.get('tick')}）: 人口 {last.get('populationLiving')} 体"
     delta = last.get("populationDelta")
@@ -219,8 +219,10 @@ def _previous_episode_lines(previous) -> list[str]:
     lines = [headline]
     for topic in (last.get("topics") or [])[:3]:
         if isinstance(topic, dict):
-            badge = _HEADLINE_BADGES.get(topic.get("kind"), "◆出来事")
-            lines.append(f"{badge} {topic.get('title')}")
+            title = topic.get("title")
+            if isinstance(title, str) and title:
+                badge = _HEADLINE_BADGES.get(topic.get("kind"), "◆出来事")
+                lines.append(f"{badge} {title}")
     if len(lines) == 1:
         lines.append("前回は紹介すべき変化なし。")
     return lines
@@ -2262,6 +2264,8 @@ def _speech_clean(value, *, region_id=None) -> str:
     text = text.replace("→", "から")
     text = text.replace(":", "、").replace("：", "、")
     text = text.replace(" / ", "、")
+    # 見出し用の装飾グリフ（◆バッジ・★主役印）は読み上げない。
+    text = text.replace("◆", "").replace("★", "")
     text = _SNAKE_EVENT_RE.sub(
         lambda match: _EVENT_KIND_SPEECH.get(match.group(1), "イベント"), text
     )
