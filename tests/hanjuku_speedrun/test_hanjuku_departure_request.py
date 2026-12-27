@@ -227,7 +227,7 @@ def marker_at(castle, dx=0, dy=0):
 def test_committed_departure_arms_launch_probe():
     mem = memory(); confirm(mem); commit(mem)
     assert _flow(mem)['launch_probe']['1-A3']['target'] == 'スペンソニア'
-    assert mem['world_map_due'] is True
+    assert not mem.get('world_map_due')      # owner 2026-12-28: no Y view after a sortie
 
 
 def test_new_marker_near_source_confirms_launch(monkeypatch):
