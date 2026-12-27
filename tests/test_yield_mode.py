@@ -798,10 +798,12 @@ class TestRotationReconcileWiring(unittest.TestCase):
     def test_unlisted_corner_deactivates_even_if_state_exists(self):
         env = self._enabled_env({"weather": "hidden"})
         # 先に yield 状態がある状況で allowlist 外コーナーが占めると解除される
+        # （jiji-news は 2026-12-27 から既定 allowlist 入りしたため、掲載外の
+        # yosou-oh を fixture に使う）
         yield_driver.activate_yield("weather", script=self.script)
         os.environ["BROADCAST_YIELD_STATE_FILE"] = self.state_file
         self.assertTrue(yield_driver.yield_active(state_file=self.state_file))
-        self._reconcile({"pending": {"corner": "jiji-news"}}, env)
+        self._reconcile({"pending": {"corner": "yosou-oh"}}, env)
         self.assertFalse(yield_driver.yield_active(state_file=self.state_file))
 
     def test_soren91_reservation_activates_yield(self):
