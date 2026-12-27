@@ -2256,6 +2256,12 @@ def castle_jump_step(screen, mem, frame):
             if actions:
                 return actions
             return _end_castle_jump(screen, mem, 'shiro_missing')
+        if screen.kind in BATTLE_INTERRUPT_KINDS:
+            # Battle messages already used the free interruption budget at the
+            # top of this procedure. Once that budget is spent they must keep
+            # the pre-existing failure bound instead of becoming a new kind of
+            # unlimited foreign-screen interruption.
+            return _end_castle_jump(screen, mem, 'unexpected_menu')
         # X opens only the main menu. If narration, a shop prompt, the month
         # panel or another owner's screen appears first, the game/event
         # preempted the trip; the jump did not fail. Release it here as an
