@@ -55,6 +55,7 @@ class FakeSocket:
     def __exit__(self,*a): pass
     def settimeout(self,value): self.trace.append(('timeout',value))
     def connect(self,value): self.trace.append(('connect',value))
+    def close(self): self.trace.append(('close',None))
     def sendall(self,value): self.trace.append(('request',value))
 
 
@@ -97,6 +98,37 @@ def test_pins_once_verifies_tls_and_sends_credential_free_get(monkeypatch):
     request=next(item[1] for item in trace if item[0]=='request')
     assert request.startswith(b'GET /azumag/docich/main/README.md HTTP/1.1\r\n')
     assert all(word not in request.lower() for word in [b'authorization',b'cookie',b'private',b'proxy'])
+
+
+def test_unreachable_first_validated_answer_falls_back_without_redns(monkeypatch):
+    trace,answers=fake_network(monkeypatch)
+    answers.insert(0,(socket.AF_INET,socket.SOCK_STREAM,6,'',('93.184.216.35',443)))
+
+    class FailingSocket(FakeSocket):
+        def connect(self,value):
+            super().connect(value)
+            raise OSError('synthetic unreachable')
+
+    sockets=iter([FailingSocket(trace),FakeSocket(trace)])
+    monkeypatch.setattr(w.socket,'socket',lambda *a:next(sockets))
+    assert w.fetch_worker(URL,2) == worker_value()
+    connects=[item[1] for item in trace if item[0]=='connect']
+    assert connects == [('93.184.216.35',443),('93.184.216.34',443)]
+    assert len([item for item in trace if item[0]=='dns']) == 1
+    assert ('close',None) in trace
+    assert any(item[0]=='request' for item in trace)
+
+
+def test_connect_fallback_closes_socket_when_deadline_check_fails(monkeypatch):
+    trace=[]
+    answers=[(socket.AF_INET,socket.SOCK_STREAM,6,'',('93.184.216.34',443))]
+    monkeypatch.setattr(w.socket,'socket',lambda *a:FakeSocket(trace))
+    def expired(_deadline):
+        raise ValueError('deadline')
+    monkeypatch.setattr(w,'_remaining',expired)
+    with pytest.raises(ValueError,match='deadline'):
+        w._connect_validated(answers,1)
+    assert ('close',None) in trace
 
 
 @pytest.mark.parametrize('ip',['127.0.0.1','10.1.2.3','169.254.169.254','192.168.1.2','0.0.0.0','::1','fc00::1','fe80::1','::ffff:127.0.0.1'])
