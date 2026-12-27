@@ -161,7 +161,7 @@ def test_the_whole_list_is_compared_not_the_window(purpose, where):
         if gone:
             break
     assert gone == low == sent(mem)
-    assert tick <= 6        # a walk down and back, the end checked once
+    assert tick <= 7        # a walk down and back, one look less at the end
     assert mem['general_list_scan']['names'] == names
 
 
@@ -177,6 +177,45 @@ def test_a_lost_batch_does_not_end_the_walk(lost):
             actions = policy.deploy_step(view.screen(), mem)
         if tick == lost:
             continue                       # this batch never reached the game
+        gone = view.press(actions)
+        if gone:
+            break
+    assert gone == low
+
+
+@pytest.mark.parametrize('start', [0, 1, 2])
+def test_presses_lost_in_part_and_then_whole_do_not_end_the_walk(start):
+    """A batch that ran short in the middle looks like the end of the list."""
+    low = weakest(LONG)
+    names = [*[n for n in LONG if n != low], low]
+    mem, view = _memory('move'), List(names)
+    for tick in range(24):
+        mem['tick'] = tick + 1
+        with chart.map_context(mem):
+            actions = policy.deploy_step(view.screen(), mem)
+        if tick == start:
+            actions = actions[:-1]         # the last press never reached the game
+        elif tick == start + 1:
+            continue                       # nor did the next batch
+        gone = view.press(actions)
+        if gone:
+            break
+    assert gone == low
+
+
+def test_a_front_recheck_keeps_reading_for_the_weakest():
+    """The recheck takes over the second frame of the same walk."""
+    low = weakest(LONG)
+    names = [*[n for n in LONG if n != low], low]
+    from . import test_hanjuku_chapter9_roster_recheck as recheck
+    mem, view = recheck._memory(), List(names)
+    begun = mem['tick']
+    for tick in range(24):
+        mem['tick'] = begun + tick
+        with chart.map_context(mem):
+            actions = policy.deploy_step(view.screen(), mem)
+        if tick == 0:
+            continue                       # the first batch never reached the game
         gone = view.press(actions)
         if gone:
             break
