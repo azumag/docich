@@ -651,6 +651,9 @@ class TestRotationReconcileWiring(unittest.TestCase):
             f"  printf '%s' '{{\"active\": true, \"corner\": \"'$2'\", \"pip_mode\": \"show\", \"pip_rect\": \"'$5'\", \"expires_at\": 9999999999}}' > '{self.state_file}';\n"
             "else\n"
             f"  printf '%s' '{{\"active\": true, \"corner\": \"'$2'\", \"expires_at\": 9999999999}}' > '{self.state_file}';\n"
+            "fi\n"
+            "if [ -n \"${6:-}\" ]; then\n"
+            f"  python3 -c 'import json,sys,os,tempfile; p=sys.argv[1]; s=json.load(open(p)); s[\"game\"]=sys.argv[2]; fd,n=tempfile.mkstemp(dir=os.path.dirname(p)); json.dump(s, os.fdopen(fd,\"w\")); os.replace(n,p)' '{self.state_file}' \"$6\";\n"
             "fi; echo ok ;;\n"
             f"deactivate) rm -f '{self.state_file}'; echo ok ;;\n"
             "esac\n", encoding="utf-8")
@@ -1037,6 +1040,7 @@ class TestRotationReconcileCanonicalGameSwitch(unittest.TestCase):
         return {
             "active": True,
             "corner": "hanjuku-hero",
+            "game": "hanjuku-hero",
             "pip_mode": "show",
             "pip_rect": "256x144@(992,560)",
             "expires_at": expires_at,
@@ -1046,7 +1050,8 @@ class TestRotationReconcileCanonicalGameSwitch(unittest.TestCase):
         self._write_canonical(game="hanjuku-hero")
         activate, renew, deactivate = self._reconcile(current={})
         activate.assert_called_once_with(
-            "hanjuku-hero", pip_mode="show", pip_rect="256x144@(992,560)")
+            "hanjuku-hero", pip_mode="show", pip_rect="256x144@(992,560)",
+            game="hanjuku-hero")
         renew.assert_not_called()
         deactivate.assert_not_called()
 
@@ -1091,7 +1096,8 @@ class TestRotationReconcileCanonicalGameSwitch(unittest.TestCase):
                 CornerRotationManager._reconcile_broadcast_yield(self._fake_manager(), {})
         renew.assert_called_once_with("hanjuku-hero")
         activate.assert_called_once_with(
-            "hanjuku-hero", pip_mode="show", pip_rect="256x144@(992,560)")
+            "hanjuku-hero", pip_mode="show", pip_rect="256x144@(992,560)",
+            game="hanjuku-hero")
         deactivate.assert_not_called()
 
     def test_readonly_reconcile_never_activates_or_deactivates(self):
@@ -1201,7 +1207,8 @@ class TestRotationReconcileCanonicalGameSwitch(unittest.TestCase):
         self._write_canonical(game="hanjuku-hero")
         activate, renew, deactivate = self._reconcile(
             current={}, state={"pending": {"corner": "weather"}})
-        activate.assert_called_once_with("weather", pip_mode="hidden", pip_rect=None)
+        activate.assert_called_once_with(
+            "weather", pip_mode="hidden", pip_rect=None, game="weather-game")
         renew.assert_not_called()
         deactivate.assert_not_called()
 
