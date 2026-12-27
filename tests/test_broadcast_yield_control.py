@@ -145,11 +145,34 @@ class BroadcastYieldControlTests(unittest.TestCase):
 
     def test_renew_refuses_mismatched_or_expired_state(self):
         self.assertEqual(self.run_control("activate", "weather", "60").returncode, 0)
-        self.assertNotEqual(self.run_control("renew", "other", "3600").returncode, 0)
+        mismatched = self.run_control("renew", "other", "3600")
+        self.assertEqual(mismatched.returncode, 1)
+        self.assertIn("renew refused", mismatched.stderr)
         state = self.read_state()
         state["expires_at"] = int(time.time()) - 1
         self.state_path().write_text(json.dumps(state))
-        self.assertNotEqual(self.run_control("renew", "weather", "3600").returncode, 0)
+        expired = self.run_control("renew", "weather", "3600")
+        self.assertEqual(expired.returncode, 1)
+        self.assertIn("renew refused", expired.stderr)
+
+    def test_malformed_prediction_file_is_not_replaced_by_suppression_marker(self):
+        prediction = self.runtime / "tmp/state/current_prediction.json"
+        prediction.parent.mkdir(parents=True, exist_ok=True)
+        prediction.write_text('{"status": "active", broken', encoding="utf-8")
+        before = prediction.read_bytes()
+        result = self.run_control("activate", "weather", "60")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(prediction.read_bytes(), before)
+        audit = self.runtime / "tmp/state/broadcast_yield_audit.jsonl"
+        audit_text = audit.read_text(encoding="utf-8") if audit.exists() else ""
+        self.assertNotIn("projection_suppressed", audit_text)
+
+    def test_activate_cleans_temporary_state_file_when_replace_fails(self):
+        self.state_path().mkdir(parents=True)
+        result = self.run_control("activate", "weather", "60")
+        self.assertNotEqual(result.returncode, 0)
+        names = sorted(p.name for p in self.state_path().parent.iterdir())
+        self.assertEqual(names, ["broadcast_yield.json", "broadcast_yield.json.lock"])
 
     def test_pytest_cannot_change_production_yield_when_runtime_is_production(self):
         self.assertEqual(self.run_control("activate", "weather", "3600").returncode, 0)
