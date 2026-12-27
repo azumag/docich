@@ -1158,11 +1158,10 @@ def run_store_backtest(
         bars[symbol] = rows
         reference = rows[-1]["ts_ms"] if rows else None
         fill_values = (paper_fill_spreads or {}).get(symbol, ())
-        samples = (paper_fill_spread_samples or {}).get(symbol)
-        if samples is not None:
+        if paper_fill_spread_samples is not None:
             cutoff_s = (int(reference) + BAR_MS) / 1000.0 if reference is not None else -1.0
             bounded = []
-            for item in samples:
+            for item in paper_fill_spread_samples.get(symbol, ()):
                 try:
                     value_raw, filled_at = item
                     filled_s = float(filled_at)
