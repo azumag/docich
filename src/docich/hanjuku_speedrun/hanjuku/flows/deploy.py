@@ -3781,7 +3781,6 @@ def deploy_step(screen: Screen, mem, *, frame=None):
     if order is None:
         # Menus we did not open (e.g. confirm pressed by an earlier fallback).
         return [pad('b')]
-    note_order_dispatch_activity(mem, order.get('step'))
     from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
     # Owner 2026-12-25: generals with まねっこ・かぼちゃ・スロット eggs never
     # sortie. A stale plan or an override can still name one; hold it instead

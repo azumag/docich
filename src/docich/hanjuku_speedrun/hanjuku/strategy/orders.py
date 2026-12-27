@@ -3272,7 +3272,12 @@ def _record_order_start_blocked(mem, blocked, boss_covered):
 
 
 def _pending_dispatch_orders(mem):
-    """Pending or boss-retry order dicts the dispatch block could start."""
+    """Pending or boss-retry order dicts the dispatch block could start.
+
+    The active step is absent only while its own dispatch flow owns a recent
+    screen. A bare/stale active pointer stays in the evidence: hotload residue
+    must not make even a one-order month look free of dispatch work.
+    """
     status = _plan_region(mem).get('orders') or {}
     current = [o for o in _orders(mem) if isinstance(o, dict)]
     steps = {o.get('step') for o in current}
@@ -3284,8 +3289,8 @@ def _pending_dispatch_orders(mem):
                     if step not in steps)):
         if not isinstance(order, dict) or not order.get('step'):
             continue
-        if order.get('step') == active:
-            continue        # already dispatched: it cannot reach order_start again
+        if order.get('step') == active and _active_dispatch_flow_recent(mem):
+            continue        # live dispatch work: it cannot reach order_start again
         if (order.get('purpose') in ('attack', 'retake') and order.get('target') in owned
                 and order.get('roster_probe') is not True):
             continue        # already ours: it starts never, so nothing yields to it
@@ -3341,7 +3346,8 @@ def order_dispatch_starved(mem) -> bool:
         # keep the same step pending for minutes. While its own flow still owns
         # the screen that is dispatch work itself, not foreground work
         # preventing dispatch. A bare/stale ``active`` pointer is not enough:
-        # hotload residue must not hide a real starvation episode forever.
+        # hotload residue stays in the pending evidence instead of hiding a
+        # real starvation episode forever.
         mem.pop('order_dispatch_since', None)
         mem.pop('order_dispatch_yield', None)
         return False

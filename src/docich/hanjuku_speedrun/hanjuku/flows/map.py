@@ -765,7 +765,6 @@ def world_map_step(screen, mem, frame):
     if mem.get('y_jump'):
         order = _order(mem)
         if order is not None and mem['y_jump'].get('step') == order['step']:
-            note_order_dispatch_activity(mem, order.get('step'))
             if ('_run_identity' in mem
                     and (_measured_goal(mem, order, _source(order, mem)) is None
                          or _measured_goal(mem, order, order['target']) is None)):
@@ -774,6 +773,7 @@ def world_map_step(screen, mem, frame):
             routed = _hold_unrouted_sortie(mem, order)
             if routed is not None:
                 return routed
+            note_order_dispatch_activity(mem, order.get('step'))
         # A camp recall's first view opens on the camp: aim it at the nearest
         # own castle before the first move (owner 2026-12-15).
         rebind_recall_goal_from_view(mem, frame)
@@ -2160,7 +2160,6 @@ def castle_jump_step(screen, mem, frame):
     jump = mem.get('castle_jump')
     if not isinstance(jump, dict):
         return None
-    note_order_dispatch_activity(mem, jump.get('step'))
     if (jump.get('mode') != 'reanchor' and screen.kind in BATTLE_INTERRUPT_KINDS
             and _count_jump_interrupt(mem, jump.get('step')) <= CASTLE_JUMP_INTERRUPT_LIMIT):
         # A battle message can cut any phase of the trip, not only the SELECT
@@ -2202,6 +2201,18 @@ def castle_jump_step(screen, mem, frame):
             order = adopted
 
     phase = jump.get('phase')
+    owns_screen = False
+    if phase == 'menu':
+        owns_screen = screen.kind in ('map', 'unknown', 'main_menu')
+    elif phase == 'list':
+        owns_screen = (screen.kind == 'main_menu'
+                       or _castle_list_rows(screen, mem.get('chapter')) is not None)
+    elif phase == 'confirm':
+        owns_screen = (screen.kind in ('map', 'main_menu', 'castle_info', 'castle_menu', 'general_list')
+                       or (screen.kind == 'unknown' and int(jump.get('age') or 0) <= CASTLE_JUMP_MENU_WAIT)
+                       or _castle_list_rows(screen) is not None)
+    if owns_screen:
+        note_order_dispatch_activity(mem, jump.get('step'))
     # docich#4718: the X menu never opened because the field cursor estimate was
     # already gone when the jump started — the failure metrics carried
     # cursor:null for every one of the 113 attempts on ユージア. X opened from a
@@ -3476,8 +3487,6 @@ def map_step(screen: Screen, mem, frame):
         if (mem.get('chart_adjust') or {}).get('request_id') == chart_adjust.request_id(mem):
             _off_chart(mem)
             order = _order(mem) or next_order(mem) or order
-    if isinstance(order, dict):
-        note_order_dispatch_activity(mem, order.get('step'))
     if order is None and _cursor(screen) and not screen.marker and _world_map_wanted(mem):
         # Before choosing what to do next, read every castle's owner at once —
         # unless a boss-phase order is starved for dispatch (docich#5077):
