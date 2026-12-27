@@ -70,6 +70,66 @@ def test_empty_batch_is_unusable():
         heuristic.baseline([])
 
 
+def test_pure_prompt_update_request_is_comment_advice():
+    text = ("同志、原因を断定できない、や、修正ができない、というが、"
+            "実際にはできるので、コメント返信プロンプトをそのようにアップデートしておいてください")
+    assert heuristic.classify("viewer", text) == "comment_advice"
+    conditional = "コメントがないときは雑談するようにプロンプトを更新して"
+    assert heuristic.classify("viewer", conditional) == "comment_advice"
+
+
+def test_prompt_update_hope_is_comment_advice():
+    text = "コメント返信プロンプトの更新を希望します"
+    assert heuristic.classify("viewer", text) == "comment_advice"
+
+
+def test_short_prompt_update_hope_is_comment_advice():
+    assert heuristic.classify("viewer", "コメント返信プロンプトの更新希望") == "comment_advice"
+
+
+def test_polite_prompt_update_question_is_comment_advice():
+    assert heuristic.classify("viewer", "コメント返信プロンプトを更新してくれませんか？") == "comment_advice"
+
+
+def test_casual_prompt_update_question_is_comment_advice():
+    assert heuristic.classify("viewer", "コメント返信プロンプトを更新してくれる？") == "comment_advice"
+
+
+def test_prompt_update_procedure_question_is_not_comment_advice():
+    assert heuristic.classify("viewer", "コメント返信プロンプトの更新を希望する場合はどこに書けばいいですか？") == "general_question"
+
+
+def test_prompt_update_status_question_is_not_comment_advice():
+    text = "コメント返信プロンプトは更新済みですか？"
+    assert heuristic.classify("viewer", text) == "general_question"
+
+
+def test_quoted_prompt_payload_stays_comment_advice():
+    text = "定型文として「返信が来ません」と返信プロンプトに書き換えて"
+    assert heuristic.classify("viewer", text) == "comment_advice"
+
+
+def test_quoted_reply_example_stays_comment_advice():
+    text = "「返信が来ません」と返すようにコメント返信プロンプトを更新して"
+    assert heuristic.classify("viewer", text) == "comment_advice"
+
+
+def test_double_quoted_speech_example_stays_comment_advice():
+    text = "『返信が来ません』と言うようにプロンプトを更新して"
+    assert heuristic.classify("viewer", text) == "comment_advice"
+
+
+def test_prompt_update_with_stream_failure_is_stream_bug_report():
+    for text in (
+            "「返信が来ません」状態です。返信プロンプトも更新して",
+            "「返信が来ません」と言う人がいる。返信プロンプトも更新して",
+            "返信が来ません。コメント返信プロンプトをアップデートして",
+            "返信が大幅に遅延しています。返信プロンプトも更新して",
+            "音声が聞こえなくなる。返信プロンプトも更新して",
+            "画面が消えている。ついでにコメント返信プロンプトをアップデートして"):
+        assert heuristic.classify("viewer", text) == "stream_bug_report", text
+
+
 def test_english_safety_restores_source_fields_and_clears_noise():
     rows = [{"index": 1, "user": "X", "comment": "echoed", "category": "chitchat", "is_english": True}]
     out = heuristic.enforce_english_safety(rows, ["viewer: LUL LUL LUL"])

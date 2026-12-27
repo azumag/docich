@@ -82,6 +82,341 @@ def test_partial_event_id_list_is_not_misattributed():
     assert all("a" * 32 not in item.body for item in built)
 
 
+def test_prompt_change_request_boundaries_reject_status_and_conditional_clauses():
+    from docich.comment_classifier.prompt_feedback import is_prompt_change_request
+    for text in (
+            "コメント返信プロンプトを更新しています",
+            "コメント返信プロンプトを更新していません",
+            "コメント返信プロンプトを更新してみた",
+            "コメント返信プロンプトを更新する場合",
+            "コメント返信プロンプトを更新すべきではない"):
+        assert not is_prompt_change_request(text), text
+
+
+def test_quoted_exclamation_does_not_split_prompt_change_request():
+    from docich.comment_classifier.prompt_feedback import is_prompt_change_request
+    text = "返信プロンプトの定型文を「了解です！」に変えてほしい"
+    assert is_prompt_change_request(text)
+
+
+def test_procedure_question_with_exclamation_question_mark_is_not_a_request():
+    from docich.comment_classifier.prompt_feedback import is_prompt_change_request
+    text = "コメント返信プロンプトの『更新希望』はどこに書けばいいですか！？"
+    assert not is_prompt_change_request(text)
+
+
+def test_quoted_prompt_object_with_mo_particle_remains_edit_target():
+    from docich.comment_classifier.prompt_feedback import is_prompt_change_request
+    assert is_prompt_change_request("「コメント返信プロンプト」も更新してください")
+
+
+def test_softened_casual_question_is_a_prompt_update_request():
+    from docich.comment_classifier.prompt_feedback import is_prompt_change_request
+    assert is_prompt_change_request("コメント返信プロンプトを更新してね？")
+
+
+def test_object_emphasis_comma_does_not_hide_prompt_edit_request():
+    from docich.comment_classifier.prompt_feedback import is_prompt_change_request
+    assert is_prompt_change_request("コメント返信プロンプトを、もう少し丁寧な口調になるように変更してください")
+
+
+def test_update_like_this_and_terminal_decoration_are_prompt_requests():
+    from docich.comment_classifier.prompt_feedback import is_prompt_change_request
+    for text in (
+            "プロンプトを毎回更新するようにして",
+            "プロンプトを更新してください🙏",
+            "プロンプトを更新してほしい…",
+            "プロンプトを更新してくださいね？",
+            "プロンプトを更新してくれ？"):
+        assert is_prompt_change_request(text), text
+
+
+def test_causal_update_result_and_curly_quoted_ai_reply_are_not_requests():
+    from docich.comment_classifier.prompt_feedback import is_prompt_change_request
+    for text in (
+            "プロンプトを毎回更新するようにして、返答が丁寧になりました",
+            "AIの返事は“プロンプトを更新してください”"):
+        assert not is_prompt_change_request(text), text
+
+
+def test_procedure_guidance_request_is_not_prompt_edit_request():
+    from docich.comment_classifier.prompt_feedback import is_prompt_change_request
+    assert not is_prompt_change_request("プロンプトを変えたいんだけど、手順を教えてください")
+
+
+def test_unquoted_reported_imperative_is_not_viewer_request():
+    from docich.comment_classifier.prompt_feedback import is_prompt_change_request
+    for text in (
+            "プロンプトを更新してくださいと言われた",
+            "AIがプロンプトを更新してくださいと言っていた",
+            "プロンプトを更新してくださいって",
+            "プロンプトを更新してほしいと言っていた"):
+        assert not is_prompt_change_request(text), text
+
+
+def test_sentence_final_particle_preserves_direct_prompt_edit_request():
+    from docich.comment_classifier.prompt_feedback import is_prompt_change_request
+    for text in (
+            "プロンプトを更新してくださいね",
+            "プロンプトを変えるようにしてくださいね",
+            "プロンプトを更新をお願いしますね"):
+        assert is_prompt_change_request(text), text
+
+
+def test_softened_desire_and_bare_kure_are_prompt_edit_requests():
+    from docich.comment_classifier.prompt_feedback import is_prompt_change_request
+    for text in (
+            "プロンプトを変えたいんだけど",
+            "プロンプトを更新してほしいんだけど",
+            "プロンプトを更新してくれ"):
+        assert is_prompt_change_request(text), text
+
+
+def test_quoted_ai_request_with_mo_particle_is_not_viewer_request():
+    from docich.comment_classifier.prompt_feedback import is_prompt_change_request
+    assert not is_prompt_change_request("AIは「コメント返信プロンプトを更新してください」も言っていた")
+
+
+def test_later_unrelated_keep_instruction_does_not_hide_prompt_edit_request():
+    from docich.comment_classifier.prompt_feedback import is_prompt_change_request
+    assert is_prompt_change_request("コメント返信プロンプトを更新して、配信設定は今のままでお願いします")
+
+
+def test_keep_prompt_current_while_editing_other_object_is_not_prompt_request():
+    from docich.comment_classifier.prompt_feedback import is_prompt_change_request
+    assert not is_prompt_change_request("コメント返信プロンプトは、今のままで返答文言だけ変更してください")
+
+
+def test_other_object_edit_after_clause_break_is_not_prompt_request():
+    from docich.comment_classifier.prompt_feedback import is_prompt_change_request
+    assert not is_prompt_change_request("コメント返信プロンプトはそのままにして、返答文言を変更してね？")
+
+
+def test_quoted_ai_reply_with_copula_is_not_viewer_request():
+    from docich.comment_classifier.prompt_feedback import is_prompt_change_request
+    text = "AIの返事は『コメント返信プロンプトを更新してください』でした"
+    assert not is_prompt_change_request(text)
+
+
+def test_procedure_confirmation_ending_in_bare_gerund_is_not_edit_request():
+    from docich.comment_classifier.prompt_feedback import is_prompt_change_request
+    text = "コメント返信プロンプトを更新する手順って、まず設定を変更して？"
+    assert not is_prompt_change_request(text)
+
+
+def test_quoted_prompt_object_remains_edit_target():
+    from docich.comment_classifier.prompt_feedback import is_prompt_change_request
+    assert is_prompt_change_request("「コメント返信プロンプト」を更新してください")
+
+
+def test_emphatic_imperative_with_question_punctuation_is_a_request():
+    from docich.comment_classifier.prompt_feedback import is_prompt_change_request
+    assert is_prompt_change_request("コメント返信プロンプトを更新してください？！")
+
+
+def test_mixed_terminal_punctuation_preserves_question_boundary():
+    from docich.comment_classifier.prompt_feedback import is_prompt_change_request
+    assert not is_prompt_change_request(
+        "コメント返信プロンプトの『更新希望』はどこに書けばいいですか？！")
+
+
+def test_repeated_question_mark_does_not_hide_direct_update_request():
+    from docich.comment_classifier.prompt_feedback import is_prompt_change_request
+    assert is_prompt_change_request("コメント返信プロンプトを更新してくれる？？")
+
+
+def test_quoted_ai_prompt_text_is_not_viewer_request():
+    from docich.comment_classifier.prompt_feedback import is_prompt_change_request
+    text = "「プロンプトは更新済みですか？更新してください」とAIが言っていました"
+    assert not is_prompt_change_request(text)
+
+
+def test_posting_destination_question_is_not_a_prompt_edit_request():
+    from docich.comment_classifier.prompt_feedback import is_prompt_change_request
+    text = "プロンプトを更新してほしい場合はどこに書けばいいか教えてもらえる？"
+    assert not is_prompt_change_request(text)
+
+
+def test_prompt_change_request_accepts_softened_and_kanji_imperatives():
+    from docich.comment_classifier.prompt_feedback import is_prompt_change_request
+    for text in (
+            "コメント返信プロンプトをアップデートしてね！",
+            "コメント返信プロンプトを更新して下さい"):
+        assert is_prompt_change_request(text), text
+
+
+def test_habitual_prompt_update_description_is_not_a_request():
+    from docich.comment_classifier.prompt_feedback import is_prompt_change_request
+    text = "コメント返信プロンプトは、配信ごとに書き換えるようにしています"
+    assert not is_prompt_change_request(text)
+
+
+def test_prompt_change_request_boundaries_accept_common_request_forms():
+    from docich.comment_classifier.prompt_feedback import is_prompt_change_request
+    for text in (
+            "コメント返信プロンプトを更新したい",
+            "コメント返信プロンプトを変えたいです",
+            "コメント返信プロンプトを変えるように",
+            "コメント返信プロンプトを変更すべきです",
+            "コメント返信プロンプトを変えてみて"):
+        assert is_prompt_change_request(text), text
+
+
+def test_prompt_change_request_is_filed_as_request_not_stream_bug():
+    text = ("同志、原因を断定できない、や、修正ができない、というが、"
+            "実際にはできるので、コメント返信プロンプトをそのようにアップデートしておいてください")
+    built = ii.reports([row(text)], source="twitch", now=1_800_000_000)
+    assert len(built) == 1
+    item = built[0]
+    assert item.kind == "request"
+    assert item.symptom == "comment"
+    assert item.title.startswith("[配信要望] コメント/字幕")
+    assert ii.REQUEST_MARKER in item.body and ii.MARKER not in item.body
+    assert "自動変更しないでください" in item.body
+
+
+def test_prompt_request_preserves_later_event_id_mapping():
+    prompt = "コメント返信プロンプトをアップデートして"
+    ids = ["a" * 32, "b" * 32]
+    built = ii.reports([row(prompt), row("音が聞こえない")],
+                       source="twitch", event_ids=ids, now=1_800_000_000)
+    assert len(built) == 2
+    assert built[0].kind == "request" and "a" * 32 in built[0].body
+    assert built[1].kind == "bug" and "a" * 32 not in built[1].body
+    assert "b" * 32 in built[1].body
+
+
+def test_concrete_stream_evidence_wins_over_prompt_update_wording():
+    text = "画面が消えている。ついでにコメント返信プロンプトをアップデートして"
+    built = ii.reports([row(text)], source="twitch", now=1_800_000_000)
+    assert len(built) == 1
+    assert built[0].kind == "bug" and built[0].symptom == "video"
+
+
+def test_reply_failure_wins_over_prompt_update_wording():
+    text = "返信が来ません。コメント返信プロンプトをアップデートして"
+    built = ii.reports([row(text)], source="twitch", now=1_800_000_000)
+    assert len(built) == 1
+    assert built[0].kind == "bug" and built[0].symptom == "comment"
+
+
+def test_reply_delay_wins_over_prompt_update_wording():
+    text = "返信が大幅に遅延しています。返信プロンプトも更新して"
+    built = ii.reports([row(text)], source="twitch", now=1_800_000_000)
+    assert len(built) == 1
+    assert built[0].kind == "bug"
+
+
+def test_progressive_audio_failure_wins_over_prompt_update_wording():
+    text = "音声が聞こえなくなる。返信プロンプトも更新して"
+    built = ii.reports([row(text)], source="twitch", now=1_800_000_000)
+    assert len(built) == 1
+    assert built[0].kind == "bug" and built[0].symptom == "audio"
+
+
+def test_audio_style_prompt_change_is_a_request():
+    text = "音声の口調を変えるようにコメント返信プロンプトをアップデートして"
+    built = ii.reports([row(text)], source="twitch", now=1_800_000_000)
+    assert len(built) == 1 and built[0].kind == "request"
+
+
+def test_conditional_reply_rule_prompt_change_is_a_request():
+    text = "コメントがないときは雑談するようにプロンプトを更新して"
+    built = ii.reports([row(text)], source="twitch", now=1_800_000_000)
+    assert len(built) == 1 and built[0].kind == "request"
+
+
+def test_comment_advice_prompt_change_is_accepted_as_a_request():
+    text = "コメント返信プロンプトをアップデートして"
+    built = ii.reports([row(text, category="comment_advice")],
+                       source="twitch", now=1_800_000_000)
+    assert len(built) == 1 and built[0].kind == "request"
+
+
+def test_prompt_update_hope_is_a_request():
+    text = "コメント返信プロンプトの更新を希望します"
+    built = ii.reports([row(text, category="comment_advice")],
+                       source="twitch", now=1_800_000_000)
+    assert len(built) == 1 and built[0].kind == "request"
+
+
+def test_short_prompt_update_hope_is_a_request():
+    for text in ("コメント返信プロンプトの更新希望", "コメント返信プロンプトを更新希望"):
+        built = ii.reports([row(text, category="comment_advice")],
+                           source="twitch", now=1_800_000_000)
+        assert len(built) == 1 and built[0].kind == "request", text
+
+
+def test_prompt_update_negative_or_procedure_question_is_not_a_request():
+    for text in (
+            "コメント返信プロンプトの更新を希望しません",
+            "コメント返信プロンプトの更新を希望する場合はどこに書けばいいですか？",
+            "コメント返信プロンプトの『更新希望』はどこに書けばいいですか？"):
+        assert ii.reports([row(text, category="comment_advice")],
+                          source="twitch", now=1_800_000_000) == [], text
+
+
+def test_polite_prompt_update_question_is_a_request():
+    text = "コメント返信プロンプトを更新してくれませんか？"
+    built = ii.reports([row(text, category="comment_advice")],
+                       source="twitch", now=1_800_000_000)
+    assert len(built) == 1 and built[0].kind == "request"
+
+
+def test_casual_prompt_update_question_is_a_request():
+    for text in (
+            "コメント返信プロンプトを更新してくれる？",
+            "コメント返信プロンプトを更新してくれる？いつ反映される？"):
+        built = ii.reports([row(text, category="comment_advice")],
+                           source="twitch", now=1_800_000_000)
+        assert len(built) == 1 and built[0].kind == "request", text
+
+
+def test_prompt_update_status_question_is_not_a_request():
+    text = "コメント返信プロンプトは更新済みですか？"
+    assert ii.reports([row(text, category="comment_advice")],
+                      source="twitch", now=1_800_000_000) == []
+
+
+def test_quoted_prompt_payload_is_not_stream_failure_evidence():
+    text = "定型文として「返信が来ません」と返信プロンプトに書き換えて"
+    built = ii.reports([row(text, category="comment_advice")],
+                       source="twitch", now=1_800_000_000)
+    assert len(built) == 1 and built[0].kind == "request"
+
+
+def test_quoted_reply_example_is_not_stream_failure_evidence():
+    text = "「返信が来ません」と返すようにコメント返信プロンプトを更新して"
+    built = ii.reports([row(text, category="comment_advice")],
+                       source="twitch", now=1_800_000_000)
+    assert len(built) == 1 and built[0].kind == "request"
+
+
+def test_double_quoted_speech_example_is_not_stream_failure_evidence():
+    text = "『返信が来ません』と言うようにプロンプトを更新して"
+    built = ii.reports([row(text, category="comment_advice")],
+                       source="twitch", now=1_800_000_000)
+    assert len(built) == 1 and built[0].kind == "request"
+
+
+def test_quoted_stream_failure_still_wins_over_prompt_update_wording():
+    text = "「返信が来ません」状態です。返信プロンプトも更新して"
+    built = ii.reports([row(text)], source="twitch", now=1_800_000_000)
+    assert len(built) == 1 and built[0].kind == "bug"
+
+
+def test_reported_quoted_failure_still_wins_over_prompt_update_wording():
+    text = "「返信が来ません」と言う人がいる。返信プロンプトも更新して"
+    built = ii.reports([row(text)], source="twitch", now=1_800_000_000)
+    assert len(built) == 1 and built[0].kind == "bug"
+
+
+def test_general_comment_advice_is_not_auto_filed():
+    text = "返信はもっと短いほうがいい"
+    assert ii.reports([row(text, category="comment_advice")],
+                      source="twitch", now=1_800_000_000) == []
+
+
 def test_body_quotes_the_report_but_never_a_handle_or_contact_by_default():
     built = ii.reports([row("viewer_secret です。画面が固まって返信も出ない @other_viewer も同じ "
                             "a.b@example.com 090-1234-5678")],
@@ -388,6 +723,45 @@ def test_creates_one_issue_with_marker_and_labels(tmp_path):
     assert create[:3] == ["issue", "create", "--repo"]
     assert "--label" in create and "auto-generated" in create
     assert f"fingerprint={ii.fingerprint('音が聞こえない')}" in gh.created[0]["body"]
+
+
+def test_prompt_change_request_files_an_enhancement_issue(tmp_path):
+    gh = FakeGh()
+    text = "コメント返信プロンプトをアップデートして"
+    result = file_rows([row(text, category="comment_advice")], gh, tmp_path)
+    assert result["status"] == "ok" and len(result["filed"]) == 1
+    create = gh.created[0]["args"]
+    assert "enhancement" in create and "auto-generated" in create
+    assert create[create.index("--title") + 1].startswith("[配信要望] コメント/字幕")
+    body = gh.created[0]["body"]
+    assert ii.REQUEST_MARKER in body and ii.MARKER not in body
+    assert "不具合Issueではなく要望Issue" in body
+    assert "自動変更しないでください" in body
+
+
+def test_prior_bug_issue_with_same_text_does_not_suppress_the_request(tmp_path):
+    text = "コメント返信プロンプトをアップデートして"
+    bug_key = ii.fingerprint(text)
+    gh = FakeGh(issues=[{"number": 8518, "url": "u", "state": "closed",
+                         "body": f"<!-- jev-comment-bug fingerprint={bug_key} -->"}])
+    result = file_rows([row(text, category="comment_advice")], gh, tmp_path)
+    assert len(result["filed"]) == 1 and result["duplicate"] == 0
+    assert f"fingerprint={bug_key}" not in gh.created[0]["body"]
+
+
+def test_prompt_request_does_not_attach_incident_evidence(tmp_path):
+    gh = FakeGh()
+    uploads = []
+    evidence = ii.Evidence(screenshot_path="evidence.jpg", operation_log="captured_at: test")
+    result = file_rows([row("コメント返信プロンプトをアップデートして")], gh, tmp_path,
+                       evidence=evidence,
+                       uploader=lambda *args: uploads.append(args) or "asset")
+    assert len(result["filed"]) == 1
+    assert uploads == []
+    assert result["filed"][0]["screenshot"] is False
+    body = gh.created[0]["body"]
+    assert "### 検出時点の画面証拠" not in body
+    assert "### 動作ログ" not in body
 
 
 def test_existing_issue_with_the_marker_is_not_duplicated(tmp_path):
@@ -704,3 +1078,6 @@ def test_comment_path_files_after_diag_ingestion_and_is_enabled_by_default():
     assert "docich.comment.screen_context" in text
     assert "screenshot_source:" in text
     assert "cleanup_evidence_dir" in text
+    assert "is_prompt_change_request" in text
+    assert 'category == "comment_advice"' in text
+    assert "*stream_bug_report* | *comment_advice*" in text
