@@ -7649,6 +7649,18 @@ def monster_menu_step(screen: Screen, mem):
     # GCGX: エクスカリバる is instant death (11/current HP against
     # monsters), マサムネる hits four times. g498 used the former at
     # 282HP against a 240HP Dark Elf, then lost the summon and Venus.
+    # Owner 2026-12-28: Excalibur may use the instant-death row only for a
+    # measured lone general; every other target keeps マサムネる, including
+    # through the stall switch and learned exploration.
+    excalibur_masamune_only = bool(
+        owner == 'ally' and ally is not None
+        and len(skill_lines) == 2
+        and [_fold_skill(line.known) for line in skill_lines]
+        == [_fold_skill(s) for s in reference.MONSTER_SKILLS['エクスカリバー']]
+        and (enemy is None or _is_monster_opponent(enemy)
+             or reference.general_strength(
+                 'しゅじんこう' if enemy.name == NAME else enemy.name) is None
+             or type(enemy_soldiers) is not int or enemy_soldiers != 0))
     damage_second = _monster_damage_second(
         owner, ally, enemy, [''.join(line.known.split()) for line in skill_lines])
     damage_first = _monster_damage_first(
@@ -7759,6 +7771,8 @@ def monster_menu_step(screen: Screen, mem):
             or mem.get('monster_menu_choice') == 'retreat'
             or (damage_second and mem.get('monster_menu_choice') not in ('skill2', 'retreat'))
             or (damage_first and mem.get('monster_menu_choice') not in ('skill1', 'retreat'))
+            or (excalibur_masamune_only
+                and mem.get('monster_menu_choice') not in ('skill2', 'retreat'))
             or (chikyu and mem.get('monster_menu_choice') not in (chikyu, 'retreat'))
             or (lampkin and mem.get('monster_menu_choice') not in (lampkin, 'retreat'))
             or (repeat_slots and mem.get('monster_menu_choice') in repeat_slots)
@@ -7784,6 +7798,8 @@ def monster_menu_step(screen: Screen, mem):
         if damage_first:
             default = 'skill1'
         elif damage_second:
+            default = 'skill2'
+        elif excalibur_masamune_only:
             default = 'skill2'
         elif chikyu:
             default = chikyu
@@ -7825,7 +7841,8 @@ def monster_menu_step(screen: Screen, mem):
         #     Other monsters keep that conservative behind policy.
         #   - `not heal_first` keeps heal-first monsters on their recovery path.
         policy_evidence = None
-        if (not special_cycle and not damage_first and not damage_second and not chikyu
+        if (not excalibur_masamune_only and not special_cycle
+                and not damage_first and not damage_second and not chikyu
                 and not lampkin and not powerless and len(skill_lines) >= 2
                 and not heal_first):
             policy_evidence = {}
@@ -7849,7 +7866,7 @@ def monster_menu_step(screen: Screen, mem):
         # attackless/stall try.
         general_lock = bool(policy_evidence and policy_evidence.get('general_attack_lock')
                             and default == policy_evidence.get('choice'))
-        policy_lock = bool(general_lock or (
+        policy_lock = bool(excalibur_masamune_only or general_lock or (
             policy_evidence and (policy_evidence.get('instant_death_over_zero')
                                  or policy_evidence.get('zero_power_tactic'))
             and default == policy_evidence.get('choice')))
@@ -7896,12 +7913,18 @@ def monster_menu_step(screen: Screen, mem):
         # blocked sets are mutually exclusive (monster vs general opponent).
         general_blocked = (tuple(policy_evidence.get('general_zero_slots') or ())
                            if general_lock else ())
+        excalibur_blocked = ('skill1',) if excalibur_masamune_only else ()
         stall_blocked = general_blocked + tuple(
-            slot for slot in repeat_slots if slot not in general_blocked)
+            slot for slot in excalibur_blocked + repeat_slots
+            if slot not in general_blocked)
         stall_blocked_variant = ('monster_stall_status_repeat_blocked' if repeat_slots
+                                 else 'monster_stall_excalibur_masamune_only'
+                                 if excalibur_blocked
                                  else 'monster_stall_general_zero_blocked')
         stall_blocked_reason = ('状態異常技はこの敵モンスターに試行済みのため、'
                                 '停滞切替でも再試行しない' if repeat_slots
+                                else 'エクスカリバるは測定済みの将軍単体以外では使わず、'
+                                'マサムネるを維持する' if excalibur_blocked
                                 else '対将軍で状態異常（対将0）の技へは切り替えない')
         if (not total_cap_reached and not special_cycle
                 and not damage_first

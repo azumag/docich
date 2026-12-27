@@ -13290,6 +13290,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2428-speedrun-held-sortie-map-survey",
             "hanjuku-chart-v2429-speedrun-launch-probe-census-busy",
             "hanjuku-chart-v2430-speedrun-hands-off-map-survey",
+            "hanjuku-chart-v2431-speedrun-excalibur-masamune-only",
             "hanjuku-chart-v2176-recall-arrival-read",
             "hanjuku-chart-v2175-zero-power-skills",
             "hanjuku-chart-v2159-dark-eggman-melee",
