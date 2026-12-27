@@ -903,9 +903,17 @@ def _rewrite_exhausted_fixed_kit(mem, order):
     if not isinstance(stock, dict):
         return False
     dropped = list((mem.get('card_drop') or {}).get(step) or ())
-    if not dropped:
+    written = list(order.get('cards') or ())
+    if not written or not dropped:
         return False
+    left_behind = list(dropped)
+    for card in written:
+        if card not in left_behind:
+            return False
+        left_behind.remove(card)
     excluded = set(dropped)
+    excluded.update((mem.get('kit_spent') or {}).get(step) or ())
+    excluded.update(reference.BOSS_ONLY_CARDS)
     held = {name: count for name, count in stock.items()
             if isinstance(name, str) and type(count) is int and count > 0 and name not in excluded}
     if not held:
@@ -913,7 +921,10 @@ def _rewrite_exhausted_fixed_kit(mem, order):
     kit = rta_chart.kit_from(mem, order, _order_general(order, mem), held)
     if not kit:
         return False
-    _plan_region(mem).setdefault('card_override', {})[step] = kit
+    overrides = _plan_region(mem).setdefault('card_override', {})
+    if overrides.get(step) == kit:
+        return False
+    overrides[step] = kit
     _clear_deploy_holds(mem, order)
     _record(mem, 'card_kit_rewritten', **_deploy_context(order, mem),
             observed_metric={'planned': list(order.get('cards') or ()), 'cards': kit,
@@ -4396,6 +4407,8 @@ def deploy_step(screen: Screen, mem, *, frame=None):
                 if proven:
                     _drop_other_absent_cards(screen, mem, order, inventory, bottom)
                     if fixed and not _unpicked_cards(mem, order):
+                        if _rewrite_exhausted_fixed_kit(mem, order):
+                            return []
                         return _deploy_input(screen, mem, order, [pad('b')],
                                              '持てる予定切り札が残っていないため携行確認へ進む')
                 return dropped

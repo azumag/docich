@@ -69,6 +69,31 @@ def test_a_long_scrolled_list_rewrites_the_empty_fixed_kit(monkeypatch):
     assert mem['picked'] == ['クースカン']
 
 
+def test_a_rewrite_does_not_reuse_cards_already_spent_in_this_sortie(monkeypatch):
+    order = _order()
+    mem = {'chapter': 4, 'tick': 1, 'variant': 'chart_adjusted', 'captured': [], '_records': [],
+           'orders': {order['step']: 'pending'}, 'active': order['step'],
+           'sortie_general': {order['step']: 'ゼウス'}, 'picked': [],
+           'card_drop': {order['step']: list(RULE)},
+           'kit_spent': {order['step']: ['クースカン', 'ミックミー', 'ミックミー']},
+           'card_stock': {'クースカン': 4, 'ミックミー': 19}}
+    assert not deploy._rewrite_exhausted_fixed_kit(mem, order)
+    assert not (_plan_region(mem).get('card_override') or {})
+
+
+def test_the_same_rewrite_is_not_written_again(monkeypatch):
+    order = _order()
+    mem = {'chapter': 4, 'tick': 1, 'variant': 'chart_adjusted', 'captured': [], '_records': [],
+           'orders': {order['step']: 'pending'}, 'active': order['step'],
+           'sortie_general': {order['step']: 'ゼウス'}, 'picked': [],
+           'card_drop': {order['step']: list(RULE)},
+           'card_stock': {'クースカン': 4, 'ミックミー': 19}}
+    assert deploy._rewrite_exhausted_fixed_kit(mem, order)
+    writes = [r for r in mem['_records'] if r['decision'] == 'card_kit_rewritten']
+    assert not deploy._rewrite_exhausted_fixed_kit(mem, order)
+    assert [r for r in mem['_records'] if r['decision'] == 'card_kit_rewritten'] == writes
+
+
 @pytest.mark.parametrize('order, looks, panel', [
     (_order(), 1, {}),                                    # one reading is not enough
     (_order(), 4, {'more_below': True}),                  # rows are hidden
