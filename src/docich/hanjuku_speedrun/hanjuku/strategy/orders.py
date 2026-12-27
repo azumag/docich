@@ -3297,6 +3297,16 @@ def order_dispatch_starved(mem) -> bool:
     the work the freed frames exist to do (boss-entry corpus 2026-12-14:
     #6837/#6761 sat 600s with every castle measured at one general).
     """
+    if _plan_region(mem).get('active'):
+        # Once an order reaches dispatch its long source/cards/target walk can
+        # keep the same step pending for minutes. That is the dispatch work
+        # itself, not foreground work preventing dispatch; pause the episode
+        # until no order is active.  A stuck active picker is covered by the
+        # sortie/launch receipts, not by counting every order behind it as
+        # starved (g1906 2026-12-28 06:19/06:33/06:36).
+        mem.pop('order_dispatch_since', None)
+        mem.pop('order_dispatch_yield', None)
+        return False
     pending = _dispatch_pending(mem)
     if not pending:
         mem.pop('order_dispatch_since', None)

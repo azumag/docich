@@ -163,6 +163,18 @@ def test_a_deliberate_start_hold_is_not_starvation():
     assert orders.order_dispatch_starved(mem) is True
 
 
+def test_an_order_already_receiving_dispatch_is_not_starvation():
+    # g1906 2026-12-28 06:33: the active step still appeared in the pending
+    # order list during its card/target picker, so the starvation clock
+    # re-armed immediately after order_start and fired inside the dispatch
+    # itself.  Reaching dispatch ends that episode even though the step is
+    # not launched yet; picker/launch stalls have their own bounded receipts.
+    mem = boss_phase_mem(lost=[NON_BOSS[-1]], active='A:p:M1')
+    assert orders.order_dispatch_starved(mem) is False
+    assert 'order_dispatch_since' not in mem
+    assert not [r for r in mem['_records'] if r['decision'] == 'order_dispatch_starved']
+
+
 def test_an_episode_spanning_the_phase_boundary_records_each_side_once():
     # Losing the last normal castle mid-wait turns the same ``since``
     # episode into the boss phase: both records fire, the yield arms.
