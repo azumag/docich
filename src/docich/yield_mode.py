@@ -143,6 +143,15 @@ def normalize_pip_rect(text) -> str | None:
     return f"{w}x{h}@({x},{y})"
 
 
+# FULLSCREEN_PIP_ADAPTERS ごとの予約枠正本矩形（正規形）。jiji_news は
+# view 右上端の top_right プリセット相当だけをセーフエリアとして確保
+# してある。それ以外の矩形（default 等の右下系）は本文・要点欄に重なる
+# ため受理しない（hidden へ縮退）。
+FULLSCREEN_PIP_RESERVED_RECTS = {
+    "jiji_news": frozenset(r for r in {normalize_pip_rect("top_right")} if r),
+}
+
+
 def parse_allowlist_entry(value) -> tuple[str, str | None]:
     """allowlist 1 エントリを (pip_mode, pip_rect|None) に正規化する。
 
@@ -304,10 +313,13 @@ def decide_corner_yield(corner: str, config: YieldConfig | None = None,
             pip_rect = None
             reason = ("allowlisted; pip_mode=show は共通オーバーレイ可視系"
                       f"（adapter={adapter!r} では不可）ではないため hidden に縮退")
-        elif fullscreen_pip and not overlay_visible and pip_rect is None:
-            # フルスクリーン系は予約枠に一致する明示 pip_rect だけを受理し、
-            # 既定矩形へのフォールバックはしない（予約していない領域を隠す）。
+        elif fullscreen_pip and not overlay_visible and \
+                pip_rect not in FULLSCREEN_PIP_RESERVED_RECTS.get(adapter, frozenset()):
+            # フルスクリーン系は予約枠に一致する明示 pip_rect だけを受理する。
+            # 未指定への既定矩形フォールバックも、予約枠外の明示矩形
+            # （default の右下等）も拒否する（予約していない領域を隠す）。
             pip_mode = DEFAULT_PIP_MODE
+            pip_rect = None
             reason = ("allowlisted; フルスクリーン系では予約枠に一致する"
                       "明示 pip_rect が必須のため hidden に縮退")
         else:

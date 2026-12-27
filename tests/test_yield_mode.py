@@ -375,6 +375,27 @@ class TestPipModeValidation(unittest.TestCase):
         self.assertEqual(decision.pip_mode, "show")
         self.assertEqual(decision.pip_rect, "256x144@(992,16)")
 
+    def test_jiji_news_explicit_non_reserved_rect_degrades_to_hidden(self):
+        # default（右下 256x144@(992,560)）等の予約枠外の明示矩形は、
+        # 予約していない本文領域を隠すため受理せず hidden へ縮退する。
+        config = YieldConfig(enabled=True, allowlist={
+            "jiji-news": {"pip_mode": "show", "pip_rect": "default"},
+        })
+        decision = decide_corner_yield("jiji-news", config, adapter="jiji_news")
+        self.assertEqual(decision.mode, "yield")
+        self.assertEqual(decision.pip_mode, "hidden")
+        self.assertIsNone(decision.pip_rect)
+
+    def test_jiji_news_explicit_reserved_rect_is_accepted(self):
+        # 予約枠と一致する矩形ならプリセット名でなくても受理する。
+        config = YieldConfig(enabled=True, allowlist={
+            "jiji-news": {"pip_mode": "show", "pip_rect": "256x144@(992,16)"},
+        })
+        decision = decide_corner_yield("jiji-news", config, adapter="jiji_news")
+        self.assertEqual(decision.mode, "yield")
+        self.assertEqual(decision.pip_mode, "show")
+        self.assertEqual(decision.pip_rect, "256x144@(992,16)")
+
     def test_jiji_news_yields_via_default_allowlist(self):
         # 既定 allowlist は top_right プリセット（右上端 256x144@(992,16)）。
         config = YieldConfig.from_env({"SOREN_YIELD_MODE_ENABLED": "1"})
