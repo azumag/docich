@@ -217,6 +217,23 @@ def test_the_verified_sortie_does_not_inherit_the_probe_step():
     assert replan._mechanical_step(probe, set(), mem) != earlier
 
 
+def test_the_same_transfer_gets_a_new_probe_step_after_an_early_read():
+    # g1906 2026-12-28 06:57-07:11: セレーネ was read while ココット and
+    # クランベリー were still inside their busy windows. The read could not
+    # prove arrival, but the rebuilt probe carried the same execution id and
+    # inherited 'done', so both moves aged out unread.
+    mem = chapter3_memory(transfer=('ヴィーナス', 'en_route', 10))
+    probe = {'source': 'メガパタ', 'target': 'アルマムーン', 'purpose': 'move',
+             'general': replan.MOVE_ANY_GENERAL, 'roster_probe': True}
+    before_read = replan._mechanical_step(probe, set(), mem)
+    mem.setdefault('route_probe_read_tick', {})['メガパタ'] = int(mem['tick'])
+    after_read = replan._mechanical_step(probe, set(), mem)
+    assert after_read != before_read
+    # Until another read happens the rebuilt candidate keeps that new id, so
+    # the plan does not duplicate the probe on every replan.
+    assert replan._mechanical_step(probe, set(), mem) == after_read
+
+
 def test_a_read_only_probe_is_not_cancelled_before_reading_the_list():
     mem = chapter3_memory()
     probe = {'step': 'A:test:M1', 'source': 'メガパタ', 'general': 'しょうぐん',
