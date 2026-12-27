@@ -96,6 +96,12 @@ def validate_browser_preflight(game) -> None:
         use_viewport = raw.get("use_viewport", False)
         if type(use_viewport) is not bool:
             raise AdapterError("[browser] use_viewport は boolean である必要があります")
+        window_height = raw.get("window_height")
+        if window_height is not None:
+            if type(window_height) is not int or window_height <= 0:
+                raise AdapterError("[browser] window_height は正の整数である必要があります")
+            if use_viewport is not True:
+                raise AdapterError("[browser] window_height は use_viewport=true のときだけ指定できます")
         for arg in extra_args:
             text = str(arg)
             if any(text == flag or text.startswith(f"{flag}=") for flag in RUNTIME_OWNED_FLAGS):
@@ -120,6 +126,33 @@ def validate_browser_preflight(game) -> None:
                 raise AdapterError(
                     f"[browser] readiness_probe.argv の先頭コマンドが見つかりません: {head}"
                 )
+
+
+def browser_window_rect(g, game) -> tuple[int, int, int, int]:
+    """Return x/y/width/height for the managed browser window."""
+    raw = browser_raw(game)
+    d = g.display
+    use_viewport = raw.get("use_viewport", False)
+    if type(use_viewport) is not bool:
+        raise AdapterError("[browser] use_viewport は boolean である必要があります")
+    if use_viewport:
+        if d.viewport_width <= 0 or d.viewport_height <= 0:
+            raise AdapterError("[browser] use_viewport には正の display viewport が必要です")
+        width, height = d.viewport_width, d.viewport_height
+        x, y = d.viewport_x, d.viewport_y
+        window_height = raw.get("window_height")
+        if window_height is not None:
+            if type(window_height) is not int or window_height <= 0:
+                raise AdapterError("[browser] window_height は正の整数である必要があります")
+            if window_height > d.viewport_height:
+                raise AdapterError("[browser] window_height は display viewport 以下である必要があります")
+            height = window_height
+    else:
+        if raw.get("window_height") is not None:
+            raise AdapterError("[browser] window_height は use_viewport=true のときだけ指定できます")
+        width, height = d.width, d.height
+        x, y = 0, 0
+    return x, y, width, height
 
 
 def browser_launch_command(
@@ -152,18 +185,8 @@ def browser_launch_command(
                 f"[browser] extra_args に runtime 予約フラグは指定できません: {arg}"
             )
 
-    d = g.display
+    x, y, width, height = browser_window_rect(g, game)
     use_viewport = raw.get("use_viewport", False)
-    if type(use_viewport) is not bool:
-        raise AdapterError("[browser] use_viewport は boolean である必要があります")
-    if use_viewport:
-        if d.viewport_width <= 0 or d.viewport_height <= 0:
-            raise AdapterError("[browser] use_viewport には正の display viewport が必要です")
-        width, height = d.viewport_width, d.viewport_height
-        x, y = d.viewport_x, d.viewport_y
-    else:
-        width, height = d.width, d.height
-        x, y = 0, 0
     cmd = [
         binary,
         f"--window-size={width},{height}",
@@ -244,11 +267,12 @@ class BrowserAdapter(Adapter):
             # Screen-reading brains need that fixed placement because the
             # observation image is still the full X display, not a cropped
             # browser-window bitmap.  Values are dimensions only, never pixels.
+            x, y, window_width, window_height = browser_window_rect(self.ctx.g, self.ctx.game)
             meta["browser_window"] = {
-                "x": d.viewport_x,
-                "y": d.viewport_y,
-                "width": d.viewport_width,
-                "height": d.viewport_height,
+                "x": x,
+                "y": y,
+                "width": window_width,
+                "height": window_height,
             }
         return Observation(
             game=self.ctx.game.name,

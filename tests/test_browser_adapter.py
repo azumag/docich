@@ -100,6 +100,41 @@ class TestCommandBuild(BrowserAdapterTestBase):
         self.assertNotIn("--kiosk", cmd)
         self.assertNotIn(f"--window-size={self.g.display.width},{self.g.display.height}", cmd)
 
+    def test_viewport_window_height_override_shrinks_managed_window(self):
+        self.g.display.viewport_x = 0
+        self.g.display.viewport_y = 90
+        self.g.display.viewport_width = 960
+        self.g.display.viewport_height = 540
+        ctx = self._make_ctx(browser_raw={
+            "url": "https://example.invalid/game",
+            "binary": "/usr/bin/chromium",
+            "use_viewport": True,
+            "window_height": 440,
+        })
+        cmd = browser.BrowserAdapter(ctx).command()
+        self.assertIn("--window-size=960,440", cmd)
+
+    def test_viewport_window_height_must_fit_viewport(self):
+        self.g.display.viewport_width = 960
+        self.g.display.viewport_height = 540
+        ctx = self._make_ctx(browser_raw={
+            "url": "https://example.invalid/game",
+            "binary": "/usr/bin/chromium",
+            "use_viewport": True,
+            "window_height": 541,
+        })
+        with self.assertRaises(base.AdapterError):
+            browser.BrowserAdapter(ctx).command()
+
+    def test_window_height_requires_viewport_mode(self):
+        ctx = self._make_ctx(browser_raw={
+            "url": "https://example.invalid/game",
+            "binary": "/usr/bin/chromium",
+            "window_height": 440,
+        })
+        with self.assertRaises(base.AdapterError):
+            browser.BrowserAdapter(ctx).command()
+
     def test_viewport_requires_positive_display_viewport(self):
         ctx = self._make_ctx(browser_raw={
             "url": "https://example.invalid/game",
@@ -156,6 +191,23 @@ class TestCommandBuild(BrowserAdapterTestBase):
         observation = browser.BrowserAdapter(ctx).observe()
         self.assertEqual(observation.meta, {
             "browser_window": {"x": 0, "y": 90, "width": 960, "height": 540},
+        })
+
+    def test_viewport_observation_publishes_window_height_override(self):
+        self.g.display.viewport_x = 0
+        self.g.display.viewport_y = 90
+        self.g.display.viewport_width = 960
+        self.g.display.viewport_height = 540
+        xkit = FakeXKit()
+        ctx = self._make_ctx(browser_raw={
+            "url": "https://example.invalid/game",
+            "binary": "/usr/bin/chromium",
+            "use_viewport": True,
+            "window_height": 440,
+        }, xkit=xkit)
+        observation = browser.BrowserAdapter(ctx).observe()
+        self.assertEqual(observation.meta, {
+            "browser_window": {"x": 0, "y": 90, "width": 960, "height": 440},
         })
 
 

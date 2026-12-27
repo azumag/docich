@@ -6,6 +6,8 @@ adapter = "browser"
 [browser]
 url = "https://toire-7684c.web.app/1and2/main.html"
 use_viewport = true
+# HSP shell上端30px + canvas410px だけを表示し、stock shellの出力コンソールをviewport外へ隠す。
+window_height = 440
 window_pattern = "トイレへGO"
 # Xvfb配信環境ではGPU WebGLがblocklistされ真っ白になる。固定URLの自動プレイ用に
 # Chrome公式のsoftware WebGL fallbackだけを有効化する。
