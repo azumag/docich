@@ -195,6 +195,13 @@ def test_quoted_reply_example_is_not_stream_failure_evidence():
     assert len(built) == 1 and built[0].kind == "request"
 
 
+def test_double_quoted_speech_example_is_not_stream_failure_evidence():
+    text = "『返信が来ません』と言うようにプロンプトを更新して"
+    built = ii.reports([row(text, category="comment_advice")],
+                       source="twitch", now=1_800_000_000)
+    assert len(built) == 1 and built[0].kind == "request"
+
+
 def test_quoted_stream_failure_still_wins_over_prompt_update_wording():
     text = "「返信が来ません」状態です。返信プロンプトも更新して"
     built = ii.reports([row(text)], source="twitch", now=1_800_000_000)
