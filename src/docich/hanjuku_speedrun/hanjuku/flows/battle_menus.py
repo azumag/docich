@@ -2857,6 +2857,30 @@ def _note_summon_card_open(cur, card):
     counts[card] = int(counts.get(card) or 0) + 1
 
 
+def _note_summon_card_open_exhausted(mem, cur, card):
+    """Record when one card's bounded summon-menu opens run out (docich#8504).
+
+    An open that never reaches a selection consumes the card's budget of
+    SUMMON_CARD_OPEN_LIMIT; once it is gone the card is silently filtered out
+    of every later candidate list and the audit issue only shows "no card use
+    for 600 s" with no clue which card died how (g1874 9-6 ゼウス).  The count
+    reaches the limit exactly once per card per battle because exhausted cards
+    leave the candidate pool, so this fires at most one record per card.
+    """
+    if not isinstance(cur, dict) or not isinstance(card, str) or not card:
+        return
+    counts = cur.get('summon_card_open_counts')
+    if not isinstance(counts, dict):
+        return
+    if int(counts.get(card) or 0) != SUMMON_CARD_OPEN_LIMIT:
+        return
+    _record(mem, 'summon_card_open_exhausted',
+            card=card,
+            observed_metric={'opens': SUMMON_CARD_OPEN_LIMIT,
+                             'enemy': cur.get('enemy') if isinstance(cur, dict) else None},
+            reason='切り札の開封が選択へ届かないまま上限に達したため、この戦闘では以後この札を試さない')
+
+
 def _clear_summon_card_open_count(cur, card):
     """A reached selection proves the open did not fail before the list."""
     if not isinstance(cur, dict) or not isinstance(card, str) or not card:
@@ -4446,6 +4470,7 @@ def _next_card_on_open_list(mem, cur, names) -> bool:
                                 'enemy_hp_at_open': cur.get('enemy_hp')}, source='summon_menu')
     cur['summon_card_opens'] = int(cur.get('summon_card_opens') or 0) + 1
     _note_summon_card_open(cur, card)
+    _note_summon_card_open_exhausted(mem, cur, card)
     return True
 
 
@@ -5970,6 +5995,7 @@ def _open_summon_card_list(mem, battle, cards_left, resume):
     if not reconcile:
         battle['summon_card_opens'] = int(battle.get('summon_card_opens') or 0) + 1
     _note_summon_card_open(battle, card)
+    _note_summon_card_open_exhausted(mem, battle, card)
     battle.pop('summon_card_resume', None)
     _record(mem, 'battle_summon_card_open', **_battle_labels(battle),
             card=card,
