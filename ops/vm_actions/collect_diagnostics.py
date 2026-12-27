@@ -404,6 +404,18 @@ AI_COMPONENTS = (
     "improvement",
     "other",
 )
+AI_FAILURE_CAUSES = (
+    "rate_limit",
+    "timeout",
+    "auth_policy",
+    "provider_server",
+    "model_unavailable",
+    "invalid_output",
+    "other",
+)
+AI_TIMEOUT_BUCKETS = ("exact_20s", "other_known", "unknown")
+AI_TIMEOUT_ORIGINS = ("local_budget", "upstream_or_cli", "unknown")
+AI_BACKEND_FAMILIES = ("local", "codex", "opencode", "vercel", "amd", "other")
 TMP_SO_ROOT = Path("/tmp")
 TMP_SO_PATTERNS = (
     re.compile(r"^\..+-00000000\.so\Z"),
@@ -7625,6 +7637,146 @@ def _ai_component_bucket(label):
     return "other"
 
 
+def _ai_failure_cause(event):
+    """Map one already-redacted recent failure event to a fixed enum."""
+    if not isinstance(event, dict) or event.get("event") != "fail":
+        return None
+    rc = str(event.get("rc") or "").lower()
+    preview = str(event.get("error_preview") or "").lower()
+    text = f"{rc} {preview}"
+    if rc == RATE_LIMIT_RC or re.search(r"\b429\b|rate[ _-]?limit|quota", text):
+        return "rate_limit"
+    if re.search(r"timed? out|timeout|deadline exceeded", text):
+        return "timeout"
+    if re.search(r"\b401\b|\b403\b|unauthori[sz]ed|forbidden|permission denied|restricted.?model", text):
+        return "auth_policy"
+    if re.search(r"\b50[0-4]\b|server error|internal server|bad gateway|service unavailable|gateway timeout", text):
+        return "provider_server"
+    if re.search(r"\b404\b|model not found|unknown model|model unavailable|model is not available", text):
+        return "model_unavailable"
+    if re.search(r"validation|validator|empty output|output empty|too short|provider error text|invalid output", text):
+        return "invalid_output"
+    return "other"
+
+
+def _ai_timeout_bucket(event):
+    if not isinstance(event, dict) or event.get("event") != "fail":
+        return None
+    preview = str(event.get("error_preview") or "").lower()
+    match = re.search(r"(?:timeout|timed? out)\s+(?:after\s+)?(\d{1,4})\s*(?:s|sec(?:ond)?s?)\b", preview)
+    if not match:
+        return "unknown"
+    try:
+        seconds = int(match.group(1))
+    except (TypeError, ValueError):
+        return "unknown"
+    return "exact_20s" if seconds == 20 else "other_known"
+
+
+def _ai_timeout_origin(event):
+    if not isinstance(event, dict) or event.get("event") != "fail":
+        return None
+    preview = str(event.get("error_preview") or "").strip().lower()
+    if re.match(r"^timeout\s+after\s+\d{1,4}\s*(?:s|sec(?:ond)?s?)\b", preview):
+        return "local_budget"
+    if preview and re.search(r"timed? out|timeout|deadline exceeded", preview):
+        return "upstream_or_cli"
+    return "unknown"
+
+
+def _ai_backend_family(event):
+    if not isinstance(event, dict):
+        return "other"
+    provider = str(event.get("provider") or "").strip().lower()
+    if provider == "local":
+        return "local"
+    if provider == "codex":
+        return "codex"
+    if provider in {"opencode", "opencode-go"}:
+        return "opencode"
+    if provider == "vercel":
+        return "vercel"
+    if provider == "amd":
+        return "amd"
+    return "other"
+
+
+def _fixed_nonzero_counts(counter, keys):
+    return {key: counter[key] for key in keys if counter[key] > 0}
+
+
+def _recent_failure_summary(events):
+    """Precompute fixed failure attribution before the JSON budget drops detail.
+
+    The detailed ``recent_events`` sample is intentionally large and yields
+    early.  This aggregate is computed from the same already-bounded sample and
+    contains only fixed enum counts, so the public alert can still distinguish
+    provider/server/auth/timeout/invalid-output failures after that reduction.
+    It is omitted entirely in quiet windows so healthy diagnostics do not pay
+    a fixed byte cost.  The classifier mirrors summarize_runtime.py deliberately:
+    the production diagnostics projection carries this collector as a
+    self-contained VM-side unit, while the summarizer runs later on the Actions
+    runner.
+    """
+    causes = {key: 0 for key in AI_FAILURE_CAUSES}
+    components = {key: 0 for key in AI_COMPONENTS}
+    backends = {key: 0 for key in AI_BACKEND_FAMILIES}
+    distinct_agents = {key: set() for key in AI_BACKEND_FAMILIES}
+    timeout_buckets = {key: 0 for key in AI_TIMEOUT_BUCKETS}
+    timeout_origins = {key: 0 for key in AI_TIMEOUT_ORIGINS}
+    timeout_backends = {key: 0 for key in AI_BACKEND_FAMILIES}
+    timeout_components = {
+        bucket: {component: 0 for component in AI_COMPONENTS}
+        for bucket in AI_TIMEOUT_BUCKETS
+    }
+    sampled = 0
+    for event in events if isinstance(events, list) else []:
+        cause = _ai_failure_cause(event)
+        if cause is None:
+            continue
+        sampled += 1
+        component = _ai_component_bucket(event.get("component"))
+        causes[cause] += 1
+        components[component] += 1
+        if cause == "rate_limit":
+            backend = _ai_backend_family(event)
+            backends[backend] += 1
+            provider = str(event.get("provider") or "").strip().lower()
+            model = str(event.get("model") or "").strip().lower()
+            if provider or model:
+                distinct_agents[backend].add((provider, model))
+        if cause == "timeout":
+            bucket = _ai_timeout_bucket(event)
+            timeout_buckets[bucket] += 1
+            timeout_components[bucket][component] += 1
+            if bucket == "exact_20s":
+                timeout_origins[_ai_timeout_origin(event)] += 1
+                timeout_backends[_ai_backend_family(event)] += 1
+    if sampled == 0:
+        return None
+    timeout_component_counts = {}
+    for bucket in AI_TIMEOUT_BUCKETS:
+        counts = _fixed_nonzero_counts(timeout_components[bucket], AI_COMPONENTS)
+        if counts:
+            timeout_component_counts[bucket] = counts
+    return {
+        "schema": 1,
+        "sampled": sampled,
+        "causes": _fixed_nonzero_counts(causes, AI_FAILURE_CAUSES),
+        "components": _fixed_nonzero_counts(components, AI_COMPONENTS),
+        "rate_limit_backends": _fixed_nonzero_counts(backends, AI_BACKEND_FAMILIES),
+        "rate_limit_backend_distinct_agents": {
+            key: len(distinct_agents[key])
+            for key in AI_BACKEND_FAMILIES
+            if distinct_agents[key]
+        },
+        "timeout_buckets": _fixed_nonzero_counts(timeout_buckets, AI_TIMEOUT_BUCKETS),
+        "timeout_exact_20s_origins": _fixed_nonzero_counts(timeout_origins, AI_TIMEOUT_ORIGINS),
+        "timeout_exact_20s_backends": _fixed_nonzero_counts(timeout_backends, AI_BACKEND_FAMILIES),
+        "timeout_components": timeout_component_counts,
+    }
+
+
 RADIO_CORRELATION_EVENT_KINDS = frozenset({
     "attempt", "ok", "fail", "winner", "all_failed",
     "queue_acquired", "queue_giveup", "queue_giveup_detail", "gate_giveup",
@@ -8197,6 +8349,7 @@ def _collect_ai(soren, now):
             item["error_preview"] = _redact_text(error)
         recent.append(item)
     recent = recent[-MAX_RECENT_EVENTS:]
+    recent_failure_summary = _recent_failure_summary(recent)
     fallback_ok = 0
     for entry in by_label.values():
         if entry["fail"] > 0 and entry["winner"] > 0 and len(entry["agents"]) > 1:
@@ -8261,6 +8414,8 @@ def _collect_ai(soren, now):
         "malformed_lines": malformed,
         "anomalous_components": anomalous,
         "recent_events": recent,
+        **({"recent_failure_summary": recent_failure_summary}
+           if recent_failure_summary is not None else {}),
     }
 
 
@@ -24184,6 +24339,58 @@ def _hard_radio_generation_correlation(value):
     return out or None
 
 
+def _hard_recent_failure_summary(value):
+    """Validate/copy only the fixed recent-failure aggregate for hard stubs."""
+    if not isinstance(value, dict) or value.get("schema") != 1:
+        return None
+    allowed_keys = {
+        "schema", "sampled", "causes", "components",
+        "rate_limit_backends", "rate_limit_backend_distinct_agents",
+        "timeout_buckets", "timeout_exact_20s_origins",
+        "timeout_exact_20s_backends", "timeout_components",
+    }
+    if not set(value).issubset(allowed_keys):
+        return None
+    sampled = value.get("sampled")
+    if type(sampled) is not int or sampled < 0:
+        return None
+
+    def counts(mapping, allowed):
+        if not isinstance(mapping, dict) or not set(mapping).issubset(set(allowed)):
+            return None
+        out = {}
+        for key, count in mapping.items():
+            if type(count) is not int or count < 0:
+                return None
+            out[key] = count
+        return out
+
+    out = {"schema": 1, "sampled": sampled}
+    for key, allowed in (
+        ("causes", AI_FAILURE_CAUSES),
+        ("components", AI_COMPONENTS),
+        ("rate_limit_backends", AI_BACKEND_FAMILIES),
+        ("rate_limit_backend_distinct_agents", AI_BACKEND_FAMILIES),
+        ("timeout_buckets", AI_TIMEOUT_BUCKETS),
+        ("timeout_exact_20s_origins", AI_TIMEOUT_ORIGINS),
+        ("timeout_exact_20s_backends", AI_BACKEND_FAMILIES),
+    ):
+        entry = counts(value.get(key, {}), allowed)
+        if entry is None:
+            return None
+        out[key] = entry
+    nested = value.get("timeout_components", {})
+    if not isinstance(nested, dict) or not set(nested).issubset(set(AI_TIMEOUT_BUCKETS)):
+        return None
+    out["timeout_components"] = {}
+    for bucket, mapping in nested.items():
+        entry = counts(mapping, AI_COMPONENTS)
+        if entry is None:
+            return None
+        out["timeout_components"][bucket] = entry
+    return out
+
+
 def _section_omission_stub(key, value):
     """Marker that replaces a whole dropped section at the hard ceiling.
 
@@ -24310,6 +24517,10 @@ def _section_omission_stub(key, value):
                 stub[keep] = entry
         if value.get("recent_events_omitted") is True:
             stub["recent_events_omitted"] = True
+        recent_failure_summary = _hard_recent_failure_summary(
+            value.get("recent_failure_summary"))
+        if recent_failure_summary is not None:
+            stub["recent_failure_summary"] = recent_failure_summary
         radio_correlation = _hard_radio_generation_correlation(
             value.get("radio_generation_correlation"))
         if radio_correlation is not None:

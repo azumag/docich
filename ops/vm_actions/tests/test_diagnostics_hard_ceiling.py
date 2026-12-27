@@ -147,6 +147,18 @@ class HardCeilingTests(unittest.TestCase):
             "all_failed_components": all_failed,
             "queue_giveup_components": queue_giveups,
             "budget_exhausted_components": budget_exhausted,
+            "recent_failure_summary": {
+                "schema": 1,
+                "sampled": 2,
+                "causes": {"provider_server": 2},
+                "components": {"radio_main": 2},
+                "rate_limit_backends": {},
+                "rate_limit_backend_distinct_agents": {},
+                "timeout_buckets": {},
+                "timeout_exact_20s_origins": {},
+                "timeout_exact_20s_backends": {},
+                "timeout_components": {},
+            },
             "radio_generation_correlation": {
                 "window_sec": 900,
                 "window_scoped": True,
@@ -203,6 +215,9 @@ class HardCeilingTests(unittest.TestCase):
         self.assertNotIn("ended_at", correlation["improvement_overlap"])
         self.assertEqual(stub["queue_giveup_components"]["comment"], 2)
         self.assertEqual(stub["budget_exhausted_components"]["radio_prepass"], 3)
+        self.assertEqual(stub["recent_failure_summary"]["sampled"], 2)
+        self.assertEqual(stub["recent_failure_summary"]["causes"], {"provider_server": 2})
+        self.assertEqual(stub["recent_failure_summary"]["components"], {"radio_main": 2})
         self.assertNotIn("unreduced_detail", stub)
 
     def test_worker_severity_summary_survives_workers_hard_ceiling_drop(self):
