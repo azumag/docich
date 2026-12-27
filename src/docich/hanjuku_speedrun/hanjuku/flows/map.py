@@ -27,7 +27,7 @@ from docich.hanjuku_speedrun.hanjuku.os_layer.readers import STATUS_NAMES, UNDER
 from docich.hanjuku_speedrun.hanjuku.os_layer.world import CAPTURE_READ_DELAY, NAME, _apply_season_sites, _apply_skull_boss, _apply_world_flags, _hero_castle, _note_attack_successor_capture, _owned, observed_cursor_cell, update_world
 from docich.hanjuku_speedrun.hanjuku.strategy import goals
 from docich.hanjuku_speedrun.hanjuku.strategy.kit import _deploy_cards, _is_boss_order
-from docich.hanjuku_speedrun.hanjuku.strategy.execution import departure_snapshot
+from docich.hanjuku_speedrun.hanjuku.strategy.execution import departure_snapshot, _valid_departure
 from docich.hanjuku_speedrun.hanjuku.state.regions import world as _world, flow, journal, flow as _flow, journal as _journal, sorties as _sorties, plan as _plan_region
 from docich.hanjuku_speedrun.hanjuku.strategy.orders import BOSS_COMPANION_WAIT_TICKS, BOSS_TARGET_CANCEL_LIMIT, SOURCE_MISS_LIMIT, _boss_companion_wait_expired, _broken_hero_order, clear_sortie_launch_priority, drop_retired_step_context, _finish_order, note_failed_local_step, note_roster_probe_failed, _garrison_move, _give_up_source, _launch_probe_matches_live_sortie, _near_goal, _order, _order_for_step, _ready, _recall_goal, _retire_unentered_sortie, _sortie_general, _sortie_resume_arm, _sortie_resume_due, _sortie_resume_outcome, _sortie_resume_reconcile, _sortie_resume_resumed, _sortie_resume_target_unverified, _source, hero_attack_sortie_allowed, SORTIE_PICKER_RESUME_LIMIT, next_order, order_dispatch_starved, parked_boss_steps, active_sortie_floor_dispatch, arm_sortie_launch_priority, active_sortie_launch_priority
 from docich.hanjuku_speedrun.hanjuku.strategy.replan import _off_chart
@@ -3935,6 +3935,23 @@ def target_step(screen: Screen, mem, frame):
                         observed_metric={'rejump_count': rejump_count},
                         reason='戦闘割り込みによるYジャンプのやり直しが上限に達したため、今月のこの注文を諦めて別の計画へ進む')
                 return [pad('b')]
+    confirmed_execution = order.get('_execution_bound') is True
+    if _is_boss_order(order, mem) and not confirmed_execution:
+        raw_context = (_plan_region(mem).get('order_context') or {}).get(order['step'])
+        context = raw_context if isinstance(raw_context, dict) else {}
+        confirmed = context.get('departure_order')
+        if (isinstance(confirmed, dict) and confirmed.get('step') == order['step']
+                and _valid_departure(confirmed, mem)):
+            plan = _plan_region(mem)
+            selected = ((plan.get('sortie_general') or {}).get(order['step'])
+                        or (plan.get('general_override') or {}).get(order['step'], order.get('general')))
+            planned_cards = _deploy_cards(order, mem)
+            if (selected == confirmed.get('general')
+                    and _source(order, mem) == confirmed.get('source')
+                    and all(isinstance(card, str) for card in planned_cards)
+                    and sorted(planned_cards) == sorted(confirmed.get('cards') or ())):
+                order = {**deepcopy(confirmed), '_execution_bound': True}
+                confirmed_execution = True
     locked = _hold_locked_boss(mem, order)
     if locked is not None:
         return locked
@@ -3955,11 +3972,30 @@ def target_step(screen: Screen, mem, frame):
     if _broken_hero_order(order, mem):
         return _cancel_broken_hero_sortie(mem, order)
     if _is_boss_order(order, mem):
-        context = (_plan_region(mem).get('order_context') or {}).get(order['step']) or {}
-        if (not context.get('actual_general')
-                or context.get('actual_general') != _sortie_general(order, mem)
-                or (_plan_region(mem).get('sortie_general') or {}).get(order['step']) != context.get('actual_general')
-                or (context.get('observed_metric') or {}).get('cards') != sorted(_deploy_cards(order, mem))):
+        raw_context = (_plan_region(mem).get('order_context') or {}).get(order['step'])
+        context = raw_context if isinstance(raw_context, dict) else {}
+        observed = context.get('observed_metric')
+        confirmed = context.get('departure_order')
+        invalid = not isinstance(observed, dict) or not context.get('actual_general')
+        if not invalid and confirmed is not None:
+            cards = observed.get('cards')
+            confirmed_cards = confirmed.get('cards') if isinstance(confirmed, dict) else None
+            invalid = (not confirmed_execution
+                       or not isinstance(confirmed, dict)
+                       or confirmed.get('step') != order['step']
+                       or not _valid_departure(confirmed, mem)
+                       or context.get('actual_general') != confirmed.get('general')
+                       or observed.get('general') != confirmed.get('general')
+                       or not isinstance(cards, list)
+                       or not all(isinstance(card, str) for card in cards)
+                       or sorted(cards) != sorted(confirmed_cards or ()))
+        elif not invalid and mem.get('_run_identity') is not None:
+            invalid = True
+        elif not invalid:
+            invalid = (context.get('actual_general') != _sortie_general(order, mem)
+                       or (_plan_region(mem).get('sortie_general') or {}).get(order['step']) != context.get('actual_general')
+                       or observed.get('cards') != sorted(_deploy_cards(order, mem)))
+        if invalid:
             return _hold_deploy(screen, mem, order, 'ボス出撃の選択本人と携行品の確認証拠がないため目標確定を保留')
     request = flow(mem).get('departure_request')
     if isinstance(request, dict):

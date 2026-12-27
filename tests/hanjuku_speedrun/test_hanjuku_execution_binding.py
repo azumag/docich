@@ -143,6 +143,81 @@ def test_foreign_or_corrupt_saved_execution_cannot_fall_back_to_the_hero(change)
     assert not p._tactics(mem, '1-A3')
 
 
+def _boss_target_state(monkeypatch, *, attempt=True):
+    mem = memory()
+    step = '1-B1'
+    mem['active'] = step
+    mem['orders'] = {step: 'pending'}
+    mem['captured'] = sorted(set(chart.CASTLE_NAMES[1]) - {chart.home_castle(1), chart.boss_castle(1)})
+    order = {'step': step, 'general': 'ゼウス', 'source': 'カストーラ', 'target': 'けっかい',
+             'cards': ['クースカン'], 'after': None, 'purpose': 'attack'}
+    frozen = confirm_departure_order(order, mem, 'ゼウス', 'カストーラ', ['クースカン'])
+    assert frozen is not None
+    _plan_region(mem)['chart_plan'] = {'orders': [order]}
+    _plan_region(mem)['order_context'][step] = {
+        'actual_general': 'ゼウス', 'departure_order': frozen,
+        'observed_metric': {'general': 'ゼウス', 'cards': ['クースカン']}}
+    _plan_region(mem)['sortie_general'] = {step: 'ゼウス'}
+    mem['kit_spent'] = {step: ['クースカン']}
+    if attempt:
+        _flow(mem)['sortie_attempt'] = {'step': step, 'target_seen': False, 'confirmation_tick': mem['tick']}
+    monkeypatch.setattr(p, 'nav_step', lambda *args, **kwargs: 'arrived')
+    monkeypatch.setattr(p, '_target_roof_under_marker', lambda *args: True)
+    monkeypatch.setattr(p, '_want_y_jump', lambda *args: False)
+    mem['cursor'] = list(chart.castles(1)['けっかい'])
+    return mem, step
+
+
+def test_boss_target_uses_frozen_confirmation_not_prior_wave_spends(monkeypatch):
+    mem, step = _boss_target_state(monkeypatch)
+    assert p.target_step(Screen([], None, '', kind='map_target'), mem, None) == [p.pad('a')]
+    assert not any(r.get('decision') == 'situation_held'
+                   and '確認証拠がないため目標確定' in (r.get('reason') or '')
+                   for r in mem.get('_records') or [])
+
+
+def test_boss_target_accepts_valid_frozen_confirmation_after_hotload(monkeypatch):
+    mem, step = _boss_target_state(monkeypatch, attempt=False)
+    assert p.target_step(Screen([], None, '', kind='map_target'), mem, None) == [p.pad('a')]
+    request = _flow(mem).get('departure_request') or {}
+    assert request['context']['general'] == 'ゼウス'
+    assert request['snapshot']['general'] == 'ゼウス'
+    assert request['snapshot']['source'] == 'カストーラ'
+
+
+def test_boss_target_does_not_use_frozen_confirmation_after_replan(monkeypatch):
+    mem, step = _boss_target_state(monkeypatch, attempt=False)
+    plan = _plan_region(mem)
+    plan['sortie_general'].pop(step, None)
+    plan['general_override'][step] = 'ヴィーナス'
+    plan.setdefault('source_override', {})[step] = 'ゴーメン'
+    plan['card_override'] = {step: ['イッテツーン']}
+    assert p.target_step(Screen([], None, '', kind='map_target'), mem, None) == []
+    assert mem['_records'][-1]['decision'] == 'situation_held'
+    assert '確認証拠がないため目標確定' in mem['_records'][-1]['reason']
+
+
+@pytest.mark.parametrize('mode', ['missing', 'empty', 'corrupt', 'foreign', 'wrong_step'])
+def test_boss_target_holds_when_scoped_confirmation_is_not_valid(monkeypatch, mode):
+    mem, step = _boss_target_state(monkeypatch, attempt=False)
+    context = _plan_region(mem)['order_context'][step]
+    if mode == 'missing':
+        context.pop('departure_order')
+    elif mode == 'empty':
+        context['departure_order'] = {}
+    elif mode == 'corrupt':
+        context['departure_order'] = 'corrupt'
+    elif mode == 'foreign':
+        context['departure_order']['departure_binding']['chapter'] = 2
+    else:
+        wrong_step = deepcopy(context['departure_order'])
+        wrong_step['step'] = wrong_step['departure_binding']['step'] = '1-A3'
+        context['departure_order'] = wrong_step
+    assert p.target_step(Screen([], None, '', kind='map_target'), mem, None) == []
+    assert mem['_records'][-1]['decision'] == 'situation_held'
+    assert '確認証拠がないため目標確定' in mem['_records'][-1]['reason']
+
+
 def test_spent_copies_and_actual_kit_are_not_replaced_by_later_card_plans():
     mem = memory(); confirm(mem); interrupt(mem); mutate_plan(mem)
     mem['kit_spent'] = {'1-A3': ['クースカン']}
