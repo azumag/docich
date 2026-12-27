@@ -13313,6 +13313,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2454-speedrun-event-audition-owner",
             "hanjuku-chart-v2455-speedrun-castle-jump-menu-interrupt",
             "hanjuku-chart-v2456-speedrun-order-dispatch-active",
+            "hanjuku-chart-v2457-speedrun-arrival-probe-recheck",
             "hanjuku-chart-v2176-recall-arrival-read",
             "hanjuku-chart-v2175-zero-power-skills",
             "hanjuku-chart-v2159-dark-eggman-melee",

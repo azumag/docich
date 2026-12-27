@@ -5740,6 +5740,13 @@ def _mechanical_step(order, used, mem=None):
                 read_tick = (_world(mem).get('garrison_tick') or {}).get(order.get('source'))
                 stamp = read_tick if type(read_tick) is int else 0
             key += ':' + str(stamp)
+            # The same dispatch can need a second read: an early roster opened
+            # while the march was still inside its busy window proves nothing
+            # about arrival. Once that read happens, the next probe is a new
+            # check even though the newest dispatch tick is unchanged.
+            read_tick = (mem.get('route_probe_read_tick') or {}).get(order.get('source'))
+            if type(read_tick) is int:
+                key += ':after' + str(read_tick)
     if (mem is not None and chart.is_boss_castle(order.get('target'))
             and _boss_wave_in_flight(mem, order.get('target')) >= 1):
         # 章末のボスは行軍中でも次の隊を出す（owner 2026-11-04）。同じ出撃元と
