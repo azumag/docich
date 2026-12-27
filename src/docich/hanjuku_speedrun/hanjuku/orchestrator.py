@@ -3076,6 +3076,8 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
         duel_guard_hold = (actions == []
                            and (mem.get('duel_guard') or {}).get('held') is True)
     if actions is None:
+        actions = month_flow.event_audition_step(screen, mem, phase)
+    if actions is None:
         actions = month_flow.army_count_pending_step(screen, mem)
     if actions is None and event_confirmation:
         # Owner (2026-10-06): trade refusal, the goninja cash floor and the
