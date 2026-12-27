@@ -565,6 +565,7 @@ KEY_OWNERSHIP = {
     'month_sorties': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 当月の敵城向け出撃成立数(#4642の月一出撃床)
     'sortie_floor_dispatch': {'region': FLOW, 'lifetime': 'procedure', 'migrated': False},  # 月次床で譲られた現観測だけの出撃優先ラッチ(#5812)
     'month_sub': {'region': FLOW, 'lifetime': 'chapter', 'migrated': True},  # 月サブ状態
+    'event_audition': {'region': FLOW, 'lifetime': 'chapter', 'migrated': True},  # 月イチ将軍オーディション手順状態
     'month_sub_popped': {'region': FLOW, 'lifetime': 'chapter', 'migrated': True},  # 月サブをpopした観測tick(docich#6242)
     'month_text_advance': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 月テキスト送り手順状態
     'month_blind_nav': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 月メニュー盲操作の試行回数

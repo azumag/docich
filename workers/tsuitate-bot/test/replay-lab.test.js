@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { test } from "node:test";
-import { mkdtemp, readFile } from "node:fs/promises";
+import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   STANDARD_START,
   archiveGame,
@@ -252,4 +254,53 @@ test("archiveGame writes one verified record and refuses a conflicting game", as
     /review_moves_mismatch/);
   await assert.rejects(() => archiveGame({ state: { ...state, beta_game_id: "other" }, review,
     publicPayload: payload, outDir: directory }), /game_id_mismatch/);
+});
+
+test("--compare evaluates the comparison brain with its own LINEAR_PROFILE", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "replay-lab-compare-profile-"));
+  const replayPath = join(directory, "replay.json");
+  const basePath = join(directory, "base.mjs");
+  const candidatePath = join(directory, "candidate.mjs");
+  const sameProfilePath = join(directory, "same-profile.mjs");
+  await writeFile(replayPath, JSON.stringify({
+    gameId: "fixture-game",
+    color: "sente",
+    moves: MOVES_A.map(([usi, by]) => ({ usi, by })),
+    foulAttempts: [],
+    finalSfen: FINAL_A,
+  }));
+  const profile = (exploration) => `export const LINEAR_PROFILE = Object.freeze({
+  schemaVersion: 1, id: "fixture", policy: "linear-v1",
+  weights: Object.freeze({ advance: 1, centrality: 0, promotion: 0, drop: 0, kingMove: 0, distance: 0, repeat: 0 }),
+  exploration: ${exploration},
+});\n`;
+  await writeFile(basePath, `${profile(0.02)}
+export const BRAIN_VERSION = "fixture-base";
+export function chooseMove() { return { usi: "5g5f" }; }
+`);
+  await writeFile(candidatePath, `${profile(0)}
+export const BRAIN_VERSION = "fixture-candidate";
+export function chooseMove(_observation, options = {}) {
+  if (options.profile?.exploration === 0.02 && !options.forbiddenMoves?.includes("2h2b")) return { usi: "2h2b" };
+  return { usi: "5g5f" };
+}
+`);
+  await writeFile(sameProfilePath, `${profile(0.02)}
+export const BRAIN_VERSION = "fixture-same-profile";
+export function chooseMove() { return { usi: "5g5f" }; }
+`);
+  const labPath = fileURLToPath(new URL("../scripts/replay-lab.mjs", import.meta.url));
+  const run = (comparePath) => JSON.parse(execFileSync(process.execPath, [
+    labPath, "--replay", replayPath, "--brain", basePath, "--compare", comparePath,
+  ], { encoding: "utf8" }));
+
+  const [different] = run(candidatePath);
+  assert.equal(different.base.fouls, 0);
+  assert.equal(different.compare.fouls, 0, "exploration=0 must not be replaced by the base profile's 0.02");
+  assert.equal(different.compare.details.every((detail) => detail.attempts === 1), true);
+
+  const [same] = run(sameProfilePath);
+  for (const key of ["fouls", "capturedValue", "accepted"]) {
+    assert.equal(same.compare[key], same.base[key], `same-profile comparison keeps ${key} unchanged`);
+  }
 });

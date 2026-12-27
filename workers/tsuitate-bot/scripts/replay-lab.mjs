@@ -676,17 +676,19 @@ async function main(argv) {
   const brain = await loadBrain(args.brain);
   const other = args.compare ? await loadBrain(args.compare) : null;
   if (!brain.chooseMove || !brain.LINEAR_PROFILE) throw new Error("brain_module_missing_exports");
+  if (other && (!other.chooseMove || !other.LINEAR_PROFILE)) throw new Error("compare_brain_module_missing_exports");
   const output = [];
   for (const file of args.replays) {
     const payload = JSON.parse(await readFile(file, "utf8"));
     const replayData = normalizeReplay(payload);
     const positions = replay(replayData.moves, replayData.finalSfen);
     const color = args.color ?? payload.color ?? "sente";
-    const profile = payload.profile ?? brain.LINEAR_PROFILE;
-    const base = evaluateReplay({ ...replayData, positions, color, brain, profile, gameId: replayData.gameId });
+    const baseProfile = payload.profile ?? brain.LINEAR_PROFILE;
+    const base = evaluateReplay({ ...replayData, positions, color, brain, profile: baseProfile, gameId: replayData.gameId });
     const row = { file, gameId: replayData.gameId, result: replayData.result, base };
     if (other) {
-      row.compare = evaluateReplay({ ...replayData, positions, color, brain: other, profile, gameId: replayData.gameId });
+      const compareProfile = payload.profile ?? other.LINEAR_PROFILE;
+      row.compare = evaluateReplay({ ...replayData, positions, color, brain: other, profile: compareProfile, gameId: replayData.gameId });
       row.delta = { fouls: row.compare.fouls - base.fouls,
         capturedValue: row.compare.capturedValue - base.capturedValue,
         accepted: row.compare.accepted - base.accepted };

@@ -54,6 +54,23 @@ class WorkerStateSummaryTests(unittest.TestCase):
         self.assertIn("required_down_chat=0", summary)
         self.assertNotIn("radio_worker", summary)
 
+    def test_unregistered_fixed_counts_survive_workers_section_omission(self):
+        data = {
+            "workers": {"status": "output_omitted", "reason": "hard_ceiling"},
+            "worker_severity_summary": {
+                "unregistered_flags": {"alive": 1, "stale": 0, "paused": 1},
+                "unregistered_health": {"alive": 1, "paused": 1, "stale_only": 0, "unknown": 0},
+            },
+        }
+        summary = self.mod.summarize_worker_state(data)
+        self.assertIn("unregistered_alive=1", summary)
+        self.assertIn("unregistered_paused=1", summary)
+        self.assertIn("unregistered_stale=0", summary)
+        self.assertIn("unregistered_stale_only=0", summary)
+        self.assertIn("unregistered_unknown=0", summary)
+        self.assertIn("unregistered_alive_category_other=1", summary)
+        self.assertIn("unregistered_paused_category_other=1", summary)
+
     def test_required_down_ignores_optional_and_unknown_names(self):
         data = {
             "workers": {
