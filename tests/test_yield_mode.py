@@ -85,7 +85,7 @@ class TestDefaultOverlayAllowlist(unittest.TestCase):
             row["id"] for row in self.rows
             if row["adapter"] in OVERLAY_VISIBLE_ADAPTERS
         }
-        self.assertEqual(overlay, {"text-game", "nethack", "hanjuku-hero",
+        self.assertEqual(overlay, {"text-game", "toire-go", "nethack", "hanjuku-hero",
                                    "hanjuku-speedrun", "meriken"})
         reserved = {
             row["id"] for row in self.rows

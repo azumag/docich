@@ -79,6 +79,15 @@ class TestParseActionTypes(unittest.TestCase):
         self.assertEqual(a.type, "tap_seq")
         self.assertEqual((a.buttons, a.hold_ms, a.gap_ms, a.count), (["a"], 50, 40, 30))
 
+    def test_tap_seq_browser_keys_variant(self):
+        a = actions.parse_actions({"type": "tap_seq", "keys": ["space", "Shift_L"],
+                                   "hold_ms": 30, "gap_ms": 20, "count": 12})[0]
+        self.assertEqual((a.buttons, a.keys), ([], ["space", "Shift_L"]))
+        with self.assertRaises(actions.ActionError):
+            actions.parse_actions({"type": "tap_seq", "buttons": ["a"], "keys": ["space"]})
+        with self.assertRaises(actions.ActionError):
+            actions.parse_actions({"type": "tap_seq", "keys": []})
+
     def test_tap_seq_defaults_and_invalid_values(self):
         a = actions.parse_actions({"type": "tap_seq", "buttons": ["a"]})[0]
         self.assertEqual((a.hold_ms, a.gap_ms, a.count), (actions.DEFAULT_HOLD_MS, 0, 1))

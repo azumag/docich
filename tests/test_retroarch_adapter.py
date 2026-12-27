@@ -396,6 +396,13 @@ class TestAct(RetroArchTestBase):
         self.assertFalse(any(c[0] == "focus" for c in xkit.calls))
         self.assertTrue(any(c[0] == "tap" for c in xkit.calls))
 
+    def test_browser_key_tap_seq_fails_closed(self):
+        ctx = self._make_ctx(retroarch_raw={"rom": "games/roms/hanjuku-hero.sfc",
+                                            "core": str(self.core_path)})
+        adapter = retroarch.RetroArchAdapter(ctx)
+        with self.assertRaises(base.AdapterError):
+            adapter.act(Action(type="tap_seq", keys=["space"], hold_ms=50, gap_ms=40, count=2))
+
     def test_tap_seq_action_batches_taps_in_one_adapter_call(self):
         xkit = FakeXKit()
         ctx = self._make_ctx(retroarch_raw={"rom": "games/roms/hanjuku-hero.sfc",

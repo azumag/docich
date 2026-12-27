@@ -129,7 +129,7 @@ def test_tick_activates_yield_before_dispatching_allowlisted_corner(setup, tmp_p
 def test_flat_live_catalog_and_financial_boundary():
     g = load_global(ROOT, ROOT / "config/docich.soren-live.toml")
     catalog = load_catalog(g)
-    assert {c.id for c in catalog} == {"text-game",
+    assert {c.id for c in catalog} == {"toire-go", "text-game",
                                      "nethack", "hanjuku-hero", "hanjuku-speedrun", "paper", "meriken",
                                      "weather", "tsuitate",
                                      "yosou-oh", "doushi-card", "puyo-corner", "mystery",
@@ -204,7 +204,8 @@ def test_production_profile_marks_common_rotation_enabled_with_auto_tsuitate():
     # 2026-12-19 オーナー指示: 10個の newcorner 行を1つの見聞コーナー親枠へ統合 → 19本。
     # 2026-12-19: chart-659 廃止（paper コーナーと重複）→ 18本。
     # 2026-12-23: 連続視聴ランキング追加 → 19本。
-    assert len(catalog) == 19
+    # 2026-12-27: トイレへGO追加 → 20本。
+    assert len(catalog) == 20
     # 2026-12-19 オーナー指示: 連鎖パズル対戦は設計やり直しまで停止する。
     puyo = next(c for c in catalog if c.id == "puyo-corner")
     assert not puyo.enabled and puyo.manual_only and puyo.audio_enabled
@@ -435,8 +436,8 @@ def test_real_adapters_derive_live_eligible_count(tmp_path, monkeypatch):
     # 2026-12-19 オーナー指示: trpg/research/ai-civ は自動抽選対象、
     # 連鎖パズル対戦は設計やり直しまで停止。
     # 2026-12-23: hanjuku-speedrun を自動抽選へ追加。
-    assert len(eligible) == 15
-    assert {"hanjuku-speedrun", "paper", "meriken", "text-game", "nethack", "tsuitate",
+    assert len(eligible) == 16
+    assert {"toire-go", "hanjuku-speedrun", "paper", "meriken", "text-game", "nethack", "tsuitate",
             "yosou-oh", "doushi-card", "mystery", "communist-law-simulator",
             "watch-streak"} <= set(eligible)
     assert excluded == {
@@ -452,7 +453,7 @@ def test_real_adapters_derive_live_eligible_count(tmp_path, monkeypatch):
         "state": "playing", "readyForNextRun": False,
     })
     eligible, excluded = manager._eligible()
-    assert len(eligible) == 14 and "tsuitate" not in eligible
+    assert len(eligible) == 15 and "tsuitate" not in eligible
     assert excluded == {"tsuitate": "adapter-unavailable",
                         # docich#5584/#1716/#1717/#1707: flag OFF keeps the new corner rows
                         # adapter-unavailable (see the first assertion above).
