@@ -5820,3 +5820,54 @@ def test_unclassified_camp_render_shows_kind_and_text(runtime_dir):
     rendered = audit.render(record)
     assert 'kind `unknown`' in rendered
     assert 'ドーム内の未測文言' in rendered
+
+
+def test_silence_visuals_are_rendered_in_the_issue_table(runtime_dir):
+    # docich#8514-class: an input-silence snapshot on an unknown screen must
+    # carry the frame evidence into the issue so a dark transition and an
+    # unrecognized lit screen are told apart without VM frame access.
+    _run_boss(runtime_dir)
+    records = audit.load_incidents(runtime_dir)
+    assert len(records) == 1
+    record = records[0]
+    before = record.setdefault('decisions', {}).setdefault('before', [])
+    before.append({
+        'at': 1000.0, 'decision': 'input_silence_owner_snapshot',
+        'reason': '連続する無入力観測が閾値を超えたため、bounded wait のどの owner が待ちを所有しているかを記録する',
+        'observed_metric': {'dark25': 0.97, 'lit150': 0.0, 'frame_sha256_12': 'ab12cd34ef56'},
+    })
+    text = audit.render(record)
+    assert 'dark=0.97' in text
+    assert 'lit=0.0' in text
+    assert 'frame=ab12cd34ef56' in text
+
+
+def test_silence_visual_compact_unit():
+    row = {'decision': 'input_silence_owner_snapshot', 'reason': 'r',
+           'observed_metric': {'dark25': 0.12, 'lit150': 0.44, 'frame_sha256_12': 'ab12cd34ef56'}}
+    text = audit._reason_with_metric(row)
+    assert 'visual<' in text and 'dark=0.12' in text and 'lit=0.44' in text
+    # 他の決定種や視覚指標なしのスナップショットは従来どおり
+    other = {'decision': 'input_silence_owner_snapshot', 'reason': 'r',
+             'observed_metric': {'threshold': 60}}
+    assert audit._reason_with_metric(other) == 'r'
+    unrelated = {'decision': 'no_input_fallback', 'reason': 'r',
+                 'observed_metric': {'dark25': 0.9}}
+    assert audit._reason_with_metric(unrelated) == 'r'
+    # 範囲外の値は落とす
+    dirty = {'decision': 'input_silence_owner_snapshot', 'reason': 'r',
+             'observed_metric': {'dark25': 1.5, 'lit150': -1, 'frame_sha256_12': 'not-hex!'}}
+    assert audit._reason_with_metric(dirty) == 'r'
+
+
+def test_bounded_conversion_preserves_silence_visuals():
+    rows = [{'at': 1.0, 'decision': 'input_silence_owner_snapshot',
+             'reason': 'r',
+             'observed_metric': {'dark25': 0.5, 'lit150': 0.1,
+                                 'frame_sha256_12': 'ab12cd34ef56',
+                                 'owners': {'battle': True}, 'threshold': 60}}]
+    out = audit._decision_rows(rows, 10)
+    assert len(out) == 1
+    metric = out[0].get('observed_metric')
+    assert metric == {'dark25': 0.5, 'lit150': 0.1, 'frame_sha256_12': 'ab12cd34ef56'}
+    assert 'owners' not in (metric or {})

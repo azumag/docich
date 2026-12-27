@@ -87,3 +87,51 @@ def test_no_wall_clock_in_state():
     metric = _records(mem)[0]['observed_metric']
     assert 'silence_seconds' not in metric
     assert '_input_silence_since' not in mem
+
+
+class _FakeFrame:
+    def __init__(self, dark=0.9, lit=0.0):
+        self._dark = dark
+        self._lit = lit
+
+    def fraction(self, region, pred):
+        # dark predicate: max<25; lit predicate: min>150 — cheat by arity
+        try:
+            pred(0, 0, 0)
+            dark_hit = pred(10, 10, 10)
+        except Exception:
+            dark_hit = False
+        if dark_hit:
+            return self._dark
+        return self._lit
+
+    def digest(self):
+        return 'ab12cd34ef56'
+
+
+def test_unknown_screen_silence_carries_frame_visuals():
+    mem = _mem()
+    frame = _FakeFrame(dark=0.97, lit=0.0)
+    for _ in range(60):
+        _note_input_silence(mem, 'unknown', 'transition', [], 30, frame)
+    metric = _records(mem)[0]['observed_metric']
+    assert metric['dark25'] == 0.97
+    assert metric['lit150'] == 0.0
+    assert metric['frame_sha256_12'] == 'ab12cd34ef56'
+
+
+def test_recognized_screen_silence_skips_visuals():
+    mem = _mem()
+    frame = _FakeFrame()
+    for _ in range(60):
+        _note_input_silence(mem, 'map', 'field', [], 0, frame)
+    metric = _records(mem)[0]['observed_metric']
+    assert 'dark25' not in metric
+    assert 'frame_sha256_12' not in metric
+
+
+def test_missing_frame_is_tolerated():
+    mem = _mem()
+    for _ in range(60):
+        _note_input_silence(mem, 'unknown', 'transition', [], 0, None)
+    assert len(_records(mem)) == 1

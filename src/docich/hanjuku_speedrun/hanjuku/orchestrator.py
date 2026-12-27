@@ -123,9 +123,29 @@ def _battle_transition_visuals(frame):
     }
 
 
+def _silence_visuals(frame):
+    """Frame evidence for an input-silence episode on an unknown/transition screen.
+
+    docich#8514: a no-input streak on an ``unknown`` screen is either a dark
+    transition the bot rightly does not touch or a lit screen the recognizer
+    does not know.  Those need opposite fixes (wait longer vs teach the
+    recognizer), and only the frame tells them apart — so the streak snapshot
+    carries the same bounded visual indicators as battle transition frames.
+    ``dark25`` high means a dark transition; a low ``dark25`` with a lit
+    fraction means an unrecognized live screen.  Diagnostic only.
+    """
+    dark = lambda r, g, b: max(r, g, b) < 25
+    lit = lambda r, g, b: min(r, g, b) > 150
+    return {
+        'dark25': round(frame.fraction((0, 0, 256, 224), dark), 3),
+        'lit150': round(frame.fraction((0, 0, 256, 224), lit), 3),
+        'frame_sha256_12': frame.digest()[:12],
+    }
 
 
-def _note_input_silence(mem, kind, phase, actions, streak):
+
+
+def _note_input_silence(mem, kind, phase, actions, streak, frame=None):
     """Snapshot live bounded-wait owners as input silence escalates.
 
     docich#7354: bounded_wait の owner（発射確認・月次・行軍・戦闘等）が活きている間は
@@ -178,6 +198,11 @@ def _note_input_silence(mem, kind, phase, actions, streak):
             'frozen_streak': streak,
             'active_plan': _plan_region(mem).get('active'),
         }
+        if frame is not None and (kind == 'unknown' or phase == 'transition'):
+            try:
+                metric.update(_silence_visuals(frame))
+            except Exception:
+                pass
         decision_log._record(mem, 'input_silence_owner_snapshot', screen=kind, phase=phase,
                 observed_metric=metric,
                 reason='連続する無入力観測が閾値を超えたため、bounded wait のどの owner が待ちを所有しているかを記録する')
@@ -3793,7 +3818,7 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
                        observed_metric={'frozen_observations':streak,'frame_sha256':digest},
                        reason='同一画面で入力0件の観測が上限を超えたため、フェーズ別の既定入力で保留を解消する')
         streak=0
-    _note_input_silence(mem, kind, phase, actions, streak)
+    _note_input_silence(mem, kind, phase, actions, streak, frame)
     updated['no_input_streak']=streak
     updated['no_input_frames']=[hold_key]+[d for d in frozen if d!=hold_key][:1]
     updated['screen_kind']=kind
