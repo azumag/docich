@@ -117,7 +117,9 @@ test('proxy relays WebSocket upgrade and echoes frames', async () => {
       'HTTP/1.1 101 Switching Protocols\r\n'
       + 'Upgrade: websocket\r\n'
       + 'Connection: Upgrade\r\n'
-      + `Sec-WebSocket-Accept: ${accept}\r\n\r\n`,
+      + `Sec-WebSocket-Accept: ${accept}\r\n`
+      + (req.headers['sec-websocket-protocol'] ? `Sec-WebSocket-Protocol: ${req.headers['sec-websocket-protocol']}\r\n` : '')
+      + '\r\n',
     );
     socket.on('data', (buf) => {
       // unmask the client frame and echo it back unmasked
@@ -151,6 +153,7 @@ test('proxy relays WebSocket upgrade and echoes frames', async () => {
     port: await freePort(),
     upstream: `http://127.0.0.1:${upstreamPort}`,
     log: { log() {}, warn() {} },
+    wsHandshakeTimeoutMs: 30,
   });
   const proxyPort = proxy.address().port;
 
@@ -168,7 +171,8 @@ test('proxy relays WebSocket upgrade and echoes frames', async () => {
         + 'Upgrade: websocket\r\n'
         + 'Connection: Upgrade\r\n'
         + `Sec-WebSocket-Key: ${key}\r\n`
-        + 'Sec-WebSocket-Version: 13\r\n\r\n',
+        + 'Sec-WebSocket-Version: 13\r\n'
+        + 'Sec-WebSocket-Protocol: chat\r\n\r\n',
       );
     });
     let data = '';
@@ -184,6 +188,10 @@ test('proxy relays WebSocket upgrade and echoes frames', async () => {
   try {
     assert.match(handshake.data, /^HTTP\/1\.1 101 Switching Protocols/i);
     assert.ok(handshake.data.includes(handshake.expectedAccept));
+    assert.match(handshake.data, /Sec-WebSocket-Protocol: chat\r\n/i);
+
+    // 確立後の長時間 idle は正常なので、ハンドシェイク用 timeout が残っていないことを確認する。
+    await new Promise((resolve) => setTimeout(resolve, 90));
 
     // masked text frame "hello"
     const payload = Buffer.from('hello');
@@ -217,5 +225,225 @@ test('proxy relays WebSocket upgrade and echoes frames', async () => {
     upstream.closeAllConnections?.();
     proxy.close();
     upstream.close();
+  }
+});
+
+function closeServers(...servers) {
+  for (const server of servers) {
+    server.closeAllConnections?.();
+    server.close();
+  }
+}
+
+function requestHttp(port, path, method = 'GET') {
+  return new Promise((resolve, reject) => {
+    const req = http.request(
+      {
+        host: '127.0.0.1',
+        port,
+        path,
+        method,
+        headers: { Connection: 'close' },
+        agent: false,
+      },
+      (res) => {
+        const chunks = [];
+        res.on('data', (c) => chunks.push(c));
+        res.on('end', () => resolve({
+          statusCode: res.statusCode,
+          headers: res.headers,
+          body: Buffer.concat(chunks).toString('utf8'),
+        }));
+      },
+    );
+    req.on('error', reject);
+    req.end();
+  });
+}
+
+function connectWebSocketish(port, path = '/ws') {
+  const sock = net.connect(port, '127.0.0.1');
+  sock.on('connect', () => {
+    sock.write(
+      `GET ${path} HTTP/1.1\r\n`
+      + `Host: 127.0.0.1:${port}\r\n`
+      + 'Upgrade: websocket\r\n'
+      + 'Connection: Upgrade\r\n'
+      + `Sec-WebSocket-Key: ${crypto.randomBytes(16).toString('base64')}\r\n`
+      + 'Sec-WebSocket-Version: 13\r\n\r\n',
+    );
+  });
+  return sock;
+}
+
+function waitSocketClose(sock, timeoutMs = 1000) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('socket close timeout')), timeoutMs);
+    sock.once('close', () => {
+      clearTimeout(timer);
+      resolve();
+    });
+  });
+}
+
+test('proxy rejects protocol-relative HTTP paths without contacting upstream', async () => {
+  let upstreamHits = 0;
+  const upstream = http.createServer((req, res) => {
+    upstreamHits += 1;
+    res.end('unexpected');
+  });
+  const upstreamPort = await listen(upstream);
+  const proxy = await startTwicaOverlayProxy({
+    port: await freePort(),
+    upstream: `http://127.0.0.1:${upstreamPort}`,
+    log: { log() {}, warn() {} },
+  });
+  try {
+    const res = await requestHttp(proxy.address().port, '//evil.example/overlay');
+    assert.equal(res.statusCode, 400);
+    assert.equal(upstreamHits, 0);
+  } finally {
+    closeServers(proxy, upstream);
+  }
+});
+
+test('html rewrite keeps multibyte text intact across chunk boundaries', async () => {
+  const html = '<html><head><link rel="stylesheet" href="/x.css"><title>あ</title></HEAD><body>字</body></html>';
+  const bytes = Buffer.from(html, 'utf8');
+  const relSplit = bytes.indexOf('stylesheet') - 2;
+  const multibyteSplit = bytes.indexOf(Buffer.from('あ', 'utf8')) + 1;
+  const headCloseSplit = bytes.indexOf('</HEAD>') + 3;
+  const bodyMultibyteSplit = bytes.indexOf(Buffer.from('字', 'utf8')) + 1;
+  const upstream = http.createServer((req, res) => {
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    res.write(bytes.subarray(0, relSplit));
+    res.write(bytes.subarray(relSplit, multibyteSplit));
+    res.write(bytes.subarray(multibyteSplit, headCloseSplit));
+    res.write(bytes.subarray(headCloseSplit, bodyMultibyteSplit));
+    res.end(bytes.subarray(bodyMultibyteSplit));
+  });
+  const upstreamPort = await listen(upstream);
+  const proxy = await startTwicaOverlayProxy({
+    port: await freePort(),
+    upstream: `http://127.0.0.1:${upstreamPort}`,
+    log: { log() {}, warn() {} },
+  });
+  try {
+    const res = await requestHttp(proxy.address().port, '/');
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body, html.replace('/x.css', '/x.css?twica=1'));
+    assert.ok(res.body.includes('あ'));
+    assert.ok(res.body.includes('字'));
+  } finally {
+    closeServers(proxy, upstream);
+  }
+});
+
+test('HEAD css responses are not injected with a body', async () => {
+  const upstream = http.createServer((req, res) => {
+    res.writeHead(200, { 'Content-Type': 'text/css' });
+    res.end('body{color:red}');
+  });
+  const upstreamPort = await listen(upstream);
+  const proxy = await startTwicaOverlayProxy({
+    port: await freePort(),
+    upstream: `http://127.0.0.1:${upstreamPort}`,
+    log: { log() {}, warn() {} },
+  });
+  const sock = net.connect(proxy.address().port, '127.0.0.1');
+  try {
+    const raw = await new Promise((resolve, reject) => {
+      let data = '';
+      sock.on('connect', () => {
+        sock.write(`HEAD /x.css HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n`);
+      });
+      sock.on('data', (chunk) => { data += chunk.toString('utf8'); });
+      sock.on('close', () => resolve(data));
+      sock.on('error', reject);
+    });
+    assert.match(raw, /^HTTP\/1\.1 200/);
+    assert.ok(!raw.includes('background:transparent'));
+  } finally {
+    sock.destroy();
+    closeServers(proxy, upstream);
+  }
+});
+
+test('upstream HTTP hang fails as 502 instead of hanging', async () => {
+  const upstream = http.createServer(() => {});
+  const upstreamPort = await listen(upstream);
+  const proxy = await startTwicaOverlayProxy({
+    port: await freePort(),
+    upstream: `http://127.0.0.1:${upstreamPort}`,
+    log: { log() {}, warn() {} },
+    httpTimeoutMs: 30,
+  });
+  try {
+    const started = Date.now();
+    const res = await requestHttp(proxy.address().port, '/');
+    assert.equal(res.statusCode, 502);
+    assert.ok(Date.now() - started < 1000);
+  } finally {
+    closeServers(proxy, upstream);
+  }
+});
+
+test('upstream non-101 websocket response closes the client instead of hanging', async () => {
+  const upstream = http.createServer((req, res) => {
+    res.writeHead(401, { 'Content-Type': 'text/plain' });
+    res.end('unauthorized');
+  });
+  const upstreamPort = await listen(upstream);
+  const proxy = await startTwicaOverlayProxy({
+    port: await freePort(),
+    upstream: `http://127.0.0.1:${upstreamPort}`,
+    log: { log() {}, warn() {} },
+  });
+  const sock = connectWebSocketish(proxy.address().port);
+  try {
+    await waitSocketClose(sock);
+  } finally {
+    sock.destroy();
+    closeServers(proxy, upstream);
+  }
+});
+
+test('websocket handshake timeout closes the client instead of hanging', async () => {
+  const upstream = http.createServer(() => {});
+  const upstreamPort = await listen(upstream);
+  const proxy = await startTwicaOverlayProxy({
+    port: await freePort(),
+    upstream: `http://127.0.0.1:${upstreamPort}`,
+    log: { log() {}, warn() {} },
+    wsHandshakeTimeoutMs: 30,
+  });
+  const sock = connectWebSocketish(proxy.address().port);
+  try {
+    await waitSocketClose(sock);
+  } finally {
+    sock.destroy();
+    closeServers(proxy, upstream);
+  }
+});
+
+test('proxy rejects protocol-relative websocket paths without contacting upstream', async () => {
+  let upstreamHits = 0;
+  const upstream = http.createServer((req, res) => {
+    upstreamHits += 1;
+    res.end('unexpected');
+  });
+  const upstreamPort = await listen(upstream);
+  const proxy = await startTwicaOverlayProxy({
+    port: await freePort(),
+    upstream: `http://127.0.0.1:${upstreamPort}`,
+    log: { log() {}, warn() {} },
+  });
+  const sock = connectWebSocketish(proxy.address().port, '//evil.example/ws');
+  try {
+    await waitSocketClose(sock);
+    assert.equal(upstreamHits, 0);
+  } finally {
+    sock.destroy();
+    closeServers(proxy, upstream);
   }
 });
