@@ -13471,6 +13471,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2459-speedrun-order-dispatch-active",
             "hanjuku-chart-v2461-speedrun-ch6-ch7-boss-aim",
             "hanjuku-chart-v2462-speedrun-arrival-probe-recheck",
+            "hanjuku-chart-v2463-speedrun-resumed-target-proof",
             "hanjuku-chart-v2176-recall-arrival-read",
             "hanjuku-chart-v2175-zero-power-skills",
             "hanjuku-chart-v2159-dark-eggman-melee",

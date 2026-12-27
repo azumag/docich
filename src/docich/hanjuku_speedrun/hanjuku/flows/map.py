@@ -125,6 +125,7 @@ def observe_sortie_transition(screen, mem, previous_kind=None):
         # (``target_step``) instead of confirming the restored marker, and give
         # that jump a fresh attempt budget: the interrupted one must not eat it.
         step = attempt.get('step')
+        attempt.pop('target_visual_proof', None)
         if not attempt.get('battle_interrupt'):
             attempt['battle_interrupt'] = True
             tick = mem.get('tick')
@@ -189,6 +190,7 @@ def observe_sortie_transition(screen, mem, previous_kind=None):
     # and Y-jump receipt no longer describe any marker on screen. A re-armed
     # attempt must re-place the target instead of confirming the restored
     # marker at the old cell.
+    attempt.pop('target_visual_proof', None)
     forget_target_placement(mem, step)
     request = flow(mem).get('departure_request')
     departure_input_sent = False
@@ -1081,6 +1083,10 @@ def world_map_step(screen, mem, frame):
     # relation the recall picker uses. g1190 2026-11-16: the field roofs could
     # not be read at all, the uncertain flag never cleared and every sortie
     # destination was aimed off-screen until this anchor was taken.
+    if y_cursor:
+        tick = mem.get('tick')
+        mem['last_y_view_cursor'] = {'cursor': list(y_cursor),
+                                     'tick': tick if type(tick) is int else None}
     y_offset = WORLD_MAP_OFFSET.get(mem.get('chapter') or 0)
     settled = False
     if y_cursor and y_offset:
@@ -3804,11 +3810,11 @@ def _target_confirm_actions(mem, order):
 OWNER_MISMATCH_PURPOSES = frozenset({'attack', 'retake'})
 
 
-def _own_only_roof_near_marker(screen, mem, frame, order, radius):
+def _own_only_roof_near_marker(screen, mem, frame, order, radius, *, allow_owned=False):
     """An attack/retake target visibly has only our unclipped roof by the marker."""
     if (frame is None or not screen.marker or chart.is_boss_castle(order.get('target'))
             or order.get('purpose') not in OWNER_MISMATCH_PURPOSES
-            or order.get('target') in _owned(mem)):
+            or (order.get('target') in _owned(mem) and not allow_owned)):
         return False
     s = _cursor(screen)
     if not s:
@@ -3883,6 +3889,13 @@ def _target_owner_mismatch_response(screen, mem, order, frame, radius):
     return [pad('b')]
 
 
+def _target_visual_proof_matches(mem, order):
+    proof = ((_flow(mem).get('sortie_attempt') or {}).get('target_visual_proof'))
+    return bool(isinstance(proof, dict)
+                and proof.get('step') == order.get('step')
+                and proof.get('target') == order.get('target'))
+
+
 def _reinforces_own_castle(screen, mem, frame, order) -> bool:
     """The castle this march was sent to take is ours now: go in all the same.
 
@@ -3893,8 +3906,10 @@ def _reinforces_own_castle(screen, mem, frame, order) -> bool:
     moment earlier would have become the garrison. Only a precise Y landing
     says that this roof is the target and not a neighbour.
     """
-    return bool(screen.marker and _precise_y_landing(mem, order)
-                and _own_only_roof_near_marker(screen, mem, frame, order, ALIGN_RADIUS))
+    visual_proof = _target_visual_proof_matches(mem, order)
+    return bool(screen.marker and (_precise_y_landing(mem, order) or visual_proof)
+                and _own_only_roof_near_marker(screen, mem, frame, order, ALIGN_RADIUS,
+                                               allow_owned=visual_proof))
 
 
 def _align_metric(mem, order):
@@ -3918,6 +3933,81 @@ def _trust_precise_landing(mem, order, observation) -> bool:
                 and observation and observation.get('near_any') == 0
                 and order['target'] not in _owned(mem)
                 and not chart.is_boss_castle(order['target']))
+
+
+TARGET_REJUMP_Y_VIEW_PX = int(Y_JUMP_TOL * 8)   # world px: one view px per axis
+
+
+def _post_interrupt_y_view_match(mem, goal, interrupt_tick):
+    """The post-interruption Y view independently places the target marker on goal."""
+    if type(interrupt_tick) is not int or not _cell_pair(goal):
+        return None
+    seen = mem.get('last_y_view_cursor')
+    if not isinstance(seen, dict):
+        return None
+    tick = seen.get('tick')
+    cursor = seen.get('cursor')
+    if type(tick) is not int or tick < interrupt_tick:
+        return None
+    if (not isinstance(cursor, (list, tuple)) or len(cursor) != 2
+            or not all(type(value) in (int, float) for value in cursor)):
+        return None
+    offset = Y_JUMP_OFFSET.get(mem.get('chapter') or 0)
+    if not offset:
+        return None
+    world = [int(round((cursor[0] - offset[0]) * 8)),
+             int(round((cursor[1] - offset[1]) * 8))]
+    if (abs(world[0] - goal[0]) <= TARGET_REJUMP_Y_VIEW_PX
+            and abs(world[1] - goal[1]) <= TARGET_REJUMP_Y_VIEW_PX):
+        return {'cursor': [float(cursor[0]), float(cursor[1])],
+                'world': world, 'tick': tick}
+    return None
+
+
+def _resumed_target_proof(screen, mem, order, frame, interrupt_tick):
+    """Current-screen evidence that a battle-restored picker still names the target.
+
+    The game can restore the interrupted picker at a convenient cell rather
+    than the measured target. Never trust the pre-battle placement again; only
+    skip the re-jump when the visible roof is unambiguous and an independent
+    current reading — a two-roof constellation or a post-interruption Y view —
+    places the marker on the same target cell.
+    """
+    target = order.get('target')
+    if frame is None or not screen.marker or chart.is_boss_castle(target):
+        return None
+    goal = _measured_goal(mem, order, target)
+    marker = _cursor(screen)
+    if not _cell_pair(goal) or not marker:
+        return None
+    want = 'own' if target in _owned(mem) else 'enemy'
+    expected = []
+    opposite_close = False
+    for roof in castle_roofs(frame):
+        roof_target = roof.get('target') or ()
+        if len(roof_target) != 2:
+            continue
+        dx, dy = abs(roof_target[0] - marker[0]), abs(roof_target[1] - marker[1])
+        if dx > ALIGN_RADIUS or dy > ALIGN_RADIUS:
+            continue
+        if roof.get('kind') == want:
+            expected.append(roof)
+        elif (roof.get('kind') in ('own', 'enemy')
+              and dx <= UNDER_CURSOR_PX and dy <= UNDER_CURSOR_PX):
+            opposite_close = True
+    if len(expected) != 1 or expected[0].get('clipped') or opposite_close:
+        return None
+    proof = {'goal': list(goal), 'roof': list(expected[0].get('target') or ()),
+             'constellation': _target_constellation_match(screen, mem, order, frame) is True}
+    if proof['constellation']:
+        proof['evidence'] = 'constellation'
+        return proof
+    y_view = _post_interrupt_y_view_match(mem, goal, interrupt_tick)
+    if y_view is None:
+        return None
+    proof['evidence'] = 'post_interrupt_y_view'
+    proof['y_view'] = y_view
+    return proof
 
 
 def target_step(screen: Screen, mem, frame):
@@ -3946,37 +4036,55 @@ def target_step(screen: Screen, mem, frame):
         attempt.pop('battle_interrupt', None)
         attempt.pop('battle_interrupt_tick', None)
         if not freshly_placed:
-            forget_target_placement(mem, order['step'])
-            # docich#7562: 係争地では戦闘割り込みのたびに振り出しへ戻り、勝ち越していても
-            # 出撃が完遂しない livelock になりうる。回数上限の設計根拠を作るため、
-            # step ごとの累計を記録に載せる。観測のみで挙動は変えない。
-            rejump_counts = mem.get('sortie_target_rejump_counts')
-            if not isinstance(rejump_counts, dict):
-                rejump_counts = mem['sortie_target_rejump_counts'] = {}
-            rejump_count = int(rejump_counts.get(order['step']) or 0) + 1
-            rejump_counts[order['step']] = rejump_count
-            _record(mem, 'sortie_target_rejump', chart_step=order['step'],
-                    target=order['target'], screen=screen.kind,
-                    observed_metric={'rejump_count': rejump_count},
-                    reason='戦闘割り込みで出撃先マーカーが復元されたため、割り込み前の到達記録を捨ててYジャンプをやり直す')
-            # A march on a boss is the only work left: giving it up only had the
-            # same general pick the same cards again (g1874 2026-12-26 16:55).
-            if (rejump_count >= SORTIE_REJUMP_ABANDON
-                    and not (rta_chart.active(mem) and _is_boss_order(order, mem))):
-                # docich#7562: 係争地では防衛戦が出撃先選択を繰り返し中断し、そのたびに
-                # 振り出しへ戻る。ch12 13-9→13-10 では勝ち越しながら34分間進捗が止まり、
-                # 他の pending 計画に一切着手できなかった。上限で今月の注文を諦め、
-                # note_failed_local_step の再発行抑止で当月は組み直させず、
-                # プランナに残りの pending step を選ばせる。
-                note_failed_local_step(mem, order['step'])
-                _plan_region(mem).setdefault('orders', {})[order['step']] = 'failed'
-                _plan_region(mem)['active'] = None
-                _flow(mem).pop('sortie_attempt', None)
-                _record(mem, 'sortie_rejump_abandoned', chart_step=order['step'],
+            visual_proof = _resumed_target_proof(screen, mem, order, frame, interrupt_tick)
+            if visual_proof is not None:
+                forget_target_placement(mem, order['step'])
+                mem['cursor'], mem['uncertain'] = list(visual_proof['goal']), False
+                mem['near_goal'] = {'step': order['step'], 'goal': order['target'], 'mode': 'target'}
+                attempt['target_visual_proof'] = {
+                    'step': order['step'], 'target': order['target'],
+                    'tick': mem.get('tick') if type(mem.get('tick')) is int else None,
+                    'evidence': visual_proof.get('evidence'),
+                }
+                _record(mem, 'sortie_target_rejump_verified', chart_step=order['step'],
+                        target=order['target'], screen=screen.kind,
+                        observed_metric={'evidence': visual_proof.get('evidence'),
+                                         'roof': visual_proof.get('roof'),
+                                         'goal': visual_proof.get('goal')},
+                        reason='戦闘割り込み後の実画面と独立した位置証拠が目的城と一致したため、Yジャンプをやり直さず屋根確認と微調整へ進む')
+            else:
+                attempt.pop('target_visual_proof', None)
+                forget_target_placement(mem, order['step'])
+                # docich#7562: 係争地では戦闘割り込みのたびに振り出しへ戻り、勝ち越していても
+                # 出撃が完遂しない livelock になりうる。回数上限の設計根拠を作るため、
+                # step ごとの累計を記録に載せる。観測のみで挙動は変えない。
+                rejump_counts = mem.get('sortie_target_rejump_counts')
+                if not isinstance(rejump_counts, dict):
+                    rejump_counts = mem['sortie_target_rejump_counts'] = {}
+                rejump_count = int(rejump_counts.get(order['step']) or 0) + 1
+                rejump_counts[order['step']] = rejump_count
+                _record(mem, 'sortie_target_rejump', chart_step=order['step'],
                         target=order['target'], screen=screen.kind,
                         observed_metric={'rejump_count': rejump_count},
-                        reason='戦闘割り込みによるYジャンプのやり直しが上限に達したため、今月のこの注文を諦めて別の計画へ進む')
-                return [pad('b')]
+                        reason='戦闘割り込みで出撃先マーカーが復元されたため、割り込み前の到達記録を捨ててYジャンプをやり直す')
+                # A march on a boss is the only work left: giving it up only had the
+                # same general pick the same cards again (g1874 2026-12-26 16:55).
+                if (rejump_count >= SORTIE_REJUMP_ABANDON
+                        and not (rta_chart.active(mem) and _is_boss_order(order, mem))):
+                    # docich#7562: 係争地では防衛戦が出撃先選択を繰り返し中断し、そのたびに
+                    # 振り出しへ戻る。ch12 13-9→13-10 では勝ち越しながら34分間進捗が止まり、
+                    # 他の pending 計画に一切着手できなかった。上限で今月の注文を諦め、
+                    # note_failed_local_step の再発行抑止で当月は組み直させず、
+                    # プランナに残りの pending step を選ばせる。
+                    note_failed_local_step(mem, order['step'])
+                    _plan_region(mem).setdefault('orders', {})[order['step']] = 'failed'
+                    _plan_region(mem)['active'] = None
+                    _flow(mem).pop('sortie_attempt', None)
+                    _record(mem, 'sortie_rejump_abandoned', chart_step=order['step'],
+                            target=order['target'], screen=screen.kind,
+                            observed_metric={'rejump_count': rejump_count},
+                            reason='戦闘割り込みによるYジャンプのやり直しが上限に達したため、今月のこの注文を諦めて別の計画へ進む')
+                    return [pad('b')]
     confirmed_execution = order.get('_execution_bound') is True
     if _is_boss_order(order, mem) and not confirmed_execution:
         raw_context = (_plan_region(mem).get('order_context') or {}).get(order['step'])
@@ -4990,7 +5098,9 @@ def _target_roof_under_marker(screen, mem, frame, order) -> bool:
         # the roof constellation to place the marker on this target cell;
         # otherwise a drifted walk can confirm the source castle and the game
         # rejects the impossible self-sortie.
-        return _target_constellation_match(screen, mem, order, frame) is True
+        if _target_constellation_match(screen, mem, order, frame) is True:
+            return True
+        return _target_visual_proof_matches(mem, order)
     return True
 
 
