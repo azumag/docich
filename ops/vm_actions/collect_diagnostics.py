@@ -1030,6 +1030,7 @@ def _deadline_history_decision_context(record):
             "decision_risk_top_y_after_drop",
             "decision_top_y_after_drop",
             "decision_motion_margin",
+            "decision_pocket_divergence",
             "decision_wall_hang_top_y"):
         number = _deadline_history_fixed_number(record, key)
         if number is not None:

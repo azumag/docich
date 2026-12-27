@@ -573,7 +573,8 @@ DEADLINE_INCIDENT_KEYS = frozenset({
     "curr_piece_count", "prev_pieces", "curr_pieces", "pieces_truncated",
     "skipped_unusable_records", "decision_had_safety_override",
     "decision_risk_top_y_after_drop", "decision_top_y_after_drop",
-    "decision_motion_margin", "decision_wall_hang_top_y", "settle_fast_drop",
+    "decision_motion_margin", "decision_pocket_divergence",
+    "decision_wall_hang_top_y", "settle_fast_drop",
     "settle_awake", "settle_max_speed", "merge_opportunity_outcome",
     "deadline_candidate_count", "deadline_safe_candidate_count",
     "deadline_clean_candidate_count", "reactor_reactive_pairs",
@@ -767,7 +768,8 @@ def _deadline_incident_render_one(incident):
             return ""
         out["reason_tags"] = tags
     for key in ("decision_risk_top_y_after_drop", "decision_top_y_after_drop",
-                "decision_motion_margin", "decision_wall_hang_top_y", "settle_max_speed"):
+                "decision_motion_margin", "decision_pocket_divergence",
+                "decision_wall_hang_top_y", "settle_max_speed"):
         number = _deadline_number(incident.get(key), 1000.0)
         if number is not None:
             out[key] = number

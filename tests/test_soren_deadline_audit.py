@@ -528,6 +528,7 @@ def test_diagnostics_backfills_safety_override_from_history_merge_trace(tmp_path
         'decision_risk_top_y_after_drop': 3.61,
         'decision_top_y_after_drop': 3.2,
         'decision_motion_margin': 0.125,
+        'decision_pocket_divergence': 1.4567,
         'decision_wall_hang_top_y': 3.52,
         'deadline_candidate_count': 146,
         'deadline_safe_candidate_count': 89,
@@ -558,6 +559,7 @@ def test_diagnostics_backfills_safety_override_from_history_merge_trace(tmp_path
     assert incident['decision_risk_top_y_after_drop'] == 3.61
     assert incident['decision_top_y_after_drop'] == 3.2
     assert incident['decision_motion_margin'] == 0.125
+    assert incident['decision_pocket_divergence'] == 1.4567
     assert incident['decision_wall_hang_top_y'] == 3.52
     assert incident['deadline_candidate_count'] == 146
     assert incident['deadline_safe_candidate_count'] == 89
