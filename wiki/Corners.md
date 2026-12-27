@@ -29,7 +29,7 @@
 | 予想王 | チャネルポイント予想の的中率ランキングを表示。上限4分 | short | 自動 | あり（部門ごとに読み上げ） | `docs/features/yosou-oh-corner.md` |
 | 同志カード大賞 | TwiCaのopt-inランキング4部門を15秒×4ページで表示 | short | 自動（既定2分） | あり（`audio_enabled = true`） | `docs/features/doushi-card-corner.md` |
 | 連鎖パズル対戦 | チャット参加つき連鎖パズル対戦 | medium | 停止中（`enabled = false`、`manual_only = true`） | あり（設定上） | `docs/superpowers/specs/2026-10-18-rensa-puzzle-match-corner-design.md` |
-| TRPG | 短編TRPG。Twitchアンケート、使えないときはチャット投票（本番はアンケート無効のためチャット投票。2026-12-22 実測） | short | 自動（上限8分） | あり（`audio_enabled = true`） | `docs/corner-rotation.md` |
+| TRPG | 短編TRPG。Twitchアンケートとコメントの番号で投票し、推理はコメントで送る（本番でのアンケート作成は 2026-12-27 実測） | short | 自動（上限12分） | あり（`audio_enabled = true`） | `docs/corner-rotation.md` |
 | AI探偵ミステリー | 決定論事件エンジンによる参加型推理。上限30分 | medium | 自動 | あり（`audio_enabled = true`） | `docs/features/mystery-corner.md` |
 | 共産主義法律シミュレーター | 決定論セッションを1回転。上限4分 | short | 自動 | あり（`audio_enabled = true`） | `docs/features/communist-law-simulator.md` |
 | 見聞コーナー | 10分野の話題から1つを決定論抽選して表示。上限6分 | short | 自動（`production_enabled = true`） | あり（`audio_enabled = true`） | `docs/corner-rotation.md`、`src/docich/new_corner_runtime.py` |
