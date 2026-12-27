@@ -1878,6 +1878,7 @@ read-only probe は機械計画の後尾に残っていた。
 同じ間に `order_start`・`castle_jump_open`・出撃確認のための画面遷移が続いており、
 保留中の操作へYで割り込む必要はない。
 
-- `_world_map_wanted` は `active_sortie_launch_priority` が返す出撃ラッチがある間 False を返す。
-- idle field fallback の `field_idle_world_map_nudge` も、同じラッチではYを送らない。
+- `_world_map_wanted` は、出撃ラッチが有効でも `launch_probe` が無い出撃画面遷移中だけ False を返す。
+- 出撃コミット後の `launch_probe` がある間は、発射成立・不成立を読むY全体マップを従来どおり許可する。
+- idle field fallback の `field_idle_world_map_nudge` も、`launch_probe` が無い出撃画面遷移中だけYを送らない。
 - ラッチが解けた後は従来の `world_map_due`・定期間隔・`world_map_pending` をそのまま使う。

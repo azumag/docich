@@ -91,6 +91,9 @@ def test_decide_nudges_a_frozen_cursorless_map_before_the_generic_hold(monkeypat
     monkeypatch.setattr(orchestrator.strategy_orders, 'active_sortie_launch_priority',
                         lambda mem: 'A:p:M1')
     assert orchestrator.field_idle_world_map_nudge(held, 'field', 'map', 1) is None
+    held['flow'] = {'launch_probe': {'A:p:M1': {}}}
+    assert orchestrator.field_idle_world_map_nudge(held, 'field', 'map', 1) == [orchestrator.pad('y')]
+    held.pop('flow')
     monkeypatch.setattr(orchestrator.strategy_orders, 'active_sortie_launch_priority',
                         lambda mem: None)
     state = {'policy': {
