@@ -68,8 +68,8 @@ CRITERIA = {
     'game_status': 'A remark about gameplay performance, score, or board state.',
     'general_question': 'A non-game question, correction, or request for an answer.',
     'strategy_advice': 'Game strategy advice, including question-shaped suggestions about placement, hold, next, merging, or survival.',
-    'comment_advice': 'Advice or a request about the replies, their style, pronunciation, length, or reply prompt. Pure prompt-update requests belong here.',
-    'stream_bug_report': 'A report of malfunction in stream video, audio, UI, comment handling, or workers. Short/question-shaped reports count. Not gameplay advice or a pure prompt-update request.',
+    'comment_advice': 'Advice or a request about the replies, their style, pronunciation, or length.',
+    'stream_bug_report': 'A report of malfunction in stream video, audio, UI, comment handling, or workers. Short/question-shaped reports count. Not gameplay advice.',
     'chitchat': 'Casual conversation and reactions. A short question, correction or request is not mere chitchat.',
     'other': 'None of the above, or insufficient evidence in the text to infer a specific intent.',
 }
