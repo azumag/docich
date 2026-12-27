@@ -231,10 +231,10 @@ def test_a_frame_without_a_skull_drops_the_partial_confirmation():
 
 
 def test_a_static_chapter_also_measures_its_boss_cell():
-    mem = {'chapter': 7, 'tick': 100, '_records': []}
+    mem = {'chapter': 11, 'tick': 100, '_records': []}
     W._apply_skull_boss(mem, CH3)
     W._apply_skull_boss(mem, CH3)
-    assert mem['boss_cell']['chapter'] == 7
+    assert mem['boss_cell']['chapter'] == 11
     assert mem['boss_cell']['cell'] == [306, 141]
 
 
@@ -261,10 +261,10 @@ def test_decide_registers_a_fresh_cell_and_drops_a_stale_moving_one():
 def test_a_static_chapter_keeps_an_old_measurement():
     from docich.hanjuku_speedrun.hanjuku_bot import decide
     blank = Frame(256, 224, bytes(256 * 224 * 3))
-    state = {'policy': {'chapter': 7, 'tick': 100 + chart.MOVING_BOSS_TICKS * 3,
-                        'boss_cell': {'chapter': 7, 'cell': [488, 300], 'tick': 100}}}
+    state = {'policy': {'chapter': 11, 'tick': 100 + chart.MOVING_BOSS_TICKS * 3,
+                        'boss_cell': {'chapter': 11, 'cell': [488, 300], 'tick': 100}}}
     decide(blank, state)
-    assert chart.moving_boss_cell(7) == (488, 300)
+    assert chart.moving_boss_cell(11) == (488, 300)
 
 
 def test_a_measurement_from_another_chapter_is_ignored():
@@ -277,8 +277,8 @@ def test_a_measurement_from_another_chapter_is_ignored():
 
 
 def test_a_chapter_with_a_measured_cell_never_takes_a_skull_estimate():
-    """Chapters 1-3, 5 and 6 already have measured cells; a skull estimate may be 2 tiles off."""
-    for chapter in (1, 2, 3, 5, 6):
+    """Chapters 1-3 and 5-7 already have measured cells; a skull estimate may be 2 tiles off."""
+    for chapter in (1, 2, 3, 5, 6, 7):
         before = chart.castles(chapter).get(chart.boss_castle(chapter))
         assert chart.set_boss_cell(chapter, (10, 10)) is None
         assert chart.castles(chapter).get(chart.boss_castle(chapter)) == before
