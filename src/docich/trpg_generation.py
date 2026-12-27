@@ -23,9 +23,14 @@ from .ai_generate import AiError, run_prompt
 GENERATION_LABEL = "CORNER:trpg-scenario"
 GENERATION_TIMEOUT_S = 15
 GENERATION_OVERALL_TIMEOUT_S = 20.0
-MAX_PATH_SCENES = 4
-SCENE_SECONDS = 3 + core.MAX_VOTE_WINDOW_DEFAULT + 3
-REVEAL_SECONDS = 10
+DEFAULT_DURATION_MINUTES = 12
+MAX_PATH_SCENES = 3
+# The ballot opens after the scene is read out, bounded by SCENE_MAX_SECONDS.
+# The prompt asks for 160 characters; a little overshoot is still readable.
+MAX_SCENE_CHARS = 200
+SCENE_SECONDS = (core.SCENE_MAX_SECONDS + core.MAX_VOTE_WINDOW_DEFAULT
+                 + core.CLOSE_GRACE_SECONDS + core.RESOLVE_SECONDS)
+REVEAL_SECONDS = core.REVEAL_MAX_SECONDS
 RESTORE_RESERVE_SECONDS = 30
 HISTORY_FILE = "trpg_scenario_history.jsonl"
 HISTORY_LOCK = ".trpg_scenario_history.lock"
@@ -78,7 +83,7 @@ def _reject_controls(value: Any) -> None:
             _reject_controls(item)
 
 
-def validate_generated_scenario(raw: Any, *, duration_minutes: int = 8) -> dict:
+def validate_generated_scenario(raw: Any, *, duration_minutes: int = DEFAULT_DURATION_MINUTES) -> dict:
     """Validate shape plus graph termination for an untrusted generated story."""
 
     story = core.validate_scenario(raw)
@@ -87,6 +92,8 @@ def validate_generated_scenario(raw: Any, *, duration_minutes: int = 8) -> dict:
     if story.get("climax") is None:
         raise core.TrpgCornerError("generated trpg scenario requires a climax")
     _reject_controls(story)
+    if any(len(scene["text"]) > MAX_SCENE_CHARS for scene in story["scenes"]):
+        raise core.TrpgCornerError("generated trpg scene is too long to read out")
 
     by_id = {scene["id"]: scene for scene in story["scenes"]}
     reachable: set[str] = set()
@@ -115,7 +122,7 @@ def validate_generated_scenario(raw: Any, *, duration_minutes: int = 8) -> dict:
     if longest > MAX_PATH_SCENES:
         raise core.TrpgCornerError("generated trpg scenario path is too long")
 
-    climax_seconds = int(story["climax"]["window_seconds"])
+    climax_seconds = int(story["climax"]["window_seconds"]) + core.CLOSE_GRACE_SECONDS
     estimated = longest * SCENE_SECONDS + climax_seconds + REVEAL_SECONDS
     if estimated > duration_minutes * 60 - RESTORE_RESERVE_SECONDS:
         raise core.TrpgCornerError("generated trpg scenario cannot finish inside the slot budget")
@@ -172,7 +179,7 @@ _FALLBACK_CASES = [
 ]
 
 
-def deterministic_scenario(seed: str, *, duration_minutes: int = 8) -> dict:
+def deterministic_scenario(seed: str, *, duration_minutes: int = DEFAULT_DURATION_MINUTES) -> dict:
     """Create a varied but fully deterministic fallback from a request seed."""
 
     rng = random.Random(int(hashlib.sha256(seed.encode("utf-8")).hexdigest()[:16], 16))
@@ -205,7 +212,7 @@ def deterministic_scenario(seed: str, *, duration_minutes: int = 8) -> dict:
     return validate_generated_scenario(raw, duration_minutes=duration_minutes)
 
 
-def preview_scenario(settings: Mapping[str, Any], *, duration_minutes: int = 8,
+def preview_scenario(settings: Mapping[str, Any], *, duration_minutes: int = DEFAULT_DURATION_MINUTES,
                      env: Mapping[str, str] | None = None) -> dict:
     """Cheap eligibility/preflight proof; never invokes a model."""
 
@@ -222,11 +229,12 @@ def _prompt(seed: str, duration_minutes: int) -> str:
 - 日本語。実在人物・個人情報・差別扇動・露骨な性表現・過度な残虐表現は使わない。
 - id, title, genre, duration_minutes, scenes, climax を持つ。
 - genre は \"trpg\", \"murder_mystery\", \"both\" のいずれか。
-- scenes は2〜4個。各sceneは id, text, choices, next を持つ。
+- scenes は2〜3個。各sceneは id, text, choices, next を持つ。
 - choices は2〜4個。nextは選択肢番号の文字列をキーに、後続scene idまたはnullを値にする。
-- scene graphは循環禁止、全sceneが先頭sceneから到達可能、全分岐が4scene以内に終了する。
+- scene graphは循環禁止、全sceneが先頭sceneから到達可能、全分岐が3scene以内に終了する。
 - climaxは suspects(2〜6個), answer, trick, window_seconds を持つ。answerはsuspectsの一つ。
-- window_secondsは60〜120。
+- window_secondsは90〜120。
+- 各scene textは朗読するので160文字以内。choicesは20文字以内、suspectsは12文字以内の呼び名にする。
 - 視聴者が選択肢投票と最後の推理を楽しめるが、正解を途中のscene textで明言しない。
 - 各scene textは、何が起きたか・どの記録や証言が・どう食い違うかを、時刻・場所・物証名などの具体情報で説明する。
 - 「複数の説明が食い違う」「記録が残っている」「矛盾がある」などの抽象句だけで済ませない。食い違う2つの内容を視聴者が読み取れるようにする。
@@ -409,10 +417,22 @@ def _generate_candidate(g, request_id: str, settings: Mapping[str, Any], *, dura
     return story, metadata
 
 
-def generate_scenario(g, owner, settings: Mapping[str, Any], *, duration_minutes: int = 8,
+def _slot_minutes(g) -> int:
+    """The running slot's own duration; the stage is validated against it."""
+    try:
+        state = json.loads((Path(g.state_dir) / PROGRAM_STATE_FILENAME).read_text(encoding="utf-8"))
+        value = state.get("duration_minutes")
+    except (OSError, ValueError, AttributeError):
+        return DEFAULT_DURATION_MINUTES
+    return value if type(value) is int and value > 0 else DEFAULT_DURATION_MINUTES
+
+
+def generate_scenario(g, owner, settings: Mapping[str, Any], *, duration_minutes: int | None = None,
                       generator=run_prompt, env: Mapping[str, str] | None = None) -> tuple[dict, dict]:
     """Return the one staged scenario owned by this rotation request."""
 
+    if duration_minutes is None:
+        duration_minutes = _slot_minutes(g)
     request_id = _resolve_request_id(g, owner)
     try:
         return _load_stage(g, request_id, duration_minutes=duration_minutes)
@@ -435,7 +455,7 @@ def generate_scenario(g, owner, settings: Mapping[str, Any], *, duration_minutes
     return story, metadata
 
 
-def ensure_staged_scenario(g, request_id: str, settings: Mapping[str, Any], *, duration_minutes: int = 8,
+def ensure_staged_scenario(g, request_id: str, settings: Mapping[str, Any], *, duration_minutes: int = DEFAULT_DURATION_MINUTES,
                            generator=run_prompt, env: Mapping[str, str] | None = None) -> tuple[dict, dict]:
     """Explicit pre-switch entry point for the lifecycle owner."""
 
@@ -445,6 +465,6 @@ def ensure_staged_scenario(g, request_id: str, settings: Mapping[str, Any], *, d
     )
 
 
-def staged_scenario_for_current_request(g, *, duration_minutes: int = 8) -> tuple[dict, dict]:
+def staged_scenario_for_current_request(g, *, duration_minutes: int = DEFAULT_DURATION_MINUTES) -> tuple[dict, dict]:
     request_id = _current_request_id(g)
     return _load_stage(g, request_id, duration_minutes=duration_minutes)

@@ -18,7 +18,14 @@ SESSION_FILE = "trpg_session.json"
 MAX_BYTES = 2 * 1024 * 1024
 READ_BYTES = 64 * 1024
 MAX_LINES = 128
-HOLD_SECONDS = {"SCENE": 3, "RESOLVE": 3, "REVEAL": 10}
+HOLD_SECONDS = {"SCENE": core.SCENE_MIN_SECONDS, "RESOLVE": core.RESOLVE_SECONDS,
+                "REVEAL": core.REVEAL_MIN_SECONDS}
+# A ballot must not open (and the answer must not disappear) while its
+# narration is still queued or being spoken; the wait itself is bounded.
+NARRATED_MAX_SECONDS = {"SCENE": core.SCENE_MAX_SECONDS, "REVEAL": core.REVEAL_MAX_SECONDS}
+MAX_CHAT_FILES = 9
+MAX_MESSAGE_IDS = 512
+MAX_BALLOT_IDS = 256
 TERMINAL = {"END", "FAILED", "TIMEOUT"}
 IDENTITY_KEYS = ("game", "runtime_id", "generation", "lease_id")
 # The shared audio sink refuses a fence whose lifetime exceeds 120 seconds;
@@ -84,15 +91,74 @@ def identity(spec):
     return {key: getattr(spec, key) for key in IDENTITY_KEYS}
 
 
-def cursor_at_end(g):
+def _open_chat_files(path):
+    """Open the chat log and its rotated snapshots, oldest first.
+
+    ``twitch_chat.sh fetch`` renames ``raw.log`` to ``.raw_fetch.<pid>`` every
+    poll and deletes that snapshot on the *next* fetch. Reading only ``raw.log``
+    therefore loses every ballot the comment worker reaches first. The mirrored
+    ``pending.log`` stream is no substitute: it drops a repeated line such as a
+    second ``!2`` for 15 minutes.
+    """
+    streams = []
     try:
-        with chat_path(g).open("rb") as stream:
-            stat = os.fstat(stream.fileno())
-            stream.seek(max(0, stat.st_size - 1))
-            partial = bool(stat.st_size and stream.read(1) != b"\n")
-        return {"inode": stat.st_ino, "offset": stat.st_size, "discard": partial}
+        streams.append(path.open("rb"))  # before listing, so a rename is seen twice, not missed
     except FileNotFoundError:
-        return {"inode": None, "offset": 0, "discard": False}
+        pass
+    snapshots = []
+    for snapshot in path.parent.glob(".raw_fetch.*"):
+        if snapshot.suffix == ".pos":
+            continue
+        try:
+            snapshots.append((snapshot.stat().st_mtime_ns, snapshot))
+        except OSError:
+            continue
+    for _, snapshot in sorted(snapshots, key=lambda item: item[0])[-(MAX_CHAT_FILES - 1):]:
+        try:
+            streams.append(snapshot.open("rb"))
+        except OSError:
+            continue
+    seen, unique = set(), []
+    for stream in streams:
+        inode = os.fstat(stream.fileno()).st_ino
+        if inode in seen:
+            stream.close()
+            continue
+        seen.add(inode)
+        unique.append(stream)
+    # the live log (first, when it exists) is the newest one
+    unique.sort(key=lambda stream: (stream.name == str(path), os.fstat(stream.fileno()).st_mtime_ns))
+    return unique
+
+
+def _head(stream):
+    """Fingerprint of the first line; inode numbers are reused after deletion."""
+    stream.seek(0)
+    raw = stream.read(4096)
+    newline = raw.find(b"\n")
+    if newline < 0 and len(raw) < 4096:
+        return ""
+    return hashlib.sha256(raw if newline < 0 else raw[:newline]).hexdigest()[:16]
+
+
+def _match(entries, inode, head, size):
+    for entry in entries:
+        if (entry["inode"] == inode and entry["head"] in ("", head)
+                and entry["offset"] <= size):
+            return entry
+    return None
+
+
+def cursor_at_end(g):
+    files = []
+    for stream in _open_chat_files(chat_path(g)):
+        with stream:
+            size = os.fstat(stream.fileno()).st_size
+            head = _head(stream)
+            stream.seek(max(0, size - 1))
+            files.append({"inode": os.fstat(stream.fileno()).st_ino, "head": head, "offset": size,
+                          "discard": bool(size and stream.read(1) != b"\n")})
+    return {"files": files}
 
 
 def prepare(g, spec, *, now=None):
@@ -189,6 +255,19 @@ def parse_chat(line):
             or not isinstance(text, str) or len(text) > 1024):
         return None
     return uid, text
+
+
+def message_id(line):
+    """The provider message id of one chat line, or an empty string."""
+    if line.startswith("{"):
+        try:
+            value = json.loads(line).get("id")
+        except (ValueError, AttributeError):
+            return ""
+    else:
+        field = line.split("\t", 1)[0]
+        value = field[3:] if field.startswith("id=") else ""
+    return value if isinstance(value, str) and 1 <= len(value) <= 128 else ""
 
 
 # --- Native Twitch choice polls --------------------------------------------
@@ -296,6 +375,8 @@ def _ensure_choice_poll(g, data, now, path, factory):
             duration = state.get("vote_window_seconds")
             if type(duration) is not int:
                 duration = core.MAX_VOTE_WINDOW_DEFAULT
+            # Viewers see the countdown late, so the poll outlives it.
+            duration += core.CLOSE_GRACE_SECONDS
             duration = max(POLL_MIN_DURATION_S, min(POLL_MAX_DURATION_S, duration))
             try:
                 rows = client.create(POLL_QUESTION, _poll_choice_labels(choices), duration)
@@ -355,51 +436,93 @@ def _finish_choice_poll(g, data, now, factory):
     return counts
 
 
-def consume(g, data, now, *, through=None):
-    path = chat_path(g)
-    cursor = data["cursor"]
+def _remember(data, key, value, limit):
+    values = data.get(key)
+    values = values if isinstance(values, list) else []
+    data[key] = (values + [value])[-limit:]
+
+
+def _apply_line(data, line, now, *, needs_id):
+    parsed = parse_chat(line)
+    if not parsed:
+        return
+    ident = message_id(line)
+    if ident:
+        if ident in data.get("chat_ids", []):
+            return
+        _remember(data, "chat_ids", ident, MAX_MESSAGE_IDS)
+    elif needs_id:
+        # A log that replaced a known one may repeat old rows; without an id a
+        # stale ballot cannot be told from a fresh one.
+        return
     try:
-        with path.open("rb") as stream:
+        applied = core.observe_chat(data["state"], *parsed, now=iso(now))
+    except core.TrpgCornerError:
+        return
+    if applied != "ignored" and ident:
+        # The comment worker reads these ids to avoid replying to a ballot.
+        _remember(data, "ballot_ids", ident, MAX_BALLOT_IDS)
+
+
+def consume(g, data, now, *, through=None):
+    """Apply new chat rows; with ``through``, only rows before that boundary.
+
+    Returns True once everything up to the boundary (or the current end) has
+    been read.
+    """
+    if not isinstance(data["cursor"].get("files"), list):
+        data["cursor"] = cursor_at_end(g)  # session written by an older version
+    if through is not None and not isinstance(through.get("files"), list):
+        through = None  # its close boundary is in the old format too
+    known = data["cursor"]["files"]
+    had_log = bool(known)
+    current, drained = [], True
+    for stream in _open_chat_files(chat_path(g)):
+        with stream:
             stat = os.fstat(stream.fileno())
-            if cursor["inode"] is None:
-                cursor.update(inode=stat.st_ino, offset=0, discard=False)
-            elif stat.st_ino != cursor["inode"] or stat.st_size < cursor["offset"]:
-                # raw.log rotation may retain already-consumed history. Never
-                # reinterpret that tail as fresh votes in a later phase.
-                stream.seek(max(0, stat.st_size - 1))
-                partial = bool(stat.st_size and stream.read(1) != b"\n")
-                cursor.update(inode=stat.st_ino, offset=stat.st_size, discard=partial)
-                return True
-            stream.seek(cursor["offset"])
-            limit = through["offset"] if through is not None else stat.st_size
-            if through is not None and stat.st_ino != through["inode"]:
-                return True  # the collector rotated away the closing snapshot
-            raw = stream.read(min(READ_BYTES, max(0, limit - cursor["offset"])))
-    except FileNotFoundError:
+            head = _head(stream)
+            entry = _match(known, stat.st_ino, head, stat.st_size)
+            if entry is None:
+                entry = {"inode": stat.st_ino, "head": head, "offset": 0, "discard": False}
+                if had_log:
+                    entry["needs_id"] = True
+            entry["head"] = head
+            current.append(entry)
+            limit = stat.st_size
+            if through is not None:
+                boundary = _match(through["files"], stat.st_ino, head, stat.st_size)
+                if boundary is None:
+                    continue  # this log appeared after the window closed
+                limit = boundary["offset"]
+            drained = _consume_file(stream, entry, limit, data, now,
+                                    closing=through is not None) and drained
+    data["cursor"] = {"files": current}
+    return drained
+
+
+def _consume_file(stream, entry, limit, data, now, *, closing):
+    if entry["offset"] >= limit:
         return True
+    stream.seek(entry["offset"])
+    raw = stream.read(min(READ_BYTES, limit - entry["offset"]))
     newline = raw.find(b"\n")
-    read_end = cursor["offset"] + len(raw)
-    if cursor["discard"]:
-        cursor["offset"] += len(raw) if newline < 0 else newline + 1
-        cursor["discard"] = newline < 0
-        return cursor["offset"] >= limit
+    read_end = entry["offset"] + len(raw)
+    if entry["discard"]:
+        entry["offset"] += len(raw) if newline < 0 else newline + 1
+        entry["discard"] = newline < 0
+        return entry["offset"] >= limit
     complete = raw.split(b"\n")[:-1][:MAX_LINES]
     if not complete and len(raw) == READ_BYTES:
-        cursor.update(offset=cursor["offset"] + len(raw), discard=True)
-        return cursor["offset"] >= limit
+        entry.update(offset=entry["offset"] + len(raw), discard=True)
+        return entry["offset"] >= limit
     for line in complete:
-        parsed = parse_chat(line.decode("utf-8", errors="replace"))
-        if parsed:
-            try:
-                core.observe_chat(data["state"], *parsed, now=iso(now))
-            except core.TrpgCornerError:
-                pass
-        cursor["offset"] += len(line) + 1
-    if through is not None and read_end == limit:
+        _apply_line(data, line.decode("utf-8", errors="replace"), now,
+                    needs_id=bool(entry.get("needs_id")))
+        entry["offset"] += len(line) + 1
+    if closing and read_end == limit and len(complete) < MAX_LINES:
         # An unterminated message at the close boundary is not a complete vote.
-        if len(complete) < MAX_LINES:
-            cursor["offset"] = limit
-    return cursor["offset"] >= limit
+        entry["offset"] = limit
+    return entry["offset"] >= limit
 
 
 def public(data, *, now=None):
@@ -419,11 +542,16 @@ def public(data, *, now=None):
         votes[str(i)] = value
     poll_record = _choice_poll_record(data)
     poll_error = poll_record.get("error", "") if isinstance(poll_record, dict) else ""
+    suspects = (story.get("climax") or {}).get("suspects", [])
+    guesses = {str(i): 0 for i in range(1, len(suspects) + 1)}
+    for accusation in state["accusations"].values():
+        if accusation.get("suspect") in suspects:
+            guesses[str(suspects.index(accusation["suspect"]) + 1)] += 1
     out = {"ok": True, **{key: data[key] for key in IDENTITY_KEYS}, "phase": phase,
            "title": story["title"], "scene_text": scene["text"] if phase != "IDLE" else "",
            "choices": scene["choices"], "votes": votes,
            "poll_active": _choice_poll_active(data), "poll_error": poll_error,
-           "suspects": (story.get("climax") or {}).get("suspects", []),
+           "suspects": suspects, "guesses": guesses,
            "participants": len(set(state["vote_order"]) | set(state["accusations"])),
            "accusations": len(state["accusations"]), "remaining_seconds": remaining}
     if phase in {"REVEAL", "END"}:
@@ -447,7 +575,7 @@ def announce(g, data, audio_enabled, path):
     view = public(data)
     texts = {"SCENE": ("scene", narration.scene_text(state["scene_id"], view["scene_text"])),
              "CHOICE": ("choice", narration.choice_text(native_poll=view["poll_active"])),
-             "CLIMAX": ("accusation", narration.accusation_text()),
+             "CLIMAX": ("accusation", narration.accusation_text(view["suspects"])),
              "REVEAL": ("reveal", narration.reveal_text(view.get("answer", ""), view.get("trick", ""), ""))}
     messages = ([("intro", narration.intro_text())] if intro else [])
     if state["phase"] in texts:
@@ -463,6 +591,14 @@ def announce(g, data, audio_enabled, path):
                           speech_text=text, request_id=f"{data['runtime_id']}:{data['phase_at']}",
                           audio_enabled=audio_enabled, runtime_fence=fence,
                           dedup_scope=scope)
+
+
+def _next_scene_without_votes(state):
+    """Nobody voted: the host takes the first choice instead of ending the story."""
+    if core.winning_choice(state) is not None:
+        return None  # the core follows the winning choice itself
+    scene = next(s for s in state["scenario"]["scenes"] if s["id"] == state["scene_id"])
+    return scene["next"].get("1")
 
 
 def tick(g, path, expected, *, audio_enabled=False, now=None, stop_reason=None,
@@ -488,7 +624,12 @@ def tick(g, path, expected, *, audio_enabled=False, now=None, stop_reason=None,
         delay = (state["vote_window_seconds"] if phase == "CHOICE" else
                  state["scenario"]["climax"]["window_seconds"] if phase == "CLIMAX" else
                  HOLD_SECONDS.get(phase, 0))
-        due = now - data["phase_at"] >= delay
+        if phase in {"CHOICE", "CLIMAX"}:
+            delay += core.CLOSE_GRACE_SECONDS
+        elapsed = now - data["phase_at"]
+        due = elapsed >= delay
+        if due and audio_enabled and elapsed < NARRATED_MAX_SECONDS.get(phase, 0):
+            due = not narration.pending(g)
         drained = True
         if phase in {"CHOICE", "CLIMAX"}:
             if due and "closing" not in data:
@@ -508,7 +649,7 @@ def tick(g, path, expected, *, audio_enabled=False, now=None, stop_reason=None,
                 elif phase == "CHOICE":
                     core.close_choice(state, now=iso(now), poll_counts=poll_counts)
                 elif phase == "RESOLVE":
-                    core.advance_scene(state, now=iso(now))
+                    core.advance_scene(state, _next_scene_without_votes(state), now=iso(now))
                     if state["phase"] == "END":
                         core.finish(state, now=iso(now))
                 elif phase == "CLIMAX":

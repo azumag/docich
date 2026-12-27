@@ -26,7 +26,7 @@ def _story(*, next1=None, next2=None, extra=None):
         "id": "generated-case",
         "title": "生成事件",
         "genre": "both",
-        "duration_minutes": 8,
+        "duration_minutes": gen.DEFAULT_DURATION_MINUTES,
         "scenes": scenes,
         "climax": {"suspects": ["A", "B"], "answer": "B", "trick": "時刻表",
                     "window_seconds": 120},
@@ -88,6 +88,15 @@ def test_generated_graph_rejects_a_path_that_cannot_fit_the_slot():
         gen.validate_generated_scenario(raw)
 
 
+def test_a_scene_too_long_to_read_before_the_ballot_is_rejected():
+    raw = _story()
+    raw["scenes"][0]["text"] = "あ" * gen.MAX_SCENE_CHARS
+    gen.validate_generated_scenario(raw)
+    raw["scenes"][0]["text"] += "あ"
+    with pytest.raises(TrpgCornerError, match="too long to read"):
+        gen.validate_generated_scenario(raw)
+
+
 def test_generate_uses_ai_candidate_once_and_records_auditable_history(tmp_path):
     g = SimpleNamespace(state_dir=tmp_path / "state")
     spec = SimpleNamespace(runtime_id="g7-aabbccdd", generation=7,
@@ -125,7 +134,7 @@ def test_rotation_request_owns_private_stage_and_retry_never_regenerates(tmp_pat
         "schema_version": 1,
         "status": "starting",
         "rotation_request_id": request_id,
-        "duration_minutes": 8,
+        "duration_minutes": gen.DEFAULT_DURATION_MINUTES,
     }))
     spec = SimpleNamespace(runtime_id="g10-feedface", generation=10,
                            lease_id="44444444-4444-4444-8444-444444444444")
@@ -200,7 +209,7 @@ def test_missing_scenario_file_now_means_auto_generation_preview_not_ineligible(
                         state_dir=tmp_path / "state")
     story = trpg_session.scenario(g)
     assert story["id"].startswith("auto-")
-    assert story["duration_minutes"] == 8
+    assert story["duration_minutes"] == gen.DEFAULT_DURATION_MINUTES
 
 
 def test_prepare_materializes_one_generated_story_and_persists_metadata(tmp_path, monkeypatch):
@@ -232,3 +241,30 @@ def test_prepare_materializes_one_generated_story_and_persists_metadata(tmp_path
     saved = json.loads((runtime / trpg_session.SESSION_FILE).read_text())
     assert saved["scenario"] == generated
     assert saved["scenario_meta"] == data["scenario_meta"]
+
+
+def test_prepare_reuses_the_stage_of_a_slot_with_its_own_duration(tmp_path):
+    config = tmp_path / "config.toml"
+    config.write_text(f'[paths]\nstate_dir="{tmp_path / "state"}"\n'
+                      '[trpg_corner]\ngeneration_agents=""\nchat_file="chat.log"\n')
+    g = SimpleNamespace(config_path=config, repo_root=tmp_path, state_dir=tmp_path / "state")
+    request_id = "44444444-4444-4444-8444-444444444444"
+    staged, _ = gen.ensure_staged_scenario(g, request_id, {"generation_agents": ""},
+                                           duration_minutes=13)
+    (g.state_dir / gen.PROGRAM_STATE_FILENAME).write_text(json.dumps(
+        {"rotation_request_id": request_id, "status": "starting", "duration_minutes": 13}))
+    runtime = tmp_path / "runtime"
+    runtime.mkdir()
+    spec = SimpleNamespace(game="trpg-view", runtime_id="g9-cafebabe", generation=9,
+                           lease_id="33333333-3333-4333-8333-333333333333", runtime_dir=runtime)
+    assert trpg_session.prepare(g, spec)["scenario"] == staged
+
+
+def test_every_fallback_story_fits_the_production_slot():
+    import tomllib
+    from pathlib import Path
+
+    raw = tomllib.loads((Path(__file__).parents[1] / "config/docich.soren-live.toml").read_text())
+    slot = next(c for c in raw["corner_rotation"]["corners"] if c["id"] == "trpg-corner")
+    for seed in range(20):
+        gen.deterministic_scenario(f"seed-{seed}", duration_minutes=slot["duration_minutes"])

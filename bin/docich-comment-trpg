@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# docich TRPG corner launcher for the live comment worker.
+#
+# recent-memo                              memo for the minutes after the corner
+# drop-ballots --batch F --metadata F      remove counted ballots from a reply batch
+#
+# Same import isolation as bin/docich-comment-profile. Callers must treat any
+# failure as "nothing to add / nothing removed".
+set -euo pipefail
+
+ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." >/dev/null 2>&1 && pwd)"
+export PYTHONPATH="$ROOT/src"
+exec python3 -P -m docich.comment.trpg_corner_profile "$@"

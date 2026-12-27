@@ -15,7 +15,9 @@ from __future__ import annotations
 import fcntl
 import json
 import os
+import re
 import tempfile
+import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping
@@ -41,13 +43,23 @@ MAX_SUSPECTS = 16
 MAX_PARTICIPANTS = 100000
 MAX_VOTE_WINDOW_S = 600
 MAX_ACCUSE_WINDOW_S = 600
-MAX_CORNER_SECONDS = 600
+MAX_CORNER_SECONDS = 840
 MIN_CORNER_SECONDS = 30
 MAX_HISTORY_ENTRIES = 500
 MAX_BYTES = 256 * 1024
 MAX_USER_ID = 64
-MAX_VOTE_WINDOW_DEFAULT = 60
+MAX_VOTE_WINDOW_DEFAULT = 75
 MAX_ACCUSE_WINDOW_DEFAULT = 120
+
+# --- pacing shared by the live session and the generated-story budget ---
+# Viewers watch several seconds behind the live clock, so a ballot stays open
+# for this long after the on-screen countdown reaches zero.
+CLOSE_GRACE_SECONDS = 15
+SCENE_MIN_SECONDS = 3
+SCENE_MAX_SECONDS = 70   # bounded wait for the scene narration to be heard
+RESOLVE_SECONDS = 3
+REVEAL_MIN_SECONDS = 10
+REVEAL_MAX_SECONDS = 45  # bounded wait for the answer narration to be heard
 
 PHASES = ("IDLE", "SCENE", "CHOICE", "RESOLVE", "CLIMAX", "REVEAL", "END", "FAILED", "TIMEOUT")
 PHASE_SET = frozenset(PHASES)
@@ -332,7 +344,10 @@ def close_choice(state: Any, now: str | None = None, *, poll_counts: Any = None)
 
     ``poll_counts`` is the aggregate count for a native Twitch poll. Helix does
     not expose voter identities for polls, so those counts are kept as counts
-    instead of being rewritten into synthetic user ids.
+    instead of being rewritten into synthetic user ids. Chat ballots received
+    in the same window are added: viewers who typed the number (or cannot see
+    the poll panel) must not be dropped silently. Without voter identities a
+    viewer who does both counts twice; that is accepted for this show.
     """
     state = _dict(state, "state")
     if state.get("phase") != "CHOICE":
@@ -353,7 +368,7 @@ def close_choice(state: Any, now: str | None = None, *, poll_counts: Any = None)
                 raise TrpgCornerError("invalid poll tally")
             counts.append(value)
         for i, count in enumerate(counts, 1):
-            tally[str(i)] = count
+            tally[str(i)] = count + len(state["votes"].get(str(i), []))
         state["vote_source"] = "twitch-poll"
         state["poll_votes_total"] = total
     else:
@@ -538,15 +553,16 @@ def parse_vote(text: Any) -> int | None:
     """Parse a chat line into a 1-based choice index, or None."""
     if not isinstance(text, str):
         return None
-    t = text.strip().lower()
+    t = text.replace("！", "!").strip().lower()
     if t.startswith("!"):
         t = t[1:].strip()
-    # accept "!1", "1", "!vote 1"
+    # accept "!1", "1", "1番", "1です", "!vote 1"
     parts = t.split()
     if len(parts) == 2 and parts[0] in ("vote", "v"):
         t = parts[1]
     elif len(parts) > 1:
         return None
+    t = t.rstrip("。.!").removesuffix("です").removesuffix("番")
     if t.isdigit():
         try:
             choice = int(t)
@@ -577,6 +593,77 @@ def parse_accusation(text: Any) -> tuple[str, str] | None:
     return suspect, trick
 
 
+_SUSPECT_NUMBER = re.compile(
+    r"!?\s*(?:(?:vote|v|accuse)\s+|(?:真?犯人|答え|正解)\s*(?:は|が)\s*)?(\d{1,2})\s*番?\s*(?:です)?[。.!]*"
+)
+_GUESS_PREFIX = r"!?\s*(?:(?:真?犯人|答え|正解)\s*(?:は|が)\s*)?"
+# Bounded repetition: the alternatives overlap, so an unbounded group would
+# backtrack exponentially on hostile chat.
+_GUESS_SUFFIX = (
+    r"\s*(?:さん|氏)?(?:\s*(?:が|は)\s*(?:真?犯人|怪しい|あやしい))?"
+    r"(?:です|でしょう|でしょ|だと思います|だと思う|と思います|と思う|だよ|だね|だな|だろ|だ"
+    r"|かな|かも|っぽい|に一票|で){0,3}[\s。、.!?w~ー…]{0,10}"
+)
+
+
+def parse_suspect(text: Any, suspects: Any) -> tuple[str, str] | None:
+    """Resolve one accusation message to ``(suspect, trick)``, or None.
+
+    Accepts the suspect's on-screen number (``2`` / ``!2`` / ``2番``), a message
+    that is only a guess naming one suspect (``登山家`` / ``犯人は登山家だと思う``),
+    and ``!accuse <number|suspect> [trick]``. Sentences that merely mention a
+    suspect are not ballots.
+    """
+    if not isinstance(text, str) or not isinstance(suspects, list) or not suspects:
+        return None
+    t = unicodedata.normalize("NFKC", text).strip()
+    number = _SUSPECT_NUMBER.fullmatch(t.lower())
+    if number:
+        index = int(number.group(1))
+        return (suspects[index - 1], "") if 1 <= index <= len(suspects) else None
+    # longest first: one suspect's name may be the prefix of another's
+    names = sorted(((unicodedata.normalize("NFKC", s).strip(), s) for s in suspects),
+                   key=lambda pair: len(pair[0]), reverse=True)
+    if t.lower().startswith("!accuse"):
+        rest = t[len("!accuse"):].strip()
+        for name, suspect in names:
+            if name and rest.lower().startswith(name.lower()):
+                tail = rest[len(name):]
+                if tail and not tail[0].isspace():
+                    continue
+                trick = tail.strip()
+                return (suspect, trick) if len(trick) <= MAX_TRICK_TEXT else None
+        head, trick = (rest.split(None, 1) + ["", ""])[:2]
+        if head.isdigit() and len(head) <= 2 and 1 <= int(head) <= len(suspects):
+            trick = trick.strip()
+            return (suspects[int(head) - 1], trick) if len(trick) <= MAX_TRICK_TEXT else None
+        return None
+    for name, suspect in names:
+        if name and re.fullmatch(_GUESS_PREFIX + re.escape(name) + _GUESS_SUFFIX, t, re.IGNORECASE):
+            return suspect, ""
+    return None
+
+
+def is_ballot(state: Any, text: Any) -> bool:
+    """Whether ``text`` is a ballot for the window that is open right now."""
+    if not isinstance(state, dict):
+        return False
+    try:
+        if state.get("phase") == "CHOICE":
+            choice = parse_vote(text)
+            return choice is not None and choice <= len(_scene(state)["choices"])
+        if state.get("phase") == "CLIMAX":
+            return parse_suspect(text, _climax_suspects(state)) is not None
+    except (TrpgCornerError, KeyError, TypeError):
+        pass
+    return False
+
+
+def _climax_suspects(state: dict) -> list:
+    climax = (state.get("scenario") or {}).get("climax")
+    return climax["suspects"] if isinstance(climax, dict) else []
+
+
 # ---------------------------------------------------------------------------
 # chat participation (PR-2: read-only consumption of the chat daemon)
 # ---------------------------------------------------------------------------
@@ -587,9 +674,9 @@ def observe_chat(state: Any, *args, display_name: Any = None, now: str | None = 
     """Apply one chat message to ``state``. Returns the applied kind.
 
     Read-only consumption of the existing chat daemon's lines: this function
-    never performs I/O. It parses the structured input (``!1``..``!4`` vote
-    or ``!accuse ...``) and, when the corner is in the matching phase,
-    records it. Returns one of ``"vote"``, ``"accusation"`` or ``"ignored"``.
+    never performs I/O. It parses the structured input (a choice number, or a
+    suspect's number/name/``!accuse ...``) and, when the corner is in the
+    matching phase, records it. Returns one of ``"vote"``, ``"accusation"`` or ``"ignored"``.
 
     Positional args after ``state``: ``user_id`` then either ``text`` or
     ``display_name, text`` (puyo-style). Keywords ``user_id``/``uid``,
@@ -631,6 +718,18 @@ def observe_chat(state: Any, *args, display_name: Any = None, now: str | None = 
 
     phase = state.get("phase")
 
+    # During the accusation a bare number means the on-screen suspect number,
+    # so it must be resolved before the scene-choice parser claims it.
+    if phase == "CLIMAX":
+        guess = parse_suspect(text, _climax_suspects(state))
+        if guess is None:
+            return "ignored"
+        try:
+            record_accusation(state, uid, guess[0], guess[1], now=now)
+        except TrpgCornerError:
+            return "ignored"
+        return "accusation"
+
     # vote
     v = parse_vote(text)
     if v is not None:
@@ -640,17 +739,6 @@ def observe_chat(state: Any, *args, display_name: Any = None, now: str | None = 
             except TrpgCornerError:
                 return "ignored"
             return "vote"
-        return "ignored"
-
-    # accusation
-    a = parse_accusation(text)
-    if a is not None:
-        if phase == "CLIMAX":
-            try:
-                record_accusation(state, uid, a[0], a[1], now=now)
-            except TrpgCornerError:
-                return "ignored"
-            return "accusation"
         return "ignored"
 
     return "ignored"
@@ -722,10 +810,9 @@ def record_run(ledger: Any, state: Any, outcome: str | None = None, now: str | N
     if isinstance(poll_votes_total, bool) or not isinstance(poll_votes_total, int) \
             or not 0 <= poll_votes_total <= MAX_PARTICIPANTS:
         poll_votes_total = 0
+    votes_total = sum(len(v) for v in (state.get("votes") or {}).values())
     if state.get("vote_source") == "twitch-poll":
-        votes_total = poll_votes_total
-    else:
-        votes_total = sum(len(v) for v in (state.get("votes") or {}).values())
+        votes_total += poll_votes_total
     entry = {
         "scenario_id": state.get("scenario_id"),
         "title": scen.get("title") if isinstance(scen, dict) else None,

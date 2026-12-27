@@ -29,7 +29,8 @@ import time
 from pathlib import Path
 
 from .. import hanjuku_family, hanjuku_finale
-from . import hanjuku_glossary, paper_corner_profile, tsuitate_corner_profile
+from . import (hanjuku_glossary, paper_corner_profile, trpg_corner_profile,
+               tsuitate_corner_profile)
 
 SCHEMA = 1
 HANJUKU = "hanjuku-hero"
@@ -38,6 +39,7 @@ SPEEDRUN = hanjuku_family.SPEEDRUN
 SPEEDRUN_BLURB = "半熟英雄 スピードランチャレンジ(SFCエミュレータ、BOTがクリアタイムの短縮に挑戦中)"
 PAPER = paper_corner_profile.PAPER_VIEW
 TSUITATE_VIEW = tsuitate_corner_profile.TSUITATE_VIEW
+TRPG_VIEW = trpg_corner_profile.TRPG_VIEW
 DOUSHI_VIEW = "doushi-view"
 DOUSHI_BLURB = "同志カード大賞のコーナー（同志カードの成績ランキング）"
 DOUSHI_RULES_EN = (
@@ -929,6 +931,10 @@ def build(game: str, *, config: Path | None = None, state_dir: Path | None = Non
         return profile
     if game == TSUITATE_VIEW:
         profile = tsuitate_corner_profile.build(state_dir)
+        profile["persona_replace"] = [list(pair) for pair in PERSONA_REPLACE]
+        return profile
+    if game == TRPG_VIEW:
+        profile = trpg_corner_profile.build(state_dir, now=now)
         profile["persona_replace"] = [list(pair) for pair in PERSONA_REPLACE]
         return profile
     if game == DOUSHI_VIEW:

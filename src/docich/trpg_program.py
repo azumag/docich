@@ -32,7 +32,7 @@ from .game_switch import (
 from .trpg_view import VIEW_NAME
 
 STATE_FILENAME = "trpg_corner_state.json"
-DEFAULT_DURATION_MINUTES = 8
+DEFAULT_DURATION_MINUTES = 12
 MAX_DURATION_MINUTES = 14
 RUNTIME_IDENTITY_KEYS = ("game", "runtime_id", "generation", "lease_id")
 PENDING_SWITCH_STATUSES = frozenset({"queued", "in_progress", "busy"})

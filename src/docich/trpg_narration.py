@@ -16,6 +16,7 @@ import time
 import tomllib
 from pathlib import Path
 
+from .comment_queue import comment_queue_dir
 from .overlay_queue import OVERLAY_BODY_LIMIT, OVERLAY_TITLE_LIMIT, append_event
 from .trading.soren_output import enqueue_audio_text, resolve_soren_root
 
@@ -43,9 +44,9 @@ _INTRO_TEXT = (
 )
 
 _SCENE_TEXT = "シーン「{scene}」です。{text}"
-_CHOICE_TEXT = "選択肢を !1 のようにチャットで投票してください。"
-_POLL_CHOICE_TEXT = "選択肢をTwitch投票で決めてください。"
-_ACCUSATION_TEXT = "推理タイムです。犯人だと思う容疑者を予想してください。"
+_CHOICE_TEXT = "選択肢を !1 のようにチャットで投票してください。数字だけでも受け付けます。"
+_POLL_CHOICE_TEXT = "選択肢をTwitch投票で決めてください。コメントで番号を送っても投票できます。"
+_ACCUSATION_TEXT = "推理タイムです。犯人だと思う容疑者を、コメントで番号か名前で送ってください。"
 _REVEAL_TEXT = "答えの開示です。犯人は{culprit}でした。手法は{method}、動機は{motive}。"
 
 
@@ -72,8 +73,23 @@ def choice_text(native_poll: bool = False) -> str:
     return text[:MAX_SPEECH]
 
 
-def accusation_text() -> str:
-    return _ACCUSATION_TEXT[:MAX_SPEECH]
+def accusation_text(suspects=()) -> str:
+    names = "".join(f"{i}番、{name}。" for i, name in enumerate(suspects, 1))
+    return (_ACCUSATION_TEXT + names)[:MAX_SPEECH]
+
+
+def pending(g) -> bool:
+    """Whether a TRPG line is still queued or being spoken.
+
+    Soren's audio worker keeps ``*_trpg:<kind>.txt`` until it starts the line
+    and ``.playing`` until the line is over. Unreadable state means "no": the
+    caller's own minimum hold still applies.
+    """
+    try:
+        queue = comment_queue_dir(resolve_soren_root(g))
+        return any(path.suffix in {".txt", ".playing"} for path in queue.glob("*_trpg:*"))
+    except (OSError, ValueError, AttributeError, TypeError):
+        return False
 
 
 def reveal_text(culprit: str, method: str, motive: str) -> str:
