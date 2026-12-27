@@ -233,7 +233,8 @@ def test_the_sixth_boss_is_marched_on_straight_from_home(count):
         left, sent = list(names), []
         while left:     # the plan is made again after every departure
             orders = [o for o in rta_chart.arrange(
-                mem, {}, request({**garrison, home: ['どうし', *left]}, chapter=6)).values() if o['source'] == home]
+                mem, {}, request({**garrison, home: ['どうし', *left]}, chapter=6)).values()
+                      if o['source'] == home and o.get('roster_probe') is not True]     # a list read sends nobody
             assert orders and {(o['target'], o['purpose']) for o in orders} == {('ボス', 'attack')}
             if count >= rta_chart.WAVE_ARMY:
                 assert len(orders) == len(left)
@@ -308,8 +309,8 @@ def test_generals_walk_to_the_gates_while_the_last_castles_fall():
         orders = rta_chart.arrange(mem, {}, request(garrison, chapter=chapter)).values()
         return {(o['source'], o['target']) for o in orders if o['purpose'] == 'move'}
     spare = {'しらかわ': ['シェーブル', 'クレソン'], 'おだわら': ['ヘルメス']}
-    assert ('しらかわ', 'おだわら') in moves(8, [c for c in held if c not in ('ひめじ', 'まつやま')], spare)
-    assert not moves(8, [c for c in held if c not in ('ひめじ', 'まつやま', 'しまばら')], spare)
+    assert ('しらかわ', 'おだわら') in moves(8, [c for c in held if c not in ('いちじょうだに', 'ながはま')], spare)
+    assert not moves(8, [c for c in held if c not in ('いちじょうだに', 'ながはま', 'しまばら')], spare)
     # Chapter 6 marches straight on its boss, so nobody walks ahead.
     held = [c for c in chart.castles(6) if not chart.is_boss_castle(c) and c != 'アルマムーン']
     assert not moves(6, [c for c in held if c not in ('トウトウ', 'アブダレ')],
