@@ -759,7 +759,11 @@ class MysteryCornerManager:
                 or not 0 <= session["seed"] < 2**64
                 or not isinstance(session.get("announced"), dict)
                 or not isinstance(session.get("revealed_rooms"), list)
-                or not isinstance(session.get("revealed_suspects"), list)):
+                or not isinstance(session.get("revealed_suspects"), list)
+                or (session.get("voted_rooms") is not None
+                    and not isinstance(session.get("voted_rooms"), list))
+                or (session.get("voted_suspects") is not None
+                    and not isinstance(session.get("voted_suspects"), list))):
             raise MysteryCornerError("mystery session progress is invalid")
         if session is None:
             session = {
@@ -1281,6 +1285,16 @@ class MysteryCornerManager:
                 if index not in voted_suspects:
                     voted_suspects.append(index)
                 detail = f"証言時刻: {case.alibi_time_of(index)}"
+                corroborated = {
+                    suspect_index
+                    for clue in case.clues
+                    if clue.kind == "corroboration"
+                    and clue.room_id in session.get("revealed_rooms", [])
+                    for suspect_index in clue.suspects
+                }
+                if corroborated:
+                    detail += ("／アリバイ裏付け: あり" if index in corroborated
+                               else "／アリバイ裏付け: 未確認")
                 if sighting is not None and sighting.suspects:
                     names = "、".join(
                         case.suspects[i].name for i in sighting.suspects

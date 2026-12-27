@@ -1634,7 +1634,10 @@ def public_board(case: Case, *, revealed_rooms: tuple[str, ...] = (),
                 entry["sighting"] = sighting.text
             if index in detail_suspects:
                 entry["alibi_time"] = case.alibi_time_of(index)
-                entry["corroborated"] = index in corroborated
+                if corroborated:
+                    # 裏付け記録が一件でも公開済みのときだけ出す（記録ゼロで
+                    # 全員「未確認」だと、まだ判定不能なのに否の印象を与える）。
+                    entry["corroborated"] = index in corroborated
                 if sighting is not None and sighting.suspects:
                     names = [case.suspects[i].name for i in sighting.suspects
                              if 0 <= i < len(case.suspects)]

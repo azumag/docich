@@ -429,7 +429,16 @@ def test_public_board_detail_follows_the_voted_targets():
             assert "clue_time" not in room_entry
     suspect_entry = board["suspects"][0]
     assert suspect_entry["alibi_time"] == case.alibi_time_of(0)
-    assert suspect_entry["corroborated"] in (True, False)
+    published_corr = {
+        i for clue in case.clues
+        if clue.kind == "corroboration" and clue.room_id == room.id
+        for i in clue.suspects
+    }
+    if published_corr:
+        assert suspect_entry["corroborated"] == (0 in published_corr)
+    else:
+        # 裏付け記録が一つも公開されていない間はキー自体を出さない
+        assert "corroborated" not in suspect_entry
     sighting = case.sighting_of(0)
     if sighting is not None and sighting.suspects:
         assert suspect_entry["sighting_names"]
@@ -443,13 +452,30 @@ def test_public_board_detail_follows_the_voted_targets():
     assert "corroborated" not in plain["suspects"][0]
     assert "sighting_names" not in plain["suspects"][0]
 
+    # 未公開の対象へ detail を指定しても詳細は出ず、生の suspects 構造も
+    # どのエントリにも現れない（frame_link/factor 系の漏えい防止）。
+    other_room = next(r for r in case.rooms if r.id != room.id)
+    hidden = public_board(
+        case,
+        revealed_rooms=(room.id,),
+        revealed_suspects=(0,),
+        detail_rooms=(other_room.id,),
+        detail_suspects=(1,),
+    )
+    assert "clue_kind" not in hidden["rooms"][1]
+    assert "alibi_time" not in hidden["suspects"][1]
+    assert "corroborated" not in hidden["suspects"][1]
+    for entry in hidden["rooms"] + hidden["suspects"]:
+        assert "suspects" not in entry
+
 
 def test_public_board_corroboration_uses_only_published_rooms():
     """裏付け状況は公開済み部屋の記録だけから計算する。
 
-    未調査の corroboration 記録があっても「裏付けあり」とは出さない
-    （未公開証拠のリーク防止）。記録のある部屋を公開すると、記録に
-    載るメンバーだけが裏付けありになる。
+    未調査の corroboration 記録があってもキー自体を出さない
+    （未公開証拠のリーク防止＋記録ゼロの一律「未確認」は誤認を招く）。
+    記録のある部屋を公開すると、記録に載るメンバーだけが裏付けありに
+    なり、載らないメンバーは「未確認」になる。
     """
     case = next(
         generated for seed in range(64)
@@ -463,7 +489,7 @@ def test_public_board_corroboration_uses_only_published_rooms():
 
     hidden = public_board(case, revealed_suspects=(member,),
                           detail_suspects=(member,))
-    assert hidden["suspects"][member]["corroborated"] is False
+    assert "corroborated" not in hidden["suspects"][member]
 
     shown = public_board(
         case,

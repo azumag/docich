@@ -119,12 +119,12 @@ h1{font-size:26px;line-height:1.05;letter-spacing:.06em;margin:0;font-weight:800
 #matrix .mrooms,#matrix .msusp{min-height:0}
 /* 長い容疑者名・アリバイ・手がかりで欄がはみ出してUIが隠れないよう、
    各列は縦スクロールさせ、折り返しを許可する（owner 2026-11-23）。 */
-#suspects,#mrooms,#msusp{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;padding-right:4px;scrollbar-width:thin}
+#rooms,#suspects,#mrooms,#msusp{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;padding-right:4px;scrollbar-width:thin}
 /* 容疑者が多い事件では照合欄を2列にして1画面に収めやすくする。 */
 #msusp{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;align-content:start}
 #msusp .mrow{margin-bottom:0}
-#suspects::-webkit-scrollbar,#mrooms::-webkit-scrollbar,#msusp::-webkit-scrollbar{width:6px}
-#suspects::-webkit-scrollbar-thumb,#mrooms::-webkit-scrollbar-thumb,#msusp::-webkit-scrollbar-thumb{background:#4a3768;border-radius:3px}
+#rooms::-webkit-scrollbar,#suspects::-webkit-scrollbar,#mrooms::-webkit-scrollbar,#msusp::-webkit-scrollbar{width:6px}
+#rooms::-webkit-scrollbar-thumb,#suspects::-webkit-scrollbar-thumb,#mrooms::-webkit-scrollbar-thumb,#msusp::-webkit-scrollbar-thumb{background:#4a3768;border-radius:3px}
 .mrow{border:1px solid #2c2242;border-radius:8px;background:#171126;padding:5px 7px;margin-bottom:5px;font-size:11.5px;line-height:1.35;overflow-wrap:anywhere;word-break:break-word}
 .mrow .who{font-weight:800;color:#e8e2ff}.mrow .role{color:#9d8fc0;font-size:10px;margin-left:5px}
 .mrow .line{color:#cdc4e4;margin-top:1px}.mrow .say{color:#a8ffd0}.mrow .trace{color:#ffe6a8}
@@ -338,7 +338,7 @@ function render(data){
 const autoScroll=new Map();
 function syncAutoScroll(){
  autoScroll.clear();
- for(const id of ['suspects','mrooms','msusp']){
+ for(const id of ['rooms','suspects','mrooms','msusp']){
   const n=el(id);
   if(n&&n.scrollHeight>n.clientHeight+2)autoScroll.set(n,{dir:1,pauseUntil:0});
  }

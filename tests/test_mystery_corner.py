@@ -525,18 +525,38 @@ def test_mystery_corner_voted_choices_unlock_their_detail(tmp_path, quiet_narrat
     assert session["voted_suspects"] == [int(interrogate[0][0]),
                                        int(interrogate[1][0])]
 
+    published_corr = {
+        i for clue in case.clues
+        if clue.kind == "corroboration"
+        and clue.room_id in session["revealed_rooms"]
+        for i in clue.suspects
+    }
     payload = read_payload(Path(g.state_dir) / PAYLOAD_FILENAME)
     for entry in payload["case"]["rooms"]:
         if entry["id"] in session["voted_rooms"]:
             assert entry.get("clue_kind") in mystery_case.CLUE_KIND_LABELS.values()
         else:
             assert "clue_kind" not in entry
+            assert "clue_time" not in entry
     for entry in payload["case"]["suspects"]:
         if entry["index"] in session["voted_suspects"]:
             assert entry.get("alibi_time") == case.alibi_time_of(entry["index"])
-            assert entry.get("corroborated") in (True, False)
+            if published_corr:
+                assert entry["corroborated"] == (entry["index"] in published_corr)
+            else:
+                assert "corroborated" not in entry
         else:
             assert "alibi_time" not in entry
+            assert "corroborated" not in entry
+            assert "sighting_names" not in entry
+
+    # ナレーションの overlay にも同じ詳細が載る（ボードだけの差にならない）
+    interrogates = [item["overlay"] for item in quiet_narration
+                    if item["kind"] == "interrogate"]
+    assert len(interrogates) == 2
+    assert all("証言時刻:" in text for text in interrogates)
+    if published_corr:
+        assert all("アリバイ裏付け:" in text for text in interrogates)
 
 
 def test_mystery_corner_settles_a_contested_prediction_with_the_engine_answer(
