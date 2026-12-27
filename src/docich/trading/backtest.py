@@ -1133,13 +1133,18 @@ def run_store_backtest(
     *,
     scope: str = "common",
     paper_fill_spreads: Mapping[str, Iterable[object]] | None = None,
+    paper_fill_spread_samples: Mapping[str, Iterable[tuple[object, object]]] | None = None,
     cost_model: str = "v4",
     include_v3_comparison: bool = True,
     bootstrap_iterations: int = BOOTSTRAP_ITERATIONS,
     timeout_s: float | None = DEFAULT_TIMEOUT_S,
     clock: Callable[[], float] = time.monotonic,
 ) -> BacktestResult:
-    """Load complete bars/spread observations from the private store and replay."""
+    """Load complete bars/spread observations from the private store and replay.
+
+    Timestamped paper-fill samples are truncated at the close of each symbol's
+    last complete bar so later fills cannot move the fixed replay horizon.
+    """
     selected = tuple(sorted(str(symbol) for symbol in symbols))
     bars: dict[str, tuple[dict[str, object], ...]] = {}
     spreads: dict[str, Decimal] = {}
@@ -1148,11 +1153,25 @@ def run_store_backtest(
         rows = load_complete_symbol_bars(store, symbol)
         bars[symbol] = rows
         reference = rows[-1]["ts_ms"] if rows else None
+        fill_values = (paper_fill_spreads or {}).get(symbol, ())
+        samples = (paper_fill_spread_samples or {}).get(symbol)
+        if samples is not None:
+            cutoff_s = (int(reference) + BAR_MS) / 1000.0 if reference is not None else -1.0
+            bounded = []
+            for item in samples:
+                try:
+                    value_raw, filled_at = item
+                    filled_s = float(filled_at)
+                except (TypeError, ValueError):
+                    continue
+                if math.isfinite(filled_s) and filled_s <= cutoff_s:
+                    bounded.append(value_raw)
+            fill_values = tuple(bounded)
         value, source = store_proxy_spread_bps(
             store,
             symbol,
             reference_ts_ms=int(reference) if reference is not None else None,
-            paper_fill_spreads=(paper_fill_spreads or {}).get(symbol, ()),
+            paper_fill_spreads=fill_values,
         )
         spreads[symbol] = value
         sources[symbol] = source

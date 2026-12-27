@@ -4,6 +4,7 @@ from __future__ import annotations
 from decimal import Decimal
 import json
 from pathlib import Path
+import sqlite3
 import sys
 
 import pytest
@@ -362,6 +363,32 @@ def test_symbol_facts_contain_only_that_symbols_allowlisted_backtest_entries(tmp
     assert "internal" not in json.dumps(aaa_facts[0])
     prompt = slots.build_slot_prompt({"AAA/JPY": facts["AAA/JPY"]}, common_experiment=None)
     assert "OOS の数値は示していない" in prompt
+
+
+def test_paper_fill_spread_samples_keep_fill_timestamps(tmp_path):
+    target = tmp_path / "trading"
+    target.mkdir()
+    PaperLedger(target / "paper.sqlite3").close()
+    conn = None
+    try:
+        conn = sqlite3.connect(target / "paper.sqlite3")
+        conn.execute(
+            """INSERT INTO paper_fills
+                 (fill_id, opportunity_id, strategy_id, symbol, side, quote, amount, price,
+                  quote_notional, reference_notional, reason_code, filled_at, signal_context, cost_context)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (
+                "paper:spread1", "spread1", "lab:exp:entry", "AAA/JPY", "buy", "JPY", "1", "100",
+                "100", "100", "paper_lab_entry", 123.5, None, json.dumps({"spread_bps": "12.5"}),
+            ),
+        )
+        conn.commit()
+    finally:
+        if conn is not None:
+            conn.close()
+    samples = backtest_store.paper_fill_spread_samples_by_symbol(target, ["AAA/JPY"])
+    assert samples == {"AAA/JPY": (("12.5", 123.5),)}
+    assert backtest_store.paper_fill_spreads_by_symbol(target, ["AAA/JPY"]) == {"AAA/JPY": ("12.5",)}
 
 
 def test_oos_trials_are_recorded_for_judgments_but_not_for_unavailable(tmp_path, monkeypatch):

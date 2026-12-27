@@ -12,6 +12,7 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta, timezone
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import sqlite3
@@ -339,11 +340,14 @@ def update_backtest_status_warning(trading_dir: Path, *, now: float | None = Non
         return None
 
 
-def paper_fill_spreads_by_symbol(trading_dir: Path, symbols: Sequence[str]) -> dict[str, tuple[object, ...]]:
-    """Read positive ``cost_context.spread_bps`` samples from the private ledger."""
+def paper_fill_spread_samples_by_symbol(
+    trading_dir: Path,
+    symbols: Sequence[str],
+) -> dict[str, tuple[tuple[object, float], ...]]:
+    """Read ``(cost_context.spread_bps, filled_at)`` samples from the ledger."""
     path = Path(trading_dir) / "paper.sqlite3"
     wanted = {str(symbol) for symbol in symbols}
-    result: dict[str, list[object]] = {symbol: [] for symbol in wanted}
+    result: dict[str, list[tuple[object, float]]] = {symbol: [] for symbol in wanted}
     if not wanted or not path.is_file():
         return {key: tuple(value) for key, value in result.items()}
     conn = None
@@ -352,23 +356,37 @@ def paper_fill_spreads_by_symbol(trading_dir: Path, symbols: Sequence[str]) -> d
         columns = {str(row[1]) for row in conn.execute("PRAGMA table_info(paper_fills)")}
         if "cost_context" not in columns:
             return {key: tuple(value) for key, value in result.items()}
-        rows = conn.execute("SELECT symbol, cost_context FROM paper_fills ORDER BY filled_at, rowid").fetchall()
+        rows = conn.execute(
+            "SELECT symbol, cost_context, filled_at FROM paper_fills ORDER BY filled_at, rowid"
+        ).fetchall()
     except (OSError, sqlite3.Error):
         return {key: tuple(value) for key, value in result.items()}
     finally:
         if conn is not None:
             conn.close()
-    for symbol, raw_context in rows:
+    for symbol, raw_context, filled_at in rows:
         key = str(symbol)
         if key not in wanted:
+            continue
+        try:
+            timestamp = float(filled_at)
+        except (TypeError, ValueError):
+            continue
+        if not math.isfinite(timestamp):
             continue
         try:
             context = json.loads(str(raw_context or "{}"))
         except ValueError:
             continue
         if isinstance(context, Mapping) and "spread_bps" in context:
-            result[key].append(context["spread_bps"])
+            result[key].append((context["spread_bps"], timestamp))
     return {key: tuple(value) for key, value in result.items()}
+
+
+def paper_fill_spreads_by_symbol(trading_dir: Path, symbols: Sequence[str]) -> dict[str, tuple[object, ...]]:
+    """Read unbounded spread values for compatibility; validation uses timestamped samples."""
+    samples = paper_fill_spread_samples_by_symbol(trading_dir, symbols)
+    return {symbol: tuple(value for value, _filled_at in rows) for symbol, rows in samples.items()}
 
 
 def _unavailable_result(spec: object, symbols: Sequence[str], *, scope: str, timeout_s: float | None):
@@ -413,7 +431,7 @@ def run_candidate_backtest(
                     spec,
                     selected,
                     scope=scope,
-                    paper_fill_spreads=paper_fill_spreads_by_symbol(root, selected),
+                    paper_fill_spread_samples=paper_fill_spread_samples_by_symbol(root, selected),
                     timeout_s=timeout_s,
                 )
         except Exception:
