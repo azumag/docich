@@ -50,9 +50,11 @@ CMD="${1:-status}"
 # 本番 VM 上で走る pytest が、本番の yield を解除・上書きした事故の防止
 # （2026-12-24: 配信中に PiP が消え、Soren の BGM が混入）。古いブランチの
 # テストからも呼ばれるため、呼び出し側ではなくここで拒否する。
+PROD_ROOT_RAW="${SOREN_PROD_ROOT:-/home/ubuntu/soren}"
+PROD_ROOT="$(cd -P "$PROD_ROOT_RAW" 2>/dev/null && pwd -P)" || PROD_ROOT="$PROD_ROOT_RAW"
 if [ -n "${PYTEST_CURRENT_TEST:-}" ] && [ "$CMD" != status ] \
 	&& [ -z "${BROADCAST_YIELD_STATE_FILE:-}" ] \
-	&& [ "$PWD" = "${SOREN_PROD_ROOT:-/home/ubuntu/soren}" ]; then
+	&& [ "$PWD" = "$PROD_ROOT" ]; then
 	echo "broadcast_yield_control: refused under pytest" >&2
 	exit 3
 fi
