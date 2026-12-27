@@ -3984,6 +3984,7 @@ def _build_semantic_stall_incident(runtime, state, after, row, now,
             'text': _bounded_text(metric.get('text'), 120),
             'observations': metric.get('observations'),
             'limit': metric.get('limit'),
+            'observations_with_input': _bounded_int(metric.get('observations_with_input'), 0, 10 ** 6),
         }
         reasons = ['同一の画面種別・文言・メニュー行が上限まで連続観測された']
     record = {
@@ -8418,6 +8419,7 @@ def render(record):
             '',
             f"- 画面: {BT}{stall_event.get('screen')}{BT} / phase: {BT}{stall_event.get('phase')}{BT}",
             f"- 連続観測: {stall_event.get('observations')}回（上限 {stall_event.get('limit')}）",
+            f"- うち入力計画あり: {stall_event.get('observations_with_input')}回（多い=入力無効クラス / 0または少数=入力 starvation クラス）",
             f"- 文面: {_md(stall_event.get('text'))}",
             '',
         ]

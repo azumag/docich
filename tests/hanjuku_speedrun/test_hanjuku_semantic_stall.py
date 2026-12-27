@@ -79,3 +79,40 @@ def test_bounded_wait_and_unreadable_screens_are_not_recorded():
     for _ in range(O.SEMANTIC_STALL_OBSERVATIONS * 2):
         O.semantic_stall_observe(mem, 'field', 'map', Screen([], None, ''))
     assert not records(mem)
+
+
+def test_episode_tallies_observations_with_planned_input():
+    # docich#8497: the same-text episode must say whether inputs were being
+    # planned — many with-input observations mean input-ineffective, zero
+    # means starvation. The tally is diagnostic only and never in the key.
+    mem = {}
+    screen = box()
+    total = O.SEMANTIC_STALL_OBSERVATIONS
+    for i in range(total):
+        actions = [{'type': 'pad', 'buttons': ['a'], 'hold_ms': 100}] if i % 2 == 0 else []
+        O.semantic_stall_observe(mem, 'event', 'egg_battle_menu', screen, actions=actions)
+    metric = records(mem)[0]['observed_metric']
+    expected = len(range(0, total, 2))
+    assert metric['observations_with_input'] == expected
+
+
+def test_episode_without_any_input_tallies_zero():
+    mem = {}
+    screen = box()
+    for _ in range(O.SEMANTIC_STALL_OBSERVATIONS):
+        O.semantic_stall_observe(mem, 'event', 'egg_battle_menu', screen, actions=[])
+    assert records(mem)[0]['observed_metric']['observations_with_input'] == 0
+
+
+def test_tally_resets_with_a_new_episode():
+    mem = {}
+    screen = box()
+    action = [{'type': 'pad', 'buttons': ['a'], 'hold_ms': 100}]
+    for _ in range(O.SEMANTIC_STALL_OBSERVATIONS):
+        O.semantic_stall_observe(mem, 'event', 'egg_battle_menu', screen, actions=action)
+    assert len(records(mem)) == 1
+    other = box(text='べつのぶんしょう')
+    for _ in range(O.SEMANTIC_STALL_OBSERVATIONS):
+        O.semantic_stall_observe(mem, 'event', 'egg_battle_menu', other, actions=[])
+    assert len(records(mem)) == 2
+    assert records(mem)[1]['observed_metric']['observations_with_input'] == 0
