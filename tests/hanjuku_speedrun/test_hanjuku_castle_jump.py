@@ -181,6 +181,22 @@ def test_status_opened_by_select_backs_out_once():
     assert mem['castle_jump']['phase'] == 'list'
 
 
+def test_event_narration_before_the_menu_yields_instead_of_failing():
+    """g1906 2026-12-28 06:10:39: the カバルッサ jump had sent one X when a
+    travelling merchant's dialogue appeared instead of the X menu. The trip
+    never reached a menu, so unexpected_menu was the wrong diagnosis; release
+    the foreign text to its owner and retry the move after the event."""
+    mem = _memory()
+    mem['castle_jump'] = _jump('menu')
+    screen = _screen('text', [], text='おなかがへって あまくないでねっ!')
+    assert M.castle_jump_step(screen, mem, None) is None
+    assert 'castle_jump' not in mem
+    decisions = [r['decision'] for r in mem['_records']]
+    assert 'castle_jump_failed' not in decisions
+    assert decisions == ['castle_jump_interrupted']
+    assert mem['_records'][0]['observed_metric']['phase'] == 'menu'
+
+
 def test_event_narration_after_select_yields_instead_of_spending_the_limit():
     """g1874 2026-12-26 19:05:03-36: the テラビル jump entered the month 3-9
     event after SELECT. Holding the event text spent all 48 observations and

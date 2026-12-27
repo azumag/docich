@@ -2256,7 +2256,25 @@ def castle_jump_step(screen, mem, frame):
             if actions:
                 return actions
             return _end_castle_jump(screen, mem, 'shiro_missing')
-        return _end_castle_jump(screen, mem, 'unexpected_menu')
+        if screen.kind in BATTLE_INTERRUPT_KINDS:
+            # Battle messages already used the free interruption budget at the
+            # top of this procedure. Once that budget is spent they must keep
+            # the pre-existing failure bound instead of becoming a new kind of
+            # unlimited foreign-screen interruption.
+            return _end_castle_jump(screen, mem, 'unexpected_menu')
+        # X opens only the main menu. If narration, a shop prompt, the month
+        # panel or another owner's screen appears first, the game/event
+        # preempted the trip; the jump did not fail. Release it here as an
+        # interruption too, not only after SELECT (g1906 2026-12-28 06:10:39:
+        # the カバルッサ trip met a travelling merchant's text at age 1 and
+        # was counted as unexpected_menu before the menu ever opened).
+        mem.pop('castle_jump', None)
+        _record(mem, 'castle_jump_interrupted', chart_step=jump.get('step'),
+                target=jump.get('source'), screen=screen.kind,
+                observed_metric={'phase': jump.get('phase'), 'age': jump.get('age'),
+                                 'why': 'foreign_screen'},
+                reason='Xメニューが開く前にイベントや別画面が始まったため中断し、画面の担当に渡して後で移動し直す')
+        return None
 
     if phase == 'list':
         if screen.kind == 'main_menu':
