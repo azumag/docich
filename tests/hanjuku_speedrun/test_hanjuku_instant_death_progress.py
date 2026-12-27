@@ -33,7 +33,7 @@ FOUR = {   # ally: (skills, instant_slot, status_slot)
     'マミー': (('ファラオのさばき', 'ほうたいのまい'), 'skill1', 'skill2'),
     'クーモン': (('ちょうみりょう', 'くうもん！'), 'skill2', 'skill1'),
 }
-SEVEN = {  # ally: (skills, instant_slot, damaging_slot) — 正ダメージ相方
+POSITIVE_PARTNERS = {  # ally: (skills, instant_slot, damaging_slot) — 正ダメージ相方
     'デス': (('しにがみのカマ', 'タマシイヌキ'), 'skill2', 'skill1'),
     'モーグリ': (('トライデント', 'とっしん'), 'skill2', 'skill1'),
     'エッグベビー': (('バブーチョップ', 'オギャービーム'), 'skill2', 'skill1'),
@@ -433,11 +433,11 @@ def test_dark_elf_unread_soldiers_locks_instant_and_never_sends_status():
 
 # --- 正ダメージ相方: zero_slots外れ + 停滞切替 ---
 
-@pytest.mark.parametrize('ally_name', sorted(set(SEVEN) - {'エクスカリバー'}))
+@pytest.mark.parametrize('ally_name', sorted(set(POSITIVE_PARTNERS) - {'エクスカリバー'}))
 def test_positive_partner_monsters_stall_switch_reaches_instant(ally_name):
     # 兵士6の将軍戦では即死行が0.5となり general_zero_slots から外れ、
     # 正ダメージ技が2ターン停滞したら停滞切替で即死行へ移れる (Opus必須1)。
-    skills, instant_slot, damaging_slot = SEVEN[ally_name]
+    skills, instant_slot, damaging_slot = POSITIVE_PARTNERS[ally_name]
     data = reference.MONSTER_ATTACK_DATA[ally_name]
     assert _fold_skill(data[instant_slot][0]) in _MONSTER_INSTANT_DEATH
     sc, _ally, _enemy = view(ally_name, 'ラズベリー', skills,
@@ -470,9 +470,79 @@ def test_excalibur_stall_keeps_masamune_outside_a_lone_general(enemy_name, soldi
     for _ in range(MONSTER_STALL_TURNS + 1):
         choice, evidence, _record = step_once(sc, mem)
         assert choice == 'skill2'
-        assert evidence['choice'] == 'skill2'
+        assert _record['observed_metric']['action'] == 'skill2'
     assert mem['monster_stall']['turns'] == {'skill2': MONSTER_STALL_TURNS + 1}
     assert mem['monster_stall'].get('zero_blocked') is True
+    stall_record = next(r for r in mem['_records']
+                        if r.get('decision') == 'monster_skill_stall')
+    assert stall_record['strategy_variant'] == 'monster_stall_excalibur_masamune_only'
+
+    key = mem['monster_menu_choice_key']
+    exp = {'schema': 1, 'situations': {key: {
+        'kind': 'monster_menu',
+        'actions': {'skill2': {'wins': 0, 'losses': 5}}}}}
+    mem['_experience'] = exp
+    assert experience.preferred(exp, key, default='skill2',
+                                kind='monster_menu') == 'skill1'
+    mem.pop('monster_stall', None)
+    mem.pop('monster_no_damage', None)
+    choice, evidence, _record = step_once(sc, mem)
+    assert choice == 'skill2'
+    assert _record['observed_metric']['action'] == 'skill2'
+
+
+def test_excalibur_no_damage_still_keeps_masamune_on_a_monster():
+    sc, _ally, _enemy = view('エクスカリバー', 'コマイヌ',
+                             ('エクスカリバる', 'マサムネる'),
+                             ally_hp=60, enemy_hp=100, soldiers=0)
+    mem = {'chapter': 3, 'tick': 1,
+           'monster_no_damage': {'skill2': 2}}
+    for _ in range(MONSTER_STALL_TURNS + 1):
+        choice, evidence, _record = step_once(sc, mem)
+        assert choice == 'skill2'
+        assert _record['observed_metric']['action'] == 'skill2'
+    assert mem['monster_stall']['turns'] == {'skill2': MONSTER_STALL_TURNS + 1}
+    assert mem['monster_stall'].get('zero_blocked') is True
+
+
+def test_excalibur_cached_instant_death_redecides_when_lone_general_changes():
+    sc, _ally, _enemy = view('エクスカリバー', 'ラズベリー',
+                             ('エクスカリバる', 'マサムネる'),
+                             ally_hp=60, enemy_hp=100, soldiers=0)
+    mem = {'chapter': 3, 'tick': 1}
+    menus.monster_menu_step(sc, mem)
+    assert mem['monster_menu_choice'] == 'skill1'
+
+    sc.field_soldiers = (None, raw_units(_enemy.name, 6))
+    menus.monster_menu_step(sc, mem)
+    assert mem['monster_menu_choice'] == 'skill2'
+
+    sc.field_soldiers = None
+    menus.monster_menu_step(sc, mem)
+    assert mem['monster_menu_choice'] == 'skill2'
+
+
+@pytest.mark.parametrize('enemy_name', [None, 'オクリ'])
+def test_excalibur_unverified_enemy_keeps_masamune(enemy_name):
+    sc, _ally, _enemy = view('エクスカリバー', enemy_name,
+                             ('エクスカリバる', 'マサムネる'),
+                             ally_hp=60, enemy_hp=100, soldiers=0)
+    mem = {'chapter': 3, 'tick': 1}
+    choice, evidence, _record = step_once(sc, mem)
+    assert choice == 'skill2'
+    assert _record['observed_metric']['action'] == 'skill2'
+
+
+def test_excalibur_missing_enemy_panel_keeps_masamune():
+    sc, _ally, _enemy = view('エクスカリバー', 'ラズベリー',
+                             ('エクスカリバる', 'マサムネる'),
+                             ally_hp=60, enemy_hp=100, soldiers=0)
+    sc.egg_rows = [row for row in sc.egg_rows if row.side == 'ally']
+    sc.field_soldiers = None
+    mem = {'chapter': 3, 'tick': 1}
+    choice, evidence, _record = step_once(sc, mem)
+    assert choice == 'skill2'
+    assert evidence is None
 
 
 def test_excalibur_lone_general_still_may_use_instant_death():

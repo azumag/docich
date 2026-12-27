@@ -7653,11 +7653,14 @@ def monster_menu_step(screen: Screen, mem):
     # measured lone general; every other target keeps マサムネる, including
     # through the stall switch and learned exploration.
     excalibur_masamune_only = bool(
-        owner == 'ally' and ally is not None and enemy is not None
-        and ally.name == 'エクスカリバー' and len(skill_lines) == 2
+        owner == 'ally' and ally is not None
+        and len(skill_lines) == 2
         and [_fold_skill(line.known) for line in skill_lines]
         == [_fold_skill(s) for s in reference.MONSTER_SKILLS['エクスカリバー']]
-        and (_is_monster_opponent(enemy) or enemy_soldiers != 0))
+        and (enemy is None or _is_monster_opponent(enemy)
+             or reference.general_strength(
+                 'しゅじんこう' if enemy.name == NAME else enemy.name) is None
+             or type(enemy_soldiers) is not int or enemy_soldiers != 0))
     damage_second = _monster_damage_second(
         owner, ally, enemy, [''.join(line.known.split()) for line in skill_lines])
     damage_first = _monster_damage_first(
@@ -7838,7 +7841,8 @@ def monster_menu_step(screen: Screen, mem):
         #     Other monsters keep that conservative behind policy.
         #   - `not heal_first` keeps heal-first monsters on their recovery path.
         policy_evidence = None
-        if (not special_cycle and not damage_first and not damage_second and not chikyu
+        if (not excalibur_masamune_only and not special_cycle
+                and not damage_first and not damage_second and not chikyu
                 and not lampkin and not powerless and len(skill_lines) >= 2
                 and not heal_first):
             policy_evidence = {}
