@@ -190,9 +190,7 @@ ai_generate_list() {
 	local _bd agent output rc _rem attempted_count=0 saw_rate_limit=0 failure_backoff_only=0 configured_candidate_count=0
 	local vercel_rate_limit_count=0
 	local vercel_rate_limit_agents=()
-	local saved_validator="${AI_DISPATCH_VALIDATOR:-}"
 
-	AI_DISPATCH_VALIDATOR="$validator"
 	AI_GENERATE_LAST_AGENT=""
 	AI_GENERATE_LIST_LAST_AGENT=""
 	[ -n "$last_agent_file" ] && : >"$last_agent_file"
@@ -283,16 +281,13 @@ ai_generate_list() {
 		if [ "$rc" -eq "$AI_GATE_GIVEUP_RC" ]; then
 			[ -n "$failure_kind_file" ] && printf 'gate_giveup\n' >"$failure_kind_file"
 			_ai_chain_summary_record "$label" "$vercel_rate_limit_count" "${#vercel_rate_limit_agents[@]}" 0 "gate_giveup"
-			AI_DISPATCH_VALIDATOR="$saved_validator"
 			return "$AI_GATE_GIVEUP_RC"
 		fi
 		if [ "$rc" -eq "$AI_QUEUE_GIVEUP_RC" ]; then
 			[ -n "$failure_kind_file" ] && printf 'queue_giveup\n' >"$failure_kind_file"
 			_ai_chain_summary_record "$label" "$vercel_rate_limit_count" "${#vercel_rate_limit_agents[@]}" 0 "queue_giveup"
-			AI_DISPATCH_VALIDATOR="$saved_validator"
 			return "$AI_QUEUE_GIVEUP_RC"
 		fi
-		AI_DISPATCH_VALIDATOR=""
 		if [ "$rc" -eq 0 ] && [ -n "$output" ] && [ "$output_valid" -eq 1 ]; then
 			AI_GENERATE_LAST_AGENT="$agent"
 			AI_GENERATE_LIST_LAST_AGENT="$agent"
@@ -305,7 +300,6 @@ ai_generate_list() {
 			fi
 			_ai_chain_summary_record "$label" "$vercel_rate_limit_count" "${#vercel_rate_limit_agents[@]}" "$non_vercel_success" "winner"
 			printf '%s' "$output"
-			AI_DISPATCH_VALIDATOR="$saved_validator"
 			return 0
 		fi
 		if [ "$rc" -eq 0 ] && [ -n "$output" ] && [ -n "$validator" ]; then
@@ -393,6 +387,5 @@ ai_generate_list() {
 			printf 'failed\n' >"$failure_kind_file"
 		fi
 	fi
-	AI_DISPATCH_VALIDATOR="$saved_validator"
 	return 1
 }

@@ -2030,9 +2030,6 @@ ai_generate_list() {
 	local last_agent_file="${6:-}"
 	local failure_kind_file="${7:-}"
 	local _bd agent output rc _rem attempted_count=0 saw_rate_limit=0
-	local saved_validator="${AI_DISPATCH_VALIDATOR:-}"
-
-	AI_DISPATCH_VALIDATOR="$validator"
 
 	AI_GENERATE_LAST_AGENT=""
 	AI_GENERATE_LIST_LAST_AGENT=""
@@ -2093,22 +2090,18 @@ ai_generate_list() {
 		# fallbackを続けると全候補へ偽のfail streak/backoffを付けるため、その場で伝播する。
 		if [ "$rc" -eq "$AI_GATE_GIVEUP_RC" ]; then
 			[ -n "$failure_kind_file" ] && printf 'gate_giveup\n' >"$failure_kind_file"
-			AI_DISPATCH_VALIDATOR="$saved_validator"
 			return "$AI_GATE_GIVEUP_RC"
 		fi
 		if [ "$rc" -eq "$AI_QUEUE_GIVEUP_RC" ]; then
 			[ -n "$failure_kind_file" ] && printf 'queue_giveup\n' >"$failure_kind_file"
-			AI_DISPATCH_VALIDATOR="$saved_validator"
 			return "$AI_QUEUE_GIVEUP_RC"
 		fi
-		AI_DISPATCH_VALIDATOR=""
 		if [ "$rc" -eq 0 ] && [ -n "$output" ] && [ "$output_valid" -eq 1 ]; then
 			AI_GENERATE_LAST_AGENT="$agent"
 			AI_GENERATE_LIST_LAST_AGENT="$agent"
 			[ -n "$last_agent_file" ] && printf '%s\n' "$agent" >"$last_agent_file"
 			_ai_stats_record "winner" "$label" "$agent" "0" "$(_ai_resolved_model_from_agent "$agent")"
 			printf '%s' "$output"
-			AI_DISPATCH_VALIDATOR="$saved_validator"
 			return 0
 		fi
 		if [ "$rc" -eq 0 ] && [ -n "$output" ] && [ -n "$validator" ]; then
@@ -2183,6 +2176,5 @@ ai_generate_list() {
 			printf 'failed\n' >"$failure_kind_file"
 		fi
 	fi
-	AI_DISPATCH_VALIDATOR="$saved_validator"
 	return 1
 }
