@@ -13308,6 +13308,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2447-speedrun-ch9-weakest-first",
             "hanjuku-chart-v2448-speedrun-ch9-list-end",
             "hanjuku-chart-v2449-speedrun-census-blind-launch-window",
+            "hanjuku-chart-v2452-speedrun-silence-owners",
             "hanjuku-chart-v2176-recall-arrival-read",
             "hanjuku-chart-v2175-zero-power-skills",
             "hanjuku-chart-v2159-dark-eggman-melee",
