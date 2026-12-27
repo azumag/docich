@@ -61,10 +61,20 @@ def _resolve_in_root(root: Path, relpath: str) -> Path:
 
 
 def _tail_lines(path: Path, n: int) -> list[str]:
+    # Read the tail window, not the head: for logs larger than MAX_READ_BYTES
+    # the first read returns the oldest lines and the "tail" never reflects
+    # the worker's current state (docich#8579). Seek relative to end and drop
+    # the first partial line so every returned line is complete.
     with path.open("rb") as f:
+        f.seek(0, 2)
+        size = f.tell()
+        offset = max(0, size - MAX_READ_BYTES)
+        f.seek(offset)
         data = f.read(MAX_READ_BYTES)
     text = data.decode("utf-8", errors="replace")
     lines = text.splitlines()
+    if offset > 0 and lines:
+        lines = lines[1:]
     return lines[-n:]
 
 
