@@ -22,7 +22,11 @@ PROMPT_CHANGE_REQUEST = re.compile(
     rf"{_PROMPT_CHANGE_ACTION}[^\n。]{{0,80}}プロンプト)",
     re.IGNORECASE,
 )
-_QUOTED_SPAN = re.compile(r"「[^」\n]{0,120}」")
+_QUOTED_PROMPT_PAYLOAD = re.compile(
+    r"(?:(?:定型文|文言|返答例|テンプレート)として)?「[^」\n]{0,120}」と"
+    r"(?=(?:コメント|返信|返答)?プロンプト)",
+    re.IGNORECASE,
+)
 
 # Failure phrases, not symptom topic words alone: "音声の口調" is style
 # feedback, while "音声が聞こえない" is malfunction evidence.
@@ -46,9 +50,10 @@ def is_prompt_change_request(text: str) -> bool:
 
 
 def is_prompt_change_only(text: str) -> bool:
-    # Quoted stock text is payload for the requested prompt edit, not first-hand
-    # evidence that the stream is currently failing.
-    unquoted = _QUOTED_SPAN.sub("", text)
+    # Quoted stock text is payload only when the sentence explicitly attaches it
+    # to the prompt edit. Other quoted failure phrases can be the viewer's
+    # first-hand evidence and must stay visible to the malfunction matcher.
+    unquoted = _QUOTED_PROMPT_PAYLOAD.sub("", text)
     return bool(
         is_prompt_change_request(text)
         and not any(pattern.search(unquoted) for pattern in STREAM_MALFUNCTION_PATTERNS)
