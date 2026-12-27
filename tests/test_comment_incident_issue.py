@@ -105,6 +105,16 @@ def test_procedure_question_with_exclamation_question_mark_is_not_a_request():
     assert not is_prompt_change_request(text)
 
 
+def test_quoted_prompt_object_remains_edit_target():
+    from docich.comment_classifier.prompt_feedback import is_prompt_change_request
+    assert is_prompt_change_request("「コメント返信プロンプト」を更新してください")
+
+
+def test_emphatic_imperative_with_question_punctuation_is_a_request():
+    from docich.comment_classifier.prompt_feedback import is_prompt_change_request
+    assert is_prompt_change_request("コメント返信プロンプトを更新してください？！")
+
+
 def test_mixed_terminal_punctuation_preserves_question_boundary():
     from docich.comment_classifier.prompt_feedback import is_prompt_change_request
     assert not is_prompt_change_request(

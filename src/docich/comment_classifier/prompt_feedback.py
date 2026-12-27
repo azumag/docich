@@ -65,8 +65,17 @@ _REQUEST_QUESTION = re.compile(
     r"(?:アップデート|更新|変更|変え|書き換え)(?:して|て)"
     r"(?:くれ|もらえ|いただけ|頂け)(?:る|ない|ますか|ませんか)[?？]+[？?！!\s]*$"
 )
-_QUOTED_SPAN = re.compile(r"「[^」\n]*」|『[^』\n]*』")
+# Remove reported speech/payload quotations, but keep quoted objects such as
+# 「コメント返信プロンプト」を更新してください. The latter is the viewer's own
+# edit target, not a quotation of what the AI said.
+_QUOTED_SPAN = re.compile(r"(?:「[^」\n]*」|『[^』\n]*』)(?=と|って)")
 _QUOTE_CLOSE = {"「": "」", "『": "』"}
+_EXPLICIT_EDIT_REQUEST = re.compile(
+    r"(?:アップデート|更新|変更|変え|書き換え)"
+    r"(?:しておいてください|しておいて下さい|してください|して下さい|"
+    r"てください|て下さい|(?:して|て)(?:みて)?[ねよ]?)"
+    r"[?？！!。、\s]*$"
+)
 
 
 def _clauses(text: str):
@@ -108,7 +117,9 @@ def is_prompt_change_request(text: str) -> bool:
     for clause in _clauses(unquoted):
         if not PROMPT_CHANGE_REQUEST.search(clause):
             continue
-        if _QUESTION.search(clause) and not _REQUEST_QUESTION.search(clause):
+        if (_QUESTION.search(clause)
+                and not _REQUEST_QUESTION.search(clause)
+                and not _EXPLICIT_EDIT_REQUEST.search(clause)):
             continue
         return True
     return False
