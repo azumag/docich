@@ -61,6 +61,25 @@ test('common removes legacy subscriptions and navigation cannot recreate them',a
   } finally {guard.close();fs.rmSync(dir,{recursive:true,force:true});}
 });
 
+test('heartbeat quantizes monotonic time before json number conversion',async()=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'twica-heartbeat-'));
+  const {page}=fixture();
+  const originalHrtime=process.hrtime.bigint;
+  process.hrtime.bigint=()=>9007199254740993n;
+  write(dir,'legacy','a'.repeat(32),'game');
+  const guard=await installTwicaLegacyOwner(page,item,{directory:dir,role:'game',intervalMs:10});
+  try {
+    const mark=fs.readdirSync(dir).find(name=>name.startsWith('legacy-'));
+    const report=JSON.parse(fs.readFileSync(path.join(dir,mark),'utf8'));
+    assert.equal(report.monotonic_ns,9007199254000000);
+    assert.equal(report.monotonic_ns % 1000000,0);
+  } finally {
+    process.hrtime.bigint=originalHrtime;
+    guard.close();
+    fs.rmSync(dir,{recursive:true,force:true});
+  }
+});
+
 test('both real roles acknowledge quiescence without two rollback owners',async()=>{
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'twica-roles-'));
   const game=fixture(), shared=fixture();
