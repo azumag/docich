@@ -579,6 +579,38 @@ def test_ballot_waits_for_the_scene_narration_within_a_bound(setup, monkeypatch)
     assert tick(41, **kw)['state']['phase'] == 'CHOICE' and len(client.created) == 1
 
 
+def test_narration_wait_follows_the_configured_queue(setup, monkeypatch):
+    g, _spec = setup
+    queue = Path(g.webui.soren_root) / 'other-queue'
+    queue.mkdir(parents=True)
+    (queue / 'comment_announce_1_2_3_trpg:scene.txt').write_text('朗読')
+    monkeypatch.delenv('COMMENT_QUEUE_DIR', raising=False)
+    assert not narration.pending(g)
+    monkeypatch.setenv('COMMENT_QUEUE_DIR', 'other-queue')
+    assert narration.pending(g)
+
+
+@pytest.mark.parametrize('closing', [False, True])
+def test_a_window_saved_by_the_previous_version_still_finishes(setup, monkeypatch, closing):
+    g, spec = setup
+    monkeypatch.setattr(narration, 'publish', Mock())
+    chat = session.chat_path(g)
+    chat.write_text(twitch('one', 7, '!2'))
+    tick = start_session(g, spec)
+    tick(0)
+    assert tick(3)['state']['phase'] == 'CHOICE'
+    path = spec.runtime_dir / session.SESSION_FILE
+    data = json.loads(path.read_text())
+    old = {'inode': chat.stat().st_ino, 'offset': chat.stat().st_size, 'discard': False}
+    data['cursor'] = old
+    if closing:
+        data['closing'] = old
+    path.write_text(json.dumps(data))
+    data = tick(CHOICE_CLOSES)
+    assert data['state']['phase'] == 'RESOLVE' and 'closing' not in data
+    assert isinstance(data['cursor']['files'], list)
+
+
 def test_a_stuck_narration_cannot_hold_the_scene_forever(setup, monkeypatch):
     g, spec = setup
     monkeypatch.setattr(narration, 'publish', Mock())

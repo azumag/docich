@@ -472,6 +472,8 @@ def consume(g, data, now, *, through=None):
     """
     if not isinstance(data["cursor"].get("files"), list):
         data["cursor"] = cursor_at_end(g)  # session written by an older version
+    if through is not None and not isinstance(through.get("files"), list):
+        through = None  # its close boundary is in the old format too
     known = data["cursor"]["files"]
     had_log = bool(known)
     current, drained = [], True

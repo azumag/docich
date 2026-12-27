@@ -16,6 +16,7 @@ import time
 import tomllib
 from pathlib import Path
 
+from .comment_queue import comment_queue_dir
 from .overlay_queue import OVERLAY_BODY_LIMIT, OVERLAY_TITLE_LIMIT, append_event
 from .trading.soren_output import enqueue_audio_text, resolve_soren_root
 
@@ -85,7 +86,7 @@ def pending(g) -> bool:
     caller's own minimum hold still applies.
     """
     try:
-        queue = resolve_soren_root(g) / "tmp" / ".comment_queue"
+        queue = comment_queue_dir(resolve_soren_root(g))
         return any(path.suffix in {".txt", ".playing"} for path in queue.glob("*_trpg:*"))
     except (OSError, ValueError, AttributeError, TypeError):
         return False

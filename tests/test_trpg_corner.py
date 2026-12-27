@@ -162,6 +162,7 @@ def test_parse_vote_and_accusation():
 @pytest.mark.parametrize("text, expected", [
     ("!1", 1), ("3", 3), ("!vote 2", 2), ("!v 4", 4),
     (" !VOTE ０２ ", 2), ("!٢", 2), ("!01", 1),
+    ("2です", 2), ("2番です。", 2), ("！2！", 2),
 ])
 def test_parse_vote_preserves_supported_forms(text, expected):
     assert tc.parse_vote(text) == expected
@@ -170,7 +171,7 @@ def test_parse_vote_preserves_supported_forms(text, expected):
 @pytest.mark.parametrize("text", [
     "!²", "!vote ²", "!v ²", "!②", "!1²",
     pytest.param("!" + "1" * 5000, id="oversized-integer"),
-    "!0", "!5", "!-1", "!+1", "!1_0", "!1 2", "", None,
+    "!0", "!5", "!-1", "!+1", "!1_0", "!1 2", "", None, "!", "です", "2枚です",
 ])
 def test_parse_vote_rejects_invalid_input(text):
     assert tc.parse_vote(text) is None
@@ -350,13 +351,14 @@ SUSPECTS = ["管理人", "登山家", "気象観測員", "山田", "山田 花�
     ("登山家", ("登山家", "")), ("犯人は登山家だと思う", ("登山家", "")), ("登山家さんかな？", ("登山家", "")),
     ("登山家が怪しい！", ("登山家", "")), ("!accuse 3 予備電池", ("気象観測員", "予備電池")),
     ("!accuse 山田 花子 鍵", ("山田 花子", "鍵")), ("!accuse 山田 鍵", ("山田", "鍵")),
+    ("犯人は2", ("登山家", "")), ("答えは２番です", ("登山家", "")), ("!accuse 2\t鍵", ("登山家", "鍵")),
 ])
 def test_parse_suspect_accepts_numbers_names_and_guesses(text, expected):
     assert tc.parse_suspect(text, SUSPECTS) == expected
 
 
 @pytest.mark.parametrize("text", [
-    "", None, "0", "6", "!99", "2枚ください", "登山家は何をしてたの", "登山家じゃないと思う",
+    "", None, "0", "6", "!99", "2枚ください", "登山家は何をしてたの", "登山家じゃないと思う", "犯人は2人",
     "え、、、入力で選ぶんじゃないの", "!accuse", "!accuse 誰か", "登山家か管理人",
 ])
 def test_parse_suspect_leaves_ordinary_comments_alone(text):

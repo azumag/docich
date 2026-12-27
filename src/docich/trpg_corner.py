@@ -556,13 +556,13 @@ def parse_vote(text: Any) -> int | None:
     t = text.replace("！", "!").strip().lower()
     if t.startswith("!"):
         t = t[1:].strip()
-    # accept "!1", "1", "1番", "!vote 1"
+    # accept "!1", "1", "1番", "1です", "!vote 1"
     parts = t.split()
     if len(parts) == 2 and parts[0] in ("vote", "v"):
         t = parts[1]
     elif len(parts) > 1:
         return None
-    t = t.removesuffix("番")
+    t = t.rstrip("。.!").removesuffix("です").removesuffix("番")
     if t.isdigit():
         try:
             choice = int(t)
@@ -593,7 +593,9 @@ def parse_accusation(text: Any) -> tuple[str, str] | None:
     return suspect, trick
 
 
-_SUSPECT_NUMBER = re.compile(r"!?\s*(?:(?:vote|v|accuse)\s+)?(\d{1,2})\s*番?\s*(?:です)?[。.!]*")
+_SUSPECT_NUMBER = re.compile(
+    r"!?\s*(?:(?:vote|v|accuse)\s+|(?:真?犯人|答え|正解)\s*(?:は|が)\s*)?(\d{1,2})\s*番?\s*(?:です)?[。.!]*"
+)
 _GUESS_PREFIX = r"!?\s*(?:(?:真?犯人|答え|正解)\s*(?:は|が)\s*)?"
 # Bounded repetition: the alternatives overlap, so an unbounded group would
 # backtrack exponentially on hostile chat.
@@ -631,7 +633,7 @@ def parse_suspect(text: Any, suspects: Any) -> tuple[str, str] | None:
                     continue
                 trick = tail.strip()
                 return (suspect, trick) if len(trick) <= MAX_TRICK_TEXT else None
-        head, _, trick = rest.partition(" ")
+        head, trick = (rest.split(None, 1) + ["", ""])[:2]
         if head.isdigit() and len(head) <= 2 and 1 <= int(head) <= len(suspects):
             trick = trick.strip()
             return (suspects[int(head) - 1], trick) if len(trick) <= MAX_TRICK_TEXT else None
