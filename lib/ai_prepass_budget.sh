@@ -64,12 +64,23 @@ _ai_radio_budget_detail_append() {
 }
 
 # eloop_lib.sh reloads ai_generate.sh and ai_generate_policy.sh before this file,
-# so these snapshots always point at the current reviewed implementations rather
-# than wrappers from an older source pass.
-if declare -F ai_generate_list >/dev/null 2>&1; then
+# so these snapshots normally point at the current reviewed implementations rather
+# than wrappers from an older source pass.  The shim itself can also be sourced
+# again without that reload; in that case the visible functions are already our
+# wrappers.  Do not snapshot those wrappers as the base implementation, or the
+# next dispatch recurses through `_..._without_radio_budget` indefinitely.
+_ai_radio_budget_is_wrapper() {
+	local function_name="$1" base_marker="$2"
+	declare -F "$function_name" >/dev/null 2>&1 || return 1
+	declare -f "$function_name" 2>/dev/null | grep -Fq "$base_marker"
+}
+
+if declare -F ai_generate_list >/dev/null 2>&1 \
+	&& ! _ai_radio_budget_is_wrapper ai_generate_list _ai_generate_list_without_radio_budget; then
 	eval "$(declare -f ai_generate_list | sed '1s/^ai_generate_list[[:space:]]*()/_ai_generate_list_without_radio_budget ()/')"
 fi
-if declare -F _ai_dispatch >/dev/null 2>&1; then
+if declare -F _ai_dispatch >/dev/null 2>&1 \
+	&& ! _ai_radio_budget_is_wrapper _ai_dispatch _ai_dispatch_without_radio_budget; then
 	eval "$(declare -f _ai_dispatch | sed '1s/^_ai_dispatch[[:space:]]*()/_ai_dispatch_without_radio_budget ()/')"
 fi
 

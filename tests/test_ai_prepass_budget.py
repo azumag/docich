@@ -75,6 +75,38 @@ class AiPrepassBudgetTests(unittest.TestCase):
         self.assertIn("rc=0 timeout=10", result.stdout)
         self.assertIn("detail=executed|", result.stdout)
 
+    def test_resourcing_shim_does_not_snapshot_its_own_dispatch_wrapper(self):
+        result = self.run_bash(
+            """
+            set -u
+            ai_generate_list() {{ printf 'generation-base\n'; }}
+            _ai_dispatch() {{ printf 'dispatch-base\n'; }}
+            source {helper}
+            source {helper}
+            out=$(_ai_dispatch COMMENT agent {tmp}/prompt '')
+            printf 'out=%s\n' "$out"
+            """
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("out=dispatch-base", result.stdout)
+
+    def test_resourcing_after_base_reload_refreshes_the_snapshot(self):
+        result = self.run_bash(
+            """
+            set -u
+            ai_generate_list() {{ printf 'old-generation-base\n'; }}
+            _ai_dispatch() {{ printf 'old-dispatch-base\n'; }}
+            source {helper}
+            ai_generate_list() {{ printf 'new-generation-base\n'; }}
+            _ai_dispatch() {{ printf 'new-dispatch-base\n'; }}
+            source {helper}
+            out=$(_ai_dispatch COMMENT agent {tmp}/prompt '')
+            printf 'out=%s\n' "$out"
+            """
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("out=new-dispatch-base", result.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

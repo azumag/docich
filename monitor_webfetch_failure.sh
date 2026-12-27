@@ -50,6 +50,22 @@ pattern="webfetch failed|WebFetchの権限確認|WebFetch.*${failure_terms}|WebS
 tmp_hits=$(mktemp /tmp/soren_webfetch_monitor_hits_XXXXXXXX) || exit 1
 trap 'rm -f "$tmp_hits"' EXIT
 
+# Status and cursor consumers can read these files at any time. Write each
+# complete JSON/epoch document to a same-directory temporary file and rename it,
+# so a crash or concurrent reader never observes a truncated status document.
+atomic_write() {
+	local target="$1" tmp
+	mkdir -p "$(dirname "$target")" 2>/dev/null || true
+	tmp=$(mktemp "${target}.tmp.XXXXXX" 2>/dev/null) || return 1
+	if cat >"$tmp"; then
+		if mv "$tmp" "$target" 2>/dev/null; then
+			return 0
+		fi
+	fi
+	rm -f "$tmp" 2>/dev/null || true
+	return 1
+}
+
 scan_file() {
 	local f="$1" mt
 	case "$f" in
@@ -72,7 +88,13 @@ try:
                 event = json.loads(line)
             except Exception:
                 continue
-            if int(event.get("ts") or 0) < since:
+            try:
+                event_ts = int(event.get("ts") or 0)
+            except (TypeError, ValueError):
+                # One malformed event must not abort the scan and falsely
+                # advance the cursor past later unread rows.
+                continue
+            if event_ts < since:
                 continue
             if str(event.get("category") or "") == "system":
                 continue
@@ -82,7 +104,7 @@ try:
 except FileNotFoundError:
     pass
 PY
-		return 0
+		return $?
 	fi
 	mt=$(stat -f %m "$f" 2>/dev/null) \
 		|| mt=$(stat -c %Y "$f" 2>/dev/null) \
@@ -93,21 +115,25 @@ PY
 	fi
 }
 
+scan_errors=0
 while IFS= read -r f; do
 	[ -f "$f" ] || continue
-	scan_file "$f"
+	scan_file "$f" || scan_errors=$((scan_errors + 1))
 done < <(
 	find tmp/debug tmp/.radio_deferred_queue tmp/.say_queue -type f 2>/dev/null
 	[ -f tmp/state/overlay_events.jsonl ] && printf '%s\n' tmp/state/overlay_events.jsonl
 )
 
 mkdir -p "$STATE_DIR" 2>/dev/null || true
+write_status() {
+	local ok_json="$1" hits_json="$2"
+	printf '{"ok":%s,"checked_at":%s,"since":%s,"hits":%s}\n' \
+		"$ok_json" "$now" "$SINCE" "$hits_json" | atomic_write "$STATUS_FILE"
+}
+
 if [ -s "$tmp_hits" ]; then
-	{
-		printf '{"ok":false,"checked_at":%s,"since":%s,"hits":' "$now" "$SINCE"
-		python3 -c 'import json,sys; print(json.dumps(sys.stdin.read().splitlines()[:50], ensure_ascii=False), end="")' <"$tmp_hits"
-		printf '}\n'
-	} >"$STATUS_FILE"
+	hits_json=$(python3 -c 'import json,sys; print(json.dumps(sys.stdin.read().splitlines()[:50], ensure_ascii=False), end="")' <"$tmp_hits") || exit 1
+	write_status false "$hits_json" || exit 1
 	python3 - "$LOG_FILE" "$STATUS_FILE" <<'PY'
 import json
 import sys
@@ -124,6 +150,14 @@ PY
 	exit 1
 fi
 
-printf '{"ok":true,"checked_at":%s,"since":%s,"hits":[]}\n' "$now" "$SINCE" >"$STATUS_FILE"
-printf '%s\n' "$now" >"$CURSOR_FILE"
+if [ "$scan_errors" -ne 0 ]; then
+	# Keep the established status schema unchanged: ok=false with an empty hit
+	# list is the fixed scan-incomplete signal, and the cursor is not advanced.
+	write_status false '[]' || exit 1
+	printf 'WebFetch monitor scan incomplete since %s\n' "$SINCE" >&2
+	exit 1
+fi
+
+write_status true '[]' || exit 1
+printf '%s\n' "$now" | atomic_write "$CURSOR_FILE" || exit 1
 printf 'OK no WebFetch failure leakage since %s\n' "$SINCE"
