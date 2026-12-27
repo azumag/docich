@@ -5,8 +5,9 @@
 『いたずら書き(=イタズラがき)』を使わないため進まない」への修正。
 即死+状態異常の4体 (とうめいにんげん/ダークエルフ/マミー/クーモン) は
 対将軍(兵士あり/未読)でも対モンスターでも即死行を先に選び、相方が
-純0のときは経験学習にも上書きされない。正ダメージ相方を持つ7体は
-従来どおり正ダメージ技が先で、即死行は停滞切替で届く。
+純0のときは経験学習にも上書きされない。正ダメージ相方を持つ6体は
+従来どおり正ダメージ技が先で、即死行は停滞切替で届く。エクスカリバーだけは
+オーナー指示により将軍単体以外で即死行へ逃げない。
 
 合成メニュー駆動。シナリオDはキャッシュ維持の実駆動 (drive_to_send)
 で確認した期待値を固定する (Neon必須M1): HP不変ではキャッシュが
@@ -430,10 +431,10 @@ def test_dark_elf_unread_soldiers_locks_instant_and_never_sends_status():
         assert evidence['enemy_soldiers'] is None
 
 
-# --- 正ダメージ相方7体: zero_slots外れ + 停滞切替 ---
+# --- 正ダメージ相方: zero_slots外れ + 停滞切替 ---
 
-@pytest.mark.parametrize('ally_name', sorted(SEVEN))
-def test_seven_positive_partner_monsters_stall_switch_reaches_instant(ally_name):
+@pytest.mark.parametrize('ally_name', sorted(set(SEVEN) - {'エクスカリバー'}))
+def test_positive_partner_monsters_stall_switch_reaches_instant(ally_name):
     # 兵士6の将軍戦では即死行が0.5となり general_zero_slots から外れ、
     # 正ダメージ技が2ターン停滞したら停滞切替で即死行へ移れる (Opus必須1)。
     skills, instant_slot, damaging_slot = SEVEN[ally_name]
@@ -452,6 +453,37 @@ def test_seven_positive_partner_monsters_stall_switch_reaches_instant(ally_name)
                else evidence['score2'])
         assert got == INSTANT_DEATH_CANDIDATE_SCORE, ally_name
     assert outcomes == [damaging_slot] * MONSTER_STALL_TURNS + [instant_slot]
+
+
+@pytest.mark.parametrize('enemy_name,soldiers', [
+    ('ラズベリー', 6), ('ラズベリー', None), ('クイーン', 0)])
+def test_excalibur_stall_keeps_masamune_outside_a_lone_general(enemy_name, soldiers):
+    """Owner 2026-12-28: エクスカリバるは将軍単体専用。
+
+    兵士あり・兵士未読・敵モンスター/ボスでは、マサムネるが敵HPを動かせ
+    なくても停滞切替・経験学習のどちらからも即死行へ逃げない。
+    """
+    sc, _ally, _enemy = view('エクスカリバー', enemy_name,
+                             ('エクスカリバる', 'マサムネる'),
+                             ally_hp=60, enemy_hp=100, soldiers=soldiers)
+    mem = {'chapter': 3, 'tick': 1}
+    for _ in range(MONSTER_STALL_TURNS + 1):
+        choice, evidence, _record = step_once(sc, mem)
+        assert choice == 'skill2'
+        assert evidence['choice'] == 'skill2'
+    assert mem['monster_stall']['turns'] == {'skill2': MONSTER_STALL_TURNS + 1}
+    assert mem['monster_stall'].get('zero_blocked') is True
+
+
+def test_excalibur_lone_general_still_may_use_instant_death():
+    sc, _ally, _enemy = view('エクスカリバー', 'ラズベリー',
+                             ('エクスカリバる', 'マサムネる'),
+                             ally_hp=60, enemy_hp=100, soldiers=0)
+    mem = {'chapter': 3, 'tick': 1}
+    choice, evidence, _record = step_once(sc, mem)
+    assert choice == 'skill1'
+    assert evidence['choice'] == 'skill1'
+    assert evidence['score1'] == 10 ** 6
 
 
 # --- バリゾーゴン: 「ばらす」は威力0でもHP半減 ---
