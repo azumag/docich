@@ -26,6 +26,42 @@ def test_the_castle_where_a_march_stopped_is_read_while_others_march():
     assert rta_chart._arrival_probe({**mem, 'arrival_probe_tick': {'カルーン': 890}}, {home, *owned}) is None
 
 
+def test_a_chapter_five_urgent_arrival_receipt_precedes_the_chart_boss_wave(monkeypatch):
+    """g1906 2026-12-28: chart boss sends hid the move's only arrival receipt."""
+    monkeypatch.setattr(rta_chart.chart_adjust, 'startable', lambda order, request: None)
+    owned = ['アルマムーン', 'オトラント', 'クロチェット', 'カルーン', 'ジュメルズ', 'テラビル',
+             'ヒュペルボレア', 'ボッサール', 'アイアイエー', 'バスカビル', 'プトレマイス']
+    captured = [c for c in owned if c != 'アルマムーン']
+    step = 'M:1'
+
+    def arrange_at(move_tick):
+        garrison = {c: [] for c in owned}
+        garrison['バスカビル'] = ['ビーツ', 'ミルフィーユ', 'ラビオリ']
+        garrison['ジュメルズ'] = ['グレナデン', 'ピオーネ']
+        move = {'general': 'ビシソワーズ', 'source': 'ジュメルズ', 'target': 'バスカビル',
+                'purpose': 'move', 'status': 'en_route', 'tick': move_tick}
+        mem = memory(chapter=5, tick=5000, captured=captured, rta_boss_open=5,
+                     card_stock={'マグネガキン': 2, 'ファバード': 1},
+                     world={'sorties': {step: move}, 'launched_orders': {step: dict(move)},
+                            'garrison': garrison},
+                     plan={'orders': {step: 'launched'}})
+        probe = {'general': rta_chart.chart_adjust.PROBE_GENERAL, 'source': 'バスカビル', 'target': 'ボス',
+                 'cards': [], 'after': None, 'purpose': 'attack', 'source_probe': True,
+                 'roster_probe': True, 'arrival_receipt': True,
+                 'note': '暫定: バスカビルの将軍一覧を読んで到着を確認する'}
+        ask = request(garrison, chapter=5, owned=owned)
+        return list(rta_chart.arrange(mem, {'receipt': probe}, ask).values())
+
+    # ジュメルズ→バスカビル is limited at 1056 ticks: at age 700 fewer than
+    # one busy window remains, while age 500 is due but not yet urgent.
+    urgent = arrange_at(4300)
+    assert urgent[0].get('arrival_receipt') is True
+    assert urgent[1]['target'] == 'ボス' and urgent[1].get('arrival_receipt') is not True
+    ordinary = arrange_at(4500)
+    assert ordinary[0]['target'] == 'ボス' and ordinary[0].get('arrival_receipt') is not True
+    assert ordinary[1].get('arrival_receipt') is True
+
+
 def test_the_ninth_boss_is_marched_on_once_its_skull_shows():
     mem = memory(chapter=9, boss_skull_seen=9)
     assert not any(rule['id'].startswith('9-boss') for rule in rta_chart.matched(mem))

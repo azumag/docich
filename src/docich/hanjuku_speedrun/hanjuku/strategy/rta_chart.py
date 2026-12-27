@@ -1764,9 +1764,10 @@ def arrange(mem, candidates, request) -> dict:
             and not (o.get('general') in stay
                      and not chart.is_boss_castle(o.get('target')))
             and (o.get('purpose') == 'move' or not boss_only or chart.is_boss_castle(o.get('target')))
-            and not (o.get('purpose') != 'move' and chart.is_boss_castle(o.get('target'))
-                     and (not room(o.get('target'))
-                          or gates and o.get('source') not in gates and o.get('source_probe') is not True))]
+            and (o.get('roster_probe') is True
+                 or not (o.get('purpose') != 'move' and chart.is_boss_castle(o.get('target'))
+                         and (not room(o.get('target'))
+                              or gates and o.get('source') not in gates and o.get('source_probe') is not True)))]
     if wave:
         rest = _wave_guarded(mem, rest, garrison, leaving)
     if param(mem, 'chart_only', False):
@@ -1813,6 +1814,17 @@ def arrange(mem, candidates, request) -> dict:
                                 and str(o.get('note') or '').startswith('チャート9-relay')),
                                first_move)
             ordered_sends[first_relay:first_relay] = receipts
+    else:
+        # The chart built its own boss/castle waves, so the mechanical boss
+        # picker's v2397 urgency rule never saw these receipts.  Lift only a
+        # receipt whose unread move is already inside that window; an ordinary
+        # due read still waits behind the chart's sorties.
+        urgent = [o for o in rest if o.get('arrival_receipt') is True
+                  and routes.urgent_arrival_receipt(mem, o.get('source'), cooldown=True)]
+        if urgent:
+            urgent_ids = {id(o) for o in urgent}
+            rest = [o for o in rest if id(o) not in urgent_ids]
+            ordered_sends = [*urgent, *ordered_sends]
     ids = [rule['id'] for rule in found]
     key = [ids, [[o['general'], o['source'], o['target']] for o in sends]]
     if mem.get('rta_chart_seen') != key:
