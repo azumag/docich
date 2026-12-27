@@ -223,6 +223,20 @@ def test_the_world_map_survey_still_confirms_a_committed_launch():
     assert 'world_map_open' in [r['decision'] for r in mem['_records']]
 
 
+def test_the_world_map_survey_waits_while_every_order_is_hands_off(monkeypatch):
+    # g1906 2026-12-28 00:16:20-22: pending orders were all held by
+    # ``hands_off`` for marches, yet the periodic survey opened Y two
+    # observations later. The marker comes from next_order's gate breakdown.
+    monkeypatch.setattr(orders, 'order_start_blocker',
+                        lambda *a, **k: 'hands_off')
+    mem = boss_phase_mem(world_map_due=True)
+    assert orders.next_order(mem) is None
+    assert mem['order_start_blockers'] == {'A:p:M1': 'hands_off'}
+    assert M._world_map_wanted(mem) is False
+    assert M.map_step(map_screen(80, 90), mem, FRAME) == []
+    assert 'world_map_open' not in [r['decision'] for r in mem['_records']]
+
+
 def test_the_world_map_survey_still_runs_when_no_launch_is_possible():
     # #5125: starved but nothing can launch (no staffed source) — the
     # repeated survey keeps its frames.

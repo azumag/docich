@@ -1894,3 +1894,13 @@ read-only probe は機械計画の後尾に残っていた。
 
 - `_busy` の `launch_probe` だけは、map flow と同じ FlowSession から読む。
 - probe が消えた後は従来どおり、月の処理を終えた空きmapで全所持読みを開始する。
+
+## v2430: 行軍待ちの hands_off 中も定期の全体マップを止める
+
+2026-12-28 00:16:20-22の本番（g1906 第1話、v2428）で、pending 指示がすべて
+`hands_off`（行軍待ち）で止まっている間にも、定期の全城確認 `world_map_open`
+がYを送っていた。出撃ラッチ中の抑止だけでは、操作保留中の定期確認を止めきれない。
+
+- `next_order` が命令ごとの直近の startability blocker を `order_start_blockers` に残す。
+- `_world_map_wanted` は、pending 指示がすべて `hands_off` で止まっている間は定期確認を開かない。
+- `hands_off` ではない blocker（所有状況や名簿確認が要るもの）を含む待ちでは、全城確認を従来どおり残す。
