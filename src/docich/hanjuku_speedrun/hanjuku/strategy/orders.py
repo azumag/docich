@@ -2928,6 +2928,42 @@ ORDER_DISPATCH_STARVE_TICKS = 60   # observations (~90 s) a pending order may wa
 # observations hands the frames back so recall/repair/survey are never
 # parked (#5125 intent kept).
 ORDER_DISPATCH_STARVE_YIELD_LIMIT = 40
+# A live deploy/map/target/castle-jump owner rewrites this receipt every
+# observation it owns. ``order_dispatch_starved`` runs before the flows, so
+# a one-observation-old receipt is the normal fresh case; once the active
+# order stops owning screens (foreign menu, hotload residue, stale active),
+# the receipt goes stale almost immediately and the ordinary starvation
+# clock can measure that real blockage.
+ORDER_DISPATCH_ACTIVE_FLOW_TICKS = 3
+
+
+def note_order_dispatch_activity(mem, step):
+    """Mark that the active order's own flow owned the current screen.
+
+    ``active`` alone is only a plan pointer: hotload residue or a rebuilt
+    plan can leave it set with no sortie flow behind it.  The dispatch
+    starvation pause therefore uses this per-observation receipt, written
+    only by the deploy/target/map/jump owners while they are resolving that
+    same step.  Foreign screens and unrelated housekeeping do not refresh it.
+    """
+    if not step or _plan_region(mem).get('active') != step:
+        return
+    tick = mem.get('tick')
+    if type(tick) is not int:
+        return
+    mem['order_dispatch_active'] = {'step': step, 'tick': tick}
+
+
+def _active_dispatch_flow_recent(mem):
+    """Whether the active order's own flow owned a very recent screen."""
+    active = _plan_region(mem).get('active')
+    row = mem.get('order_dispatch_active')
+    tick = mem.get('tick')
+    if not active or type(tick) is not int:
+        return False
+    if not isinstance(row, dict) or row.get('step') != active or type(row.get('tick')) is not int:
+        return False
+    return 0 <= tick - int(row['tick']) <= ORDER_DISPATCH_ACTIVE_FLOW_TICKS
 
 
 def _dispatch_hold_active(mem):
@@ -3241,12 +3277,15 @@ def _pending_dispatch_orders(mem):
     current = [o for o in _orders(mem) if isinstance(o, dict)]
     steps = {o.get('step') for o in current}
     owned = _owned(mem)
+    active = _plan_region(mem).get('active')
     waiting = []
     for order in (*current,
                   *(o for step, o in (_world(mem).get('launched_orders') or {}).items()
                     if step not in steps)):
         if not isinstance(order, dict) or not order.get('step'):
             continue
+        if order.get('step') == active:
+            continue        # already dispatched: it cannot reach order_start again
         if (order.get('purpose') in ('attack', 'retake') and order.get('target') in owned
                 and order.get('roster_probe') is not True):
             continue        # already ours: it starts never, so nothing yields to it
@@ -3297,16 +3336,17 @@ def order_dispatch_starved(mem) -> bool:
     the work the freed frames exist to do (boss-entry corpus 2026-12-14:
     #6837/#6761 sat 600s with every castle measured at one general).
     """
-    if _plan_region(mem).get('active'):
+    if _active_dispatch_flow_recent(mem):
         # Once an order reaches dispatch its long source/cards/target walk can
-        # keep the same step pending for minutes. That is the dispatch work
-        # itself, not foreground work preventing dispatch; pause the episode
-        # until no order is active.  A stuck active picker is covered by the
-        # sortie/launch receipts, not by counting every order behind it as
-        # starved (g1906 2026-12-28 06:19/06:33/06:36).
+        # keep the same step pending for minutes. While its own flow still owns
+        # the screen that is dispatch work itself, not foreground work
+        # preventing dispatch. A bare/stale ``active`` pointer is not enough:
+        # hotload residue must not hide a real starvation episode forever.
         mem.pop('order_dispatch_since', None)
         mem.pop('order_dispatch_yield', None)
         return False
+    if not _plan_region(mem).get('active'):
+        mem.pop('order_dispatch_active', None)
     pending = _dispatch_pending(mem)
     if not pending:
         mem.pop('order_dispatch_since', None)

@@ -26,7 +26,7 @@ from docich.hanjuku_speedrun.hanjuku.strategy.boss_cards import UNSEEN, boss_car
 from docich.hanjuku_speedrun.hanjuku.strategy import card_census as card_census_booking
 from docich.hanjuku_speedrun.hanjuku.strategy import unreadable_card_block
 from docich.hanjuku_speedrun.hanjuku.strategy.kit import CARD_IDS, CARD_MISS_LIMIT, CARD_SCROLL_LIMIT, CARD_UNREADABLE_LIMIT, CARRY_SLOTS, NORMAL_CARD_UNREADABLE_LIMIT, SORTIE_CONFIRM_UNREADABLE_LIMIT, ENEMY_EGG_CARD_ID_SUM, RARE_SCAN_LIMIT, SORTIE_CONFIRM_LIMIT, _cap_card_ids, capped_ids, _card_panel_complete, _deploy_cards, _extra_card_name, _is_boss_order, _order_general, _observe_card_stock, observe_full_card_inventory, _sortie_defender, _strict_boss_cards, strong_card_kit_cards
-from docich.hanjuku_speedrun.hanjuku.strategy.orders import SOURCE_LOCATION_RECHECK_LIMIT, SORTIE_CANCELLED_OBSERVED_LIMIT, SOURCE_DEFENDER_CANCEL_LIMIT, HERO_BROKEN_SORTIE_CANCEL_LIMIT, _boss_companion_wait_expired, _boss_egg_depleted, _boss_sole_consolidation_permitted, _boss_target_unlocked, _broken_hero_order, _boss_egg_depleted, _boss_target_unlocked, _broken_hero_order, clear_sortie_launch_priority, _continue_transit_sorties, _settle_listed_arrivals, _defense_move_pick, _few_castles, _finish_order, _garrison_move, _hero_source_alternative, _known_roster, _order, _site_king_down, drop_retired_step_context, _order_hero_alternatives, _record_source_defender_cancel, _march_ordered, _sortie_ordered, hero_attack_sortie_allowed, _record_sortie_cancelled_observed, _reserve_source_guard, _retake_reserved, _sortie_general, _sortie_resume_due, _sortie_resume_owe, _sortie_resume_outcome, _source, _source_location_recheck, _source_spare_missing, _staffed_elsewhere, _unplaced_castle_generals
+from docich.hanjuku_speedrun.hanjuku.strategy.orders import SOURCE_LOCATION_RECHECK_LIMIT, SORTIE_CANCELLED_OBSERVED_LIMIT, SOURCE_DEFENDER_CANCEL_LIMIT, HERO_BROKEN_SORTIE_CANCEL_LIMIT, _boss_companion_wait_expired, _boss_egg_depleted, _boss_sole_consolidation_permitted, _boss_target_unlocked, _broken_hero_order, _boss_egg_depleted, _boss_target_unlocked, _broken_hero_order, clear_sortie_launch_priority, _continue_transit_sorties, _settle_listed_arrivals, _defense_move_pick, _few_castles, _finish_order, _garrison_move, _hero_source_alternative, _known_roster, _order, _site_king_down, drop_retired_step_context, _order_hero_alternatives, _record_source_defender_cancel, _march_ordered, _sortie_ordered, hero_attack_sortie_allowed, _record_sortie_cancelled_observed, _reserve_source_guard, _retake_reserved, _sortie_general, _sortie_resume_due, _sortie_resume_owe, _sortie_resume_outcome, _source, _source_location_recheck, _source_spare_missing, _staffed_elsewhere, _unplaced_castle_generals, note_order_dispatch_activity
 
 
 CARD_SCROLL_HOLD_MAX = 8        # rows one burst scroll may cross (#4884)
@@ -1194,6 +1194,7 @@ def _clear_deploy_holds(mem, order):
 
 
 def _deploy_input(screen, mem, order, actions, reason):
+    note_order_dispatch_activity(mem, order.get('step'))
     # A real input is progress: the unclassified-screen budget is consecutive,
     # not a cumulative tax on a long but advancing card/general selection.
     _clear_deploy_holds(mem, order)
@@ -3780,6 +3781,7 @@ def deploy_step(screen: Screen, mem, *, frame=None):
     if order is None:
         # Menus we did not open (e.g. confirm pressed by an earlier fallback).
         return [pad('b')]
+    note_order_dispatch_activity(mem, order.get('step'))
     from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
     # Owner 2026-12-25: generals with まねっこ・かぼちゃ・スロット eggs never
     # sortie. A stale plan or an override can still name one; hold it instead

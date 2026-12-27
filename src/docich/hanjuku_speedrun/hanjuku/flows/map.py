@@ -29,7 +29,7 @@ from docich.hanjuku_speedrun.hanjuku.strategy import goals
 from docich.hanjuku_speedrun.hanjuku.strategy.kit import _deploy_cards, _is_boss_order
 from docich.hanjuku_speedrun.hanjuku.strategy.execution import departure_snapshot, _valid_departure
 from docich.hanjuku_speedrun.hanjuku.state.regions import world as _world, flow, journal, flow as _flow, journal as _journal, sorties as _sorties, plan as _plan_region
-from docich.hanjuku_speedrun.hanjuku.strategy.orders import BOSS_COMPANION_WAIT_TICKS, BOSS_TARGET_CANCEL_LIMIT, SOURCE_MISS_LIMIT, _boss_companion_wait_expired, _broken_hero_order, clear_sortie_launch_priority, drop_retired_step_context, _finish_order, note_failed_local_step, note_roster_probe_failed, _garrison_move, _give_up_source, _launch_probe_matches_live_sortie, _near_goal, _order, _order_for_step, _ready, _recall_goal, _retire_unentered_sortie, _sortie_general, _sortie_resume_arm, _sortie_resume_due, _sortie_resume_outcome, _sortie_resume_reconcile, _sortie_resume_resumed, _sortie_resume_target_unverified, _source, hero_attack_sortie_allowed, SORTIE_PICKER_RESUME_LIMIT, next_order, order_dispatch_starved, parked_boss_steps, active_sortie_floor_dispatch, arm_sortie_launch_priority, active_sortie_launch_priority
+from docich.hanjuku_speedrun.hanjuku.strategy.orders import BOSS_COMPANION_WAIT_TICKS, BOSS_TARGET_CANCEL_LIMIT, SOURCE_MISS_LIMIT, _boss_companion_wait_expired, _broken_hero_order, clear_sortie_launch_priority, drop_retired_step_context, _finish_order, note_failed_local_step, note_roster_probe_failed, _garrison_move, _give_up_source, _launch_probe_matches_live_sortie, _near_goal, _order, _order_for_step, _ready, _recall_goal, _retire_unentered_sortie, _sortie_general, _sortie_resume_arm, _sortie_resume_due, _sortie_resume_outcome, _sortie_resume_reconcile, _sortie_resume_resumed, _sortie_resume_target_unverified, _source, hero_attack_sortie_allowed, SORTIE_PICKER_RESUME_LIMIT, next_order, order_dispatch_starved, parked_boss_steps, active_sortie_floor_dispatch, arm_sortie_launch_priority, active_sortie_launch_priority, note_order_dispatch_activity
 from docich.hanjuku_speedrun.hanjuku.strategy.replan import _off_chart
 from docich.hanjuku_speedrun.hanjuku.judgment.battle import note_station_left
 from docich.hanjuku_speedrun.hanjuku.flows.result import FlowResult
@@ -765,6 +765,7 @@ def world_map_step(screen, mem, frame):
     if mem.get('y_jump'):
         order = _order(mem)
         if order is not None and mem['y_jump'].get('step') == order['step']:
+            note_order_dispatch_activity(mem, order.get('step'))
             if ('_run_identity' in mem
                     and (_measured_goal(mem, order, _source(order, mem)) is None
                          or _measured_goal(mem, order, order['target']) is None)):
@@ -1841,6 +1842,7 @@ def _yield_jump_to_recall(screen, mem, frame, step):
 
 
 def _start_castle_jump(mem, order, source):
+    note_order_dispatch_activity(mem, order.get('step'))
     arm_sortie_launch_priority(mem, order)   # a recall may have released the lane
     if _hero_select_jump_allowed(mem, order, source):
         _mark_order_started(mem, order['step'])
@@ -2158,6 +2160,7 @@ def castle_jump_step(screen, mem, frame):
     jump = mem.get('castle_jump')
     if not isinstance(jump, dict):
         return None
+    note_order_dispatch_activity(mem, jump.get('step'))
     if (jump.get('mode') != 'reanchor' and screen.kind in BATTLE_INTERRUPT_KINDS
             and _count_jump_interrupt(mem, jump.get('step')) <= CASTLE_JUMP_INTERRUPT_LIMIT):
         # A battle message can cut any phase of the trip, not only the SELECT
@@ -3473,6 +3476,8 @@ def map_step(screen: Screen, mem, frame):
         if (mem.get('chart_adjust') or {}).get('request_id') == chart_adjust.request_id(mem):
             _off_chart(mem)
             order = _order(mem) or next_order(mem) or order
+    if isinstance(order, dict):
+        note_order_dispatch_activity(mem, order.get('step'))
     if order is None and _cursor(screen) and not screen.marker and _world_map_wanted(mem):
         # Before choosing what to do next, read every castle's owner at once —
         # unless a boss-phase order is starved for dispatch (docich#5077):
@@ -3915,6 +3920,7 @@ def target_step(screen: Screen, mem, frame):
         # A marker we did not request: cancel instead of sending a general.
         _record(mem, 'unexpected_target', reason='指示中でない出撃先選択画面のためBで取消')
         return [pad('b')]
+    note_order_dispatch_activity(mem, order.get('step'))
     attempt = _flow(mem).get('sortie_attempt')
     if (isinstance(attempt, dict) and attempt.get('step') == order['step']
             and attempt.get('battle_interrupt')):

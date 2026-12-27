@@ -341,6 +341,7 @@ KEY_OWNERSHIP = {
     'last_card_assessment': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # 判定層のカード評価キャッシュ
     'map_idle_tick': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # マップアイドルtick(goals計画管理)
     'order_dispatch_since': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # ボスフェーズ出撃待ちの開始tick(#5077)
+    'order_dispatch_active': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # active注文の手順所有者が直近に画面を進めた証拠(v2455)
     'order_dispatch_starved_at': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # 同上: 記録済みの待ち開始tick(#5077)
     'order_dispatch_noted_at': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # 同上: 通常月の記録済み待ち開始tick(#5125)
     'order_dispatch_hold': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # 意図的な開始クールダウンの期限(#6034)
