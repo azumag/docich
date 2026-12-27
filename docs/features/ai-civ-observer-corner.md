@@ -1,5 +1,16 @@
 # AI文明観察日記 — MoYoGarden定点観察（企画・bounded入力契約段階）
 
+## 2026-12-27 全画面表示（オーナー依頼）
+
+AI文明観察は配信ネイティブの情報画面として、`display.width/height`（本番 1280×720）が
+既知なら映像を全画面 `(0, 0, width, height)` に提示し、コーナー中だけステータス枠・
+通知枠を覆う（見聞・天気予報・AI探偵ミステリー等と同じ例外。`AGENTS.md` の
+「配信ネイティブの情報画面」リストに追加済み）。実装は
+`AiCivObserverProgramViewAdapter` が `NewCornerProgramViewAdapter` の
+`fullscreen_display=True` を使うだけで、枠の位置・サイズの変更や復帰専用経路は追加しない。
+ビューHTMLは `new_corner_view` 共通の 960×540 基準スケーリングで縦横比維持して拡大する。
+`display.width/height` が無い環境では従来の `viewport` へ fallback する。
+
 ## 2026-12-24 全フレームの読み上げを自然な日本語解説へ変更
 
 フレーム読み上げが画面表示用の生テキスト（sparkline のブロック文字、`tick` / `→` / `+2` などの記号、

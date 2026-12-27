@@ -212,11 +212,40 @@ def test_coordinator_routes_ai_civ_view_to_custom_adapter_before_generic(tmp_pat
     assert len(set(PORTS.values())) == len(PORTS)
 
 
-def test_ai_civ_viewer_keeps_the_game_viewport(tmp_path, monkeypatch):
+def test_ai_civ_viewer_owns_the_full_display_when_known(tmp_path, monkeypatch):
+    """AI文明観察は全画面寸法が既知なら配信フレーム全体を占有する。
+
+    2026-12-27 オーナー指示 — 見聞・天気等の配信ネイティブ情報画面と
+    同じ扱いで、コーナー中だけステータス枠・通知枠を覆う。
+    """
     from docich.adapters import program
 
     monkeypatch.setattr(program, "_browser_bin", lambda: "/usr/bin/chromium")
     g = _global(tmp_path)
+    g.display.width = 1280
+    g.display.height = 720
+    g.display.viewport_x = 0
+    g.display.viewport_y = 90
+    g.display.viewport_width = 960
+    g.display.viewport_height = 540
+
+    viewer = make_coordinator_adapter(g, _spec(tmp_path))._viewer_command()
+
+    assert viewer[viewer.index("--x") + 1] == "0"
+    assert viewer[viewer.index("--y") + 1] == "0"
+    assert viewer[viewer.index("--width") + 1] == "1280"
+    assert viewer[viewer.index("--height") + 1] == "720"
+    assert "--window-size=1280,720" in viewer
+
+
+def test_ai_civ_viewer_falls_back_to_the_game_viewport(tmp_path, monkeypatch):
+    """display.width/height が無い環境では従来の viewport 提示を維持する。"""
+    from docich.adapters import program
+
+    monkeypatch.setattr(program, "_browser_bin", lambda: "/usr/bin/chromium")
+    g = _global(tmp_path)
+    g.display.width = 0
+    g.display.height = 0
     g.display.viewport_x = 0
     g.display.viewport_y = 90
     g.display.viewport_width = 960

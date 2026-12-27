@@ -2819,7 +2819,11 @@ class AiCivObserverProgramViewAdapter(NewCornerProgramViewAdapter):
     """A generation-bound local server showing one passive civilization observation."""
 
     def __init__(self, g, spec):
-        super().__init__(g, spec)
+        # AI文明観察は配信ネイティブの情報画面として、全画面寸法が既知の
+        # 環境ではステータス枠・通知枠ごと配信フレームを占有する
+        # （2026-12-27 オーナー指示）。寸法が無い環境は従来の viewport
+        # へ fallback する。
+        super().__init__(g, spec, fullscreen_display=True)
         self._pending_observer_record = None
         self._pending_persist = False
 
