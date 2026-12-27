@@ -149,7 +149,7 @@ def _boss_target_state(monkeypatch, *, attempt=True):
     mem['active'] = step
     mem['orders'] = {step: 'pending'}
     mem['captured'] = sorted(set(chart.CASTLE_NAMES[1]) - {chart.home_castle(1), chart.boss_castle(1)})
-    order = {'step': step, 'general': 'どうし', 'source': 'カストーラ', 'target': 'けっかい',
+    order = {'step': step, 'general': 'ゼウス', 'source': 'カストーラ', 'target': 'けっかい',
              'cards': ['クースカン'], 'after': None, 'purpose': 'attack'}
     frozen = confirm_departure_order(order, mem, 'ゼウス', 'カストーラ', ['クースカン'])
     assert frozen is not None
