@@ -20,6 +20,10 @@ cd "$RUNTIME_ROOT" || {
 	echo "fetch_news: SOREN_ROOT unavailable" >&2
 	exit 78
 }
+# Python helpers resolve runtime state from SOREN_ROOT. Export the resolved
+# physical runtime root even when the caller did not set it, so direct canonical
+# invocation cannot accidentally write state into this checkout.
+export SOREN_ROOT="$RUNTIME_ROOT"
 
 HELPER_FILE="$SCRIPT_DIR/lib/fetch_news.py"
 [ -r "$HELPER_FILE" ] || {

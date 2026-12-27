@@ -25,6 +25,7 @@ class FetchNewsWrapperTests(unittest.TestCase):
         helper.write_text(
             "import os, sys\n"
             "print('cwd=' + os.getcwd())\n"
+            "print('soren_root=' + os.environ.get('SOREN_ROOT', ''))\n"
             "print('args=' + '\\x1f'.join(sys.argv[1:]))\n"
             "raise SystemExit(int(os.environ.get('FETCH_NEWS_TEST_RC', '0')))\n",
             encoding="utf-8",
@@ -52,6 +53,7 @@ class FetchNewsWrapperTests(unittest.TestCase):
 
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("cwd=" + os.path.realpath(self.runtime), result.stdout)
+        self.assertIn("soren_root=" + os.path.realpath(self.runtime), result.stdout)
         self.assertIn("args=--limit\x1f3", result.stdout)
 
     def test_helper_exit_status_is_preserved(self):
@@ -97,6 +99,7 @@ class FetchNewsWrapperTests(unittest.TestCase):
 
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("cwd=" + os.path.realpath(self.canonical), result.stdout)
+        self.assertIn("soren_root=" + os.path.realpath(self.canonical), result.stdout)
 
 
 if __name__ == "__main__":
