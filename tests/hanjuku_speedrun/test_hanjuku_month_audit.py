@@ -6170,3 +6170,55 @@ def test_semantic_stall_render_shows_input_tally(runtime_dir):
     assert records[0]['semantic_stall']['observations_with_input'] == 33
     rendered = audit.render(records[0])
     assert 'うち入力計画あり: 33回' in rendered
+
+
+def test_input_silence_projection_units():
+    rows = [
+        {'decision': 'input_silence_owner_snapshot', 'screen': 'main_menu', 'phase': 'shop',
+         'observed_metric': {
+             'threshold': 60,
+             'owners': {'battle': False, 'shop': True, 'menu_open_grace': ['a', 'b']},
+             'frozen_streak': 101, 'active_plan': 'A:aaaa0000:Mbbbb111',
+         }},
+    ]
+    out = audit._input_silence_projection(rows)
+    assert out['screen'] == 'main_menu'
+    assert out['phase'] == 'shop'
+    assert out['owners'] == {'battle': False, 'shop': True, 'menu_open_grace': ['a', 'b']}
+    assert out['frozen_streak'] == 101
+    assert out['active_plan'] == 'A:aaaa0000:Mbbbb111'
+    # 新しいスナップショットが勝つ
+    rows2 = rows + [{'decision': 'input_silence_owner_snapshot', 'screen': 'text', 'phase': 'event',
+                     'observed_metric': {'threshold': 150, 'owners': {'recall': True},
+                                         'frozen_streak': 5, 'active_plan': None}}]
+    assert audit._input_silence_projection(rows2)['screen'] == 'text'
+    # 非該当行のみ・空なら None
+    assert audit._input_silence_projection([{'decision': 'prompt'}]) is None
+    assert audit._input_silence_projection([]) is None
+    # owners が dict でなくても落ちない
+    odd = [{'decision': 'input_silence_owner_snapshot', 'screen': 'x', 'phase': 'y',
+            'observed_metric': {'owners': 'not-a-dict'}}]
+    assert audit._input_silence_projection(odd)['owners'] is None
+
+
+def test_no_input_fallback_render_names_silence_owner(runtime_dir):
+    # docich#8548-class: the fallback firing means some owner held the screen
+    # for the whole bound; the filing must name that owner from GitHub alone.
+    _run_boss(runtime_dir)
+    records = audit.load_incidents(runtime_dir)
+    assert len(records) == 1
+    record = records[0]
+    record['kind'] = 'no_input_fallback'
+    record['no_input_fallback'] = {'screen': 'main_menu', 'phase': 'shop', 'frozen_observations': 101}
+    record['input_silence'] = {
+        'screen': 'main_menu', 'phase': 'shop', 'threshold': 60,
+        'owners': {'battle': False, 'shop_purchase': True},
+        'active_plan': 'A:aaaa0000:Mbbbb111', 'frozen_streak': 101,
+    }
+    body = audit.render(record)
+    assert '無入力 owner' in body
+    assert 'shop_purchase' in body
+    assert 'A:aaaa0000:Mbbbb111' in body
+    # スナップショットが無ければ従来どおり行を出さない
+    record['input_silence'] = None
+    assert '無入力 owner' not in audit.render(record)
