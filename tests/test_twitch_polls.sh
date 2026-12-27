@@ -72,6 +72,15 @@ assert_json "$invalid" 'not d["ok"] and d["error"] == "invalid_draft"' "不正�
 disabled=$(cd / && SOREN_ROOT="$TMP/runtime" TWITCH_POLLS_ENABLED=0 bash "$ROOT/twitch_polls.sh" status)
 assert_json "$disabled" 'not d["ok"] and d["error"] == "disabled"' "無効時はAPI操作しない"
 
+nested=$(cd / && SOREN_ROOT="$TMP/runtime" TMP_STATE_DIR="tmp/state" TWITCH_POLL_STATE_FILE="tmp/custom/nested/poll.json" bash "$ROOT/twitch_polls.sh" create "$TMP/draft.json")
+assert_json "$nested" 'd["ok"] and d["poll"]["id"] == "poll-1"' "custom state fileの親directoryを作成"
+if [ -s "$TMP/runtime/tmp/custom/nested/poll.json" ] && [ ! -e "$TMP/runtime/tmp/custom/nested/poll.json.tmp" ]; then ok "custom state fileをatomicに配置"; else not_ok "custom state fileをatomicに配置"; fi
+
+mkdir -p "$TMP/runtime-no-helper/tmp/state"
+missing_helper_output=$(cd / && SOREN_ROOT="$TMP/runtime-no-helper" bash "$ROOT/twitch_polls.sh" status 2>/dev/null)
+missing_helper_rc=$?
+if [ "$missing_helper_rc" -eq 78 ]; then ok "curl helper欠落時はAPI前にfail closed"; else not_ok "curl helper欠落時はAPI前にfail closed: rc=$missing_helper_rc output=$missing_helper_output"; fi
+
 # Standalone fallback: with no SOREN_ROOT the historical script directory is
 # still the runtime root, so direct copies remain self-contained.
 standalone=$(cd "$TMP/standalone" && TMP_STATE_DIR="tmp/state" ./twitch_polls.sh live)
