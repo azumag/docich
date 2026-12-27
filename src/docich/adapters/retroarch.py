@@ -1016,6 +1016,15 @@ class RetroArchCoordinatorAdapter:
                 record = read_record(path)
                 if record and record.get('status') != 'cancelled' and not matches(record, self.spec, request_id):
                     raise AdapterError('Hanjuku boundary identity mismatch')
+                if not record or record.get('status') == 'cancelled':
+                    # The fence must exist before any slow save/verification
+                    # work: an outer deadline expiring inside the first save
+                    # attempt otherwise left no record at all and the input
+                    # gate failed open (test_outer_deadline_does_not_authorize
+                    # _forced_stop: record must read 'waiting' even when the
+                    # boundary wait is interrupted).
+                    atomic_write_json(path, dict(identity(self.spec, request_id), status='waiting',
+                                                requested_ns=time.time_ns()))
                 terminal = hotload_module.terminal(
                     self.spec.runtime_dir, hotload_module.runtime_identity(self.spec))
                 manual = read_record(self.spec.runtime_dir / MANUAL_SAVE_FILE)
