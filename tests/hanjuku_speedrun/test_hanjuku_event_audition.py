@@ -6,7 +6,7 @@ import docich.hanjuku_speedrun.hanjuku.orchestrator as orchestrator
 import docich.hanjuku_speedrun.hanjuku.os_layer.screen as screen_module
 from docich.hanjuku_speedrun.hanjuku.flows import month
 from docich.hanjuku_speedrun.hanjuku.orchestrator import decide
-from docich.hanjuku_speedrun.hanjuku.os_layer.commands import FAST_FORWARD_HOLD_A_FRAMES
+from docich.hanjuku_speedrun.hanjuku.os_layer.commands import FAST_FORWARD_HOLD_A_FRAMES, pad
 from docich.hanjuku_speedrun.hanjuku.os_layer.font import TextLine
 from docich.hanjuku_speedrun.hanjuku.os_layer.pixels import Frame
 from docich.hanjuku_speedrun.hanjuku.state.regions import flow as _flow
@@ -57,7 +57,7 @@ def test_the_choice_selects_the_default_first_candidate():
     mem = {'chapter': 5, 'month': '3-6', 'tick': 100, '_records': []}
     month.event_audition_step(screen_for('ミュージックスタートッ!!'), mem, 'concert')
     actions = month.event_audition_step(screen_for('「さ! だれか ひとり'), mem, 'concert')
-    assert actions == [{'type': 'pad', 'buttons': ['a'], 'hold_ms': 100}]
+    assert actions == [pad('a')]
     state = _flow(mem)['event_audition']
     assert state['audition_pick_sent'] is True
     assert state['recruit_picked'] is True
@@ -71,7 +71,7 @@ def test_the_join_notice_records_the_recruit_and_schedules_the_roster_receipt():
     screen = Screen([text_line(joined)], None, joined, kind='text',
                     header={'year': 3, 'month': 6, 'gold': 283})
     actions = month.event_audition_step(screen, mem, 'concert')
-    assert actions == [{'type': 'pad', 'buttons': ['a'], 'hold_ms': 100}]
+    assert actions == [pad('a')]
     assert 'キッシュ' in _flow(mem)['event_audition']['joined_names']
     assert mem.get('roster_read_due')
     assert any(r['decision'] == 'event_audition_join' and r.get('general') == 'キッシュ'
