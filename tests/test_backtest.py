@@ -295,6 +295,12 @@ def test_sparse_book_top_spread_is_conservative_but_never_hidden():
     assert resolve_proxy_spread_bps(book_top_medians=["30"], paper_fill_spreads=["2"]) == (D("30"), "book_top_5m_sparse")
     assert resolve_proxy_spread_bps(book_top_medians=["1"] * 199)[1] == "book_top_5m_sparse"
     assert resolve_proxy_spread_bps(book_top_medians=["1"] * 200)[1] == "book_top_5m"
+    assert resolve_proxy_spread_bps(
+        book_top_medians=["bad"] * 199 + ["1"],
+    ) == (D("20"), "book_top_5m_sparse")
+    assert resolve_proxy_spread_bps(
+        book_top_medians=["-1"] * 199 + ["1"],
+    ) == (D("20"), "book_top_5m_sparse")
 
 
 def test_store_proxy_sparse_book_rows_use_conservative_floor(tmp_path):
