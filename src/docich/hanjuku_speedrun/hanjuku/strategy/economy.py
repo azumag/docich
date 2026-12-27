@@ -12,6 +12,7 @@ from docich.hanjuku_speedrun.hanjuku.state.house_phases import HousePhase
 
 from docich.hanjuku_speedrun import hanjuku_chart as chart
 from docich.hanjuku_speedrun.hanjuku_egg_reference import general_max_hp
+from docich.hanjuku_speedrun.hanjuku_egg_stock import observed_uses
 from docich.hanjuku_speedrun.hanjuku_reference import CARDS as REFERENCE_CARDS
 from docich.hanjuku_speedrun.hanjuku.decision_log import _record
 from docich.hanjuku_speedrun.hanjuku.os_layer.readers import STATUS_NAMES
@@ -625,6 +626,34 @@ def _egg_recovery_targets(mem):
     return sorted(_eligible_recovery_actors(mem, targets).difference(paid))
 
 
+def _urgent_eggs(mem):
+    """The eggs a recovery can restore that have no use or one use left."""
+    return [name for name in _egg_recovery_targets(mem)
+            if name in _depleted_eggs(mem)      # a full one-shot egg reads one use too
+            and observed_uses((mem.get('egg_uses') or {}).get(name)) in (0, 1)]
+
+
+def rta_egg_keep(mem, shop, actor=None):
+    """The chart's card money that recovering ``actor``'s egg must leave.
+
+    Only one named egg about to run out may use it: that egg loses the next
+    fight. The full recovery pays for whatever the game lists, so it never may.
+    """
+    if actor and observed_uses((mem.get('egg_uses') or {}).get(actor)) in (0, 1):
+        return 0
+    return (shop or {}).get('rta_keep', 0)
+
+
+def rta_egg_payable(mem, shop, gold):
+    """Whether a chart month can recover now: one urgent egg, else all of them."""
+    repair = _house_repair_reserve(shop)
+    if type(gold) is not int or type(repair) is not int:
+        return False
+    if _urgent_eggs(mem):
+        return gold >= EGG_RECOVER_COST + shop.get('hero_repair_reserve', 0)
+    return gold >= EGG_RECOVER_COST * len(_egg_recovery_targets(mem)) + repair + shop.get('rta_keep', 0)
+
+
 def _extras_reserve(mem, header):
     """Reserve the cost of all observed depleted eggs before soldiers.
 
@@ -677,8 +706,8 @@ def _egg_recheck(mem):
 def _refresh_egg_priority(mem, shop, header):
     """Keep recoverable eggs first; a known skip must not starve the army."""
     if shop.get('rta'):
-        # The chart's month plan is final: recovery and hiring spent the
-        # 100-200G the boss cards needed (2 of 4 trials, 2026-12-23).
+        # The chart keeps recovery out of the pre-merchant priority path;
+        # ``plan_rta_spare`` pays for it from what the shopping leaves.
         return
     if refresh_soldier_egg_deferral(mem, shop, header):
         return
@@ -733,8 +762,8 @@ def _prepare_recruit_egg_check(mem, shop, gold):
     on adoption of this guard; an unverified payment is never retried.
     """
     if shop.get('rta'):
-        # The chart's month plan is final: recovery and hiring spent the
-        # 100-200G the boss cards needed (2 of 4 trials, 2026-12-23).
+        # ``plan_rta_spare`` settles the eggs before it plans a hire; the hire
+        # of a short army comes before both.
         return
     if (shop.get('recruit') not in ('pending', 'check')
             or shop.get('egg') in ('done', 'not_needed')
@@ -937,9 +966,10 @@ def _recruit_cash_floor(shop):
     repair = _house_repair_reserve(shop)
     egg = (shop.get('reserve', 0) if shop.get('recruit_priority')
            and (shop.get('egg') in ('pending', 'check') or _egg_before_soldiers(shop)) else 0)
-    if any(type(value) is not int or value < 0 for value in (repair, egg)):
+    keep = shop.get('rta_keep', 0)      # the chart's next cards, up to the payment itself
+    if any(type(value) is not int or value < 0 for value in (repair, egg, keep)):
         return None
-    return max(RECRUIT_MINIMUM_GOLD, RECRUIT_COST + repair + egg)
+    return max(RECRUIT_MINIMUM_GOLD, RECRUIT_COST + repair + egg + keep)
 
 
 def _recruit_dialog_cash_ready(mem, shop, gold):
@@ -1033,6 +1063,11 @@ def _speedrun_general_cap(mem):
     from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
     if not rta_chart.enabled() or mem.get('chapter') == 12:
         return None
+    if rta_chart.param(mem, 'month') is not None:
+        # A chapter with its own month plan sends one kitted army at a time to
+        # the boss; at WAVE_ARMY both that limit and the wait for the kit end.
+        # The kept ones, added again by ``_recruit_target``, count here too.
+        return max(0, rta_chart.WAVE_ARMY - 1 - rta_chart.kept_count(mem))
     gold = mem.get('gold')
     return (SPEEDRUN_GENERALS_WITH_CASH if type(gold) is int and gold >= RECRUIT_BATCH_GOLD
             else SPEEDRUN_GENERALS)
@@ -1284,9 +1319,10 @@ def _affordable_repair_reserve(shop, gold):
 
 
 def _month_held_reserve(shop):
-    egg = shop.get('reserve', 0)
+    egg, keep = shop.get('reserve', 0), shop.get('rta_keep', 0)
     repair = _house_repair_reserve(shop)
-    return egg + repair if type(egg) is int and egg >= 0 and type(repair) is int else None
+    return (egg + repair + keep if type(egg) is int and egg >= 0 and type(repair) is int
+            and type(keep) is int and keep >= 0 else None)
 
 
 def _general_repair_targets(mem):
@@ -1452,15 +1488,90 @@ def _reserve_hero_repair(mem, shop, gold):
             reason='主人公の壊れた卵の家修復費を募集・兵士・築城へ使い切らず温存する')
 
 
-def _prioritise_recruit(mem, shop, gold):
+def _rta_spare_ready(mem, shop):
+    """Whether the chart's own shopping of this month is over.
+
+    An emptied list counts as done: ``month_step`` marks the merchant done only
+    after ``_month_extra`` and closes the month in that same observation (g1906
+    1-8 and 1-9, 2026-12-28), so waiting for the mark means never.
+    """
+    return (bool(shop.get('rta')) and shop.get('soldiers_done') is True
+            and bool(shop.get('merchant_done') or not shop.get('items'))
+            and not shop.get('month_done_recorded')
+            and (shop.get('soldier_receipt') or {}).get('status') != 'pending'
+            and not _flow(mem).get('month_sub')
+            and shop.get('recruit') not in ('pending', 'check', 'opened'))
+
+
+def _joined_this_month(mem):
+    """Names read joining since this month's own general count (this run's)."""
+    from docich.hanjuku_speedrun.hanjuku.os_layer.roster import run_identity
+    country = mem.get('country_general_count')
+    if (not isinstance(country, dict) or country.get('scope') != [mem.get('chapter'), mem.get('month')]
+            or country.get('identity') != run_identity(mem.get('_run_identity'))):
+        return []
+    return country.get('joined') or []
+
+
+def plan_rta_spare(mem, shop, gold):
+    """Spend what a chart month leaves: the worn eggs, then more generals.
+
+    Owner 2026-12-28: also under the chart, spare cash should recover eggs and
+    hire. g1906 left 1-8 with 682G and 1-9 with 692G, two eggs worn and five
+    generals. Spare is what the chart's cards still to be bought, this chapter's
+    and the next one's, do not need: 1-6 ended with 135G, and 1-7 opened with
+    150G for a kit of 164G. Each of the two steps is planned once a month.
+    """
+    if type(gold) is not int or not _rta_spare_ready(mem, shop):
+        return
+    from docich.hanjuku_speedrun.hanjuku.strategy import goals, rta_chart
+    if shop.get('rta_spare') is None:
+        _reserve_hero_repair(mem, shop, gold)
+        _reserve_general_repair(mem, shop, gold)
+        keep = shop['rta_keep'] = rta_chart.next_kit_cost(mem)
+        shop['rta_spare'] = 'egg'
+        targets = _egg_recovery_targets(mem)
+        shop['egg'] = ('not_needed' if not targets else
+                       'check' if rta_egg_payable(mem, shop, gold) else 'skipped')
+        shop['egg_cost'] = _egg_measured_cost(mem)
+        _record(mem, 'rta_spare_plan', month=shop.get('key'),
+                observed_metric={'gold': gold, 'kept_for_cards': keep, 'egg_targets': targets,
+                                 'egg': shop['egg']},
+                reason='チャートの札と兵士を買い終えた残金から次の札の代金を除き、卵の回復、将軍の募集の順に使う')
+        if shop['egg'] == 'skipped':
+            goals.note_attempt(mem, 'egg_recover', 'skipped')
+    if shop['rta_spare'] != 'egg' or shop.get('egg') not in ('done', 'not_needed'):
+        return
+    shop['rta_spare'] = 'recruit'
+    held = _month_held_reserve(shop)
+    if shop.get('recruit') in ('unverified', 'skipped') or shop.get('recruit_full'):
+        return      # a visit given up this month is not opened again
+    if shop.get('rta_recruit') and shop.get('recruit') == 'done' and not _joined_this_month(mem):
+        # Paid, but nobody read who joined: this month's count is one short, and
+        # hiring on it could reach WAVE_ARMY. Next month counts him.
+        _record(mem, 'rta_spare_recruit_skip', month=shop.get('key'),
+                observed_metric={'gold': gold, 'held': held},
+                reason='先に募集した将軍の加入を読めておらず、今月の人数が確かでないため、追加の募集は来月に回す')
+        return
+    if type(held) is not int or gold < RECRUIT_HIRE_CASH + held:
+        _record(mem, 'rta_spare_recruit_skip', month=shop.get('key'),
+                observed_metric={'gold': gold, 'held': held},
+                reason='次の札の代金と修理費を除くと募集費が残らないため、将軍を募集しない')
+        return
+    # From here the usual rules of a speedrun month decide who and how many.
+    shop.update(recruit=None, rta_recruit=False, recruit_measured_budget=False)
+    _prioritise_recruit(mem, shop, gold, spare=True)
+
+
+def _prioritise_recruit(mem, shop, gold, *, spare=False):
     """Once per month, reserve a recruitment fee before optional soldiers.
 
     Includes existing cached shops on hotload. Original card purchases and
     the existing egg reserves are kept; unconfirmed deaths are not used.
     """
-    if shop.get('rta'):
-        # The chart's month plan is final: recovery and hiring spent the
-        # 100-200G the boss cards needed (2 of 4 trials, 2026-12-23).
+    if shop.get('rta') and not spare:
+        # The chart's cards come first; ``plan_rta_spare`` comes back here once
+        # they are bought.
         return
     # Hot-loaded fixes must also revive a cash hold recorded by the old
     # partial-roster gate earlier in the *same* month. Only revive when the

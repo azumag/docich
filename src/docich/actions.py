@@ -94,14 +94,23 @@ def _parse_one(item) -> Action:
 
     if action_type == "tap_seq":
         buttons = item.get("buttons")
-        if not isinstance(buttons, list) or not buttons:
-            raise ActionError("tap_seq アクションには buttons (空でないリスト) が必要です")
-        invalid = [b for b in buttons if b not in VALID_PAD_BUTTONS]
-        if invalid:
-            raise ActionError(
-                f"tap_seq の buttons に不正な値があります: {invalid} "
-                f"(使用可能: {sorted(VALID_PAD_BUTTONS)})"
-            )
+        keys = item.get("keys")
+        if buttons is not None and keys is not None:
+            raise ActionError("tap_seq アクションに buttons と keys を同時指定できません")
+        if buttons is not None:
+            if not isinstance(buttons, list) or not buttons:
+                raise ActionError("tap_seq アクションには buttons (空でないリスト) が必要です")
+            invalid = [b for b in buttons if b not in VALID_PAD_BUTTONS]
+            if invalid:
+                raise ActionError(
+                    f"tap_seq の buttons に不正な値があります: {invalid} "
+                    f"(使用可能: {sorted(VALID_PAD_BUTTONS)})"
+                )
+        elif keys is not None:
+            if not isinstance(keys, list) or not keys or not all(isinstance(k, str) and k for k in keys):
+                raise ActionError("tap_seq アクションの keys は空でない文字列リストである必要があります")
+        else:
+            raise ActionError("tap_seq アクションには buttons または keys (空でないリスト) が必要です")
         hold_ms = _require_int(item, "hold_ms", "tap_seq") if "hold_ms" in item else DEFAULT_HOLD_MS
         gap_ms = _require_int(item, "gap_ms", "tap_seq") if "gap_ms" in item else 0
         count = _require_int(item, "count", "tap_seq") if "count" in item else 1
@@ -109,8 +118,8 @@ def _parse_one(item) -> Action:
             raise ActionError("tap_seq の hold_ms/gap_ms は0以上である必要があります")
         if not 1 <= count <= 1000:
             raise ActionError("tap_seq の count は1〜1000である必要があります")
-        return Action(type="tap_seq", buttons=list(buttons), hold_ms=hold_ms,
-                      gap_ms=gap_ms, count=count)
+        return Action(type="tap_seq", buttons=list(buttons or []), keys=list(keys or []),
+                      hold_ms=hold_ms, gap_ms=gap_ms, count=count)
 
     if action_type == "key":
         keys = item.get("keys")
