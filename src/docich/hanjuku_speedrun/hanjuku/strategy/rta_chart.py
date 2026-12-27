@@ -1241,7 +1241,7 @@ def weakest_march(mem) -> bool:
             and os.environ.get(WEAKEST_MARCH_ENV) != 'list')
 
 
-def _pick(mem, wish, names, used):
+def _pick(mem, wish, names, used, target=None):
     from docich.hanjuku_speedrun.hanjuku.strategy.orders import _march_ordered
     from docich.hanjuku_speedrun.hanjuku.strategy.replan import _strongest_first, _too_hurt_to_attack
     free = [g for g in names if g not in used and g not in marches(mem)
@@ -1251,7 +1251,8 @@ def _pick(mem, wish, names, used):
     free = [g for g in free if g != chart.HERO and not kept(g)]
     if wish != ANY:
         return wish if wish in free else None
-    return next(iter(_march_ordered(mem, free) if weakest_march(mem) else _strongest_first(mem, free)), None)
+    weakest = weakest_march(mem) and not chart.is_boss_castle(target)
+    return next(iter(_march_ordered(mem, free, attack=True) if weakest else _strongest_first(mem, free)), None)
 
 
 def _wave_stay(names) -> int:
@@ -1699,7 +1700,7 @@ def arrange(mem, candidates, request) -> dict:
         free = [name for name in names if name not in used]
         general = (_pick(mem, ANY, _egg_drop_senders(mem, free, foe, target), used)
                    or _pick(mem, ANY, _egg_drop_senders(mem, free, foe), used)
-                   if foe and wish['general'] == ANY else None) or _pick(mem, wish['general'], names, used)
+                   if foe and wish['general'] == ANY else None) or _pick(mem, wish['general'], names, used, target)
         if general is None:
             continue
         cards = wish['cards']

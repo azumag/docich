@@ -73,7 +73,9 @@ def _latest_hp(mem, name):
     read = ((mem.get('general_statuses') or {}).get('statuses') or {}).get(name)
     rows = [row for row in (fought, read)
             if isinstance(row, dict) and type(row.get('hp')) is int and row['hp'] >= 0]
-    return max(rows, key=lambda row: int(row.get('tick') or 0))['hp'] if rows else None
+    # A status panel is dated ``observed_tick``, a battle ``tick``.
+    return (max(rows, key=lambda row: int(row.get('observed_tick') or row.get('tick') or 0))['hp']
+            if rows else None)
 
 
 def _march_ordered(mem, names, *, attack=False):
@@ -88,7 +90,7 @@ def _march_ordered(mem, names, *, attack=False):
         index, name = item
         hp, full = _latest_hp(mem, name), general_max_hp(name)
         spent = hp == 0 or (attack and hp is not None and type(full) is int
-                            and hp < full * ATTACK_MIN_HP_RATIO)
+                            and hp < max(1, int(full * ATTACK_MIN_HP_RATIO)))
         return (spent, *_sortie_key(mem, name, weakest_first=True, index=index, hp=hp))
 
     return [name for _, name in sorted(enumerate(names), key=key)]

@@ -4,6 +4,8 @@
 Until then the list order decided, and a wounded cursor general was swapped for
 the healthiest one.
 """
+from dataclasses import replace
+
 import pytest
 
 from docich.hanjuku_speedrun import hanjuku_chart as chart
@@ -12,9 +14,10 @@ from docich.hanjuku_speedrun import hanjuku_reference as reference
 from docich.hanjuku_speedrun.hanjuku.state.regions import plan as _plan_region, world as _world
 from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
 
+from .test_hanjuku_off_chart import _move_list
 from .test_hanjuku_chapter9_cursor_order_sortie import _memory, _step, picks
 
-NAMES = ['ゼウス', 'ミント', 'ジェラート', 'シナモン']
+NAMES = ['ゼウス', 'ミント', 'ジェラート']     # short of a full window: nothing to walk
 
 
 @pytest.fixture(autouse=True)
@@ -74,10 +77,10 @@ def test_a_strong_general_worn_down_in_battle_counts_as_weak():
     """The battle reading is newer than the status panel."""
     from docich.hanjuku_speedrun.hanjuku.strategy.orders import _latest_hp
     mem = _memory('move')
-    mem['general_statuses'] = {'statuses': {'ゼウス': {'hp': 90, 'tick': 5}}}
+    mem['general_statuses'] = {'statuses': {'ゼウス': {'hp': 90, 'observed_tick': 5}}}
     _world(mem)['general_hp'] = {'ゼウス': {'hp': 3, 'max': 99, 'tick': 9}}
     assert _latest_hp(mem, 'ゼウス') == 3
-    mem['general_statuses']['statuses']['ゼウス']['tick'] = 12
+    mem['general_statuses']['statuses']['ゼウス']['observed_tick'] = 12
     assert _latest_hp(mem, 'ゼウス') == 90
     assert _latest_hp(mem, 'ミント') is None
 
@@ -99,6 +102,8 @@ def test_the_hero_alone_is_still_never_sent():
 def test_the_chart_names_the_weakest_too():
     mem = _memory('move')
     assert rta_chart._pick(mem, rta_chart.ANY, NAMES, set()) == weakest(NAMES)
+    boss = chart.boss_castle(9)
+    assert rta_chart._pick(mem, rta_chart.ANY, NAMES, set(), boss) != weakest(NAMES)
     mem['chapter'] = 8
     assert rta_chart._pick(mem, rta_chart.ANY, NAMES, set()) != weakest(NAMES)
 
@@ -115,3 +120,45 @@ def test_the_switch_puts_the_list_order_back(monkeypatch):
 def test_other_chapters_keep_their_order():
     assert not rta_chart.weakest_march({'chapter': 8})
     assert rta_chart.weakest_march({'chapter': 9})
+
+
+class List:
+    """A list screen of four rows that scrolls and stops at its last row."""
+
+    def __init__(self, names):
+        self.names, self.at, self.top = names, 0, 0
+
+    def screen(self):
+        y = 33 + 16 * (self.at - self.top)
+        return replace(_move_list(self.names[self.top:self.top + 4]), hand=(122, y, 139, y + 12))
+
+    def press(self, actions):
+        """The name an A confirmed, if any."""
+        for action in actions:
+            for button in action.get('buttons') or ():
+                if button == 'a':
+                    return self.names[self.at]
+                assert button in ('up', 'down'), actions
+                self.at = min(max(self.at + (1 if button == 'down' else -1), 0), len(self.names) - 1)
+                self.top = min(max(self.top, self.at - 3), self.at)
+        return None
+
+
+LONG = ['ゼウス', 'ミント', 'ジェラート', 'シナモン', 'マフィン', 'アルテミス', 'ポセイドン', 'カシュー', 'ヘルメス']
+
+
+@pytest.mark.parametrize('purpose', ['move', 'attack'])
+@pytest.mark.parametrize('where', [0, 4, 8])
+def test_the_whole_list_is_compared_not_the_window(purpose, where):
+    low = weakest(LONG)
+    names = [n for n in LONG if n != low]
+    names.insert(where, low)
+    mem, view = _memory(purpose), List(names)
+    for tick in range(20):
+        mem['tick'] = tick + 1
+        with chart.map_context(mem):
+            gone = view.press(policy.deploy_step(view.screen(), mem))
+        if gone:
+            break
+    assert gone == low == sent(mem)
+    assert tick <= 9        # a walk down and back, not a wait
