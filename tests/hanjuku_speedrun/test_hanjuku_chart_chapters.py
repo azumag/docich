@@ -456,6 +456,7 @@ def test_chapter_7_boss_cell_is_the_measured_entry_cell():
     # No probe ring sends a wave off it and no skull reading replaces it.
     assert 7 not in chart.BOSS_PROBE_CHAPTERS and 7 not in chart.BOSS_CELL_PROBES
     assert chart.boss_probe_cell(7, 'ボス', 5) == cell
+    assert 7 not in chart.MOVEABLE_BOSS_CELL_CHAPTERS
     chart.DYNAMIC_BOSS_CELLS[7] = (488, 330)     # stored by an older process
     try:
         assert chart.set_boss_cell(7, (488, 330)) is None

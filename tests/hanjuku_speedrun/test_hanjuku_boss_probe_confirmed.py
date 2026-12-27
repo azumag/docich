@@ -280,6 +280,14 @@ def test_a_stale_chapter_6_pin_no_longer_steers_boss_waves():
     assert chart.confirmed_boss_probe_cell({**mem, 'chapter': 11}) == (482, 253)
 
 
+def test_a_stale_chapter_7_pin_no_longer_steers_boss_waves():
+    mem = {'chapter': 7, 'tick': 1, '_records': [], **CH6_STALE_PIN}
+    assert chart.confirmed_boss_probe(mem) is None
+    assert chart.confirmed_boss_probe_cell(mem) is None
+    assert N.boss_probe_cell(mem, 'ボス', STEP) == (488, 308)
+    assert map_flow._aimed_probe(mem, 'ボス', STEP) == {}
+
+
 def test_a_chapter_6_entry_by_an_old_probed_wave_pins_nothing():
     old = {'general': GENERAL, 'source': 'アルマムーン', 'target': 'ボス',
            'status': 'en_route', 'tick': 4800, 'aimed_probe': 2,

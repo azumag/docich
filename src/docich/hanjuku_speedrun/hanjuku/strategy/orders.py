@@ -2054,7 +2054,8 @@ def _redirect_blocked_sources(mem):
             # list the arrival read opens, and he goes on from there: that list
             # names him, and the order keeps the castle.
             garrison = _world(mem).get('garrison') or {}
-            if order.get('general') not in (garrison.get(overrides.get(step)) or ()):
+            stop = overrides.get(step)
+            if stop not in owned or order.get('general') not in (garrison.get(stop) or ()):
                 overrides.pop(step, None)
             continue
         blocker = (source and target
