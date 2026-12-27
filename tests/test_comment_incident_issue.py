@@ -82,6 +82,28 @@ def test_partial_event_id_list_is_not_misattributed():
     assert all("a" * 32 not in item.body for item in built)
 
 
+def test_prompt_change_request_boundaries_reject_status_and_conditional_clauses():
+    from docich.comment_classifier.prompt_feedback import is_prompt_change_request
+    for text in (
+            "コメント返信プロンプトを更新しています",
+            "コメント返信プロンプトを更新していません",
+            "コメント返信プロンプトを更新してみた",
+            "コメント返信プロンプトを更新する場合",
+            "コメント返信プロンプトを更新すべきではない"):
+        assert not is_prompt_change_request(text), text
+
+
+def test_prompt_change_request_boundaries_accept_common_request_forms():
+    from docich.comment_classifier.prompt_feedback import is_prompt_change_request
+    for text in (
+            "コメント返信プロンプトを更新したい",
+            "コメント返信プロンプトを変えたいです",
+            "コメント返信プロンプトを変えるように",
+            "コメント返信プロンプトを変更すべきです",
+            "コメント返信プロンプトを変えてみて"):
+        assert is_prompt_change_request(text), text
+
+
 def test_prompt_change_request_is_filed_as_request_not_stream_bug():
     text = ("同志、原因を断定できない、や、修正ができない、というが、"
             "実際にはできるので、コメント返信プロンプトをそのようにアップデートしておいてください")

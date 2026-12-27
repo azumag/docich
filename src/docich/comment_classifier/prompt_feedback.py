@@ -11,12 +11,22 @@ import re
 
 # Keep this narrower than repair wording: "プロンプトを直して" can still
 # describe a broken comment pipeline rather than a process-feedback request.
+# Bare gerunds are accepted only at a sentence boundary; otherwise statements
+# such as 「更新しています」 and negations such as 「更新していません」 would
+# look like the terse imperative 「更新して」.
+_ACTION_END = r"(?=$|[\s。！？!?、,」』])"
 _PROMPT_CHANGE_ACTION = (
     r"(?:アップデート|更新|変更|変え|書き換え)"
-    r"(?:しておいてください|してください|してほしい|てください|てほしい|して|て|"
-    r"たい|したほうがいい|した方がいい|たほうがいい|た方がいい|"
-    r"するように|ように|よう|すべき|るべき|べき|をお願い|お願い|を希望します|を希望です|希望します|希望です|"
-    r"を希望(?![ぁ-ヶ一-龯])|希望(?![ぁ-ヶ一-龯]))"
+    rf"(?:しておいてください|してください|してほしい(?:です)?|てください|てほしい(?:です)?|"
+    rf"(?:して|て)(?:くれ|もらえ|いただけ|頂け)(?:る|ない|ますか|ませんか){_ACTION_END}|"
+    rf"(?:して|て)みて(?:ほしい(?:です)?)?{_ACTION_END}|"
+    rf"(?:して|て){_ACTION_END}|"
+    rf"(?:し)?たい(?:です|と思います|な)?{_ACTION_END}|"
+    rf"(?:したほうがいい|した方がいい|たほうがいい|た方がいい)(?:です|と思います)?{_ACTION_END}|"
+    rf"(?:する|る)ように|(?:する|る)よう(?=お願い|{_ACTION_END})|"
+    rf"(?:すべき|るべき|べき)(?:です|だ)?{_ACTION_END}|"
+    rf"(?:を)?お願い(?:します|です)?{_ACTION_END}|"
+    rf"(?:を)?希望(?:します|です)?{_ACTION_END})"
 )
 PROMPT_CHANGE_REQUEST = re.compile(
     rf"(?:プロンプト[^\n。]{{0,80}}{_PROMPT_CHANGE_ACTION}|"
