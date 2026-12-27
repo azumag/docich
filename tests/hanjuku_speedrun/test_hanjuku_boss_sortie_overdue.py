@@ -118,6 +118,8 @@ def test_an_unentered_moving_boss_overtime_is_wave_reinforcement():
 def test_an_entered_moving_boss_fight_without_a_result_is_still_overdue():
     mem = moving_boss_memory(LAUNCH + O.MARCH_ARRIVAL_CAP, status='arrived')
     step = 'A:boss:M1'
+    mem['boss_wave_generals'] = {'タピオカ': {'step': step, 'launched': LAUNCH,
+                                            'unit_world': [700, 680]}}
     O._relaunch_overdue_boss(mem)
     assert _plan_region(mem)['orders'][step] == 'pending'
     assert not decisions(mem, 'boss_wave_reinforced')
@@ -133,6 +135,39 @@ def test_an_untracked_moving_boss_march_is_still_overdue():
     assert not decisions(mem, 'boss_wave_reinforced')
     (record,) = decisions(mem, 'boss_sortie_overdue')
     assert record['chart_step'] == step and record['general'] == 'タピオカ'
+
+
+def test_an_unmeasured_moving_boss_wave_is_still_overdue():
+    mem = moving_boss_memory(LAUNCH + O.MARCH_ARRIVAL_CAP)
+    step = 'A:boss:M1'
+    mem['boss_wave_generals'] = {'タピオカ': {'step': step, 'launched': LAUNCH}}
+    O._relaunch_overdue_boss(mem)
+    assert not decisions(mem, 'boss_wave_reinforced')
+    (record,) = decisions(mem, 'boss_sortie_overdue')
+    assert record['chart_step'] == step
+
+
+def test_a_previously_entered_moving_boss_march_is_still_overdue():
+    mem = moving_boss_memory(LAUNCH + O.MARCH_ARRIVAL_CAP, status='overdue')
+    step = 'A:boss:M1'
+    _sorties(mem)[step]['entry_closed_tick'] = LAUNCH + 100
+    mem['boss_wave_generals'] = {'タピオカ': {'step': step, 'launched': LAUNCH,
+                                            'unit_world': [700, 680]}}
+    O._relaunch_overdue_boss(mem)
+    assert not decisions(mem, 'boss_wave_reinforced')
+    (record,) = decisions(mem, 'boss_sortie_overdue')
+    assert record['chart_step'] == step
+
+
+def test_a_repeatedly_unmoved_moving_boss_wave_is_still_overdue():
+    mem = moving_boss_memory(LAUNCH + O.MARCH_ARRIVAL_CAP)
+    step = 'A:boss:M1'
+    mem['boss_wave_generals'] = {'タピオカ': {'step': step, 'launched': LAUNCH,
+                                            'unit_world': [700, 680], 'no_move_streak': 2}}
+    O._relaunch_overdue_boss(mem)
+    assert not decisions(mem, 'boss_wave_reinforced')
+    (record,) = decisions(mem, 'boss_sortie_overdue')
+    assert record['chart_step'] == step
 
 
 def test_the_limit_is_above_the_longest_measured_march():
