@@ -1045,10 +1045,19 @@ def _hero_keep_hold(order, mem):
     return {'castle': source, 'names': sorted(uniq), 'keep': keep}
 
 
-def _ready(order, mem) -> bool:
+def _ready_gate(order, mem):
+    """Name of the gate holding ``order``, or None when it may start.
+
+    Same predicate chain as ``_ready``; ``order_start_blocker`` reports the
+    gate name so a held month (``order_start_blocked`` /
+    ``order_dispatch_starved``) says *why* instead of a flat ``not_ready``
+    (g1874 ch10: a ``move マカリア→ボス`` order sat pending ~17 min —
+    ``boss_target_locked`` while side castles fell — and the log could not
+    attribute the hold without reading this function).
+    """
     from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
     if rta_chart.hands_off(mem, order):
-        return False
+        return 'hands_off'
     # docich#4690: a source-list probe carries no named general, so every
     # later readiness check (the corridor road gate included) answers for a
     # general it has not read yet and the probe never starts (ch3 13-x: the
@@ -1058,13 +1067,15 @@ def _ready(order, mem) -> bool:
     if (order.get('source_probe') is True
             and order.get('general') == chart_adjust.PROBE_GENERAL):
         if _hero_keep_hold(order, mem) is not None:
-            return False
+            return 'hero_keep_hold'
         cells = chart.castles(mem.get('chapter') or 0)
-        return _source(order, mem) in cells and order.get('target') in cells
+        if _source(order, mem) in cells and order.get('target') in cells:
+            return None
+        return 'probe_endpoints'
     if _hero_hub_sequence_gate(order, mem):
-        return False    # 第11・12話は護衛2名の発進確認まで主人公を出さない
+        return 'hero_hub_sequence_gate'    # 第11・12話は護衛2名の発進確認まで主人公を出さない
     if not _hero_home_hub_order(order, mem) and _hero_escort_pending(order, mem):
-        return False    # 先行2名の移動指示が計画に残る間は主人公を先に出さない
+        return 'hero_escort_pending'    # 先行2名の移動指示が計画に残る間は主人公を先に出さない
     boss_source_gate = ((mem.get('chapter') or 0) in routes.BOSS_BLOCKED_SOURCES
                         and chart.is_boss_castle(order.get('target')))
     if ((routes.legs_constrained(mem.get('chapter')) or boss_source_gate)
@@ -1072,14 +1083,14 @@ def _ready(order, mem) -> bool:
                      and chart.is_boss_castle(order.get('target')))
             and not routes.order_allowed(mem, order,
                                          _source(order, mem) if 'step' in order else order.get('source'))):
-        return False
+        return 'route_not_allowed'
     # Owner 2026-11-24 (chapter 12): no boss march leaves the home castle
     # (it is absorbed or camps on the way); the hero goes to the staging castle
     # first and only that castle sends.
     if (routes.staging_phase(mem) is not None and chart.is_boss_castle(order.get('target'))
             and routes.staging_blocks(mem, order,
                                       _source(order, mem) if 'step' in order else order.get('source'))):
-        return False
+        return 'boss_staging_blocked'
     # Owner 2026-11-27: in chapter 12 the hero's castle must keep three
     # people (the hero included). An order that would empty it out waits
     # until the garrison grows again. 残留数は routes.source_keep が正本で、
@@ -1102,24 +1113,24 @@ def _ready(order, mem) -> bool:
                     observed_metric={'castle': hold['castle'], 'names': hold['names'],
                                      'keep': hold['keep']},
                     reason='第11・12話では主人公/護衛シーケンスの城に必要な人数を残すため、この注文を保留する')
-        return False
+        return 'hero_keep_hold'
     if '_run_identity' in mem:
         # An adopted/hotloaded plan may outlive its native map receipt. The
         # runtime must never navigate either endpoint from that old plan.
         # decide() always supplies this key: None must not opt out of checks.
         cells = chart.castles(mem.get('chapter') or 0)
         if _source(order, mem) not in cells or order.get('target') not in cells:
-            return False
+            return 'stale_plan_cells'
     if unreadable_card_block.order_blocked(mem, order):
-        return False
+        return 'unreadable_cards'
     if _sortie_cancelled_observed_suppressed(order, mem):
-        return False
+        return 'sortie_cancelled_suppress'
     if _source_defender_suppressed(order, mem):
-        return False
+        return 'source_defender_suppress'
     if _hero_broken_sortie_suppressed(order, mem):
-        return False
+        return 'hero_broken_suppress'
     if not _boss_target_unlocked(order, mem):
-        return False
+        return 'boss_target_locked'
     companion_source = None
     if ('step' in order and _is_boss_order(order, mem) and order.get('purpose') != 'move'
             and order.get('roster_probe') is not True):
@@ -1138,7 +1149,7 @@ def _ready(order, mem) -> bool:
                 and order.get('boss_last_general') is not True):
             source_names = (_world(mem).get('garrison') or {}).get(_source(order, mem))
             if source_names is not None and len(set(source_names)) < 2:
-                return False
+                return 'corridor_lone_general'
         if (companion_source is None
                 and (_world(mem).get('garrison') or {}).get(_source(order, mem)) is not None):
             # Every boss order gets the same bounded source wait before it
@@ -1147,9 +1158,9 @@ def _ready(order, mem) -> bool:
             # eligible egg-holding companion waited forever and never reached
             # deploy's bounded fallback (docich#5397).
             if order.get('target') in chart.boss_sites(4) and rta_chart.active(mem):
-                return False        # ``rta_chart._king_wave`` writes the order once somebody can leave
+                return 'boss_sites_wave_wait'        # ``rta_chart._king_wave`` writes the order once somebody can leave
             if not _boss_companion_source_wait_expired(mem, order):
-                return False
+                return 'boss_companion_wait'
     if ((_broken_hero_order(order, mem) or _boss_egg_depleted(order, mem))
             and not (companion_source if _is_boss_order(order, mem)
                      else _hero_source_alternative(order, mem))):
@@ -1158,23 +1169,29 @@ def _ready(order, mem) -> bool:
         # forever on an injured companion or a broken/depleted hero.
         if not (_is_boss_order(order, mem)
                 and _boss_companion_wait_expired(mem, order)):
-            return False
+            return 'hero_or_egg_wait'
     after = order['after']
     captured = set(mem.get('captured', []))
     if after is None:
-        return True
+        return None
     if after[0] == 'captured':
-        return after[1] in captured
+        return None if after[1] in captured else 'after_captured'
     if after[0] == 'all_captured':
         if _season_site_ready(order, mem):
-            return True
+            return None
         # The boss assault may run while side castles are still being
         # retaken — only the castles on its own chain must be held
         # (owner 2026-11-02: クロシェット取り返し中でも並行で攻め込める).
         if chart.is_boss_castle(order.get('target')) and _boss_path_captured(mem):
-            return True
-        return _all_normal_captured(mem)
-    return False
+            return None
+        if _all_normal_captured(mem):
+            return None
+        return 'after_all_captured'
+    return 'after_unmet'
+
+
+def _ready(order, mem) -> bool:
+    return _ready_gate(order, mem) is None
 
 
 def _mark_order_failed(mem, step):
@@ -3075,8 +3092,9 @@ def order_start_blocker(order, mem, *, status=None, owned=None):
     if (purpose != 'move' and not chart.is_boss_castle(target)
             and target in owned and order.get('roster_probe') is not True):
         return 'target_already_owned'
-    if not _ready(order, mem):
-        return 'not_ready'
+    ready_gate = _ready_gate(order, mem)
+    if ready_gate is not None:
+        return ready_gate
     source = _source(order, mem)
     if source not in owned:
         return 'source_not_owned'
