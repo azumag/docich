@@ -32,7 +32,7 @@ PROMPT_CHANGE_REQUEST = re.compile(
     # A clause break separates the prompt mention from another object's edit
     # request (for example, keeping the prompt unchanged while changing reply
     # wording). Do not let the loose Japanese association span that boundary.
-    rf"(?:プロンプト[^\n。、，,]{{0,80}}{_PROMPT_CHANGE_ACTION}|"
+    rf"(?:プロンプト(?:を|は|が|も)?[、，,]?[^\n。、，,]{{0,80}}{_PROMPT_CHANGE_ACTION}|"
     rf"{_PROMPT_CHANGE_ACTION}[^\n。、，,]{{0,80}}プロンプト)",
     re.IGNORECASE,
 )
