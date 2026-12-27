@@ -164,6 +164,39 @@ class XKit:
         time.sleep(max(hold_ms, 0) / 1000)
         self.keyup(list(reversed(keys)))
 
+    @staticmethod
+    def _tap_seq_argv(keys: list[str], hold_ms: int, gap_ms: int, count: int) -> list[str]:
+        argv = ["xdotool"]
+        for _index in range(count):
+            argv.extend(["keydown", "--delay", "0", *keys])
+            if hold_ms:
+                argv.extend(["sleep", f"{hold_ms / 1000:.3f}"])
+            argv.extend(["keyup", "--delay", "0", *reversed(keys)])
+            if gap_ms:
+                argv.extend(["sleep", f"{gap_ms / 1000:.3f}"])
+        return argv
+
+    def tap_seq_in_background(self, keys: list[str], hold_ms: int = 100,
+                              gap_ms: int = 50, count: int = 1) -> subprocess.Popen:
+        """Start one bounded tap sequence without waiting for it to finish.
+
+        Browser action loops are observe-blocking: if the caller waits for a
+        real-time burst, there is always an inputless observe/decide gap after
+        it.  The process is still finite, so even an orphaned agent cannot
+        leave the keyboard pulsing for longer than the requested burst.
+        """
+        count = max(1, int(count))
+        hold_ms = max(0, int(hold_ms))
+        gap_ms = max(0, int(gap_ms))
+        argv = self._tap_seq_argv(keys, hold_ms, gap_ms, count)
+        return subprocess.Popen(
+            argv,
+            env={**os.environ, **self._env()},
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+
     def tap_seq(self, keys: list[str], hold_ms: int = 100, gap_ms: int = 50,
                 count: int = 1) -> None:
         """Repeat a tap sequence inside one xdotool invocation.
@@ -177,14 +210,7 @@ class XKit:
         if count == 1 and gap_ms == 0:
             self.tap(keys, hold_ms)
             return
-        argv = ["xdotool"]
-        for index in range(count):
-            argv.extend(["keydown", "--delay", "0", *keys])
-            if hold_ms:
-                argv.extend(["sleep", f"{hold_ms / 1000:.3f}"])
-            argv.extend(["keyup", "--delay", "0", *reversed(keys)])
-            if gap_ms:
-                argv.extend(["sleep", f"{gap_ms / 1000:.3f}"])
+        argv = self._tap_seq_argv(keys, hold_ms, gap_ms, count)
         timeout = (count * (hold_ms + gap_ms)) / 1000.0 + 2.0
         try:
             result = procs.run(argv, env_extra=self._env(), timeout=timeout)

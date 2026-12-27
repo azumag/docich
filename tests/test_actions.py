@@ -91,11 +91,20 @@ class TestParseActionTypes(unittest.TestCase):
     def test_tap_seq_defaults_and_invalid_values(self):
         a = actions.parse_actions({"type": "tap_seq", "buttons": ["a"]})[0]
         self.assertEqual((a.hold_ms, a.gap_ms, a.count), (actions.DEFAULT_HOLD_MS, 0, 1))
+        self.assertFalse(a.background)
         for bad in ({"buttons": ["a"], "count": 0}, {"buttons": ["a"], "count": 1001},
                     {"buttons": ["a"], "gap_ms": -1}, {"buttons": ["turbo"]},
-                    {"buttons": []}):
+                    {"buttons": []}, {"buttons": ["a"], "background": "yes"}):
             with self.assertRaises(actions.ActionError):
                 actions.parse_actions({"type": "tap_seq", **bad})
+
+    def test_tap_seq_background_is_explicit_boolean(self):
+        a = actions.parse_actions({"type": "tap_seq", "keys": ["space"],
+                                   "hold_ms": 30, "gap_ms": 10, "count": 45,
+                                   "background": True})[0]
+        self.assertTrue(a.background)
+        with self.assertRaises(actions.ActionError):
+            actions.parse_actions({"type": "tap_seq", "buttons": ["a"], "background": True})
 
     def test_pad_action_invalid_button(self):
         with self.assertRaises(actions.ActionError):
