@@ -135,13 +135,38 @@ esac
         self.assertEqual(result.returncode, 0, result.stderr)
         body = json.loads((self.runtime / "patch_body.json").read_text(encoding="utf-8"))
         self.assertEqual(body["game_id"], "11585")
-        self.assertEqual(body["tags"], ["RTA", "Speedrun"])
+        self.assertEqual(body["tags"], ["AI", "自動プレイ", "automation", "ニュース", "RTA", "Speedrun"])
         self.assertTrue(body["title"].startswith("[day"), body)
         argv_text = (self.runtime / "patch_argv_lines.txt").read_text(encoding="utf-8")
         configs = (self.runtime / "curl_configs.txt").read_text(encoding="utf-8")
         self.assertNotIn(GOOD_TOKEN, argv_text)
         self.assertIn("Authorization: Bearer " + GOOD_TOKEN, configs)
         self.assertIn("Client-Id: cid", configs)
+
+
+    def test_update_keeps_baseline_tags_when_game_has_no_additional_tags(self):
+        (self.runtime / "games/robots.toml").write_text(
+            "[game]\nname = \"robots\"\nadapter = \"cli\"\n\n"
+            "[twitch]\ncategory_id = \"11585\"\ncategory_name = \"Robots\"\n"
+            "title_prefix = \"[Robots]\"\n",
+            encoding="utf-8",
+        )
+        result = self.run_script(*self.base_args())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        body = json.loads((self.runtime / "patch_body.json").read_text(encoding="utf-8"))
+        self.assertEqual(body["tags"], ["AI", "自動プレイ", "automation", "ニュース"])
+
+    def test_game_tags_are_additional_and_baseline_duplicates_are_not_repeated(self):
+        (self.runtime / "games/robots.toml").write_text(
+            "[game]\nname = \"robots\"\nadapter = \"cli\"\n\n"
+            "[twitch]\ncategory_id = \"11585\"\ncategory_name = \"Robots\"\n"
+            "title_prefix = \"[Robots]\"\ntags = [\"AI\", \"RTA\"]\n",
+            encoding="utf-8",
+        )
+        result = self.run_script(*self.base_args())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        body = json.loads((self.runtime / "patch_body.json").read_text(encoding="utf-8"))
+        self.assertEqual(body["tags"], ["AI", "自動プレイ", "automation", "ニュース", "RTA"])
 
     def test_title_only_preserves_current_category(self):
         (self.runtime / "game_id.txt").write_text("999", encoding="utf-8")

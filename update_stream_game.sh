@@ -26,8 +26,9 @@
 #   category_id = "11585"
 #   category_name = "Robots"      # Twitch上の正式名 (verify用)
 #   title_prefix = "[Robots]"     # 互換用。現在はタイトル生成では無視する
-#   tags = ["RTA", "Speedrun", "スピードラン"]  # 任意。通常切替でこの配列に同期する
-# 通常切替は [twitch].tags をそのまま PATCH する (未指定・空配列ならタグを外す)。
+#   tags = ["RTA", "Speedrun", "スピードラン"]  # 任意。通常切替で基本セットへ追加する
+# 通常切替は baseline tags ["AI", "自動プレイ", "automation", "ニュース"] に
+# [twitch].tags の追加分を連結して PATCH する (未指定・空配列でも基本セットは残す)。
 # --title-only / --category-only は現在のタグを変更しない。
 # --toml PATH / --category-id ID などで上書き・単独指定も可。
 # --title-prefix は後方互換のため受理するが、タイトル生成では使用しない。
@@ -253,7 +254,8 @@ $(python3 - "$TOML" "$CAT_ID_ARG" "$CAT_NAME_ARG" "$PREFIX_ARG" <<'PY'
 import json, sys, tomllib
 toml_path, id_arg, name_arg, prefix_arg = sys.argv[1:5]
 cat_id, cat_name, prefix = id_arg, name_arg, prefix_arg
-tags = []
+baseline_tags = ["AI", "自動プレイ", "automation", "ニュース"]
+tags = list(baseline_tags)
 if not cat_id and toml_path and toml_path != "":
     try:
         with open(toml_path, "rb") as fh:
@@ -286,7 +288,11 @@ if not cat_id and toml_path and toml_path != "":
             print(f"ERR invalid [twitch].tags entry: {tag!r}", file=sys.stderr); raise SystemExit(1)
     if len(set(raw_tags)) != len(raw_tags):
         print("ERR [twitch].tags must not contain duplicates", file=sys.stderr); raise SystemExit(1)
-    tags = list(raw_tags)
+    for tag in raw_tags:
+        if tag not in tags:
+            tags.append(tag)
+    if len(tags) > 10:
+        print("ERR [twitch].tags plus baseline tags must have at most 10 entries", file=sys.stderr); raise SystemExit(1)
 if cat_id and not cat_id.isdigit():
     print(f"ERR category_id must be numeric: {cat_id!r}", file=sys.stderr); raise SystemExit(1)
 print(f"{cat_id}\x1f{cat_name}\x1f{prefix}\x1f{json.dumps(tags, ensure_ascii=False, separators=(',', ':'))}")
