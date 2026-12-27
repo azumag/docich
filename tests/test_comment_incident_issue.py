@@ -105,6 +105,16 @@ def test_procedure_question_with_exclamation_question_mark_is_not_a_request():
     assert not is_prompt_change_request(text)
 
 
+def test_quoted_prompt_object_with_mo_particle_remains_edit_target():
+    from docich.comment_classifier.prompt_feedback import is_prompt_change_request
+    assert is_prompt_change_request("「コメント返信プロンプト」も更新してください")
+
+
+def test_softened_casual_question_is_a_prompt_update_request():
+    from docich.comment_classifier.prompt_feedback import is_prompt_change_request
+    assert is_prompt_change_request("コメント返信プロンプトを更新してね？")
+
+
 def test_quoted_ai_reply_with_copula_is_not_viewer_request():
     from docich.comment_classifier.prompt_feedback import is_prompt_change_request
     text = "AIの返事は『コメント返信プロンプトを更新してください』でした"

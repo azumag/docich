@@ -73,7 +73,7 @@ _QUOTE_CLOSE = {"「": "」", "『": "』"}
 _EXPLICIT_EDIT_REQUEST = re.compile(
     r"(?:アップデート|更新|変更|変え|書き換え)"
     r"(?:しておいてください|しておいて下さい|してください|して下さい|"
-    r"てください|て下さい)"
+    r"てください|て下さい|(?:して|て)[ねよ])"
     r"[?？！!。、\s]*$"
 )
 
@@ -90,7 +90,7 @@ def _strip_nonobject_quotes(text: str) -> str:
             "プロンプト" in inner
             and len(inner) <= 40
             and not any(mark in inner for mark in "。！？!?")
-            and following in "をがはの"
+            and following in "をがはのも"
         )
         if is_object:
             parts.append(inner)
