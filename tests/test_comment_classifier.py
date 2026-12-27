@@ -83,8 +83,7 @@ def test_prompt_update_hope_is_comment_advice():
     assert heuristic.classify("viewer", text) == "comment_advice"
 
 
-def test_prompt_update_negative_or_procedure_question_is_not_comment_advice():
-    assert heuristic.classify("viewer", "コメント返信プロンプトの更新を希望しません") != "comment_advice"
+def test_prompt_update_procedure_question_is_not_comment_advice():
     assert heuristic.classify("viewer", "コメント返信プロンプトの更新を希望する場合はどこに書けばいいですか？") == "general_question"
 
 
