@@ -174,5 +174,67 @@ class AiGenerateShellTests(unittest.TestCase):
         self.assertEqual(result.stdout.strip(), "rc=79")
 
 
+
+    def test_stats_record_serializes_control_and_quote_characters_as_json(self):
+        result = self.run_bash(
+            r"""
+            set -u
+            mkdir -p '{tmp}/stats'
+            export AI_STATS_DIR='{tmp}/stats'
+            source '{helper}'
+            _ai_stats_record fail $'BAD"LABEL\nnext' 'agent"x' 1 'model\\z' $'err"line\nnext'
+            files=("$AI_STATS_DIR"/*.jsonl)
+            python3 -c 'import json,sys; row=json.loads(open(sys.argv[1], encoding="utf-8").read()); assert row["label"] == sys.argv[2]; assert row["agent"] == "agent\"x"; assert row["resolved_model"] == "model\\z"; assert row["error"] == sys.argv[3]' \
+              "${{files[0]}}" $'BAD"LABEL\nnext' $'err"line\nnext'
+            printf 'json-ok\n'
+            """
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "json-ok")
+
+    def test_ai_generate_does_not_leak_rc_into_the_calling_shell(self):
+        result = self.run_bash(
+            r"""
+            set -u
+            log() {{ :; }}
+            source '{helper}'
+            printf 'prompt\n' >'{tmp}/prompt'
+            _ai_dispatch() {{ printf 'x'; return 1; }}
+            rc=sentinel
+            ai_generate TEST '{tmp}/prompt' codex >/dev/null 2>&1 || true
+            printf 'rcvar=%s\n' "$rc"
+            """
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "rcvar=sentinel")
+
+    def test_local_llm_http_429_is_rate_limited_instead_of_empty_output(self):
+        result = self.run_bash(
+            r"""
+            set -u
+            log() {{ :; }}
+            mkdir -p '{tmp}/bin'
+            cat >'{tmp}/bin/curl' <<'EOF'
+            #!/usr/bin/env bash
+            case " $* " in
+            *" -f "*)
+              printf 'curl: (22) The requested URL returned error: 429 Too Many Requests\n' >&2
+              exit 22
+              ;;
+            esac
+            printf '{{"error":"rate limit"}}'
+            exit 0
+            EOF
+            chmod +x '{tmp}/bin/curl'
+            printf 'prompt\n' >'{tmp}/prompt'
+            source '{helper}'
+            PATH='{tmp}/bin':"$PATH" _ai_call_local_llm_unqueued TEST '{tmp}/prompt' test-model 5 >/dev/null 2>/dev/null
+            printf 'rc=%s\n' "$?"
+            """
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "rc=79")
+
+
 if __name__ == "__main__":
     unittest.main()
