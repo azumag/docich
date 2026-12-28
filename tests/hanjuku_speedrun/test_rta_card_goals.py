@@ -78,7 +78,7 @@ def test_boss_cards_stay_out_of_castle_sorties():
     assert boss_card_reserved(mem, order, 'ハリケーン')
     mem['card_stock']['ハリケーン'] = 19
     assert not boss_card_reserved(mem, order, 'ハリケーン')
-    assert 'ハリケーン' not in rta_chart.boss_need(memory(chapter=7))
+    assert rta_chart.boss_need(memory(chapter=7)) == {'ファバード': 4, 'マグネガキン': 8}
 
 
 @pytest.mark.parametrize('castle, eggless', [('まつやま', True), ('ひめじ', False), ('ボス', False), ('nowhere', False)])
