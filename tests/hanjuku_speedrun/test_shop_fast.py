@@ -16,12 +16,12 @@ ROWS = (('リューキーシ', 68), ('ミックミー', 40), ('ノリウツー�
 def test_the_month_buys_lots_of_the_short_kinds_only(ready):  # noqa: F811
     # g1841 5-12: one copy each of all four took 17 seconds.
     ready['chapter'] = 5
-    ready['card_stock'].update({'リューキーシ': 9, 'ミックミー': 77, 'ノリウツール': 6, 'ころぼぐんだん': 42})
+    ready['card_stock'].update({'リューキーシ': 18, 'ミックミー': 77, 'ノリウツール': 6, 'ころぼぐんだん': 42})
     ready['shop'].update(soldiers=0)
     header = listing(617, ROWS).header
     b.plan_bargains(ready, ready['shop'], header, listed=dict(ROWS))
     items = ready['shop']['items']
-    # Nine of the dear kind are plenty; the short cheap one is filled up to its goal.
+    # The chapter-five boss goal is already met; the short cheap one is filled up to its goal.
     assert items == [['ノリウツール', 14]]
     for name, qty in items:
         assert b.merchant_card_spendable(ready, ready['shop'], header, name, dict(ROWS)[name]) >= qty * dict(ROWS)[name]
