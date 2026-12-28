@@ -269,6 +269,38 @@ class RuntimeSummaryTests(unittest.TestCase):
         _severity, summary = self.mod.summarize(data)
         self.assertIn("unregistered=2", summary)
 
+    def test_required_worker_counts_survive_workers_section_omission(self):
+        data = {
+            "status": "warn",
+            "workers": {"status": "output_omitted", "reason": "hard_ceiling"},
+            "worker_severity_summary": {
+                "required_down_categories": {"improvement": 1, "prediction": 1},
+                "required_stale_categories": {"radio": 1},
+            },
+            "queues": {},
+            "ai": {},
+            "improvement": {},
+        }
+        _severity, summary = self.mod.summarize(data)
+        self.assertIn("required_down=2", summary)
+        self.assertIn("required_stale=1", summary)
+
+    def test_required_worker_lists_stay_authoritative_when_present(self):
+        data = {
+            "status": "warn",
+            "workers": {"required_down": [], "required_stale": ["radio_worker"]},
+            "worker_severity_summary": {
+                "required_down_categories": {"improvement": 1},
+                "required_stale_categories": {"prediction": 1},
+            },
+            "queues": {},
+            "ai": {},
+            "improvement": {},
+        }
+        _severity, summary = self.mod.summarize(data)
+        self.assertIn("required_down=0", summary)
+        self.assertIn("required_stale=1", summary)
+
     def test_full_window_all_failed_attribution_survives_recent_omission(self):
         data = {
             "status": "warn",

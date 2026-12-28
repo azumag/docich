@@ -175,6 +175,26 @@ def _nlist(mapping, name):
     return len(value) if isinstance(value, list) else 0
 
 
+def _worker_list_count(workers, severity_summary, list_name, categories_name):
+    """Worker-list count with the hard-kept fixed-category fallback.
+
+    The large ``workers`` section can be replaced by an output_omitted marker
+    while ``worker_severity_summary`` survives. An explicit list remains
+    authoritative; only its absence uses the category total.
+    """
+    value = workers.get(list_name) if isinstance(workers, dict) else None
+    if isinstance(value, list):
+        return len(value)
+    categories = severity_summary.get(categories_name) if isinstance(severity_summary, dict) else None
+    if not isinstance(categories, dict):
+        return 0
+    total = 0
+    for count in categories.values():
+        if isinstance(count, int) and not isinstance(count, bool) and count > 0:
+            total += count
+    return total
+
+
 def _fixed_component_counts(mapping, name, total):
     """Return validated fixed-enum counts, failing closed on malformed input."""
     value = mapping.get(name) if isinstance(mapping, dict) else None
@@ -591,8 +611,8 @@ def summarize(data):
             _integer(worker_severity_summary, 'unregistered_count'),
         )
     parts = [
-        f"required_down={_nlist(workers, 'required_down')}",
-        f"required_stale={_nlist(workers, 'required_stale')}",
+        f"required_down={_worker_list_count(workers, worker_severity_summary, 'required_down', 'required_down_categories')}",
+        f"required_stale={_worker_list_count(workers, worker_severity_summary, 'required_stale', 'required_stale_categories')}",
         f"paused={_nlist(workers, 'paused')}",
         f"duplicates={_nlist(workers, 'duplicates')}",
         f"zombies={_nlist(workers, 'zombies')}",
