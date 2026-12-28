@@ -1610,7 +1610,8 @@ CASTLE_JUMP_CURSOR_BLIND = 4    # consecutive cursor-less frames before giving u
 CASTLE_JUMP_FADE_BLIND = 2      # consecutive unreadable frames after the X
 CASTLE_JUMP_ORPHAN_HOLD = 4     # frames an empty active order may interrupt the trip
 HERO_SELECT_SETTLE_AGE = 2      # observations after a field SELECT before a map frame counts
-HERO_SELECT_WAIT_LIMIT = 6      # observations without the field return before the しろ list
+HERO_SELECT_WAIT_LIMIT = 6      # observations without the field return before releasing the trip
+HERO_SELECT_UNKNOWN_INTERRUPT_LIMIT = 3  # repeated unreadable timeouts before the named-list fallback
 
 
 def _castle_key(name):
@@ -2451,6 +2452,8 @@ def castle_jump_step(screen, mem, frame):
                 # that positional receipt separate from castle_verified, which
                 # means the castle *name* was read and skips the status check.
                 mem['expect_menu_select_step'] = jump['step']
+                if (mem.get('hero_select_unknown_interrupts') or {}).get('step') == jump['step']:
+                    mem.pop('hero_select_unknown_interrupts', None)
             mem.pop('castle_jump', None)
             mem.pop('castle_jump_skip', None)
             # SELECT from the named row (or onto the hero's castle) put the
@@ -2537,14 +2540,45 @@ def castle_jump_step(screen, mem, frame):
             if jump['status_retries'] <= 1:
                 return [pad('b')]
             return _end_castle_jump(screen, mem, 'select_opens_status')
-        if jump.get('mode') == 'hero_select' and jump['age'] >= HERO_SELECT_WAIT_LIMIT:
-            _mark_hero_select_miss(mem, jump['step'])
+        if jump.get('mode') == 'hero_select' and screen.kind == 'unknown':
+            if jump['age'] < HERO_SELECT_WAIT_LIMIT:
+                return []
+            # g1906 2026-12-28 12:29:10-15: six unreadable observations after
+            # SELECT were followed by the month-event beauty text and the
+            # month menu. SELECT input loss leaves a map, and a stale hero
+            # location still returns a field whose castle name deploy checks;
+            # reaching this branch is therefore not proof that the shortcut
+            # failed. A single overlong blackout is released to its owner.
+            # Only repeating the same timeout without a successful field
+            # return makes the named-list fallback necessary.
+            state = mem.get('hero_select_unknown_interrupts')
+            if not isinstance(state, dict) or state.get('step') != jump.get('step'):
+                state = {'step': jump.get('step'), 'count': 0}
+            state['count'] = int(state.get('count') or 0) + 1
+            mem['hero_select_unknown_interrupts'] = state
+            count = state['count']
             mem.pop('castle_jump', None)
-            _record(mem, 'castle_jump_failed', chart_step=jump['step'], target=jump['source'],
-                    screen=screen.kind, strategy_variant='hero_select',
-                    observed_metric={'why': 'hero_select_no_field', 'age': jump.get('age')},
-                    reason='主人公の城へのSELECT後にフィールドを確認できないため、Xメニューのしろ一覧で飛び直す')
-            return []
+            if count >= HERO_SELECT_UNKNOWN_INTERRUPT_LIMIT:
+                mem.pop('hero_select_unknown_interrupts', None)
+                _mark_hero_select_miss(mem, jump['step'])
+                _record(mem, 'castle_jump_failed', chart_step=jump['step'], target=jump['source'],
+                        screen=screen.kind, strategy_variant='hero_select',
+                        observed_metric={'why': 'hero_select_no_field', 'age': jump.get('age'),
+                                         'limit': HERO_SELECT_WAIT_LIMIT,
+                                         'interruptions': count,
+                                         'interruption_limit': HERO_SELECT_UNKNOWN_INTERRUPT_LIMIT},
+                        reason='主人公の城へのSELECT後の暗転中断が同じ指示で繰り返されたため、Xメニューのしろ一覧で飛び直す')
+                return None
+            _record(mem, 'castle_jump_interrupted', chart_step=jump.get('step'),
+                    target=jump.get('source'), screen=screen.kind,
+                    strategy_variant='hero_select',
+                    observed_metric={'phase': jump.get('phase'), 'age': jump.get('age'),
+                                     'why': 'foreign_transition',
+                                     'limit': HERO_SELECT_WAIT_LIMIT,
+                                     'interruptions': count,
+                                     'interruption_limit': HERO_SELECT_UNKNOWN_INTERRUPT_LIMIT},
+                    reason='主人公の城へのSELECT後の暗転が上限に達したため、月替わりやイベントの遷移として画面の担当に渡して後で移動し直す')
+            return None
         if screen.kind == 'unknown' and jump['age'] <= CASTLE_JUMP_MENU_WAIT:
             return []
         # A month change, event narration (summer bonus), shop or another

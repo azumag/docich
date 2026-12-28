@@ -822,7 +822,11 @@ def test_panel_after_field_select_backs_out_and_uses_the_list_next(monkeypatch):
     assert M._start_castle_jump(mem, order, order['source']) == [M.pad('x')]
 
 
-def test_no_field_return_gives_up_the_select_within_bound(monkeypatch):
+def test_overlong_select_fade_is_released_as_a_foreign_transition(monkeypatch):
+    """g1906 2026-12-28 12:29:10-15: SELECT toward ドンドン was followed by
+    six unreadable observations, then the month-event beauty text and the
+    month menu. Reaching the unreadable bound is released to that foreign
+    transition; it is not proof that the hero-select route itself failed."""
     mem = _hero_home_memory(monkeypatch)
     order = _plan_region(mem)['chart_plan']['orders'][0]
     M._start_castle_jump(mem, order, order['source'])
@@ -830,10 +834,74 @@ def test_no_field_return_gives_up_the_select_within_bound(monkeypatch):
     for _ in range(M.HERO_SELECT_WAIT_LIMIT - 1):
         assert M.castle_jump_step(unknown, mem, None) == []
         assert 'castle_jump' in mem
-    assert M.castle_jump_step(unknown, mem, None) == []
+    assert M.castle_jump_step(unknown, mem, None) is None
     assert 'castle_jump' not in mem
-    assert mem['_records'][-1]['observed_metric']['why'] == 'hero_select_no_field'
+    record = mem['_records'][-1]
+    assert record['decision'] == 'castle_jump_interrupted'
+    assert record['observed_metric']['why'] == 'foreign_transition'
+    assert record['observed_metric']['limit'] == M.HERO_SELECT_WAIT_LIMIT
+    assert 'hero_select_miss' not in mem
+    records = len(mem['_records'])
+    # The exact production sequence continued into the month-event text and
+    # month menu. Once released, the jump no longer owns those frames.
+    assert M.castle_jump_step(_screen('text', [], text='うっふん'), mem, None) is None
+    assert M.castle_jump_step(_screen('month_menu', []), mem, None) is None
+    assert len(mem['_records']) == records
+    # No miss/cooldown is recorded for a single foreign month transition:
+    # after the event owner finishes, the same verified hero route is retried.
+    assert M._start_castle_jump(mem, order, order['source']) == [M.pad('select')]
+
+
+def test_foreign_screen_at_the_select_wait_boundary_is_released(monkeypatch):
+    mem = _hero_home_memory(monkeypatch)
+    order = _plan_region(mem)['chart_plan']['orders'][0]
+    M._start_castle_jump(mem, order, order['source'])
+    unknown = _screen('unknown', [])
+    for _ in range(M.HERO_SELECT_WAIT_LIMIT - 1):
+        assert M.castle_jump_step(unknown, mem, None) == []
+    assert M.castle_jump_step(_screen('month_menu', []), mem, None) is None
+    assert 'castle_jump' not in mem
+    record = mem['_records'][-1]
+    assert record['decision'] == 'castle_jump_interrupted'
+    assert record['observed_metric']['why'] == 'foreign_screen'
+    assert 'hero_select_miss' not in mem
+
+
+def _repeat_hero_unknown_timeout(mem, order):
+    assert M._start_castle_jump(mem, order, order['source']) == [M.pad('select')]
+    unknown = _screen('unknown', [])
+    for _ in range(M.HERO_SELECT_WAIT_LIMIT - 1):
+        assert M.castle_jump_step(unknown, mem, None) == []
+    return M.castle_jump_step(unknown, mem, None)
+
+
+def test_repeated_unreadable_select_timeouts_fall_back_to_the_list(monkeypatch):
+    mem = _hero_home_memory(monkeypatch)
+    order = _plan_region(mem)['chart_plan']['orders'][0]
+    for count in range(1, M.HERO_SELECT_UNKNOWN_INTERRUPT_LIMIT):
+        assert _repeat_hero_unknown_timeout(mem, order) is None
+        assert mem['hero_select_unknown_interrupts']['count'] == count
+        assert 'hero_select_miss' not in mem
+    assert _repeat_hero_unknown_timeout(mem, order) is None
+    assert 'hero_select_unknown_interrupts' not in mem
+    assert 'J1' in mem['hero_select_miss']
+    record = mem['_records'][-1]
+    assert record['decision'] == 'castle_jump_failed'
+    assert record['observed_metric']['why'] == 'hero_select_no_field'
+    assert record['observed_metric']['interruptions'] == M.HERO_SELECT_UNKNOWN_INTERRUPT_LIMIT
     assert M._start_castle_jump(mem, order, order['source']) == [M.pad('x')]
+
+
+def test_successful_field_return_resets_the_unknown_timeout_count(monkeypatch):
+    mem = _hero_home_memory(monkeypatch)
+    order = _plan_region(mem)['chart_plan']['orders'][0]
+    assert _repeat_hero_unknown_timeout(mem, order) is None
+    assert mem['hero_select_unknown_interrupts']['count'] == 1
+    assert M._start_castle_jump(mem, order, order['source']) == [M.pad('select')]
+    assert M.castle_jump_step(_screen('unknown', []), mem, None) == []
+    assert M.castle_jump_step(_screen('map', [], cursor=(80, 90)), mem, None) == [M.pad('a')]
+    assert 'castle_jump' not in mem
+    assert 'hero_select_unknown_interrupts' not in mem
 
 
 def test_hero_select_miss_is_bounded(monkeypatch):

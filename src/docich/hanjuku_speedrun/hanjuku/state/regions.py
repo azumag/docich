@@ -460,6 +460,7 @@ KEY_OWNERSHIP = {
     'castle_jump_y': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 同上 Y 経路退避
     'castle_jump_menu_failures': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # Xメニュー失敗回数(step別)
     'castle_jump_stall_failures': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # #5275/#5276 城ジャンプ再開ループの停滞回数(step別)
+    'hero_select_unknown_interrupts': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 主人公SELECT後の暗転中断の同一step反復回数
     'general_jump': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # しょうぐん一覧SELECTジャンプ状態
     'general_jump_skip': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 同上スキップ
     'general_jump_budget': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 将軍横断ジャンプ総予算
