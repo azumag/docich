@@ -105,6 +105,7 @@ class DirectStreamOverlayRestartTests(unittest.TestCase):
         # change has to refresh them even when the Soren gitlink did not move.
         self.assertIn("overlays/direct_broadcast_overlay.html", block)
         self.assertIn("refresh_soren_inline_overlay.sh", block)
+        self.assertIn("ops/vm_actions/refresh_soren_inline_overlay.sh", block)
         # Owner decision 2026-12-20: deploys are never deferred, so no
         # partial-projection vocabulary remains in the refresh decision.
         self.assertNotIn("SOREN_ADVANCED_FILES", block)
