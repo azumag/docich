@@ -22,6 +22,41 @@ class SorenOverlayWorkerOwnershipTest(unittest.TestCase):
         self.assertIn('python3 "$OVERLAY_RENDER_ENTRY" serve "$interval" "${_OVERLAY_ARGS[@]}"', text)
         self.assertNotIn('python3 lib/overlay_soren_render_entry.py', text)
 
+
+    def test_ops_refresh_and_yield_gate_contracts_stay_with_canonical_worker(self):
+        text = SCRIPT.read_text(encoding="utf-8")
+        self.assertIn('SOREN_OPS_REFRESH_SEC="${SOREN_OPS_REFRESH_SEC:-10}"', text)
+        self.assertIn("export SOREN_OPS_REFRESH_SEC", text)
+        render_pos = text.index("render_once() {")
+        gate_pos = text.index("broadcast_yield_active", render_pos)
+        self.assertLess(render_pos, gate_pos)
+        self.assertIn('broadcast_yield_audit "generate_soren_overlay" "render_suppressed"', text)
+        self.assertIn("return 0", text[gate_pos:text.index("_ensure_overlay_dirs", gate_pos)])
+
+    def test_watch_loop_removes_per_tick_interpreter_and_sleep(self):
+        text = SCRIPT.read_text(encoding="utf-8")
+        self.assertNotIn("<<'PY'", text)
+        self.assertNotIn('sleep "$interval"', text)
+        watch = text.split("watch)", 1)[1].split("start)", 1)[0]
+        self.assertIn('python3 "$OVERLAY_RENDER_ENTRY" serve "$interval"', watch)
+        self.assertIn("_overlay_render_pid=$!", watch)
+        self.assertIn("trap '_overlay_stop_renderer' TERM INT EXIT", watch)
+        self.assertIn('wait "$_overlay_render_pid"', watch)
+        self.assertIn('SOREN_OVERLAY_PARENT_PID="$$"', watch)
+
+    def test_parent_directories_are_created_once_before_render_loop(self):
+        text = SCRIPT.read_text(encoding="utf-8")
+        setup_pos = text.index("_ensure_overlay_dirs() {")
+        render_pos = text.index("render_once() {")
+        self.assertLess(setup_pos, render_pos)
+        setup = text[setup_pos:render_pos]
+        self.assertIn('mkdir -p "${_overlay_dirs[@]}"', setup)
+        self.assertIn("_OVERLAY_DIRS_READY=1", setup)
+        self.assertIn("_ensure_overlay_dirs", text[render_pos:])
+        render = text.split("render_once() {", 1)[1]
+        self.assertNotIn('dirname "$out_file"', render)
+        self.assertNotIn("chmod 644 ", render)
+
     def test_entrypoint_promotes_runtime_root_before_runtime_imports(self):
         text = ENTRY.read_text(encoding="utf-8")
         self.assertIn('RUNTIME_ROOT = _runtime_root()', text)
