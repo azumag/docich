@@ -96,8 +96,13 @@ for _ in $(seq 1 "$attempts"); do
   new_pid="$(read_pid 2>/dev/null || true)"
   if [[ -n "$new_pid" && "$new_pid" != "$old_pid" ]] && is_direct_stream "$new_pid"; then
     # Require the reviewed overlay template auto-refresh implementation to be
-    # present in the projected runtime before accepting the replacement.
-    grep -q 'INLINE_BROADCAST_REFRESH_MS' "$root/lib/direct_overlay.mjs"
+    # present in the projected runtime before accepting the replacement.  The
+    # owner-adapter layout keeps that implementation in the standalone fallback
+    # while lib/direct_overlay.mjs itself is only a delegation surface.
+    if ! grep -q 'INLINE_BROADCAST_REFRESH_MS' "$root/lib/direct_overlay.mjs" 2>/dev/null \
+      && ! grep -q 'INLINE_BROADCAST_REFRESH_MS' "$root/lib/direct_overlay_fallback.mjs" 2>/dev/null; then
+      exit 1
+    fi
     grep -q 'GAME + OPS' "$root/overlays/direct_broadcast_overlay.html"
     exit 0
   fi

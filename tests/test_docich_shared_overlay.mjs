@@ -45,6 +45,7 @@ test('modules load without any soviet_now dependency', () => {
   assert.equal(typeof entry.runSharedOverlay, 'function');
   assert.equal(typeof entry.loadPlaywrightChromium, 'function');
   assert.equal(typeof direct.loadDirectOverlayConfig, 'function');
+  assert.equal(direct.DIRECT_OVERLAY_IMPLEMENTATION_CONTRACT_VERSION, 1);
   assert.equal(typeof twicaProxy.rewriteTwicaOverlayUrl, 'function');
   assert.equal(typeof twicaOwner.installTwicaLegacyOwner, 'function');
 });
@@ -80,6 +81,40 @@ test('broadcast template resolves to the docich canonical html', () => {
   assert.ok(fs.existsSync(sidebar.htmlFile), sidebar.htmlFile);
 });
 
+test('legacy runtime broadcast template override resolves to the canonical html', () => {
+  const fixture = tmpEnv();
+  const baseline = direct.loadDirectOverlayConfig(fixture.env, 'linux');
+  const canonical = baseline.surfaces.find((item) => item.key === 'broadcastSidebar').htmlFile;
+  const runtimeEnv = { ...fixture.env, SOREN_RUNTIME_REPO: fixture.dir };
+  for (const legacyOverride of [
+    'overlays/direct_broadcast_overlay.html',
+    path.join(fixture.dir, 'overlays', 'direct_broadcast_overlay.html'),
+    `${fixture.dir}//overlays/direct_broadcast_overlay.html`,
+  ]) {
+    const config = direct.loadDirectOverlayConfig({
+      ...runtimeEnv,
+      SOREN_DIRECT_BROADCAST_OVERLAY_HTML_FILE: legacyOverride,
+    }, 'linux');
+    assert.equal(
+      config.surfaces.find((item) => item.key === 'broadcastSidebar').htmlFile,
+      canonical,
+    );
+    assert.equal(
+      config.broadcast.sources.eventHtmlFile,
+      path.join(fixture.dir, 'tmp/state/event_overlay.html'),
+    );
+  }
+  const custom = path.join(fixture.dir, 'custom-broadcast.html');
+  fs.writeFileSync(custom, '<html></html>');
+  const customConfig = direct.loadDirectOverlayConfig({
+    ...runtimeEnv,
+    SOREN_DIRECT_BROADCAST_OVERLAY_HTML_FILE: custom,
+  }, 'linux');
+  assert.equal(
+    customConfig.surfaces.find((item) => item.key === 'broadcastSidebar').htmlFile,
+    custom,
+  );
+});
 test('nethack broadcast sources default to the live docich state root', () => {
   const fixture = tmpEnv();
   fixture.env.DOCICH_ROOT = fixture.dir;

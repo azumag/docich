@@ -27,7 +27,8 @@ export function selectDirectOverlaySurfaces({stage,env,broadcastSurfaces,twicaSu
   // improve も同様に broadcast 側へ統合するため、dashboard では全画面
   // surface を張らない (改善中もゲーム画面を覆わない)。
   const useBroadcastSurface = stage.enabled
-    && enabledValue(env.SOREN_DIRECT_BROADCAST_OVERLAY_ENABLED);
+    && enabledValue(env.SOREN_DIRECT_BROADCAST_OVERLAY_ENABLED)
+    && broadcastSurfaces.length > 0;
   const candidates = useBroadcastSurface
     ? [...broadcastSurfaces, twicaSurface, ...definitions.filter((item) => ['wildcard', 'avsync'].includes(item.key))]
     : [...definitions, twicaSurface];

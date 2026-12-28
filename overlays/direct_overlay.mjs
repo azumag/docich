@@ -9,12 +9,17 @@ import { installTwicaLegacyOwner } from './twica_legacy_owner.mjs';
 const OVERLAY_DIR = path.dirname(fileURLToPath(import.meta.url));
 // Runtime-relative paths (tmp/state/*, strategy_versions/*) belong to the
 // stream runtime repo, not to this docich checkout.  The wrapper exports
-// SOREN_RUNTIME_REPO before node starts; the default matches the VM layout.
-function runtimeRepoRoot() {
-  return path.resolve(
-    String(process.env.SOREN_RUNTIME_REPO || process.env.DOCICH_RUNTIME_REPO || '/home/ubuntu/soren'),
-  );
+// SOREN_RUNTIME_REPO before node starts; callers may also inject it through
+// the explicit env object.  The default matches the VM layout.
+function runtimeRepoRoot(env = process.env) {
+  const source = env && typeof env === 'object' ? env : process.env;
+  return path.resolve(String(
+    source.SOREN_RUNTIME_REPO || source.DOCICH_RUNTIME_REPO
+      || process.env.SOREN_RUNTIME_REPO || process.env.DOCICH_RUNTIME_REPO
+      || '/home/ubuntu/soren'
+  ));
 }
+export const DIRECT_OVERLAY_IMPLEMENTATION_CONTRACT_VERSION = 1;
 export const DIRECT_OVERLAY_ROUTE = '/__soren_overlay/event';
 export const DIRECT_OVERLAY_ELEMENT_ID = 'soren-direct-stream-overlay-event';
 export const DIRECT_STAGE_ELEMENT_ID = 'soren-direct-stream-stage';
@@ -219,9 +224,9 @@ function sidebarSurfaceStyle(stage, naturalWidth, naturalHeight, placement, zInd
 }
 
 
-function resolveRepoFile(raw, fallback) {
+function resolveRepoFile(raw, fallback, env = process.env) {
   const value = String(raw || fallback).trim();
-  return path.isAbsolute(value) ? value : path.resolve(runtimeRepoRoot(), value);
+  return path.isAbsolute(value) ? value : path.resolve(runtimeRepoRoot(env), value);
 }
 
 
@@ -264,7 +269,8 @@ function localSelectDirectOverlaySurfaces({stage,env,broadcastSurfaces,twicaSurf
   // improve も同様に broadcast 側へ統合するため、dashboard では全画面
   // surface を張らない (改善中もゲーム画面を覆わない)。
   const useBroadcastSurface = stage.enabled
-    && enabledValue(env.SOREN_DIRECT_BROADCAST_OVERLAY_ENABLED);
+    && enabledValue(env.SOREN_DIRECT_BROADCAST_OVERLAY_ENABLED)
+    && broadcastSurfaces.length > 0;
   const candidates = useBroadcastSurface
     ? [...broadcastSurfaces, twicaSurface, ...definitions.filter((item) => ['wildcard', 'avsync'].includes(item.key))]
     : [...definitions, twicaSurface];
@@ -308,47 +314,76 @@ function selectSorenOverlaySurfaces(input) {
 
 
 export function loadDirectOverlayConfig(env = process.env, platform = process.platform) {
+  const resolveRuntimeFile = (raw, fallback) => resolveRepoFile(raw, fallback, env);
   const backend = String(env.SOREN_STREAM_BACKEND || 'ffmpeg').trim().toLowerCase();
-  const wildcardStateFile = resolveRepoFile(
+  const wildcardStateFile = resolveRuntimeFile(
     env.WILDCARD_PARALLEL_STATUS_FILE,
     'tmp/state/wildcard_parallel_status.json',
   );
   const globalEnabled = platform === 'linux'
     && backend === 'ffmpeg'
     && enabledValue(env.SOREN_DIRECT_OVERLAY_ENABLED);
-  const stage = loadDirectStageConfig(env, platform);
-  const eventHtmlFile = resolveRepoFile(
+  let stage = loadDirectStageConfig(env, platform);
+  const eventHtmlFile = resolveRuntimeFile(
     env.SOREN_DIRECT_OVERLAY_HTML_FILE || env.EVENT_OVERLAY_HTML_FILE,
     'tmp/state/event_overlay.html',
   );
-  const statsHtmlFile = resolveRepoFile(
+  const statsHtmlFile = resolveRuntimeFile(
     env.SOREN_DIRECT_STATS_OVERLAY_HTML_FILE || env.STATUS_OVERLAY_HTML_FILE,
     'tmp/state/status_overlay.html',
   );
-  const opsHtmlFile = resolveRepoFile(
+  const opsHtmlFile = resolveRuntimeFile(
     env.SOREN_DIRECT_OPS_OVERLAY_HTML_FILE || env.SHOW_STATUS_OVERLAY_HTML_FILE,
     'tmp/state/show_status_overlay.html',
   );
-  const directStreamStatusFile = resolveRepoFile(
+  const directStreamStatusFile = resolveRuntimeFile(
     env.SOREN_DIRECT_STREAM_STATUS_FILE,
     'tmp/state/direct_stream/status.json',
   );
   // Broadcast presentation is docich-owned; this checkout carries the
   // canonical template next to the runner modules.  Explicit operator
-  // overrides always win.
+  // overrides always win, except that the historical runtime-repository
+  // template path names a copy removed by the ownership migration.
   const overrideBroadcastTemplate = String(env.SOREN_DIRECT_BROADCAST_OVERLAY_HTML_FILE || '').trim();
-  const broadcastHtmlFile = overrideBroadcastTemplate
-    ? resolveRepoFile(overrideBroadcastTemplate, path.join(OVERLAY_DIR, 'direct_broadcast_overlay.html'))
-    : path.join(OVERLAY_DIR, 'direct_broadcast_overlay.html');
-  const improveStateFile = resolveRepoFile(
+  const canonicalBroadcastTemplate = path.join(OVERLAY_DIR, 'direct_broadcast_overlay.html');
+  const fileExists = (file) => {
+    try {
+      return fs.statSync(file).isFile();
+    } catch {
+      return false;
+    }
+  };
+  const canonicalTemplateReady = fileExists(canonicalBroadcastTemplate);
+  const overrideBroadcastFile = overrideBroadcastTemplate
+    ? resolveRuntimeFile(overrideBroadcastTemplate, canonicalBroadcastTemplate)
+    : '';
+  const runtimeBroadcastTemplate = resolveRuntimeFile('', 'overlays/direct_broadcast_overlay.html');
+  const legacyRuntimeOverride = path.normalize(overrideBroadcastFile) === path.normalize(runtimeBroadcastTemplate)
+    && !fileExists(overrideBroadcastFile);
+  let broadcastHtmlFile = '';
+  if (overrideBroadcastTemplate) {
+    if (legacyRuntimeOverride) {
+      broadcastHtmlFile = canonicalTemplateReady ? canonicalBroadcastTemplate : '';
+    } else {
+      broadcastHtmlFile = overrideBroadcastFile;
+    }
+  } else if (canonicalTemplateReady) {
+    broadcastHtmlFile = canonicalBroadcastTemplate;
+  }
+  if (!broadcastHtmlFile && stage.enabled) {
+    // Shrinking the game without broadcast rails would leave empty space.
+    // A damaged/partial installation keeps the fullscreen shape instead.
+    stage = {...stage, enabled: false, mode: 'fullscreen'};
+  }
+  const improveStateFile = resolveRuntimeFile(
     env.IMPROVE_STATE_FILE,
     'tmp/state/improve_state.json',
   );
-  const improveLogFile = resolveRepoFile(
+  const improveLogFile = resolveRuntimeFile(
     env.IMPROVE_AI_LOG_FILE,
     'tmp/debug/improve_ai.log',
   );
-  const topOverrideFile = resolveRepoFile(
+  const topOverrideFile = resolveRuntimeFile(
     env.BROADCAST_TOP_OVERRIDE_FILE,
     'tmp/state/broadcast_top_override.json',
   );
@@ -356,11 +391,11 @@ export function loadDirectOverlayConfig(env = process.env, platform = process.pl
     path.resolve(String(env.DOCICH_ROOT || '/home/ubuntu/docich')),
     'run-soren-live',
   );
-  const nethackLogFile = resolveRepoFile(
+  const nethackLogFile = resolveRuntimeFile(
     env.SOREN_NETHACK_ACTION_LOG_FILE,
     path.join(docichStateDir, 'nethack', 'action_log.txt'),
   );
-  const currentGameFile = resolveRepoFile(
+  const currentGameFile = resolveRuntimeFile(
     env.SOREN_CURRENT_GAME_FILE,
     path.join(docichStateDir, 'current_game'),
   );
@@ -374,7 +409,7 @@ export function loadDirectOverlayConfig(env = process.env, platform = process.pl
     : '';
   // Chromium/Xvfb can composite a transparent full-frame iframe as opaque black
   // above a WebGL canvas. Keep every broadcast surface outside the game rect.
-  const broadcastSurfaces = [
+  const broadcastSurfaces = broadcastHtmlFile ? [
     surface('broadcastSidebar', broadcastHtmlFile, {
       title: 'Soren direct broadcast sidebar',
       pollMs: 60000,
@@ -410,7 +445,7 @@ export function loadDirectOverlayConfig(env = process.env, platform = process.pl
         height: `${stage.bottomRailHeight || 90}px`, zIndex: '2147483630',
       },
     }),
-  ];
+  ] : [];
   const twicaSurface = surface(
     'twica',
     '',
@@ -472,13 +507,13 @@ export function loadDirectOverlayConfig(env = process.env, platform = process.pl
     ),
     surface(
       'improve',
-      resolveRepoFile(
+      resolveRuntimeFile(
         env.SOREN_DIRECT_IMPROVE_OVERLAY_HTML_FILE || env.IMPROVE_OVERLAY_HTML_FILE,
         'tmp/state/improve_overlay.html',
       ),
       {
         visibility: 'improve',
-        visibilityStateFile: resolveRepoFile(
+        visibilityStateFile: resolveRuntimeFile(
           env.IMPROVE_STATE_FILE,
           'tmp/state/improve_state.json',
         ),
@@ -490,7 +525,7 @@ export function loadDirectOverlayConfig(env = process.env, platform = process.pl
     ),
     surface(
       'wildcard',
-      resolveRepoFile(
+      resolveRuntimeFile(
         env.SOREN_DIRECT_WILDCARD_OVERLAY_HTML_FILE || env.WILDCARD_PARALLEL_HTML_FILE,
         'tmp/state/wildcard_parallel_overlay.html',
       ),
@@ -504,7 +539,7 @@ export function loadDirectOverlayConfig(env = process.env, platform = process.pl
     ),
     surface(
       'avsync',
-      resolveRepoFile(
+      resolveRuntimeFile(
         env.SOREN_DIRECT_AV_SYNC_OVERLAY_HTML_FILE,
         'tmp/state/direct_av_sync_probe.html',
       ),
