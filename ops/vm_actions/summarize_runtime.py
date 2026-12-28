@@ -586,6 +586,17 @@ def summarize(data):
     title_day_outcome = title_day.get("outcome") or "unknown"
     title_day_record_observed = title_day_record in {"fresh", "stale"}
     title_day_record_other = not title_day_record_observed and title_day_record != "absent"
+    radio_archive_raw = data.get("radio_archive") if isinstance(data.get("radio_archive"), dict) else {}
+    radio_archive_present = (
+        isinstance(radio_archive_raw.get("state"), dict)
+        and isinstance(radio_archive_raw.get("timer"), dict)
+    )
+    radio_archive = radio_archive_raw if radio_archive_present else {}
+    radio_state = radio_archive.get("state") if isinstance(radio_archive.get("state"), dict) else {}
+    radio_timer = radio_archive.get("timer") if isinstance(radio_archive.get("timer"), dict) else {}
+    radio_age, radio_age_capped = _capped_age(radio_state, "age_sec")
+    radio_record = radio_state.get("record") or "unknown"
+    radio_outcome = radio_state.get("outcome") or "unknown"
     old_unref_known = (
         isinstance(storage_artifacts, dict)
         and storage_artifacts.get("reference_scan_complete") is True
@@ -720,6 +731,18 @@ def summarize(data):
             f"stream_title_day_system_timer_enabled={int(title_day.get('system_enabled') == 'enabled')}",
             f"stream_title_day_user_timer_active={int(title_day.get('user_active') == 'active')}",
             f"stream_title_day_user_timer_enabled={int(title_day.get('user_enabled') == 'enabled')}",
+            f"radio_archive_section_present={int(radio_archive_present)}",
+            f"radio_archive_state_record_present={int(radio_record == 'present')}",
+            f"radio_archive_state_record_absent={int(radio_record == 'absent')}",
+            f"radio_archive_state_record_other={int(radio_record not in {'present', 'absent'})}",
+            f"radio_archive_state_outcome_ok={int(radio_outcome == 'ok')}",
+            f"radio_archive_state_outcome_unknown={int(radio_outcome == 'unknown')}",
+            f"radio_archive_state_age_sec={radio_age}",
+            f"radio_archive_state_age_capped={radio_age_capped}",
+            f"radio_archive_system_timer_active={int(radio_timer.get('system_active') == 'active')}",
+            f"radio_archive_system_timer_enabled={int(radio_timer.get('system_enabled') == 'enabled')}",
+            f"radio_archive_user_timer_active={int(radio_timer.get('user_active') == 'active')}",
+            f"radio_archive_user_timer_enabled={int(radio_timer.get('user_enabled') == 'enabled')}",
             f"corner_game_switch_busy={int(_game_switch_busy(corners))}",
             f"hanjuku_resume_detached_claim={int(isinstance(hanjuku_resume, dict) and hanjuku_resume.get('status') == 'detached_claim')}",
             f"game_switch_fifo_queued={_integer(fifo, 'queued_count')}",

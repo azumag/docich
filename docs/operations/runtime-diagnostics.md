@@ -1282,6 +1282,19 @@ unit名・path・title本文・credential情報は含めない。headroom帯で
 system/user timer active/enabled booleanだけを出す。日次timerは1日1回なので、
 `stale` や大きな `age_sec` だけでは失敗と断定しない。
 
+## radio archive timer/state の read-only 投影
+
+`radio_archive` は、radio原稿archiveのunit/timer移管判断に必要な最小事実だけを保持する
+fixed projection である。severity説明用の健康証拠ではないため hard keep には入れず、
+hard ceiling超過時のfallbackでは省略されうる。`tmp/state/radio_archive_pushed.json` から fixed enum の
+`record` / `outcome`、整数 `age_sec` / `file_count` だけを投影し、state本文・date・pathは
+出さない。stateはpush成功時だけ更新されるため、absentや大きな `age_sec` だけでは失敗と
+断定しない（radio原稿なし・無効設定・dry-run相当のskipでは更新されない）。timerは
+system/user両scopeの `radio-archive.timer` に固定propertyのread-only `systemctl show` を
+計2回実行し、active/enabled stateだけを返す。serviceの追加・enable・restart、archive実行、
+runtime config変更は含まない。public summaryでは `radio_archive_section_present` で
+section欠落を区別し、固定のrecord/outcome/ageとsystem/user timer active/enabled booleanだけを出す。
+
 ## Strategy persist の read-only 投影（#2489）
 
 soviet_now の `strategy/persist.sh` は採用のたびに `soren-persist/.git/persist-status.json`
