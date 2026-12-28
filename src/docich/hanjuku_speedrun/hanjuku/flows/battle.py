@@ -639,6 +639,9 @@ def _opening_card_waits(mem, b, ally_hp) -> bool:
     if probe.get('side') == 'defense':
         return False
     kit = _resolve_opening_kit(mem, probe)
+    order = _order_for_step(mem, probe.get('step'))
+    if _is_boss_order(order, mem) and not _boss_tactics_allowed(mem, probe):
+        return False
     return bool(kit and kit[0])
 
 
