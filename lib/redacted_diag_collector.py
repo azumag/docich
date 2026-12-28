@@ -157,12 +157,22 @@ def write_snapshot(snapshot: dict[str, Any], out_dir: Path) -> Path:
     source = _validate_token(str(snapshot["source"]), "source")
     root_real = out_dir.resolve()
     event_dir = root_real / event_id
+    # Containment before mkdir: a symlinked event_dir must not let the write
+    # escape out_dir, and the check must use path semantics rather than a
+    # string prefix (defense in depth, same as broker).
+    try:
+        event_dir.resolve().relative_to(root_real)
+    except ValueError as exc:
+        raise CollectorError(f"rejected: event dir escapes out_dir: {event_id!r}") from exc
     event_dir.mkdir(parents=True, exist_ok=True)
-    # containment re-check after resolution: a symlinked event_dir must not
-    # let the write escape out_dir (defense in depth, same as broker).
-    if not str(event_dir.resolve()).startswith(str(root_real) + "/"):
-        raise CollectorError(f"rejected: event dir escapes out_dir: {event_id!r}")
-    dest = event_dir / f"{snapshot['source']}.json"
+    # Re-check after mkdir as well: the pre-check closes the symlinked-path
+    # case before any mutation, while this keeps the previous post-resolution
+    # defense against replacement between the two steps.
+    try:
+        event_dir.resolve().relative_to(root_real)
+    except ValueError as exc:
+        raise CollectorError(f"rejected: event dir escapes out_dir: {event_id!r}") from exc
+    dest = event_dir / f"{source}.json"
     fd, tmp = tempfile.mkstemp(prefix=".tmp_", suffix=".json", dir=str(event_dir))
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
