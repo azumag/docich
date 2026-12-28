@@ -7,7 +7,7 @@ import os
 import time
 from pathlib import Path
 
-from .contracts import AgentSpec, KNOWN_FAILURE_DETAILS
+from .contracts import AgentSpec, KNOWN_FAILURE_DETAILS, VALIDATOR_FAILURE_DETAILS
 
 
 def record(
@@ -56,6 +56,7 @@ def _legacy_row(
     spec: AgentSpec | None,
     returncode: int,
     failure_kind: str,
+    detail: str = "",
 ) -> dict[str, object]:
     """Build one row in the legacy shell ai_stats JSONL contract.
 
@@ -63,7 +64,10 @@ def _legacy_row(
     Prompt text, generated output, provider stderr, HTTP details and credentials
     are outside this contract.  ``failure_kind`` is already a bounded safe enum,
     so it may occupy the legacy free-form ``error`` field without becoming a new
-    secret channel.
+    secret channel.  Validator detail is also a fixed structural enum; keeping
+    only the outer ``validator_failed`` bucket made production radio failures
+    indistinguishable in runtime diagnostics, so that narrow case carries the
+    detail instead.  Direct provider transport detail remains native-only.
     """
 
     now = time.time()
@@ -77,7 +81,10 @@ def _legacy_row(
         "resolved_model": spec.resolved_model if spec else "",
     }
     if event == "fail" and failure_kind:
-        row["error"] = failure_kind
+        error = failure_kind
+        if failure_kind == "validator_failed" and detail in VALIDATOR_FAILURE_DETAILS:
+            error = detail
+        row["error"] = error
     return row
 
 
@@ -121,6 +128,7 @@ def record_legacy(
     returncode: int = 0,
     failure_kind: str = "",
     latency_ms: int = 0,
+    detail: str = "",
     agents: tuple[AgentSpec, ...] = (),
     include_all_failed: bool = True,
     include_winner: bool = True,
@@ -150,7 +158,7 @@ def record_legacy(
         target = directory / f"{time.strftime('%Y%m%d')}.jsonl"
         with target.open("a", encoding="utf-8") as handle:
             for legacy_event in events:
-                row = _legacy_row(legacy_event, label, spec, returncode, failure_kind)
+                row = _legacy_row(legacy_event, label, spec, returncode, failure_kind, detail)
                 if legacy_event == "all_failed" and agents:
                     row["resolved_model"] = ",".join(candidate.resolved_model for candidate in agents)
                 handle.write(json.dumps(row, ensure_ascii=False, separators=(",", ":")) + "\n")
