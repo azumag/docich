@@ -6924,6 +6924,60 @@ def _pause_owner(state_dir, name, now):
     return "unknown"
 
 
+def _pause_lifecycle_waiting_for(state_dir, name, now):
+    """Classify what one proven lifecycle pause is waiting for.
+
+    Unlike the aggregate lifecycle projection, this follows the exact request
+    named by this marker. It returns only the fixed LIFECYCLE_WAITING_FOR
+    vocabulary; request ids, games, deadlines and paths stay private.
+    """
+    request_id = _pause_record_owner(state_dir, name)
+    if not request_id:
+        return "unknown"
+    lifecycle = state_dir / "game_lifecycle"
+    request_path = lifecycle / "request.json"
+    if not request_path.exists():
+        return "orphaned_lifecycle_pause"
+    request = _read_json(request_path)
+    ack = _read_json(lifecycle / "ack.json")
+    if request is None:
+        return "unknown"
+    if not isinstance(request, dict) or not isinstance(ack, dict):
+        return "unknown"
+    if request.get("schema") != 1 or ack.get("schema") != 1:
+        return "unknown"
+    if request.get("request_id") != request_id or ack.get("request_id") != request_id:
+        return "unknown"
+    for field in ("game", "generation", "deadline_epoch", "deadline_at"):
+        if field not in request or field not in ack or ack.get(field) != request.get(field):
+            return "unknown"
+    status = ack.get("status")
+    if status == "stopped":
+        return "fresh_launch"
+    if status not in LIFECYCLE_DEADLINE_STATUSES:
+        return "unknown"
+    try:
+        deadline = float(request.get("deadline_epoch"))
+    except (TypeError, ValueError):
+        return "unknown"
+    if not math.isfinite(deadline):
+        return "unknown"
+    if deadline <= float(now):
+        if status in {"accepted", "waiting"}:
+            return "expired_waiting"
+        return "unknown"
+    return "lifecycle_handover"
+
+
+def _improvement_daemon_pause_waiting_for(state_dir, present, owner, now):
+    if not present:
+        return "none"
+    if owner == "operator_owned":
+        return "operator_action"
+    waiting = _pause_lifecycle_waiting_for(state_dir, "improve_daemon", now)
+    return waiting if waiting in LIFECYCLE_WAITING_FOR else "unknown"
+
+
 def _lifecycle_pair_status(state_dir):
     """Sanitize the lifecycle request/ack pair into fixed enums only.
 
@@ -8684,6 +8738,9 @@ def _collect_improvement(soren, now):
         "daemon_pause_present": bool(daemon_pause_present),
         "daemon_pause_owner": daemon_pause_owner,
         "daemon_pause_age_sec": daemon_pause_age,
+        "daemon_pause_waiting_for": _improvement_daemon_pause_waiting_for(
+            state_dir, bool(daemon_pause_present), daemon_pause_owner, now
+        ),
         "blocked_by": blocked_by,
         "persist": _collect_strategy_persist(soren, now),
         "monitor": {
