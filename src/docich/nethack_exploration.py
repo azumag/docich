@@ -465,12 +465,13 @@ class NethackExplorer:
                     )
                 if prefer_movable:
                     movable_destination = movable_step.destination
+                    # Blank rock around a corridor remains blank forever, so
+                    # frontier shape alone must not keep a crossed item route
+                    # fresh. Only a destination the hero has not visited yet
+                    # justifies deferring certain progress such as a boulder push.
                     protects_fresh = (
                         movable_destination is not None
-                        and (
-                            memory.visits.get(movable_destination, 0) == 0
-                            or _frontier(obs, movable_destination, self.failed_doors)
-                        )
+                        and memory.visits.get(movable_destination, 0) == 0
                     )
                     step = replace(
                         movable_step,

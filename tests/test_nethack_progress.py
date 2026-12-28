@@ -240,6 +240,35 @@ def boulder_item_dead_end_frame() -> str:
     ])
 
 
+def blank_rock_item_dead_end_frame(player_x: int) -> str:
+    grid = [list(" " * 80) for _ in range(18)]
+    # Corridor rock outside the visible floor is blank, so the corridor end
+    # still touches blank cells even after it has been fully visited. That
+    # structural blankness alone must not keep the item route "fresh" forever.
+    grid[14][38] = "`"
+    grid[14][40] = ")"
+    for x in range(41, 45):
+        grid[14][x] = "."
+    grid[14][player_x] = "@"
+    return "\n".join([
+        "", *("".join(row) for row in grid),
+        "Dlvl:1 HP:16(16) Pw:2(2) AC:6 Xp:1",
+        "T:12 ",
+    ])
+
+
+def test_boulder_push_resumes_after_a_blank_rock_item_dead_end_is_explored():
+    agent = brain()
+
+    assert act(agent, blank_rock_item_dead_end_frame(39)) == ["l"]
+    assert agent.last_progress_decision.intent == "unblock_step"
+    for player_x in (40, 41, 42, 43, 44):
+        act(agent, blank_rock_item_dead_end_frame(player_x))
+
+    assert act(agent, blank_rock_item_dead_end_frame(39)) == ["h"]
+    assert agent.last_progress_decision.intent == "push_boulder"
+
+
 def test_boulder_push_still_applies_when_the_item_dead_end_is_explored():
     agent = brain()
     memory = agent.policy.explorer.memory.level(1)
