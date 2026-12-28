@@ -7,17 +7,17 @@ from docich.hanjuku_speedrun.hanjuku.flows import battle as flow
 from docich.hanjuku_speedrun.hanjuku_screen import Battle, Screen
 
 
-def _open_card(monkeypatch, cards, ally_hp):
-    cur = {'enemy': 'キール', 'ally': 'ジェラート', 'enemy_hp': 65, 'ally_hp': ally_hp,
+def _open_card(monkeypatch, cards, ally_hp, *, enemy='キール', chapter=10, order_extra=None):
+    cur = {'enemy': enemy, 'ally': 'ジェラート', 'enemy_hp': 65, 'ally_hp': ally_hp,
            'start_enemy_hp': 65, 'start_ally_hp': ally_hp, 'side': 'attack',
            'step': 'S1', 'castle': 'ケントルム', 'cards_used': [], 'cards_selected': [],
            'cards_unclassified': [], 'card_evidence_version': 1,
            'planned_cards': list(cards), 'tactics_done': [],
            'strategy_expected': None, 'context': 'message'}
-    mem = {'chapter': 10, 'tick': 5, 'battle': cur, '_records': []}
-    monkeypatch.setattr(flow, '_order_for_step',
-                        lambda _mem, step: {'step': step, 'general': 'ジェラート',
-                                            'cards': list(cards)})
+    mem = {'chapter': chapter, 'tick': 5, 'battle': cur, '_records': []}
+    order = {'step': 'S1', 'general': 'ジェラート', 'cards': list(cards)}
+    order.update(order_extra or {})
+    monkeypatch.setattr(flow, '_order_for_step', lambda _mem, step: dict(order, step=step))
     monkeypatch.setattr(flow, 'bound_fields',
                         lambda _order, _mem: {'general': 'ジェラート', 'cards': list(cards)})
     monkeypatch.setattr(flow, '_tactics', lambda _mem, _step: [
@@ -45,3 +45,9 @@ def test_critical_hp_without_a_lethal_card_prefers_control_over_fixed_damage(mon
 
 def test_ordinary_hp_keeps_the_existing_unverified_opening_order(monkeypatch):
     assert _open_card(monkeypatch, ['ブラッキー', 'クースカン', 'ファバード'], 40) == 'ブラッキー'
+
+
+def test_boss_battle_keeps_the_existing_unverified_opening_order(monkeypatch):
+    assert _open_card(monkeypatch, ['ブラッキー', 'クースカン', 'ファバード'], 8,
+                      enemy='せいめいたい', chapter=9,
+                      order_extra={'target': 'ボス'}) == 'ブラッキー'
