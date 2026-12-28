@@ -257,6 +257,41 @@ def blank_rock_item_dead_end_frame(player_x: int) -> str:
     ])
 
 
+def blank_rock_item_deep_floor_frame() -> str:
+    grid = [list(" " * 80) for _ in range(18)]
+    grid[14][38] = "`"
+    grid[14][40] = ")"
+    for x in range(41, 48):
+        grid[14][x] = "."
+    # The corridor mouth at x44 still touches blank rock north/south, so it
+    # remains a frontier even after being visited. The visible room floor at
+    # x45-47 is enclosed and therefore not itself frontier-shaped.
+    for x in range(45, 48):
+        grid[13][x] = "-"
+        grid[15][x] = "-"
+    grid[14][48] = "|"
+    grid[14][39] = "@"
+    return "\n".join([
+        "", *("".join(row) for row in grid),
+        "Dlvl:1 HP:16(16) Pw:2(2) AC:6 Xp:1",
+        "T:12 ",
+    ])
+
+
+def test_boulder_push_does_not_preempt_unvisited_floor_beyond_a_visited_item_corridor():
+    agent = brain()
+    memory = agent.policy.explorer.memory.level(1)
+    # The item and the visible corridor were crossed, but x45 is visible room
+    # floor that has never been entered. The visited corridor end can still be
+    # selected as the frontier destination, so destination visits alone are
+    # insufficient evidence that the item route is exhausted.
+    for x in range(40, 45):
+        memory.visits[(x, 14)] = 1
+
+    assert act(agent, blank_rock_item_deep_floor_frame()) == ["l"]
+    assert agent.last_progress_decision.intent == "unblock_step"
+
+
 def test_boulder_push_resumes_after_a_blank_rock_item_dead_end_is_explored():
     agent = brain()
 

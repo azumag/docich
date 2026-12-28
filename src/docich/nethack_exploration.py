@@ -384,6 +384,34 @@ class NethackExplorer:
             ):
                 yield nxt, key
 
+    def _item_route_reaches_unvisited(
+        self,
+        obs: NethackObservation,
+        memory: LevelMemory,
+        start: tuple[int, int],
+    ) -> bool:
+        """Whether safe unvisited floor is reachable beyond a floor item."""
+        queue = deque([start])
+        seen = {start}
+        while queue:
+            pos = queue.popleft()
+            glyph = _glyph(obs, pos)
+            if (
+                pos != start
+                and glyph not in ITEM_GLYPHS
+                and _passable(obs, pos, self.opened_doors)
+                and memory.visits.get(pos, 0) == 0
+            ):
+                return True
+            for nxt, _key in self._neighbors(
+                obs, pos, DIRECTIONS, movable_glyphs=ITEM_GLYPHS
+            ):
+                if nxt in seen:
+                    continue
+                seen.add(nxt)
+                queue.append(nxt)
+        return False
+
     def plan_step(
         self,
         obs: NethackObservation,
@@ -466,12 +494,16 @@ class NethackExplorer:
                 if prefer_movable:
                     movable_destination = movable_step.destination
                     # Blank rock around a corridor remains blank forever, so
-                    # frontier shape alone must not keep a crossed item route
-                    # fresh. Only a destination the hero has not visited yet
-                    # justifies deferring certain progress such as a boulder push.
+                    # frontier shape or the selected destination's visits alone
+                    # must not decide priority. Protect the item route only
+                    # while reachable safe floor beyond the item is unvisited;
+                    # once those tiles are crossed, certain progress such as a
+                    # boulder push may win again.
                     protects_fresh = (
-                        movable_destination is not None
-                        and memory.visits.get(movable_destination, 0) == 0
+                        movable_step.target_glyph in ITEM_GLYPHS
+                        and self._item_route_reaches_unvisited(
+                            obs, memory, movable_step.target
+                        )
                     )
                     step = replace(
                         movable_step,
@@ -1119,8 +1151,8 @@ class NethackExplorer:
         glyph = _glyph(obs, first_target)
         if not _passable(obs, first_target, self.opened_doors) and glyph not in movable_glyphs:
             # Final fail-closed check: never let a stale parent map move onto a
-            # creature, item, trap, door or blank cell. Movable pet-shaped
-            # glyphs are the sole reviewed exception requested by the caller.
+            # creature, item, trap, door or blank cell. Movable glyphs are the
+            # sole reviewed exception requested by the caller.
             return None
         return ExplorationStep(
             key=first_key,
