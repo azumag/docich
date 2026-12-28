@@ -243,6 +243,15 @@ class BroadcastEventOverlayTests(unittest.TestCase):
             self.assertIsNone(MODULE.read_work_indicator(path, now=100))
             self.assertFalse(path.exists())
 
+    def test_work_indicator_and_chat_style_contract_stays_in_canonical_renderer(self):
+        text = RENDERER.read_text(encoding="utf-8")
+        self.assertIn("read_work_indicator", text)
+        self.assertIn("work-indicator", text)
+        self.assertIn("システム自動分析・修正作業中", text)
+        self.assertIn(".toast.chat .title", text)
+        self.assertIn(".toast.chat .body", text)
+        self.assertIn("font-size: 22px", text)
+
 
 if __name__ == "__main__":
     unittest.main()
