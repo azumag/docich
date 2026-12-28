@@ -31,6 +31,12 @@ test('fullscreen or broadcast opt-out preserves legacy surface order and null br
     assert.equal(selectDirectOverlaySurfaces(f).broadcastEnabled,false);
   }
 });
+test('missing broadcast surfaces preserve the legacy fullscreen surfaces',()=>{
+  const f=fixture(true);
+  f.broadcastSurfaces=[];
+  assert.deepEqual(keys(f),[...legacyKeys,'twica']);
+  assert.equal(selectDirectOverlaySurfaces(f).broadcastEnabled,false);
+});
 test('per-surface opt-outs keep just the allowed rails, wildcard and TwiCa',()=>{
   const f=fixture(true,{SOREN_DIRECT_BROADCAST_OVERLAY_ENABLED:'1',
     SOREN_DIRECT_TWICA_OVERLAY_ENABLED:'no',SOREN_DIRECT_WILDCARD_OVERLAY_ENABLED:'off',
