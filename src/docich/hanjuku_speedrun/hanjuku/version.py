@@ -4,4 +4,4 @@ Bump it with every behaviour change so production logs show which policy
 produced a decision (the bot is hot-loaded per observation).
 """
 
-BOT_VERSION = 'hanjuku-chart-v2473-speedrun-critical-lethal-card-order'
+BOT_VERSION = 'hanjuku-chart-v2474-speedrun-ch9-recheck-full-list'
