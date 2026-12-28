@@ -4,7 +4,7 @@ set -euo pipefail
 # Reviewed, bounded targeted restart of the supervised polling workers.
 #
 # Purpose (azumag/docich#970): `audio_worker` / `youtube_worker` / `poll_worker` /
-# `prediction_worker` / `stream_noon_audit` are long-lived bash processes started
+# `prediction_worker` / `stream_noon_audit` / `goal_worker` are long-lived bash processes started
 # once by `start_all.sh`. A projected Soren runtime change is therefore NOT
 # active in production until those processes are replaced: `start_all.sh` only
 # respawns a worker that has exited, and it never restarts a worker because its
@@ -12,7 +12,7 @@ set -euo pipefail
 # reviewed restart hooks; the polling workers did not, so activating a reviewed
 # update needed an ad-hoc SSH session.
 #
-# This helper is the fixed, reviewed path for exactly these five workers and
+# This helper is the fixed, reviewed path for exactly these six workers and
 # nothing else. It is invoked from the push-deploy workflow only when the
 # reviewed `ops/vm_actions/restart_poll_workers_epoch` changes, so a restart is
 # an explicit, reviewable decision rather than a side effect of every deploy.
@@ -21,8 +21,8 @@ set -euo pipefail
 #   - No root privileges and no caller input. The production root is fixed;
 #     `--root` exists only so repository tests can exercise the helper without
 #     touching /home/ubuntu/soren.
-#   - Only the five named polling workers are signalled. The display, Soren,
-#     audio server, radio, game, stream encoder and Twitch units are never
+#   - Only the six named polling workers are signalled. The display, Soren,
+#     audio server, radio, game, stream encoder and other Twitch units are never
 #     touched.
 #   - A PID recorded in `tmp/state/<worker>.pid` is signalled only when it is
 #     alive and its `/proc/<pid>/cmdline` still contains `workers/<worker>.sh`.
@@ -55,7 +55,7 @@ set -euo pipefail
 #       10  audio_worker: recorded PID alive but is not the reviewed worker
 #       12  audio_worker: no live reviewed replacement within the bounded wait
 #       20/22 youtube_worker, 30/32 poll_worker, 40/42 prediction_worker,
-#       50/52 stream_noon_audit (same two meanings per worker)
+#       50/52 stream_noon_audit, 60/62 goal_worker (same two meanings per worker)
 #     When several workers fail, the human-readable log records all of them and
 #     the exit code is the first failure, so a rerun has a stable meaning.
 
@@ -158,13 +158,13 @@ restart_worker() {
   return "$((base + 2))"
 }
 
-targets=(audio_worker youtube_worker poll_worker prediction_worker stream_noon_audit)
-failure_bases=(10 20 30 40 50)
+targets=(audio_worker youtube_worker poll_worker prediction_worker stream_noon_audit goal_worker)
+failure_bases=(10 20 30 40 50 60)
 # audio_worker parks the TERM trap behind a foreground playback/queue child, so
 # it gets a longer exit bound (20s) than the others (10s). Exceeding it is a
 # logged skip, not a failure -- see the note above.
-term_waits=(80 40 40 40 40)
-replace_waits=(120 80 80 80 80)
+term_waits=(80 40 40 40 40 40)
+replace_waits=(120 80 80 80 80 80)
 
 first_failure=0
 for idx in "${!targets[@]}"; do

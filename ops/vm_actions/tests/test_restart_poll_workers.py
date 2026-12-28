@@ -10,7 +10,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 HELPER = ROOT / "ops" / "vm_actions" / "restart_poll_workers.sh"
 
-TARGETS = ("audio_worker", "youtube_worker", "poll_worker", "prediction_worker", "stream_noon_audit")
+TARGETS = ("audio_worker", "youtube_worker", "poll_worker", "prediction_worker", "stream_noon_audit", "goal_worker")
 
 
 @unittest.skipUnless(
