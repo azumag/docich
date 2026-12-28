@@ -37,7 +37,7 @@ def install_target_doubles(monkeypatch, *, near_goal=True):
     monkeypatch.setattr(m, '_hold_locked_boss', lambda *_: None)
     monkeypatch.setattr(m, '_broken_hero_order', lambda *_: False)
     monkeypatch.setattr(m, '_measured_goal', lambda *_args, **_kwargs: [100, 100])
-    monkeypatch.setattr(m, '_hold_unrouted_sortie', lambda *_: None)
+    monkeypatch.setattr(m, '_hold_unrouted_sortie', lambda *_args, **_kwargs: None)
     monkeypatch.setattr(m, '_near_goal', lambda *_: near_goal)
     monkeypatch.setattr(m, '_align_on_roof', lambda *_: None)
     monkeypatch.setattr(m, '_want_y_jump', lambda *_: False)
