@@ -2865,16 +2865,18 @@ def battle_step(screen: Screen, mem):
     # 'd:') is a last resort: ranked above the strong-only tactic it opened
     # with the dropper and the carried strong card never fired against a strong
     # general (g1133 2026-11-04 16:00:50, キール vs マンゴスチン).
-    # 通常キット (kit_policy) の注文だけ、未検証開幕戦術 (d:/carried:/pressure:)
-    # の中を「現在致死 → 要回復時のエンジェリン → 制御札 → 統一優先順」で並べる。
-    # marker 戦闘では d:/carried: を同一tier(2)に統合し、pressure: (egg_race) は
-    # tier 1 を維持する。卵捕獲/卵落/extra/チャート/strong のtierは不変で、
-    # marker 無し注文は従来の tier のみで完全不変。
+    # 通常キット (kit_policy) の注文と危険HPの戦闘では、未検証開幕戦術
+    # (d:/carried:/pressure:) の中を「現在致死 → 要回復時のエンジェリン → 制御札 →
+    # 統一優先順」で並べる。marker 戦闘では d:/carried: を同一tier(2)に統合し、
+    # pressure: (egg_race) は tier 1 を維持する。卵捕獲/卵落/extra/チャート/strong
+    # のtierは不変で、marker無しの通常HPでは従来の tier のみで完全不変。
     _normal_kit_order = _order_for_step(mem, cur.get('step')) or {}
     _normal_kit_battle = (_normal_kit_order.get('kit_policy') == 'normal_sortie'
                           and not _boss_tactics_allowed(mem, cur))
-    _damage_context = _card_damage_context(mem, cur) if _normal_kit_battle else None
-    _healing_needed = _card_healing_needed(mem, cur) if _normal_kit_battle else False
+    _critical_card_order = _critical_survival_needed(cur)
+    _card_order_relevant = _normal_kit_battle or _critical_card_order
+    _damage_context = _card_damage_context(mem, cur) if _card_order_relevant else None
+    _healing_needed = _card_healing_needed(mem, cur) if _card_order_relevant else False
     _lethal_now_cache = {}
     _carry_priority_index = {c: i for i, c in enumerate(reference.CARRY_PRIORITY_CARDS)}
 
@@ -2900,7 +2902,7 @@ def battle_step(screen: Screen, mem):
             tier = 3                   # unverified default: only when nothing else is due
         else:
             tier = 2                   # verified chart tactic / strong card
-        if not _normal_kit_battle:
+        if not _card_order_relevant:
             return tier
         if str(tactic.get('tactic_id') or '').startswith(('d:', 'carried:', 'pressure:')):
             # marker戦闘では d:/carried: を同一tier(2)で致死順に統合する
@@ -2911,7 +2913,9 @@ def battle_step(screen: Screen, mem):
                    0 if (_healing_needed and card == 'エンジェリン') else 1,
                    0 if card in CARD_CONTROL_SETUP else 1,
                    _carry_priority_index.get(card, len(_carry_priority_index)))
-            return (1 if tactic.get('egg_race') else 2, 1, sub, index)
+            if _normal_kit_battle:
+                return (1 if tactic.get('egg_race') else 2, 1, sub, index)
+            return (tier, 1, sub, index)
         return (tier, 0, (1, 1, 1, len(_carry_priority_index)), index)
 
     ordered = sorted(enumerate(tactics), key=_tactic_rank)

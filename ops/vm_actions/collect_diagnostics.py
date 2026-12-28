@@ -13531,6 +13531,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2470-speedrun-corridor-confirm-context",
             "hanjuku-chart-v2471-speedrun-hero-select-foreign-transition",
             "hanjuku-chart-v2472-speedrun-menu-fade-foreign-transition",
+            "hanjuku-chart-v2473-speedrun-critical-lethal-card-order",
             "hanjuku-chart-v2176-recall-arrival-read",
             "hanjuku-chart-v2175-zero-power-skills",
             "hanjuku-chart-v2159-dark-eggman-melee",
