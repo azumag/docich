@@ -38,6 +38,66 @@ from docich.hanjuku_speedrun.hanjuku.state.regions import plan as _plan_region
 UNSEEN = 'card_bought_unseen'
 
 
+def _card_choice(card, *, alternatives=False):
+    """The charted card name(s) occupying one kit slot.
+
+    Mechanical chart wishes write alternatives as a tuple (ブラッキー or
+    イッテツーン).  For the amount to hold, the first choice is the canonical
+    card; for deciding whether a confirmed purchase belongs to a boss kit,
+    every listed alternative does.
+    """
+    if isinstance(card, str):
+        return [card]
+    if isinstance(card, (list, tuple)):
+        names = [name for name in card if isinstance(name, str)]
+        return names if alternatives else names[:1]
+    return []
+
+
+def mechanical_boss_kit(mem, *, alternatives=False):
+    """``(step, Counter)`` of the mechanical chart's boss kit.
+
+    Production speedruns plan mechanically, so the legacy static chart orders
+    are inactive and ``boss_kit`` below has no order to read.  The mechanical
+    rules still name the boss kits.  Count each slot once (the first choice of
+    an alternative) unless ``alternatives`` asks for every acceptable name.
+    """
+    chapter = mem.get('chapter')
+    if type(chapter) is not int or mem.get('boss_defeated') == chapter:
+        return None
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    if not rta_chart.enabled():
+        return None
+    if chapter == 2:
+        need = dict(rta_chart.BOSS_NEED_2)
+        if alternatives:
+            for card in (*rta_chart.BOSS_CARDS_2, *rta_chart.WEAK_KIT_2):
+                for name in _card_choice(card, alternatives=True):
+                    need[name] = max(need.get(name, 0), 1)
+        return 'rta-2-boss', Counter(need)
+    need = {}
+    for rule in rta_chart.rules(chapter) or ():
+        for wish in rule.get('send', ()) or ():
+            if not chart.is_boss_castle(wish.get('target')):
+                continue
+            counts = Counter(name for card in wish.get('cards') or ()
+                             for name in _card_choice(card, alternatives=alternatives))
+            for card, count in counts.items():
+                need[card] = max(need.get(card, 0), count)
+    if not need:
+        return None
+    return f'rta-{chapter}-boss', Counter(need)
+
+
+def _static_boss_order(mem):
+    """The legacy static chart's boss order when that chart is active."""
+    chapter = mem.get('chapter')
+    if type(chapter) is not int or mem.get('boss_defeated') == chapter:
+        return None
+    boss = chart.boss_castle(chapter)
+    return next((o for o in chart.orders(chapter) if o['target'] == boss), None)
+
+
 def boss_kit(mem):
     """``(step, Counter)`` of this chapter's base boss kit while it can still sortie.
 
@@ -45,11 +105,7 @@ def boss_kit(mem):
     in-flight boss sortie already carries its cards, a measured event-card kit
     replaced them, and an exhausted (failed) or won boss needs no more.
     """
-    chapter = mem.get('chapter')
-    if type(chapter) is not int or mem.get('boss_defeated') == chapter:
-        return None
-    boss = chart.boss_castle(chapter)
-    order = next((o for o in chart.orders(chapter) if o['target'] == boss), None)
+    order = _static_boss_order(mem)
     if order is None or not order['cards']:
         return None
     step = order['step']
@@ -57,6 +113,23 @@ def boss_kit(mem):
             or (mem.get('rare_card_kit') or {}).get(step) is not None):
         return None
     return step, Counter(order['cards'])
+
+
+def _boss_kit_for_card(mem, card):
+    """The boss kit that can use ``card`` (including charted alternatives)."""
+    kit = boss_kit(mem)
+    if kit is not None and card in kit[1]:
+        return kit
+    static_order = _static_boss_order(mem)
+    if static_order is not None and static_order.get('cards'):
+        # An active static boss order owns its lifecycle.  When it is already
+        # launched/failed or replaced by a measured rare-card kit, do not let
+        # the mechanical fallback reopen card drops or reserve different cards.
+        return kit
+    mechanical = mechanical_boss_kit(mem, alternatives=True)
+    if mechanical is not None and card in mechanical[1]:
+        return mechanical
+    return kit
 
 
 def reserved_cards(mem):
@@ -179,7 +252,7 @@ def note_card_purchase(mem, card, qty):
     ``card_drop`` lets the next boss sortie look for it; its scroll budget and
     miss count restart so a proven-absent copy is dropped again, not held for.
     """
-    kit = boss_kit(mem)
+    kit = _boss_kit_for_card(mem, card)
     if kit is None or type(qty) is not int or qty <= 0 or card not in kit[1]:
         return
     step = kit[0]
