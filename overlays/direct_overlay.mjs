@@ -264,7 +264,8 @@ function localSelectDirectOverlaySurfaces({stage,env,broadcastSurfaces,twicaSurf
   // improve も同様に broadcast 側へ統合するため、dashboard では全画面
   // surface を張らない (改善中もゲーム画面を覆わない)。
   const useBroadcastSurface = stage.enabled
-    && enabledValue(env.SOREN_DIRECT_BROADCAST_OVERLAY_ENABLED);
+    && enabledValue(env.SOREN_DIRECT_BROADCAST_OVERLAY_ENABLED)
+    && broadcastSurfaces.length > 0;
   const candidates = useBroadcastSurface
     ? [...broadcastSurfaces, twicaSurface, ...definitions.filter((item) => ['wildcard', 'avsync'].includes(item.key))]
     : [...definitions, twicaSurface];
@@ -316,7 +317,7 @@ export function loadDirectOverlayConfig(env = process.env, platform = process.pl
   const globalEnabled = platform === 'linux'
     && backend === 'ffmpeg'
     && enabledValue(env.SOREN_DIRECT_OVERLAY_ENABLED);
-  const stage = loadDirectStageConfig(env, platform);
+  let stage = loadDirectStageConfig(env, platform);
   const eventHtmlFile = resolveRepoFile(
     env.SOREN_DIRECT_OVERLAY_HTML_FILE || env.EVENT_OVERLAY_HTML_FILE,
     'tmp/state/event_overlay.html',
@@ -335,11 +336,39 @@ export function loadDirectOverlayConfig(env = process.env, platform = process.pl
   );
   // Broadcast presentation is docich-owned; this checkout carries the
   // canonical template next to the runner modules.  Explicit operator
-  // overrides always win.
+  // overrides always win, except that the historical runtime-repository
+  // template path names a copy removed by the ownership migration.
   const overrideBroadcastTemplate = String(env.SOREN_DIRECT_BROADCAST_OVERLAY_HTML_FILE || '').trim();
-  const broadcastHtmlFile = overrideBroadcastTemplate
-    ? resolveRepoFile(overrideBroadcastTemplate, path.join(OVERLAY_DIR, 'direct_broadcast_overlay.html'))
-    : path.join(OVERLAY_DIR, 'direct_broadcast_overlay.html');
+  const canonicalBroadcastTemplate = path.join(OVERLAY_DIR, 'direct_broadcast_overlay.html');
+  const fileExists = (file) => {
+    try {
+      return fs.statSync(file).isFile();
+    } catch {
+      return false;
+    }
+  };
+  const canonicalTemplateReady = fileExists(canonicalBroadcastTemplate);
+  const overrideBroadcastFile = overrideBroadcastTemplate
+    ? resolveRepoFile(overrideBroadcastTemplate, canonicalBroadcastTemplate)
+    : '';
+  const runtimeBroadcastTemplate = resolveRepoFile('', 'overlays/direct_broadcast_overlay.html');
+  const legacyRuntimeOverride = path.normalize(overrideBroadcastFile) === path.normalize(runtimeBroadcastTemplate)
+    && !fileExists(overrideBroadcastFile);
+  let broadcastHtmlFile = '';
+  if (overrideBroadcastTemplate) {
+    if (legacyRuntimeOverride) {
+      broadcastHtmlFile = canonicalTemplateReady ? canonicalBroadcastTemplate : '';
+    } else {
+      broadcastHtmlFile = overrideBroadcastFile;
+    }
+  } else if (canonicalTemplateReady) {
+    broadcastHtmlFile = canonicalBroadcastTemplate;
+  }
+  if (!broadcastHtmlFile && stage.enabled) {
+    // Shrinking the game without broadcast rails would leave empty space.
+    // A damaged/partial installation keeps the fullscreen shape instead.
+    stage = {...stage, enabled: false, mode: 'fullscreen'};
+  }
   const improveStateFile = resolveRepoFile(
     env.IMPROVE_STATE_FILE,
     'tmp/state/improve_state.json',
@@ -374,7 +403,7 @@ export function loadDirectOverlayConfig(env = process.env, platform = process.pl
     : '';
   // Chromium/Xvfb can composite a transparent full-frame iframe as opaque black
   // above a WebGL canvas. Keep every broadcast surface outside the game rect.
-  const broadcastSurfaces = [
+  const broadcastSurfaces = broadcastHtmlFile ? [
     surface('broadcastSidebar', broadcastHtmlFile, {
       title: 'Soren direct broadcast sidebar',
       pollMs: 60000,
@@ -410,7 +439,7 @@ export function loadDirectOverlayConfig(env = process.env, platform = process.pl
         height: `${stage.bottomRailHeight || 90}px`, zIndex: '2147483630',
       },
     }),
-  ];
+  ] : [];
   const twicaSurface = surface(
     'twica',
     '',
