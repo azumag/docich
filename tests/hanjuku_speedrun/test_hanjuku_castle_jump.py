@@ -590,17 +590,39 @@ def test_fade_frame_before_the_menu_holds_and_continues():
     assert mem['castle_jump']['fade'] == 0
 
 
-def test_fade_frames_end_the_trip_when_the_menu_never_appears():
+def test_overlong_menu_fade_is_released_as_a_foreign_transition():
     mem = _memory()
     mem['castle_jump'] = _jump('menu')
     screen = _screen('unknown', [])
-    for _ in range(M.CASTLE_JUMP_FADE_BLIND):
+    for _ in range(M.CASTLE_JUMP_FOREIGN_FADE_LIMIT - 1):
         assert M.castle_jump_step(screen, mem, None) == []
-    assert M.castle_jump_step(screen, mem, None) == []
+        assert 'castle_jump' in mem
+    assert M.castle_jump_step(screen, mem, None) is None
     assert 'castle_jump' not in mem
-    assert mem['castle_jump_skip']['step'] == 'J1'
-    failed = [r for r in mem['_records'] if r['decision'] == 'castle_jump_failed']
-    assert failed and failed[-1]['observed_metric']['why'] == 'unexpected_menu'
+    assert 'castle_jump_skip' not in mem
+    assert not [r for r in mem['_records'] if r['decision'] == 'castle_jump_failed']
+    record = mem['_records'][-1]
+    assert record['decision'] == 'castle_jump_interrupted'
+    assert record['observed_metric']['why'] == 'foreign_transition'
+    assert record['observed_metric']['phase'] == 'menu'
+    assert record['observed_metric']['fade'] == M.CASTLE_JUMP_FOREIGN_FADE_LIMIT
+
+
+def test_menu_fade_holds_until_event_text_then_yields_to_its_owner():
+    mem = _memory()
+    mem['castle_jump'] = _jump('menu')
+    unknown = _screen('unknown', [])
+    for _ in range(M.CASTLE_JUMP_FADE_BLIND + 1):
+        assert M.castle_jump_step(unknown, mem, None) == []
+        assert 'castle_jump' in mem
+    assert M.castle_jump_step(_screen('text', [], text='しょうぶじゃ!'), mem, None) is None
+    assert 'castle_jump' not in mem
+    record = mem['_records'][-1]
+    assert record['decision'] == 'castle_jump_interrupted'
+    assert record['observed_metric']['why'] == 'foreign_screen'
+    records = len(mem['_records'])
+    assert M.castle_jump_step(_screen('month_menu', []), mem, None) is None
+    assert len(mem['_records']) == records
 
 
 # --- long castle rosters (g1133 ユージア, g1163 アブダレ) -------------------
