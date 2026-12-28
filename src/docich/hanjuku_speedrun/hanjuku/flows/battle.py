@@ -2912,9 +2912,12 @@ def battle_step(screen: Screen, mem):
                    0 if (_healing_needed and card == 'エンジェリン') else 1,
                    0 if card in CARD_CONTROL_SETUP else 1,
                    _carry_priority_index.get(card, len(_carry_priority_index)))
-            if _normal_kit_battle:
-                return (1 if tactic.get('egg_race') else 2, 1, sub, index)
-            return (tier, 1, sub, index)
+            # docich#8736 item3: 非 normal_sortie でも d:/carried: を tier 2 に
+            # 統合する。従来は非 normal で d: が tier 3 のまま残り、致死札が
+            # 非致死の carried: 札より後ろへ並んで致死開幕が潰れえた
+            # (v2473 は normal 戦だけ統合していた)。egg_race は従来どおり
+            # tier 1 を維持する。
+            return (1 if tactic.get('egg_race') else 2, 1, sub, index)
         return (tier, 0, (1, 1, 1, len(_carry_priority_index)), index)
 
     ordered = sorted(enumerate(tactics), key=_tactic_rank)

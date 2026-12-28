@@ -86,6 +86,47 @@ class SorenOverlayRenderTests(unittest.TestCase):
         self.assertEqual(len(ticks), 3)
         self.assertEqual(sleeps, [2, 2])
 
+    def test_serve_skips_rendering_while_broadcast_yield_is_active(self):
+        """docich#8736 item8: yield 中は描画せずループだけ維持し、解除で復帰する。"""
+        import json
+        import tempfile
+        ticks = []
+        state = {"active": True, "expires_at": self.module.time.time() + 3600}
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as fh:
+            json.dump(state, fh)
+            state_file = fh.name
+
+        def fake_render(**kwargs):
+            ticks.append(kwargs)
+            if len(ticks) >= 2:
+                raise KeyboardInterrupt
+
+        sleeps = []
+
+        def fake_sleep(_seconds):
+            sleeps.append(1)
+            if len(sleeps) == 2:
+                # 2 tick 目のあと yield を解除する → 3/4 tick 目は描画が走る。
+                state["active"] = False
+                with open(state_file, "w", encoding="utf-8") as fh:
+                    json.dump(state, fh)
+
+        with mock.patch.dict(self.module.os.environ,
+                             {"SOREN_OPS_REFRESH_SEC": "0",
+                              "BROADCAST_YIELD_STATE_FILE": state_file}), \
+                mock.patch.object(self.module, "show_status_once", return_value="OPS"), \
+                mock.patch.object(self.module, "render", side_effect=fake_render), \
+                mock.patch.object(self.module.time, "sleep", side_effect=fake_sleep):
+            with self.assertRaises(KeyboardInterrupt):
+                self.module.serve(
+                    2, out_file="/tmp/x.html", width="1", height="1",
+                    event_events_file="e", event_html_file="h",
+                    event_keep="1", event_visible_sec="1", event_work_state_file="w",
+                )
+        # 先の2 tick は yield で描画されず、解除後の2 tick で描画された。
+        self.assertEqual(len(ticks), 2)
+        self.assertGreaterEqual(len(sleeps), 3)
+
     def test_serve_survives_a_render_error(self):
         calls = []
 

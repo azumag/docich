@@ -97,6 +97,31 @@ def test_push_is_idempotent_dry_run_has_no_side_effect_and_state_stays_in_runtim
     assert "20260824" in dated.stderr + dated.stdout
 
 
+def test_public_main_guard_with_unset_branch_exits_2_not_unbound(tmp_path):
+    """docich#8736 item6: ブランチ未設定でも unbound variable ではなくガード終了する。"""
+    runtime = tmp_path / "runtime"
+    runtime.mkdir()
+    _write_backup(runtime, "20260824", "radio_1_test")
+    env = {
+        "PATH": os.environ.get("PATH", ""),
+        "HOME": str(runtime),
+        "SOREN_ROOT": str(runtime),
+        "RADIO_ARCHIVE_ENABLED": "1",
+        "RADIO_ARCHIVE_GIT_ENABLED": "1",
+        "RADIO_ARCHIVE_RCLONE_ENABLED": "0",
+        # RADIO_ARCHIVE_GIT_BRANCH は意図的に未設定
+        "RADIO_ARCHIVE_GIT_REPO": "https://github.com/azumag/soviet_now.git",
+        "RADIO_ARCHIVE_STATE_FILE": str(runtime / "tmp" / "state" / "radio_archive_pushed.json"),
+    }
+    proc = subprocess.run(
+        ["bash", str(SCRIPT), "--dry-run"],
+        cwd=ROOT, env=env, text=True, capture_output=True, timeout=60,
+    )
+    assert proc.returncode == 2
+    assert "refusing to push" in proc.stderr + proc.stdout
+    assert "unbound variable" not in proc.stderr + proc.stdout
+
+
 def test_public_main_guard_disabled_and_empty_backup_are_fail_closed_or_noop(tmp_path):
     runtime = tmp_path / "runtime"
     runtime.mkdir()

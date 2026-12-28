@@ -528,7 +528,7 @@ def decide(obs: dict, *, state_path: Path | None = None) -> tuple[list[dict], di
         for key in (
             "stage1_finish", "stage1_cancel_sent", "stage1_red_last_seen",
             "stage1_finish_since", "stage2_finish", "stage2_cancel_sent",
-            "stage2_red_last_seen",
+            "stage2_red_last_seen", "stage1_finish_up_fired", "stage1_x_missing_ticks",
         ):
             state.pop(key, None)
 
@@ -539,6 +539,8 @@ def decide(obs: dict, *, state_path: Path | None = None) -> tuple[list[dict], di
         state.pop("stage1_cancel_sent", None)
         state.pop("stage1_red_last_seen", None)
         state.pop("stage1_finish_since", None)
+        state.pop("stage1_finish_up_fired", None)
+        state.pop("stage1_x_missing_ticks", None)
         if red_hud:
             state["stage2_red_last_seen"] = now
             # The leading 2 first appears at 299cm.  With Shift released the
@@ -595,6 +597,8 @@ def decide(obs: dict, *, state_path: Path | None = None) -> tuple[list[dict], di
             state.pop("stage1_cancel_sent", None)
             state.pop("stage1_red_last_seen", None)
             state.pop("stage1_finish_since", None)
+            state.pop("stage1_finish_up_fired", None)
+            state.pop("stage1_x_missing_ticks", None)
 
         if state.get("stage1_finish") is True:
             finish_since = state.get("stage1_finish_since")
@@ -616,12 +620,28 @@ def decide(obs: dict, *, state_path: Path | None = None) -> tuple[list[dict], di
                 # vertical band before reaching x=245 and then wait uselessly at
                 # the ceiling.  Missing player detection keeps the previous
                 # optimistic fallback rather than deadlocking the finish.
-                horizontal_aligned = True
-                if type(player_x) in (int, float):
+                detected = type(player_x) in (int, float)
+                if detected:
+                    state.pop("stage1_x_missing_ticks", None)
                     horizontal_aligned = (
                         STAGE1_TOILET_X - 15 <= player_x <= STAGE1_TOILET_X + 14
                     )
+                else:
+                    # docich#8736 item10: 1 tick の欠測で楽観フォールバックすると
+                    # 帯外のまま UP が発火し、再検出されてもキー非重複で解除されず
+                    # 左端から天井へ張り付く。1 tick の欠測では発火せず連続欠測でだけ
+                    # 従来の楽観フォールバック (デッドロック回避) を効かせる。
+                    missing = int(state.get("stage1_x_missing_ticks") or 0) + 1
+                    state["stage1_x_missing_ticks"] = missing
+                    horizontal_aligned = missing >= 2
+                if (detected and not horizontal_aligned
+                        and state.pop("stage1_finish_up_fired", None)):
+                    # 帯外で再検出されたら進行中の UP をキャンセルする。
+                    # Enter は gameplay 中で inert な前景入力で、全背景ストリームを
+                    # 止める。水平補正は同 tick に後続で再発行される。
+                    gameplay_actions.append(cancel_streams_action())
                 if horizontal_aligned:
+                    state["stage1_finish_up_fired"] = True
                     gameplay_actions.append({
                         "type": "tap_seq",
                         "keys": [UP],
