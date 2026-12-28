@@ -17,6 +17,7 @@ from docich.hanjuku_speedrun.hanjuku.judgment.battle import _battle_context, _be
 from docich.hanjuku_speedrun.hanjuku.os_layer.commands import pad
 from docich.hanjuku_speedrun.hanjuku.os_layer.world import NAME
 from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+from docich.hanjuku_speedrun.hanjuku.strategy.kit import _is_boss_order
 from docich.hanjuku_speedrun.hanjuku.strategy.rta_charts import FIGHTS
 
 TAPS, TAP_FRAMES, WAIT_MS = 50, 3, 50
@@ -47,14 +48,15 @@ def _losing(cur):
 
 
 def _boss_order_road_fight(mem, cur):
-    if cur.get('entry_evidence') == 'measured_boss_entry' or chart.is_boss_castle(cur.get('castle')):
+    if (cur.get('entry_evidence') == 'measured_boss_entry'
+            or _is_boss_order({'target': cur.get('castle')}, mem)):
         return False
     step = cur.get('step')
     if not step:
         return False
     from docich.hanjuku_speedrun.hanjuku.strategy import orders
     order = orders._order_for_step(mem, step)
-    return bool(order and chart.is_boss_castle(order.get('target')))
+    return bool(order and _is_boss_order(order, mem))
 
 
 def entry(mem, cur, *, panel_only=False):
