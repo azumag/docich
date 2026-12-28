@@ -418,7 +418,7 @@ def summon_defense_memory():
           'generation': 1, 'lease_id': 'test'}
     mem = memory(chapter=1, enemy='ヘーゼル', ally='アルテミス', ally_hp=49,
                  castle='ゴーメン')
-    mem['battle'].update(egg_battle=True)
+    mem['battle'].update(egg_battle=True, summon_egg_row_missing_reads=1)
     mem['egg_battle'] = True
     mem['_run_identity'] = deepcopy(ID)
     mem['battle'].update(summon_general_reading={
