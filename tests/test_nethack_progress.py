@@ -136,6 +136,28 @@ def test_feline_is_not_a_fountain():
     assert act_after_noitem_probe(agent, frame({"h": "{"}, hp="4(16)")) == ["."]
 
 
+def item_corridor_door_frame() -> str:
+    grid = [list(" " * 80) for _ in range(18)]
+    # West is a closed door, the hero stands on armor hidden by '@', east is
+    # a weapon, and beyond it a visible corridor leads toward fresh coverage.
+    # The item-crossing move is legitimate exploration, but the adjacent door
+    # is certain progress and must keep its usual priority.
+    for x, glyph in ((38, "+"), (39, "@"), (40, ")"), (41, "."), (42, ".")):
+        grid[14][x] = glyph
+    return "\n".join([
+        "", *("".join(row) for row in grid),
+        "Dlvl:1 HP:16(16) Pw:2(2) AC:6 Xp:1",
+        "T:12 ",
+    ])
+
+
+def test_item_unblock_step_yields_to_adjacent_door_opening():
+    agent = brain()
+
+    assert act(agent, item_corridor_door_frame()) == ["o"]
+    assert agent.last_progress_decision.intent == "open_door_start"
+
+
 def test_a_floor_item_blocking_the_only_route_is_a_bounded_unblock_step():
     # Live 2026-12-02: the hero was boxed in by a boulder (west) and a potion
     # (east) with the corridor beyond the potion. No passable neighbor existed,

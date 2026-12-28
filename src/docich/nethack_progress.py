@@ -1507,6 +1507,7 @@ class NethackProgressResolver:
         if decision.intent in {
             "explore_step",
             "exploration_blocked",
+            "unblock_step",
             "seek_food",
             "food_acquisition",
             "hold_low_hp",
@@ -1531,7 +1532,7 @@ class NethackProgressResolver:
                 not contact
                 and movement_ready(obs)
                 and decision.intent in {
-                    "explore_step", "exploration_blocked", "assess_contact",
+                    "explore_step", "exploration_blocked", "unblock_step", "assess_contact",
                     "seek_food", "food_acquisition", "food_emergency",
                 }
             ):
@@ -1563,7 +1564,7 @@ class NethackProgressResolver:
         if (
             movement_ready(obs)
             and decision.intent in {
-                "explore_step", "exploration_blocked", "assess_contact",
+                "explore_step", "exploration_blocked", "unblock_step", "assess_contact",
                 "seek_food", "food_acquisition",
             }
         ):
@@ -1578,7 +1579,7 @@ class NethackProgressResolver:
         if (
             movement_ready(obs)
             and decision.intent in {
-                "explore_step", "exploration_blocked", "assess_contact",
+                "explore_step", "exploration_blocked", "unblock_step", "assess_contact",
                 "seek_food", "food_acquisition",
             }
             and not _non_domestic_creature_contact(obs)
