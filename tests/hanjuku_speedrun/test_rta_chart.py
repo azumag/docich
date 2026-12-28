@@ -5,7 +5,7 @@ import pytest
 from docich.hanjuku_speedrun import hanjuku_chart as chart
 from docich.hanjuku_speedrun.hanjuku.flows import month as month_flow
 from docich.hanjuku_speedrun.hanjuku.state.regions import flow as _flow
-from docich.hanjuku_speedrun.hanjuku.strategy import economy, orders, rta_chart
+from docich.hanjuku_speedrun.hanjuku.strategy import bargains, economy, orders, rta_chart
 from docich.hanjuku_speedrun.hanjuku.strategy.rta_charts import KIT_1, KIT_2, PARAMS, RULES
 from docich.hanjuku_speedrun.hanjuku_screen import parse
 from .test_hanjuku_chart_bot import month_canvas
@@ -506,6 +506,34 @@ def test_the_season_kings_lift_the_speedrun_recruit_cap(monkeypatch):
     mem['captured'] = normal
     assert economy._recruit_target(mem) == 17      # 2 per castle plus 3 attackers
     assert economy._recruit_shortage(mem)['target'] == 17
+
+
+def test_chapter_five_stocks_the_shop_sold_boss_fallback():
+    mem = memory(chapter=5, card_stock={}, card_bought_unseen={})
+    need = rta_chart.boss_need(mem)
+    assert need['マグネガキン'] == 8
+    assert need['ファバード'] == 4
+    assert need['リューキーシ'] == 12          # four boss armies, three slots each
+    assert max(goal for card, goal in rta_chart.card_goals(mem) if card == 'リューキーシ') == 18
+
+    stock = {'リューキーシ': 3}
+    mem['card_stock'] = dict(stock)
+    kit = rta_chart._boss_kit(mem, ('マグネガキン', 'マグネガキン', 'ファバード'), 'ゼウス')
+    assert kit == ['リューキーシ', 'リューキーシ', 'リューキーシ']
+    mem['card_stock'] = {'マグネガキン': 2, 'ファバード': 1, **stock}
+    kit = rta_chart._boss_kit(mem, ('マグネガキン', 'マグネガキン', 'ファバード'), 'ゼウス')
+    assert kit == ['マグネガキン', 'マグネガキン', 'ファバード']
+
+    shop_mem = memory(chapter=5, card_stock={'リューキーシ': 0}, card_bought_unseen={})
+    shop = {'key': '3-7', 'bought': [], 'items': [], 'gold_start': 1000,
+            'soldiers_done': True, 'egg': 'not_needed', 'recruit': 'not_needed', 'chikujou': 'done'}
+    planned = bargains.plan_bargains(shop_mem, shop, {'year': 3, 'month': 7, 'gold': 1000},
+                                     listed={'リューキーシ': 68})
+    assert planned['items'][0][0] == 'リューキーシ'
+    assert planned['items'][0][1] > 6       # the old general-stock goal stopped at six
+
+    other = memory(chapter=6, card_stock={}, card_bought_unseen={})
+    assert 'リューキーシ' not in rta_chart.boss_need(other)
 
 
 def test_the_spare_army_marches_on_the_nearest_kings():

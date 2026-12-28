@@ -1057,6 +1057,9 @@ def eggless_castle(mem, target) -> bool:
 
 
 BOSS_ARMIES = 4         # boss kits kept in stock
+# Chapter 5's written boss cards are cart-only rare stock. Its ordinary merchant
+# sells リューキーシ, the card the boss filler already takes when the written kit is absent.
+BOSS_FALLBACK_NEED = {5: {'リューキーシ': BOSS_ARMIES * 3}}
 # Chapter 2, also without its plan: アルテミス and ヴィーナス each took all three クースカン
 # to a side castle, and ココット met にせヒーロー with one イッテツーン (g1874 2026-12-26).
 BOSS_NEED_2 = {'クースカン': 3, 'ゼンマイン': 3, 'ノリウツール': 3, 'イッテツーン': 3, 'ダイチスイム': 2}
@@ -1073,7 +1076,10 @@ def boss_need(mem) -> dict:
     kits = [wish['cards'] for rule in rules(chapter) or () for wish in rule.get('send', ())
             if chart.is_boss_castle(wish['target'])]
     names = {card for kit in kits for card in kit if isinstance(card, str)}
-    return {card: BOSS_ARMIES * max(kit.count(card) for kit in kits) for card in sorted(names)}
+    need = {card: BOSS_ARMIES * max(kit.count(card) for kit in kits) for card in sorted(names)}
+    for card, count in BOSS_FALLBACK_NEED.get(chapter, {}).items():
+        need[card] = max(need.get(card, 0), count)
+    return need
 
 
 def card_goals(mem) -> list:
