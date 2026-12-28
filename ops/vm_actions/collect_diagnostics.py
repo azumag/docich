@@ -416,6 +416,29 @@ AI_FAILURE_CAUSES = (
 AI_TIMEOUT_BUCKETS = ("exact_20s", "other_known", "unknown")
 AI_TIMEOUT_ORIGINS = ("local_budget", "upstream_or_cli", "unknown")
 AI_BACKEND_FAMILIES = ("local", "codex", "opencode", "vercel", "amd", "other")
+# Fixed structural validator outcomes emitted by the native Direct HTTP chain.
+# Keep this self-contained copy in sync with summarize_runtime.py: the
+# collector runs on the VM while the summarizer runs later on the runner.
+AI_VALIDATOR_DETAIL_BUCKETS = (
+    "empty_candidate",
+    "provider_error_text",
+    "japanese_guard_empty",
+    "clean_empty",
+    "invalid_comment_talk",
+    "semantic_quality_rejected",
+    "radio_guard_empty",
+    "radio_provider_error_text",
+    "radio_parse_failed",
+    "radio_body_provider_error_text",
+    "radio_invalid_talk",
+    "timeout",
+    "spawn_error",
+    "error",
+    "rejected",
+    "exception",
+    "unspecified",
+    "other",
+)
 TMP_SO_ROOT = Path("/tmp")
 TMP_SO_PATTERNS = (
     re.compile(r"^\..+-00000000\.so\Z"),
@@ -7646,6 +7669,12 @@ def _ai_failure_cause(event):
     text = f"{rc} {preview}"
     if rc == RATE_LIMIT_RC or re.search(r"\b429\b|rate[ _-]?limit|quota", text):
         return "rate_limit"
+    # Native validator detail is a fixed structural rejection even when its
+    # enum name contains a transport-like word such as ``validator_timeout``.
+    # Preserve the outer validator_failed classification instead of folding it
+    # into the provider-timeout cause.
+    if re.search(r"(?<![a-z0-9_])validator_[a-z0-9_]+(?![a-z0-9_])", preview):
+        return "invalid_output"
     if re.search(r"timed? out|timeout|deadline exceeded", text):
         return "timeout"
     if re.search(r"\b401\b|\b403\b|unauthori[sz]ed|forbidden|permission denied|restricted.?model", text):
@@ -7657,6 +7686,23 @@ def _ai_failure_cause(event):
     if re.search(r"validation|validator|empty output|output empty|too short|provider error text|invalid output", text):
         return "invalid_output"
     return "other"
+
+
+def _ai_validator_detail_bucket(event):
+    """Return the fixed validator-rejection bucket, or None outside validators."""
+    if _ai_failure_cause(event) != "invalid_output" or not isinstance(event, dict):
+        return None
+    preview = str(event.get("error_preview") or "").lower()
+    for bucket in AI_VALIDATOR_DETAIL_BUCKETS:
+        if bucket in {"unspecified", "other"}:
+            continue
+        if re.search(rf"(?<![a-z0-9_])validator_{re.escape(bucket)}(?![a-z0-9_])", preview):
+            return bucket
+    if re.search(r"invalid output rejected by validator", preview):
+        return "unspecified"
+    if re.search(r"validation|validator", preview):
+        return "other"
+    return None
 
 
 def _ai_timeout_bucket(event):
@@ -7729,6 +7775,7 @@ def _recent_failure_summary(events):
         bucket: {component: 0 for component in AI_COMPONENTS}
         for bucket in AI_TIMEOUT_BUCKETS
     }
+    validator_details = {key: 0 for key in AI_VALIDATOR_DETAIL_BUCKETS}
     sampled = 0
     for event in events if isinstance(events, list) else []:
         cause = _ai_failure_cause(event)
@@ -7738,6 +7785,10 @@ def _recent_failure_summary(events):
         component = _ai_component_bucket(event.get("component"))
         causes[cause] += 1
         components[component] += 1
+        if cause == "invalid_output":
+            detail_bucket = _ai_validator_detail_bucket(event)
+            if detail_bucket is not None:
+                validator_details[detail_bucket] += 1
         if cause == "rate_limit":
             backend = _ai_backend_family(event)
             backends[backend] += 1
@@ -7774,6 +7825,7 @@ def _recent_failure_summary(events):
         "timeout_exact_20s_origins": _fixed_nonzero_counts(timeout_origins, AI_TIMEOUT_ORIGINS),
         "timeout_exact_20s_backends": _fixed_nonzero_counts(timeout_backends, AI_BACKEND_FAMILIES),
         "timeout_components": timeout_component_counts,
+        "validator_details": _fixed_nonzero_counts(validator_details, AI_VALIDATOR_DETAIL_BUCKETS),
     }
 
 
@@ -24354,7 +24406,7 @@ def _hard_recent_failure_summary(value):
         "schema", "sampled", "causes", "components",
         "rate_limit_backends", "rate_limit_backend_distinct_agents",
         "timeout_buckets", "timeout_exact_20s_origins",
-        "timeout_exact_20s_backends", "timeout_components",
+        "timeout_exact_20s_backends", "timeout_components", "validator_details",
     }
     if not set(value).issubset(allowed_keys):
         return None
@@ -24381,6 +24433,7 @@ def _hard_recent_failure_summary(value):
         ("timeout_buckets", AI_TIMEOUT_BUCKETS),
         ("timeout_exact_20s_origins", AI_TIMEOUT_ORIGINS),
         ("timeout_exact_20s_backends", AI_BACKEND_FAMILIES),
+        ("validator_details", AI_VALIDATOR_DETAIL_BUCKETS),
     ):
         entry = counts(value.get(key, {}), allowed)
         if entry is None:

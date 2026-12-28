@@ -217,6 +217,8 @@ class RuntimeSummaryTests(unittest.TestCase):
             {"event": "fail", "component": "IMPROVE:candidate", "provider": "opencode", "model": "m4", "rc": "1", "error_preview": "503 service unavailable"},
             {"event": "fail", "component": "NEWS:brief", "provider": "local", "model": "m5", "rc": "1", "error_preview": "model not found"},
             {"event": "fail", "component": "other-component", "provider": "other", "model": "m6", "rc": "1", "error_preview": "validator rejected empty output"},
+            {"event": "fail", "component": "RADIO:main", "provider": "vercel", "model": "m7", "rc": "0", "error_preview": "validator_radio_parse_failed"},
+            {"event": "fail", "component": "RADIO:main", "provider": "vercel", "model": "m8", "rc": "0", "error_preview": "validator_timeout"},
         ]
         detailed = {
             "status": "warn", "workers": {}, "queues": {}, "improvement": {},
@@ -237,10 +239,38 @@ class RuntimeSummaryTests(unittest.TestCase):
             return {
                 part.split("=", 1)[0]: part.split("=", 1)[1]
                 for part in summary.split(",")
-                if part.startswith(("ai_recent_fail_", "ai_recent_rate_limit_backend_", "ai_recent_timeout_"))
+                if part.startswith(("ai_recent_fail_", "ai_recent_rate_limit_backend_", "ai_recent_timeout_", "ai_recent_validator_detail_"))
             }
 
+        self.assertEqual(self.mod.VALIDATOR_DETAIL_BUCKETS, load_collector().AI_VALIDATOR_DETAIL_BUCKETS)
         self.assertEqual(relevant(detailed_summary), relevant(fixed_summary))
+        self.assertIn("ai_recent_validator_detail_radio_parse_failed=1", fixed_summary)
+        self.assertIn("ai_recent_validator_detail_timeout=1", fixed_summary)
+        self.assertIn("ai_recent_validator_detail_other=1", fixed_summary)
+        self.assertIn("ai_recent_fail_timeout=1", fixed_summary)
+        self.assertIn("ai_recent_fail_invalid_output=3", fixed_summary)
+
+    def test_fixed_recent_failure_summary_rejects_validator_detail_overcount(self):
+        data = {
+            "status": "warn",
+            "workers": {},
+            "queues": {},
+            "ai": {
+                "recent_events": [],
+                "recent_events_omitted": True,
+                "recent_failure_summary": {
+                    "schema": 1,
+                    "sampled": 1,
+                    "causes": {"provider_server": 1},
+                    "components": {"radio_main": 1},
+                    "validator_details": {"radio_parse_failed": 1},
+                },
+            },
+            "improvement": {},
+        }
+        _, summary = self.mod.summarize(data)
+        self.assertIn("ai_recent_fail_sampled=0", summary)
+        self.assertIn("ai_recent_validator_detail_sampled=0", summary)
 
     def test_full_window_all_failed_attribution_fails_closed_on_mismatch(self):
         data = {

@@ -193,7 +193,7 @@ def _fixed_recent_failure_summary(ai):
         "schema", "sampled", "causes", "components",
         "rate_limit_backends", "rate_limit_backend_distinct_agents",
         "timeout_buckets", "timeout_exact_20s_origins",
-        "timeout_exact_20s_backends", "timeout_components",
+        "timeout_exact_20s_backends", "timeout_components", "validator_details",
     }
     if not set(value).issubset(allowed_keys):
         return None
@@ -207,7 +207,8 @@ def _fixed_recent_failure_summary(ai):
     timeout_buckets = _fixed_count_map(value.get("timeout_buckets", {}), TIMEOUT_BUCKETS)
     timeout_origins = _fixed_count_map(value.get("timeout_exact_20s_origins", {}), TIMEOUT_ORIGINS)
     timeout_backends = _fixed_count_map(value.get("timeout_exact_20s_backends", {}), BACKEND_FAMILIES)
-    if None in (causes, components, backends, distinct_agents, timeout_buckets, timeout_origins, timeout_backends):
+    validator_details = _fixed_count_map(value.get("validator_details", {}), VALIDATOR_DETAIL_BUCKETS)
+    if None in (causes, components, backends, distinct_agents, timeout_buckets, timeout_origins, timeout_backends, validator_details):
         return None
     nested_value = value.get("timeout_components", {})
     if not isinstance(nested_value, dict) or not set(nested_value).issubset(set(TIMEOUT_BUCKETS)):
@@ -228,6 +229,8 @@ def _fixed_recent_failure_summary(ai):
         return None
     if sum(timeout_backends.values()) != timeout_buckets["exact_20s"]:
         return None
+    if sum(validator_details.values()) > causes["invalid_output"]:
+        return None
     for family in BACKEND_FAMILIES:
         if distinct_agents[family] > backends[family]:
             return None
@@ -244,6 +247,7 @@ def _fixed_recent_failure_summary(ai):
         "timeout_origins": timeout_origins,
         "timeout_backends": timeout_backends,
         "timeout_components": timeout_components,
+        "validator_details": validator_details,
     }
 
 
@@ -504,6 +508,7 @@ def summarize(data):
             exact_20s_origin_counts.update(fixed_recent["timeout_origins"])
             exact_20s_backend_counts.update(fixed_recent["timeout_backends"])
             fixed_distinct_agent_counts = fixed_recent["distinct_agents"]
+            validator_detail_counts.update(fixed_recent["validator_details"])
             for bucket in TIMEOUT_BUCKETS:
                 for component in COMPONENTS:
                     timeout_component_counts[(bucket, component)] += fixed_recent["timeout_components"][bucket][component]
