@@ -734,6 +734,14 @@ class NethackRunStore:
                 assert meta is not None
                 meta["last_expedition"] = run["expedition"]
                 atomic_write_json(self.meta_path, meta)
+                # The broadcast sidebar action feed describes one expedition.
+                # Keep suspension/resume continuity, but do not let a newly
+                # born character inherit the previous expedition's tail.
+                # Display evidence is best effort and must never block a start.
+                try:
+                    (self.root / "action_log.txt").write_text("", encoding="utf-8")
+                except OSError:
+                    pass
             return dict(run)
 
     @staticmethod

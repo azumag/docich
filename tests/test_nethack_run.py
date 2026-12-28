@@ -82,6 +82,18 @@ class NethackRunStoreTest(unittest.TestCase):
         with self.xlogfile.open("a", encoding="utf-8") as stream:
             stream.write(line)
 
+    def test_new_expedition_resets_broadcast_action_log_but_resume_preserves_it(self):
+        log = self.root / "run" / "nethack" / "action_log.txt"
+        log.parent.mkdir(parents=True, exist_ok=True)
+        log.write_text("previous expedition\n", encoding="utf-8")
+        first = self.start()
+        self.assertEqual(log.read_text(encoding="utf-8"), "")
+
+        log.write_text("current expedition\n", encoding="utf-8")
+        resumed = self.start(current_is_nethack=True)
+        self.assertEqual(resumed["run_id"], first["run_id"])
+        self.assertEqual(log.read_text(encoding="utf-8"), "current expedition\n")
+
     def test_parse_xlog_preserves_value_after_first_equals(self):
         record = parse_xlog_line("name=docich\tdeath=killed by trap=a\tturns=12\n")
         self.assertEqual(record["name"], "docich")
