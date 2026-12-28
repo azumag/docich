@@ -341,6 +341,45 @@ def test_boulder_push_yields_when_pet_blocked_item_route_reaches_unvisited_floor
     assert agent.last_progress_decision.intent == "unblock_step"
 
 
+def converging_item_routes_frame() -> str:
+    grid = [list(" " * 80) for _ in range(18)]
+    grid[14][39] = "`"
+    grid[14][40] = "@"
+    grid[14][41] = ")"
+    grid[13][40] = ")"
+    # East branch: longer, but contains visited frontier-shaped corridor.
+    grid[14][42] = "."
+    grid[13][42] = "."
+    grid[12][42] = "."
+    # North branch: shorter route to the same unvisited converging floor.
+    grid[12][40] = "."
+    grid[12][41] = "."
+    # Enclose the north branch and convergence enough that the east branch is
+    # the frontier-preferred exploration choice.
+    grid[11][40] = "-"
+    grid[11][41] = "-"
+    grid[12][39] = "|"
+    grid[13][41] = "-"
+    return "\n".join([
+        "", *("".join(row) for row in grid),
+        "Dlvl:1 HP:16(16) Pw:2(2) AC:6 Xp:1",
+        "T:12 ",
+    ])
+
+
+def test_boulder_push_yields_when_converging_item_route_reaches_unvisited_floor():
+    agent = brain()
+    memory = agent.policy.explorer.memory.level(1)
+    for pos in (
+        (41, 14), (40, 13),
+        (42, 14), (42, 13), (42, 12), (40, 12),
+    ):
+        memory.visits[pos] = 1
+
+    assert act(agent, converging_item_routes_frame()) == ["l"]
+    assert agent.last_progress_decision.intent == "unblock_step"
+
+
 def test_boulder_push_resumes_after_a_blank_rock_item_dead_end_is_explored():
     agent = brain()
 

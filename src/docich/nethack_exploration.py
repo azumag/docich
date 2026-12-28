@@ -1106,37 +1106,37 @@ class NethackExplorer:
         if first_key is None or first_target is None:
             return None
 
-        def movable_path_details(pos: tuple[int, int]) -> tuple[bool, tuple[int, int] | None]:
-            cursor = pos
-            crosses_movable = False
-            path_first_target = None
-            while cursor != start:
-                if _glyph(obs, cursor) in movable_glyphs:
-                    crosses_movable = True
-                edge = parent.get(cursor)
-                if edge is None:
-                    return False, None
-                prev, _key = edge
-                if prev == start:
-                    path_first_target = cursor
-                cursor = prev
-            return crosses_movable, path_first_target
-
         protects_fresh_coverage = False
         if movable_glyphs:
-            for pos in parent:
+            # Re-scan forward from the chosen first step with the same direction
+            # set and movable obstacles as this plan. The original BFS parent is
+            # not enough at converging corridors: a tile can be reachable from
+            # the chosen branch even when its shortest parent uses another
+            # branch. Do not pass through the hero's tile, which would amount
+            # to switching to a different first step.
+            first_glyph = _glyph(obs, first_target)
+            queue = deque([(first_target, first_glyph in movable_glyphs)])
+            seen_states = {(first_target, first_glyph in movable_glyphs)}
+            while queue and not protects_fresh_coverage:
+                pos, crossed_movable = queue.popleft()
                 glyph = _glyph(obs, pos)
-                crosses_movable, path_first_target = movable_path_details(pos)
                 if (
-                    pos != start
+                    crossed_movable
                     and glyph not in movable_glyphs
                     and _passable(obs, pos, self.opened_doors)
                     and memory.visits.get(pos, 0) == 0
-                    and crosses_movable
-                    and path_first_target == first_target
                 ):
                     protects_fresh_coverage = True
                     break
+                for nxt, _key in self._neighbors(obs, pos, directions, movable_glyphs):
+                    if nxt == start:
+                        continue
+                    next_crossed = crossed_movable or _glyph(obs, nxt) in movable_glyphs
+                    state = (nxt, next_crossed)
+                    if state in seen_states:
+                        continue
+                    seen_states.add(state)
+                    queue.append((nxt, next_crossed))
 
         glyph = _glyph(obs, first_target)
         if not _passable(obs, first_target, self.opened_doors) and glyph not in movable_glyphs:
