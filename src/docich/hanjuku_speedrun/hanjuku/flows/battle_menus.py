@@ -3811,6 +3811,18 @@ def _note_egg_row_missing(screen, cur):
         else min(EGG_ROW_MISSING_READS, int(cur.get('egg_row_missing_reads') or 0) + 1))
 
 
+def _summon_egg_unavailability_confirmed(screen, cur, empty_egg):
+    if _white_egg_row_visible(screen):
+        cur.pop('summon_egg_row_missing_reads', None)
+        return False
+    if empty_egg or getattr(screen, 'disabled_item_box', False):
+        cur['summon_egg_row_missing_reads'] = EGG_ROW_MISSING_READS
+        return True
+    cur['summon_egg_row_missing_reads'] = min(
+        EGG_ROW_MISSING_READS, int(cur.get('summon_egg_row_missing_reads') or 0) + 1)
+    return int(cur.get('summon_egg_row_missing_reads') or 0) >= EGG_ROW_MISSING_READS
+
+
 def _safer_rescue_available(mem, cur):
     """A measured egg or carried card the battle could still spend.
 
@@ -5477,7 +5489,14 @@ def _defender_summon_egg_menu(screen, mem, battle):
     guard.update(exhausted=True, exhausted_reason='scroll_unread',
                  exhausted_tick=int(mem.get('tick') or 0))
     _record(mem, 'battle_okunote_summon_open_failed', **_battle_labels(battle),
-            observed_metric={**window, 'down_attempts': downs},
+            observed_metric={**window, 'down_attempts': downs,
+                             'visible': labels, 'cursor_y': screen.menu_cursor,
+                             'side': battle.get('side'), 'castle': battle.get('castle'),
+                             'context': battle.get('context'),
+                             'empty_egg': _screen_egg_empty(screen, mem, battle),
+                             'disabled_item_box': bool(getattr(screen, 'disabled_item_box', False)),
+                             'egg_row_visible': _white_egg_row_visible(screen),
+                             'summon_egg_row_missing_reads': battle.get('summon_egg_row_missing_reads')},
             reason='有界な下方スクロールでもおくのて行が表示されないため、未知の行を確定せず既存の応戦へ戻る')
     return None
 
@@ -6295,11 +6314,12 @@ def egg_battle_step(screen: Screen, mem):
         # after a later panel read resets egg_battle. The enemy general's
         # command menu returns above, so it never reaches here.
         battle['egg_summon_seen'] = True
-        if (not empty_egg and 'たまごをつかう' in (screen.text or '')
-                and not getattr(screen, 'disabled_item_box', False)):
+        if visible_egg_row:
             battle['egg_white_seen'] = True
             battle['egg_menu_unavailable_seen'] = False
             battle.pop('egg_row_missing_reads', None)
+            battle.pop('summon_egg_unavailable', None)
+            battle.pop('summon_egg_row_missing_reads', None)
         if melee_only:
             battle['egg_melee_only'] = True
     if not mem.get('egg_battle'):
@@ -6870,8 +6890,10 @@ def egg_battle_step(screen: Screen, mem):
         # The latch lets the summon preempt see the egg is gone once the
         # command menu replaces this panel.
         if (isinstance(mem.get('battle'), dict) and okunote_place_possible(mem, battle)
-                and len(enemy_rows) == 1 and not cards_left
+                and len(enemy_rows) == 1 and not cards_left and not visible_egg_row
                 and (empty_egg or 'たまごをつかう' not in screen.text)):
+            if not _summon_egg_unavailability_confirmed(screen, battle, empty_egg):
+                return [{'type': 'wait', 'ms': 50}]
             battle['summon_egg_unavailable'] = True
             opening = _defender_summon_egg_menu(screen, mem, battle)
             if opening is not None:

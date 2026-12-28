@@ -165,7 +165,9 @@ def egg_menu_screen(mem, *, egg_row=False, labels=None, cursor=176, ally_hp=40,
 def egg_fight_memory(**battle):
     mem = memory(chapter=5, enemy='ビシソワーズ', ally='ペコリーノ', ally_hp=40,
                  castle='ジュメルズ')
-    mem['battle'].update(egg_battle=True, **battle)
+    state = {'egg_battle': True, 'summon_egg_row_missing_reads': 1}
+    state.update(battle)
+    mem['battle'].update(state)
     mem['egg_battle'] = True
     return mem
 
@@ -189,6 +191,39 @@ def test_spent_egg_in_a_castle_defense_summon_fight_scrolls_down_never_b():
     assert scroll[-1]['observed_metric']['down_attempt'] == p.SUMMON_SCROLL_BATCH
     assert scroll[-1]['observed_metric']['batch'] == p.SUMMON_SCROLL_BATCH
     assert p._defender_summon_preempt(mem, cur)['resources_basis'] == 'summon_menu_egg_unavailable'
+
+
+def test_one_missing_egg_row_read_is_not_latched_yet():
+    mem = egg_fight_memory(summon_egg_row_missing_reads=0)
+    actions = p.egg_battle_step(egg_menu_screen(mem), mem)
+    assert actions == [{'type': 'wait', 'ms': 50}]
+    assert not mem['battle'].get('summon_egg_unavailable')
+    assert mem['battle']['summon_egg_row_missing_reads'] == 1
+    assert 'okunote_summon_preempt' not in mem['battle']
+
+
+def test_a_white_egg_row_releases_the_unavailable_latch():
+    mem = egg_fight_memory()
+    assert p.egg_battle_step(egg_menu_screen(mem), mem) == [p.pad('down')] * p.SUMMON_SCROLL_BATCH
+    assert mem['battle']['summon_egg_unavailable'] is True
+    p.egg_battle_step(egg_menu_screen(mem, egg_row=True), mem)
+    assert not mem['battle'].get('summon_egg_unavailable')
+    assert not mem['battle'].get('summon_egg_row_missing_reads')
+
+
+def test_an_active_sortie_picker_battle_is_not_a_defense_lottery():
+    from docich.hanjuku_speedrun.hanjuku.judgment import battle as judgment
+    order = {'step': 'S1', 'general': 'リースリング', 'source': 'アルマムーン',
+             'target': 'ボス', 'purpose': 'attack'}
+    mem = {'chapter': 7, 'tick': 20, 'captured': [],
+           'chart_plan': {'orders': [order]}, 'orders': {'S1': 'pending'},
+           'active': 'S1', 'order_context': {'S1': {'actual_general': 'リースリング'}},
+           'sortie_attempt': {'step': 'S1', 'target_seen': False}}
+    context = judgment._battle_context(mem, 'リースリング')
+    assert context['context'] == 'unclassified_location'
+    assert context['step'] == 'S1'
+    assert context['entry_evidence'] == 'active_sortie_picker'
+    assert not judgment.okunote_place_possible(mem, context)
 
 
 def test_a_batch_never_presses_past_the_scroll_limit():
@@ -239,7 +274,13 @@ def test_the_scroll_is_bounded_and_then_the_old_attack_resumes():
     # The whole reach is two observations (2 + 2), not four single downs.
     scroll = [r for r in mem['_records'] if r['decision'] == 'battle_okunote_summon_scroll']
     assert len(scroll) * p.SUMMON_SCROLL_BATCH == p.DEFENDER_SUMMON_SCROLL_LIMIT
-    assert any(r['decision'] == 'battle_okunote_summon_open_failed' for r in mem['_records'])
+    failed = [r for r in mem['_records'] if r['decision'] == 'battle_okunote_summon_open_failed']
+    assert failed
+    metric = failed[-1]['observed_metric']
+    for key in ('visible', 'cursor_y', 'side', 'castle', 'context',
+                'empty_egg', 'disabled_item_box', 'egg_row_visible',
+                'summon_egg_row_missing_reads'):
+        assert key in metric
     # Exhausted: the old attack path runs and never sends B on this box.
     actions = p.egg_battle_step(egg_menu_screen(mem, ally_hp=50), mem)
     assert actions == [p.pad('a')]
