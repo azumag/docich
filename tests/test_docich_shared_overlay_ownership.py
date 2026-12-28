@@ -23,8 +23,6 @@ NEW_MODULES = [
     "shared_overlay.mjs",
     "shared_overlay_server.mjs",
     "direct_overlay.mjs",
-    "direct_broadcast_overlay_legacy.mjs",
-    "broadcast_state_loader.mjs",
     "twica_overlay_proxy.mjs",
     "twica_legacy_owner.mjs",
 ]
@@ -37,6 +35,10 @@ class SharedOverlayOwnershipTest(unittest.TestCase):
             self.assertNotIn("games/soviet_now", source, name)
             self.assertNotIn("from '../games", source, name)
             self.assertNotIn("soviet_now/", source, name)
+
+    def test_legacy_state_builder_and_transitional_loader_are_removed(self):
+        self.assertFalse((OVERLAYS / "direct_broadcast_overlay_legacy.mjs").exists())
+        self.assertFalse((OVERLAYS / "broadcast_state_loader.mjs").exists())
 
     def test_modules_load_and_serve_without_soviet_now(self):
         if shutil.which("node") is None:

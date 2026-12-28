@@ -7,10 +7,8 @@ import path from 'node:path';
 const server = await import(pathToFileURLLocal('shared_overlay_server.mjs'));
 const entry = await import(pathToFileURLLocal('shared_overlay.mjs'));
 const direct = await import(pathToFileURLLocal('direct_overlay.mjs'));
-const loader = await import(pathToFileURLLocal('broadcast_state_loader.mjs'));
 const twicaProxy = await import(pathToFileURLLocal('twica_overlay_proxy.mjs'));
 const twicaOwner = await import(pathToFileURLLocal('twica_legacy_owner.mjs'));
-const legacyState = await import(pathToFileURLLocal('direct_broadcast_overlay_legacy.mjs'));
 const canonicalState = await import(pathToFileURLLocal('direct_broadcast_overlay_state.mjs'));
 
 function pathToFileURLLocal(name) {
@@ -39,7 +37,7 @@ function tmpEnv(extra = {}) {
 }
 
 test('modules load without any soviet_now dependency', () => {
-  for (const mod of [server, entry, direct, loader, twicaProxy, twicaOwner]) {
+  for (const mod of [server, entry, direct, twicaProxy, twicaOwner]) {
     assert.ok(mod && typeof mod === 'object');
   }
   assert.equal(typeof server.loadSharedOverlayConfig, 'function');
@@ -75,11 +73,12 @@ test('broadcast template resolves to the docich canonical html', () => {
   assert.ok(fs.existsSync(sidebar.htmlFile), sidebar.htmlFile);
 });
 
-test('broadcast state loader prefers the canonical docich builder', async () => {
-  const build = await loader.loadBroadcastStateBuilder();
-  const state = build({ sources: {} }, 0);
+test('canonical broadcast state exposes the docich-only state shape', () => {
+  const state = canonicalState.buildDirectBroadcastOverlayState({ sources: {} }, 0);
   assert.equal(state.version, canonicalState.DIRECT_BROADCAST_VERSION);
-  assert.equal(typeof legacyState.buildDirectBroadcastOverlayState, 'function');
+  assert.equal(Object.hasOwn(state, 'nextCorner'), true);
+  assert.equal(Object.hasOwn(state, 'speedrunTimer'), true);
+  assert.equal(Object.hasOwn(state, 'yieldPip'), true);
 });
 
 test('HTTP surface serves healthz, state and blank root on loopback', async () => {
@@ -103,6 +102,8 @@ test('HTTP surface serves healthz, state and blank root on loopback', async () =
     assert.equal(state.status, 200);
     const stateBody = await state.json();
     assert.equal(stateBody.version, 1);
+    assert.equal(Object.hasOwn(stateBody, 'nextCorner'), true);
+    assert.equal(Object.hasOwn(stateBody, 'speedrunTimer'), true);
     assert.ok(stateBody.feeds && stateBody.notifications);
     const root = await fetch(`${base}/`);
     assert.equal(root.status, 200);
