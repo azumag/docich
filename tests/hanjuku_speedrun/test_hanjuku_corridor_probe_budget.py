@@ -515,3 +515,45 @@ def test_a_step_id_does_not_collide_after_the_plan_is_replaced():
     mem['plan'] = {'orders': {}}
     mem['world']['launched_orders'] = {f'I:c9:{C}>{D}:45': {'general': 'リーキ'}}
     assert corridor._step(mem, C, D) == f'I:c9:{C}>{D}:46'
+
+
+def test_no_probe_target_is_not_budget_exhaustion():
+    """g1906 ch9 11:01: no missing general and no spent probe is not exhaustion."""
+    mem = memory([A], [])
+    assert orders(mem) == []
+    assert not decided(mem, 'corridor_probe_exhausted')
+
+
+def test_a_missing_general_with_budget_left_is_not_budget_exhaustion():
+    mem = memory([A], [],
+                 country_general_count={'count': 3, 'scope': [9, '23-5']})
+    mem['garrison'][A] = [corridor.NAME, 'リーキ']
+    mem['world']['garrison'][A] = [corridor.NAME, 'リーキ']
+    assert orders(mem) == []
+    assert not decided(mem, 'corridor_probe_exhausted')
+
+
+def test_exhaustion_requires_the_spent_budget_and_a_missing_general():
+    mem = memory([A], [],
+                 country_general_count={'count': 3, 'scope': [9, '23-5']})
+    mem['garrison'][A] = [corridor.NAME, 'リーキ']
+    mem['world']['garrison'][A] = [corridor.NAME, 'リーキ']
+    mem['world']['garrison_fresh'] = {
+        A: {'month': '23-5', 'tick': mem['tick'], 'roster': [corridor.NAME, 'リーキ']},
+    }
+    mem[corridor.PROBE] = {'month': '23-5', 'count': corridor.PROBE_BUDGET,
+                           'tick': mem['tick'],
+                           'seen_names': [corridor.NAME, 'リーキ']}
+    assert orders(mem) == []
+    assert len(decided(mem, 'corridor_probe_exhausted')) == 1
+    assert orders(mem) == []
+    assert len(decided(mem, 'corridor_probe_exhausted')) == 1
+
+
+def test_an_arrival_receipt_does_not_rearm_the_exhaustion_record():
+    mem = memory([A], [])
+    mem[corridor.PROBE] = {'month': '23-5', 'count': corridor.PROBE_BUDGET,
+                           'tick': mem['tick'], 'seen_names': ['リーキ'],
+                           'exhausted': True}
+    corridor._probe_spend(mem, 'roster_probe_due', budgeted=False)
+    assert mem[corridor.PROBE]['exhausted'] is True
