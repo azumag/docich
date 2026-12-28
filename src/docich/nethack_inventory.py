@@ -151,6 +151,11 @@ def _visible_item(letter: str, description: str) -> VisibleInventoryItem | None:
     )
 
 
+def has_visible_inventory_overlay(text: str) -> bool:
+    """True when tty inventory furniture is visibly overlaid beside the map."""
+    return _overlay_menu_column(text.splitlines()) is not None
+
+
 def parse_visible_inventory(text: str) -> tuple[VisibleInventoryItem, ...]:
     """Return only entries which visibly carry an inventory letter.
 

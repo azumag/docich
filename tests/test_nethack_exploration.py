@@ -11,6 +11,7 @@ from docich.nethack_exploration import (
     PASSABLE,
 )
 from docich.nethack_observation import normalize_tty
+from docich.nethack_progress import NethackProgressResolver
 from docich.nethack_policy import (
     NethackLayeredPolicy,
     PolicyDecision,
@@ -25,17 +26,21 @@ from docich.nethack_policy import (
 )
 
 
-def obs(map_rows: tuple[str, str], *, hp="10(10)", condition=""):
+def obs_rows(map_rows: tuple[str, ...], *, hp="10(10)", condition="", turn=12):
     text = (
         "msg\n"
-        f"{map_rows[0]}\n"
-        f"{map_rows[1]}\n"
-        f"Dlvl:2 HP:{hp} Pw:4(4) AC:5 Exp:2\n"
-        f"T:12 {condition}\n"
+        + "\n".join(map_rows)
+        + "\n"
+        + f"Dlvl:2 HP:{hp} Pw:4(4) AC:5 Exp:2\n"
+        + f"T:{turn} {condition}\n"
     )
     # Real NetHack TTY uses 80 columns. Keep the status line intact here;
     # shrinking cols for a compact map would truncate HP/condition evidence.
-    return normalize_tty(text, cols=80, rows=5)
+    return normalize_tty(text, cols=80, rows=len(map_rows) + 3)
+
+
+def obs(map_rows: tuple[str, str], *, hp="10(10)", condition="", turn=12):
+    return obs_rows(map_rows, hp=hp, condition=condition, turn=turn)
 
 
 class TestNethackExplorer(unittest.TestCase):
@@ -158,6 +163,22 @@ class TestNethackExplorer(unittest.TestCase):
         assert strict_step is not None
         self.assertEqual(strict_step.key, "h")
 
+    def test_policy_uses_a_floor_item_route_when_it_protects_fresh_coverage(self) -> None:
+        # Harness review-candidate-b oscillated west/east at a corridor item:
+        # the strict graph always had the backward tile, so the existing
+        # last-resort unblock path never activated even though the explorer
+        # already knows how to compare item-crossing routes safely.
+        observation = obs(("#@)#      ", "           "))
+        policy = NethackLayeredPolicy()
+        depth = observation.vitals.dungeon_level
+        assert depth is not None
+        policy.explorer.memory.level(depth).visits[(0, 0)] = 4
+
+        decision = policy.decide(observation)
+
+        self.assertEqual(decision.intent, "unblock_step")
+        self.assertEqual([action.text for action in decision.actions], ["l"])
+
     def test_floor_item_route_is_used_when_it_protects_fresh_coverage(self) -> None:
         observation = obs(("#@)..      ", "            "))
         explorer = NethackExplorer()
@@ -177,6 +198,121 @@ class TestNethackExplorer(unittest.TestCase):
         self.assertIsNotNone(strict_step)
         assert strict_step is not None
         self.assertEqual(strict_step.key, "h")
+
+    def test_exploration_does_not_immediately_reverse_when_forward_exists(self) -> None:
+        # Harness baselines spent 26-34% of movement keys in exact two-step
+        # backtracks. The corridor shape alone cannot distinguish "the way
+        # ahead was already visited" from "the tile I just came from is the
+        # better target", so least-visited tie-breaking kept undoing the last
+        # swap/step instead of crossing the corridor.
+        explorer = NethackExplorer()
+        before = obs((".@...      ", "           "))
+        explorer.plan_step(before)
+        depth = before.vitals.dungeon_level
+        assert depth is not None
+        memory = explorer.memory.level(depth)
+        # Simulate the step east having been taken, then make the forward
+        # tile more heavily visited than the backward tile. Pure visit-ordering
+        # chooses the immediate reversal; the anti-backtrack tie-break must not.
+        memory.visits[(3, 0)] = 5
+        row = list(".....      ")
+        row[1] = "."
+        row[2] = "@"
+        current = obs(("".join(row), "           "))
+        step = explorer.plan_step(current)
+        self.assertIsNotNone(step)
+        assert step is not None
+        self.assertEqual(step.key, "l")
+
+    def test_backtrack_bias_expires_after_a_nonmovement_turn(self) -> None:
+        explorer = NethackExplorer()
+        explorer.plan_step(obs((".@...      ", "           ")))
+        row = list(".....      ")
+        row[1] = "."
+        row[2] = "@"
+        current = obs(("".join(row), "           "))
+        depth = current.vitals.dungeon_level
+        assert depth is not None
+        memory = explorer.memory.level(depth)
+        memory.visits[(3, 0)] = 5
+        explorer.plan_step(current)
+        # A melee round, search, rest or prompt can consume turns without
+        # moving. The one-step backtrack bias must not become a permanent
+        # repulsion from the tile behind the hero.
+        explorer._travel_target = None
+        later = obs(("".join(row), "           "), turn=13)
+        step = explorer.plan_step(later)
+        self.assertIsNotNone(step)
+        assert step is not None
+        self.assertEqual(step.key, "h")
+
+    def test_retained_target_uses_a_short_reverse_route_instead_of_a_long_loop(self) -> None:
+        # Devin review on #8724: after stepping east onto food in a ring
+        # corridor, the retained destination can be two steps back west while
+        # the non-reverse route around the ring is eleven steps. The bounded
+        # anti-backtrack bias must not convert target persistence into a large
+        # detour.
+        current = obs_rows((
+            "##@##      ",
+            "#   #      ",
+            "#   #      ",
+            "#####      ",
+        ), turn=20)
+        explorer = NethackExplorer()
+        depth = current.vitals.dungeon_level
+        assert depth is not None
+        memory = explorer.memory.level(depth)
+        memory.last_move_key = "l"
+        memory.last_move_turn = 20
+        explorer._travel_target = (depth, (1, 0))
+
+        step = explorer.plan_step(current)
+
+        self.assertIsNotNone(step)
+        assert step is not None
+        self.assertEqual(step.destination, (1, 0))
+        self.assertEqual(step.key, "h")
+
+    def test_progress_observation_ages_movement_even_when_exploration_is_paused(self) -> None:
+        # The base policy does not call the explorer while confusion/rest
+        # handling holds the hero. If the movement edge is only inferred by
+        # the next exploration call, a several-turn-old step is mislabeled as
+        # "just now" and the reverse direction stays suppressed.
+        explorer = NethackExplorer()
+        resolver = NethackProgressResolver()
+        before = obs((".@...      ", "           "), turn=9)
+        explorer.plan_step(before)
+        moved_rows = ("..@..      ", "           ")
+        moved = obs(moved_rows, turn=10, condition="Conf")
+        resolver.observe(moved, explorer)
+        waiting = obs(moved_rows, turn=11, condition="Conf")
+        resolver.observe(waiting, explorer)
+
+        depth = before.vitals.dungeon_level
+        assert depth is not None
+        memory = explorer.memory.level(depth)
+        memory.visits[(3, 0)] = 5
+        explorer._travel_target = None
+        recovered = obs(moved_rows, turn=12)
+
+        step = explorer.plan_step(recovered)
+
+        self.assertIsNotNone(step)
+        assert step is not None
+        self.assertEqual(step.key, "h")
+
+    def test_exploration_may_reverse_when_it_is_the_only_route(self) -> None:
+        explorer = NethackExplorer()
+        before = obs(("...        ", "           "))
+        explorer.plan_step(before)
+        row = list("...        ")
+        row[1] = "."
+        row[2] = "@"
+        current = obs(("".join(row), "           "))
+        step = explorer.plan_step(current)
+        self.assertIsNotNone(step)
+        assert step is not None
+        self.assertEqual(step.key, "h")
 
     def test_visit_memory_changes_tie_breaking(self) -> None:
         explorer = NethackExplorer()

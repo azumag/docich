@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from typing import Callable, Literal
 
 from .actions import Action
-from .nethack_exploration import DOMESTIC_PET_GLYPHS, MOVE_KEYS, NethackExplorer, visible_safe_step
+from .nethack_exploration import DOMESTIC_PET_GLYPHS, ITEM_GLYPHS, MOVE_KEYS, NethackExplorer, visible_safe_step
 from .nethack_observation import NethackObservation
 
 
@@ -32,6 +32,7 @@ class PolicyDecision:
     reason: str
     actions: tuple[Action, ...] = ()
     requires_llm: bool = False
+    protects_fresh_coverage: bool = False
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -383,13 +384,18 @@ class NethackLayeredPolicy:
                 reason="adjacent creature glyph is visible but hostility is unknown",
             )
 
-        # Domestic pets are movable routing exceptions: strict pet-free routes
-        # stay preferred, but a corridor whose only forward path the pet sits
-        # in is a real route -- one ordinary bump displaces the pet. Without
-        # this the explorer reverse-pathed away while the contact layer bumped
-        # the pet forward, locking validation val6-b into an 85-swap corridor
-        # oscillation.
-        step = self.explorer.plan_step(obs, movable_glyphs=DOMESTIC_PET_GLYPHS)
+        # Domestic pets and floor items are movable routing exceptions:
+        # strict terrain-only routes stay preferred, but a corridor whose
+        # forward path they block is still a real route. One ordinary bump
+        # displaces a pet, and stepping onto a visible item tile is safe even
+        # when autopickup refuses the object. Without the pet exception the
+        # explorer reverse-pathed away while the contact layer bumped the pet
+        # forward, locking validation val6-b into an 85-swap corridor
+        # oscillation; without the item exception a dropped weapon/armor piece
+        # can re-arm the same two-tile loop because the backward strict route
+        # always exists (review-candidate-b, 2026-12-29).
+        route_exceptions = DOMESTIC_PET_GLYPHS | ITEM_GLYPHS
+        step = self.explorer.plan_step(obs, movable_glyphs=route_exceptions)
         if step is not None:
             if step.target_glyph in DOMESTIC_PET_GLYPHS:
                 # The exploration route passes through a pet: the first step
@@ -404,6 +410,17 @@ class NethackLayeredPolicy:
                         f"visible target {step.target} glyph={step.target_glyph!r}"
                     ),
                     actions=(Action(type="text", text=step.key),),
+                )
+            if step.target_glyph in ITEM_GLYPHS:
+                return PolicyDecision(
+                    layer="midlevel",
+                    intent="unblock_step",
+                    reason=(
+                        "cross the visible floor item on the freshest exploration route; "
+                        f"visible target {step.target} glyph={step.target_glyph!r}"
+                    ),
+                    actions=(Action(type="text", text=step.key),),
+                    protects_fresh_coverage=step.protects_fresh_coverage,
                 )
             return PolicyDecision(
                 layer="midlevel",
