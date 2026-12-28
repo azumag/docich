@@ -26,6 +26,22 @@ def test_the_castle_where_a_march_stopped_is_read_while_others_march():
     assert rta_chart._arrival_probe({**mem, 'arrival_probe_tick': {'カルーン': 890}}, {home, *owned}) is None
 
 
+def test_a_boss_wave_names_the_same_weak_general_the_list_will_send():
+    """a0004-g1906 ch6 103min: the plan named strong generals the list then replaced."""
+    mem = memory(chapter=6)
+    names = ['アルファルファ', 'キッシュ', 'ヴィーナス', 'デュオニソス']
+    planned = []
+    used = set()
+    for _ in names:
+        general = rta_chart._pick(mem, rta_chart.ANY, names, used, 'ボス')
+        planned.append(general)
+        used.add(general)
+    assert planned == ['キッシュ', 'アルファルファ', 'デュオニソス', 'ヴィーナス']
+
+    castle = 'トウトウ'
+    assert rta_chart._pick(mem, rta_chart.ANY, names, set(), castle) == 'ヴィーナス'
+
+
 def test_a_chapter_five_urgent_arrival_receipt_precedes_the_chart_boss_wave(monkeypatch):
     """g1906 2026-12-28: chart boss sends hid the move's only arrival receipt."""
     monkeypatch.setattr(rta_chart.chart_adjust, 'startable', lambda order, request: None)
