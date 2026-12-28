@@ -5,6 +5,8 @@ presentation is an owned docich artifact rather than a generated game asset.
 """
 from pathlib import Path
 import re
+import shutil
+import subprocess
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -31,6 +33,19 @@ class BroadcastTemplateOwnershipTest(unittest.TestCase):
         ):
             with self.subTest(marker=marker):
                 self.assertIn(marker, html)
+
+    def test_behavioral_overlay_contract_node_suite(self):
+        if shutil.which("node") is None:
+            self.skipTest("Node.js not installed")
+        run = subprocess.run(
+            ["node", "--test", str(ROOT / "tests" / "test_direct_broadcast_overlay_template.mjs")],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            timeout=20,
+            check=False,
+        )
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
 
     def test_nethack_feed_panel_is_bounded_and_game_scoped(self):
         # The NetHack corner must not leave stale Soren dashboards visible.
