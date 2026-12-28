@@ -116,7 +116,7 @@ class WorkerStateSummaryTests(unittest.TestCase):
     def test_known_auxiliaries_emit_fixed_categories_without_names(self):
         data = {
             "workers": {
-                "unregistered": ["soren_loop.manual", "explore", "explore_bridge"],
+                "unregistered": ["soren_loop.manual", "explore", "explore_bridge", "main_audio_route_watchdog"],
                 "details": {
                     "soren_loop.manual": {
                         "alive": False,
@@ -133,6 +133,11 @@ class WorkerStateSummaryTests(unittest.TestCase):
                         "stale_pid_file": False,
                         "paused": False,
                     },
+                    "main_audio_route_watchdog": {
+                        "alive": True,
+                        "stale_pid_file": False,
+                        "paused": False,
+                    },
                 },
             }
         }
@@ -140,9 +145,11 @@ class WorkerStateSummaryTests(unittest.TestCase):
         self.assertIn("unregistered_stale_category_manual_loop=1", summary)
         self.assertIn("unregistered_alive_category_exploration=1", summary)
         self.assertIn("unregistered_alive_category_exploration_bridge=1", summary)
+        self.assertIn("unregistered_alive_category_audio_route=1", summary)
         self.assertIn("unregistered_alive_category_other=0", summary)
         self.assertNotIn("soren_loop.manual", summary)
         self.assertNotIn("explore_bridge", summary)
+        self.assertNotIn("main_audio_route_watchdog", summary)
 
     def test_malformed_dynamic_values_fail_closed_to_zero(self):
         data = {
