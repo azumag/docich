@@ -241,7 +241,9 @@ _ATTACK_VERBS = r"(?:hits|bites|stings|slashes|claws|kicks|butts|strikes|touches
 _HOSTILE_ATTACK_RE = re.compile(
     r"\bThe ([A-Za-z][A-Za-z -]*?) " + _ATTACK_VERBS + r"!"
 )
-_INVISIBLE_ATTACK_RE = re.compile(r"\bIt " + _ATTACK_VERBS + r"!")
+_INVISIBLE_ATTACK_RE = re.compile(
+    r"\bIt (?:misses|hits|bites|stings|slashes|claws|kicks|butts|strikes|touches|gores|scratches|pierces)!"
+)
 _HOSTILE_SPECIES_GLYPHS = {
     "jackal": "d",
     "fox": "d",

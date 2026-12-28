@@ -2332,14 +2332,15 @@ def test_hostile_pet_shaped_glyph_engages_after_visible_attack_evidence():
     assert agent.last_progress_decision.intent == "bump_creature"
 
 
-def test_invisible_attacker_is_engaged_after_visible_attack_evidence():
+@pytest.mark.parametrize("message", ["It hits!", "It misses!"])
+def test_invisible_attacker_is_engaged_after_visible_attack_evidence(message):
     # Final harness 977166b run m: adjacent "I" markers hit the hero for
     # dozens of turns while the resolver treated them as unreviewed glyphs,
     # waited at full HP, then prayed at 3 HP and died to an invisible goblin.
-    # "It hits!" is visible evidence that the unseen creature is hostile; the
-    # ordinary bump remains NetHack's reviewed peaceful-confirmation surface.
+    # A capital-It hit or miss is visible evidence that the unseen creature is
+    # hostile; the ordinary bump remains NetHack's reviewed peaceful surface.
     agent = brain()
-    text = frame({"l": "I"}, message="It hits!")
+    text = frame({"l": "I"}, message=message)
     assert act_after_noitem_probe(agent, text) == ["l"]
     assert agent.last_progress_decision.intent == "bump_creature"
 
