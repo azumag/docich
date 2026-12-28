@@ -31,6 +31,34 @@ def load_collector():
     return module
 
 
+def test_direct_overlay_implementation_projects_only_fixed_owner(tmp_path):
+    module = load_collector()
+    state = tmp_path / "tmp" / "state"
+    state.mkdir(parents=True)
+    now = 1_800_000_000
+    (state / "direct_overlay_implementation_source.json").write_text(
+        json.dumps({"schema_version": 1, "source": "docich", "recorded_at": now - 10}),
+        encoding="utf-8",
+    )
+    assert module._collect_direct_overlay_implementation(tmp_path, now) == {
+        "status": "ok", "source": "docich", "age_sec": 10,
+    }
+    assert "direct_overlay_implementation" in module._HARD_KEEP
+
+
+def test_direct_overlay_implementation_rejects_free_text_and_missing_record(tmp_path):
+    module = load_collector()
+    now = 1_800_000_000
+    assert module._collect_direct_overlay_implementation(tmp_path, now) == {"status": "missing"}
+    state = tmp_path / "tmp" / "state"
+    state.mkdir(parents=True)
+    (state / "direct_overlay_implementation_source.json").write_text(
+        json.dumps({"schema_version": 1, "source": "../secret", "recorded_at": now}),
+        encoding="utf-8",
+    )
+    assert module._collect_direct_overlay_implementation(tmp_path, now) == {"status": "invalid"}
+
+
 def test_soren_landing_residuals_projects_only_fixed_numeric_stats(tmp_path):
     module = load_collector()
     (tmp_path / "game_history").mkdir()
