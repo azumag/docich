@@ -264,6 +264,36 @@ class AiGenerateShellTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.splitlines(), ["base=good:2", "policy=good:2", "budget=good:2"])
 
+    def test_generate_list_mktemp_fallback_does_not_validate_failed_dispatch(self):
+        result = self.run_bash(
+            r"""
+            set -u
+            log() {{ :; }}
+            source '{helper}'
+            mkdir -p '{tmp}/bin'
+            cat >'{tmp}/bin/mktemp' <<'EOF'
+            #!/bin/sh
+            case "$1" in /tmp/ai_dispatch_validation*) exit 1 ;; esac
+            exec /usr/bin/mktemp "$@"
+            EOF
+            chmod +x '{tmp}/bin/mktemp'
+            printf 'prompt\n' >'{tmp}/prompt'
+            validator() {{ printf 'x\n' >>'{tmp}/count'; [ "$1" = good ]; }}
+            _ai_call_codex() {{ printf 'bad'; return 1; }}
+            export PATH='{tmp}/bin':"$PATH"
+            export AI_GENERATION_QUEUE_ENABLED=0 AI_STATS_DIR='{tmp}/stats' AI_BACKOFF_DIR='{tmp}/backoff'
+            export AI_FAIL_STREAK_DIR='{tmp}/streak' AI_FAILURE_BACKOFF_DIR='{tmp}/failure'
+            export AI_FAMILY_BACKOFF_DIR='{tmp}/family' ELOOP_LIB_DIR='{tmp}'
+            mkdir -p "$AI_STATS_DIR" "$AI_BACKOFF_DIR" "$AI_FAIL_STREAK_DIR" "$AI_FAILURE_BACKOFF_DIR" "$AI_FAMILY_BACKOFF_DIR"
+            : >'{tmp}/count'
+            out=$(ai_generate_list TEST '{tmp}/prompt' 'codex:bad' '' validator)
+            rc=$?
+            printf 'rc=%s:count=%s:out=%s\n' "$rc" "$(wc -l <'{tmp}/count')" "$out"
+            """
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "rc=1:count=0:out=")
+
 
 if __name__ == "__main__":
     unittest.main()
