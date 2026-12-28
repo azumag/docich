@@ -354,6 +354,23 @@ def test_visual_proof_expires_with_age_or_marker_motion():
     assert not p._target_visual_proof_matches(mem, order, target_map())
 
 
+def test_align_correction_keeps_and_tracks_the_visual_proof():
+    """docich#8736 item2: 屋根合わせの微調整で proof が破棄されない。"""
+    mem = memory(); confirm(mem)
+    order = next(o for o in chart.orders(1) if o['step'] == STEP)
+    attempt = _flow(mem)['sortie_attempt']
+    proof = {'step': STEP, 'target': TARGET, 'tick': mem['tick'], 'marker': [50, 50]}
+    attempt['target_visual_proof'] = dict(proof)
+    moved = Screen([], None, '', kind='map_target', marker=(54, 50))
+    p._target_deploy_input(moved, mem, order, [p.pad('up')], 'align', keep_proof=True)
+    # マーカーは微調整後のカーソルへ追従し、proof は有効なまま。
+    assert attempt['target_visual_proof']['marker'] == [54, 50]
+    assert p._target_visual_proof_matches(mem, order, moved)
+    # ナビ移動 (keep_proof なし) は従来どおり破棄する。
+    p._target_deploy_input(target_map(), mem, order, [p.pad('up')], 'nav')
+    assert 'target_visual_proof' not in attempt
+
+
 def test_unverified_target_and_marker_movement_invalidate_visual_proof():
     mem = memory(); confirm(mem)
     order = next(o for o in chart.orders(1) if o['step'] == STEP)
