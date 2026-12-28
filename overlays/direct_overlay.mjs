@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
-import { DIRECT_BROADCAST_STATE_ROUTE } from './direct_broadcast_overlay_legacy.mjs';
+import { DIRECT_BROADCAST_STATE_ROUTE } from './direct_broadcast_overlay_state.mjs';
 import { rewriteTwicaOverlayUrl } from './twica_overlay_proxy.mjs';
 import { installTwicaLegacyOwner } from './twica_legacy_owner.mjs';
 
