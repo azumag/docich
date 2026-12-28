@@ -616,6 +616,7 @@ def test_an_overdue_census_outranks_launch_probe_verification_but_not_a_live_pic
         _plan_region(mem)['orders'] = {'S1': 'launched_unconfirmed'}
         if active:
             _plan_region(mem)['active'] = 'S1'
+            _plan_region(mem)['orders']['S1'] = 'pending'
         _flow(mem)['launch_probe'] = {
             'S1': {'general': 'ココット', 'source': 'アルマムーン',
                    'target': 'ジョンリギ', 'tick': 1163,
@@ -644,6 +645,12 @@ def test_an_overdue_census_outranks_launch_probe_verification_but_not_a_live_pic
     census_flow.wait_step(map_screen(), prelaunch)
     waits = [r for r in prelaunch['_records'] if r['decision'] == 'card_census_wait']
     assert waits and waits[0]['observed_metric']['blockers'] == ['sortie_launch_pending']
+
+    # A terminal order cannot still own the picker merely because its active
+    # marker was left behind; that residue must not stop the overdue read.
+    terminal_active = launch_mem('1-4', active=True)
+    _plan_region(terminal_active)['orders']['S1'] = 'launched_unconfirmed'
+    assert census_flow.start_step(map_screen(), terminal_active) == [pad('x')]
 
 
 def test_the_due_census_runs_before_boss_pursuit_registration_and_house(monkeypatch):

@@ -150,11 +150,13 @@ def _launch_precommit_active(mem, step):
     """The latch still owns pre-launch picker/menu input for ``step``."""
     if not step:
         return False
+    from docich.hanjuku_speedrun.hanjuku.strategy.orders import LAUNCH_PRIORITY_TERMINAL
     flow_state = _flow(mem)
     plan = _plan_region(mem)
+    status = (plan.get('orders') or {}).get(step)
     attempt = flow_state.get('sortie_attempt') or {}
     departure = flow_state.get('departure_request') or {}
-    return bool(plan.get('active') == step
+    return bool((plan.get('active') == step and status not in LAUNCH_PRIORITY_TERMINAL)
                 or (attempt.get('step') == step and not attempt.get('interrupted'))
                 or departure.get('step') == step)
 
