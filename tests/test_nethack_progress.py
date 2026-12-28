@@ -2332,6 +2332,21 @@ def test_hostile_pet_shaped_glyph_engages_after_visible_attack_evidence():
     assert agent.last_progress_decision.intent == "bump_creature"
 
 
+def test_jackal_evidence_does_not_condemn_the_pet_dog_elsewhere():
+    # Post-combat harness runs r/s/u spent dozens of turns bumping the hero's
+    # own little dog: one jackal attack marked every `d` on the level hostile,
+    # even though the glyph is shared by jackals, foxes, and pet dogs. Positional
+    # evidence may justify the attacker, but it must not make a pet elsewhere
+    # preempt an ordinary safe step.
+    agent = brain()
+    hostile = frame({"k": "d", "n": "#"}, message="The jackal bites!", turn=20)
+    assert act_after_noitem_probe(agent, hostile) == ["k"]
+
+    pet = frame({"l": "d", "h": "."}, turn=21)
+    assert act_after_noitem_probe(agent, pet) == ["h"]
+    assert agent.last_progress_decision.intent == "retreat_step"
+
+
 @pytest.mark.parametrize("message", ["It hits!", "It misses!"])
 def test_invisible_attacker_is_engaged_after_visible_attack_evidence(message):
     # Final harness 977166b run m: adjacent "I" markers hit the hero for
