@@ -2332,6 +2332,16 @@ def test_hostile_pet_shaped_glyph_engages_after_visible_attack_evidence():
     assert agent.last_progress_decision.intent == "bump_creature"
 
 
+def test_hostile_pet_shaped_glyph_engages_after_visible_attack_miss():
+    # Harness x saw repeated "The jackal misses!" evidence. A miss is still an
+    # attack: treating the glyph as an ordinary pet-shaped obstacle leaves the
+    # hero retreating from a hostile jackal whenever another route exists.
+    agent = brain()
+    text = frame({"k": "d", "h": "."}, message="The jackal misses!")
+    assert act_after_noitem_probe(agent, text) == ["k"]
+    assert agent.last_progress_decision.intent == "bump_creature"
+
+
 def test_jackal_evidence_does_not_condemn_the_pet_dog_elsewhere():
     # Post-combat harness runs r/s/u spent dozens of turns bumping the hero's
     # own little dog: one jackal attack marked every `d` on the level hostile,

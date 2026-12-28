@@ -237,7 +237,7 @@ RANGED_TARGET_GLYPHS = frozenset({
     "t", "w", "x", "y", "z", "F",
 })
 
-_ATTACK_VERBS = r"(?:hits|bites|stings|slashes|claws|kicks|butts|strikes|touches|gores|scratches|pierces)"
+_ATTACK_VERBS = r"(?:misses|hits|bites|stings|slashes|claws|kicks|butts|strikes|touches|gores|scratches|pierces)"
 _HOSTILE_ATTACK_RE = re.compile(
     r"\bThe ([A-Za-z][A-Za-z -]*?) " + _ATTACK_VERBS + r"!"
 )
