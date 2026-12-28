@@ -159,7 +159,10 @@ def test_the_third_rejump_abandons_the_order_for_the_month():
 
 
 def _goal_y_cursor(goal):
-    offset = chart.Y_JUMP_OFFSET[1]
+    # 実データ経路 (world_map_step の survey 保存) と同じ WORLD_MAP_OFFSET で
+    # fixture を作る。Y_JUMP_OFFSET だと本番と違う基準で合格してしまう
+    # (docich#8736 item1)。
+    offset = chart.WORLD_MAP_OFFSET[1]
     return [goal[0] / 8 + offset[0], goal[1] / 8 + offset[1]]
 
 
@@ -264,14 +267,17 @@ def test_the_actual_ch7_single_roof_screen_is_proven_by_the_post_interrupt_y_vie
     frame = read_png(fixture)
     screen = Screen([], None, '', kind='map_target', marker=(142, 124))
     mem = {'chapter': 7, 'tick': 100, 'captured': [],
-           'last_y_view_cursor': {'cursor': [89.5, 69.5], 'tick': 100,
+           # カーソルは目標 [216,176] を WORLD_MAP_OFFSET[7] (64.3,45.0) で
+           # 逆変換した実データ経路相当の値 (旧 fixture は Y_JUMP_OFFSET 基準で
+           # 本番とずれていた。docich#8736 item1)
+           'last_y_view_cursor': {'cursor': [91.3, 67.0], 'tick': 100,
                                     'settled': True, 'source': 'world_map_survey'}}
     order = {'step': '7-test', 'target': 'ロキュータ', 'source': 'ベンゴディ', 'purpose': 'attack'}
     proof = p._resumed_target_proof(screen, mem, order, frame, 99)
     assert proof is not None
     assert proof['evidence'] == 'post_interrupt_y_view'
     assert proof['roof'] == [144, 127]
-    assert proof['y_view']['world'] == [212, 176]
+    assert proof['y_view']['world'] == [216, 176]
 
 
 def test_the_owned_target_roof_gate_accepts_the_same_current_screen_proof():
