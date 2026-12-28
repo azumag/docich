@@ -928,7 +928,8 @@ def _probe_spend(mem, decision, idle=False, budgeted=True):
     state['tick'] = int(mem.get('tick') or 0)
     state['seen'] = len(names)
     state['seen_names'] = sorted(names)
-    state.pop('exhausted', None)
+    if budgeted and not idle:
+        state.pop('exhausted', None)
     _record_only(mem, decision,
                  observed_metric={'probe_count': int(state.get('count') or 0),
                                   'probe_budget': PROBE_BUDGET,
@@ -988,6 +989,8 @@ def _minted_probe(mem):
 def _probe_exhausted_once(mem):
     state = mem.setdefault(PROBE, {})
     if state.get('exhausted'):
+        return
+    if _probe_budget_left(mem) or _unaccounted(mem) <= 0:
         return
     state['exhausted'] = True
     state.setdefault('month', mem.get('month'))
