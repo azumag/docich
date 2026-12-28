@@ -385,6 +385,60 @@ def test_an_operator_pause_is_still_operator_action_not_orphaned(tmp_path):
     _assert_no_secrets({"workers": workers, "lifecycle_pause": lifecycle})
 
 
+def test_improvement_daemon_pause_waiting_for_is_classified_per_marker(tmp_path):
+    module = load_collector()
+    now = int(time.time())
+    cases = (
+        ("handover", "boundary", 600, "lifecycle_handover"),
+        ("fresh-launch", "stopped", -7200, "fresh_launch"),
+        ("expired", "accepted", -1, "expired_waiting"),
+        ("orphaned", None, 0, "orphaned_lifecycle_pause"),
+    )
+    for label, ack_status, deadline_offset, expected in cases:
+        root = tmp_path / label
+        state_dir = root / "tmp" / "state"
+        if ack_status is None:
+            (state_dir / "game_lifecycle").mkdir(parents=True)
+        else:
+            _write_pair(state_dir, now, ack_status, deadline_offset=deadline_offset)
+        _write_owned_marker(
+            state_dir, "improve_daemon", "improvement_pause.json", "improvement_marker_created"
+        )
+
+        improvement = module._collect_improvement(root, now)
+
+        assert improvement["daemon_pause_present"] is True
+        assert improvement["daemon_pause_waiting_for"] == expected, label
+        _assert_no_secrets({"improvement": improvement})
+
+    root = tmp_path / "operator"
+    state_dir = root / "tmp" / "state"
+    state_dir.mkdir(parents=True)
+    (state_dir / "improve_daemon.paused").write_text(
+        json.dumps({"paused": True, "source": "webui"})
+    )
+    assert module._collect_improvement(root, now)["daemon_pause_waiting_for"] == "operator_action"
+
+    root = tmp_path / "unknown"
+    state_dir = root / "tmp" / "state"
+    state_dir.mkdir(parents=True)
+    (state_dir / "improve_daemon.paused").write_text("operator\n")
+    assert module._collect_improvement(root, now)["daemon_pause_waiting_for"] == "unknown"
+
+    root = tmp_path / "malformed-request"
+    state_dir = root / "tmp" / "state"
+    (state_dir / "game_lifecycle").mkdir(parents=True)
+    (state_dir / "game_lifecycle" / "request.json").write_text("not-json")
+    _write_owned_marker(
+        state_dir, "improve_daemon", "improvement_pause.json", "improvement_marker_created"
+    )
+    assert module._collect_improvement(root, now)["daemon_pause_waiting_for"] == "unknown"
+
+    root = tmp_path / "absent"
+    (root / "tmp" / "state").mkdir(parents=True)
+    assert module._collect_improvement(root, now)["daemon_pause_waiting_for"] == "none"
+
+
 def test_orphaned_enum_is_part_of_the_documented_contract(tmp_path):
     module = load_collector()
     assert "orphaned_lifecycle_pause" in module.LIFECYCLE_WAITING_FOR

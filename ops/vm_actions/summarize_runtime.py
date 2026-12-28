@@ -548,6 +548,9 @@ def summarize(data):
     improvement_pause_owner = (
         improvement.get("daemon_pause_owner") if isinstance(improvement, dict) else None
     )
+    improvement_pause_waiting = (
+        improvement.get("daemon_pause_waiting_for") if isinstance(improvement, dict) else None
+    )
     overlay_runtime = data.get("direct_overlay_runtime_implementation") or {}
     overlay_runtime_age, overlay_runtime_age_capped = _capped_age(overlay_runtime, "age_sec")
     overlay_runtime_status = overlay_runtime.get("status") if isinstance(overlay_runtime, dict) else None
@@ -659,6 +662,11 @@ def summarize(data):
             f"improvement_daemon_pause_owner_unknown={int(improvement.get('daemon_pause_present') is True and improvement_pause_owner == 'unknown')}",
             f"improvement_daemon_pause_age_sec={improvement_pause_age}",
             f"improvement_daemon_pause_age_capped={improvement_pause_age_capped}",
+            f"improvement_daemon_pause_waiting_lifecycle_handover={int(improvement_pause_waiting == 'lifecycle_handover')}",
+            f"improvement_daemon_pause_waiting_fresh_launch={int(improvement_pause_waiting == 'fresh_launch')}",
+            f"improvement_daemon_pause_waiting_expired={int(improvement_pause_waiting == 'expired_waiting')}",
+            f"improvement_daemon_pause_waiting_orphaned={int(improvement_pause_waiting == 'orphaned_lifecycle_pause')}",
+            f"improvement_daemon_pause_waiting_unknown={int(improvement.get('daemon_pause_present') is True and improvement_pause_waiting == 'unknown')}",
             f"direct_overlay_runtime_record_present={int(overlay_runtime_status in {'ok', 'invalid'})}",
             f"direct_overlay_runtime_record_ok={int(overlay_runtime_status == 'ok')}",
             f"direct_overlay_runtime_record_invalid={int(overlay_runtime_status == 'invalid')}",

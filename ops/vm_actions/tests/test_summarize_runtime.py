@@ -124,6 +124,7 @@ class RuntimeSummaryTests(unittest.TestCase):
                 "daemon_pause_present": True,
                 "daemon_pause_owner": "operator_owned",
                 "daemon_pause_age_sec": 90000,
+                "daemon_pause_waiting_for": "operator_action",
             },
             "corners": {},
         }
@@ -134,6 +135,35 @@ class RuntimeSummaryTests(unittest.TestCase):
         self.assertIn("improvement_daemon_pause_owner_unknown=0", summary)
         self.assertIn("improvement_daemon_pause_age_sec=86400", summary)
         self.assertIn("improvement_daemon_pause_age_capped=1", summary)
+        self.assertIn("improvement_daemon_pause_waiting_fresh_launch=0", summary)
+        self.assertIn("improvement_daemon_pause_waiting_unknown=0", summary)
+
+    def test_improvement_daemon_pause_waiting_is_fixed_public_evidence(self):
+        data = {
+            "status": "warn",
+            "workers": {},
+            "queues": {},
+            "ai": {},
+            "improvement": {
+                "daemon_pause_present": True,
+                "daemon_pause_owner": "lifecycle_owned",
+                "daemon_pause_age_sec": 30,
+                "daemon_pause_waiting_for": "fresh_launch",
+            },
+            "corners": {},
+        }
+        _severity, summary = self.mod.summarize(data)
+        self.assertIn("improvement_daemon_pause_owner_lifecycle=1", summary)
+        self.assertIn("improvement_daemon_pause_waiting_lifecycle_handover=0", summary)
+        self.assertIn("improvement_daemon_pause_waiting_fresh_launch=1", summary)
+        self.assertIn("improvement_daemon_pause_waiting_expired=0", summary)
+        self.assertIn("improvement_daemon_pause_waiting_orphaned=0", summary)
+        self.assertIn("improvement_daemon_pause_waiting_unknown=0", summary)
+
+        data["improvement"]["daemon_pause_waiting_for"] = "expired_waiting"
+        _severity, summary = self.mod.summarize(data)
+        self.assertIn("improvement_daemon_pause_waiting_fresh_launch=0", summary)
+        self.assertIn("improvement_daemon_pause_waiting_expired=1", summary)
 
     def test_direct_overlay_runtime_owner_is_fixed_public_evidence(self):
         data = {
