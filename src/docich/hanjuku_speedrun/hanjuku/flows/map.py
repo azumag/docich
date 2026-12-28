@@ -4037,7 +4037,11 @@ def _post_interrupt_y_view_match(mem, goal, interrupt_tick):
     if (not isinstance(cursor, (list, tuple)) or len(cursor) != 2
             or not all(type(value) in (int, float) and math.isfinite(value) for value in cursor)):
         return None
-    offset = Y_JUMP_OFFSET.get(mem.get('chapter') or 0)
+    # cursor は全体マップ (Y view) の画素なので、変換には survey 側と同じ
+    # WORLD_MAP_OFFSET を使う。Y_JUMP_OFFSET は別基準 (ch1 で (+1.5, -3.1)
+    # 画素 = world px (+12, -25) もずれる) で、8px の許容幅を常に超えて
+    # 正当一致が成立せず偽一致だけが起きえた (docich#8736 item1)。
+    offset = WORLD_MAP_OFFSET.get(mem.get('chapter') or 0)
     if not offset:
         return None
     world = [int(round((cursor[0] - offset[0]) * 8)),
