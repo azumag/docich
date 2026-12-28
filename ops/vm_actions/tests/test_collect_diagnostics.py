@@ -4203,9 +4203,10 @@ class CollectorContractTests(CollectorFixture):
         # ~300MB telemetry input. It is not the gateway cap itself (65,536 per
         # #2537): the fixed attribution sections (storage breakdown version 2
         # adds the #2583 roots) sit below it with a wide margin. The hard-kept
-        # retention health contracts intentionally survive this reduction, so
-        # the bound includes their fixed bytes as well.
-        self.assertLessEqual(len(proc.stdout.encode()), 43008)
+        # retention health and improvement severity evidence contracts
+        # intentionally survive this reduction, so the bound includes their
+        # fixed bytes as well.
+        self.assertLessEqual(len(proc.stdout.encode()), 43264)
         data = json.loads(proc.stdout)
         self.assertLessEqual(len(data["ai"]["recent_events"]), 20)
         # The scanned tail is real telemetry, not the sparse hole.
