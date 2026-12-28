@@ -8,9 +8,10 @@ from docich.hanjuku_speedrun import hanjuku_chart as chart
 from docich.hanjuku_speedrun import hanjuku_policy as policy
 
 from .test_hanjuku_chapter9_cursor_order_sortie import _memory
-from .test_hanjuku_sortie_evidence import actor_panel, measured_card_select, measured_empty_sortie
+from .test_hanjuku_sortie_evidence import actor_panel, measured_card_select, measured_empty_sortie, measured_loaded_sortie
 from docich.hanjuku_speedrun.hanjuku.state.regions import plan as _plan_region
 from docich.hanjuku_speedrun.hanjuku.strategy import unreadable_card_block
+from docich.hanjuku_speedrun.hanjuku.strategy.execution import execution_order
 from docich.hanjuku_speedrun.hanjuku.strategy.kit import SORTIE_CONFIRM_LIMIT, _deploy_cards
 
 
@@ -107,6 +108,55 @@ def test_a_corridor_move_closes_card_select_without_carrying_a_card():
     assert mem['_test_step'] not in (_plan_region(mem).get('card_override') or {})
     assert not [r for r in mem['_records']
                 if r.get('decision') in ('card_pick', 'cards_autocarried')]
+
+
+def _confirmed_corridor_memory(purpose='move'):
+    mem = _memory(purpose)
+    step = mem['_test_step']
+    mem['tick'] = 10
+    mem['_run_identity'] = {'game': 'hanjuku-speedrun', 'runtime_id': 'g1906-test',
+                            'generation': 1906, 'lease_id': 'lease-test'}
+    mem.setdefault('sortie_general', {})[step] = 'ゼウス'
+    return mem
+
+
+def test_an_empty_corridor_confirmation_binds_the_departure_context():
+    """A corridor approval must leave the same evidence as a normal confirmation.
+
+    g1906 2026-12-28 11:44: the early approval returned before ``order_context``
+    was written, so the next map observation dropped the departure request and
+    the re-issued step looked like a different order to ``castle_jump_step``.
+    """
+    mem = _confirmed_corridor_memory()
+    step = mem['_test_step']
+    assert _step(mem, actor_panel(measured_empty_sortie(), 'ゼウス')) == [policy.pad('a')]
+    context = _plan_region(mem)['order_context'][step]
+    assert context['actual_general'] == 'ゼウス'
+    assert context['observed_metric'] == {'general': 'ゼウス', 'cards': []}
+    departure = context['departure_order']
+    assert departure['general'] == 'ゼウス' and departure['source'] == 'アルマムーン'
+    assert departure['cards'] == []
+    assert departure['departure_binding']['confirm_tick'] == 10
+    attempt = mem.get('sortie_attempt') or {}
+    if not attempt:
+        from docich.hanjuku_speedrun.hanjuku.state.regions import flow as _flow
+        attempt = _flow(mem).get('sortie_attempt') or {}
+    assert attempt['step'] == step and attempt['confirmation_tick'] == 10
+    assert execution_order(mem, step)['general'] == 'ゼウス'
+    assert any(r.get('decision') == 'sortie_kit_corridor_approve' for r in mem['_records'])
+    assert mem['_records'][-1]['decision'] == 'sortie_confirm'
+
+
+def test_a_carried_corridor_kit_binds_the_cards_it_approved():
+    mem = _confirmed_corridor_memory('attack')
+    step = mem['_test_step']
+    assert _step(mem, measured_loaded_sortie('イッテツーン')) == [policy.pad('a')]
+    context = _plan_region(mem)['order_context'][step]
+    assert context['observed_metric'] == {'general': 'ゼウス', 'cards': ['イッテツーン']}
+    assert context['departure_order']['cards'] == ['イッテツーン']
+    assert execution_order(mem, step)['cards'] == ['イッテツーン']
+    assert any(r.get('decision') == 'sortie_kit_corridor_approve' for r in mem['_records'])
+    assert mem['_records'][-1]['decision'] == 'sortie_confirm'
 
 
 def test_a_missing_corridor_strong_card_falls_back_to_the_cursor_row():
