@@ -13593,6 +13593,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2474-speedrun-ch9-recheck-full-list",
             "hanjuku-chart-v2475-speedrun-yview-world-map-offset",
             "hanjuku-chart-v2479-speedrun-rare-scan-id-proof",
+            "hanjuku-chart-v2481-speedrun-summon-void-card",
             "hanjuku-chart-v2476-speedrun-align-keeps-visual-proof",
             "hanjuku-chart-v2477-speedrun-critical-tier-unify",
             "hanjuku-chart-v2478-speedrun-egg-empty-visibility",

@@ -445,11 +445,13 @@ def test_a_frozen_announce_flow_holds_attack_then_reconciles_the_same_card(monke
     mem = memory()
     battle = mem['battle']
     battle.update({
-        'planned_cards': ['ミックミー', 'ノリウツール'],
-        'cards_selected': ['ミックミー'],
+        # docich#8641: ミックミーは召喚後に目的を失う札となったため、reconcile 機構の
+        # テストは高ダメージ札を使う (ミックミーの suppress は test_summon_void_card が検査)。
+        'planned_cards': ['バグストーム', 'ノリウツール'],
+        'cards_selected': ['バグストーム'],
         'summon_card_scroll': 0,
         'summon_card_opens': 1,
-        'card_flow': {'card': 'ミックミー', 'stage': 'announce',
+        'card_flow': {'card': 'バグストーム', 'stage': 'announce',
                       'selection_planned': True},
     })
     monkeypatch.setattr(B, '_battle_menu_to', lambda *a, **k: 'here')
@@ -466,19 +468,19 @@ def test_a_frozen_announce_flow_holds_attack_then_reconciles_the_same_card(monke
     assert B.egg_battle_step(screen(text='こうげきもうこうげき'), mem) == [B.pad('down')]
     assert battle['card_flow'] is None
     assert battle.get('cards_unclassified', []) == []
-    assert battle['summon_card_resume']['card'] == 'ミックミー'
+    assert battle['summon_card_resume']['card'] == 'バグストーム'
     assert battle['summon_card_resume']['selected_interrupted'] is True
-    assert battle['cards_spend_attempts'] == {'ミックミー': 1}
+    assert battle['cards_spend_attempts'] == {'バグストーム': 1}
     assert not battle.get('summon_card_flow_stall')
     assert any(r['decision'] == 'battle_summon_card_reconcile'
-               and r.get('card') == 'ミックミー' for r in mem['_records'])
+               and r.get('card') == 'バグストーム' for r in mem['_records'])
     assert not any(r['decision'] == 'battle_card_unclassified'
-                   and r.get('card') == 'ミックミー' for r in mem['_records'])
+                   and r.get('card') == 'バグストーム' for r in mem['_records'])
     assert not any(r['decision'] == 'battle_boss_card_missed'
                    for r in mem['_records'])
 
     assert B.egg_battle_step(screen(text='こうげききりふだたいきゃく'), mem) == [B.pad('a')]
-    assert battle['card_flow']['card'] == 'ミックミー'
+    assert battle['card_flow']['card'] == 'バグストーム'
     assert battle['card_flow']['summon_reconcile'] is True
     assert battle['card_flow']['announce_retried'] is True
     assert battle['summon_card_opens'] == 1
