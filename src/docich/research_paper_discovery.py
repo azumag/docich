@@ -65,8 +65,9 @@ class DiscoveryResult:
     search_failures: int = 0
     empty_results: int = 0
     rejected_results: int = 0
-    # Internal fixed operational fact; not part of the candidate wire contract.
+    # Internal fixed operational facts; not part of the candidate wire contract.
     rate_limited: bool = False
+    auth_failed: bool = False
 
     @property
     def ok(self) -> bool:
@@ -167,6 +168,7 @@ def discover_candidates(
     rejected_results = 0
     timed_out = False
     rate_limited = False
+    auth_failed = False
     for query_index, query in enumerate(planned):
         remaining = deadline - clock()
         if remaining <= 0:
@@ -186,6 +188,20 @@ def discover_candidates(
                     empty_results=empty_results,
                     rejected_results=rejected_results,
                 )
+            if search_status == "search_auth_failed":
+                # The same scrubbed child environment is used for every query;
+                # a 401/403 cannot be repaired by trying the remaining variants.
+                search_failures += 1
+                auth_failed = True
+                if not seen:
+                    return DiscoveryResult(
+                        "auth_failed", (), tuple(used),
+                        search_failures=search_failures,
+                        empty_results=empty_results,
+                        rejected_results=rejected_results,
+                        auth_failed=True,
+                    )
+                break
             if search_status == "search_rate_limited":
                 search_failures += 1
                 rate_limited = True
@@ -267,4 +283,5 @@ def discover_candidates(
         empty_results=empty_results,
         rejected_results=rejected_results,
         rate_limited=rate_limited,
+        auth_failed=auth_failed,
     )

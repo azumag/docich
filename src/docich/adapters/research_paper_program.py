@@ -88,6 +88,8 @@ def _discovery_failure_reason(discovery) -> str:
         return "discovery_timeout"
     if getattr(discovery, "status", "") == "rate_limited":
         return "search_rate_limited"
+    if getattr(discovery, "status", "") == "auth_failed":
+        return "search_auth_failed"
     failures = getattr(discovery, "search_failures", 0)
     empty = getattr(discovery, "empty_results", 0)
     rejected = getattr(discovery, "rejected_results", 0)
@@ -131,7 +133,7 @@ class ResearchPaperProgramViewAdapter(NewCornerProgramViewAdapter):
                 timeout_sec=DISCOVERY_TIMEOUT_S,
             )
             if not discovery.ok or not discovery.candidates:
-                if discovery.status == "rate_limited":
+                if discovery.status in {"rate_limited", "auth_failed"}:
                     break
                 continue
             fetched_this_round = 0
@@ -157,11 +159,13 @@ class ResearchPaperProgramViewAdapter(NewCornerProgramViewAdapter):
             # Another discovery round only helps when no candidate even reached
             # a fetch (nothing the primary stage supports was found). A real
             # fetch failure on supported candidates is not a search problem.
-            # When the provider has already rate-limited this round, repeating
-            # the same searches after a short sleep cannot broaden the candidate
-            # set and only consumes the provider's limited budget.
+            # When the provider has already rate-limited or rejected the fixed
+            # credential in this round, repeating the same searches after a
+            # short sleep cannot broaden the candidate set and only consumes
+            # the provider's limited budget.
             if (primary is not None or fetched_this_round > 0
-                    or getattr(discovery, "rate_limited", False)):
+                    or getattr(discovery, "rate_limited", False)
+                    or getattr(discovery, "auth_failed", False)):
                 break
         if primary is None:
             if discovery is None or not discovery.ok or not discovery.candidates:

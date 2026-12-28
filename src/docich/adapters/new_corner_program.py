@@ -67,7 +67,7 @@ PREPARE_STATUSES = PRODUCTION_STATUSES | frozenset({
 # coarse enough that they cannot carry provider names, URLs, snippets, queries,
 # exceptions, or generated text.
 PREPARE_REASONS = INVALID_OUTPUT_REASONS | MATERIAL_COLLECTOR_REASONS | frozenset({
-    "discovery_timeout", "search_transport_failure", "search_rate_limited", "search_empty",
+    "discovery_timeout", "search_transport_failure", "search_rate_limited", "search_auth_failed", "search_empty",
     "candidates_rejected", "mixed_discovery_failure", "material_fetch_failure",
     "search_invalid_config",
 })

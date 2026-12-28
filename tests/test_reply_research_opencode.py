@@ -322,6 +322,24 @@ def test_cloudflare_search_worker_classifies_http_429_as_rate_limit(monkeypatch)
         )
 
 
+@pytest.mark.parametrize("status", [401, 403])
+def test_cloudflare_search_worker_classifies_http_auth_failure(monkeypatch, status):
+    from test_reply_research_web import fake_network, FakeResponse
+    body = b'{"synthetic":"auth failed"}'
+    fake_network(monkeypatch, FakeResponse(
+        body=body, status=status,
+        headers=[("Content-Type", "application/json"), ("Content-Length", str(len(body)))],
+    ))
+    with pytest.raises(ValueError, match="search_auth_failed"):
+        w.cloudflare_search_worker(
+            "合成ニュース検索", 1,
+            account_id="a"*32,
+            api_token="test-token",
+            gateway_id="default",
+            provider="ceramic",
+        )
+
+
 def test_search_public_cloudflare_child_gets_only_selected_search_secret(monkeypatch):
     real_popen = subprocess.Popen
     seen = {}
