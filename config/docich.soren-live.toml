@@ -165,7 +165,9 @@ corners = [
   # 2026-12-23 オーナー依頼: 地図を画像表示し、シミュレーション可視化を
   # 見せながらフレーム音声解説を読み上げる。
   { id = "ai-civilization-observer", adapter = "ai_civ_observer", duration_class = "short", game = "ai-civilization-observer-view", enabled = true, duration_minutes = 5, audio_enabled = true },
-  { id = "toire-go", adapter = "game", duration_class = "short", game = "toire-go" },
+  # トイレへGO: browser game。2026-12-28 オーナー指示で自動抽選対象であることを
+  # 明示する。手動予約も引き続き可能。
+  { id = "toire-go", adapter = "game", duration_class = "short", game = "toire-go", enabled = true, manual_only = false },
 ]
 
 # new_corner_runtime 共通 production adapter の生成チェーン (#5584)。
