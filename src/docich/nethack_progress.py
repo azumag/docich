@@ -698,7 +698,11 @@ class NethackProgressResolver:
         # holds can skip the explorer for several turns; if the next planner
         # call were the first update, it would misdate the old movement edge
         # and keep the one-step anti-backtrack bias active for too long.
-        explorer.memory.update(obs)
+        # Side-by-side tty inventory listings leave the dungeon visible but
+        # overlay menu text on some map rows. Those rows are not terrain: an
+        # enchantment "+" must never become a remembered closed door. Movement
+        # and occupancy still update while the read-only menu flow is pending.
+        explorer.memory.update(obs, record_terrain=self._inv_stage is None)
         hostile = _hostile_message_glyphs(obs.message)
         if hostile and obs.vitals.dungeon_level is not None:
             self._hostile_glyphs.setdefault(obs.vitals.dungeon_level, set()).update(hostile)

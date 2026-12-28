@@ -14,6 +14,7 @@ from __future__ import annotations
 from collections import deque
 from dataclasses import dataclass, field
 
+from .nethack_inventory import has_visible_inventory_overlay
 from .nethack_observation import NethackObservation
 
 
@@ -157,24 +158,30 @@ class NethackExplorationMemory:
         if memory is not None:
             memory.down_stairs.discard(obs.player)
 
-    def update(self, obs: NethackObservation) -> LevelMemory | None:
+    def update(
+        self,
+        obs: NethackObservation,
+        *,
+        record_terrain: bool = True,
+    ) -> LevelMemory | None:
         depth = obs.vitals.dungeon_level
         if depth is None:
             return None
         memory = self.level(depth)
         version_before = memory.map_version
-        for y, row in enumerate(obs.map_rows):
-            for x, glyph in enumerate(row):
-                if glyph in TERRAIN_MEMORY_GLYPHS:
-                    if memory.seen.get((x, y)) != glyph:
-                        memory.seen[(x, y)] = glyph
-                        memory.map_version += 1
-                    if glyph == ">":
-                        memory.down_stairs.add((x, y))
-                    elif glyph == "<":
-                        memory.up_stairs.add((x, y))
-                    elif glyph == "+":
-                        memory.doors.add((x, y))
+        if record_terrain and not has_visible_inventory_overlay(obs.raw_text):
+            for y, row in enumerate(obs.map_rows):
+                for x, glyph in enumerate(row):
+                    if glyph in TERRAIN_MEMORY_GLYPHS:
+                        if memory.seen.get((x, y)) != glyph:
+                            memory.seen[(x, y)] = glyph
+                            memory.map_version += 1
+                        if glyph == ">":
+                            memory.down_stairs.add((x, y))
+                        elif glyph == "<":
+                            memory.up_stairs.add((x, y))
+                        elif glyph == "+":
+                            memory.doors.add((x, y))
         if obs.player is not None:
             if (
                 memory.last_move_key is not None

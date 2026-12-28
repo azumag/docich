@@ -1913,6 +1913,31 @@ def test_hungry_side_by_side_inventory_overlay_reaches_the_food_ration():
     assert agent.last_progress_decision.intent == "eat_select"
 
 
+def test_inventory_overlay_is_not_terrain_even_for_a_direct_memory_update():
+    explorer = NethackExplorer()
+    overlay = normalize_tty(SIDE_BY_SIDE_EAT_LISTING, cols=80, rows=24)
+
+    explorer.memory.update(overlay)
+
+    assert explorer.memory.level(1).doors == set()
+
+
+def test_side_by_side_inventory_plus_values_are_not_recorded_as_doors():
+    # The tty overlay keeps the dungeon visible beside the inventory. Item
+    # enchantments such as +1/+3 therefore appear in the normalized map rows,
+    # but they are menu text, not closed-door terrain; remembering them as
+    # doors would exclude real wall cells from hidden-passage searches later.
+    agent = brain()
+    assert act(agent, frame(condition="Hungry")) == ["i"]
+    depth = 1
+    before = set(agent.policy.explorer.memory.level(depth).doors)
+
+    assert act(agent, SIDE_BY_SIDE_EAT_LISTING) == ["Escape"]
+
+    after = agent.policy.explorer.memory.level(depth).doors
+    assert set(after) == before
+
+
 def test_floor_corpse_offer_is_declined_before_the_probed_inventory_food():
     agent = brain()
     assert act(agent, frame(condition="Hungry")) == ["i"]
