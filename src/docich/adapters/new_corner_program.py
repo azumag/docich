@@ -37,6 +37,7 @@ from ..game_switch import (
 from ..new_corner_production import (
     ENABLE_ENV,
     INVALID_OUTPUT_REASONS,
+    MATERIAL_COLLECTOR_REASONS,
     PRODUCTION_STATUSES,
     produce_record,
     validate_record,
@@ -65,7 +66,7 @@ PREPARE_STATUSES = PRODUCTION_STATUSES | frozenset({
 # Operational failure reasons are fixed vocabulary too. They are deliberately
 # coarse enough that they cannot carry provider names, URLs, snippets, queries,
 # exceptions, or generated text.
-PREPARE_REASONS = INVALID_OUTPUT_REASONS | frozenset({
+PREPARE_REASONS = INVALID_OUTPUT_REASONS | MATERIAL_COLLECTOR_REASONS | frozenset({
     "discovery_timeout", "search_transport_failure", "search_empty",
     "candidates_rejected", "mixed_discovery_failure", "material_fetch_failure",
     "search_invalid_config",

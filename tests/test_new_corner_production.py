@@ -456,6 +456,32 @@ def test_produce_record_projects_material_failure_reason():
     assert result.reason == "search_empty"
 
 
+@pytest.mark.parametrize(
+    ("exc", "expected"),
+    [
+        (ValueError("invalid_query"), "collector_invalid_input"),
+        (ValueError("invalid_timeout"), "collector_invalid_input"),
+        (ValueError("invalid_hosts"), "collector_invalid_config"),
+        (OSError("synthetic io failure"), "collector_io_error"),
+        (RuntimeError("sensitive detail must not be projected"), "collector_internal_error"),
+    ],
+)
+def test_produce_record_classifies_collector_exceptions_without_exception_text(exc, expected):
+    def collect(*_args, **_kwargs):
+        raise exc
+
+    result = produce_record(
+        CORNER_ID, env=_env(), agents=AGENTS,
+        collector=collect,
+        generator=_generator(),
+    )
+    assert result.status == "material_unavailable"
+    assert result.phase == "material"
+    assert result.reason == expected
+    assert "sensitive detail" not in repr(result)
+    assert "synthetic io failure" not in repr(result)
+
+
 def test_produced_record_passes_the_same_contract_as_the_fixture():
     result = produce_record(
         CORNER_ID, env=_env(), agents=AGENTS, generation=3,
@@ -1779,6 +1805,26 @@ def test_program_adapter_preserves_material_failure_reason_in_prepare_evidence(t
     assert entry["status"] == "material_unavailable"
     assert entry["stage"] == "material"
     assert entry["reason"] == "search_invalid_config"
+
+
+def test_program_adapter_preserves_collector_failure_reason_in_prepare_evidence(tmp_path, monkeypatch):
+    from docich.adapters import new_corner_program
+    from docich.new_corner_production import ProductionResult
+
+    monkeypatch.setattr(
+        new_corner_program, "produce_record",
+        lambda *a, **k: ProductionResult(
+            "material_unavailable", phase="material", reason="collector_io_error"
+        ),
+    )
+    adapter = _program_adapter(tmp_path)
+    with pytest.raises(AdapterError, match="material_unavailable"):
+        adapter.build_session_payload()
+    evidence = json.loads((tmp_path / "run" / PREPARE_STATE_FILENAME).read_text(encoding="utf-8"))
+    entry = evidence["entries"][VIEW_NAME]
+    assert entry["status"] == "material_unavailable"
+    assert entry["stage"] == "material"
+    assert entry["reason"] == "collector_io_error"
 
 
 def test_program_adapter_records_an_unexpected_production_exception(tmp_path, monkeypatch):

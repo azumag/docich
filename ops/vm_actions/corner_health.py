@@ -149,6 +149,8 @@ NEW_CORNER_PREPARE_REASONS = frozenset({
     "discovery_timeout", "search_transport_failure", "search_empty",
     "candidates_rejected", "mixed_discovery_failure",
     "material_fetch_failure", "search_invalid_config",
+    "collector_invalid_input", "collector_invalid_config",
+    "collector_io_error", "collector_internal_error",
 })
 TIMETABLE_SKIP_REASONS = frozenset({
     "not-eligible", "reserved-manual", "reused-after-freeze",

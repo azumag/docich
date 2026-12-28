@@ -116,6 +116,29 @@ INVALID_OUTPUT_REASONS = frozenset({
     "invalid_map_spec", "invalid_output",
 })
 
+# Fixed operational classification for exceptions raised before the verified-material
+# collector can return a typed bundle.  These labels deliberately name only the
+# failing input/config/io class; they never carry exception text, queries, URLs,
+# paths, provider names, or Python object representations.
+MATERIAL_COLLECTOR_REASONS = frozenset({
+    "collector_invalid_input", "collector_invalid_config",
+    "collector_io_error", "collector_internal_error",
+})
+_COLLECTOR_INPUT_TOKENS = frozenset({"invalid_query", "invalid_timeout", "invalid_env"})
+_COLLECTOR_CONFIG_TOKENS = frozenset({"invalid_limit", "invalid_hosts", "invalid_domain_policy"})
+
+
+def _collector_failure_reason(exc: Exception) -> str:
+    if isinstance(exc, OSError):
+        return "collector_io_error"
+    if isinstance(exc, ValueError):
+        token = exc.args[0] if len(exc.args) == 1 else ""
+        if token in _COLLECTOR_INPUT_TOKENS:
+            return "collector_invalid_input"
+        if token in _COLLECTOR_CONFIG_TOKENS:
+            return "collector_invalid_config"
+    return "collector_internal_error"
+
 
 @dataclass(frozen=True)
 class ProductionResult:
@@ -911,8 +934,11 @@ def produce_record(
             timeout_sec=min(30.0, max(1.0, deadline - clock())),
             max_sources=MAX_SOURCES,
         )
-    except Exception:
-        return ProductionResult("material_unavailable", phase="material")
+    except Exception as exc:
+        return ProductionResult(
+            "material_unavailable", phase="material",
+            reason=_collector_failure_reason(exc),
+        )
     if not isinstance(bundle, VerifiedWebBundle) or not bundle.ok:
         reason = bundle.failure_reason if isinstance(bundle, VerifiedWebBundle) else ""
         return ProductionResult("material_unavailable", phase="material", reason=reason)
