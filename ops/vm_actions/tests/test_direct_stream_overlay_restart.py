@@ -234,6 +234,18 @@ class DirectStreamOverlayRestartOwnerTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertIsNotNone(old.poll(), 'the old runner received SIGTERM')
 
+    def test_owner_adapter_layout_satisfies_the_overlay_refresh_check(self):
+        (self.root / 'lib/direct_overlay.mjs').write_text('owner adapter only')
+        (self.root / 'lib/direct_overlay_fallback.mjs').write_text('INLINE_BROADCAST_REFRESH_MS')
+        name = f'python3 -m docich.stream_supervisor --root {self.root} run'
+        old = self.launch(name)
+        status = self.root / 'tmp/state/direct_stream/status.json'
+        status.write_text(f'{{"pid": {old.pid}, "running": true}}')
+        self.respawn_after_exit(old, name, lambda new: status.write_text(f'{{"pid": {new.pid}, "running": true}}'))
+        proc = self.run_helper()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIsNotNone(old.poll(), 'the old runner received SIGTERM')
+
     def test_a_legacy_runner_is_still_restarted_via_the_pid_file(self):
         name = f'python3 {self.root}/lib/direct_stream.py run'
         old = self.launch(name)
