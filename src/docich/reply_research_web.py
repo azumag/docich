@@ -287,6 +287,8 @@ def search_worker(query: str, timeout: float, api_key: str = "") -> dict:
                           'Connection: close\r\n\r\n').encode('ascii') + payload)
             response = http.client.HTTPResponse(conn)
             response.begin()
+            if response.status == 429:
+                raise ValueError('search_rate_limited')
             if response.status != 200:
                 raise ValueError('http_status')  # All redirects denied, including same-host.
             if response.getheader('Content-Encoding', 'identity').lower() != 'identity':
@@ -402,6 +404,8 @@ def cloudflare_search_worker(
             conn.sendall(request)
             response = http.client.HTTPResponse(conn)
             response.begin()
+            if response.status == 429:
+                raise ValueError("search_rate_limited")
             if response.status != 200:
                 raise ValueError("http_status")
             if response.getheader("Content-Encoding", "identity").lower() != "identity":

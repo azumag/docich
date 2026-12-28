@@ -305,6 +305,23 @@ def test_cloudflare_search_endpoint_is_fixed_and_returns_candidate_urls_only(mon
     assert "description" not in result and "title" not in result
 
 
+def test_cloudflare_search_worker_classifies_http_429_as_rate_limit(monkeypatch):
+    from test_reply_research_web import fake_network, FakeResponse
+    body = b'{"synthetic":"rate limited"}'
+    fake_network(monkeypatch, FakeResponse(
+        body=body, status=429,
+        headers=[("Content-Type", "application/json"), ("Content-Length", str(len(body)))],
+    ))
+    with pytest.raises(ValueError, match="search_rate_limited"):
+        w.cloudflare_search_worker(
+            "合成ニュース検索", 1,
+            account_id="a"*32,
+            api_token="test-token",
+            gateway_id="default",
+            provider="ceramic",
+        )
+
+
 def test_search_public_cloudflare_child_gets_only_selected_search_secret(monkeypatch):
     real_popen = subprocess.Popen
     seen = {}
