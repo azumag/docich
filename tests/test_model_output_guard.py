@@ -269,6 +269,15 @@ class ModelOutputGuardTests(unittest.TestCase):
         source = "Let's search for the latest information first.\n本文です。"
         self.assertEqual(extract_final_text(source), "")
 
+    def test_work_note_mid_sentence_toolcall_vocabulary_is_discarded(self) -> None:
+        # 行頭アンカー付きの "Let me" では文中へ埋め込まれた作業メモを拾えない。
+        # ツール周りの語彙は正当な放送本文へ自然には登場しないため、無アンカーで棄却する。
+        source = (
+            "The exec_command tool seems to be returning empty output consistently. "
+            "Let me try a different approach and write from my own knowledge."
+        )
+        self.assertEqual(extract_final_text(source), "")
+
     def test_legitimate_english_phrase_mid_sentence_is_not_falsely_discarded(
         self,
     ) -> None:
