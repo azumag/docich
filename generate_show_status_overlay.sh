@@ -130,6 +130,12 @@ def ansi_to_html(text):
         stack.pop()
     return "".join(out)
 
+def overlay_refresh_seconds():
+    try:
+        return max(1, int(os.environ.get("SHOW_STATUS_OVERLAY_REFRESH_SEC", "2") or 2))
+    except (TypeError, ValueError):
+        return 2
+
 raw_body = raw.rstrip() or "show_status.sh returned no output"
 body = ansi_to_html(raw_body)
 cards_css = dashboard_css()
@@ -140,7 +146,7 @@ doc = f"""<!doctype html>
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="refresh" content="{max(1, int(os.environ.get('SHOW_STATUS_OVERLAY_REFRESH_SEC', '2')))}">
+<meta http-equiv="refresh" content="{overlay_refresh_seconds()}">
 <style>
 html, body {{
   margin: 0;

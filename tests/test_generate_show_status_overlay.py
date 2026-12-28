@@ -136,6 +136,31 @@ class GenerateShowStatusOverlayOwnershipTests(unittest.TestCase):
             self.assertIn("&lt;tag&gt;", html)
             self.assertIn('class="source-pre"', html)
 
+    def test_refresh_seconds_invalid_values_fall_back_and_positive_values_clamp(self):
+        with tempfile.TemporaryDirectory(prefix="docich-show-status-refresh-") as tmp_raw:
+            tmp = Path(tmp_raw)
+            runtime = tmp / "runtime"
+            runtime.mkdir()
+            make_runtime(runtime)
+            python = SCRIPT.read_text(encoding="utf-8").split("<<'PY'\n", 1)[1].split("\nPY\n", 1)[0]
+            output = tmp / "overlay.html"
+            for raw, expected in (("", "2"), ("abc", "2"), ("nan", "2"), ("0", "1"), ("7", "7")):
+                env = dict(
+                    os.environ,
+                    SHOW_STATUS_OVERLAY_RAW="OPS LINE",
+                    SHOW_STATUS_OVERLAY_REFRESH_SEC=raw,
+                )
+                subprocess.run(
+                    [sys.executable, "-", str(output), "520", "980"],
+                    input=python,
+                    text=True,
+                    cwd=runtime,
+                    env=env,
+                    check=True,
+                )
+                html = output.read_text(encoding="utf-8")
+                self.assertIn(f'<meta http-equiv="refresh" content="{expected}">', html)
+
 
 if __name__ == "__main__":
     unittest.main()
