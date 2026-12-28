@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from collections import Counter
 
-from docich.hanjuku_speedrun import hanjuku_reference as reference
+from docich.hanjuku_speedrun import hanjuku_chart as chart, hanjuku_reference as reference
 from docich.hanjuku_speedrun.hanjuku_egg_reference import GENERAL_EGGS
 from docich.hanjuku_speedrun.hanjuku.decision_log import _record
 from docich.hanjuku_speedrun.hanjuku.judgment.battle import _battle_context, _begin_card_flow, _card_selection_copy_entries, _card_use_unclassified, _confirm_card_effect, _confirmed_carried_kit
@@ -46,6 +46,17 @@ def _losing(cur):
     return ours is None or theirs is None or ours < theirs
 
 
+def _boss_order_road_fight(mem, cur):
+    if cur.get('entry_evidence') == 'measured_boss_entry' or chart.is_boss_castle(cur.get('castle')):
+        return False
+    step = cur.get('step')
+    if not step:
+        return False
+    from docich.hanjuku_speedrun.hanjuku.strategy import orders
+    order = orders._order_for_step(mem, step)
+    return bool(order and chart.is_boss_castle(order.get('target')))
+
+
 def entry(mem, cur, *, panel_only=False):
     """The chart's entry for this fight, or None for the usual flow."""
     if not rta_chart.enabled() or not isinstance(cur, dict) or cur.get('egg_battle') or cur.get('event_duel'):
@@ -57,9 +68,13 @@ def entry(mem, cur, *, panel_only=False):
     # going against us keep the usual egg denial, own egg and retreat.
     if cur.get('side') == 'defense' or cur.get('rta_stalled') or _losing(cur):
         return None
+    boss_road = _boss_order_road_fight(mem, cur)
+    boss = chart.BOSSES.get(mem.get('chapter'))
     for row in FIGHTS.get(mem.get('chapter'), ()):
         if row['enemy'] not in ('*', cur.get('enemy')):
             continue
+        if boss_road and not (row.get('boss_kit') or row['enemy'] == boss):
+            return None
         if not planned and not (row.get('boss_kit') and (panel_only or _full_chain(mem, cur, row))):
             return None                 # without the chapter's plan only the boss's whole kit
         if row['style'] == 'idle':      # nothing pressed: only for the stronger side
@@ -73,7 +88,8 @@ def entry(mem, cur, *, panel_only=False):
 
 def opening(mem, battle):
     """The entry for a panel whose battle record is not open yet."""
-    return entry(mem, {'side': _battle_context(mem, battle.ally).get('side'), 'enemy': battle.enemy, 'ally': battle.ally,
+    context = _battle_context(mem, battle.ally)
+    return entry(mem, {**context, 'enemy': battle.enemy, 'ally': battle.ally,
                        'start_ally_hp': battle.ally_hp, 'start_enemy_hp': battle.enemy_hp}, panel_only=True)
 
 

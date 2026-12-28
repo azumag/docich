@@ -1,4 +1,6 @@
 """にせヒーロー is beaten with cards also after the chapter's plan stood down (g1874 2026-12-26, v2351)."""
+from types import SimpleNamespace
+
 import pytest
 
 from docich.hanjuku_speedrun.hanjuku.flows import deploy, rta_battle
@@ -100,6 +102,30 @@ def test_the_departure_takes_the_kit_the_order_was_planned_without(monkeypatch, 
 ])
 def test_other_fights_keep_the_usual_flow_without_the_plan(monkeypatch, carried, over):
     assert rta_battle.entry(*fight(monkeypatch, carried, **over)) is None
+
+
+def test_a_boss_order_keeps_its_kit_out_of_a_road_fight(monkeypatch):
+    monkeypatch.setattr(rta_chart, 'stood_down', lambda mem: False)
+    boss_order = {'step': '2-B1', 'general': 'ヴィーナス', 'source': 'スペランザ', 'target': 'ボス',
+                  'purpose': 'attack', 'cards': ['クースカン', 'イッテツーン', 'ゼンマイン']}
+    mem = memory()
+    mem['world'] = {'launched_orders': {'2-B1': boss_order}}
+    road = {'ally': 'ヴィーナス', 'enemy': 'ビシソワーズ', 'side': 'attack', 'step': '2-B1',
+            'ally_hp': 82, 'enemy_hp': 27, 'start_ally_hp': 82, 'start_enemy_hp': 27}
+
+    assert rta_battle.entry(mem, road) is None
+    assert rta_battle.entry(mem, {**road, 'enemy': 'にせヒーロー', 'enemy_hp': 90, 'start_enemy_hp': 90})['enemy'] == 'にせヒーロー'
+
+    side_order = {**boss_order, 'step': 'side', 'target': 'フーリック'}
+    mem['world']['launched_orders']['side'] = side_order
+    assert rta_battle.entry(mem, {**road, 'step': 'side'})['enemy'] == '*'
+
+    monkeypatch.setattr(rta_battle, '_battle_context',
+                        lambda mem, ally: {'side': 'attack', 'step': '2-B1', 'castle': None})
+    panel = SimpleNamespace(ally='ヴィーナス', enemy='ビシソワーズ', ally_hp=82, enemy_hp=27)
+    assert rta_battle.opening(mem, panel) is None
+    panel.enemy, panel.enemy_hp = 'にせヒーロー', 90
+    assert rta_battle.opening(mem, panel)['enemy'] == 'にせヒーロー'
 
 
 def test_a_filler_never_comes_out_of_a_reserve_that_is_not_full():
