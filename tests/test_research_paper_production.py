@@ -624,6 +624,36 @@ def test_rate_limited_discovery_is_not_retried_or_mislabeled(
     assert entry["reason"] == "search_rate_limited"
 
 
+def test_rate_limited_unsupported_candidates_do_not_repeat_discovery(
+    tmp_path, monkeypatch, _record_discovery_pauses
+):
+    import docich.adapters.research_paper_program as program
+
+    unsupported = SimpleNamespace(url="https://openreview.net/forum?id=synthetic")
+    calls = []
+    monkeypatch.setattr(
+        program,
+        "discover_candidates",
+        lambda *args, **kwargs: calls.append(1) or SimpleNamespace(
+            ok=True, status="ok", candidates=(unsupported,), queries_used=("q",),
+            rate_limited=True,
+        ),
+    )
+    monkeypatch.setattr(
+        program,
+        "fetch_primary_paper",
+        lambda *args, **kwargs: SimpleNamespace(
+            ok=False, status="unsupported_source", metadata=None, bundle=None
+        ),
+    )
+    adapter = ResearchPaperProgramViewAdapter(_global(tmp_path), _spec(tmp_path))
+    with pytest.raises(AdapterError, match=r"discovery_rounds=1"):
+        adapter.build_session_payload()
+    assert len(calls) == 1
+    assert _record_discovery_pauses == []
+    assert _prepare_entry(adapter)["stage"] == "primary"
+
+
 def test_discovery_invalid_config_is_not_mislabeled_as_mixed_failure(tmp_path, monkeypatch):
     import docich.adapters.research_paper_program as program
 

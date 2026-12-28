@@ -157,7 +157,11 @@ class ResearchPaperProgramViewAdapter(NewCornerProgramViewAdapter):
             # Another discovery round only helps when no candidate even reached
             # a fetch (nothing the primary stage supports was found). A real
             # fetch failure on supported candidates is not a search problem.
-            if primary is not None or fetched_this_round > 0:
+            # When the provider has already rate-limited this round, repeating
+            # the same searches after a short sleep cannot broaden the candidate
+            # set and only consumes the provider's limited budget.
+            if (primary is not None or fetched_this_round > 0
+                    or getattr(discovery, "rate_limited", False)):
                 break
         if primary is None:
             if discovery is None or not discovery.ok or not discovery.candidates:
