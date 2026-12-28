@@ -86,6 +86,16 @@ class BroadcastStateOwnershipTest(unittest.TestCase):
         self.assertEqual(say["generation_model"], "")
 
 
+    def test_node_behavior_contract_suite(self):
+        if shutil.which("node") is None:
+            self.skipTest("Node.js is not installed")
+        result = subprocess.run(
+            ["node", "--test", str(ROOT / "tests" / "test_direct_broadcast_overlay_state.mjs")],
+            cwd=ROOT, capture_output=True, text=True, timeout=60, check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+
 class NextCornerNoticeTest(unittest.TestCase):
     """The sidebar notice is a bounded projection of docich's rotation record."""
 
