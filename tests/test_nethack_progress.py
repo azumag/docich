@@ -2345,6 +2345,20 @@ def test_invisible_attacker_is_engaged_after_visible_attack_evidence(message):
     assert agent.last_progress_decision.intent == "bump_creature"
 
 
+def test_invisible_attacker_bumps_even_when_a_projectile_is_probed():
+    # ``I`` is only the last known position of an unseen monster. The throw
+    # continuation requires a visible target and cannot validate it, so attack
+    # evidence must select the ordinary bump path even when darts are carried.
+    agent = brain()
+    contact = frame({"k": "o"}, turn=20)
+    assert act(agent, contact) == ["i"]
+    assert act(agent, DART_LISTING) == ["Escape"]
+
+    invisible = frame({"l": "I"}, message="It hits!", turn=21)
+    assert act(agent, invisible) == ["l"]
+    assert agent.last_progress_decision.intent == "bump_creature"
+
+
 def test_hostile_pet_shaped_glyph_can_use_a_probed_projectile():
     agent = brain()
     contact = frame({"k": "d"}, message="The jackal bites!", turn=20)

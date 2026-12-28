@@ -366,7 +366,11 @@ def _ranged_target_key(
 ) -> str | None:
     if obs.player is None:
         return None
-    glyphs = RANGED_TARGET_GLYPHS | extra_glyphs
+    # ``I`` is a last-known-position marker rather than a visible target.
+    # Melee evidence may make it bumpable, but the throw flow validates a
+    # visible creature again after the selection prompt and must not open for
+    # a target it cannot re-verify.
+    glyphs = (RANGED_TARGET_GLYPHS | extra_glyphs) - {"I"}
     for _dx, _dy, key in DIRECTIONS:
         target = move_target(obs, key)
         if target is None:
