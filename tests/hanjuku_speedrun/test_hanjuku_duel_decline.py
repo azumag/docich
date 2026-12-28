@@ -541,11 +541,11 @@ def test_duel_priority_funded_then_army_then_strong():
 
 # ------------------------------------------------------- note_duel_event carry-over
 
-def _duel_text_screen(text, *, opponent_line=None):
+def _duel_text_screen(text, *, opponent_line=None, hand=None):
     lines = []
     if opponent_line is not None:
         lines.append(_line(151, 24, opponent_line))
-    return Screen(lines, None, text, kind='text')
+    return Screen(lines, hand, text, kind='text')
 
 
 def test_note_duel_event_records_named_opponent():
@@ -891,9 +891,12 @@ def test_duel_guard_holds_text_then_moves_down_before_confirming():
     from docich.hanjuku_speedrun.hanjuku.flows import prompts as prompts_flow
 
     mem = {'chapter': 9, 'tick': 100, '_run_identity': IDENT, '_records': []}
-    screen = _duel_text_screen('8ねん4のつき949Gわたしとはたしあいをしてそなたがかてばはいかにくわわろう。')
-    policy.note_duel_event(screen, mem)
-    for _ in range(prompts_flow.DUEL_GUARD_SETTLE):
+    # docich#8497 (owner 2026-12-29): hold/down-walk は選択肢が疑われる画面だけ。
+    # 手が見えるが文言の読めない degraded yes/no として手つきで建模する。
+    screen = _duel_text_screen('8ねん4のつき949Gわたしとはたしあいをしてそなたがかてばはいかにくわわろう。',
+                               hand=(162, 195, 182, 208))
+    policy.note_duel_event(_duel_text_screen('8ねん4のつき949Gわたしとはたしあいをしてそなたがかてばはいかにくわわろう。'), mem)
+    for _ in range(prompts_flow.DUEL_GUARD_CHOICE_HOLD):
         assert prompts_flow.duel_guard_step(screen, mem, phase='dialogue') == []
     assert any(r['decision'] == 'situation_held' and r['observed_metric'].get('duel_guard')
                for r in mem['_records'])
@@ -910,8 +913,9 @@ def test_duel_guard_holds_text_then_moves_down_before_confirming():
 
     # Changing text resets moved so the next unread screen starts with down again.
     mem['tick'] = 101
-    next_screen = _duel_text_screen('8ねん4のつき949Gいってごあいて')
-    for _ in range(prompts_flow.DUEL_GUARD_SETTLE):
+    next_screen = _duel_text_screen('8ねん4のつき949Gいってごあいて',
+                                    hand=(162, 195, 182, 208))
+    for _ in range(prompts_flow.DUEL_GUARD_CHOICE_HOLD):
         assert prompts_flow.duel_guard_step(next_screen, mem, phase='dialogue') == []
     assert prompts_flow.duel_guard_step(next_screen, mem, phase='dialogue') == [policy.pad('down')]
 
@@ -927,35 +931,36 @@ def test_duel_guard_holds_unknown_frames_in_chapter9_plus():
     assert mem['_records'][-1]['decision'] == 'situation_held'
 
 
-def test_duel_guard_waits_out_concert_pages_before_moving_down():
-    """g1874 2026-12-26 23:01:49-23:02:02: the duel intro is a multi-page
-    auto-advancing concert text; each page persisted 3-5 observations and
-    DUEL_GUARD_SETTLE=3 forced down moves twice before the yes/no appeared."""
+def test_duel_guard_releases_concert_intro_pages_for_a_advance():
+    """docich#8497 (owner 2026-12-29): 選択肢の出ていない導入ページは A 送りを
+    許可する。hold し続けると複数頁のコンサート導入で月が停滞する (ch11 実測)。
+    guard が None を返せば通常のテキスト送りへ戻る。選択肢の出た yes_no 画面は
+    従来どおり guard を抜けて慎重な断りの経路へ進む。"""
     from docich.hanjuku_speedrun.hanjuku.flows import prompts as prompts_flow
     mem = {'chapter': 9, 'tick': 100, '_run_identity': IDENT, '_records': []}
     page1 = _duel_text_screen('4ねん12のつき0Gせっしゃかくちをへんれきしいまだかつてまけたことのないぶげいしゃヘーゼルともうすもの。')
     page2 = _duel_text_screen('4ねん12のつき0Gわたしとはたしあいをしてそなたがかてばはいかにくわわろう。')
     policy.note_duel_event(page2, mem)
-    for _ in range(prompts_flow.DUEL_GUARD_SETTLE + 3):
-        assert prompts_flow.duel_guard_step(page1, mem, phase='concert') == []
-    assert not any(r['decision'] == 'duel_guard_forced_move' for r in mem['_records'])
-    for _ in range(prompts_flow.DUEL_GUARD_SETTLE + 2):
-        assert prompts_flow.duel_guard_step(page2, mem, phase='concert') == []
+    for _ in range(20):
+        assert prompts_flow.duel_guard_step(page1, mem, phase='concert') is None
+        assert prompts_flow.duel_guard_step(page2, mem, phase='concert') is None
     assert not any(r['decision'] == 'duel_guard_forced_move' for r in mem['_records'])
     prompt = yes_no_screen('いって ごあいて ねがえぬか?', header={'gold': 0})
     assert prompts_flow.duel_guard_step(prompt, mem, phase='concert') is None
 
 
-def test_duel_guard_concert_page_survives_thirteen_observations():
-    """g1874 2026-12-26 23:43:37-23:43:54: the chapter-8 duel intro page
-    persisted 13 observations (17 s) and forced down even at a 12 bound."""
+def test_duel_guard_holds_choice_suspect_concert_pages():
+    """選択肢の手が見えるコンサート画面は導入ページではないので、従来どおり
+    hold して慎重な断りの手順 (down 歩行) を維持する。"""
     from docich.hanjuku_speedrun.hanjuku.flows import prompts as prompts_flow
     mem = {'chapter': 9, 'tick': 100, '_run_identity': IDENT, '_records': []}
-    page = _duel_text_screen('5ねん3のつき2Gせっしゃかくちをへんれきしいまだかつてまけたことのないぶげいしゃアポロンともうすもの。')
-    policy.note_duel_event(page, mem)
-    for _ in range(13):
+    page = _duel_text_screen('5ねん3のつき2Gせっしゃかくちをへんれきしいまだかつてまけたことのないぶげいしゃアポロンともうすもの。',
+                             hand=(162, 195, 182, 208))
+    policy.note_duel_event(_duel_text_screen('5ねん3のつき2Gせっしゃかくちをへんれきしいまだかつてまけたことのないぶげいしゃアポロンともうすもの。'), mem)
+    for _ in range(prompts_flow.DUEL_GUARD_CHOICE_HOLD):
         assert prompts_flow.duel_guard_step(page, mem, phase='concert') == []
-    assert not any(r['decision'] == 'duel_guard_forced_move' for r in mem['_records'])
+    assert prompts_flow.duel_guard_step(page, mem, phase='concert') == [policy.pad('down')]
+    assert any(r['decision'] == 'duel_guard_forced_move' for r in mem['_records'])
 
 
 def test_duel_guard_declines_partial_choice_when_ikan_and_hand_are_readable():
@@ -1002,25 +1007,29 @@ def test_duel_guard_releases_on_yes_no_and_battle_without_dropping_event_on_batt
 
 
 def test_decide_blocks_blind_a_on_chapter9_duel_text():
+    """docich#8497 (owner 2026-12-29): 導入テキスト (選択肢なし) では guard が
+    解放され通常の A 送りへ戻る。手つきの選択肢疑い画面でのみ盲目Aを抑止する。
+    """
     c = Canvas()
     c.text(56, 7, '9わ8ねん4のつき949G')
     c.text(24, 151, 'いってごあいて')
     frame = c.frame()
     actions, state = decide(frame, {'policy': {'chapter': 9, 'tick': 100, '_run_identity': IDENT}},
                             run_identity=IDENT)
-    assert actions == []
-    assert any(r.get('decision') == 'situation_held'
-               and (r.get('observed_metric') or {}).get('duel_guard')
-               for r in state['_records'])
-    assert state['policy']['duel_guard']['held'] is True
+    # 導入ページは選択肢が出ていないため解放され、通常のテキスト送り (A) へ戻る。
+    assert not any(r.get('decision') == 'situation_held'
+                   and (r.get('observed_metric') or {}).get('duel_guard')
+                   for r in state['_records'])
 
 
 # ------------------------------------------------------ post-move settle regressions
 
 def _seed_duel_mem(chapter=9, text='わたしとはたしあいをして', **updates):
     mem = {'chapter': chapter, 'tick': 100, '_run_identity': IDENT, '_records': []}
-    screen = _duel_text_screen(text)
-    policy.note_duel_event(screen, mem)
+    policy.note_duel_event(_duel_text_screen(text), mem)
+    # docich#8497: hold 機構は選択肢が疑われる画面でのみ動く。degraded yes/no
+    # (手は見えるが文言が読めない) として手つきで建模する。
+    screen = _duel_text_screen(text, hand=(162, 195, 182, 208))
     mem.update(updates)
     return mem, screen
 
@@ -1028,7 +1037,8 @@ def _seed_duel_mem(chapter=9, text='わたしとはたしあいをして', **upd
 def _drive_guard_to_first_down(screen, mem):
     from docich.hanjuku_speedrun.hanjuku.flows import prompts as prompts_flow
 
-    for _ in range(prompts_flow.DUEL_GUARD_SETTLE):
+    # docich#8497: 選択肢疑い画面の保留上限は DUEL_GUARD_CHOICE_HOLD。
+    for _ in range(prompts_flow.DUEL_GUARD_CHOICE_HOLD):
         assert prompts_flow.duel_guard_step(screen, mem, phase='dialogue') == []
     assert prompts_flow.duel_guard_step(screen, mem, phase='dialogue') == [policy.pad('down')]
     assert mem['_records'][-1]['decision'] == 'duel_guard_forced_move'
@@ -1056,7 +1066,8 @@ def test_duel_guard_page_change_during_post_move_settle_resets_state():
     mem, screen = _seed_duel_mem()
     _drive_guard_to_first_down(screen, mem)
     assert prompts_flow.duel_guard_step(screen, mem, phase='dialogue') == []
-    page3 = _duel_text_screen('いって ごあいて ねがえぬか?')
+    page3 = _duel_text_screen('いって ごあいて ねがえぬか?',
+                              hand=(162, 195, 182, 208))
     assert prompts_flow.duel_guard_step(page3, mem, phase='dialogue') == []
     guard = mem['duel_guard']
     assert guard['key'] == (page3.text or '')[-40:]
@@ -1088,8 +1099,9 @@ def test_duel_guard_degraded_text_page3_moves_down_then_settles_then_confirms():
 
     mem, page2 = _seed_duel_mem()
     _drive_guard_to_first_down(page2, mem)
-    page3 = _duel_text_screen('いって ごあいて ねがえぬか?')
-    for _ in range(prompts_flow.DUEL_GUARD_SETTLE):
+    page3 = _duel_text_screen('いって ごあいて ねがえぬか?',
+                              hand=(162, 195, 182, 208))
+    for _ in range(prompts_flow.DUEL_GUARD_CHOICE_HOLD):
         assert prompts_flow.duel_guard_step(page3, mem, phase='dialogue') == []
     assert prompts_flow.duel_guard_step(page3, mem, phase='dialogue') == [policy.pad('down')]
     answers_before = sum(r['decision'] == 'duel_guard_forced_answer' for r in mem['_records'])
@@ -1109,11 +1121,10 @@ def test_duel_guard_choice_band_ignores_left_aligned_prose_wrap():
     assert prompts_flow._duel_choice_band(screen) is False
     mem = {'chapter': 9, 'tick': 100, '_run_identity': IDENT, '_records': []}
     policy.note_duel_event(screen, mem)
-    assert prompts_flow.duel_guard_step(screen, mem, phase='dialogue') == []
-    assert mem['duel_guard']['choice_suspect'] is False
-    for _ in range(prompts_flow.DUEL_GUARD_SETTLE - 1):
-        assert prompts_flow.duel_guard_step(screen, mem, phase='dialogue') == []
-    assert prompts_flow.duel_guard_step(screen, mem, phase='dialogue') == [policy.pad('down')]
+    # docich#8497: 左寄せの散文しかない導入ページは選択肢なしと判定し、
+    # A 送りのため解放する (hold しない)。
+    assert prompts_flow.duel_guard_step(screen, mem, phase='dialogue') is None
+    assert 'duel_guard' not in mem
 
     right = Screen([_line(183, 184, 'はいかに')], None, 'はいかに', kind='text')
     assert prompts_flow._duel_choice_band(right) is True
@@ -1125,20 +1136,23 @@ def test_duel_guard_choice_band_ignores_left_aligned_prose_wrap():
 # ------------------------------------------------------ early-chapter guard basis
 
 def _early_chapter_mem_and_screen(condition):
+    # docich#8497: hold/down-walk は選択肢が疑われる画面のみ。手は見えるが
+    # 文言の読めない degraded yes/no として手つきで建模する。
+    hand = (162, 195, 182, 208)
     if condition == 'funded':
         mem = {'chapter': 6, 'tick': 100, '_run_identity': IDENT, '_records': [], 'gold': 600}
-        screen = _duel_text_screen('わたしとはたしあいをして')
+        screen = _duel_text_screen('わたしとはたしあいをして', hand=hand)
     elif condition == 'army':
         mem = counted_mem(20, chapter=6, scope_chapter=6)
         mem.update(tick=100, _run_identity=IDENT, _records=[])
-        screen = _duel_text_screen('わたしとはたしあいをして')
+        screen = _duel_text_screen('わたしとはたしあいをして', hand=hand)
     elif condition == 'strong':
         mem = {'chapter': 6, 'tick': 100, '_run_identity': IDENT, '_records': [], 'gold': 100}
         screen = _duel_text_screen('せっしゃ ポセイドン ぶげいしゃです',
-                                   opponent_line='せっしゃ ポセイドン')
+                                   opponent_line='せっしゃ ポセイドン', hand=hand)
     else:
         raise AssertionError(condition)
-    policy.note_duel_event(screen, mem)
+    policy.note_duel_event(_duel_text_screen(screen.text, opponent_line='せっしゃ ポセイドン' if condition == 'strong' else None), mem)
     return mem, screen
 
 
