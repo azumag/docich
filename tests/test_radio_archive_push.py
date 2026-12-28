@@ -23,7 +23,13 @@ def _write_backup(runtime: Path, date: str, stem: str, text: str = "テスト原
     (directory / f"{stem}.meta.json").write_text("{}", encoding="utf-8")
 
 
-def _run(runtime: Path, *args: str, repo: Path | None = None, extra_env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
+def _run(
+    runtime: Path,
+    *args: str,
+    repo: Path | None = None,
+    extra_env: dict[str, str] | None = None,
+    unset_env: tuple[str, ...] = (),
+) -> subprocess.CompletedProcess:
     env = {
         "PATH": os.environ.get("PATH", ""),
         "HOME": str(runtime),
@@ -38,6 +44,8 @@ def _run(runtime: Path, *args: str, repo: Path | None = None, extra_env: dict[st
         env["RADIO_ARCHIVE_GIT_REPO"] = str(repo)
     if extra_env:
         env.update(extra_env)
+    for key in unset_env:
+        env.pop(key, None)
     return subprocess.run(
         ["bash", str(SCRIPT), *args],
         cwd=ROOT,
@@ -109,6 +117,16 @@ def test_public_main_guard_disabled_and_empty_backup_are_fail_closed_or_noop(tmp
     )
     assert guard.returncode == 2
     assert "refusing to push" in guard.stderr + guard.stdout
+
+    unset_branch_guard = _run(
+        runtime,
+        "--dry-run",
+        extra_env={"RADIO_ARCHIVE_GIT_REPO": "https://github.com/azumag/soviet_now.git"},
+        unset_env=("RADIO_ARCHIVE_GIT_BRANCH",),
+    )
+    assert unset_branch_guard.returncode == 2
+    assert "refusing to push" in unset_branch_guard.stderr + unset_branch_guard.stdout
+    assert "unbound variable" not in unset_branch_guard.stderr + unset_branch_guard.stdout
 
     disabled = _run(runtime, "--now", extra_env={"RADIO_ARCHIVE_ENABLED": "0"})
     assert disabled.returncode == 0

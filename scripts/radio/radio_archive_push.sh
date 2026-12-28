@@ -127,11 +127,9 @@ fi
 # 誤爆ガード: publicな soviet_now の main へ backups/ を push しない
 if printf '%s' "$GIT_REPO" | grep -q "soviet_now" && [ "${RADIO_ARCHIVE_GIT_BRANCH:-main}" = "main" ]; then
   # soviet_now の main は public。radio-archive は別ブランチか別リポジトリへ。
-  # ただし RADIO_ARCHIVE_GIT_REPO が明示的に soviet_now で branch が radio-archive なら許容
-  if [ "${RADIO_ARCHIVE_GIT_BRANCH}" = "main" ]; then
-    log "[RADIO_ARCHIVE] guard: refusing to push backups/ to soviet_now main (public). Set RADIO_ARCHIVE_GIT_BRANCH=radio-archive or use private repo" >&2
-    exit 2
-  fi
+  # RADIO_ARCHIVE_GIT_REPO が明示的に soviet_now で branch が radio-archive なら許容する。
+  log "[RADIO_ARCHIVE] guard: refusing to push backups/ to soviet_now main (public). Set RADIO_ARCHIVE_GIT_BRANCH=radio-archive or use private repo" >&2
+  exit 2
 fi
 
 OVERALL_RC=0
