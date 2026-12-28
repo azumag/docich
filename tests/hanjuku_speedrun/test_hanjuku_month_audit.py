@@ -6248,3 +6248,50 @@ def test_camp_group_screen_metric_is_bounded_and_rendered():
                                   'text': ''}}]
     out2 = audit._decision_rows(dirty, 10)
     assert not out2[0].get('observed_metric')
+
+
+def _general_card_window_battle(card='ミックミー', outcome='win', allowed=True,
+                                enemy_summon=True):
+    battle = _card_miss_confidence_battle([
+        {'event': 'gate_evaluation', 'card': card},
+    ])
+    battle['outcome'] = outcome
+    battle['ally_hp_at_end'] = 40
+    battle['enemy_summon_observed'] = enemy_summon
+    battle['carried_cards'][0]['card'] = card
+    battle['damage_gate']['allowed'] = allowed
+    return battle
+
+
+def test_card_miss_win_with_enemy_summon_closes_general_card_window():
+    # docich#8641: ミックミーは将軍専用札なので、敵召喚が出た時点で
+    # 先制の窓は閉じる。勝っていても未使用は確定した無駄として高確度にする。
+    battle = _general_card_window_battle()
+    assert audit._card_miss_confidence('ミックミー', battle) == (
+        'high', ['summon_closed_general_card_window'])
+
+
+def test_card_miss_win_with_enemy_summon_balanced_card_stays_medium():
+    # ファイアーボイス(16/16)のように召喚後も価値の残る札は窓が閉じない。
+    battle = _general_card_window_battle(card='ファイアーボイス')
+    assert audit._card_miss_confidence('ファイアーボイス', battle) == (
+        'medium', ['evidence_complete_but_outcome_not_loss'])
+
+
+def test_card_miss_win_gate_refused_is_gate_doctrine_not_waste():
+    battle = _general_card_window_battle(allowed=False)
+    assert audit._card_miss_confidence('ミックミー', battle) == (
+        'medium', ['evidence_complete_but_outcome_not_loss'])
+
+
+def test_card_miss_win_without_enemy_summon_stays_medium():
+    battle = _general_card_window_battle(enemy_summon=False)
+    assert audit._card_miss_confidence('ミックミー', battle) == (
+        'medium', ['evidence_complete_but_outcome_not_loss'])
+
+
+def test_general_focused_card_classification():
+    assert audit._general_focused_card('ミックミー') is True
+    assert audit._general_focused_card('ファイアーボイス') is False
+    assert audit._general_focused_card('存在しない札') is False
+    assert audit._general_focused_card(None) is False
