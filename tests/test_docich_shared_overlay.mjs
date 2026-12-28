@@ -57,6 +57,24 @@ test('direct overlay backend follows the ffmpeg-only streaming default', () => {
   assert.equal(config.stage.mode, 'dashboard');
 });
 
+test('an explicit env object isolates runtime root resolution from process env', () => {
+  const original = process.env.SOREN_RUNTIME_REPO;
+  process.env.SOREN_RUNTIME_REPO = '/tmp/host-runtime-must-not-leak';
+  try {
+    const config = direct.loadDirectOverlayConfig({}, 'linux');
+    assert.equal(
+      config.broadcast.sources.eventHtmlFile,
+      '/home/ubuntu/soren/tmp/state/event_overlay.html',
+    );
+  } finally {
+    if (original === undefined) {
+      delete process.env.SOREN_RUNTIME_REPO;
+    } else {
+      process.env.SOREN_RUNTIME_REPO = original;
+    }
+  }
+});
+
 test('loadSharedOverlayConfig keeps the production defaults and contract', () => {
   const { env } = tmpEnv();
   const config = server.loadSharedOverlayConfig(env, 'linux');

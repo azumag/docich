@@ -14,9 +14,7 @@ const OVERLAY_DIR = path.dirname(fileURLToPath(import.meta.url));
 function runtimeRepoRoot(env = process.env) {
   const source = env && typeof env === 'object' ? env : process.env;
   return path.resolve(String(
-    source.SOREN_RUNTIME_REPO || source.DOCICH_RUNTIME_REPO
-      || process.env.SOREN_RUNTIME_REPO || process.env.DOCICH_RUNTIME_REPO
-      || '/home/ubuntu/soren'
+    source.SOREN_RUNTIME_REPO || source.DOCICH_RUNTIME_REPO || '/home/ubuntu/soren'
   ));
 }
 export const DIRECT_OVERLAY_IMPLEMENTATION_CONTRACT_VERSION = 1;
