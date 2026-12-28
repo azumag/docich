@@ -693,6 +693,12 @@ class NethackProgressResolver:
         self._inv_needs = frozenset()
 
     def observe(self, obs: NethackObservation, explorer) -> None:
+        # Movement/terrain memory is observation state, not a side effect of
+        # choosing an exploration step. Confusion, prompts, melee and other
+        # holds can skip the explorer for several turns; if the next planner
+        # call were the first update, it would misdate the old movement edge
+        # and keep the one-step anti-backtrack bias active for too long.
+        explorer.memory.update(obs)
         hostile = _hostile_message_glyphs(obs.message)
         if hostile and obs.vitals.dungeon_level is not None:
             self._hostile_glyphs.setdefault(obs.vitals.dungeon_level, set()).update(hostile)

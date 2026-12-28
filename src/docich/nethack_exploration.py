@@ -30,6 +30,10 @@ REVERSE_MOVE_KEYS = {
     "h": "l", "l": "h", "k": "j", "j": "k",
     "y": "n", "n": "y", "u": "b", "b": "u",
 }
+# Anti-backtracking is a bounded efficiency bias, not a hard wall. If the
+# non-reverse route to the same retained destination costs more than two
+# additional steps, the short reverse route is the better use of nutrition.
+REVERSE_ROUTE_MAX_EXTRA_STEPS = 2
 PASSABLE = frozenset({".", "#", "<", ">"})
 OPEN_DOOR_GLYPHS = frozenset({"-", "|", "−"})
 WALL_GLYPHS = frozenset({"-", "|", "−"})
@@ -964,8 +968,9 @@ class NethackExplorer:
         # ping-pong (2026-12-28 baselines: 26-34% of movement keys were exact
         # backtracks). Prefer any route whose first step is not the exact
         # reverse, but keep the unrestricted graph as a fallback: backing out
-        # of a real dead end remains legal, and a visible down staircase always
-        # wins even when it lies behind the hero.
+        # of a real dead end remains legal, a visible down staircase can still
+        # win behind the hero, and a retained destination does not justify a
+        # long loop merely to avoid a short reverse step.
         avoid_reverse = not stairs_only and reverse_key is not None
         parent, distance, candidates = scan(avoid_reverse)
         if avoid_reverse:
@@ -978,7 +983,16 @@ class NethackExplorer:
                     if pos != start and pos in scan_parent and _glyph(obs, pos) == ">"
                 ]
 
-            if (not candidates or stairs_in(unrestricted_parent)) and not stairs_in(parent):
+            preferred_needs_unrestricted = (
+                preferred_target is not None
+                and preferred_target in unrestricted_candidates
+                and preferred_target in candidates
+                and distance[preferred_target]
+                > unrestricted_distance[preferred_target] + REVERSE_ROUTE_MAX_EXTRA_STEPS
+            )
+            if (
+                (not candidates or stairs_in(unrestricted_parent)) and not stairs_in(parent)
+            ) or preferred_needs_unrestricted:
                 parent, distance, candidates = (
                     unrestricted_parent, unrestricted_distance, unrestricted_candidates,
                 )

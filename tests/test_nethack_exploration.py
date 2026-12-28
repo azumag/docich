@@ -11,6 +11,7 @@ from docich.nethack_exploration import (
     PASSABLE,
 )
 from docich.nethack_observation import normalize_tty
+from docich.nethack_progress import NethackProgressResolver
 from docich.nethack_policy import (
     NethackLayeredPolicy,
     PolicyDecision,
@@ -25,17 +26,21 @@ from docich.nethack_policy import (
 )
 
 
-def obs(map_rows: tuple[str, str], *, hp="10(10)", condition="", turn=12):
+def obs_rows(map_rows: tuple[str, ...], *, hp="10(10)", condition="", turn=12):
     text = (
         "msg\n"
-        f"{map_rows[0]}\n"
-        f"{map_rows[1]}\n"
-        f"Dlvl:2 HP:{hp} Pw:4(4) AC:5 Exp:2\n"
-        f"T:{turn} {condition}\n"
+        + "\n".join(map_rows)
+        + "\n"
+        + f"Dlvl:2 HP:{hp} Pw:4(4) AC:5 Exp:2\n"
+        + f"T:{turn} {condition}\n"
     )
     # Real NetHack TTY uses 80 columns. Keep the status line intact here;
     # shrinking cols for a compact map would truncate HP/condition evidence.
-    return normalize_tty(text, cols=80, rows=5)
+    return normalize_tty(text, cols=80, rows=len(map_rows) + 3)
+
+
+def obs(map_rows: tuple[str, str], *, hp="10(10)", condition="", turn=12):
+    return obs_rows(map_rows, hp=hp, condition=condition, turn=turn)
 
 
 class TestNethackExplorer(unittest.TestCase):
@@ -221,6 +226,61 @@ class TestNethackExplorer(unittest.TestCase):
         explorer._travel_target = None
         later = obs(("".join(row), "           "), turn=13)
         step = explorer.plan_step(later)
+        self.assertIsNotNone(step)
+        assert step is not None
+        self.assertEqual(step.key, "h")
+
+    def test_retained_target_uses_a_short_reverse_route_instead_of_a_long_loop(self) -> None:
+        # Devin review on #8724: after stepping east onto food in a ring
+        # corridor, the retained destination can be two steps back west while
+        # the non-reverse route around the ring is eleven steps. The bounded
+        # anti-backtrack bias must not convert target persistence into a large
+        # detour.
+        current = obs_rows((
+            "##@##      ",
+            "#   #      ",
+            "#   #      ",
+            "#####      ",
+        ), turn=20)
+        explorer = NethackExplorer()
+        depth = current.vitals.dungeon_level
+        assert depth is not None
+        memory = explorer.memory.level(depth)
+        memory.last_move_key = "l"
+        memory.last_move_turn = 20
+        explorer._travel_target = (depth, (1, 0))
+
+        step = explorer.plan_step(current)
+
+        self.assertIsNotNone(step)
+        assert step is not None
+        self.assertEqual(step.destination, (1, 0))
+        self.assertEqual(step.key, "h")
+
+    def test_progress_observation_ages_movement_even_when_exploration_is_paused(self) -> None:
+        # The base policy does not call the explorer while confusion/rest
+        # handling holds the hero. If the movement edge is only inferred by
+        # the next exploration call, a several-turn-old step is mislabeled as
+        # "just now" and the reverse direction stays suppressed.
+        explorer = NethackExplorer()
+        resolver = NethackProgressResolver()
+        before = obs((".@...      ", "           "), turn=9)
+        explorer.plan_step(before)
+        moved_rows = ("..@..      ", "           ")
+        moved = obs(moved_rows, turn=10, condition="Conf")
+        resolver.observe(moved, explorer)
+        waiting = obs(moved_rows, turn=11, condition="Conf")
+        resolver.observe(waiting, explorer)
+
+        depth = before.vitals.dungeon_level
+        assert depth is not None
+        memory = explorer.memory.level(depth)
+        memory.visits[(3, 0)] = 5
+        explorer._travel_target = None
+        recovered = obs(moved_rows, turn=12)
+
+        step = explorer.plan_step(recovered)
+
         self.assertIsNotNone(step)
         assert step is not None
         self.assertEqual(step.key, "h")
