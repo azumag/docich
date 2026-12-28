@@ -158,6 +158,98 @@ def test_item_unblock_step_yields_to_adjacent_door_opening():
     assert agent.last_progress_decision.intent == "open_door_start"
 
 
+def sealed_item_exit_frame() -> str:
+    grid = [list(" " * 80) for _ in range(18)]
+    # A sealed one-row pocket: wall above/below, hero left of a weapon, and
+    # visible corridor beyond the weapon. The blank at x45 is the unmapped
+    # frontier. Strict terrain-only reachability cannot cross the weapon, but
+    # the reviewed item route can.
+    for x in range(34, 46):
+        grid[13][x] = "-"
+        grid[15][x] = "-"
+    grid[14][34] = "|"
+    for x in range(35, 39):
+        grid[14][x] = "."
+    grid[14][39] = "@"
+    grid[14][40] = ")"
+    for x in range(41, 45):
+        grid[14][x] = "."
+    return "\n".join([
+        "", *("".join(row) for row in grid),
+        "Dlvl:1 HP:16(16) Pw:2(2) AC:6 Xp:1",
+        "T:12 ",
+    ])
+
+
+def test_item_exit_to_unexplored_corridor_preempts_hidden_search():
+    agent = brain()
+
+    assert act(agent, sealed_item_exit_frame()) == ["l"]
+    assert agent.last_progress_decision.intent == "unblock_step"
+
+
+def boulder_item_exit_frame() -> str:
+    grid = [list(" " * 80) for _ in range(18)]
+    # Same fresh item exit as above, but a pushable boulder is west. The item
+    # tile itself was crossed before; what matters for priority is the fresh
+    # corridor beyond it, not the item tile's own visit count.
+    for x in range(34, 46):
+        grid[13][x] = "-"
+        grid[15][x] = "-"
+    grid[14][34] = "|"
+    for x in range(35, 38):
+        grid[14][x] = "."
+    grid[14][38] = "`"
+    grid[14][39] = "@"
+    grid[14][40] = ")"
+    for x in range(41, 45):
+        grid[14][x] = "."
+    return "\n".join([
+        "", *("".join(row) for row in grid),
+        "Dlvl:1 HP:16(16) Pw:2(2) AC:6 Xp:1",
+        "T:12 ",
+    ])
+
+
+def test_boulder_push_does_not_preempt_a_fresh_item_exit():
+    agent = brain()
+    agent.policy.explorer.memory.level(1).visits[(40, 14)] = 1
+
+    assert act(agent, boulder_item_exit_frame()) == ["l"]
+    assert agent.last_progress_decision.intent == "unblock_step"
+
+
+def boulder_item_dead_end_frame() -> str:
+    grid = [list(" " * 80) for _ in range(18)]
+    for x in range(34, 46):
+        grid[13][x] = "-"
+        grid[15][x] = "-"
+    grid[14][34] = "|"
+    for x in range(35, 38):
+        grid[14][x] = "."
+    grid[14][38] = "`"
+    grid[14][39] = "@"
+    grid[14][40] = ")"
+    for x in range(41, 45):
+        grid[14][x] = "."
+    grid[14][45] = "|"
+    return "\n".join([
+        "", *("".join(row) for row in grid),
+        "Dlvl:1 HP:16(16) Pw:2(2) AC:6 Xp:1",
+        "T:12 ",
+    ])
+
+
+def test_boulder_push_still_applies_when_the_item_dead_end_is_explored():
+    agent = brain()
+    memory = agent.policy.explorer.memory.level(1)
+    for x in range(40, 45):
+        memory.visits[(x, 14)] = 1
+
+    assert act(agent, boulder_item_dead_end_frame()) == ["h"]
+    assert agent.last_progress_decision.intent == "push_boulder"
+
+
 def test_a_floor_item_blocking_the_only_route_is_a_bounded_unblock_step():
     # Live 2026-12-02: the hero was boxed in by a boulder (west) and a potion
     # (east) with the corridor beyond the potion. No passable neighbor existed,

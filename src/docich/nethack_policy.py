@@ -32,6 +32,7 @@ class PolicyDecision:
     reason: str
     actions: tuple[Action, ...] = ()
     requires_llm: bool = False
+    protects_fresh_coverage: bool = False
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -419,6 +420,7 @@ class NethackLayeredPolicy:
                         f"visible target {step.target} glyph={step.target_glyph!r}"
                     ),
                     actions=(Action(type="text", text=step.key),),
+                    protects_fresh_coverage=step.protects_fresh_coverage,
                 )
             return PolicyDecision(
                 layer="midlevel",

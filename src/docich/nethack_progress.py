@@ -272,7 +272,12 @@ def _hostile_message_glyphs(message: str) -> frozenset[str]:
     return frozenset(glyphs)
 
 
-def _boulder_push_direction(obs: NethackObservation, explorer) -> str | None:
+def _boulder_push_direction(
+    obs: NethackObservation,
+    explorer,
+    *,
+    preserve_item_route: bool = False,
+) -> str | None:
     """A cardinal push when every visible non-boulder route has been visited.
 
     A boulder is not a creature and strict exploration treats it as permanent
@@ -283,6 +288,8 @@ def _boulder_push_direction(obs: NethackObservation, explorer) -> str | None:
     Prefer still-unvisited visible terrain when there is any; only push after
     the visible pocket has been covered.
     """
+    if preserve_item_route:
+        return None
     if obs.player is None or obs.vitals.dungeon_level is None:
         return None
     memory = explorer.memory.levels.get(obs.vitals.dungeon_level)
@@ -1568,7 +1575,14 @@ class NethackProgressResolver:
                 "seek_food", "food_acquisition",
             }
         ):
-            push = _boulder_push_direction(obs, explorer)
+            push = _boulder_push_direction(
+                obs,
+                explorer,
+                preserve_item_route=(
+                    decision.intent == "unblock_step"
+                    and decision.protects_fresh_coverage
+                ),
+            )
             if push is not None:
                 return self._action(
                     "push_boulder",

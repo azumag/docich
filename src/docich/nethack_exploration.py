@@ -12,7 +12,7 @@ is preferable to silently adding unreviewed door/item/combat semantics.
 from __future__ import annotations
 
 from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from .nethack_inventory import has_visible_inventory_overlay
 from .nethack_observation import NethackObservation
@@ -316,6 +316,7 @@ class ExplorationStep:
     target_glyph: str
     reason: str
     destination: tuple[int, int] | None = None
+    protects_fresh_coverage: bool = False
 
 
 class NethackExplorer:
@@ -463,7 +464,18 @@ class NethackExplorer:
                         and not strict_frontier
                     )
                 if prefer_movable:
-                    step = movable_step
+                    movable_destination = movable_step.destination
+                    protects_fresh = (
+                        movable_destination is not None
+                        and (
+                            memory.visits.get(movable_destination, 0) == 0
+                            or _frontier(obs, movable_destination, self.failed_doors)
+                        )
+                    )
+                    step = replace(
+                        movable_step,
+                        protects_fresh_coverage=protects_fresh,
+                    )
         if step is not None and depth is not None and step.destination is not None:
             self._travel_target = (depth, step.destination)
         return step
@@ -755,6 +767,26 @@ class NethackExplorer:
                 parent[nxt] = (pos, key)
                 distance[nxt] = distance[pos] + 1
                 queue.append(nxt)
+        if frontier_reachable == 0:
+            # The structural sealed-pocket proof must use the same movable
+            # obstacles as ordinary exploration. A floor item (or a domestic
+            # pet) can be crossed even though it is not terrain; ignoring that
+            # route makes an open corridor beyond the item look like a dead
+            # end and starts dozens of pointless wall searches.
+            movable_queue = deque([start])
+            movable_seen = {start}
+            while movable_queue:
+                pos = movable_queue.popleft()
+                if _frontier(obs, pos, self.failed_doors):
+                    frontier_reachable += 1
+                for nxt, key in self._neighbors(
+                    obs, pos, DIRECTIONS,
+                    movable_glyphs=DOMESTIC_PET_GLYPHS | ITEM_GLYPHS,
+                ):
+                    if nxt in movable_seen:
+                        continue
+                    movable_seen.add(nxt)
+                    movable_queue.append(nxt)
         # Activation is the disjunction of two independent proofs of a sealed
         # pocket. The turn timer is the legacy evidence; the structural one is
         # frontier exhaustion -- no reachable tile borders the unmapped at all,
