@@ -68,7 +68,40 @@ def test_an_unconfirmed_probe_still_owns_the_priority_window():
                                      'target': ORDER['target'], 'status': 'en_route',
                                      'tick': 810, 'confirmation_tick': 800}}
     _flow(mem)['launch_probe'] = {STEP: {'general': ORDER['general'], 'source': ORDER['source'],
-                                         'target': ORDER['target'], 'reads': 1,
+                                         'target': ORDER['target'], 'reads': 1, 'tick': 900,
+                                         'confirmation_tick': 800}}
+    assert active_sortie_launch_priority(mem) == STEP
+
+
+def test_an_old_or_roster_expired_probe_releases_only_the_priority_latch():
+    for probe_extra in ({'tick': 800}, {'tick': 900, 'roster_wait_expired': True}):
+        mem = memory()
+        mem['tick'] = 1000
+        arm_sortie_launch_priority(mem, ORDER)
+        _plan_region(mem)['orders'][STEP] = 'launched'
+        _world(mem)['sorties'] = {STEP: {'general': ORDER['general'], 'source': ORDER['source'],
+                                         'target': ORDER['target'], 'status': 'en_route',
+                                         'tick': 810, 'confirmation_tick': 800}}
+        probe = {'general': ORDER['general'], 'source': ORDER['source'],
+                 'target': ORDER['target'], 'reads': 1, 'confirmation_tick': 800}
+        probe.update(probe_extra)
+        _flow(mem)['launch_probe'] = {STEP: probe}
+        assert active_sortie_launch_priority(mem) is None
+        assert 'sortie_launch_pending' not in mem
+        # Verification evidence is not deleted: the roster/march settlement still owns it.
+        assert (_flow(mem).get('launch_probe') or {}).get(STEP) is probe
+
+
+def test_an_old_probe_does_not_release_a_reopened_prelaunch_retry():
+    mem = memory()
+    mem['tick'] = 1000
+    arm_sortie_launch_priority(mem, ORDER)
+    _plan_region(mem)['active'] = STEP
+    _world(mem)['sorties'] = {STEP: {'general': ORDER['general'], 'source': ORDER['source'],
+                                     'target': ORDER['target'], 'status': 'en_route',
+                                     'tick': 810, 'confirmation_tick': 800}}
+    _flow(mem)['launch_probe'] = {STEP: {'general': ORDER['general'], 'source': ORDER['source'],
+                                         'target': ORDER['target'], 'reads': 1, 'tick': 800,
                                          'confirmation_tick': 800}}
     assert active_sortie_launch_priority(mem) == STEP
 

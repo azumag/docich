@@ -28,7 +28,7 @@ owner 2026-11-22 (S3)。``card_stock`` はフィールド在庫の台帳で、�
 """
 from __future__ import annotations
 
-from docich.hanjuku_speedrun.hanjuku.state.regions import flow as _flow, owned_value
+from docich.hanjuku_speedrun.hanjuku.state.regions import flow as _flow, owned_value, plan as _plan_region
 from docich.hanjuku_speedrun.hanjuku.state.session_phases import CardCensusAwait, CardCensusMode, CardCensusStage
 import time
 
@@ -50,6 +50,10 @@ CLOSE_LIMIT = 6
 UNREADABLE_LIMIT = 3
 YIELD_LIMIT = 4
 FADE_LOOKS = 2         # a menu fade is one or two looks
+# The census yields only to the immediate post-commit verification window.
+# ``blind_tick`` is the later marker-watch handoff and must not extend this
+# housekeeping block beyond the launch age bound (g1906 ch5 card_census_overdue).
+LAUNCH_PROBE_CENSUS_TICKS = 200
 
 FOREGROUND_KINDS = frozenset({'map', 'main_menu', 'field_card_list'})
 
@@ -103,22 +107,20 @@ def _sortie_attempt_busy(mem, attempt):
 
 
 def _launch_probe_busy(mem, probes) -> bool:
-    """Whether any launch probe still describes an in-flight launch.
+    """Whether any launch probe still describes the immediate launch window.
 
     v2429 counted any non-empty probe dict as busy, but probes linger: an
     enemy-target launch never confirmed keeps ``reads: 0`` until the survey
     cycle, and a portrait/boss march keeps ``kept`` until the walk ends
     (docich#8581). The census must only yield to a launch that is still
     being committed -- one matching a live sortie, not yet kept, and not
-    already handed to the roster wait. A ``blind`` probe is passive residue
-    once its roster wait is over, but the wait itself is live verification
-    work: g1906 ch5 2026-12-28 05:28:52 opened the census in the same
-    observation as a self-castle move, and the unit's field encounter cut in
-    before even one list page was read.
+    already handed to the roster wait. That window is bounded from the
+    launch's own ``tick``: ``blind_tick`` is only the later marker-watch
+    handoff, so using it here let an enemy-directed probe block the read for
+    the marker timeout plus the roster timeout (g1906 ch5 card_census_overdue).
     """
     if not isinstance(probes, dict):
         return False
-    from docich.hanjuku_speedrun.hanjuku.flows.map import LAUNCH_PROBE_ROSTER_TICKS
     from docich.hanjuku_speedrun.hanjuku.strategy.orders import (
         _launch_probe_matches_live_sortie, _sorties)
     sorties = _sorties(mem)
@@ -128,21 +130,39 @@ def _launch_probe_busy(mem, probes) -> bool:
             continue
         if probe.get('kept') or probe.get('roster_wait_expired'):
             continue
-        if probe.get('blind'):
-            since = probe.get('blind_tick')
-            if type(since) is not int:
-                since = probe.get('tick')
-            if (type(since) is not int or type(now) is not int
-                    or not 0 <= now - since < LAUNCH_PROBE_ROSTER_TICKS):
-                continue
+        since = probe.get('tick')
+        if type(since) is not int:
+            since = probe.get('confirmation_tick')
+        if (type(since) is not int or type(now) is not int
+                or not 0 <= now - since < LAUNCH_PROBE_CENSUS_TICKS):
+            continue
         if _launch_probe_matches_live_sortie(probe, sorties.get(step)):
             return True
     return False
 
 
+def _census_overdue(mem):
+    due = booking.due(mem)
+    return isinstance(due, dict) and due.get('overdue') is True
+
+
+def _launch_precommit_active(mem, step):
+    """The latch still owns pre-launch picker/menu input for ``step``."""
+    if not step:
+        return False
+    flow_state = _flow(mem)
+    plan = _plan_region(mem)
+    attempt = flow_state.get('sortie_attempt') or {}
+    departure = flow_state.get('departure_request') or {}
+    return bool(plan.get('active') == step
+                or (attempt.get('step') == step and not attempt.get('interrupted'))
+                or departure.get('step') == step)
+
+
 def _busy(mem):
     """Keys of procedures that are in flight right now."""
     busy = []
+    overdue = _census_overdue(mem)
     for key in BUSY_KEYS:
         # ``launch_probe`` is declared as chapter scope in KEY_OWNERSHIP, but
         # the map flow keeps its live surveys in FlowSession. Reading the
@@ -154,7 +174,11 @@ def _busy(mem):
             if _sortie_attempt_busy(mem, value):
                 busy.append(key)
         elif key == 'launch_probe':
-            if _launch_probe_busy(mem, value):
+            # Launch probes are verification evidence, not picker input. A
+            # reservation already older than a month outranks that recurring
+            # verification work; otherwise continuous waves always leave one
+            # fresh probe and the read never starts (g1906 ch5).
+            if not overdue and _launch_probe_busy(mem, value):
                 busy.append(key)
         elif value:
             busy.append(key)
@@ -163,7 +187,8 @@ def _busy(mem):
     # (card_census_abort interrupted). The in-flight launch latch covers the
     # start-to-launch window that the sortie_attempt/departure keys miss.
     from docich.hanjuku_speedrun.hanjuku.strategy.orders import active_sortie_launch_priority
-    if active_sortie_launch_priority(mem):
+    launch_step = active_sortie_launch_priority(mem)
+    if launch_step and (not overdue or _launch_precommit_active(mem, launch_step)):
         busy.append('sortie_launch_pending')
     return busy
 

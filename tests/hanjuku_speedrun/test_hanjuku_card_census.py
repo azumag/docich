@@ -25,7 +25,7 @@ from docich.hanjuku_speedrun.hanjuku.strategy import card_census as booking
 from docich.hanjuku_speedrun.hanjuku.strategy.campaign import _enter_chapter
 from docich.hanjuku_speedrun.hanjuku.strategy.kit import CARD_IDS, CARD_STOCK_LIMIT, _observe_card_stock, observe_full_card_inventory
 from docich.hanjuku_speedrun.hanjuku_bot import decide
-from docich.hanjuku_speedrun.hanjuku.state.regions import flow as _flow, world as _world
+from docich.hanjuku_speedrun.hanjuku.state.regions import flow as _flow, plan as _plan_region, world as _world
 
 FIXTURES = Path(__file__).parent.parent / 'fixtures/hanjuku'
 ORDER = sorted(CARD_IDS, key=lambda name: CARD_IDS[name])
@@ -573,24 +573,77 @@ def test_a_probe_without_a_live_sortie_does_not_block_the_census():
     census_flow.wait_step(map_screen(), fresh_blind)
     waits = [r for r in fresh_blind['_records'] if r['decision'] == 'card_census_wait']
     assert waits and waits[0]['observed_metric']['blockers'] == ['launch_probe']
-    # The last in-window observation still blocks; the exact boundary is residue.
-    edge = residue_mem(probe_extra={'blind': True, 'blind_tick': 964}, with_sortie=True)
+    # The census window starts at the launch tick, not at the later blind
+    # handoff: a fresh launch whose marker watch already ended is still the
+    # immediate post-commit case, while a 200-tick-old launch is residue even
+    # when its blind roster wait began recently.
+    assert census_flow.start_step(
+        map_screen(), residue_mem(probe_extra={'blind': True, 'tick': 1163, 'blind_tick': 900}, with_sortie=True)) is None
+    edge = residue_mem(probe_extra={'blind': True, 'tick': 964, 'blind_tick': 1163}, with_sortie=True)
     assert 1163 - 964 == 199
     assert census_flow.start_step(map_screen(), edge) is None
     assert census_flow.start_step(
-        map_screen(), residue_mem(probe_extra={'blind': True, 'blind_tick': 963}, with_sortie=True)) == [pad('x')]
-    # Once that bounded wait is over the probe is passive residue again.
+        map_screen(), residue_mem(probe_extra={'blind': True, 'tick': 963, 'blind_tick': 1163}, with_sortie=True)) == [pad('x')]
+    # Once that bounded launch window is over the probe is passive residue again.
     assert census_flow.start_step(
-        map_screen(), residue_mem(probe_extra={'blind': True, 'blind_tick': 900}, with_sortie=True)) == [pad('x')]
+        map_screen(), residue_mem(probe_extra={'blind': True, 'tick': 900, 'blind_tick': 1163}, with_sortie=True)) == [pad('x')]
     # A future timestamp left by a tick reset is stale evidence, not a permanent block.
     assert census_flow.start_step(
-        map_screen(), residue_mem(probe_extra={'blind': True, 'blind_tick': 1200}, with_sortie=True)) == [pad('x')]
-    # Hot-loaded probes from before blind_tick existed fall back to their launch tick.
+        map_screen(), residue_mem(probe_extra={'blind': True, 'tick': 1200}, with_sortie=True)) == [pad('x')]
+    # Hot-loaded probes without a launch tick fall back to their confirmation tick.
     assert census_flow.start_step(
-        map_screen(), residue_mem(probe_extra={'blind': True, 'tick': 900}, with_sortie=True)) == [pad('x')]
+        map_screen(), residue_mem(probe_extra={'blind': True, 'tick': None, 'confirmation_tick': 900}, with_sortie=True)) == [pad('x')]
     # Roster wait expired: the launch is no longer being committed.
     assert census_flow.start_step(
         map_screen(), residue_mem(probe_extra={'roster_wait_expired': True}, with_sortie=True)) == [pad('x')]
+
+
+
+def test_an_overdue_census_outranks_launch_probe_verification_but_not_a_live_picker():
+    """g1906 ch5 card_census_overdue: continuous waves kept one fresh probe or
+    verification latch alive, so a reservation older than a month never started.
+    The overdue read outranks that verification evidence, while the pre-launch
+    picker/menu input remains a hard blocker."""
+    order = {'step': 'S1', 'purpose': 'attack', 'source': 'アルマムーン',
+             'target': 'ジョンリギ', 'general': 'ココット', 'cards': []}
+
+    def launch_mem(booked_month, *, active=False):
+        mem = {'chapter': 1, 'month': '1-6', 'tick': 1163,
+               'shop': {'key': '1-6', 'closed': True},
+               'sortie_launch_pending': 'S1'}
+        booking.book(mem, 'forget_picked', month=booked_month)
+        _plan_region(mem)['chart_plan'] = {'orders': [order]}
+        _plan_region(mem)['orders'] = {'S1': 'launched_unconfirmed'}
+        if active:
+            _plan_region(mem)['active'] = 'S1'
+        _flow(mem)['launch_probe'] = {
+            'S1': {'general': 'ココット', 'source': 'アルマムーン',
+                   'target': 'ジョンリギ', 'tick': 1163,
+                   'baseline': [], 'reads': 0}}
+        _world(mem).setdefault('sorties', {})['S1'] = {
+            'general': 'ココット', 'source': 'アルマムーン', 'target': 'ジョンリギ',
+            'status': 'en_route', 'tick': 1163}
+        return mem
+
+    # Not yet overdue: the fresh probe and its latch still hold the fixed frame.
+    fresh = launch_mem('1-6')
+    assert census_flow.start_step(map_screen(), fresh) is None
+    census_flow.wait_step(map_screen(), fresh)
+    waits = [r for r in fresh['_records'] if r['decision'] == 'card_census_wait']
+    assert waits and waits[0]['observed_metric']['blockers'] == ['launch_probe', 'sortie_launch_pending']
+
+    # Older than a month: verification residue no longer starves the read.
+    overdue = launch_mem('1-4')
+    assert census_flow.start_step(map_screen(), overdue) == [pad('x')]
+    assert [r for r in overdue['_records'] if r['decision'] == 'card_census_overdue']
+
+    # The same overdue reservation still yields while the launch picker/menu
+    # itself is active; only post-commit verification is outranked.
+    prelaunch = launch_mem('1-4', active=True)
+    assert census_flow.start_step(map_screen(), prelaunch) is None
+    census_flow.wait_step(map_screen(), prelaunch)
+    waits = [r for r in prelaunch['_records'] if r['decision'] == 'card_census_wait']
+    assert waits and waits[0]['observed_metric']['blockers'] == ['sortie_launch_pending']
 
 
 def test_the_due_census_runs_before_boss_pursuit_registration_and_house(monkeypatch):
