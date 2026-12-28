@@ -14,6 +14,7 @@ from __future__ import annotations
 from collections import deque
 from dataclasses import dataclass, field
 
+from .nethack_inventory import has_visible_inventory_overlay
 from .nethack_observation import NethackObservation
 
 
@@ -26,6 +27,14 @@ CARDINAL = (
 DIAGONAL = ((-1, -1, "y"), (1, -1, "u"), (-1, 1, "b"), (1, 1, "n"))
 DIRECTIONS = CARDINAL + DIAGONAL
 MOVE_KEYS = frozenset(key for _dx, _dy, key in DIRECTIONS)
+REVERSE_MOVE_KEYS = {
+    "h": "l", "l": "h", "k": "j", "j": "k",
+    "y": "n", "n": "y", "u": "b", "b": "u",
+}
+# Anti-backtracking is a bounded efficiency bias, not a hard wall. If the
+# non-reverse route to the same retained destination costs more than two
+# additional steps, the short reverse route is the better use of nutrition.
+REVERSE_ROUTE_MAX_EXTRA_STEPS = 2
 PASSABLE = frozenset({".", "#", "<", ">"})
 OPEN_DOOR_GLYPHS = frozenset({"-", "|", "−"})
 WALL_GLYPHS = frozenset({"-", "|", "−"})
@@ -83,6 +92,11 @@ class LevelMemory:
     map_version: int = 0
     searches: dict[tuple[int, int], int] = field(default_factory=dict)
     search_coverage: dict[tuple[int, int], int] = field(default_factory=dict)
+    # Most recent one-step movement observed on this level. Exploration uses
+    # it only as a first-step anti-backtrack tie-break; it never blocks a
+    # dead-end reversal or a staircase route.
+    last_move_key: str | None = None
+    last_move_turn: int | None = None
 
 
 class NethackExplorationMemory:
@@ -91,6 +105,7 @@ class NethackExplorationMemory:
     def __init__(self) -> None:
         self.levels: dict[int, LevelMemory] = {}
         self._last_visit_marker: tuple[int, tuple[int, int], object] | None = None
+        self._last_player_position: tuple[int, tuple[int, int]] | None = None
         # depth -> (map_version, turn) of the last terrain change, updated on
         # every observation rather than only when a stagnation planner runs.
         self.last_change: dict[int, tuple[int, int]] = {}
@@ -143,25 +158,66 @@ class NethackExplorationMemory:
         if memory is not None:
             memory.down_stairs.discard(obs.player)
 
-    def update(self, obs: NethackObservation) -> LevelMemory | None:
+    def update(
+        self,
+        obs: NethackObservation,
+        *,
+        record_terrain: bool = True,
+    ) -> LevelMemory | None:
         depth = obs.vitals.dungeon_level
         if depth is None:
             return None
         memory = self.level(depth)
         version_before = memory.map_version
-        for y, row in enumerate(obs.map_rows):
-            for x, glyph in enumerate(row):
-                if glyph in TERRAIN_MEMORY_GLYPHS:
-                    if memory.seen.get((x, y)) != glyph:
-                        memory.seen[(x, y)] = glyph
-                        memory.map_version += 1
-                    if glyph == ">":
-                        memory.down_stairs.add((x, y))
-                    elif glyph == "<":
-                        memory.up_stairs.add((x, y))
-                    elif glyph == "+":
-                        memory.doors.add((x, y))
+        if record_terrain and not has_visible_inventory_overlay(obs.raw_text):
+            for y, row in enumerate(obs.map_rows):
+                for x, glyph in enumerate(row):
+                    if glyph in TERRAIN_MEMORY_GLYPHS:
+                        if memory.seen.get((x, y)) != glyph:
+                            memory.seen[(x, y)] = glyph
+                            memory.map_version += 1
+                        if glyph == ">":
+                            memory.down_stairs.add((x, y))
+                        elif glyph == "<":
+                            memory.up_stairs.add((x, y))
+                        elif glyph == "+":
+                            memory.doors.add((x, y))
         if obs.player is not None:
+            # The player glyph hides the terrain underneath. When the hero
+            # first steps onto stairs without having seen the glyph, only the
+            # floor message proves the tile; retain that direct evidence so
+            # the next turn can use the staircase instead of wandering off.
+            message = obs.message.lower()
+            if "staircase down here" in message:
+                memory.down_stairs.add(obs.player)
+            if "staircase up here" in message:
+                memory.up_stairs.add(obs.player)
+            if (
+                memory.last_move_key is not None
+                and memory.last_move_turn is not None
+                and obs.vitals.turn is not None
+                and obs.vitals.turn > memory.last_move_turn
+            ):
+                memory.last_move_key = None
+                memory.last_move_turn = None
+            prior_position = self._last_player_position
+            if prior_position is not None and prior_position[0] == depth:
+                dx = obs.player[0] - prior_position[1][0]
+                dy = obs.player[1] - prior_position[1][1]
+                move_key = next(
+                    (key for step_dx, step_dy, key in DIRECTIONS if (step_dx, step_dy) == (dx, dy)),
+                    None,
+                )
+                if move_key is not None:
+                    memory.last_move_key = move_key
+                    memory.last_move_turn = obs.vitals.turn
+                elif (dx, dy) != (0, 0):
+                    # A non-adjacent same-level displacement (for example a
+                    # teleport) says nothing about the direction that preceded
+                    # it; retaining an older one would bias the next plan.
+                    memory.last_move_key = None
+                    memory.last_move_turn = None
+            self._last_player_position = (depth, obs.player)
             # Multiple planners can examine the same capture (base policy,
             # then the production fallback). A tile visit means time/occupancy,
             # not the number of planning passes, so count a frame only once.
@@ -260,6 +316,7 @@ class ExplorationStep:
     target_glyph: str
     reason: str
     destination: tuple[int, int] | None = None
+    protects_fresh_coverage: bool = False
 
 
 class NethackExplorer:
@@ -407,6 +464,7 @@ class NethackExplorer:
                         and not strict_frontier
                     )
                 if prefer_movable:
+                    movable_destination = movable_step.destination
                     step = movable_step
         if step is not None and depth is not None and step.destination is not None:
             self._travel_target = (depth, step.destination)
@@ -699,6 +757,26 @@ class NethackExplorer:
                 parent[nxt] = (pos, key)
                 distance[nxt] = distance[pos] + 1
                 queue.append(nxt)
+        if frontier_reachable == 0:
+            # The structural sealed-pocket proof must use the same movable
+            # obstacles as ordinary exploration. A floor item (or a domestic
+            # pet) can be crossed even though it is not terrain; ignoring that
+            # route makes an open corridor beyond the item look like a dead
+            # end and starts dozens of pointless wall searches.
+            movable_queue = deque([start])
+            movable_seen = {start}
+            while movable_queue:
+                pos = movable_queue.popleft()
+                if _frontier(obs, pos, self.failed_doors):
+                    frontier_reachable += 1
+                for nxt, key in self._neighbors(
+                    obs, pos, DIRECTIONS,
+                    movable_glyphs=DOMESTIC_PET_GLYPHS | ITEM_GLYPHS,
+                ):
+                    if nxt in movable_seen:
+                        continue
+                    movable_seen.add(nxt)
+                    movable_queue.append(nxt)
         # Activation is the disjunction of two independent proofs of a sealed
         # pocket. The turn timer is the legacy evidence; the structural one is
         # frontier exhaustion -- no reachable tile borders the unmapped at all,
@@ -901,21 +979,61 @@ class NethackExplorer:
     ) -> ExplorationStep | None:
         start = obs.player
         assert start is not None
-        queue = deque([start])
-        parent: dict[tuple[int, int], tuple[tuple[int, int], str] | None] = {start: None}
-        distance: dict[tuple[int, int], int] = {start: 0}
-        candidates: list[tuple[int, int]] = []
+        reverse_key = REVERSE_MOVE_KEYS.get(memory.last_move_key or "")
 
-        while queue:
-            pos = queue.popleft()
-            if pos != start and _glyph(obs, pos) not in movable_glyphs:
-                candidates.append(pos)
-            for nxt, key in self._neighbors(obs, pos, directions, movable_glyphs):
-                if nxt in parent:
-                    continue
-                parent[nxt] = (pos, key)
-                distance[nxt] = distance[pos] + 1
-                queue.append(nxt)
+        def scan(avoid_reverse: bool):
+            queue = deque([start])
+            parent: dict[tuple[int, int], tuple[tuple[int, int], str] | None] = {start: None}
+            distance: dict[tuple[int, int], int] = {start: 0}
+            candidates: list[tuple[int, int]] = []
+
+            while queue:
+                pos = queue.popleft()
+                if pos != start and _glyph(obs, pos) not in movable_glyphs:
+                    candidates.append(pos)
+                for nxt, key in self._neighbors(obs, pos, directions, movable_glyphs):
+                    if avoid_reverse and pos == start and key == reverse_key:
+                        continue
+                    if nxt in parent:
+                        continue
+                    parent[nxt] = (pos, key)
+                    distance[nxt] = distance[pos] + 1
+                    queue.append(nxt)
+            return parent, distance, candidates
+
+        # A least-visited frontier target is often the tile the hero just came
+        # from. In a corridor or pet swap that degenerates into a two-step
+        # ping-pong (2026-12-28 baselines: 26-34% of movement keys were exact
+        # backtracks). Prefer any route whose first step is not the exact
+        # reverse, but keep the unrestricted graph as a fallback: backing out
+        # of a real dead end remains legal, a visible down staircase can still
+        # win behind the hero, and a retained destination does not justify a
+        # long loop merely to avoid a short reverse step.
+        avoid_reverse = not stairs_only and reverse_key is not None
+        parent, distance, candidates = scan(avoid_reverse)
+        if avoid_reverse:
+            unrestricted_parent, unrestricted_distance, unrestricted_candidates = scan(False)
+
+            def stairs_in(scan_parent):
+                return [
+                    pos
+                    for pos in memory.down_stairs
+                    if pos != start and pos in scan_parent and _glyph(obs, pos) == ">"
+                ]
+
+            preferred_needs_unrestricted = (
+                preferred_target is not None
+                and preferred_target in unrestricted_candidates
+                and preferred_target in candidates
+                and distance[preferred_target]
+                > unrestricted_distance[preferred_target] + REVERSE_ROUTE_MAX_EXTRA_STEPS
+            )
+            if (
+                (not candidates or stairs_in(unrestricted_parent)) and not stairs_in(parent)
+            ) or preferred_needs_unrestricted:
+                parent, distance, candidates = (
+                    unrestricted_parent, unrestricted_distance, unrestricted_candidates,
+                )
 
         visible_stairs = [
             pos
@@ -987,11 +1105,44 @@ class NethackExplorer:
 
         if first_key is None or first_target is None:
             return None
+
+        protects_fresh_coverage = False
+        if movable_glyphs:
+            # Re-scan forward from the chosen first step with the same direction
+            # set and movable obstacles as this plan. The original BFS parent is
+            # not enough at converging corridors: a tile can be reachable from
+            # the chosen branch even when its shortest parent uses another
+            # branch. Do not pass through the hero's tile, which would amount
+            # to switching to a different first step.
+            first_glyph = _glyph(obs, first_target)
+            queue = deque([(first_target, first_glyph in movable_glyphs)])
+            seen_states = {(first_target, first_glyph in movable_glyphs)}
+            while queue and not protects_fresh_coverage:
+                pos, crossed_movable = queue.popleft()
+                glyph = _glyph(obs, pos)
+                if (
+                    crossed_movable
+                    and glyph not in movable_glyphs
+                    and _passable(obs, pos, self.opened_doors)
+                    and memory.visits.get(pos, 0) == 0
+                ):
+                    protects_fresh_coverage = True
+                    break
+                for nxt, _key in self._neighbors(obs, pos, directions, movable_glyphs):
+                    if nxt == start:
+                        continue
+                    next_crossed = crossed_movable or _glyph(obs, nxt) in movable_glyphs
+                    state = (nxt, next_crossed)
+                    if state in seen_states:
+                        continue
+                    seen_states.add(state)
+                    queue.append((nxt, next_crossed))
+
         glyph = _glyph(obs, first_target)
         if not _passable(obs, first_target, self.opened_doors) and glyph not in movable_glyphs:
             # Final fail-closed check: never let a stale parent map move onto a
-            # creature, item, trap, door or blank cell. Movable pet-shaped
-            # glyphs are the sole reviewed exception requested by the caller.
+            # creature, item, trap, door or blank cell. Movable glyphs are the
+            # sole reviewed exception requested by the caller.
             return None
         return ExplorationStep(
             key=first_key,
@@ -1000,4 +1151,5 @@ class NethackExplorer:
             target_glyph=glyph,
             reason=reason,
             destination=target,
+            protects_fresh_coverage=protects_fresh_coverage,
         )

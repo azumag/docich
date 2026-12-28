@@ -22,7 +22,7 @@ from docich.nethack_policy import (
     step_out_of_hold,
     turn_ready,
 )
-from docich.nethack_progress import assert_production_safe
+from docich.nethack_progress import MAX_ANSWERED_PROMPT_RESENDS, assert_production_safe
 
 
 def frame(neighbors=None, *, message="", hp="16(16)", condition="", turn=12, depth=1):
@@ -80,6 +80,16 @@ def act_after_noitem_probe(agent, text):
     return keys
 
 
+def test_staircase_down_message_marks_the_current_tile_and_descends():
+    # The hero glyph replaces '>' once stepped on, so terrain memory cannot
+    # learn a staircase discovered by accident from the map alone. NetHack's
+    # floor message is direct visible evidence for the current tile.
+    agent = brain()
+    keys = act(agent, frame(message="There is a staircase down here."))
+    assert keys == [">"]
+    assert agent.last_progress_decision.intent == "descend_stairs"
+
+
 def test_reported_generation_252_diagonal_only_escape():
     # Attachment's public evidence: player (40,14), HP 4/16, adjacent ':' and
     # feline, with '#' only southeast. No production state/credentials needed.
@@ -124,6 +134,272 @@ def test_feline_is_not_a_fountain():
     assert act_after_noitem_probe(agent, frame({"h": "f"}, hp="4(16)")) == ["h"]
     agent = brain()
     assert act_after_noitem_probe(agent, frame({"h": "{"}, hp="4(16)")) == ["."]
+
+
+def item_corridor_door_frame() -> str:
+    grid = [list(" " * 80) for _ in range(18)]
+    # West is a closed door, the hero stands on armor hidden by '@', east is
+    # a weapon, and beyond it a visible corridor leads toward fresh coverage.
+    # The item-crossing move is legitimate exploration, but the adjacent door
+    # is certain progress and must keep its usual priority.
+    for x, glyph in ((38, "+"), (39, "@"), (40, ")"), (41, "."), (42, ".")):
+        grid[14][x] = glyph
+    return "\n".join([
+        "", *("".join(row) for row in grid),
+        "Dlvl:1 HP:16(16) Pw:2(2) AC:6 Xp:1",
+        "T:12 ",
+    ])
+
+
+def test_item_unblock_step_yields_to_adjacent_door_opening():
+    agent = brain()
+
+    assert act(agent, item_corridor_door_frame()) == ["o"]
+    assert agent.last_progress_decision.intent == "open_door_start"
+
+
+def sealed_item_exit_frame() -> str:
+    grid = [list(" " * 80) for _ in range(18)]
+    # A sealed one-row pocket: wall above/below, hero left of a weapon, and
+    # visible corridor beyond the weapon. The blank at x45 is the unmapped
+    # frontier. Strict terrain-only reachability cannot cross the weapon, but
+    # the reviewed item route can.
+    for x in range(34, 46):
+        grid[13][x] = "-"
+        grid[15][x] = "-"
+    grid[14][34] = "|"
+    for x in range(35, 39):
+        grid[14][x] = "."
+    grid[14][39] = "@"
+    grid[14][40] = ")"
+    for x in range(41, 45):
+        grid[14][x] = "."
+    return "\n".join([
+        "", *("".join(row) for row in grid),
+        "Dlvl:1 HP:16(16) Pw:2(2) AC:6 Xp:1",
+        "T:12 ",
+    ])
+
+
+def test_item_exit_to_unexplored_corridor_preempts_hidden_search():
+    agent = brain()
+
+    assert act(agent, sealed_item_exit_frame()) == ["l"]
+    assert agent.last_progress_decision.intent == "unblock_step"
+
+
+def boulder_item_exit_frame() -> str:
+    grid = [list(" " * 80) for _ in range(18)]
+    # Same fresh item exit as above, but a pushable boulder is west. The item
+    # tile itself was crossed before; what matters for priority is the fresh
+    # corridor beyond it, not the item tile's own visit count.
+    for x in range(34, 46):
+        grid[13][x] = "-"
+        grid[15][x] = "-"
+    grid[14][34] = "|"
+    for x in range(35, 38):
+        grid[14][x] = "."
+    grid[14][38] = "`"
+    grid[14][39] = "@"
+    grid[14][40] = ")"
+    for x in range(41, 45):
+        grid[14][x] = "."
+    return "\n".join([
+        "", *("".join(row) for row in grid),
+        "Dlvl:1 HP:16(16) Pw:2(2) AC:6 Xp:1",
+        "T:12 ",
+    ])
+
+
+def test_boulder_push_does_not_preempt_a_fresh_item_exit():
+    agent = brain()
+    agent.policy.explorer.memory.level(1).visits[(40, 14)] = 1
+
+    assert act(agent, boulder_item_exit_frame()) == ["l"]
+    assert agent.last_progress_decision.intent == "unblock_step"
+
+
+def boulder_item_dead_end_frame() -> str:
+    grid = [list(" " * 80) for _ in range(18)]
+    for x in range(34, 46):
+        grid[13][x] = "-"
+        grid[15][x] = "-"
+    grid[14][34] = "|"
+    for x in range(35, 38):
+        grid[14][x] = "."
+    grid[14][38] = "`"
+    grid[14][39] = "@"
+    grid[14][40] = ")"
+    for x in range(41, 45):
+        grid[14][x] = "."
+    grid[14][45] = "|"
+    return "\n".join([
+        "", *("".join(row) for row in grid),
+        "Dlvl:1 HP:16(16) Pw:2(2) AC:6 Xp:1",
+        "T:12 ",
+    ])
+
+
+def blank_rock_item_dead_end_frame(player_x: int) -> str:
+    grid = [list(" " * 80) for _ in range(18)]
+    # Corridor rock outside the visible floor is blank, so the corridor end
+    # still touches blank cells even after it has been fully visited. That
+    # structural blankness alone must not keep the item route "fresh" forever.
+    grid[14][38] = "`"
+    grid[14][40] = ")"
+    for x in range(41, 45):
+        grid[14][x] = "."
+    grid[14][player_x] = "@"
+    return "\n".join([
+        "", *("".join(row) for row in grid),
+        "Dlvl:1 HP:16(16) Pw:2(2) AC:6 Xp:1",
+        "T:12 ",
+    ])
+
+
+def blank_rock_item_deep_floor_frame() -> str:
+    grid = [list(" " * 80) for _ in range(18)]
+    grid[14][38] = "`"
+    grid[14][40] = ")"
+    for x in range(41, 48):
+        grid[14][x] = "."
+    # The corridor mouth at x44 still touches blank rock north/south, so it
+    # remains a frontier even after being visited. The visible room floor at
+    # x45-47 is enclosed and therefore not itself frontier-shaped.
+    for x in range(45, 48):
+        grid[13][x] = "-"
+        grid[15][x] = "-"
+    grid[14][48] = "|"
+    grid[14][39] = "@"
+    return "\n".join([
+        "", *("".join(row) for row in grid),
+        "Dlvl:1 HP:16(16) Pw:2(2) AC:6 Xp:1",
+        "T:12 ",
+    ])
+
+
+def test_boulder_push_does_not_preempt_unvisited_floor_beyond_a_visited_item_corridor():
+    agent = brain()
+    memory = agent.policy.explorer.memory.level(1)
+    # The item and the visible corridor were crossed, but x45 is visible room
+    # floor that has never been entered. The visited corridor end can still be
+    # selected as the frontier destination, so destination visits alone are
+    # insufficient evidence that the item route is exhausted.
+    for x in range(40, 45):
+        memory.visits[(x, 14)] = 1
+
+    assert act(agent, blank_rock_item_deep_floor_frame()) == ["l"]
+    assert agent.last_progress_decision.intent == "unblock_step"
+
+
+def diagonal_only_item_floor_frame() -> str:
+    grid = [list(" " * 80) for _ in range(18)]
+    grid[14][38] = "`"
+    grid[14][39] = "@"
+    grid[14][40] = ")"
+    grid[14][41] = "."
+    grid[13][42] = "."
+    return "\n".join([
+        "", *("".join(row) for row in grid),
+        "Dlvl:1 HP:16(16) Pw:2(2) AC:6 Xp:1",
+        "T:12 ",
+    ])
+
+
+def test_boulder_push_applies_when_item_floor_is_only_diagonally_reachable():
+    agent = brain()
+    memory = agent.policy.explorer.memory.level(1)
+    memory.visits[(40, 14)] = 1
+    memory.visits[(41, 14)] = 1
+
+    # The unvisited tile at (42,13) is only diagonal from the visited corridor.
+    # Cardinal-first exploration cannot actually choose it while the cardinal
+    # corridor route exists, so it must not suppress the boulder push.
+    assert act(agent, diagonal_only_item_floor_frame()) == ["h"]
+    assert agent.last_progress_decision.intent == "push_boulder"
+
+
+def pet_blocked_item_floor_frame() -> str:
+    grid = [list(" " * 80) for _ in range(18)]
+    grid[14][38] = "`"
+    grid[14][39] = "@"
+    grid[14][40] = ")"
+    grid[14][41] = "d"
+    grid[14][42] = "."
+    return "\n".join([
+        "", *("".join(row) for row in grid),
+        "Dlvl:1 HP:16(16) Pw:2(2) AC:6 Xp:1",
+        "T:12 ",
+    ])
+
+
+def test_boulder_push_yields_when_pet_blocked_item_route_reaches_unvisited_floor():
+    agent = brain()
+    agent.policy.explorer.memory.level(1).visits[(40, 14)] = 1
+
+    assert act(agent, pet_blocked_item_floor_frame()) == ["l"]
+    assert agent.last_progress_decision.intent == "unblock_step"
+
+
+def converging_item_routes_frame() -> str:
+    grid = [list(" " * 80) for _ in range(18)]
+    grid[14][39] = "`"
+    grid[14][40] = "@"
+    grid[14][41] = ")"
+    grid[13][40] = ")"
+    # East branch: longer, but contains visited frontier-shaped corridor.
+    grid[14][42] = "."
+    grid[13][42] = "."
+    grid[12][42] = "."
+    # North branch: shorter route to the same unvisited converging floor.
+    grid[12][40] = "."
+    grid[12][41] = "."
+    # Enclose the north branch and convergence enough that the east branch is
+    # the frontier-preferred exploration choice.
+    grid[11][40] = "-"
+    grid[11][41] = "-"
+    grid[12][39] = "|"
+    grid[13][41] = "-"
+    return "\n".join([
+        "", *("".join(row) for row in grid),
+        "Dlvl:1 HP:16(16) Pw:2(2) AC:6 Xp:1",
+        "T:12 ",
+    ])
+
+
+def test_boulder_push_yields_when_converging_item_route_reaches_unvisited_floor():
+    agent = brain()
+    memory = agent.policy.explorer.memory.level(1)
+    for pos in (
+        (41, 14), (40, 13),
+        (42, 14), (42, 13), (42, 12), (40, 12),
+    ):
+        memory.visits[pos] = 1
+
+    assert act(agent, converging_item_routes_frame()) == ["l"]
+    assert agent.last_progress_decision.intent == "unblock_step"
+
+
+def test_boulder_push_resumes_after_a_blank_rock_item_dead_end_is_explored():
+    agent = brain()
+
+    assert act(agent, blank_rock_item_dead_end_frame(39)) == ["l"]
+    assert agent.last_progress_decision.intent == "unblock_step"
+    for player_x in (40, 41, 42, 43, 44):
+        act(agent, blank_rock_item_dead_end_frame(player_x))
+
+    assert act(agent, blank_rock_item_dead_end_frame(39)) == ["h"]
+    assert agent.last_progress_decision.intent == "push_boulder"
+
+
+def test_boulder_push_still_applies_when_the_item_dead_end_is_explored():
+    agent = brain()
+    memory = agent.policy.explorer.memory.level(1)
+    for x in range(40, 45):
+        memory.visits[(x, 14)] = 1
+
+    assert act(agent, boulder_item_dead_end_frame()) == ["h"]
+    assert agent.last_progress_decision.intent == "push_boulder"
 
 
 def test_a_floor_item_blocking_the_only_route_is_a_bounded_unblock_step():
@@ -739,6 +1015,30 @@ def test_unknown_dangerous_stale_or_malformed_prompts_are_fail_closed(message):
 
 
 @pytest.mark.parametrize("message", [
+    "What do you want to call this kitten?",
+    "What do you want to name an object?",
+    "Call a potion:",
+])
+def test_optional_naming_prompt_is_cancelled_without_llm(message, tmp_path):
+    text = frame(message=message)
+    assert normalize_tty(text).prompt == "text"
+    agent = brain(tmp_path)
+    assert act(agent, text, canonical=READY) == ["Escape"]
+    assert agent.last_progress_decision.intent == "cancel_text_prompt"
+
+
+def test_cancel_text_prompt_escape_is_rejected_outside_a_text_prompt():
+    decision = PolicyDecision(
+        "tactical", "cancel_text_prompt", "test",
+        (Action(type="special", key="Escape"),),
+    )
+    assert_production_safe(decision, normalize_tty(frame(message="Call a potion:")))
+    for message in ("", "Really quit? [yn]"):
+        with pytest.raises(RuntimeError):
+            assert_production_safe(decision, normalize_tty(frame(message=message)))
+
+
+@pytest.mark.parametrize("message", [
     "Would you like to inspect " + "this unusual object " * 5 + "before continuing?",
     "Really attack the " + "very " * 20 + "peaceful kitten? [yn] (n)",
     " " * 68 + "Really save? [yn] (n)",
@@ -1160,14 +1460,19 @@ def test_same_more_frame_is_resent_a_bounded_number_of_times_until_frame_changes
     "Call a ruby potion:",
     "What do you want to name this long sword?",
 ])
-def test_blocking_text_prompt_gets_one_safe_escape_when_canonical_ready(message, tmp_path):
+def test_blocking_text_prompt_gets_bounded_safe_escape_when_canonical_ready(message, tmp_path):
     agent = brain(tmp_path)
     text = frame(message=message)
     assert normalize_tty(text).prompt == "text"
 
     assert act(agent, text, canonical=READY) == ["Escape"]
     assert agent.last_decision.intent == "prompt_decision"
+    # Like a dropped --More-- acknowledgement, an unchanged prompt may receive
+    # a bounded re-send; it must never become an unlimited Escape loop.
+    for _ in range(MAX_ANSWERED_PROMPT_RESENDS):
+        assert act(agent, text, canonical=READY) == ["Escape"]
     assert act(agent, text, canonical=READY) == []
+    assert agent.last_progress_decision.intent == "progress_blocked"
 
 
 @pytest.mark.parametrize("message", [
@@ -1181,6 +1486,32 @@ def test_blocking_text_prompt_answer_requires_ready_canonical(message, tmp_path)
     assert act(agent, text) == []
     busy = {**READY, "request_id": "boundary-in-progress"}
     assert act(agent, text, canonical=busy) == []
+
+
+def test_rejected_deterministic_text_cancel_retries_when_canonical_becomes_ready(tmp_path):
+    agent = brain(tmp_path)
+    text = frame(message="Call a ruby potion:")
+    busy = {**READY, "request_id": "boundary-in-progress"}
+    assert act(agent, text, canonical=busy) == []
+    assert act(agent, text, canonical=READY) == ["Escape"]
+    assert agent.last_progress_decision.intent == "cancel_text_prompt"
+
+
+def test_rejected_advisory_prompt_answer_is_not_suppressed_forever(tmp_path):
+    # Production 2026-12-26/27: the strategist sidecar was disabled, so the
+    # deterministic default Escape was the only answer to a blocking prompt.
+    # The advisory controller marked that frame answered when it *proposed*
+    # the key, before the canonical/fresh-frame send gate accepted it; one
+    # rejection therefore suppressed every retry for the rest of the session.
+    agent = brain(tmp_path)
+    # Force the legacy advisory path even where the newer deterministic
+    # resolver would otherwise own this particular optional naming prompt.
+    agent.progress.resolve = lambda decision, obs, explorer: decision
+    text = frame(message="Call a ruby potion:")
+    assert normalize_tty(text).prompt == "text"
+    busy = {**READY, "request_id": "boundary-in-progress"}
+    assert act(agent, text, canonical=busy) == []
+    assert act(agent, text, canonical=READY) == ["Escape"]
 
 
 def test_repeated_policy_hold_emits_one_bounded_stall_diagnostic(capsys):
@@ -1858,6 +2189,31 @@ def test_hungry_side_by_side_inventory_overlay_reaches_the_food_ration():
     assert agent.last_progress_decision.intent == "eat_select"
 
 
+def test_inventory_overlay_is_not_terrain_even_for_a_direct_memory_update():
+    explorer = NethackExplorer()
+    overlay = normalize_tty(SIDE_BY_SIDE_EAT_LISTING, cols=80, rows=24)
+
+    explorer.memory.update(overlay)
+
+    assert explorer.memory.level(1).doors == set()
+
+
+def test_side_by_side_inventory_plus_values_are_not_recorded_as_doors():
+    # The tty overlay keeps the dungeon visible beside the inventory. Item
+    # enchantments such as +1/+3 therefore appear in the normalized map rows,
+    # but they are menu text, not closed-door terrain; remembering them as
+    # doors would exclude real wall cells from hidden-passage searches later.
+    agent = brain()
+    assert act(agent, frame(condition="Hungry")) == ["i"]
+    depth = 1
+    before = set(agent.policy.explorer.memory.level(depth).doors)
+
+    assert act(agent, SIDE_BY_SIDE_EAT_LISTING) == ["Escape"]
+
+    after = agent.policy.explorer.memory.level(depth).doors
+    assert set(after) == before
+
+
 def test_floor_corpse_offer_is_declined_before_the_probed_inventory_food():
     agent = brain()
     assert act(agent, frame(condition="Hungry")) == ["i"]
@@ -1931,6 +2287,22 @@ def test_adjacent_non_pet_target_uses_probed_projectile_and_reuses_it():
     assert agent.last_progress_decision.intent == "throw_start"
 
 
+def test_projectile_probe_with_no_throwable_uses_the_normal_reprobe_window():
+    # Harness baseline 2026-12-28: a carried food ration made the no-use
+    # inventory cooldown fall to 6 turns, so every weak melee target reopened
+    # and closed the menu several times per short corridor. Food being present
+    # is irrelevant when the unmet need was a projectile.
+    agent = brain()
+    contact = frame({"k": "o"}, turn=20)
+    assert act(agent, contact) == ["i"]
+    assert act(agent, EAT_LISTING) == ["Escape"]
+    assert act(agent, contact) == ["k"]
+    assert agent.last_progress_decision.intent == "bump_creature"
+    later = frame({"k": "o"}, turn=27)
+    assert act(agent, later) == ["k"]
+    assert agent.last_progress_decision.intent == "bump_creature"
+
+
 def test_low_hp_healing_reuse_precedes_projectile_reuse():
     agent = brain()
     contact = frame({"k": "o"}, turn=20)
@@ -1957,6 +2329,84 @@ def test_hostile_pet_shaped_glyph_engages_after_visible_attack_evidence():
     agent = brain()
     text = frame({"k": "d", "n": "#"}, message="The jackal bites!")
     assert act_after_noitem_probe(agent, text) == ["k"]
+    assert agent.last_progress_decision.intent == "bump_creature"
+
+
+def test_hostile_pet_shaped_glyph_engages_after_visible_attack_miss():
+    # Harness x saw repeated "The jackal misses!" evidence. A miss is still an
+    # attack: treating the glyph as an ordinary pet-shaped obstacle leaves the
+    # hero retreating from a hostile jackal whenever another route exists.
+    agent = brain()
+    text = frame({"k": "d", "h": "."}, message="The jackal misses!")
+    assert act_after_noitem_probe(agent, text) == ["k"]
+    assert agent.last_progress_decision.intent == "bump_creature"
+
+
+def test_named_attacker_is_engaged_as_the_only_adjacent_creature():
+    # 2000-turn harness run b met a garter snake (`S`) on Dlvl5. Snake species
+    # are not in the small pet-shaped lookup, but a named melee attack plus
+    # exactly one adjacent visible creature still identifies the attacker
+    # without guessing among several creatures.
+    agent = brain()
+    text = frame({"k": "S", "h": "."}, message="The garter snake bites!")
+    assert act_after_noitem_probe(agent, text) == ["k"]
+    assert agent.last_progress_decision.intent == "bump_creature"
+
+
+def test_jackal_evidence_does_not_condemn_the_pet_dog_elsewhere():
+    # Post-combat harness runs r/s/u spent dozens of turns bumping the hero's
+    # own little dog: one jackal attack marked every `d` on the level hostile,
+    # even though the glyph is shared by jackals, foxes, and pet dogs. Positional
+    # evidence may justify the attacker, but it must not make a pet elsewhere
+    # preempt an ordinary safe step.
+    agent = brain()
+    hostile = frame({"k": "d", "n": "#"}, message="The jackal bites!", turn=20)
+    assert act_after_noitem_probe(agent, hostile) == ["k"]
+
+    pet = frame({"l": "d", "h": "."}, turn=21)
+    assert act_after_noitem_probe(agent, pet) == ["h"]
+    assert agent.last_progress_decision.intent == "retreat_step"
+
+
+def test_ambiguous_pet_shaped_attack_still_defers_food_pickup():
+    # When the pet and a jackal are adjacent together, two `d` glyphs make the
+    # attacker's coordinate ambiguous. Positional targeting must stay
+    # conservative, but the attack message itself is unambiguous evidence of
+    # contact pressure: spending that turn walking onto food is not reviewed.
+    agent = brain()
+    text = frame(
+        {"k": "d", "j": "d", "l": "%", "h": "."},
+        message="The jackal bites!",
+        condition="Hungry",
+    )
+    assert act_after_noitem_probe(agent, text) == ["h"]
+    assert agent.last_progress_decision.intent == "retreat_step"
+
+
+@pytest.mark.parametrize("message", ["It hits!", "It misses!"])
+def test_invisible_attacker_is_engaged_after_visible_attack_evidence(message):
+    # Final harness 977166b run m: adjacent "I" markers hit the hero for
+    # dozens of turns while the resolver treated them as unreviewed glyphs,
+    # waited at full HP, then prayed at 3 HP and died to an invisible goblin.
+    # A capital-It hit or miss is visible evidence that the unseen creature is
+    # hostile; the ordinary bump remains NetHack's reviewed peaceful surface.
+    agent = brain()
+    text = frame({"l": "I"}, message=message)
+    assert act_after_noitem_probe(agent, text) == ["l"]
+    assert agent.last_progress_decision.intent == "bump_creature"
+
+
+def test_invisible_attacker_bumps_even_when_a_projectile_is_probed():
+    # ``I`` is only the last known position of an unseen monster. The throw
+    # continuation requires a visible target and cannot validate it, so attack
+    # evidence must select the ordinary bump path even when darts are carried.
+    agent = brain()
+    contact = frame({"k": "o"}, turn=20)
+    assert act(agent, contact) == ["i"]
+    assert act(agent, DART_LISTING) == ["Escape"]
+
+    invisible = frame({"l": "I"}, message="It hits!", turn=21)
+    assert act(agent, invisible) == ["l"]
     assert agent.last_progress_decision.intent == "bump_creature"
 
 

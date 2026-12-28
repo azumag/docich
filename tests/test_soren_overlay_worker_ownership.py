@@ -21,6 +21,10 @@ class SorenOverlayWorkerOwnershipTest(unittest.TestCase):
         self.assertIn('python3 "$OVERLAY_RENDER_ENTRY" once "${_OVERLAY_ARGS[@]}"', text)
         self.assertIn('python3 "$OVERLAY_RENDER_ENTRY" serve "$interval" "${_OVERLAY_ARGS[@]}"', text)
         self.assertNotIn('python3 lib/overlay_soren_render_entry.py', text)
+        self.assertIn('tmux_script="$(printf \'%q\' "$SCRIPT_DIR/generate_soren_overlay.sh")"', text)
+        self.assertIn('tmux_cwd="$(printf \'%q\' "$RUNTIME_ROOT")"', text)
+        self.assertIn("exec $tmux_script watch $interval", text)
+        self.assertNotIn("cd '$PWD'", text)
 
 
     def test_ops_refresh_and_yield_gate_contracts_stay_with_canonical_worker(self):

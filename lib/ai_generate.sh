@@ -2115,8 +2115,9 @@ ai_generate_list() {
 			output_valid=1
 		elif [ -n "$validation_file" ]; then
 			[ "$validation_status" = "valid" ] && output_valid=1
-		elif "$validator" "$output" "$prompt_file" "$label"; then
+		elif [ "$rc" -eq 0 ] && [ -n "$output" ] && "$validator" "$output" "$prompt_file" "$label"; then
 			# mktemp だけが失敗した稀な経路では、従来どおり呼び出し側評価へ退く。
+			# dispatch失敗・空出力をvalidatorへ再送してはいけない。
 			output_valid=1
 		fi
 		# 改善ゲートの打ち切りはモデル非依存で、実際のprovider呼び出しも発生していない。

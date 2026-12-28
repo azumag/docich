@@ -172,3 +172,18 @@ def test_a_chant_without_a_fresh_panel_is_not_a_fight(age):
         mem['tick'] += age
     pace(chant(), mem)
     assert 'summon_scene' not in mem
+
+
+def test_empty_egg_bookkeeping_confirms_unavailability_despite_ocr_row():
+    """docich#8736 item4: 卵残量0の帳簿はOCR一致の行より優先される。
+
+    灰色行が OCR へ残る画面で、帳簿が empty なら使用判断と同じく不可用を
+    確認する。従来は OCR 一致だけで確認が永久に拒まれおくのて導線が止まった。
+    """
+    from docich.hanjuku_speedrun.hanjuku_screen import Screen
+    screen = Screen([], None, 'たまごをつかう', kind='egg_battle_menu')
+    cur = {}
+    assert battle_menus._summon_egg_unavailability_confirmed(screen, cur, True) is True
+    # 帳簿に卵があるなら、可視行は従来どおり不可用確認を拒む。
+    cur = {}
+    assert battle_menus._summon_egg_unavailability_confirmed(screen, cur, False) is False

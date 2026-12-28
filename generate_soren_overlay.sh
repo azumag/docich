@@ -178,7 +178,10 @@ start)
 			printf 'running:%s\n' "$old_pid"
 			exit 0
 		fi
-		tmux new-session -d -s "$tmux_session" "cd '$PWD' && exec ./generate_soren_overlay.sh watch '$interval' >> '$log_file' 2>&1"
+		tmux_cwd="$(printf '%q' "$RUNTIME_ROOT")"
+		tmux_script="$(printf '%q' "$SCRIPT_DIR/generate_soren_overlay.sh")"
+		tmux_log_file="$(printf '%q' "$log_file")"
+		tmux new-session -d -s "$tmux_session" "cd $tmux_cwd && exec $tmux_script watch $interval >> $tmux_log_file 2>&1"
 		sleep 1
 		if tmux has-session -t "$tmux_session" 2>/dev/null; then
 			new_pid=$(tmux display-message -p -t "$tmux_session" "#{pane_pid}" 2>/dev/null || true)

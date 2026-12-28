@@ -582,11 +582,13 @@ class NethackPolicyBrain:
         )
         if current != planned_obs:
             return self._reject("frame_changed")
-        if self._advisory_action_plan or (decision is not None and decision.intent == "decline_save"):
+        if self._advisory_action_plan or (
+            decision is not None and decision.intent in {"decline_save", "cancel_text_prompt"}
+        ):
             # During draining the coordinator owns S/confirmation/cancel. A
-            # fresh save prompt alone is NOT permission for the agent to send
-            # n or any other advisory key. Missing state (including standalone
-            # unit calls) fails closed.
+            # fresh prompt alone is NOT permission for the agent to send n,
+            # Escape, or any other advisory key. Missing state (including
+            # standalone unit calls) fails closed.
             if (
                 not isinstance(canonical, dict)
                 or canonical.get("phase") != "ready"
@@ -645,6 +647,7 @@ class NethackPolicyBrain:
         self.discard_action_plan()
 
     def discard_action_plan(self) -> None:
+        rejected_advisory_prompt = self._advisory_action_plan and not self._action_validated
         if self._startup_checkpoint is not None:
             # A startup answer rejected before transport must remain retryable.
             self.startup.__dict__.clear()
@@ -654,6 +657,11 @@ class NethackPolicyBrain:
         self._progress_trace_plan = None
         self._action_validated = False
         self._advisory_action_plan = False
+        if rejected_advisory_prompt:
+            # Advisory suppression must mean "this frame's key was sent", not
+            # merely "a key was planned". Canonical/fresh-frame rejection is
+            # pre-transport, so keep the same unchanged prompt retryable.
+            self.advisory.clear_answered_prompt()
 
 
 class ResolverBrain:

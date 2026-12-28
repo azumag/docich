@@ -237,10 +237,17 @@ RANGED_TARGET_GLYPHS = frozenset({
     "t", "w", "x", "y", "z", "F",
 })
 
+_ATTACK_VERBS = r"(?:misses|hits|bites|stings|slashes|claws|kicks|butts|strikes|touches|gores|scratches|pierces)"
 _HOSTILE_ATTACK_RE = re.compile(
-    r"\bThe ([A-Za-z][A-Za-z -]*?) "
-    r"(?:hits|bites|stings|slashes|claws|kicks|butts|strikes|touches|gores|scratches|pierces)!"
+    r"\bThe ([A-Za-z][A-Za-z -]*?) " + _ATTACK_VERBS + r"!"
 )
+_INVISIBLE_ATTACK_RE = re.compile(
+    r"\bIt (?:misses|hits|bites|stings|slashes|claws|kicks|butts|strikes|touches|gores|scratches|pierces)!"
+)
+# Melee attack evidence is positional rather than species-wide: jackals share
+# ``d`` with pet dogs and cats share ``f`` with pets. Twelve turns covers a
+# slow counterattack without condemning an unrelated pet long after combat.
+HOSTILE_POSITION_MEMORY_TURNS = 12
 _HOSTILE_SPECIES_GLYPHS = {
     "jackal": "d",
     "fox": "d",
@@ -269,10 +276,21 @@ def _hostile_message_glyphs(message: str) -> frozenset[str]:
         glyph = _HOSTILE_SPECIES_GLYPHS.get(species)
         if glyph is not None:
             glyphs.add(glyph)
+    if _INVISIBLE_ATTACK_RE.search(message):
+        # ``I`` is not a species: it is the last known position of an unseen
+        # monster. A capital-It attack message is visible evidence that such a
+        # creature is hostile, so the ordinary bump surface may target the
+        # marker even though an unprovoked ``I`` remains unreviewed.
+        glyphs.add("I")
     return frozenset(glyphs)
 
 
-def _boulder_push_direction(obs: NethackObservation, explorer) -> str | None:
+def _boulder_push_direction(
+    obs: NethackObservation,
+    explorer,
+    *,
+    preserve_item_route: bool = False,
+) -> str | None:
     """A cardinal push when every visible non-boulder route has been visited.
 
     A boulder is not a creature and strict exploration treats it as permanent
@@ -283,6 +301,8 @@ def _boulder_push_direction(obs: NethackObservation, explorer) -> str | None:
     Prefer still-unvisited visible terrain when there is any; only push after
     the visible pocket has been covered.
     """
+    if preserve_item_route:
+        return None
     if obs.player is None or obs.vitals.dungeon_level is None:
         return None
     memory = explorer.memory.levels.get(obs.vitals.dungeon_level)
@@ -323,14 +343,27 @@ def _boulder_push_direction(obs: NethackObservation, explorer) -> str | None:
     return None
 
 
-def _adjacent_creature_glyphs(obs: NethackObservation) -> tuple[str, ...]:
+def _adjacent_positions(obs: NethackObservation) -> frozenset[tuple[int, int]]:
+    if obs.player is None:
+        return frozenset()
+    return frozenset(
+        target
+        for target in (move_target(obs, key) for _dx, _dy, key in DIRECTIONS)
+        if target is not None
+    )
+
+
+def _adjacent_creature_glyphs(
+    obs: NethackObservation,
+    hostile_glyphs: set[str] | frozenset[str] = frozenset(),
+) -> tuple[str, ...]:
     values: list[str] = []
     if obs.player is None:
         return ()
     for _dx, _dy, key in DIRECTIONS:
         target = move_target(obs, key)
         glyph = _glyph(obs, target) if target is not None else " "
-        if creature_glyph(glyph) and glyph != "I":
+        if creature_glyph(glyph) and (glyph != "I" or glyph in hostile_glyphs):
             values.append(glyph)
     return tuple(values)
 
@@ -344,16 +377,27 @@ def _ranged_target_key(
     obs: NethackObservation,
     blocked_steps: set[tuple[tuple[int, int] | None, str]] | frozenset[tuple[tuple[int, int] | None, str]],
     extra_glyphs: set[str] | frozenset[str] = frozenset(),
+    hostile_positions: set[tuple[int, int]] | frozenset[tuple[int, int]] = frozenset(),
 ) -> str | None:
     if obs.player is None:
         return None
-    glyphs = RANGED_TARGET_GLYPHS | extra_glyphs
+    # ``I`` is a last-known-position marker rather than a visible target.
+    # Melee evidence may make it bumpable, but the throw flow validates a
+    # visible creature again after the selection prompt and must not open for
+    # a target it cannot re-verify.
+    extra_glyphs = frozenset(extra_glyphs) - {"I"}
     for _dx, _dy, key in DIRECTIONS:
         target = move_target(obs, key)
         if target is None:
             continue
         glyph = _glyph(obs, target)
-        if glyph in glyphs and (obs.player, key) not in blocked_steps:
+        if (
+            (
+                glyph in RANGED_TARGET_GLYPHS
+                or (glyph in extra_glyphs and target in hostile_positions)
+            )
+            and (obs.player, key) not in blocked_steps
+        ):
             return key
     return None
 
@@ -409,6 +453,7 @@ def assert_production_safe(
     pending_use: tuple[str, str] | None = None,
     inventory_pending: bool = False,
     pending_throw: tuple[tuple[int, int], int, str] | None = None,
+    hostile_positions: set[tuple[int, int]] | frozenset[tuple[int, int]] = frozenset(),
 ) -> None:
     """Check the observation as well as key shape at the final action boundary.
 
@@ -427,6 +472,14 @@ def assert_production_safe(
         # arbitrary prompt (the pending state, not the frame, authorizes it).
         if (decision.actions[0].type == "special"
                 and decision.actions[0].key == "Escape" and inventory_pending):
+            return
+        raise RuntimeError("production action violates its observed context")
+    if intent == "cancel_text_prompt":
+        # The parser's ``text`` kind is intentionally narrow: optional call/name
+        # prompts only. Escape cancels that cosmetic input without changing the
+        # game state; unknown questions remain fail-closed.
+        if (decision.actions[0].type == "special"
+                and decision.actions[0].key == "Escape" and obs.prompt == "text"):
             return
         raise RuntimeError("production action violates its observed context")
     if decision.actions[0].type != "text":
@@ -483,11 +536,13 @@ def assert_production_safe(
         allowed = movement_ready(obs) and visible_safe_step(obs, key, opened_doors)
     elif intent == "bump_creature":
         target = move_target(obs, key)
+        target_glyph = _glyph(obs, target)
         allowed = (
             movement_ready(obs) and target is not None
-            and creature_glyph(_glyph(obs, target))
-            # I is an invisible-monster marker, not a visible creature.
-            and _glyph(obs, target) != "I"
+            and creature_glyph(target_glyph)
+            # I is only a last-known-position marker. Attack evidence for an
+            # unseen creature can make it reviewed; an unprovoked marker cannot.
+            and (target_glyph != "I" or target in hostile_positions)
         )
     elif intent == "rest_turn":
         # Any complete frame may spend one wait turn (owner decision
@@ -624,7 +679,18 @@ class NethackProgressResolver:
         self._inv_no_healing = True
         self._inv_no_throwable = True
         self._throw_reuse = False
-        self._hostile_glyphs: dict[int, set[str]] = {}
+        # depth -> position -> (glyph, turn expiry, observation expiry) for
+        # unambiguous melee evidence. Pet-shaped glyphs are deliberately not
+        # level-wide species facts: a jackal and the hero's little dog share ``d``.
+        self._hostile_positions: dict[
+            int, dict[tuple[int, int], tuple[str, int | None, int]]
+        ] = {}
+        # Attack text also proves contact pressure even when several identical
+        # pet-shaped glyphs make the attacker's coordinate ambiguous. Keep that
+        # fact separate from the stricter positional evidence used to target a
+        # bump or throw.
+        self._attack_evidence: dict[int, tuple[int | None, int]] = {}
+        self._observe_tick = 0
         self._inv_turn: int | None = None
         self._inv_block_turns = 0
         # The status line does not always expose "T:" (production 3.6.7 omits
@@ -684,10 +750,101 @@ class NethackProgressResolver:
         self._throw_target = None
         self._inv_needs = frozenset()
 
+    def _hostile_context(
+        self, obs: NethackObservation
+    ) -> tuple[frozenset[tuple[int, int]], frozenset[str]]:
+        """Unexpired adjacent positions individually implicated by attack text."""
+        depth = obs.vitals.dungeon_level
+        if depth is None:
+            return frozenset(), frozenset()
+        stored = self._hostile_positions.get(depth)
+        if not stored:
+            return frozenset(), frozenset()
+        adjacent = _adjacent_positions(obs)
+        active: set[tuple[int, int]] = set()
+        for pos, (glyph, turn_expiry, tick_expiry) in list(stored.items()):
+            if obs.vitals.turn is not None and turn_expiry is not None:
+                expired = obs.vitals.turn > turn_expiry
+            else:
+                expired = self._observe_tick > tick_expiry
+            if expired:
+                stored.pop(pos, None)
+                continue
+            if _glyph(obs, pos) != glyph or pos not in adjacent:
+                continue
+            active.add(pos)
+        glyphs = frozenset(_glyph(obs, pos) for pos in active)
+        return frozenset(active), glyphs
+
+    def _attack_active(self, obs: NethackObservation) -> bool:
+        depth = obs.vitals.dungeon_level
+        if depth is None:
+            return False
+        evidence = self._attack_evidence.get(depth)
+        if evidence is None:
+            return False
+        turn_expiry, tick_expiry = evidence
+        if obs.vitals.turn is not None and turn_expiry is not None:
+            expired = obs.vitals.turn > turn_expiry
+        else:
+            expired = self._observe_tick > tick_expiry
+        if expired:
+            self._attack_evidence.pop(depth, None)
+            return False
+        return True
+
     def observe(self, obs: NethackObservation, explorer) -> None:
+        self._observe_tick += 1
+        # Movement/terrain memory is observation state, not a side effect of
+        # choosing an exploration step. Confusion, prompts, melee and other
+        # holds can skip the explorer for several turns; if the next planner
+        # call were the first update, it would misdate the old movement edge
+        # and keep the one-step anti-backtrack bias active for too long.
+        # Side-by-side tty inventory listings leave the dungeon visible but
+        # overlay menu text on some map rows. Those rows are not terrain: an
+        # enchantment "+" must never become a remembered closed door. Movement
+        # and occupancy still update while the read-only menu flow is pending.
+        explorer.memory.update(obs, record_terrain=self._inv_stage is None)
+        depth = obs.vitals.dungeon_level
+        turn_expiry = (
+            obs.vitals.turn + HOSTILE_POSITION_MEMORY_TURNS
+            if obs.vitals.turn is not None
+            else None
+        )
+        tick_expiry = self._observe_tick + HOSTILE_POSITION_MEMORY_TURNS
+        named_attack = bool(_HOSTILE_ATTACK_RE.search(obs.message))
+        attack_text = named_attack or bool(_INVISIBLE_ATTACK_RE.search(obs.message))
+        if attack_text and depth is not None:
+            self._attack_evidence[depth] = (turn_expiry, tick_expiry)
         hostile = _hostile_message_glyphs(obs.message)
-        if hostile and obs.vitals.dungeon_level is not None:
-            self._hostile_glyphs.setdefault(obs.vitals.dungeon_level, set()).update(hostile)
+        if depth is not None and obs.player is not None:
+            adjacent = _adjacent_positions(obs)
+            positions = self._hostile_positions.setdefault(depth, {})
+            if named_attack:
+                # A named melee attacker is necessarily adjacent. Even when the
+                # species is outside the small glyph lookup (for example a
+                # garter snake), exactly one visible adjacent creature is the
+                # attacker rather than a guess among several creatures. Stale
+                # ``I`` markers are not visible evidence for that inference.
+                creature_matches = [
+                    pos
+                    for pos in adjacent
+                    if creature_glyph(_glyph(obs, pos)) and _glyph(obs, pos) != "I"
+                ]
+                if len(creature_matches) == 1:
+                    pos = creature_matches[0]
+                    positions[pos] = (_glyph(obs, pos), turn_expiry, tick_expiry)
+        if hostile and depth is not None and obs.player is not None:
+            # Attack text names a species but not a position. Mark it only when
+            # exactly one adjacent creature carries the matching glyph; with a
+            # pet and a wild jackal both visible as ``d``, choosing one would
+            # be guessing and can trap the hero in a pet-swap loop.
+            adjacent = _adjacent_positions(obs)
+            positions = self._hostile_positions.setdefault(depth, {})
+            for glyph in hostile:
+                matches = [pos for pos in adjacent if _glyph(obs, pos) == glyph]
+                if len(matches) == 1:
+                    positions[matches[0]] = (glyph, turn_expiry, tick_expiry)
         if turn_ready(obs) and not survival_prayer_needed(obs):
             # Only a *complete* trouble-free frame is reviewed evidence that the
             # prayer episode ended (cured or otherwise resolved).  A frame
@@ -900,6 +1057,7 @@ class NethackProgressResolver:
             pending_door=self._pending_door,
             opened_doors=getattr(explorer, "opened_doors", frozenset()),
             down_stairs=explorer.memory.down_stairs_at(obs.vitals.dungeon_level),
+            hostile_positions=self._hostile_context(obs)[0],
             pending_use=(
                 (self._use_command, self._use_letter)
                 if self._use_command is not None and self._use_letter is not None
@@ -949,7 +1107,8 @@ class NethackProgressResolver:
                 if _ranged_target_key(
                     obs,
                     frozenset(),
-                    self._hostile_glyphs.get(obs.vitals.dungeon_level or -1, set()),
+                    DOMESTIC_PET_GLYPHS,
+                    self._hostile_context(obs)[0],
                 ) is not None:
                     needs.add("throw")
                 self._inv_needs = frozenset(needs)
@@ -1054,7 +1213,10 @@ class NethackProgressResolver:
                         if self._pray_step >= len(PRAY_RECOVERY_STEPS):
                             self._pray_step = None
                 return
-            if decision.intent in {"decline_save", "decline_attack", "decline_burden", "advance_message"}:
+            if decision.intent in {
+                "decline_save", "decline_attack", "decline_burden", "advance_message",
+                "cancel_text_prompt",
+            }:
                 # Count only acknowledged re-sends of the same unchanged frame.
                 if self._answered_prompt == obs.raw_text:
                     self._answered_prompt_resends += 1
@@ -1158,11 +1320,11 @@ class NethackProgressResolver:
             return None
         if stage in {"close", "ready"}:
             if self._use_command is None or self._use_letter is None:
-                self._cooldown_probe(
-                    obs,
-                    INVENTORY_REPROBE_TURNS if self._inv_no_food
-                    else MAX_UNCHANGED_INVENTORY_CAPTURES * 2,
-                )
+                # A completed listing with no needed item is still a successful
+                # probe verdict, not an abandoned flow. Keep the normal window
+                # regardless of unrelated inventory contents (for example food
+                # when the current need was a projectile).
+                self._cooldown_probe(obs, INVENTORY_REPROBE_TURNS)
                 self._clear_inventory()
                 return None
             if not turn_ready(obs):
@@ -1175,7 +1337,8 @@ class NethackProgressResolver:
                 direction = _ranged_target_key(
                     obs,
                     frozenset(),
-                    self._hostile_glyphs.get(obs.vitals.dungeon_level or -1, set()),
+                    DOMESTIC_PET_GLYPHS,
+                    self._hostile_context(obs)[0],
                 )
                 if direction is None or obs.player is None or obs.vitals.dungeon_level is None:
                     self._throw_reuse = False
@@ -1384,6 +1547,19 @@ class NethackProgressResolver:
             handled = self._resolve_inventory(decision, obs)
             if handled is not None:
                 return handled
+        if decision.intent == "prompt_decision" and obs.prompt == "text":
+            if (
+                self._answered_prompt == obs.raw_text
+                and self._answered_prompt_resends >= MAX_ANSWERED_PROMPT_RESENDS
+            ):
+                return self._hold(
+                    "the unchanged optional naming prompt did not accept bounded cancellation",
+                )
+            return self._special(
+                "cancel_text_prompt",
+                "cancel the optional object or creature naming prompt",
+                "Escape",
+            )
         # #2806: hunger, low HP and throwable combat first prove what the
         # visible inventory holds. Viewing is free and read-only; using an
         # item is gated by the pending flow and final-context check.
@@ -1391,7 +1567,8 @@ class NethackProgressResolver:
         ranged_direction = _ranged_target_key(
             obs,
             explorer.blocked_steps,
-            self._hostile_glyphs.get(obs.vitals.dungeon_level or -1, set()),
+            DOMESTIC_PET_GLYPHS,
+            self._hostile_context(obs)[0],
         )
         if hungry and not self._meal_pending and not self._inv_no_food and turn_ready(obs):
             food = production_food_item(self._inventory_items)
@@ -1473,6 +1650,7 @@ class NethackProgressResolver:
         if decision.intent in {
             "explore_step",
             "exploration_blocked",
+            "unblock_step",
             "seek_food",
             "food_acquisition",
             "hold_low_hp",
@@ -1487,9 +1665,9 @@ class NethackProgressResolver:
                     "o",
                 )
         if turn_ready(obs):
-            adjacent_glyphs = _adjacent_creature_glyphs(obs)
-            hostile_glyphs = self._hostile_glyphs.get(obs.vitals.dungeon_level or -1, set())
-            contact = any(
+            hostile_positions, hostile_glyphs = self._hostile_context(obs)
+            adjacent_glyphs = _adjacent_creature_glyphs(obs, hostile_glyphs)
+            contact = self._attack_active(obs) or any(
                 glyph not in DOMESTIC_PET_GLYPHS or glyph in hostile_glyphs
                 for glyph in adjacent_glyphs
             )
@@ -1497,7 +1675,7 @@ class NethackProgressResolver:
                 not contact
                 and movement_ready(obs)
                 and decision.intent in {
-                    "explore_step", "exploration_blocked", "assess_contact",
+                    "explore_step", "exploration_blocked", "unblock_step", "assess_contact",
                     "seek_food", "food_acquisition", "food_emergency",
                 }
             ):
@@ -1529,11 +1707,18 @@ class NethackProgressResolver:
         if (
             movement_ready(obs)
             and decision.intent in {
-                "explore_step", "exploration_blocked", "assess_contact",
+                "explore_step", "exploration_blocked", "unblock_step", "assess_contact",
                 "seek_food", "food_acquisition",
             }
         ):
-            push = _boulder_push_direction(obs, explorer)
+            push = _boulder_push_direction(
+                obs,
+                explorer,
+                preserve_item_route=(
+                    decision.intent == "unblock_step"
+                    and decision.protects_fresh_coverage
+                ),
+            )
             if push is not None:
                 return self._action(
                     "push_boulder",
@@ -1544,7 +1729,7 @@ class NethackProgressResolver:
         if (
             movement_ready(obs)
             and decision.intent in {
-                "explore_step", "exploration_blocked", "assess_contact",
+                "explore_step", "exploration_blocked", "unblock_step", "assess_contact",
                 "seek_food", "food_acquisition",
             }
             and not _non_domestic_creature_contact(obs)
@@ -1601,9 +1786,9 @@ class NethackProgressResolver:
         if not turn_ready(obs):
             return decision
 
-        adjacent_glyphs = _adjacent_creature_glyphs(obs)
-        hostile_glyphs = self._hostile_glyphs.get(obs.vitals.dungeon_level or -1, set())
-        contact = any(
+        hostile_positions, hostile_glyphs = self._hostile_context(obs)
+        adjacent_glyphs = _adjacent_creature_glyphs(obs, hostile_glyphs)
+        contact = self._attack_active(obs) or any(
             glyph not in DOMESTIC_PET_GLYPHS or glyph in hostile_glyphs
             for glyph in adjacent_glyphs
         )
@@ -1657,9 +1842,9 @@ class NethackProgressResolver:
                 target = move_target(obs, key)
                 glyph = _glyph(obs, target)
                 if (
-                    (glyph in MELEE_ENGAGE_GLYPHS or glyph in hostile_glyphs)
+                    (glyph in MELEE_ENGAGE_GLYPHS or target in hostile_positions)
                     and creature_glyph(glyph)
-                    and glyph != "I"
+                    and (glyph != "I" or target in hostile_positions)
                     and (obs.player, key) not in explorer.blocked_steps
                 ):
                     return self._action("bump_creature", "engage the adjacent visible creature", key)
@@ -1673,7 +1858,7 @@ class NethackProgressResolver:
         # movement (seek_food/food_acquisition/assess_contact).
         low_hp_creatureless = (
             decision.intent in {"hold_low_hp", "survival_emergency"}
-            and not _adjacent_creature_glyphs(obs)
+            and not _adjacent_creature_glyphs(obs, hostile_glyphs)
             # Hunger overrides the low-HP rest even at critical HP (contract:
             # "Hungry （critical HPとの同時発生も含む）"): resting cannot find
             # food, so the hero keeps moving toward it instead.
@@ -1722,7 +1907,11 @@ class NethackProgressResolver:
             for _dx, _dy, key in DIRECTIONS:
                 target = move_target(obs, key)
                 glyph = _glyph(obs, target)
-                if creature_glyph(glyph) and glyph != "I" and (obs.player, key) not in explorer.blocked_steps:
+                if (
+                    creature_glyph(glyph)
+                    and (glyph != "I" or target in hostile_positions)
+                    and (obs.player, key) not in explorer.blocked_steps
+                ):
                     # Deliberate expansion from P3b: ordinary bump preserves
                     # NetHack's pet/peaceful handling. F+direction or y would
                     # bypass that protection and remain forbidden.

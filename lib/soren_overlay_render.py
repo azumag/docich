@@ -219,7 +219,7 @@ def render(ops_raw, out_file, width, height, event_events_file, event_html_file,
         f'<pre class="fallback-pre">{html_stats}</pre></section>'
     )
     generated = time.strftime("%H:%M:%S")
-    refresh = max(1, int(os.environ.get("SOREN_OVERLAY_REFRESH_SEC", "2") or 2))
+    refresh = _overlay_refresh_seconds()
     # width/height are numeric strings; escape for safety
     w_esc = html.escape(width)
     h_esc = html.escape(height)
@@ -499,6 +499,21 @@ class OpsCache:
             # non-empty result starts the reuse interval.
             self.next_at = now + self.refresh_sec if candidate.strip() else now
         return self.raw or ""
+
+
+def _overlay_refresh_seconds() -> int:
+    """HTML meta-refresh seconds with a safe lower bound.
+
+    ``serve()`` intentionally isolates render exceptions so one bad producer
+    does not kill the worker. A malformed refresh value must therefore not
+    raise inside ``render`` either: that combination would keep the loop alive
+    while never updating the HTML. Invalid values fall back to the historical
+    two-second cadence; positive values keep their existing meaning.
+    """
+    try:
+        return max(1, int(os.environ.get("SOREN_OVERLAY_REFRESH_SEC", "2") or 2))
+    except (TypeError, ValueError):
+        return 2
 
 
 def _broadcast_yield_active(state_file=None):

@@ -3812,12 +3812,16 @@ def _note_egg_row_missing(screen, cur):
 
 
 def _summon_egg_unavailability_confirmed(screen, cur, empty_egg):
-    if _white_egg_row_visible(screen):
-        cur.pop('summon_egg_row_missing_reads', None)
-        return False
+    # docich#8736 item4: 帳簿の empty は OCR の行可視より先に効かせる。
+    # 使用判断が帳簿 empty では卵を選ばない以上、OCR 一致だけで不可用の
+    # 確認を永久に拒むとおくのて導線が死ぬ (卵残量 0 で灰色行が OCR へ
+    # 残る画面がありえた)。stale zero は _clear_stale_egg_empty が解く。
     if empty_egg or getattr(screen, 'disabled_item_box', False):
         cur['summon_egg_row_missing_reads'] = EGG_ROW_MISSING_READS
         return True
+    if _white_egg_row_visible(screen):
+        cur.pop('summon_egg_row_missing_reads', None)
+        return False
     cur['summon_egg_row_missing_reads'] = min(
         EGG_ROW_MISSING_READS, int(cur.get('summon_egg_row_missing_reads') or 0) + 1)
     return int(cur.get('summon_egg_row_missing_reads') or 0) >= EGG_ROW_MISSING_READS
@@ -6314,7 +6318,12 @@ def egg_battle_step(screen: Screen, mem):
         # after a later panel read resets egg_battle. The enemy general's
         # command menu returns above, so it never reaches here.
         battle['egg_summon_seen'] = True
-        if visible_egg_row:
+        # docich#8736 item4: v2468 がリファクタで落とした not empty_egg を戻す。
+        # 卵残量 0 の帳簿があるのに OCR 一致だけで egg_white_seen を立て
+        # summon_egg_unavailable を消すと、お供え/おくのて導線 (not
+        # visible_egg_row 側) まで止まる。使用判断 (6338/6346) と同じく
+        # 帳簿の empty を優先し、stale zero は _clear_stale_egg_empty が解く。
+        if visible_egg_row and not empty_egg:
             battle['egg_white_seen'] = True
             battle['egg_menu_unavailable_seen'] = False
             battle.pop('egg_row_missing_reads', None)
@@ -6890,7 +6899,7 @@ def egg_battle_step(screen: Screen, mem):
         # The latch lets the summon preempt see the egg is gone once the
         # command menu replaces this panel.
         if (isinstance(mem.get('battle'), dict) and okunote_place_possible(mem, battle)
-                and len(enemy_rows) == 1 and not cards_left and not visible_egg_row
+                and len(enemy_rows) == 1 and not cards_left and not (visible_egg_row and not empty_egg)
                 and (empty_egg or 'たまごをつかう' not in screen.text)):
             if not _summon_egg_unavailability_confirmed(screen, battle, empty_egg):
                 return [{'type': 'wait', 'ms': 50}]

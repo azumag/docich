@@ -214,6 +214,10 @@ class NethackAdvisoryController:
     def calls_used(self) -> int:
         return self._calls
 
+    def clear_answered_prompt(self) -> None:
+        """Make a prompt answer retryable when its key never reached transport."""
+        self._answered_prompt_fingerprint = None
+
     def _fingerprint(self, obs: NethackObservation, decision: PolicyDecision) -> str:
         material = {
             "intent": decision.intent,

@@ -105,6 +105,10 @@ class TestCommandBuild(BrowserAdapterTestBase):
         older.chmod(0o755)
         newer_not_executable.chmod(0o644)
         (root / "chromium-headless-shell-2000" / "chrome-linux" / "chrome").parent.mkdir(parents=True)
+        bogus = root / "9999" / "chrome-linux" / "chrome"
+        bogus.parent.mkdir(parents=True)
+        bogus.write_bytes(b"fake-browser")
+        bogus.chmod(0o755)
         ctx = self._make_ctx(browser_raw={"url": "https://example.invalid/game"})
         with mock.patch.object(browser.procs, "which", return_value=None), \
                 mock.patch.dict(os.environ, {"PLAYWRIGHT_BROWSERS_PATH": str(root)}):
