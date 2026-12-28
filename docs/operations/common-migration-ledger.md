@@ -1,6 +1,6 @@
 # 共通配信・半熟英雄の docich 移行台帳（ADR 0006 第2〜4段階）
 
-- 作成: 2026-11-09 / 更新: 2026-12-28（2026-12-19/20 は PR 12/14/16/18/21/22 の実測・撤去を反映。2026-12-28 は `generate_improve_overlay.sh` / `corner_notice_state.py` / `model_output_guard.py` / `overlay_machine_rows.py` / `overlay_dashboard_cards.py` の小型leaf委譲と旧fallback撤去を反映。それ以外の VM 実測は §2.2 の時点のまま）
+- 作成: 2026-11-09 / 更新: 2026-12-28（2026-12-19/20 は PR 12/14/16/18/21/22 の実測・撤去を反映。2026-12-28 は `generate_improve_overlay.sh` / `corner_notice_state.py` / `model_output_guard.py` / `overlay_machine_rows.py` / `overlay_dashboard_cards.py` / `docich_corner_stats.py` のleaf委譲と旧fallback撤去を反映。それ以外の VM 実測は §2.2 の時点のまま）
 - 正本: ADR 0006（リポジトリ境界）と ADR 0007（encoder の単一所有者）
 - 注意（2026-12-20）: owner 決定で docich gateway の A/B deploy hold（`AB_PROTECTED_*`・共変保持・部分投影）は撤廃された。本台帳内の「A/B の co-change hold で未投影」「部分投影が drift で拒否」「`AB_INDEPENDENT_*` への登録」等の記述は当時の運用記録であり、現在は deploy が常に全範囲を投影する。実験世代の分離は soviet_now `strategy/ab_integrity.sh` の責務（soviet_now #1084）。`soren_radio_activation_scope.py` / `extract_compare_commit_shas.py` は撤廃に伴い削除済み。
 - 目的: soviet_now を**ソ連ゲーム専用**にし、他ゲームの表示・配信共通基盤を docich へ移す。移行中の重複は期限付きで許容し、本番実測後に旧経路を削除する。
@@ -38,7 +38,7 @@ soviet_now に残すのは、ソ連ゲームの盤面・ルール・戦略・ゲ
 | 表示 state | `/__soren_overlay/broadcast/state` は docich の builder が応答 | VM 再実測待ち |
 | shared overlay service | 2026-12-05 01:13 JST 切替後、`docich-shared-overlay.service` が `active` / `enabled`（MainPID `3957649`、`resolved_unit=docich-shared-overlay.service`）。`/healthz` は `ready` / `browserReady` / `windowReady` / `layoutReady` / `overlayReady` すべて `true` | **移行済み**（旧実装は `soviet_now#991` で撤去済み） |
 | 音声・ラジオ・コメント・BGM | `soren-runtime.service` 配下の soviet_now コード（音声・ラジオ・コメントは docich 版へ委譲） | 音声は PR 12（§6.2）、ラジオは PR 14（§6.3）、コメントは PR 16（§6.4）の委譲切替を 2026-12-19 に実測。BGM は PR 18（§6.5）の owner 切替を 2026-12-20 に実測 |
-| 半熟の表示データ整形（本番経路） | `broadcast_dashboard_cards` は canonical 委譲のみ。corner stats/text は direct `show_status` 系で local 実装が残る | `broadcast_dashboard_cards` は旧fallback撤去後の deploy `52201101399` と post-deploy stream visual probe `52201426005` success を確認。corner stats/text は VM 実測・移管設計待ち |
+| 半熟の表示データ整形（本番経路） | `broadcast_dashboard_cards` と corner stats は canonical 委譲のみ。corner text renderer は direct `show_status` 系で local 実装が残る | `broadcast_dashboard_cards` は旧fallback撤去後の deploy `52201101399` と post-deploy stream visual probe `52201426005` success を確認。corner stats は旧実装撤去後の deploy `52204863551` と post-deploy stream visual probe `52205136808` success を確認。corner text は VM 実測・移管設計待ち |
 | 現在のコーナー | `game_switch.json` phase=ready / hanjuku-hero / g1163 | VM 再実測待ち |
 
 補足: 2026-11-09 は半熟の修正 PR が同時進行し、VM の HEAD と production checkout のブランチが短時間で動いた。作業ブランチは着手時と push 前に `origin/main` へ rebase する。
@@ -50,7 +50,7 @@ soviet_now に残すのは、ソ連ゲームの盤面・ルール・戦略・ゲ
 | 表示テンプレート（`overlays/direct_broadcast_overlay.html`） | docich 正典が実描画、soviet 側はフォールバック | soviet 側を削除 | 移行済み（第5段階で撤去） |
 | 表示 state builder（`lib/direct_broadcast_overlay.mjs`） | docich の builder が応答、soviet 側は legacy | soviet 側を削除 | 移行済み（第5段階で撤去） |
 | dashboard cards（`broadcast_dashboard_cards.py`） | docich が正典。soviet_now `lib/overlay_dashboard_cards.py` は fail-closed 委譲shimで、旧fallback実装は撤去済み（`soviet_now#1257`、pin `20902e58f4`、docich#8653）。旧fallback撤去後の deploy `52201101399` と post-deploy stream visual probe `52201426005` success を確認 | 撤去済み | **移行済み** |
-| corner stats/text（`soren_corner_stats.py` / `soren_corner_text.py`） | docich に実装済み。overlay entrypointでは `lib/overlay_docich_corner_bridge.py` がcanonicalを優先するが、direct `show_status` 系では soviet_now `lib/docich_corner_stats.py` と `status_dashboard.render_docich_corner_stats` が残る。`lib/docich_corner_text_loader.py` も失敗時 local fail-open | runtime-root注入とHanjuku依存を分離したうえで、soviet_now の旧ローカル実装とテストを撤去 | 設計・移管未完了 |
+| corner stats/text（`soren_corner_stats.py` / `soren_corner_text.py`） | corner stats は docich が正典。soviet_now `lib/docich_corner_stats.py` は旧1,600行実装を撤去した package-import 委譲shimで、Soviet checkout root を `soren_root` へ注入する（`soviet_now#1258`、pin `b43191302`、docich#8656）。deploy `52204863551` と post-deploy storage `52205136873` / corner health `52205136844` / stream visual probe `52205136808` success を確認。corner text は `status_dashboard.render_docich_corner_stats` と `lib/docich_corner_text_loader.py` の local fail-open が残る | corner stats は direct `show_status` live path を観測。corner text は runtime-root/sys.path 分離を設計して local renderer を撤去 | corner stats は旧実装撤去済み・deploy反映済み（direct live path実測は継続）。corner text は移管未完了 |
 | 小型overlay/AI leaf（`generate_improve_overlay.sh` / `corner_notice_state.py` / `model_output_guard.py` / `overlay_machine_rows.py`） | docich が正典。soviet_now 側は fail-closed 委譲shimへ置換済み（`soviet_now#1253` / `#1254` / `#1255` / `#1256`）。最終gitlink deployとpost-deploy storage/corner/stream visual monitorは成功 | 次回の実使用で個別live pathを観測 | 旧実装撤去済み・deploy反映済み（個別live path実測は継続） |
 | 半熟の表示データ整形（`broadcast_event_overlay.py`） | docich に実装済み。soviet_now は `lib/docich_broadcast_state_loader.mjs` で `DOCICH_ROOT` 優先の動的読込（失敗時ローカル fallback） | 本番実測後に soviet_now の旧ローカル実装とテストを撤去 | コード委譲済み・VM 実測待ち |
 | shared overlay service（wrapper / Node runner / unit） | `docich-shared-overlay.service` が本番稼働 | `docich-shared-overlay.service` | **移行済み**（旧実装は `soviet_now#991` で撤去済み） |
