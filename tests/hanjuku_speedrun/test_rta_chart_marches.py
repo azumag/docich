@@ -343,6 +343,17 @@ def test_three_armies_go_to_one_castle_in_chapter_eight():
     assert len([o for o in orders if o['target'] == left]) == 3
 
 
+def test_three_armies_go_to_one_castle_in_chapter_seven():
+    """a0004-g1906 ch7 100min: long two-army marches serialised the conquest."""
+    home = chart.home_castle(7)
+    names = ['ゼウス', 'ココット', 'ミモザ', 'ディアナ', 'ヘルメス', 'アポロン', 'シェーブル', 'クレソン']
+    everywhere = [c for c in chart.castles(7) if not chart.is_boss_castle(c) and c != home]
+    left = 'ハシオクラム'
+    mem = memory(chapter=7, captured=[c for c in everywhere if c != left], country_general_count={'count': 14})
+    orders = rta_chart.arrange(mem, {}, request({home: names}, chapter=7)).values()
+    assert len([o for o in orders if o['target'] == left]) == 3
+
+
 def test_the_hero_is_not_left_alone_at_home_in_the_last_chapters():
     # Chapter 10 (2026-12-24): all four others left at once; a テュポーン met the
     # hero alone 260 observations later and the game was over.

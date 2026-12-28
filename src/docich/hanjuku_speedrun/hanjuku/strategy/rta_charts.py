@@ -692,6 +692,14 @@ def _with_gates(number, gates, relays):
 
 RULES.update({number: _with_gates(number, *row) for number, row in BOSS_GATES.items()})
 
+# Chapter 7, a0004-g1906 2026-12-28: the two-branch conquest took 100 minutes.
+# Long marches still carried only the default two armies per target (for example
+# one sortie left at 08:23 and attacked at 08:36). Chapter 8's trials measured
+# three armies as the better endgame wave; use the same width on chapter 7's
+# castle attacks. Boss waves already ignore this cap.
+RULES[7] = tuple({**rule, 'set': {**rule['set'], 'armies': 3}} if rule['id'] == '7-hands-off' else rule
+                 for rule in RULES[7])
+
 # Chapter 8, two seeds 2026-12-24: 8279/6540 s with three armies to a castle and
 # the gates above, 7938/9682 with two armies, 6629/12285 with neither.
 RULES[8] = tuple({**rule, 'set': {**rule['set'], 'armies': 3}} if rule['id'] == '8-hands-off' else rule
