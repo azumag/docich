@@ -82,6 +82,34 @@ class RuntimeSummaryTests(unittest.TestCase):
         self.assertNotIn("SECRET_VALUE", summary)
         self.assertNotIn("hidden-worker", summary)
 
+    def test_validator_detail_counts_use_fixed_structural_buckets(self):
+        data = {
+            "status": "warn",
+            "workers": {},
+            "queues": {},
+            "ai": {
+                "recent_events": [
+                    {"event": "fail", "component": "RADIO:main", "rc": "0", "error_preview": "validator_radio_parse_failed"},
+                    {"event": "fail", "component": "RADIO:main", "rc": "0", "error_preview": "validator_radio_invalid_talk"},
+                    {"event": "fail", "component": "COMMENT", "rc": "0", "error_preview": "validator_invalid_comment_talk"},
+                    {"event": "fail", "component": "RADIO:main", "rc": "0", "error_preview": "invalid output rejected by validator"},
+                    {"event": "fail", "component": "RADIO:main", "rc": "0", "error_preview": "validator_timeout"},
+                    {"event": "fail", "component": "RADIO:main", "rc": "0", "error_preview": "empty output"},
+                    {"event": "fail", "component": "RADIO:main", "rc": "1", "error_preview": "opaque SECRET_VALUE"},
+                ],
+            },
+            "improvement": {},
+        }
+        _severity, summary = self.mod.summarize(data)
+        self.assertIn("ai_recent_validator_detail_sampled=5", summary)
+        self.assertIn("ai_recent_validator_detail_radio_parse_failed=1", summary)
+        self.assertIn("ai_recent_validator_detail_radio_invalid_talk=1", summary)
+        self.assertIn("ai_recent_validator_detail_invalid_comment_talk=1", summary)
+        self.assertIn("ai_recent_validator_detail_unspecified=1", summary)
+        self.assertIn("ai_recent_validator_detail_timeout=1", summary)
+        self.assertIn("ai_recent_validator_detail_other=0", summary)
+        self.assertNotIn("SECRET_VALUE", summary)
+
     def test_unregistered_count_survives_workers_section_omission(self):
         data = {
             "status": "warn",
