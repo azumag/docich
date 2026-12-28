@@ -2347,6 +2347,21 @@ def test_jackal_evidence_does_not_condemn_the_pet_dog_elsewhere():
     assert agent.last_progress_decision.intent == "retreat_step"
 
 
+def test_ambiguous_pet_shaped_attack_still_defers_food_pickup():
+    # When the pet and a jackal are adjacent together, two `d` glyphs make the
+    # attacker's coordinate ambiguous. Positional targeting must stay
+    # conservative, but the attack message itself is unambiguous evidence of
+    # contact pressure: spending that turn walking onto food is not reviewed.
+    agent = brain()
+    text = frame(
+        {"k": "d", "j": "d", "l": "%", "h": "."},
+        message="The jackal bites!",
+        condition="Hungry",
+    )
+    assert act_after_noitem_probe(agent, text) == ["h"]
+    assert agent.last_progress_decision.intent == "retreat_step"
+
+
 @pytest.mark.parametrize("message", ["It hits!", "It misses!"])
 def test_invisible_attacker_is_engaged_after_visible_attack_evidence(message):
     # Final harness 977166b run m: adjacent "I" markers hit the hero for

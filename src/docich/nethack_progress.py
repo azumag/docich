@@ -685,6 +685,11 @@ class NethackProgressResolver:
         self._hostile_positions: dict[
             int, dict[tuple[int, int], tuple[str, int | None, int]]
         ] = {}
+        # Attack text also proves contact pressure even when several identical
+        # pet-shaped glyphs make the attacker's coordinate ambiguous. Keep that
+        # fact separate from the stricter positional evidence used to target a
+        # bump or throw.
+        self._attack_evidence: dict[int, tuple[int | None, int]] = {}
         self._observe_tick = 0
         self._inv_turn: int | None = None
         self._inv_block_turns = 0
@@ -771,6 +776,23 @@ class NethackProgressResolver:
         glyphs = frozenset(_glyph(obs, pos) for pos in active)
         return frozenset(active), glyphs
 
+    def _attack_active(self, obs: NethackObservation) -> bool:
+        depth = obs.vitals.dungeon_level
+        if depth is None:
+            return False
+        evidence = self._attack_evidence.get(depth)
+        if evidence is None:
+            return False
+        turn_expiry, tick_expiry = evidence
+        if obs.vitals.turn is not None and turn_expiry is not None:
+            expired = obs.vitals.turn > turn_expiry
+        else:
+            expired = self._observe_tick > tick_expiry
+        if expired:
+            self._attack_evidence.pop(depth, None)
+            return False
+        return True
+
     def observe(self, obs: NethackObservation, explorer) -> None:
         self._observe_tick += 1
         # Movement/terrain memory is observation state, not a side effect of
@@ -783,20 +805,26 @@ class NethackProgressResolver:
         # enchantment "+" must never become a remembered closed door. Movement
         # and occupancy still update while the read-only menu flow is pending.
         explorer.memory.update(obs, record_terrain=self._inv_stage is None)
+        depth = obs.vitals.dungeon_level
+        turn_expiry = (
+            obs.vitals.turn + HOSTILE_POSITION_MEMORY_TURNS
+            if obs.vitals.turn is not None
+            else None
+        )
+        tick_expiry = self._observe_tick + HOSTILE_POSITION_MEMORY_TURNS
+        attack_text = bool(
+            _HOSTILE_ATTACK_RE.search(obs.message) or _INVISIBLE_ATTACK_RE.search(obs.message)
+        )
+        if attack_text and depth is not None:
+            self._attack_evidence[depth] = (turn_expiry, tick_expiry)
         hostile = _hostile_message_glyphs(obs.message)
-        if hostile and obs.vitals.dungeon_level is not None and obs.player is not None:
+        if hostile and depth is not None and obs.player is not None:
             # Attack text names a species but not a position. Mark it only when
             # exactly one adjacent creature carries the matching glyph; with a
             # pet and a wild jackal both visible as ``d``, choosing one would
             # be guessing and can trap the hero in a pet-swap loop.
-            turn_expiry = (
-                obs.vitals.turn + HOSTILE_POSITION_MEMORY_TURNS
-                if obs.vitals.turn is not None
-                else None
-            )
-            tick_expiry = self._observe_tick + HOSTILE_POSITION_MEMORY_TURNS
             adjacent = _adjacent_positions(obs)
-            positions = self._hostile_positions.setdefault(obs.vitals.dungeon_level, {})
+            positions = self._hostile_positions.setdefault(depth, {})
             for glyph in hostile:
                 matches = [pos for pos in adjacent if _glyph(obs, pos) == glyph]
                 if len(matches) == 1:
@@ -1623,7 +1651,7 @@ class NethackProgressResolver:
         if turn_ready(obs):
             hostile_positions, hostile_glyphs = self._hostile_context(obs)
             adjacent_glyphs = _adjacent_creature_glyphs(obs, hostile_glyphs)
-            contact = any(
+            contact = self._attack_active(obs) or any(
                 glyph not in DOMESTIC_PET_GLYPHS or glyph in hostile_glyphs
                 for glyph in adjacent_glyphs
             )
@@ -1744,7 +1772,7 @@ class NethackProgressResolver:
 
         hostile_positions, hostile_glyphs = self._hostile_context(obs)
         adjacent_glyphs = _adjacent_creature_glyphs(obs, hostile_glyphs)
-        contact = any(
+        contact = self._attack_active(obs) or any(
             glyph not in DOMESTIC_PET_GLYPHS or glyph in hostile_glyphs
             for glyph in adjacent_glyphs
         )
