@@ -6089,6 +6089,24 @@ def _after_summary(rows, close_at, window_end):
     }
 
 
+def _general_focused_card(card):
+    """A card whose damage is aimed at generals, not summon beasts.
+
+    ミックミー (general 64 / monster 7) is the archetype: once the enemy
+    summon is on the field the card is nearly useless, so its whole value is
+    the pre-summon window.  Balanced or monster-oriented cards keep their
+    post-summon value and never qualify.
+    """
+    from docich.hanjuku_speedrun import hanjuku_reference as reference
+    row = reference.CARDS.get(card) if isinstance(card, str) else None
+    if not isinstance(row, dict):
+        return False
+    general = row.get('general_damage')
+    monster = row.get('monster_damage')
+    return bool(type(general) is int and type(monster) is int
+                and general >= 32 and monster * 4 <= general)
+
+
 def _card_miss_confidence(card, battle):
     """Evidence-aware confidence for a carried-card-miss incident.
 
@@ -6137,6 +6155,15 @@ def _card_miss_confidence(card, battle):
     need = bool(critical.get('needed_observed') or critical.get('needed')
                 or critical.get('behind'))
     if outcome != 'loss':
+        # docich#8641: a general-focused card (ミックミー class: heavy general
+        # damage, marginal monster damage) exists to hit the general *before*
+        # the enemy spends its egg.  Once the enemy summon is out the card's
+        # window is gone for good, so the waste is a definite miss even when
+        # the fight was still won — the victory proves nothing about the lost
+        # window.  The gate must have allowed the card: a refused selection is
+        # a gate-doctrine question, not a proven waste.
+        if allowed and battle.get('enemy_summon_observed') is True and _general_focused_card(card):
+            return 'high', ['summon_closed_general_card_window']
         return 'medium', ['evidence_complete_but_outcome_not_loss']
     if not allowed:
         return 'medium', ['evidence_complete_but_damage_gate_not_allowed']
