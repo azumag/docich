@@ -112,7 +112,7 @@ function parseStageSize(raw, fallback, label) {
 
 
 function _legacyLoadDirectStageConfig(env = process.env, platform = process.platform) {
-  const backend = String(env.SOREN_STREAM_BACKEND || 'obs').trim().toLowerCase();
+  const backend = String(env.SOREN_STREAM_BACKEND || 'ffmpeg').trim().toLowerCase();
   const eligible = platform === 'linux'
     && backend === 'ffmpeg'
     && enabledValue(env.SOREN_DIRECT_OVERLAY_ENABLED);
@@ -308,7 +308,7 @@ function selectSorenOverlaySurfaces(input) {
 
 
 export function loadDirectOverlayConfig(env = process.env, platform = process.platform) {
-  const backend = String(env.SOREN_STREAM_BACKEND || 'obs').trim().toLowerCase();
+  const backend = String(env.SOREN_STREAM_BACKEND || 'ffmpeg').trim().toLowerCase();
   const wildcardStateFile = resolveRepoFile(
     env.WILDCARD_PARALLEL_STATUS_FILE,
     'tmp/state/wildcard_parallel_status.json',

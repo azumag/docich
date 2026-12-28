@@ -24,7 +24,7 @@ function parseStageSize(raw, fallback, label) {
 
 
 export function loadDirectStageConfig(env = process.env, platform = process.platform) {
-  const backend = String(env.SOREN_STREAM_BACKEND || 'obs').trim().toLowerCase();
+  const backend = String(env.SOREN_STREAM_BACKEND || 'ffmpeg').trim().toLowerCase();
   const eligible = platform === 'linux'
     && backend === 'ffmpeg'
     && enabledValue(env.SOREN_DIRECT_OVERLAY_ENABLED);
