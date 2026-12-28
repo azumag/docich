@@ -1057,6 +1057,9 @@ def eggless_castle(mem, target) -> bool:
 
 
 BOSS_ARMIES = 4         # boss kits kept in stock
+# ノブナーガ has 1582 HP. One fixed 100-damage boss card per slot means sixteen
+# cards at least, so chapter 8 needs six full three-card waves, not four.
+BOSS_ARMIES_CHAPTER = {8: 6}
 # Chapter 5's written boss cards are cart-only rare stock. Its ordinary merchant
 # sells リューキーシ, the card the boss filler already takes when the written kit is absent.
 BOSS_FALLBACK_NEED = {5: {'リューキーシ': BOSS_ARMIES * 3}}
@@ -1076,7 +1079,8 @@ def boss_need(mem) -> dict:
     kits = [wish['cards'] for rule in rules(chapter) or () for wish in rule.get('send', ())
             if chart.is_boss_castle(wish['target'])]
     names = {card for kit in kits for card in kit if isinstance(card, str)}
-    need = {card: BOSS_ARMIES * max(kit.count(card) for kit in kits) for card in sorted(names)}
+    armies = BOSS_ARMIES_CHAPTER.get(chapter, BOSS_ARMIES)
+    need = {card: armies * max(kit.count(card) for kit in kits) for card in sorted(names)}
     fallback = (BOSS_FALLBACK_NEED.get(chapter, {})
                 if mem.get('rta_boss_open') == chapter else {})
     for card, count in fallback.items():

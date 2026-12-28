@@ -42,7 +42,7 @@ def test_an_unread_stock_does_not_shrink_the_boss_purchase():
     assert shop['items'] == [['ハリケーン', 4]]
 
 
-@pytest.mark.parametrize('unseen, buys', [(0, 18), (4, 14), (12, 6)])
+@pytest.mark.parametrize('unseen, buys', [(0, 24), (4, 20), (12, 12)])
 def test_copies_bought_but_not_listed_yet_count_toward_the_goal(unseen, buys):
     stock = {card: count for card, count in STOCK.items() if card != 'ハリケーン'}
     mem = memory(card_stock=stock, card_bought_unseen={'ハリケーン': unseen})
@@ -71,12 +71,14 @@ def test_a_rich_month_stops_at_the_goals():
 
 
 def test_boss_cards_stay_out_of_castle_sorties():
-    mem = memory(card_stock={**STOCK, 'ハリケーン': 12})
+    mem = memory(card_stock={**STOCK, 'ハリケーン': 18})
     order = {'step': 's', 'target': 'ひめじ', 'general': 'ココット', 'purpose': 'attack', 'cards': []}
     from docich.hanjuku_speedrun.hanjuku.strategy.boss_cards import boss_card_reserved
+    assert rta_chart.boss_need(mem)['ハリケーン'] == 18
     assert boss_card_reserved(mem, order, 'ハリケーン')
-    mem['card_stock']['ハリケーン'] = 13
+    mem['card_stock']['ハリケーン'] = 19
     assert not boss_card_reserved(mem, order, 'ハリケーン')
+    assert 'ハリケーン' not in rta_chart.boss_need(memory(chapter=7))
 
 
 @pytest.mark.parametrize('castle, eggless', [('まつやま', True), ('ひめじ', False), ('ボス', False), ('nowhere', False)])
