@@ -67,6 +67,10 @@ ROTATION_SCHEMA = 1
 # missing or late (the dispatcher starts it in the next tick). Starting a new
 # 48-game prediction there would leave it open when the corner begins.
 LEAD_SECONDS = 300.0
+# The dispatcher normally confirms a due slot in its next tick. Keep a short
+# overdue grace for that handoff, but do not let a wedged ledger block new
+# predictions forever: missing/broken projections are deliberately fail-open.
+OVERDUE_GRACE_SECONDS = 60.0
 # Phases from the GameSwitch contract. An unknown phase means the file is not
 # a state this module understands, so it is treated as absent (fail-open)
 # rather than as a corner that would block every new prediction.
@@ -230,7 +234,8 @@ def corner_pending(state_dir=None, *, now=None) -> bool:
     ``corner_rotation.json`` and withdraws ``next_corner.json`` at the same
     time, then waits for the game boundary / audio before the game switch.
     A new prediction created in that gap would be open when the corner appears.
-    An interval slot due within :data:`LEAD_SECONDS` is treated the same way:
+    An interval slot due within :data:`LEAD_SECONDS` (or only briefly past
+    due while the dispatcher writes its confirmation) is treated the same way:
     the notice projection can be missing/late and the dispatcher would start
     the corner in the next tick. A missing/invalid ledger is not proof of a
     slot (fail-open); queue mode has no clock and relies on pending/active.
@@ -249,7 +254,11 @@ def corner_pending(state_dir=None, *, now=None) -> bool:
             or not math.isfinite(float(due_at))):
         return False
     now = time.time() if now is None else float(now)
-    return 0 <= float(due_at) - now <= LEAD_SECONDS
+    # A briefly overdue waiting slot is still pending: the dispatcher can
+    # merely be late, and creating a prediction in that gap would race the
+    # corner start. The grace stays bounded so a wedged ledger cannot stall
+    # the game forever.
+    return -OVERDUE_GRACE_SECONDS <= float(due_at) - now <= LEAD_SECONDS
 
 
 def prediction_blocked(state_dir=None, *, now=None) -> bool:

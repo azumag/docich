@@ -182,7 +182,10 @@ class CornerNoticeStateTest(unittest.TestCase):
         self.assertFalse(cns.improvement_blocked(self.state, now=self.now))
         self.write_rotation(next_due_at=self.now + cns.LEAD_SECONDS + 60)
         self.assertFalse(cns.corner_pending(self.state, now=self.now))
-        self.write_rotation(next_due_at=self.now - 60)
+        self.write_rotation(next_due_at=self.now - cns.OVERDUE_GRACE_SECONDS)
+        self.assertTrue(cns.corner_pending(self.state, now=self.now))
+        self.assertTrue(cns.prediction_blocked(self.state, now=self.now))
+        self.write_rotation(next_due_at=self.now - cns.OVERDUE_GRACE_SECONDS - 1)
         self.assertFalse(cns.corner_pending(self.state, now=self.now))
 
     def test_imminent_slot_only_applies_to_interval_waiting(self):
