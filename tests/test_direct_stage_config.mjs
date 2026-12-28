@@ -14,9 +14,8 @@ const base = {
 test('docich independently owns the versioned multigame stage contract', () => {
   assert.equal(DIRECT_STAGE_CONTRACT_VERSION, 1);
   assert.equal(DIRECT_STAGE_ELEMENT_ID, 'soren-direct-stream-stage');
-  assert.deepEqual(loadDirectStageConfig({}, 'linux'), {
-    enabled: false, mode: 'fullscreen', elementId: DIRECT_STAGE_ELEMENT_ID,
-  });
+  assert.equal(loadDirectStageConfig({}, 'linux').enabled, true);
+  assert.equal(loadDirectStageConfig({SOREN_STREAM_BACKEND: 'obs'}, 'linux').enabled, false);
   assert.deepEqual(loadDirectStageConfig(base, 'darwin'), {
     enabled: false, mode: 'fullscreen', elementId: DIRECT_STAGE_ELEMENT_ID,
   });

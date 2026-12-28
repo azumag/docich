@@ -49,6 +49,13 @@ test('modules load without any soviet_now dependency', () => {
   assert.equal(typeof twicaOwner.installTwicaLegacyOwner, 'function');
 });
 
+test('direct overlay backend follows the ffmpeg-only streaming default', () => {
+  const config = direct.loadDirectOverlayConfig({}, 'linux');
+  assert.equal(config.backend, 'ffmpeg');
+  assert.equal(config.enabled, true);
+  assert.equal(config.stage.mode, 'dashboard');
+});
+
 test('loadSharedOverlayConfig keeps the production defaults and contract', () => {
   const { env } = tmpEnv();
   const config = server.loadSharedOverlayConfig(env, 'linux');
