@@ -56,6 +56,28 @@ class ImprovementBlockerDiagnosticsTests(unittest.TestCase):
             ["rate_limit_backoff", "peak_hour_defer", "ab_pending", "daemon_paused"],
         )
         self.assertNotIn("unknown", result["blocked_by"])
+        self.assertEqual(result["daemon_pause_present"], True)
+        self.assertEqual(result["daemon_pause_owner"], "unknown")
+        self.assertGreaterEqual(result["daemon_pause_age_sec"], 0)
+
+    def test_operator_pause_owner_is_fixed_enum_without_marker_text(self):
+        marker_text = "PAUSE-MARKER-PRIVATE-TEXT"
+        (self.state / "improve_daemon.paused").write_text(
+            json.dumps({"paused": True, "source": "webui", "note": marker_text})
+        )
+
+        result = self.collect()
+
+        self.assertEqual(result["blocked_by"], ["daemon_paused"])
+        self.assertEqual(result["daemon_pause_present"], True)
+        self.assertEqual(result["daemon_pause_owner"], "operator_owned")
+        self.assertNotIn(marker_text, json.dumps(result))
+
+    def test_absent_pause_has_fixed_empty_projection(self):
+        result = self.collect()
+        self.assertEqual(result["daemon_pause_present"], False)
+        self.assertIsNone(result["daemon_pause_owner"])
+        self.assertEqual(result["daemon_pause_age_sec"], -1)
 
     def test_pending_retry_without_known_gate_is_unknown(self):
         (self.soren / "tmp" / "improve.lock").write_text("{}\n")

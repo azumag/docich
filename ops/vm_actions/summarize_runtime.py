@@ -542,6 +542,12 @@ def summarize(data):
     ab = _ab_experiment(data)
     ab_state_age, ab_state_age_capped = _capped_age(ab, "state_age_sec")
     ab_games_age, ab_games_age_capped = _capped_age(ab, "games_age_sec")
+    improvement_pause_age, improvement_pause_age_capped = _capped_age(
+        improvement, "daemon_pause_age_sec"
+    )
+    improvement_pause_owner = (
+        improvement.get("daemon_pause_owner") if isinstance(improvement, dict) else None
+    )
     old_unref_known = (
         isinstance(storage_artifacts, dict)
         and storage_artifacts.get("reference_scan_complete") is True
@@ -643,6 +649,12 @@ def summarize(data):
         [
             f"improvement_stale={int(improvement.get('stale') is True)}",
             f"retry_pending={int(improvement.get('retry_pending') is True)}",
+            f"improvement_daemon_pause_present={int(improvement.get('daemon_pause_present') is True)}",
+            f"improvement_daemon_pause_owner_operator={int(improvement_pause_owner == 'operator_owned')}",
+            f"improvement_daemon_pause_owner_lifecycle={int(improvement_pause_owner == 'lifecycle_owned')}",
+            f"improvement_daemon_pause_owner_unknown={int(improvement.get('daemon_pause_present') is True and improvement_pause_owner == 'unknown')}",
+            f"improvement_daemon_pause_age_sec={improvement_pause_age}",
+            f"improvement_daemon_pause_age_capped={improvement_pause_age_capped}",
             f"corner_game_switch_busy={int(_game_switch_busy(corners))}",
             f"hanjuku_resume_detached_claim={int(isinstance(hanjuku_resume, dict) and hanjuku_resume.get('status') == 'detached_claim')}",
             f"game_switch_fifo_queued={_integer(fifo, 'queued_count')}",

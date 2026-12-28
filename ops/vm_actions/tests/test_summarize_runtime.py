@@ -114,6 +114,27 @@ class RuntimeSummaryTests(unittest.TestCase):
         self.assertIn("ai_recent_validator_detail_other=0", summary)
         self.assertNotIn("SECRET_VALUE", summary)
 
+    def test_improvement_daemon_pause_owner_is_fixed_public_evidence(self):
+        data = {
+            "status": "warn",
+            "workers": {},
+            "queues": {},
+            "ai": {},
+            "improvement": {
+                "daemon_pause_present": True,
+                "daemon_pause_owner": "operator_owned",
+                "daemon_pause_age_sec": 90000,
+            },
+            "corners": {},
+        }
+        _severity, summary = self.mod.summarize(data)
+        self.assertIn("improvement_daemon_pause_present=1", summary)
+        self.assertIn("improvement_daemon_pause_owner_operator=1", summary)
+        self.assertIn("improvement_daemon_pause_owner_lifecycle=0", summary)
+        self.assertIn("improvement_daemon_pause_owner_unknown=0", summary)
+        self.assertIn("improvement_daemon_pause_age_sec=86400", summary)
+        self.assertIn("improvement_daemon_pause_age_capped=1", summary)
+
     def test_ab_experiment_freshness_survives_corners_section_omission(self):
         data = {
             "status": "warn",
