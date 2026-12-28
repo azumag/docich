@@ -502,6 +502,7 @@ def test_the_season_kings_lift_the_speedrun_recruit_cap(monkeypatch):
     mem = memory(chapter=4, captured=normal[:-1], gold=485)
     monkeypatch.setattr(economy, '_serving_headcount', lambda mem: (12, True, []))
     assert economy._recruit_target(mem) == 12
+    assert economy._recruit_shortage(mem) is None
     mem['captured'] = normal
     assert economy._recruit_target(mem) == 17      # 2 per castle plus 3 attackers
     assert economy._recruit_shortage(mem)['target'] == 17
