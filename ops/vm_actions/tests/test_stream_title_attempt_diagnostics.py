@@ -229,6 +229,61 @@ class StreamTitleAttemptDiagnosticsTests(unittest.TestCase):
         self.assertEqual(out["logs"]["game"]["record_status"], "absent")
         self.assertEqual(out["logs"]["day"]["record_status"], "absent")
 
+    def test_day_projection_is_fixed_small_and_hard_kept(self):
+        self.log("title already current for day 222; no change needed", source="day", age=300)
+        attempts = self.collect()
+        projection = collector._stream_title_day_projection(attempts)
+        self.assertEqual(
+            set(projection),
+            {
+                "status", "outcome", "age_sec", "system_active", "system_enabled",
+                "user_active", "user_enabled"
+            },
+        )
+        self.assertEqual(projection["age_sec"], 300)
+        self.assertEqual(projection["status"], "fresh")
+        self.assertEqual(projection["outcome"], "unchanged")
+        self.assertLess(len(json.dumps(projection).encode()), 256)
+        self.assertIn("stream_title_day", collector._HARD_KEEP)
+        for status in ("empty", "incomplete", "unreadable", "unsafe", "changed"):
+            with self.subTest(status=status):
+                attempts = {"logs": {"day": {"record_status": status}}}
+                self.assertEqual(
+                    collector._stream_title_day_projection(attempts)["status"], status
+                )
+
+    def test_day_projection_never_copies_free_text_or_invalid_values(self):
+        attempts = {
+            "logs": {"day": {
+                "record_status": "PRIVATE",
+                "observed_outcome": "PRIVATE",
+                "observed_reason": "PRIVATE",
+                "age_sec": "PRIVATE",
+            }},
+            "day_units": {
+                "system": {"timer": {"active_state": "PRIVATE", "enabled_state": "PRIVATE"}},
+                "user": {"timer": {"active_state": "active", "enabled_state": "enabled"}},
+            },
+        }
+        projection = collector._stream_title_day_projection(attempts)
+        self.assertEqual(projection["status"], "unknown")
+        self.assertEqual(projection["outcome"], "unknown")
+        self.assertEqual(projection["age_sec"], -1)
+        self.assertEqual(projection["system_active"], "unknown")
+        self.assertEqual(projection["system_enabled"], "unknown")
+        self.assertEqual(projection["user_active"], "active")
+        self.assertEqual(projection["user_enabled"], "enabled")
+        self.assertNotIn("PRIVATE", json.dumps(projection))
+
+        attempts["logs"]["day"]["record_status"] = {"PRIVATE": "x"}
+        attempts["logs"]["day"]["observed_outcome"] = ["PRIVATE"]
+        attempts["day_units"]["user"]["timer"]["active_state"] = {"PRIVATE": "x"}
+        projection = collector._stream_title_day_projection(attempts)
+        self.assertEqual(projection["status"], "unknown")
+        self.assertEqual(projection["outcome"], "unknown")
+        self.assertEqual(projection["user_active"], "unknown")
+        self.assertNotIn("PRIVATE", json.dumps(projection))
+
     def test_output_stays_fixed_and_within_existing_gateway_budget(self):
         self.log("ERROR: no client id (token invalid? resp: PRIVATE https://private.invalid/body)")
         out = self.collect()

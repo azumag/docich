@@ -165,6 +165,47 @@ class RuntimeSummaryTests(unittest.TestCase):
         self.assertIn("improvement_daemon_pause_waiting_fresh_launch=0", summary)
         self.assertIn("improvement_daemon_pause_waiting_expired=1", summary)
 
+    def test_stream_title_day_projection_is_fixed_public_evidence(self):
+        data = {
+            "status": "ok",
+            "workers": {},
+            "queues": {},
+            "ai": {},
+            "improvement": {},
+            "stream_title_day": {
+                "status": "fresh",
+                "outcome": "unchanged",
+                "age_sec": 90000,
+                "system_active": "active",
+                "system_enabled": "enabled",
+                "user_active": "inactive",
+                "user_enabled": "not-found",
+            },
+            "corners": {},
+        }
+        _severity, summary = self.mod.summarize(data)
+        self.assertIn("stream_title_day_log_record_observed=1", summary)
+        self.assertIn("stream_title_day_log_record_other=0", summary)
+        self.assertIn("stream_title_day_log_outcome_unchanged=1", summary)
+        self.assertIn("stream_title_day_log_outcome_failure=0", summary)
+        self.assertIn("stream_title_day_log_outcome_intermediate=0", summary)
+        self.assertIn("stream_title_day_log_age_sec=86400", summary)
+        self.assertIn("stream_title_day_log_age_capped=1", summary)
+        self.assertIn("stream_title_day_system_timer_active=1", summary)
+        self.assertIn("stream_title_day_system_timer_enabled=1", summary)
+        self.assertIn("stream_title_day_user_timer_active=0", summary)
+        self.assertIn("stream_title_day_user_timer_enabled=0", summary)
+
+        data["stream_title_day"]["outcome"] = "credential_selected"
+        _severity, summary = self.mod.summarize(data)
+        self.assertIn("stream_title_day_log_outcome_intermediate=1", summary)
+        self.assertIn("stream_title_day_log_outcome_unknown=0", summary)
+
+        data["stream_title_day"] = {}
+        _severity, summary = self.mod.summarize(data)
+        self.assertIn("stream_title_day_log_record_other=1", summary)
+        self.assertIn("stream_title_day_log_outcome_unknown=1", summary)
+
     def test_direct_overlay_runtime_owner_is_fixed_public_evidence(self):
         data = {
             "status": "warn",

@@ -139,6 +139,11 @@ SEVERITY_TRIGGERS = (
 
 ACTIVE_CORNER_STATUSES = frozenset({"starting", "active", "restoring"})
 ACTIVE_PAPER_IMPROVE_STATUSES = frozenset({"queued", "running"})
+# Keep in sync with the intermediate ``observed_outcome`` values assigned by
+# collect_diagnostics._stream_title_log_observation.
+TITLE_DAY_INTERMEDIATE_OUTCOMES = frozenset({
+    "credential_selected", "channel_read", "composed",
+})
 AB_AGE_CAP_SEC = 86400
 
 
@@ -555,6 +560,12 @@ def summarize(data):
     overlay_runtime_age, overlay_runtime_age_capped = _capped_age(overlay_runtime, "age_sec")
     overlay_runtime_status = overlay_runtime.get("status") if isinstance(overlay_runtime, dict) else None
     overlay_runtime_source = overlay_runtime.get("source") if isinstance(overlay_runtime, dict) else None
+    title_day = data.get("stream_title_day") if isinstance(data.get("stream_title_day"), dict) else {}
+    title_day_age, title_day_age_capped = _capped_age(title_day, "age_sec")
+    title_day_record = title_day.get("status") or "unknown"
+    title_day_outcome = title_day.get("outcome") or "unknown"
+    title_day_record_observed = title_day_record in {"fresh", "stale"}
+    title_day_record_other = not title_day_record_observed and title_day_record != "absent"
     old_unref_known = (
         isinstance(storage_artifacts, dict)
         and storage_artifacts.get("reference_scan_complete") is True
@@ -675,6 +686,20 @@ def summarize(data):
             f"direct_overlay_runtime_source_unknown={int(overlay_runtime_source == 'unknown')}",
             f"direct_overlay_runtime_age_sec={overlay_runtime_age}",
             f"direct_overlay_runtime_age_capped={overlay_runtime_age_capped}",
+            f"stream_title_day_log_record_observed={int(title_day_record_observed)}",
+            f"stream_title_day_log_record_absent={int(title_day_record == 'absent')}",
+            f"stream_title_day_log_record_other={int(title_day_record_other)}",
+            f"stream_title_day_log_outcome_unchanged={int(title_day_outcome == 'unchanged')}",
+            f"stream_title_day_log_outcome_updated={int(title_day_outcome == 'twitch_updated')}",
+            f"stream_title_day_log_outcome_failure={int(title_day_outcome == 'failure')}",
+            f"stream_title_day_log_outcome_unknown={int(title_day_outcome == 'unknown')}",
+            f"stream_title_day_log_outcome_intermediate={int(title_day_outcome in TITLE_DAY_INTERMEDIATE_OUTCOMES)}",
+            f"stream_title_day_log_age_sec={title_day_age}",
+            f"stream_title_day_log_age_capped={title_day_age_capped}",
+            f"stream_title_day_system_timer_active={int(title_day.get('system_active') == 'active')}",
+            f"stream_title_day_system_timer_enabled={int(title_day.get('system_enabled') == 'enabled')}",
+            f"stream_title_day_user_timer_active={int(title_day.get('user_active') == 'active')}",
+            f"stream_title_day_user_timer_enabled={int(title_day.get('user_enabled') == 'enabled')}",
             f"corner_game_switch_busy={int(_game_switch_busy(corners))}",
             f"hanjuku_resume_detached_claim={int(isinstance(hanjuku_resume, dict) and hanjuku_resume.get('status') == 'detached_claim')}",
             f"game_switch_fifo_queued={_integer(fifo, 'queued_count')}",

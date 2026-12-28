@@ -1273,6 +1273,15 @@ client ID解決失敗文言の観測であり、token失効・ネットワーク
 updater/API実行、credential読取、gateway/installer変更は含まない。overall severityと
 既存journal契約は変更しない。未知・読取不能はunknownとして残す。
 
+`stream_title_day` は、この大きめな `stream_title_attempts` から日次timer/logの
+最小事実だけを取り出す hard-kept projection である。fixed enum の log `status` /
+`outcome`、整数 `age_sec`、system/user scopeのtimer active/enabled stateだけを保持し、
+unit名・path・title本文・credential情報は含めない。headroom帯で
+`stream_title_attempts` が省略されてもこの小さいprojectionは残るため、byte budgetの
+削減をtimer/log欠失と誤読しない。public summaryでも固定の freshness/outcome/ageと
+system/user timer active/enabled booleanだけを出す。日次timerは1日1回なので、
+`stale` や大きな `age_sec` だけでは失敗と断定しない。
+
 ## Strategy persist の read-only 投影（#2489）
 
 soviet_now の `strategy/persist.sh` は採用のたびに `soren-persist/.git/persist-status.json`
