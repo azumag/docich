@@ -9503,15 +9503,26 @@ def _stream_title_day_script(soren):
     return result
 
 
-def _stream_title_day_unit(scope, kind):
+_SYSTEMD_ACTIVE_STATES = frozenset({
+    "active", "inactive", "failed", "activating", "deactivating",
+    "reloading", "maintenance", "refreshing",
+})
+_SYSTEMD_ENABLED_STATES = frozenset({
+    "enabled", "enabled-runtime", "disabled", "static", "masked",
+    "masked-runtime", "linked", "linked-runtime", "alias", "indirect",
+    "generated", "transient", "not-found", "bad",
+})
+
+
+def _systemd_unit_snapshot(scope, unit):
     # Result/exit_status are the manager's LAST execution, whose freshness and
-    # relationship to a title log are unproven, not evidence of today's tick.
+    # relationship to a particular log are unproven, not evidence of a tick.
     result = {"load_state": "unknown", "active_state": "unknown",
               "enabled_state": "unknown", "result": "unknown",
               "exit_status": None, "result_freshness": "unknown"}
     properties = ("LoadState", "ActiveState", "UnitFileState", "Result",
                   "ExecMainCode", "ExecMainStatus")
-    answer = _systemctl_scope(scope, ["show", f"soren-title-day.{kind}",
+    answer = _systemctl_scope(scope, ["show", unit,
                                     "--property=" + ",".join(properties), "--no-pager"], timeout=1)
     if answer is None or len(answer[1]) > 4096:
         return result
@@ -9523,8 +9534,8 @@ def _stream_title_day_unit(scope, kind):
         values[key] = value
     allowed = {
         "load_state": ("LoadState", {"loaded", "not-found", "error", "masked", "bad-setting", "merged", "stub"}),
-        "active_state": ("ActiveState", {"active", "inactive", "failed", "activating", "deactivating", "reloading", "maintenance", "refreshing"}),
-        "enabled_state": ("UnitFileState", {"enabled", "enabled-runtime", "disabled", "static", "masked", "masked-runtime", "linked", "linked-runtime", "alias", "indirect", "generated", "transient", "not-found", "bad"}),
+        "active_state": ("ActiveState", _SYSTEMD_ACTIVE_STATES),
+        "enabled_state": ("UnitFileState", _SYSTEMD_ENABLED_STATES),
         "result": ("Result", {"success", "exit-code", "signal", "core-dump", "timeout", "watchdog", "start-limit-hit", "resources", "protocol", "exec-condition", "oom-kill"}),
     }
     for field, (key, choices) in allowed.items():
@@ -9534,6 +9545,10 @@ def _stream_title_day_unit(scope, kind):
     if values.get("ExecMainCode") == "1" and re.fullmatch(r"[0-9]{1,3}", exit_status) and int(exit_status) <= 255:
         result["exit_status"] = int(exit_status)
     return result
+
+
+def _stream_title_day_unit(scope, kind):
+    return _systemd_unit_snapshot(scope, f"soren-title-day.{kind}")
 
 
 def _collect_stream_title_attempts(soren, state_dir, now, sync=None):
@@ -9557,15 +9572,6 @@ _STREAM_TITLE_DAY_RECORD_STATUSES = frozenset({
 _STREAM_TITLE_DAY_OUTCOMES = frozenset({
     "unknown", "failure", "unchanged", "twitch_updated", "channel_read",
     "composed", "credential_selected",
-})
-_STREAM_TITLE_DAY_ACTIVE_STATES = frozenset({
-    "active", "inactive", "failed", "activating", "deactivating",
-    "reloading", "maintenance", "refreshing",
-})
-_STREAM_TITLE_DAY_ENABLED_STATES = frozenset({
-    "enabled", "enabled-runtime", "disabled", "static", "masked",
-    "masked-runtime", "linked", "linked-runtime", "alias", "indirect",
-    "generated", "transient", "not-found", "bad",
 })
 
 
@@ -9595,17 +9601,82 @@ def _stream_title_day_projection(attempts):
         "outcome": fixed(day.get("observed_outcome"), _STREAM_TITLE_DAY_OUTCOMES),
         "age_sec": age if _nonnegative_int(age) and age <= 999999999 else -1,
         "system_active": fixed(
-            unit_field("system", "active_state"), _STREAM_TITLE_DAY_ACTIVE_STATES
+            unit_field("system", "active_state"), _SYSTEMD_ACTIVE_STATES
         ),
         "system_enabled": fixed(
-            unit_field("system", "enabled_state"), _STREAM_TITLE_DAY_ENABLED_STATES
+            unit_field("system", "enabled_state"), _SYSTEMD_ENABLED_STATES
         ),
         "user_active": fixed(
-            unit_field("user", "active_state"), _STREAM_TITLE_DAY_ACTIVE_STATES
+            unit_field("user", "active_state"), _SYSTEMD_ACTIVE_STATES
         ),
         "user_enabled": fixed(
-            unit_field("user", "enabled_state"), _STREAM_TITLE_DAY_ENABLED_STATES
+            unit_field("user", "enabled_state"), _SYSTEMD_ENABLED_STATES
         ),
+    }
+
+
+_RADIO_ARCHIVE_OUTCOMES = frozenset({"unknown", "ok"})
+_RADIO_ARCHIVE_STATE_MAX_BYTES = 65536
+_RADIO_ARCHIVE_FUTURE_TOLERANCE_SEC = 60
+
+
+def _radio_archive_state_record(soren, now):
+    """Fixed radio-archive push-state facts; content and paths stay private."""
+    result = {"record": "unreadable", "outcome": "unknown", "age_sec": -1, "file_count": -1}
+    path = soren / "tmp" / "state" / "radio_archive_pushed.json"
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        result["record"] = "absent"
+        return result
+    except OSError:
+        return result
+    if not stat.S_ISREG(info.st_mode) or info.st_size > _RADIO_ARCHIVE_STATE_MAX_BYTES:
+        result["record"] = "unsafe"
+        return result
+    data = _read_json(path)
+    if data is None:
+        return result
+    stamp = data.get("last_push_at", data.get("updated_at"))
+    if not isinstance(stamp, (int, float)) or isinstance(stamp, bool) or not math.isfinite(stamp):
+        result["record"] = "invalid"
+        return result
+    age = int(float(now) - float(stamp))
+    if age < -_RADIO_ARCHIVE_FUTURE_TOLERANCE_SEC:
+        result["record"] = "future"
+    else:
+        result["record"] = "present"
+    result["age_sec"] = age
+    status = data.get("last_status")
+    if status in _RADIO_ARCHIVE_OUTCOMES:
+        result["outcome"] = status
+    count = data.get("last_file_count")
+    if _nonnegative_int(count) and count <= 999999:
+        result["file_count"] = count
+    return result
+
+
+def _radio_archive_timer_projection(scope):
+    snapshot = _systemd_unit_snapshot(scope, "radio-archive.timer")
+    active = snapshot.get("active_state")
+    enabled = snapshot.get("enabled_state")
+    return {
+        "active": active if active in _SYSTEMD_ACTIVE_STATES else "unknown",
+        "enabled": enabled if enabled in _SYSTEMD_ENABLED_STATES else "unknown",
+    }
+
+
+def _collect_radio_archive(soren, now):
+    """Small fixed migration evidence for the radio archive timer/path."""
+    timers = {scope: _radio_archive_timer_projection(scope) for scope in ("system", "user")}
+    return {
+        "state": _radio_archive_state_record(soren, now),
+        "timer": {
+            "system_active": timers["system"]["active"],
+            "system_enabled": timers["system"]["enabled"],
+            "user_active": timers["user"]["active"],
+            "user_enabled": timers["user"]["enabled"],
+        },
     }
 
 
@@ -26070,6 +26141,7 @@ def main(argv):
         "channel_point_requests": _collect_channel_point_requests(now),
         "stream_title_attempts": title_attempts,
         "stream_title_day": _stream_title_day_projection(title_attempts),
+        "radio_archive": _collect_radio_archive(soren, now),
         "tracked_drift": _collect_tracked_drift(PROD_ROOT),
         "broadcast_template": _collect_broadcast_template(soren),
         "direct_overlay_implementation": _collect_direct_overlay_implementation(soren, now),

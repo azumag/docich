@@ -301,6 +301,49 @@ class RuntimeSummaryTests(unittest.TestCase):
         self.assertIn("required_down=0", summary)
         self.assertIn("required_stale=1", summary)
 
+    def test_radio_archive_fixed_projection_reaches_public_summary(self):
+        data = {
+            "status": "ok",
+            "workers": {},
+            "queues": {},
+            "ai": {},
+            "improvement": {},
+            "radio_archive": {
+                "state": {"record": "present", "outcome": "ok", "age_sec": 90000, "file_count": 7},
+                "timer": {
+                    "system_active": "active", "system_enabled": "enabled",
+                    "user_active": "inactive", "user_enabled": "not-found",
+                },
+            },
+        }
+        _severity, summary = self.mod.summarize(data)
+        self.assertIn("radio_archive_section_present=1", summary)
+        self.assertIn("radio_archive_state_record_present=1", summary)
+        self.assertIn("radio_archive_state_record_absent=0", summary)
+        self.assertIn("radio_archive_state_record_other=0", summary)
+        self.assertIn("radio_archive_state_outcome_ok=1", summary)
+        self.assertIn("radio_archive_state_outcome_unknown=0", summary)
+        self.assertIn("radio_archive_state_age_sec=86400", summary)
+        self.assertIn("radio_archive_state_age_capped=1", summary)
+        self.assertIn("radio_archive_system_timer_active=1", summary)
+        self.assertIn("radio_archive_system_timer_enabled=1", summary)
+        self.assertIn("radio_archive_user_timer_active=0", summary)
+        self.assertIn("radio_archive_user_timer_enabled=0", summary)
+
+    def test_radio_archive_omission_stub_is_not_evidence(self):
+        data = {
+            "status": "ok",
+            "workers": {},
+            "queues": {},
+            "ai": {},
+            "improvement": {},
+            "radio_archive": {"status": "output_omitted", "reason": "headroom_compact"},
+        }
+        _severity, summary = self.mod.summarize(data)
+        self.assertIn("radio_archive_section_present=0", summary)
+        self.assertIn("radio_archive_state_record_present=0", summary)
+        self.assertIn("radio_archive_system_timer_active=0", summary)
+
     def test_full_window_all_failed_attribution_survives_recent_omission(self):
         data = {
             "status": "warn",
@@ -614,6 +657,7 @@ class RuntimeSummaryTests(unittest.TestCase):
         severity, summary = self.mod.summarize(data)
         self.assertEqual(severity, "ok")
         self.assertIn("required_down=0", summary)
+        self.assertIn("radio_archive_section_present=0", summary)
         self.assertIn("stale_locks=0", summary)
         self.assertIn("ai_attempts_15m=0", summary)
         self.assertIn("ai_successes_15m=0", summary)
