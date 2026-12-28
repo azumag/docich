@@ -15239,6 +15239,7 @@ def _collect_trpg_ledger(state_dir, now):
 
 
 KENBUN_CORNER_ID = "kenbun"
+TOIRE_GO_CORNER_ID = "toire-go"
 KENBUN_MAX_TOPICS = 32
 
 
@@ -15394,6 +15395,10 @@ def _collect_corner_files(state_dir, payload, now):
             excluded=_rotation_excluded_projection(data.get("excluded")),
             kenbun_eligible=(
                 KENBUN_CORNER_ID in data["eligible"]
+                if isinstance(data.get("eligible"), list) else None
+            ),
+            toire_go_eligible=(
+                TOIRE_GO_CORNER_ID in data["eligible"]
                 if isinstance(data.get("eligible"), list) else None
             ),
             kenbun_paused_topics=_kenbun_pause_projection(state_dir),

@@ -273,6 +273,7 @@ def test_rotation_projection_never_emits_seed_or_request_text(tmp_path):
     assert projection["slot"] == 3
     assert projection["pending"] is True
     assert projection["eligible_count"] == 2
+    assert projection["toire_go_eligible"] is False
     # The configured dispatch policy is projected; the production profile runs
     # the fixed hourly interval with a 24h rolling cooldown (#2187 follow-up).
     assert projection["schedule_mode"] == "interval"
@@ -282,6 +283,22 @@ def test_rotation_projection_never_emits_seed_or_request_text(tmp_path):
     assert "last_result_status" not in projection
     assert "last_result_age_sec" not in projection
     assert "DO-NOT-PUBLISH" not in json.dumps(output)
+
+
+def test_toire_go_eligibility_projection_is_a_fixed_boolean(tmp_path):
+    module = load_collector()
+    cases = (
+        (["toire-go"], True),
+        (["paper"], False),
+        ("not-a-list", None),
+    )
+    for eligible, expected in cases:
+        (tmp_path / "corner_rotation.json").write_text(json.dumps({
+            "status": "waiting", "eligible": eligible,
+        }))
+        output = {}
+        module._collect_corner_files(tmp_path, output, 100)
+        assert output["corner_rotation"]["toire_go_eligible"] is expected
 
 
 def test_kenbun_eligibility_projection_reports_flag_and_pause_markers(tmp_path):

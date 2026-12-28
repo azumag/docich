@@ -1116,6 +1116,7 @@ def _snapshot(corners, rotation, audio_priority=None, now=None,
         ),
         "rotation_reason": _optional_fixed(rotation.get("reason"), ROTATION_WAIT_REASONS),
         "rotation_excluded": _rotation_excluded_summary(rotation.get("excluded")),
+        "rotation_toire_go_eligible": _yes_no(rotation.get("toire_go_eligible")),
         "busy_states": _busy_corner_summary(corner_states, now) or "none",
         "queued_manual": "present" if rotation.get("queued_manual") is True else "absent",
         "manual_pending": "present" if rotation.get("manual_pending") is True else "absent",
@@ -1968,6 +1969,7 @@ def run(
             f"rotation_status={snapshot['rotation_status']} "
             f"rotation_reason={snapshot['rotation_reason']} "
             f"rotation_excluded={snapshot['rotation_excluded']} "
+            f"toire_go_eligible={snapshot['rotation_toire_go_eligible']} "
             f"busy_states={snapshot['busy_states']} "
             f"queued_manual={snapshot['queued_manual']} "
             f"manual_pending={snapshot['manual_pending']} "
