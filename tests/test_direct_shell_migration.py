@@ -208,6 +208,47 @@ printf '%s:%s\n' "$?" "$out"
     assert set(Path("/tmp").glob("docich_direct_validator_*")) == wrappers_before
 
 
+def test_radio_validator_wrapper_exports_engine_root(tmp_path: Path) -> None:
+    valid = tmp_path / "valid-radio.txt"
+    valid.write_text(
+        "ON_AIR_SCRIPT_START\n"
+        "こんばんは。確認済みの内容だけを落ち着いてお伝えします。\n"
+        "===SUMMARY===\n"
+        "確認済み\n"
+        "境界確認\n",
+        encoding="utf-8",
+    )
+    body = f"""
+source {shlex.quote(str(ROOT / "scripts/radio/radio_engine.sh"))}
+_ai_guard_model_output() {{ cat; }}
+_contains_provider_error_text() {{ return 1; }}
+_is_valid_radio_talk() {{ return 0; }}
+wrapper=$(_docich_direct_validator_wrapper _radio_is_valid_generation_candidate)
+[ -n "$wrapper" ]
+expected=$_RADIO_ENGINE_DOCICH_ROOT
+line=$(grep '^export _RADIO_ENGINE_DOCICH_ROOT=' "$wrapper")
+unset _RADIO_ENGINE_DOCICH_ROOT
+eval "$line"
+[ "$_RADIO_ENGINE_DOCICH_ROOT" = "$expected" ]
+run_wrapper() {{
+  local rc=0
+  if "$wrapper" <"$1" >/dev/null; then
+    rc=0
+  else
+    rc=$?
+  fi
+  printf '%s' "$rc"
+}}
+printf 'valid=%s\n' "$(run_wrapper {_q(valid)})"
+printf '%s' 'ON_AIR_SCRIPT_STARTのない原稿' >{_q(tmp_path / "missing-marker.txt")}
+printf 'missing=%s\n' "$(run_wrapper {_q(tmp_path / "missing-marker.txt")})"
+rm -f "$wrapper"
+"""
+    result = _run_case(tmp_path, "wrapper_radio_root", body)
+    _assert_ok(result)
+    assert result.stdout.splitlines() == ["valid=0", "missing=25"]
+
+
 def test_factcheck_direct_success_fallback_and_switch(tmp_path: Path) -> None:
     fake = _write_fake_direct(tmp_path)
     args_log = tmp_path / "direct.args"
@@ -481,6 +522,10 @@ printf 'body_provider=%s\n' "$(call_candidate x)"
 _contains_provider_error_text() {{ return 1; }}
 _radio_parse_output_to_files() {{ return 1; }}
 printf 'parse=%s\n' "$(call_candidate x)"
+_radio_parse_output_to_files() {{ return 25; }}
+printf 'parse_onair=%s\n' "$(call_candidate x)"
+_radio_parse_output_to_files() {{ return 26; }}
+printf 'parse_summary=%s\n' "$(call_candidate x)"
 _radio_parse_output_to_files() {{ printf '%s' body-text >"$1"; return 0; }}
 _is_valid_radio_talk() {{ return 1; }}
 printf 'talk=%s\n' "$(call_candidate x)"
@@ -494,5 +539,7 @@ printf 'talk=%s\n' "$(call_candidate x)"
         "provider=21",
         "body_provider=23",
         "parse=22",
+        "parse_onair=25",
+        "parse_summary=26",
         "talk=24",
     ]

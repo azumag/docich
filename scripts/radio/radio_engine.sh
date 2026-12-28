@@ -1115,7 +1115,7 @@ REPAIR_PROMPT
 # ai_generate_list の候補判定。非空でも、実際の読み上げ本文へ変換した結果が
 # 短い・メタ出力・プロバイダエラーなら失敗として次モデルへ進める。
 _radio_is_valid_generation_candidate() {
-	local raw="$1" guarded parse_dir body body_sanitized body_dedup
+	local raw="$1" guarded parse_dir body body_sanitized body_dedup parse_rc=0
 	# 終了コードは direct_generate_cli の bounded detail へ対応する。
 	# 出力本文ではなく固定分類だけを残す。
 	[ -n "$raw" ] || return 10
@@ -1124,10 +1124,17 @@ _radio_is_valid_generation_candidate() {
 	_contains_provider_error_text "$guarded" && return 21
 
 	parse_dir=$(mktemp -d /tmp/eloop_radio_candidate_XXXXXXXX)
-	if ! printf '%s' "$guarded" | _radio_parse_output_to_files \
-		"$parse_dir/body.txt" "$parse_dir/summary.txt" "$parse_dir/selected_news.txt"; then
+	printf '%s' "$guarded" | _radio_parse_output_to_files \
+		"$parse_dir/body.txt" "$parse_dir/summary.txt" "$parse_dir/selected_news.txt" || parse_rc=$?
+	if [ "$parse_rc" -ne 0 ]; then
 		rm -rf "$parse_dir"
-		return 22
+		# The parser uses 25/26 for two fixed structural boundaries.  Preserve
+		# exactly those classes so Direct telemetry can explain the recurrence;
+		# every other parser failure remains the legacy generic parse bucket.
+		case "$parse_rc" in
+		25|26) return "$parse_rc" ;;
+		*) return 22 ;;
+		esac
 	fi
 	body=$(cat "$parse_dir/body.txt" 2>/dev/null)
 	rm -rf "$parse_dir"

@@ -429,6 +429,8 @@ AI_VALIDATOR_DETAIL_BUCKETS = (
     "radio_guard_empty",
     "radio_provider_error_text",
     "radio_parse_failed",
+    "radio_parse_missing_onair_marker",
+    "radio_parse_missing_summary_marker",
     "radio_body_provider_error_text",
     "radio_invalid_talk",
     "timeout",

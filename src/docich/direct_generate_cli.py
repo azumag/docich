@@ -90,6 +90,8 @@ _VALIDATOR_EXIT_REASONS = {
     22: "validator_radio_parse_failed",
     23: "validator_radio_body_provider_error_text",
     24: "validator_radio_invalid_talk",
+    25: "validator_radio_parse_missing_onair_marker",
+    26: "validator_radio_parse_missing_summary_marker",
 }
 
 

@@ -10,6 +10,12 @@ import re
 import sys
 from pathlib import Path
 
+# These two exit statuses are part of the shell validator contract.  They are
+# fixed structural classes only: the parser never puts generated script text,
+# prompts, provider names, or exception details into the status channel.
+EXIT_MISSING_ONAIR_MARKER = 25
+EXIT_MISSING_SUMMARY_MARKER = 26
+
 args = sys.argv[1:]
 require_on_air_script = False
 if "--require-on-air-script" in args:
@@ -62,7 +68,7 @@ script_markers = {
 script_pos = [idx for idx, line in enumerate(clean_lines) if line in script_markers]
 if require_on_air_script and not script_pos:
     print("radio output missing ON_AIR_SCRIPT_START", file=sys.stderr)
-    sys.exit(2)
+    sys.exit(EXIT_MISSING_ONAIR_MARKER)
 
 # The last exact script marker wins. Any model reasoning, search narration, or
 # tool chatter emitted before it is outside the on-air boundary by definition.
@@ -72,7 +78,7 @@ summary_pos = marker_positions(scoped_lines, "===SUMMARY===")
 selected_pos = marker_positions(scoped_lines, "===SELECTED_NEWS===")
 if require_on_air_script and not summary_pos:
     print("radio output missing ===SUMMARY=== after on-air marker", file=sys.stderr)
-    sys.exit(2)
+    sys.exit(EXIT_MISSING_SUMMARY_MARKER)
 main_lines = scoped_lines[: selected_pos[0]] if selected_pos else scoped_lines
 
 selected_news = ""
