@@ -834,7 +834,9 @@ def duel_guard_step(screen: Screen, mem, *, phase=None):
     いかんッ is already readable, and otherwise walk down before confirming so
     an unread yes/no never confirms うむッ!. Early chapters use the same
     decline evidence and priority as yes_no_step; without one of those rules
-    the duel keeps its ordinary accept path.
+    the duel keeps its ordinary accept path.  docich#8497 (owner 2026-12-29):
+    intro pages whose yes/no has not appeared yet are released to the normal
+    A advance; only choice-suspect frames are held.
     """
     if not isinstance(mem, dict):
         return None
@@ -853,12 +855,12 @@ def duel_guard_step(screen: Screen, mem, *, phase=None):
         return None
     if screen.kind not in ('text', 'unknown'):
         return None
-    guard = mem.get('duel_guard')
-    if not isinstance(guard, dict):
-        guard = mem['duel_guard'] = {}
     chapter = mem.get('chapter')
     text = screen.text or ''
     flat = ''.join(text.split())
+    guard = mem.get('duel_guard')
+    if not isinstance(guard, dict):
+        guard = mem['duel_guard'] = {}
     if screen.kind == 'unknown':
         guard['held'] = True
         guard['post_move_observations'] = 0
@@ -891,6 +893,12 @@ def duel_guard_step(screen: Screen, mem, *, phase=None):
     band = _duel_choice_band(screen)
     choice_suspect = (screen.hand is not None or 'うむッ' in flat
                       or 'いかんッ' in flat or band)
+    if not choice_suspect:
+        # docich#8497 (owner 2026-12-29): 選択肢がまだ出ていない導入ページでは
+        # A 送りを許可する。コンサート導入は複数頁あり、hold し続けると月が
+        # 停滞する (ch11 実測)。慎重な断りは選択肢の手・文言・帯が見えてから。
+        mem.pop('duel_guard', None)
+        return None
     key = text[-40:]
     same = guard.get('key') == key
     held = (int(guard.get('held_observations') or 0) + 1) if same else 1
