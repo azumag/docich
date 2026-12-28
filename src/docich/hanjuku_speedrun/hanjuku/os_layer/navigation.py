@@ -427,6 +427,11 @@ def forget_target_placement(mem, step=None):
     The cursor is always dropped: it is a camera estimate for that screen.
     """
     mem.pop('cursor', None)
+    attempt = _flow(mem).get('sortie_attempt')
+    if isinstance(attempt, dict):
+        proof = attempt.get('target_visual_proof')
+        if isinstance(proof, dict) and (step is None or proof.get('step') == step):
+            attempt.pop('target_visual_proof', None)
     near = mem.get('near_goal')
     if not isinstance(near, dict) or step is None or near.get('step') == step:
         mem.pop('near_goal', None)
