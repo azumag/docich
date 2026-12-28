@@ -92,7 +92,7 @@ class OverlayNotifyTests(unittest.TestCase):
             self.assertEqual(len(rows), 1)
             self.assertEqual(json.loads(rows[0])["title"], "owned")
 
-    def test_broken_docich_renderer_falls_back_without_duplicate_append(self):
+    def test_broken_docich_renderer_fails_closed_without_duplicate_append(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
             runtime = base / "runtime"
@@ -102,12 +102,30 @@ class OverlayNotifyTests(unittest.TestCase):
             result = subprocess.run(
                 command(SCRIPT, title="fallback"), env=env_for(runtime, docich), capture_output=True, timeout=10
             )
-            self.assertEqual(result.returncode, 0, result.stderr.decode())
-            self.assertIn(b"falling back to legacy", result.stderr)
-            html = (runtime / "tmp/state/event_overlay.html").read_text(encoding="utf-8")
-            self.assertIn("LEGACY", html)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertNotIn(b"falling back to legacy", result.stderr)
+            html_path = runtime / "tmp/state/event_overlay.html"
+            if html_path.exists():
+                self.assertNotIn("LEGACY", html_path.read_text(encoding="utf-8"))
             rows = (runtime / "tmp/state/overlay_events.jsonl").read_text(encoding="utf-8").splitlines()
             self.assertEqual(len(rows), 1)
+
+    def test_missing_docich_renderer_fails_closed_without_legacy_fallback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            runtime = base / "runtime"
+            runtime.mkdir()
+            prepare_runtime(runtime)
+            docich = prepare_docich(base, "import sys\n")
+            (docich / "src/docich/broadcast_event_overlay.py").unlink()
+            result = subprocess.run(
+                command(SCRIPT), env=env_for(runtime, docich), capture_output=True, timeout=10
+            )
+            self.assertEqual(result.returncode, 78)
+            self.assertIn(b"docich renderer unavailable", result.stderr)
+            html_path = runtime / "tmp/state/event_overlay.html"
+            if html_path.exists():
+                self.assertNotIn("LEGACY", html_path.read_text(encoding="utf-8"))
 
     def test_unknown_category_fails_closed(self):
         with tempfile.TemporaryDirectory() as tmp:
