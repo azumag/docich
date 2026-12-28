@@ -65,6 +65,8 @@ class DiscoveryResult:
     search_failures: int = 0
     empty_results: int = 0
     rejected_results: int = 0
+    # Internal fixed operational fact; not part of the candidate wire contract.
+    rate_limited: bool = False
 
     @property
     def ok(self) -> bool:
@@ -164,6 +166,7 @@ def discover_candidates(
     empty_results = 0
     rejected_results = 0
     timed_out = False
+    rate_limited = False
     for query_index, query in enumerate(planned):
         remaining = deadline - clock()
         if remaining <= 0:
@@ -183,6 +186,18 @@ def discover_candidates(
                     empty_results=empty_results,
                     rejected_results=rejected_results,
                 )
+            if search_status == "search_rate_limited":
+                search_failures += 1
+                rate_limited = True
+                if not seen:
+                    return DiscoveryResult(
+                        "rate_limited", (), tuple(used),
+                        search_failures=search_failures,
+                        empty_results=empty_results,
+                        rejected_results=rejected_results,
+                        rate_limited=True,
+                    )
+                break
             if search_status != "ok":
                 search_failures += 1
                 continue
@@ -251,4 +266,5 @@ def discover_candidates(
         search_failures=search_failures,
         empty_results=empty_results,
         rejected_results=rejected_results,
+        rate_limited=rate_limited,
     )

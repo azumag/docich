@@ -146,7 +146,7 @@ NEW_CORNER_PREPARE_REASONS = frozenset({
     "duplicate_key", "not_object", "missing_keys", "extra_keys",
     "wrong_type", "invalid_text", "unsafe_url", "invalid_items",
     "invalid_map_spec", "invalid_output",
-    "discovery_timeout", "search_transport_failure", "search_empty",
+    "discovery_timeout", "search_transport_failure", "search_rate_limited", "search_empty",
     "candidates_rejected", "mixed_discovery_failure",
     "material_fetch_failure", "search_invalid_config",
     "collector_invalid_input", "collector_invalid_config",
