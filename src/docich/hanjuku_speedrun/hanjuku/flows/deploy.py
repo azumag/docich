@@ -2295,7 +2295,7 @@ def _corridor_roster_recheck(screen, mem, order):
     present = _present_generals(screen)
     if present is None:
         return None                         # the normal path bounds the hold
-    from docich.hanjuku_speedrun.hanjuku.strategy import corridor
+    from docich.hanjuku_speedrun.hanjuku.strategy import corridor, rta_chart
     target = order['target']
     keep = 2 if ((corridor._flip_prone(mem, target)
                   or corridor._defended_recently(mem, source))
@@ -2306,7 +2306,9 @@ def _corridor_roster_recheck(screen, mem, order):
         return None                         # even the untouched lower bound already allows the pair
 
     if len(present) >= GENERAL_LIST_FULL or (same_scan and not scan.get('end')):
-        walk = _general_list_scan(screen, mem, order)
+        # Chapter 9 sends the weakest of everybody, so four unmoved rows after a
+        # lost first batch are not the whole castle here either.
+        walk = _general_list_scan(screen, mem, order, compare_all=rta_chart.weakest_march(mem))
         if walk is not None:
             _note_general_select(screen, mem, order, 'scan')
             return _deploy_input(screen, mem, order, walk,
@@ -2340,7 +2342,6 @@ def _corridor_roster_recheck(screen, mem, order):
             released = True
     thin = wait_applies and not released
     if not thin:
-        from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
         if scan_end and not rta_chart.weakest_march(mem):
             restored = _restore_roster_scan_cursor(screen, mem, order, scan)
             if restored is not True:

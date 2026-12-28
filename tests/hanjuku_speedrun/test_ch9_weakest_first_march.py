@@ -220,3 +220,27 @@ def test_a_front_recheck_keeps_reading_for_the_weakest():
         if gone:
             break
     assert gone == low
+
+
+def test_a_front_recheck_that_begins_the_walk_reads_past_the_window():
+    """Three residents and the hero fill the window of a front that needs four.
+
+    The recheck itself starts this walk. When the game loses the first batch, the
+    four unmoved rows were taken for the whole castle and the sortie was called off.
+    """
+    low = weakest(LONG)
+    names = [chart.HERO, *[n for n in LONG if n != low], low]
+    from . import test_hanjuku_chapter9_roster_recheck as recheck
+    mem, view = recheck._memory(defended=True), List(names)
+    begun, gone = mem['tick'], None
+    for tick in range(24):
+        mem['tick'] = begun + tick
+        with chart.map_context(mem):
+            actions = policy.deploy_step(view.screen(), mem)
+        if tick == 0:
+            continue                       # the first batch never reached the game
+        gone = view.press(actions)
+        if gone:
+            break
+    assert gone == low
+    assert mem['general_list_scan']['names'] == names
