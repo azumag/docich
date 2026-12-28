@@ -89,6 +89,35 @@ def mechanical_boss_kit(mem, *, alternatives=False):
     return f'rta-{chapter}-boss', Counter(need)
 
 
+def mechanical_attack_kit(mem, *, alternatives=False):
+    """``(step, Counter)`` of the mechanical chart's non-boss attack cards.
+
+    Castle rules need more than the boss kit: chapter 3's ヴィーナス orders, for
+    example, write ミックミー.  A confirmed merchant purchase of such a card is
+    real stock even before the card panel has room to read it, so the purchase
+    note uses this table to put the kind into UNSEEN.  Boss targets stay in
+    ``mechanical_boss_kit`` and move/guard wishes carry no attack cards.
+    """
+    chapter = mem.get('chapter')
+    if type(chapter) is not int:
+        return None
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    if not rta_chart.enabled():
+        return None
+    need = {}
+    for rule in rta_chart.rules(chapter) or ():
+        for wish in rule.get('send', ()) or ():
+            if wish.get('purpose') == 'move' or chart.is_boss_castle(wish.get('target')):
+                continue
+            counts = Counter(name for card in wish.get('cards') or ()
+                             for name in _card_choice(card, alternatives=alternatives))
+            for card, count in counts.items():
+                need[card] = max(need.get(card, 0), count)
+    if not need:
+        return None
+    return f'rta-{chapter}-chart', Counter(need)
+
+
 def _static_boss_order(mem):
     """The legacy static chart's boss order when that chart is active."""
     chapter = mem.get('chapter')
@@ -243,16 +272,25 @@ def plan_boss_card_rebuy(mem, shop):
 
 
 def note_card_purchase(mem, card, qty):
-    """A confirmed merchant purchase of a boss-kit card returns it to the boss kit.
+    """A confirmed merchant purchase of a charted card returns it to that kit.
 
     The quote was matched and うむッ pressed (the same basis as ``bought``).
     ``bargains.note_card_bought`` has already added the copies to the ledger
     when the kind was known; only an unknown kind is recorded as UNSEEN here,
-    so a copy is counted once (owner 2026-11-22). Removing the copy from
-    ``card_drop`` lets the next boss sortie look for it; its scroll budget and
-    miss count restart so a proven-absent copy is dropped again, not held for.
+    so a copy is counted once (owner 2026-11-22). Boss cards use the boss kit;
+    the mechanical chart's non-boss attack cards use the chart kit, because a
+    fixed castle order otherwise launches without copies the shop just sold
+    (a0004 chapter 3: ミックミー x2). Removing the copy from ``card_drop`` lets
+    the next sortie look for it; its scroll budget and miss count restart so a
+    proven-absent copy is dropped again, not held for.
     """
     kit = _boss_kit_for_card(mem, card)
+    scope = 'boss'
+    if kit is None or card not in kit[1]:
+        attack = mechanical_attack_kit(mem, alternatives=True)
+        if attack is not None and card in attack[1]:
+            kit = attack
+            scope = 'chart'
     if kit is None or type(qty) is not int or qty <= 0 or card not in kit[1]:
         return
     step = kit[0]
@@ -273,13 +311,20 @@ def note_card_purchase(mem, card, qty):
     if restored:
         (mem.get('card_scroll') or {}).pop(step, None)
         (mem.get('card_miss') or {}).pop(f'{step}:{card}', None)
-    _record(mem, 'boss_card_restored' if restored else 'boss_card_bought', chart_step=step,
+    if restored:
+        action = 'boss_card_restored' if scope == 'boss' else 'chart_card_restored'
+        why = ('買い直したボス札を外した札から戻し、次のボス出撃で携行する。在庫は台帳と次の札一覧で確認する'
+               if scope == 'boss' else '買い直した攻城札を外した札から戻し、次の出撃で携行する。在庫は台帳と次の札一覧で確認する')
+    else:
+        action = 'boss_card_bought' if scope == 'boss' else 'chart_card_bought'
+        why = ('ボス札の購入を記録し、札一覧で在庫を確認するまで重ねて買わない'
+               if scope == 'boss' else 'チャートの攻城札の購入を記録し、札一覧で在庫を確認するまで重ねて買わない')
+    _record(mem, action, chart_step=step,
             card=card, qty=qty,
             observed_metric={'restored': restored, 'card_drop': list(dropped or ()),
-                             'bought_unseen': unseen_copies,
+                             'bought_unseen': unseen_copies, 'scope': scope,
                              'card_stock': (mem.get('card_stock') or {}).get(card)},
-            reason=('買い直したボス札を外した札から戻し、次のボス出撃で携行する。在庫は台帳と次の札一覧で確認する'
-                    if restored else 'ボス札の購入を記録し、札一覧で在庫を確認するまで重ねて買わない'))
+            reason=why)
 
 
 def boss_card_reserved(mem, order, card):

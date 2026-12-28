@@ -76,6 +76,33 @@ def test_a_non_boss_card_purchase_is_not_marked_unseen(monkeypatch):
     assert not mem['_records']
 
 
+def test_a0004_chapter_three_attack_card_reaches_the_fixed_castle_kit(monkeypatch):
+    # At 1-10 the shop confirmed ミックミー x2 while the ledger knew only the
+    # four partially read kinds. ヴィーナス's next fixed orders still omitted
+    # ミックミー because it was neither known nor a boss-kit card.
+    mechanical(monkeypatch)
+    mem = {'chapter': 3, '_records': [],
+           'card_stock': {'イッテツーン': 11, 'グリンボー': 10, 'ダイチスイム': 1, 'フットバース': 1}}
+
+    buy(mem, 'ミックミー', 2)
+
+    assert mem['card_bought_unseen'] == {'ミックミー': 2}
+    assert rta_chart._castle_kit(mem, ('イッテツーン', 'グリンボー', 'ミックミー'), 'ヴィーナス') == [
+        'イッテツーン', 'グリンボー', 'ミックミー']
+    assert [r['decision'] for r in mem['_records']] == ['chart_card_bought']
+    assert mem['_records'][0]['chart_step'] == 'rta-3-chart'
+
+
+def test_an_unknown_uncharted_card_purchase_is_not_marked_unseen(monkeypatch):
+    mechanical(monkeypatch)
+    mem = {'chapter': 3, 'card_stock': {}, '_records': []}
+
+    buy(mem, 'ブラッキー', 1)
+
+    assert not mem.get('card_bought_unseen')
+    assert not mem['_records']
+
+
 def test_an_active_static_boss_order_keeps_its_lifecycle_guard(monkeypatch):
     # With the legacy static chart on, a launched 1-B1 must not be reopened by
     # the mechanical fallback just because both kits use クースカン.
