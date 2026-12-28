@@ -113,6 +113,13 @@ class DirectStreamOverlayRestartTests(unittest.TestCase):
         self.assertIn("github.event_name == 'push'", block)
         self.assertIn("steps.auth.outputs.target == 'production'", block)
 
+    def test_inline_refresh_logs_only_fixed_direct_overlay_owner_categories(self):
+        text = REFRESH_HELPER.read_text(encoding='utf-8')
+        self.assertIn('DIRECT_OVERLAY_IMPLEMENTATION_SOURCE', text)
+        self.assertIn("source==='docich'||source==='soren-fallback'", text)
+        self.assertIn('direct overlay implementation source:', text)
+        self.assertNotIn('console.log(source)', text.replace("if(source==='docich'||source==='soren-fallback')console.log(source)", ''))
+
     def test_overlay_watcher_helper_is_inert_when_watchers_are_disabled(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

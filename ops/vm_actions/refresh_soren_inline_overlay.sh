@@ -30,6 +30,15 @@ if [[ "$backend" != "ffmpeg" || "$broadcast" != "1" || "$layout" != "dashboard" 
   exit 0
 fi
 
+# Record which implementation a fresh post-deploy process selects.  Keep the
+# output to fixed ownership categories: no paths, module text, or error details.
+owner_probe="$(OVERLAY_ROOT="$root" timeout 5 node --input-type=module -e "const {pathToFileURL}=await import('node:url');try{const m=await import(pathToFileURL(process.env.OVERLAY_ROOT+'/lib/direct_overlay.mjs').href);const source=m.DIRECT_OVERLAY_IMPLEMENTATION_SOURCE;if(source==='docich'||source==='soren-fallback')console.log(source)}catch{}" 2>/dev/null || true)"
+case "$owner_probe" in
+  docich|soren-fallback) ;;
+  *) owner_probe="unknown" ;;
+esac
+echo "direct overlay implementation source: $owner_probe"
+
 # The reviewed helper attaches to loopback CDP, replaces only an already-owned
 # broadcast rail, never navigates or stops the game, and detaches immediately.
 timeout 15 node "$tool" >/dev/null
