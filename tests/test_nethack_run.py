@@ -94,6 +94,27 @@ class NethackRunStoreTest(unittest.TestCase):
         self.assertEqual(resumed["run_id"], first["run_id"])
         self.assertEqual(log.read_text(encoding="utf-8"), "current expedition\n")
 
+    def test_recovered_or_adopted_save_registration_preserves_broadcast_action_log(self):
+        log = self.root / "run" / "nethack" / "action_log.txt"
+        log.parent.mkdir(parents=True, exist_ok=True)
+        for case in ("recovered_save", "adopted_active_runtime"):
+            with self.subTest(case=case):
+                other = NethackRunStoreTest()
+                other.setUp()
+                try:
+                    other_log = other.root / "run" / "nethack" / "action_log.txt"
+                    other_log.parent.mkdir(parents=True, exist_ok=True)
+                    other_log.write_text("same expedition\n", encoding="utf-8")
+                    if case == "recovered_save":
+                        (other.save_dir / "1000docich").write_bytes(b"save")
+                        run = other.start()
+                    else:
+                        run = other.start(current_is_nethack=True)
+                    self.assertEqual(other_log.read_text(encoding="utf-8"), "same expedition\n")
+                    self.assertEqual(run["status"], "active")
+                finally:
+                    other.tearDown()
+
     def test_parse_xlog_preserves_value_after_first_equals(self):
         record = parse_xlog_line("name=docich\tdeath=killed by trap=a\tturns=12\n")
         self.assertEqual(record["name"], "docich")
