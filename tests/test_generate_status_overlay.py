@@ -81,9 +81,75 @@ class GenerateStatusOverlayOwnershipTests(unittest.TestCase):
         self.assertIn("status_overlay.log", text)
         self.assertIn("soren_status_overlay", text)
         self.assertIn("tmux new-session", text)
+        self.assertIn('tmux_script="$(printf \'%q\' "$SCRIPT_DIR/generate_status_overlay.sh")"', text)
+        self.assertIn('tmux_cwd="$(printf \'%q\' "$RUNTIME_ROOT")"', text)
+        self.assertIn("exec $tmux_script watch $interval", text)
+        self.assertNotIn("cd '$PWD'", text)
         self.assertIn("tmux-start-failed:fallback-nohup", text)
         self.assertIn("nohup", text)
         self.assertNotIn("STATUS_DASHBOARD_TOP_PANEL=ai_backoff", text)
+
+    def test_start_quotes_runtime_and_canonical_script_for_tmux(self):
+        with tempfile.TemporaryDirectory(prefix="docich-status-overlay-start-") as tmp_raw:
+            tmp = Path(tmp_raw)
+            runtime = tmp / "runtime o'clock"
+            runtime.mkdir()
+            make_runtime(runtime)
+            fakebin = tmp / "bin"
+            fakebin.mkdir()
+            capture = tmp / "tmux-command"
+            started = tmp / "tmux-started"
+            fake_tmux = fakebin / "tmux"
+            fake_tmux.write_text(
+                "\n".join([
+                    "#!/bin/sh",
+                    'if [ "$1" = has-session ]; then',
+                    '  [ -f "$TMUX_STARTED" ]',
+                    '  exit $?',
+                    'fi',
+                    'if [ "$1" = new-session ]; then',
+                    '  for arg; do last=$arg; done',
+                    '  printf \'%s\\n\' "$last" >"$TMUX_CAPTURE"',
+                    '  : >"$TMUX_STARTED"',
+                    '  exit 0',
+                    'fi',
+                    'if [ "$1" = display-message ]; then',
+                    '  printf \'4242\\n\'',
+                    '  exit 0',
+                    'fi',
+                    'exit 0',
+                ]) + "\n",
+                encoding="utf-8",
+            )
+            fake_tmux.chmod(0o755)
+            env = dict(os.environ)
+            env.update({
+                "SOREN_ROOT": str(runtime),
+                "PATH": f"{fakebin}:{env.get('PATH', os.defpath)}",
+                "TMUX_CAPTURE": str(capture),
+                "TMUX_STARTED": str(started),
+            })
+            result = subprocess.run(
+                ["bash", str(SCRIPT), "start"],
+                cwd=tmp,
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=10,
+                check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("started:4242", result.stdout)
+            command = capture.read_text(encoding="utf-8").strip()
+            escaped_runtime = str(runtime.resolve()).replace(" ", "\\ ").replace("'", "\\'")
+            escaped_script = str(SCRIPT).replace(" ", "\\ ").replace("'", "\\'")
+            self.assertIn(f"cd {escaped_runtime} ", command)
+            self.assertIn(f"exec {escaped_script} watch 2 >> tmp/debug/status_overlay.log 2>&1", command)
+            self.assertNotIn("./generate_status_overlay.sh", command)
+            syntax = subprocess.run(
+                ["bash", "-n", "-c", command], capture_output=True, text=True, check=False
+            )
+            self.assertEqual(syntax.returncode, 0, syntax.stderr)
 
     def test_once_renders_runtime_dashboard_into_runtime_html(self):
         with tempfile.TemporaryDirectory(prefix="docich-status-overlay-") as tmp_raw:
