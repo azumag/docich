@@ -19,6 +19,7 @@ function runtimeRepoRoot(env = process.env) {
       || '/home/ubuntu/soren'
   ));
 }
+export const DIRECT_OVERLAY_IMPLEMENTATION_CONTRACT_VERSION = 1;
 export const DIRECT_OVERLAY_ROUTE = '/__soren_overlay/event';
 export const DIRECT_OVERLAY_ELEMENT_ID = 'soren-direct-stream-overlay-event';
 export const DIRECT_STAGE_ELEMENT_ID = 'soren-direct-stream-stage';

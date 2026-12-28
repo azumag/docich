@@ -45,6 +45,7 @@ test('modules load without any soviet_now dependency', () => {
   assert.equal(typeof entry.runSharedOverlay, 'function');
   assert.equal(typeof entry.loadPlaywrightChromium, 'function');
   assert.equal(typeof direct.loadDirectOverlayConfig, 'function');
+  assert.equal(direct.DIRECT_OVERLAY_IMPLEMENTATION_CONTRACT_VERSION, 1);
   assert.equal(typeof twicaProxy.rewriteTwicaOverlayUrl, 'function');
   assert.equal(typeof twicaOwner.installTwicaLegacyOwner, 'function');
 });
