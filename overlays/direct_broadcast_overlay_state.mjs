@@ -29,6 +29,8 @@ const PIP_CATALOG = loadPipCatalog();
 // The speedrun timer is written by docich's rta hook while the corner runs.
 // Its path mirrors next_corner.json so Soren needs no server change.
 export const DEFAULT_GAME_SWITCH_FILE = `${DEFAULT_DOCICH_ROOT}/run-soren-live/game_switch.json`;
+const DEFAULT_CURRENT_GAME_FILE = `${DEFAULT_DOCICH_ROOT}/run-soren-live/current_game`;
+const DEFAULT_NETHACK_ACTION_LOG_FILE = `${DEFAULT_DOCICH_ROOT}/run-soren-live/nethack/action_log.txt`;
 export const DEFAULT_SPEEDRUN_TIMER_FILE = `${DEFAULT_DOCICH_ROOT}/run-soren-live/speedrun/hanjuku-speedrun/timer.json`;
 export const SPEEDRUN_TIMER_SCHEMA = 1;
 export const SPEEDRUN_TIMER_GAME = 'hanjuku-speedrun';
@@ -884,6 +886,20 @@ function improveFeed(stateFile, logFile, wildcardStateFile, paperStateFile, nowS
 }
 
 
+function nethackFeed(logFile, currentGameFile) {
+  const currentGame = readUtf8(currentGameFile).trim().toLowerCase();
+  const active = currentGame === 'nethack';
+  const logLines = active ? readLogTail(logFile, 24) : [];
+  return {
+    active,
+    logLines,
+    lineCount: logLines.length,
+    logUpdatedAt: sourceUpdatedAt(logFile),
+    available: active && logLines.length > 0,
+  };
+}
+
+
 export function buildDirectBroadcastOverlayState(config, nowMs = Date.now()) {
   const sources = config?.sources || {};
   const eventDocument = readUtf8(sources.eventHtmlFile);
@@ -943,6 +959,10 @@ export function buildDirectBroadcastOverlayState(config, nowMs = Date.now()) {
         sources.wildcardStateFile,
         paperImproveStateFile,
         nowSec,
+      ),
+      nethack: nethackFeed(
+        sources.nethackLogFile || process.env.SOREN_NETHACK_ACTION_LOG_FILE || DEFAULT_NETHACK_ACTION_LOG_FILE,
+        sources.currentGameFile || process.env.SOREN_CURRENT_GAME_FILE || DEFAULT_CURRENT_GAME_FILE,
       ),
     },
     notifications: {

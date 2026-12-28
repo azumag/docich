@@ -32,6 +32,28 @@ class BroadcastTemplateOwnershipTest(unittest.TestCase):
             with self.subTest(marker=marker):
                 self.assertIn(marker, html)
 
+    def test_nethack_feed_panel_is_bounded_and_game_scoped(self):
+        # The NetHack corner must not leave stale Soren dashboards visible.
+        # The dedicated panel is hidden unless the canonical state marks the
+        # corner active, and it reuses the bounded text renderer rather than HTML.
+        html = TEMPLATE.read_text(encoding="utf-8")
+        for marker in (
+            'id="feed-n"',
+            'id="feed-n-lines"',
+            'dataset.nethackActive',
+            'state?.feeds?.nethack',
+            "renderFeedLines(feedN, (n?.logLines || []).join('\\n')",
+            "feedLabel.textContent = 'NETHACK'",
+            'html[data-nethack-active="1"] .feed-panel.panel-g { display: none; }',
+            'html[data-nethack-active="1"] .feed-panel.panel-s { display: none; }',
+            'html[data-nethack-active="1"] .feed-panel.panel-i { display: none; }',
+            'html[data-nethack-active="1"] .feed-panel.panel-n',
+        ):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, html)
+        self.assertIn('for (const container of [feedG, feedS, feedI, feedN])', html)
+
+
     def test_paper_pnl_titles_wrap_without_ellipsis(self):
         html = TEMPLATE.read_text(encoding="utf-8")
         self.assertIn("card.classList.add('paper-pnl')", html)
