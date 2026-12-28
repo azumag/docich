@@ -1,3 +1,4 @@
+import os
 import sys
 import tempfile
 import unittest
@@ -94,6 +95,21 @@ class BrowserAdapterTestBase(unittest.TestCase):
 
 
 class TestCommandBuild(BrowserAdapterTestBase):
+    def test_playwright_chromium_is_fallback_when_system_browser_is_absent(self):
+        root = self.repo_root / "playwright-browsers"
+        older = root / "chromium-1000" / "chrome-linux" / "chrome"
+        newer_not_executable = root / "chromium-1001" / "chrome-linux" / "chrome"
+        for binary in (older, newer_not_executable):
+            binary.parent.mkdir(parents=True)
+            binary.write_bytes(b"fake-browser")
+        older.chmod(0o755)
+        newer_not_executable.chmod(0o644)
+        (root / "chromium-headless-shell-2000" / "chrome-linux" / "chrome").parent.mkdir(parents=True)
+        ctx = self._make_ctx(browser_raw={"url": "https://example.invalid/game"})
+        with mock.patch.object(browser.procs, "which", return_value=None), \
+                mock.patch.dict(os.environ, {"PLAYWRIGHT_BROWSERS_PATH": str(root)}):
+            self.assertEqual(browser.resolve_browser_binary(ctx.game), str(older))
+
     def test_basic_command_structure(self):
         ctx = self._make_ctx(browser_raw={"url": "https://example.invalid/game", "binary": "/usr/bin/chromium"})
         adapter = browser.BrowserAdapter(ctx)

@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import tomllib
 
 import pytest
 
@@ -14,6 +15,7 @@ sys.path.insert(0, str(ROOT / "src"))
 from docich.actions import parse_actions  # noqa: E402
 from docich.corner_catalog import load_catalog  # noqa: E402
 from docich.config import load_game, load_global  # noqa: E402
+from docich.adapters.browser import validate_browser_preflight  # noqa: E402
 
 def run_brain(obs, state_path, extra_env=None):
     env = {
@@ -370,11 +372,29 @@ def test_production_rotation_contains_toire_go_browser_corner():
     assert corner.game == "toire-go"
     assert corner.target_matches is None
     assert corner.duration_class == "short"
+    assert corner.enabled is True
+    assert corner.manual_only is False
+    raw = tomllib.loads((ROOT / "config" / "docich.soren-live.toml").read_text(encoding="utf-8"))
+    row = next(item for item in raw["corner_rotation"]["corners"] if item["id"] == "toire-go")
+    assert row["enabled"] is True
+    assert row["manual_only"] is False
     game = load_game(live, "toire-go")
     assert game.adapter == "browser"
     assert game.raw["browser"]["window_pattern"] == "トイレへGO"
     assert game.raw["browser"]["extra_args"] == ["--enable-unsafe-swiftshader"]
     assert game.raw["lifecycle"]["require_round_boundary"] is False
+
+def test_toire_go_preflight_accepts_installed_playwright_chromium(tmp_path, monkeypatch):
+    live = load_global(ROOT, ROOT / "config" / "docich.soren-live.toml")
+    game = load_game(live, "toire-go")
+    binary = tmp_path / "browsers" / "chromium-1000" / "chrome-linux" / "chrome"
+    binary.parent.mkdir(parents=True)
+    binary.write_bytes(b"fake-browser")
+    binary.chmod(0o755)
+    monkeypatch.setattr("docich.procs.which", lambda _name: None)
+    monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", str(tmp_path / "browsers"))
+
+    validate_browser_preflight(game)
 
 def test_stage1_finish_horizontal_correction_is_bounded_but_fast(tmp_path, monkeypatch):
     module = load_brain_module()

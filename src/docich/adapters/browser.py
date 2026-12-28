@@ -10,6 +10,7 @@ window/screenshot check (design v2 §4.2).
 from __future__ import annotations
 
 import json
+import os
 import sys
 import time
 import urllib.error
@@ -44,6 +45,53 @@ def browser_raw(game) -> dict:
     return raw
 
 
+def _playwright_revision(path: Path) -> int:
+    suffix = path.name.removeprefix("chromium-")
+    digits = []
+    for char in suffix:
+        if not char.isdigit():
+            break
+        digits.append(char)
+    return int("".join(digits)) if digits else -1
+
+
+def _playwright_chromium_binary() -> str | None:
+    """Return the newest installed full Playwright Chromium, if present.
+
+    The Soren runtime already installs this browser for the Unity WebGL game,
+    while system Chromium may be absent because browser game corners are new.
+    Use only the bounded ``chromium-*/chrome-linux/chrome`` install shape; the
+    headless-shell build is intentionally not a headed X11 browser.
+    """
+    roots = []
+    override = os.environ.get("PLAYWRIGHT_BROWSERS_PATH")
+    if override and override != "0":
+        roots.append(Path(override).expanduser())
+    roots.append(Path.home() / ".cache" / "ms-playwright")
+    seen = set()
+    for root in roots:
+        try:
+            key = root.resolve()
+        except (OSError, RuntimeError):
+            continue
+        if key in seen:
+            continue
+        seen.add(key)
+        try:
+            entries = list(root.iterdir())
+        except OSError:
+            continue
+        candidates = []
+        for entry in entries:
+            revision = _playwright_revision(entry)
+            binary = entry / "chrome-linux" / "chrome"
+            if revision >= 0 and binary.is_file() and os.access(binary, os.X_OK):
+                candidates.append((revision, entry.name, binary))
+        if candidates:
+            return str(sorted(candidates, reverse=True)[0][2])
+    return None
+
+
 def resolve_browser_binary(game) -> str:
     binary = browser_raw(game).get("binary", "auto") or "auto"
     if binary != "auto":
@@ -52,10 +100,12 @@ def resolve_browser_binary(game) -> str:
         found = procs.which(name)
         if found:
             return found
+    found = _playwright_chromium_binary()
+    if found:
+        return found
     raise AdapterError(
         "chromium が見つかりません。`sudo snap install chromium` を実行するか、"
-        "soren の playwright chromium (~/.cache/ms-playwright/.../chrome-linux/chrome) の"
-        "パスを [browser] binary に指定してください"
+        "Playwright Chromium をインストールしてください"
     )
 
 
