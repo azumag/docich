@@ -4207,11 +4207,11 @@ def target_step(screen: Screen, mem, frame):
         goal = _measured_goal(mem, order, order['target'])
     if goal is None:
         return []
-    routed = _hold_unrouted_sortie(mem, order)
+    reinforce = _reinforces_own_castle(screen, mem, frame, order)
+    routed = _hold_unrouted_sortie(mem, order, allow_owned_target=reinforce)
     if routed is not None:
         return routed
     result = None
-    reinforce = _reinforces_own_castle(screen, mem, frame, order)
     if screen.marker and _near_goal(mem, order, order['target'], 'target'):
         if chart.is_boss_castle(order['target']):
             aligned = 'on'                        # the tower has no own/enemy roof

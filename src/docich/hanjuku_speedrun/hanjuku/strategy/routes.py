@@ -929,7 +929,7 @@ def move_leg(mem, source, target, owned=None):
     return path(mem, source, target, owned) is not None
 
 
-def order_allowed(mem, order, source):
+def order_allowed(mem, order, source, *, ignore_owned_target=False):
     owned = _owned(mem)
     target = order.get('target')
     if (source and target and source == target
@@ -941,7 +941,8 @@ def order_allowed(mem, order, source):
     # cannot turn a newly captured castle into an attack.
     if order.get('purpose') == 'attack' and (
             source not in owned
-            or (target in owned and not chart.is_boss_castle(target))):
+            or (target in owned and not chart.is_boss_castle(target)
+                and not ignore_owned_target)):
         # owner 2026-12-06: the boss castle exempts the owned-target guard —
         # the unbeaten boss is attacked by design even while its cell sits in
         # the captured list (speedrun chart fixtures capture every castle),

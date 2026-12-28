@@ -365,7 +365,7 @@ def test_unverified_target_and_marker_movement_invalidate_visual_proof():
 def test_an_owned_target_with_visual_proof_reinforces_instead_of_falling_unverified():
     chart_order = next(o for o in chart.orders(1) if o['step'] == STEP)
     mem = _interrupted_target_memory({**chart_order, 'purpose': 'attack'})
-    mem['captured'] = [TARGET]
+    mem['captured'] = [TARGET, 'カストーラ']
     goal = list(chart.aim_cell(1, 'カストーラ', TARGET))
     mem['last_y_view_cursor'] = _settled_y_view(goal, mem['tick'])
     with ExitStack() as stack:
