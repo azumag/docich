@@ -78,7 +78,12 @@ WORK_NOTE_RE = re.compile(
     r"(?:材料|情報|出力|内容|候補).{0,16}(?:確認|検討|整理)(?:します|します。|してみます)|"
     r"(?:検索|調査|確認).{0,16}(?:します|してみます|を試します|できない|使えない)|"
     r"自分の知識で|確実性が高いのは|以下のあたり|"
-    r"(?:^|\n)\s*(?:I need to|We need to|Let's|I will|I'll|Analyzing)\b",
+    # 行頭アンカー必須: 英語コメントへの返信等では文中に "let's"/"i'll" のような
+    # ごく自然な英語表現が正当に登場しうるため、アンカー無しでは誤って全体棄却する。
+    r"(?:^|\n)\s*(?:I need to|We need to|Let's|I will|I'll|Analyzing)\b|"
+    # ツール周りの語彙は正当な放送本文へ自然には登場しないため、行頭アンカー無しで
+    # 文中へ埋め込まれた作業メモも棄却する（Soviet側実運用で固定済みの契約）。
+    r"exec_command|returning empty output",
     re.IGNORECASE,
 )
 SEPARATOR_RE = re.compile(r"(?m)^\s*---+\s*$")
