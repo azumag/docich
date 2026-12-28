@@ -13,9 +13,10 @@ const OVERLAY_DIR = path.dirname(fileURLToPath(import.meta.url));
 // the explicit env object.  The default matches the VM layout.
 function runtimeRepoRoot(env = process.env) {
   const source = env && typeof env === 'object' ? env : process.env;
+  // docich#8736 item7: source の既定が既に process.env なので、明示 env を
+  // 渡されたときにホストの process.env へ再フォールバックしない。
   return path.resolve(String(
     source.SOREN_RUNTIME_REPO || source.DOCICH_RUNTIME_REPO
-      || process.env.SOREN_RUNTIME_REPO || process.env.DOCICH_RUNTIME_REPO
       || '/home/ubuntu/soren'
   ));
 }
