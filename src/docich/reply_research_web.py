@@ -3,9 +3,11 @@
 Fetched evidence stays credential-free: only the broker opens arbitrary public
 source URLs, with scrubbed workers, pinned DNS answers, verified TLS and no
 redirects. Search discovery is a separate capability. The default keyless Exa
-worker remains credential-free; an explicitly selected Cloudflare Web Search
-worker receives only its purpose-specific account/token and can contact only the
-fixed Cloudflare API endpoint. Search snippets never become evidence receipts.
+worker remains credential-free; an explicitly configured Exa API key is passed
+only to the fixed Exa MCP endpoint as its purpose-specific credential. An
+explicitly selected Cloudflare Web Search worker receives only its
+purpose-specific account/token and can contact only the fixed Cloudflare API
+endpoint. Search snippets never become evidence receipts.
 """
 from __future__ import annotations
 
@@ -44,7 +46,9 @@ WEB_FAILURE_REASONS = frozenset({
     'url', 'dns', 'nonpublic_dns', 'deadline', 'http_status', 'encoding',
     'headers', 'body_limit', 'incomplete_body', 'mime', 'charset', 'body',
     'text_limit', 'worker_output_limit', 'transport_failure', 'invalid_worker',
+    'search_rate_limited', 'search_unavailable',
 })
+EXA_API_KEY_ENV = 'DOCICH_REPLY_WEB_SEARCH_EXA_API_KEY'
 
 
 def failure_reason(error):
@@ -239,11 +243,14 @@ def fetch_worker(url: str, timeout: float) -> dict:
                     'sha256': hashlib.sha256(body).hexdigest(), 'text': text}
 
 
-def search_worker(query: str, timeout: float) -> dict:
-    """Runs only in a bounded, credential-free child. Never uses urlopen/proxy."""
+def search_worker(query: str, timeout: float, api_key: str = "") -> dict:
+    """Runs only in a bounded child. Never uses urlopen/proxy or logs the key."""
     url = "https://mcp.exa.ai/mcp"
     if not isinstance(query, str) or not 1 <= len(query) <= 256 or any(ord(c) < 32 for c in query):
         raise ValueError("query")
+    if (not isinstance(api_key, str) or len(api_key) > 4096
+            or any(not 33 <= ord(c) <= 126 for c in api_key)):
+        raise ValueError("search_unavailable")
     if url is None or not 0 < timeout <= FETCH_TIMEOUT:
         raise ValueError('url')
     p = urlsplit(url)
@@ -271,10 +278,12 @@ def search_worker(query: str, timeout: float) -> dict:
                                   'params': {'name': 'web_search_exa', 'arguments': {'query': query,
                                              'type': 'fast', 'numResults': 8, 'livecrawl': 'preferred',
                                              'contextMaxCharacters': 5000}}}).encode()
+            auth_header = f'x-api-key: {api_key}\r\n' if api_key else ''
             conn.sendall((f'POST /mcp HTTP/1.1\r\nHost: {p.hostname}\r\n'
                           'User-Agent: docich-public-evidence/1\r\n'
                           'Accept: application/json, text/event-stream\r\nContent-Type: application/json\r\n'
                           f'Content-Length: {len(payload)}\r\nAccept-Encoding: identity\r\n'
+                          f'{auth_header}'
                           'Connection: close\r\n\r\n').encode('ascii') + payload)
             response = http.client.HTTPResponse(conn)
             response.begin()
@@ -310,7 +319,12 @@ def search_worker(query: str, timeout: float) -> dict:
             for message in messages:
                 value = json.loads(message)
                 result = value.get("result") if type(value) is dict else None
-                if type(result) is not dict or result.get("isError"):
+                if type(result) is not dict:
+                    raise ValueError("search_unavailable")
+                if result.get("isError"):
+                    meta = result.get("_meta")
+                    if type(meta) is dict and meta.get("ai.exa/rateLimited") is True:
+                        raise ValueError("search_rate_limited")
                     raise ValueError("search_unavailable")
                 for item in result.get("content", [])[:8]:
                     if type(item) is dict and item.get("type") == "text" and isinstance(item.get("text"), str):
@@ -602,6 +616,13 @@ def search_public_with_status(query, timeout, *, env=None):
         return [], "invalid_config"
     child_env = {'PATH': os.defpath, 'LANG': 'C.UTF-8', 'LC_ALL': 'C.UTF-8'}
     mode = '--search'
+    if backend == "exa":
+        api_key = effective.get(EXA_API_KEY_ENV, "")
+        if api_key:
+            if (not isinstance(api_key, str) or len(api_key) > 4096
+                    or any(not 33 <= ord(c) <= 126 for c in api_key)):
+                return [], "invalid_config"
+            child_env[EXA_API_KEY_ENV] = api_key
     if backend == "cloudflare":
         account = effective.get("DOCICH_REPLY_WEB_SEARCH_CLOUDFLARE_ACCOUNT_ID", "")
         token = effective.get("DOCICH_REPLY_WEB_SEARCH_CLOUDFLARE_API_TOKEN", "")
@@ -631,6 +652,13 @@ def search_public_with_status(query, timeout, *, env=None):
                                 env=child_env, close_fds=True, start_new_session=True)
         raw = _bounded_output(proc, time.monotonic() + timeout)
         if proc.returncode != 0:
+            try:
+                failure = json.loads(raw)
+            except ValueError:
+                failure = None
+            if (type(failure) is dict and failure.get('status') == 'unavailable'
+                    and failure.get('reason') == 'search_rate_limited'):
+                return [], "search_rate_limited"
             return [], "transport_failure"
         value = json.loads(raw)
         if type(value) is dict and type(value.get('urls')) is list:
@@ -654,7 +682,10 @@ def main():
         if len(sys.argv) == 4 and sys.argv[1] == '--fetch':
             value = fetch_worker(sys.argv[2], float(sys.argv[3]))
         elif len(sys.argv) == 4 and sys.argv[1] == '--search':
-            value = search_worker(sys.argv[2], float(sys.argv[3]))
+            value = search_worker(
+                sys.argv[2], float(sys.argv[3]),
+                api_key=os.environ.get(EXA_API_KEY_ENV, ''),
+            )
         elif len(sys.argv) == 4 and sys.argv[1] == '--search-cloudflare':
             value = cloudflare_search_worker(
                 sys.argv[2], float(sys.argv[3]),

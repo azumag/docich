@@ -335,3 +335,34 @@ def test_invalid_search_backend_is_not_misreported_as_empty():
     )
     assert result.status == "unavailable"
     assert result.failure_reason == "search_invalid_config"
+
+
+def test_search_rate_limit_is_not_retried_or_misreported_as_transport_failure(monkeypatch):
+    calls = []
+
+    def search(query, timeout, *, env):
+        calls.append(query)
+        return [], "search_rate_limited"
+
+    monkeypatch.setattr(m, "search_public_with_status", search)
+    result = m.collect_verified_web_material(
+        ["one", "two"], env={}, broker=Broker({})
+    )
+    assert result.status == "unavailable"
+    assert result.failure_reason == "search_rate_limited"
+    assert calls == ["one"]
+
+
+def test_mixed_rate_limit_and_empty_search_is_mixed_failure(monkeypatch):
+    calls = []
+
+    def search(query, timeout, *, env):
+        calls.append(query)
+        return [], "ok" if len(calls) == 1 else "search_rate_limited"
+
+    monkeypatch.setattr(m, "search_public_with_status", search)
+    result = m.collect_verified_web_material(
+        ["one", "two"], env={}, broker=Broker({})
+    )
+    assert result.status == "unavailable"
+    assert result.failure_reason == "mixed_discovery_failure"

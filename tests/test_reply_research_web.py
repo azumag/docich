@@ -274,6 +274,78 @@ def test_search_public_status_uses_fixed_config_and_input_statuses(monkeypatch):
         "DOCICH_REPLY_WEB_SEARCH_CLOUDFLARE_ACCOUNT_ID": "bad",
         "DOCICH_REPLY_WEB_SEARCH_CLOUDFLARE_API_TOKEN": "TOKEN",
     }) == ([], "invalid_config")
+    assert w.search_public_with_status("公開仕様", 1, env={
+        w.EXA_API_KEY_ENV: "not a valid key",
+    }) == ([], "invalid_config")
+
+
+def test_search_public_propagates_fixed_rate_limit_status(monkeypatch):
+    fixture_process(
+        monkeypatch,
+        code='import json,sys;print(json.dumps({"status":"unavailable","reason":"search_rate_limited"}));sys.exit(1)',
+    )
+    assert w.search_public_with_status("公開仕様", 3, env={}) == ([], "search_rate_limited")
+
+
+def test_exa_api_key_is_passed_only_through_scrubbed_child_env(monkeypatch):
+    seen = fixture_process(monkeypatch, payload={"urls": []})
+    assert w.search_public_with_status("公開仕様", 3, env={
+        w.EXA_API_KEY_ENV: "test-key",
+    }) == ([], "ok")
+    env = seen[0][1]["env"]
+    assert env[w.EXA_API_KEY_ENV] == "test-key"
+    assert set(env) == {"PATH", "LANG", "LC_ALL", w.EXA_API_KEY_ENV}
+
+
+def _search_response(payload):
+    body = ("event: message\ndata: " + json.dumps(payload) + "\n\n").encode()
+    return FakeResponse(body, headers=[
+        ("Content-Type", "text/event-stream"),
+        ("Content-Length", str(len(body))),
+    ])
+
+
+def test_search_worker_sends_api_key_header_without_other_credentials(monkeypatch):
+    trace, _ = fake_network(monkeypatch, _search_response({
+        "jsonrpc": "2.0", "id": 1,
+        "result": {"content": [{"type": "text", "text": "https://example.com/paper"}]},
+    }))
+    assert w.search_worker("公開仕様", 2, api_key="test-key") == {
+        "urls": ["https://example.com/paper"]
+    }
+    request = next(item[1] for item in trace if item[0] == "request")
+    assert b"x-api-key: test-key\r\n" in request
+    assert all(word not in request.lower() for word in [b"authorization", b"cookie"])
+
+
+def test_search_worker_omits_key_header_when_unconfigured(monkeypatch):
+    trace, _ = fake_network(monkeypatch, _search_response({
+        "jsonrpc": "2.0", "id": 1,
+        "result": {"content": [{"type": "text", "text": "https://example.com/paper"}]},
+    }))
+    assert w.search_worker("公開仕様", 2)["urls"] == ["https://example.com/paper"]
+    request = next(item[1] for item in trace if item[0] == "request")
+    assert b"x-api-key" not in request.lower()
+
+
+def test_search_worker_classifies_structured_rate_limit(monkeypatch):
+    fake_network(monkeypatch, _search_response({
+        "jsonrpc": "2.0", "id": 1,
+        "result": {
+            "_meta": {"ai.exa/rateLimited": True},
+            "content": [{"type": "text", "text": "rate limited"}],
+            "isError": True,
+        },
+    }))
+    with pytest.raises(ValueError, match="search_rate_limited"):
+        w.search_worker("公開仕様", 2)
+
+
+def test_search_worker_rejects_malformed_key_before_dns(monkeypatch):
+    trace, _ = fake_network(monkeypatch)
+    with pytest.raises(ValueError, match="search_unavailable"):
+        w.search_worker("公開仕様", 2, api_key="not a valid key")
+    assert trace == []
 
 
 def test_broken_web_diagnostic_sink_cannot_prevent_reap(monkeypatch, tmp_path):

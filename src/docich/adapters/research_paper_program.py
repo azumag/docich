@@ -86,6 +86,8 @@ def _prepare_status(status: str) -> str:
 def _discovery_failure_reason(discovery) -> str:
     if getattr(discovery, "status", "") == "timeout":
         return "discovery_timeout"
+    if getattr(discovery, "status", "") == "rate_limited":
+        return "search_rate_limited"
     failures = getattr(discovery, "search_failures", 0)
     empty = getattr(discovery, "empty_results", 0)
     rejected = getattr(discovery, "rejected_results", 0)
@@ -129,6 +131,8 @@ class ResearchPaperProgramViewAdapter(NewCornerProgramViewAdapter):
                 timeout_sec=DISCOVERY_TIMEOUT_S,
             )
             if not discovery.ok or not discovery.candidates:
+                if discovery.status == "rate_limited":
+                    break
                 continue
             fetched_this_round = 0
             primary_deadline = monotonic() + PRIMARY_TIMEOUT_S

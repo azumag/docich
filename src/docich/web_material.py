@@ -243,6 +243,8 @@ def collect_verified_web_material(
                 except Exception:
                     found, search_status = (), "transport_failure"
             search_statuses.append(search_status)
+            if search_status == "search_rate_limited":
+                break
             if not isinstance(found, (list, tuple)):
                 search_statuses[-1] = "transport_failure"
                 continue
@@ -262,9 +264,12 @@ def collect_verified_web_material(
                 reason = "discovery_timeout"
             elif search_statuses and all(status == "invalid_config" for status in search_statuses):
                 reason = "search_invalid_config"
+            elif search_statuses and all(status == "search_rate_limited" for status in search_statuses):
+                reason = "search_rate_limited"
             elif search_statuses and all(status == "transport_failure" for status in search_statuses):
                 reason = "search_transport_failure"
-            elif "transport_failure" in search_statuses or "invalid_config" in search_statuses:
+            elif ({"transport_failure", "invalid_config", "search_rate_limited"}
+                  & set(search_statuses)):
                 reason = "mixed_discovery_failure"
             elif saw_raw_result:
                 reason = "candidates_rejected"
