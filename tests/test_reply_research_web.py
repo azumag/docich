@@ -287,6 +287,22 @@ def test_search_public_propagates_fixed_rate_limit_status(monkeypatch):
     assert w.search_public_with_status("公開仕様", 3, env={}) == ([], "search_rate_limited")
 
 
+def test_search_public_propagates_fixed_auth_failure_status(monkeypatch):
+    fixture_process(
+        monkeypatch,
+        code='import json,sys;print(json.dumps({"status":"unavailable","reason":"search_auth_failed"}));sys.exit(1)',
+    )
+    assert w.search_public_with_status("公開仕様", 3, env={}) == ([], "search_auth_failed")
+
+
+def test_search_public_rejects_non_string_failure_reason(monkeypatch):
+    fixture_process(
+        monkeypatch,
+        code='import json,sys;print(json.dumps({"status":"unavailable","reason":["search_auth_failed"]}));sys.exit(1)',
+    )
+    assert w.search_public_with_status("公開仕様", 3, env={}) == ([], "transport_failure")
+
+
 def test_exa_api_key_is_passed_only_through_scrubbed_child_env(monkeypatch):
     seen = fixture_process(monkeypatch, payload={"urls": []})
     assert w.search_public_with_status("公開仕様", 3, env={
@@ -348,6 +364,17 @@ def test_search_worker_classifies_http_429_as_rate_limit(monkeypatch):
         headers=[("Content-Type", "application/json"), ("Content-Length", str(len(body)))],
     ))
     with pytest.raises(ValueError, match="search_rate_limited"):
+        w.search_worker("公開仕様", 2)
+
+
+@pytest.mark.parametrize("status", [401, 403])
+def test_search_worker_classifies_http_auth_failure(monkeypatch, status):
+    body = b'{"synthetic":"auth failed"}'
+    fake_network(monkeypatch, FakeResponse(
+        body=body, status=status,
+        headers=[("Content-Type", "application/json"), ("Content-Length", str(len(body)))],
+    ))
+    with pytest.raises(ValueError, match="search_auth_failed"):
         w.search_worker("公開仕様", 2)
 
 

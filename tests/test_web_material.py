@@ -353,6 +353,22 @@ def test_search_rate_limit_is_not_retried_or_misreported_as_transport_failure(mo
     assert calls == ["one"]
 
 
+def test_search_auth_failure_is_not_retried_or_misreported(monkeypatch):
+    calls = []
+
+    def search(query, timeout, *, env):
+        calls.append(query)
+        return [], "search_auth_failed"
+
+    monkeypatch.setattr(m, "search_public_with_status", search)
+    result = m.collect_verified_web_material(
+        ["one", "two"], env={}, broker=Broker({})
+    )
+    assert result.status == "unavailable"
+    assert result.failure_reason == "search_auth_failed"
+    assert calls == ["one"]
+
+
 def test_mixed_rate_limit_and_empty_search_is_mixed_failure(monkeypatch):
     calls = []
 

@@ -243,7 +243,11 @@ def collect_verified_web_material(
                 except Exception:
                     found, search_status = (), "transport_failure"
             search_statuses.append(search_status)
-            if search_status == "search_rate_limited":
+            # Provider-side throttling and credential rejection both make the
+            # remaining query variants useless within this short preparation
+            # window. Preserve any candidates already discovered, but do not
+            # spend more of the provider budget repeating the same capability.
+            if search_status in {"search_rate_limited", "search_auth_failed"}:
                 break
             if not isinstance(found, (list, tuple)):
                 search_statuses[-1] = "transport_failure"
@@ -266,9 +270,11 @@ def collect_verified_web_material(
                 reason = "search_invalid_config"
             elif search_statuses and all(status == "search_rate_limited" for status in search_statuses):
                 reason = "search_rate_limited"
+            elif search_statuses and all(status == "search_auth_failed" for status in search_statuses):
+                reason = "search_auth_failed"
             elif search_statuses and all(status == "transport_failure" for status in search_statuses):
                 reason = "search_transport_failure"
-            elif ({"transport_failure", "invalid_config", "search_rate_limited"}
+            elif ({"transport_failure", "invalid_config", "search_rate_limited", "search_auth_failed"}
                   & set(search_statuses)):
                 reason = "mixed_discovery_failure"
             elif saw_raw_result:

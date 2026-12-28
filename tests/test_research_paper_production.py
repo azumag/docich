@@ -624,6 +624,30 @@ def test_rate_limited_discovery_is_not_retried_or_mislabeled(
     assert entry["reason"] == "search_rate_limited"
 
 
+def test_auth_failed_discovery_is_not_retried_or_mislabeled(
+    tmp_path, monkeypatch, _record_discovery_pauses
+):
+    import docich.adapters.research_paper_program as program
+
+    calls = []
+    monkeypatch.setattr(
+        program,
+        "discover_candidates",
+        lambda *args, **kwargs: calls.append(1) or SimpleNamespace(
+            ok=False, status="auth_failed", candidates=(), queries_used=("q",),
+            search_failures=1, empty_results=0, rejected_results=0,
+        ),
+    )
+    adapter = ResearchPaperProgramViewAdapter(_global(tmp_path), _spec(tmp_path))
+    with pytest.raises(AdapterError, match=r"discovery unavailable \(auth_failed; discovery_rounds=1\)"):
+        adapter.build_session_payload()
+    assert len(calls) == 1
+    assert _record_discovery_pauses == []
+    entry = _prepare_entry(adapter)
+    assert entry["status"] == "material_unavailable" and entry["stage"] == "discovery"
+    assert entry["reason"] == "search_auth_failed"
+
+
 def test_rate_limited_unsupported_candidates_do_not_repeat_discovery(
     tmp_path, monkeypatch, _record_discovery_pauses
 ):
@@ -637,6 +661,36 @@ def test_rate_limited_unsupported_candidates_do_not_repeat_discovery(
         lambda *args, **kwargs: calls.append(1) or SimpleNamespace(
             ok=True, status="ok", candidates=(unsupported,), queries_used=("q",),
             rate_limited=True,
+        ),
+    )
+    monkeypatch.setattr(
+        program,
+        "fetch_primary_paper",
+        lambda *args, **kwargs: SimpleNamespace(
+            ok=False, status="unsupported_source", metadata=None, bundle=None
+        ),
+    )
+    adapter = ResearchPaperProgramViewAdapter(_global(tmp_path), _spec(tmp_path))
+    with pytest.raises(AdapterError, match=r"discovery_rounds=1"):
+        adapter.build_session_payload()
+    assert len(calls) == 1
+    assert _record_discovery_pauses == []
+    assert _prepare_entry(adapter)["stage"] == "primary"
+
+
+def test_auth_failed_unsupported_candidates_do_not_repeat_discovery(
+    tmp_path, monkeypatch, _record_discovery_pauses
+):
+    import docich.adapters.research_paper_program as program
+
+    unsupported = SimpleNamespace(url="https://openreview.net/forum?id=synthetic")
+    calls = []
+    monkeypatch.setattr(
+        program,
+        "discover_candidates",
+        lambda *args, **kwargs: calls.append(1) or SimpleNamespace(
+            ok=True, status="ok", candidates=(unsupported,), queries_used=("q",),
+            auth_failed=True,
         ),
     )
     monkeypatch.setattr(
@@ -679,6 +733,7 @@ def test_discovery_failure_reason_uses_only_fixed_operational_classes():
     reason = program._discovery_failure_reason
     assert reason(SimpleNamespace(status="timeout")) == "discovery_timeout"
     assert reason(SimpleNamespace(status="rate_limited")) == "search_rate_limited"
+    assert reason(SimpleNamespace(status="auth_failed")) == "search_auth_failed"
     assert reason(SimpleNamespace(
         status="unavailable", search_failures=1, empty_results=0, rejected_results=0,
     )) == "search_transport_failure"

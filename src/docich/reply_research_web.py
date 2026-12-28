@@ -42,11 +42,14 @@ CLOUDFLARE_SEARCH_PROVIDERS = frozenset({"ceramic", "exa", "linkup"})
 _CF_ACCOUNT_RE = re.compile(r"^[A-Fa-f0-9]{32}$")
 _CF_GATEWAY_ID_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 _CF_BYOK_ALIAS_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+# Search authentication is a distinct fixed operational class: repeating the
+# same credential cannot repair it, and the credential itself must never be
+# reflected into the reason, diagnostics or model-visible text.
 WEB_FAILURE_REASONS = frozenset({
     'url', 'dns', 'nonpublic_dns', 'deadline', 'http_status', 'encoding',
     'headers', 'body_limit', 'incomplete_body', 'mime', 'charset', 'body',
     'text_limit', 'worker_output_limit', 'transport_failure', 'invalid_worker',
-    'search_rate_limited', 'search_unavailable',
+    'search_rate_limited', 'search_auth_failed', 'search_unavailable',
 })
 EXA_API_KEY_ENV = 'DOCICH_REPLY_WEB_SEARCH_EXA_API_KEY'
 
@@ -289,6 +292,8 @@ def search_worker(query: str, timeout: float, api_key: str = "") -> dict:
             response.begin()
             if response.status == 429:
                 raise ValueError('search_rate_limited')
+            if response.status in {401, 403}:
+                raise ValueError('search_auth_failed')
             if response.status != 200:
                 raise ValueError('http_status')  # All redirects denied, including same-host.
             if response.getheader('Content-Encoding', 'identity').lower() != 'identity':
@@ -406,6 +411,8 @@ def cloudflare_search_worker(
             response.begin()
             if response.status == 429:
                 raise ValueError("search_rate_limited")
+            if response.status in {401, 403}:
+                raise ValueError("search_auth_failed")
             if response.status != 200:
                 raise ValueError("http_status")
             if response.getheader("Content-Encoding", "identity").lower() != "identity":
@@ -661,8 +668,9 @@ def search_public_with_status(query, timeout, *, env=None):
             except ValueError:
                 failure = None
             if (type(failure) is dict and failure.get('status') == 'unavailable'
-                    and failure.get('reason') == 'search_rate_limited'):
-                return [], "search_rate_limited"
+                    and type(failure.get('reason')) is str
+                    and failure.get('reason') in {'search_rate_limited', 'search_auth_failed'}):
+                return [], failure['reason']
             return [], "transport_failure"
         value = json.loads(raw)
         if type(value) is dict and type(value.get('urls')) is list:

@@ -232,6 +232,43 @@ def test_default_search_rate_limit_stops_before_later_queries(monkeypatch):
     assert calls == ["first query"]
 
 
+def test_default_search_auth_failure_stops_before_later_queries(monkeypatch):
+    calls = []
+
+    def search(query, timeout, *, env):
+        calls.append(query)
+        return [], "search_auth_failed"
+
+    monkeypatch.setattr(discovery_module, "search_public_with_status", search)
+    result = discover_candidates(["first query", "second query"], env=ENV)
+    assert result.status == "auth_failed"
+    assert result.auth_failed is True
+    assert result.queries_used == ("first query",)
+    assert (result.search_failures, result.empty_results, result.rejected_results) == (1, 0, 0)
+    assert calls == ["first query"]
+
+
+def test_later_auth_failure_preserves_candidates_from_completed_queries(monkeypatch):
+    calls = []
+
+    def search(query, timeout, *, env):
+        calls.append(query)
+        if len(calls) == 1:
+            return ["https://arxiv.org/abs/2610.12345"], "ok"
+        return [], "search_auth_failed"
+
+    monkeypatch.setattr(discovery_module, "search_public_with_status", search)
+    result = discover_candidates(["first query", "second query", "third query"], env=ENV)
+    assert result.ok
+    assert result.auth_failed is True
+    assert [candidate.url for candidate in result.candidates] == [
+        "https://arxiv.org/abs/2610.12345"
+    ]
+    assert result.queries_used == ("first query", "second query")
+    assert result.search_failures == 1
+    assert calls == ["first query", "second query"]
+
+
 def test_later_rate_limit_preserves_candidates_from_completed_queries(monkeypatch):
     calls = []
 
