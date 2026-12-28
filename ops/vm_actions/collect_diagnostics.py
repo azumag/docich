@@ -18229,28 +18229,29 @@ def _worker_down_severity(workers, lifecycle_pause=None):
     """Return the severity contributed by required-worker down/stale state.
 
     Returns "critical" when a required worker is stale or down without evidence
-    of an active lifecycle handover, "warn" when a required worker is down but
-    an active lifecycle handover is proven to be holding it, or None when no
-    required worker is down or stale.
+    of active lifecycle control, "warn" when a required worker is down while
+    the broker is proven to be holding it for a handover or fresh launch, or
+    None when no required worker is down or stale.
     """
     required_down = workers.get("required_down") if isinstance(workers, dict) else None
     required_down = required_down or []
     required_stale = workers.get("required_stale") if isinstance(workers, dict) else None
     required_stale = required_stale or []
     # Fail-safe: a required worker that is down only becomes a WARN (instead of
-    # CRITICAL) when the lifecycle broker proves an active handover is holding
-    # it.  Without that evidence the original CRITICAL verdict stands, so an
-    # ordinary crash is never hidden behind a lifecycle excuse.
-    lifecycle_handover_active = (
+    # CRITICAL) when the lifecycle broker proves active control is holding it.
+    # ``fresh_launch`` is the same controlled state after the old generation
+    # has stopped; without that evidence the original CRITICAL verdict stands,
+    # so an ordinary crash is never hidden behind a lifecycle excuse.
+    lifecycle_controlled_wait = (
         isinstance(lifecycle_pause, dict)
         and lifecycle_pause.get("active") is True
-        and lifecycle_pause.get("waiting_for") == "lifecycle_handover"
+        and lifecycle_pause.get("waiting_for") in {"lifecycle_handover", "fresh_launch"}
     )
     if required_stale:
         return "critical"
     if not required_down:
         return None
-    if not lifecycle_handover_active:
+    if not lifecycle_controlled_wait:
         return "critical"
     return "warn"
 

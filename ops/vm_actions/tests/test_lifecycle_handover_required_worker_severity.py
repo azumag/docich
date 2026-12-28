@@ -47,6 +47,11 @@ class LifecycleHandoverRequiredWorkerSeverityTests(unittest.TestCase):
     def test_required_down_with_active_handover_warns(self):
         self.assertEqual(self.severity(self.workers(down=["prediction_worker"]), self.active_handover()), "warn")
 
+    def test_required_down_with_active_fresh_launch_warns(self):
+        lifecycle_pause = {"active": True, "waiting_for": "fresh_launch"}
+        workers = self.workers(down=["improve_daemon", "prediction_worker"])
+        self.assertEqual(self.severity(workers, lifecycle_pause), "warn")
+
     def test_required_down_without_lifecycle_evidence_stays_critical(self):
         workers = self.workers(down=["prediction_worker"])
         for lifecycle_pause in (None, "invalid", {}, {"active": True}):
@@ -60,19 +65,22 @@ class LifecycleHandoverRequiredWorkerSeverityTests(unittest.TestCase):
         )
 
     def test_required_down_with_inactive_handover_stays_critical(self):
-        self.assertEqual(
-            self.severity(
-                self.workers(down=["prediction_worker"]),
-                {"active": False, "waiting_for": "lifecycle_handover"},
-            ),
-            "critical",
-        )
+        workers = self.workers(down=["prediction_worker"])
+        for waiting_for in ("lifecycle_handover", "fresh_launch"):
+            with self.subTest(waiting_for=waiting_for):
+                self.assertEqual(
+                    self.severity(workers, {"active": False, "waiting_for": waiting_for}),
+                    "critical",
+                )
 
     def test_required_stale_is_critical_even_during_active_handover(self):
-        self.assertEqual(
-            self.severity(self.workers(stale=["prediction_worker"]), self.active_handover()),
-            "critical",
-        )
+        workers = self.workers(stale=["prediction_worker"])
+        for waiting_for in ("lifecycle_handover", "fresh_launch"):
+            with self.subTest(waiting_for=waiting_for):
+                self.assertEqual(
+                    self.severity(workers, {"active": True, "waiting_for": waiting_for}),
+                    "critical",
+                )
 
     def test_normal_required_stop_outside_handover_stays_critical(self):
         self.assertEqual(self.severity(self.workers(down=["prediction_worker"])), "critical")
