@@ -284,13 +284,15 @@ _HARD_DROP_ORDER = ("corners", "ai", "workers", "nethack_history",
 # ``ab_experiment`` is the same small fixed-shape gate evidence: when an
 # improvement retry is blocked by ``ab_pending``, its ages/counts distinguish
 # a progressing experiment from a stalled one even after ``corners`` is dropped.
+# ``stream_title_day`` is the small fixed-shape subset that proves the daily
+# title timer/log path even when the larger title-attempt section is shed.
 _HARD_KEEP = ("meta", "prediction", "lawsim", "severity_triggers",
               "worker_severity_summary", "ab_rejection_streak", "improvement",
               "ab_experiment", "soren_deadline_audit", "soren_landing_residuals",
               "opencode_retention", "opencode_session_file",
               "twitch_oauth", "kick_oauth", "tracked_drift",
               "direct_overlay_implementation",
-              "direct_overlay_runtime_implementation")
+              "direct_overlay_runtime_implementation", "stream_title_day")
 # Fixed tokens that let a reduced ``hanjuku_tactical`` section still say why
 # its detail is missing (live status otherwise collapses every cause into
 # ``output_omitted``: g1163 2026-11-14 13:38 could not tell a stopped game
@@ -9545,6 +9547,65 @@ def _collect_stream_title_attempts(soren, state_dir, now, sync=None):
         "day_units": {scope: {kind: _stream_title_day_unit(scope, kind)
                               for kind in ("service", "timer")}
                       for scope in ("system", "user")},
+    }
+
+
+_STREAM_TITLE_DAY_RECORD_STATUSES = frozenset({
+    "absent", "fresh", "stale", "unreadable", "unsafe", "changed",
+    "empty", "incomplete", "unrecognized", "future", "ambiguous_order",
+})
+_STREAM_TITLE_DAY_OUTCOMES = frozenset({
+    "unknown", "failure", "unchanged", "twitch_updated", "channel_read",
+    "composed", "credential_selected",
+})
+_STREAM_TITLE_DAY_ACTIVE_STATES = frozenset({
+    "active", "inactive", "failed", "activating", "deactivating",
+    "reloading", "maintenance", "refreshing",
+})
+_STREAM_TITLE_DAY_ENABLED_STATES = frozenset({
+    "enabled", "enabled-runtime", "disabled", "static", "masked",
+    "masked-runtime", "linked", "linked-runtime", "alias", "indirect",
+    "generated", "transient", "not-found", "bad",
+})
+
+
+def _stream_title_day_projection(attempts):
+    """Small hard-kept title-day fact projection for the public summary.
+
+    ``stream_title_attempts`` itself is auxiliary headroom evidence. Keep this
+    fixed-shape subset outside that section so a hot diagnostics run cannot
+    turn a budget reduction into a false missing-timer or missing-log signal.
+    """
+    attempts = attempts if isinstance(attempts, dict) else {}
+    logs = attempts.get("logs") if isinstance(attempts.get("logs"), dict) else {}
+    day = logs.get("day") if isinstance(logs.get("day"), dict) else {}
+    units = attempts.get("day_units") if isinstance(attempts.get("day_units"), dict) else {}
+
+    def fixed(value, choices):
+        return value if isinstance(value, str) and value in choices else "unknown"
+
+    def unit_field(scope, field):
+        scoped = units.get(scope) if isinstance(units.get(scope), dict) else {}
+        timer = scoped.get("timer") if isinstance(scoped.get("timer"), dict) else {}
+        return timer.get(field)
+
+    age = day.get("age_sec")
+    return {
+        "status": fixed(day.get("record_status"), _STREAM_TITLE_DAY_RECORD_STATUSES),
+        "outcome": fixed(day.get("observed_outcome"), _STREAM_TITLE_DAY_OUTCOMES),
+        "age_sec": age if _nonnegative_int(age) and age <= 999999999 else -1,
+        "system_active": fixed(
+            unit_field("system", "active_state"), _STREAM_TITLE_DAY_ACTIVE_STATES
+        ),
+        "system_enabled": fixed(
+            unit_field("system", "enabled_state"), _STREAM_TITLE_DAY_ENABLED_STATES
+        ),
+        "user_active": fixed(
+            unit_field("user", "active_state"), _STREAM_TITLE_DAY_ACTIVE_STATES
+        ),
+        "user_enabled": fixed(
+            unit_field("user", "enabled_state"), _STREAM_TITLE_DAY_ENABLED_STATES
+        ),
     }
 
 
@@ -25993,6 +26054,9 @@ def main(argv):
         if _nonnegative_int(unregistered_flags.get(key, 0)) else 0
         for key in ("alive", "stale", "paused")
     }
+    title_attempts = _collect_stream_title_attempts(
+        soren, _program_state_dir(), now, title_sync
+    )
     payload = {
         "status": severity_report["status"],
         "severity_triggers": severity_report["triggers"],
@@ -26002,9 +26066,8 @@ def main(argv):
         "kick_oauth": _collect_kick_oauth(now),
         "auto_recovery": _collect_auto_recovery(),
         "channel_point_requests": _collect_channel_point_requests(now),
-        "stream_title_attempts": _collect_stream_title_attempts(
-            soren, _program_state_dir(), now, title_sync
-        ),
+        "stream_title_attempts": title_attempts,
+        "stream_title_day": _stream_title_day_projection(title_attempts),
         "tracked_drift": _collect_tracked_drift(PROD_ROOT),
         "broadcast_template": _collect_broadcast_template(soren),
         "direct_overlay_implementation": _collect_direct_overlay_implementation(soren, now),

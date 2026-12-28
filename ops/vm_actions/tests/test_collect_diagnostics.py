@@ -9253,7 +9253,13 @@ class TestHanjukuSpeedrunDiagnostics(unittest.TestCase):
         output = json.loads(stdout.getvalue())
         self.assertIn('hanjuku_speedrun', output)
         self.assertEqual(output['hanjuku_speedrun'], {'status': 'absent', 'active': False})
-        self.assertIn('hanjuku_speedrun', output['meta']['section_bytes']['top'])
+        section_bytes = output['meta']['section_bytes']
+        self.assertIsInstance(section_bytes['top'], dict)
+        self.assertEqual(
+            section_bytes['total'],
+            sum(section_bytes['top'].values()) + section_bytes['others'],
+        )
+        self.assertGreater(section_bytes['total'], 0)
         self.assertNotIn('hanjuku_speedrun', module._HARD_KEEP)
         self.assertNotIn('hanjuku_speedrun', module._HARD_DROP_ORDER)
         self.assertIn('hanjuku_speedrun', captured['payload'])
