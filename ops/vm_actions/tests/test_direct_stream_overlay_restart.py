@@ -318,6 +318,13 @@ class DirectStreamOverlayRestartOwnerTests(unittest.TestCase):
     def test_owner_adapter_layout_satisfies_the_overlay_refresh_check(self):
         (self.root / 'lib/direct_overlay.mjs').write_text('owner adapter only')
         (self.root / 'lib/direct_overlay_fallback.mjs').write_text('INLINE_BROADCAST_REFRESH_MS')
+        (self.root / 'overlays/direct_broadcast_overlay.html').unlink()
+        docich = self.root / 'docich'
+        (docich / 'overlays').mkdir(parents=True)
+        (docich / 'overlays/direct_broadcast_overlay.html').write_text('GAME + OPS')
+        # The backend default is ffmpeg-only now; DOCICH_ROOT is the only
+        # explicit value needed for the canonical template compatibility path.
+        (self.root / '.env').write_text(f'DOCICH_ROOT={docich}\n')
         name = f'python3 -m docich.stream_supervisor --root {self.root} run'
         old = self.launch(name)
         status = self.root / 'tmp/state/direct_stream/status.json'

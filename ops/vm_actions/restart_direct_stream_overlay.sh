@@ -13,6 +13,9 @@ pid_file="$root/tmp/state/direct_stream.pid"
 status_file="$root/tmp/state/direct_stream/status.json"
 
 backend="$(sed -n 's/^SOREN_STREAM_BACKEND=//p' "$root/.env" 2>/dev/null | tail -1 | tr -d '"' | tr -d "'")"
+backend="${backend:-ffmpeg}"
+docich_root="$(sed -n 's/^DOCICH_ROOT=//p' "$root/.env" 2>/dev/null | tail -1 | tr -d '"' | tr -d "'")"
+docich_root="${docich_root:-/home/ubuntu/docich}"
 if [[ "$backend" != "ffmpeg" ]]; then
   # No live direct-stream process is expected on OBS/fullscreen profiles.
   exit 0
@@ -103,7 +106,13 @@ for _ in $(seq 1 "$attempts"); do
       && ! grep -q 'INLINE_BROADCAST_REFRESH_MS' "$root/lib/direct_overlay_fallback.mjs" 2>/dev/null; then
       exit 1
     fi
-    grep -q 'GAME + OPS' "$root/overlays/direct_broadcast_overlay.html"
+    # After the template migration the reviewed HTML is canonical in docich;
+    # older runtime checkouts may still carry their own copy. Accept either
+    # fixed location, but never skip both silently.
+    if ! grep -q 'GAME + OPS' "$root/overlays/direct_broadcast_overlay.html" 2>/dev/null \
+      && ! grep -q 'GAME + OPS' "$docich_root/overlays/direct_broadcast_overlay.html" 2>/dev/null; then
+      exit 1
+    fi
     exit 0
   fi
 done
