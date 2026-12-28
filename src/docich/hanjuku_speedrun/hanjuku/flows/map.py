@@ -1605,9 +1605,10 @@ CASTLE_JUMP_FAR = 48            # same distance gate as the Y jump (map px)
 CASTLE_JUMP_CURSOR_BLIND = 4    # consecutive cursor-less frames before giving up
 # The X press fades the map into the menu, and the frame in between reads as
 # nothing at all (g1139 2026-11-07 00:24:33 and 23:58:03: one `unknown`
-# observation, then a readable main menu). Re-observe briefly; a real
-# mis-pressed panel still ends the trip on the same bound.
-CASTLE_JUMP_FADE_BLIND = 2      # consecutive unreadable frames after the X
+# observation, then a readable main menu). Re-observe briefly; a longer
+# blackout is released as a foreign transition instead of failing the menu.
+CASTLE_JUMP_FADE_BLIND = 2      # consecutive unreadable frames expected for the X menu fade
+CASTLE_JUMP_FOREIGN_FADE_LIMIT = 6  # unreadable frames before releasing a foreign transition
 CASTLE_JUMP_ORPHAN_HOLD = 4     # frames an empty active order may interrupt the trip
 HERO_SELECT_SETTLE_AGE = 2      # observations after a field SELECT before a map frame counts
 HERO_SELECT_WAIT_LIMIT = 6      # observations without the field return before releasing the trip
@@ -2257,9 +2258,18 @@ def castle_jump_step(screen, mem, frame):
             # The map-to-menu fade has no readable text; hold for it instead
             # of treating the in-between frame as a wrong panel.
             jump['fade'] = int(jump.get('fade') or 0) + 1
-            if jump['fade'] <= CASTLE_JUMP_FADE_BLIND:
+            if jump['fade'] < CASTLE_JUMP_FOREIGN_FADE_LIMIT:
                 return []
-            return _end_castle_jump(screen, mem, 'unexpected_menu')
+            mem.pop('castle_jump', None)
+            _record(mem, 'castle_jump_interrupted', chart_step=jump.get('step'),
+                    target=jump.get('source'), screen=screen.kind,
+                    observed_metric={'phase': jump.get('phase'), 'age': jump.get('age'),
+                                     'why': 'foreign_transition',
+                                     'fade': jump.get('fade'),
+                                     'fade_limit': CASTLE_JUMP_FADE_BLIND,
+                                     'foreign_fade_limit': CASTLE_JUMP_FOREIGN_FADE_LIMIT},
+                    reason='Xメニューへの遷移の暗転が上限に達したため、月替わりやイベントの遷移として画面の担当に渡して後で移動し直す')
+            return None
         if screen.kind == 'main_menu':
             if jump.get('step') and jump.get('mode') != 'reanchor':
                 _mark_order_started(mem, jump['step'])
