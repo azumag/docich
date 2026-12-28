@@ -114,6 +114,34 @@ class RuntimeSummaryTests(unittest.TestCase):
         self.assertIn("ai_recent_validator_detail_other=0", summary)
         self.assertNotIn("SECRET_VALUE", summary)
 
+    def test_ab_experiment_freshness_survives_corners_section_omission(self):
+        data = {
+            "status": "warn",
+            "workers": {},
+            "queues": {},
+            "ai": {},
+            "improvement": {},
+            "corners": {"status": "output_omitted", "reason": "hard_ceiling"},
+            "ab_experiment": {
+                "state_present": True,
+                "state_readable": True,
+                "state_age_sec": 90000,
+                "games_recorded": 24,
+                "games_present": True,
+                "games_age_sec": 30,
+                "candidate_pending": False,
+            },
+        }
+        _severity, summary = self.mod.summarize(data)
+        self.assertIn("corner_ab_state_present=1", summary)
+        self.assertIn("corner_ab_state_readable=1", summary)
+        self.assertIn("corner_ab_state_age_sec=86400", summary)
+        self.assertIn("corner_ab_state_age_capped=1", summary)
+        self.assertIn("corner_ab_games_recorded=24", summary)
+        self.assertIn("corner_ab_games_present=1", summary)
+        self.assertIn("corner_ab_games_age_sec=30", summary)
+        self.assertIn("corner_ab_games_age_capped=0", summary)
+
     def test_unregistered_count_survives_workers_section_omission(self):
         data = {
             "status": "warn",

@@ -139,11 +139,30 @@ SEVERITY_TRIGGERS = (
 
 ACTIVE_CORNER_STATUSES = frozenset({"starting", "active", "restoring"})
 ACTIVE_PAPER_IMPROVE_STATUSES = frozenset({"queued", "running"})
+AB_AGE_CAP_SEC = 86400
 
 
 def _integer(mapping, name):
     value = mapping.get(name, 0) if isinstance(mapping, dict) else 0
     return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else 0
+
+
+def _capped_age(mapping, name):
+    """Non-negative age seconds capped at one day, plus the capped flag."""
+    value = mapping.get(name) if isinstance(mapping, dict) else None
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        return 0, 0
+    return min(value, AB_AGE_CAP_SEC), int(value > AB_AGE_CAP_SEC)
+
+
+def _ab_experiment(data):
+    """Fixed A/B gate evidence, accepting the pre-duplication payload shape."""
+    ab = data.get("ab_experiment") if isinstance(data, dict) else None
+    if isinstance(ab, dict):
+        return ab
+    corners = data.get("corners") if isinstance(data, dict) else None
+    ab = corners.get("ab") if isinstance(corners, dict) else None
+    return ab if isinstance(ab, dict) else {}
 
 
 def _nlist(mapping, name):
@@ -520,7 +539,9 @@ def summarize(data):
     paper = corners.get("paper_corner") if isinstance(corners, dict) else None
     paper_manual = corners.get("paper_corner_manual") if isinstance(corners, dict) else None
     paper_improve = corners.get("paper_improve") if isinstance(corners, dict) else None
-    ab = corners.get("ab") if isinstance(corners, dict) else None
+    ab = _ab_experiment(data)
+    ab_state_age, ab_state_age_capped = _capped_age(ab, "state_age_sec")
+    ab_games_age, ab_games_age_capped = _capped_age(ab, "games_age_sec")
     old_unref_known = (
         isinstance(storage_artifacts, dict)
         and storage_artifacts.get("reference_scan_complete") is True
@@ -635,6 +656,14 @@ def summarize(data):
             f"corner_paper_manual_active={int(_fixed_status_is(paper_manual, ACTIVE_CORNER_STATUSES))}",
             f"corner_paper_improve_running={int(_fixed_status_is(paper_improve, ACTIVE_PAPER_IMPROVE_STATUSES))}",
             f"corner_ab_candidate_pending={int(isinstance(ab, dict) and ab.get('candidate_pending') is True)}",
+            f"corner_ab_state_present={int(ab.get('state_present') is True)}",
+            f"corner_ab_state_readable={int(ab.get('state_readable') is True)}",
+            f"corner_ab_state_age_sec={ab_state_age}",
+            f"corner_ab_state_age_capped={ab_state_age_capped}",
+            f"corner_ab_games_recorded={_integer(ab, 'games_recorded')}",
+            f"corner_ab_games_present={int(ab.get('games_present') is True)}",
+            f"corner_ab_games_age_sec={ab_games_age}",
+            f"corner_ab_games_age_capped={ab_games_age_capped}",
             f"tmp_so_scan_complete={int(isinstance(storage_artifacts, dict) and storage_artifacts.get('scan_complete') is True)}",
             f"tmp_so_reference_scan_complete={int(isinstance(storage_artifacts, dict) and storage_artifacts.get('reference_scan_complete') is True)}",
             f"tmp_so_candidate_count={_integer(storage_artifacts, 'candidate_count')}",

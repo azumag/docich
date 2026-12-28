@@ -281,9 +281,12 @@ _HARD_DROP_ORDER = ("corners", "ai", "workers", "nethack_history",
 # migration evidence and carries no path/module text. ``improvement`` is the
 # small fixed-shape section that explains the improvement severity triggers;
 # dropping it made a WARN say retry_pending=1 while the detail read 0 (#8738).
+# ``ab_experiment`` is the same small fixed-shape gate evidence: when an
+# improvement retry is blocked by ``ab_pending``, its ages/counts distinguish
+# a progressing experiment from a stalled one even after ``corners`` is dropped.
 _HARD_KEEP = ("meta", "prediction", "lawsim", "severity_triggers",
               "worker_severity_summary", "ab_rejection_streak", "improvement",
-              "soren_deadline_audit", "soren_landing_residuals",
+              "ab_experiment", "soren_deadline_audit", "soren_landing_residuals",
               "opencode_retention", "opencode_session_file",
               "twitch_oauth", "kick_oauth", "tracked_drift",
               "direct_overlay_implementation")
@@ -11061,11 +11064,13 @@ def _collect_ab(soren, now):
     candidate_dir = state_dir / "ab_candidate"
     entry = {
         "state_present": present,
+        "state_readable": readable,
         "pattern": _bounded_str(data.get("pattern"), 16) if readable else None,
         "started_at": _bounded_str(data.get("started_at"), 32) if readable else None,
         "state_age_sec": _file_age_sec(state_dir / "ab_state.json", now),
         "games_recorded": _bounded_int(data.get("games_recorded")) if readable else None,
         "game_num_start": _bounded_int(data.get("game_num_start")) if readable else None,
+        "games_present": (state_dir / "ab_games.jsonl").is_file(),
         "games_lines": 0,
         "games_tainted": 0,
         "games_age_sec": _file_age_sec(state_dir / "ab_games.jsonl", now),
@@ -11096,6 +11101,33 @@ def _collect_ab(soren, now):
 
 
 AB_REJECTION_STREAK_MAX = 1_000_000
+
+
+def _ab_experiment_projection(corners):
+    """Tiny fixed-shape A/B gate evidence retained outside ``corners``.
+
+    Only the fields needed to explain ``improvement_blocked_by_ab_pending`` are
+    duplicated. Counts, booleans and ages are fixed-shape operational metadata;
+    hashes, env assignments, strategy content, timestamps and arm details stay
+    inside the full private corner projection only.
+    """
+    ab = corners.get("ab") if isinstance(corners, dict) else None
+    ab = ab if isinstance(ab, dict) else {}
+
+    def age(name):
+        value = ab.get(name)
+        return value if type(value) is int and value >= -1 else -1
+
+    games_recorded = ab.get("games_recorded")
+    return {
+        "state_present": ab.get("state_present") is True,
+        "state_readable": ab.get("state_readable") is True,
+        "state_age_sec": age("state_age_sec"),
+        "games_recorded": games_recorded if type(games_recorded) is int and games_recorded >= 0 else None,
+        "games_present": ab.get("games_present") is True,
+        "games_age_sec": age("games_age_sec"),
+        "candidate_pending": ab.get("candidate_pending") is True,
+    }
 
 
 def _collect_ab_rejection_streak(soren, now):
@@ -25912,6 +25944,10 @@ def main(argv):
             "budget_exhausted_15m": ai["budget_exhausted"],
         },
         "improvement": improvement,
+        # Tiny fixed-shape A/B gate evidence duplicated outside ``corners``.
+        # The full corner block is the first hard-ceiling drop, while this small
+        # projection explains improvement_blocked_by_ab_pending (#8738).
+        "ab_experiment": _ab_experiment_projection(corners),
         "corners": corners,
         "prediction": _prediction_projection(corners, now),
         "lawsim": _lawsim_projection(corners, now),
