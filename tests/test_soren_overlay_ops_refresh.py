@@ -27,6 +27,17 @@ class OpsRefreshTests(unittest.TestCase):
             with mock.patch.dict(os.environ, {"SOREN_OPS_REFRESH_SEC": raw}):
                 self.assertEqual(self.module._ops_refresh_seconds(), 0.0, raw)
 
+    def test_overlay_html_refresh_invalid_values_fall_back_to_two_seconds(self):
+        for raw in ("", "abc", "nan", "inf"):
+            with mock.patch.dict(os.environ, {"SOREN_OVERLAY_REFRESH_SEC": raw}):
+                self.assertEqual(self.module._overlay_refresh_seconds(), 2, raw)
+
+    def test_overlay_html_refresh_has_a_positive_lower_bound(self):
+        with mock.patch.dict(os.environ, {"SOREN_OVERLAY_REFRESH_SEC": "0"}):
+            self.assertEqual(self.module._overlay_refresh_seconds(), 1)
+        with mock.patch.dict(os.environ, {"SOREN_OVERLAY_REFRESH_SEC": "7"}):
+            self.assertEqual(self.module._overlay_refresh_seconds(), 7)
+
     def test_positive_value_is_used(self):
         with mock.patch.dict(os.environ, {"SOREN_OPS_REFRESH_SEC": "10"}):
             self.assertEqual(self.module._ops_refresh_seconds(), 10.0)
