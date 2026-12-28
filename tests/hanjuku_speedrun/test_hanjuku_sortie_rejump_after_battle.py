@@ -168,8 +168,8 @@ def _settled_y_view(goal, tick):
             'settled': True, 'source': 'world_map_survey'}
 
 
-def _interrupted_target_memory():
-    mem = memory(); confirm(mem); placement(mem, 15)
+def _interrupted_target_memory(order=None):
+    mem = memory(); confirm(mem, order); placement(mem, 15)
     battle_interrupts(mem)
     p.observe_sortie_transition(target_map(), mem, 'defense_started')
     return mem
@@ -295,6 +295,10 @@ def test_a_second_battle_refreshes_the_interrupt_tick():
     battle_interrupts(mem)
     first = _flow(mem)['sortie_attempt']['battle_interrupt_tick']
     assert first == mem['tick']
+    # The first interruption is over once the game gives the same picker back.
+    # A second fight over that live picker must replace the freshness stamp,
+    # or the proof below could borrow a pre-second-battle Y view.
+    p.observe_sortie_transition(target_map(), mem, 'defense_started')
     mem['tick'] = first + 1
     mem['last_y_view_cursor'] = {'cursor': [1.0, 1.0], 'tick': mem['tick'],
                                  'settled': True, 'source': 'world_map_survey'}
@@ -359,7 +363,8 @@ def test_unverified_target_and_marker_movement_invalidate_visual_proof():
 
 
 def test_an_owned_target_with_visual_proof_reinforces_instead_of_falling_unverified():
-    mem = _interrupted_target_memory()
+    chart_order = next(o for o in chart.orders(1) if o['step'] == STEP)
+    mem = _interrupted_target_memory({**chart_order, 'purpose': 'attack'})
     mem['captured'] = [TARGET]
     goal = list(chart.aim_cell(1, 'カストーラ', TARGET))
     mem['last_y_view_cursor'] = _settled_y_view(goal, mem['tick'])
