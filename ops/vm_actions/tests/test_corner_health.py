@@ -177,6 +177,7 @@ class AssessTests(unittest.TestCase):
         self.assertEqual(health.NEW_CORNER_PREPARE_STATUSES, PREPARE_STATUSES)
         self.assertEqual(health.NEW_CORNER_PREPARE_REASONS, PREPARE_REASONS)
         self.assertEqual(health.LAST_RESULT_STATUSES, collector.ROTATION_LAST_RESULT_STATUSES)
+        self.assertEqual(health.ROTATION_EXCLUDED_REASONS, collector.ROTATION_EXCLUDED_REASONS)
         self.assertEqual(health.TRPG_RUN_OUTCOMES, collector.TRPG_RUN_OUTCOMES)
         self.assertEqual(health.TRPG_VOTE_SOURCES, collector.TRPG_VOTE_SOURCES)
         self.assertEqual(health.TSUITATE_SWITCH_ERROR_CODES,
@@ -245,6 +246,7 @@ class AssessTests(unittest.TestCase):
             "new_corner_end_age_sec": -1,
             "rotation_status": "running",
             "rotation_reason": "none",
+            "rotation_excluded": "none",
             "busy_states": "new_corner:active/-1s",
             "queued_manual": "absent",
             "manual_pending": "absent",
@@ -295,6 +297,16 @@ class AssessTests(unittest.TestCase):
         self.assertEqual(snapshot["trpg_state_status"], "absent")
         self.assertEqual(snapshot["trpg_state_end_reason"], "none")
         self.assertNotIn("hanjuku_mirror", snapshot)
+
+    def test_snapshot_projects_rotation_excluded_fixed_reasons_without_unsafe_ids(self):
+        document = base_document(rotation={"excluded": {
+            "toire-go": "adapter-unavailable",
+            "yosou-oh": "free-text",
+            "SECRET/unsafe": "manual-only",
+        }})
+        snapshot = health.assess(document)["snapshot"]
+        self.assertEqual(snapshot["rotation_excluded"], "toire-go:adapter-unavailable,yosou-oh:unknown")
+        self.assertNotIn("SECRET", json.dumps(snapshot))
 
     def test_snapshot_projects_manual_queue_presence_without_identity(self):
         document = base_document(rotation={
@@ -1606,6 +1618,7 @@ class RunTests(unittest.TestCase):
         self.assertEqual(gh.mutations(), [])
         snapshot = next(line for line in logs if line.startswith("corner health snapshot: "))
         self.assertIn("last_result=none/unknown", snapshot)
+        self.assertIn("rotation_excluded=none", snapshot)
         self.assertIn("trpg_last=none/none", snapshot)
         self.assertIn("trpg_ledger=unknown/unknown/-1", snapshot)
         self.assertIn("trpg_state=absent/none", snapshot)

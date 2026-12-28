@@ -104,6 +104,9 @@ ROTATION_WAIT_REASONS = frozenset({
     "queued-manual-disabled-or-paused", "recovery-retry", "scheduled-manual-not-due",
     "selected-corner-cooling-down", "selected-corner-disabled-or-paused",
 })
+ROTATION_EXCLUDED_REASONS = frozenset({
+    "disabled-or-paused", "manual-only", "adapter-unavailable", "released-owner-unretired",
+})
 CORNER_BUSY_STATUSES = frozenset({
     "waiting", "starting", "active", "restoring", "preparing", "recovery_required", "failed",
 })
@@ -310,6 +313,26 @@ def _optional_fixed(value, allowed):
 
 def _safe_id(value):
     return value if isinstance(value, str) and _SAFE_ID.fullmatch(value) else None
+
+
+def _rotation_excluded_summary(value):
+    if not isinstance(value, dict) or not value:
+        return "none"
+    rows = []
+    for corner, reason in sorted(value.items()):
+        safe_corner = _safe_id(corner)
+        if safe_corner is None:
+            continue
+        fixed_reason = (
+            reason if isinstance(reason, str) and reason in ROTATION_EXCLUDED_REASONS else "unknown"
+        )
+        rows.append(f"{safe_corner}:{fixed_reason}")
+    if not rows:
+        return "none"
+    summary = ",".join(rows[:8])
+    if len(rows) > 8:
+        summary += f",+{len(rows) - 8}"
+    return summary
 
 
 def _weather_audio_reason(value):
@@ -1090,6 +1113,7 @@ def _snapshot(corners, rotation, audio_priority=None, now=None,
             and rotation.get("status") in ROTATION_STATUSES else "unknown"
         ),
         "rotation_reason": _optional_fixed(rotation.get("reason"), ROTATION_WAIT_REASONS),
+        "rotation_excluded": _rotation_excluded_summary(rotation.get("excluded")),
         "busy_states": _busy_corner_summary(corner_states, now) or "none",
         "queued_manual": "present" if rotation.get("queued_manual") is True else "absent",
         "manual_pending": "present" if rotation.get("manual_pending") is True else "absent",
@@ -1941,6 +1965,7 @@ def run(
             f"switch_phase={snapshot['switch_phase']} "
             f"rotation_status={snapshot['rotation_status']} "
             f"rotation_reason={snapshot['rotation_reason']} "
+            f"rotation_excluded={snapshot['rotation_excluded']} "
             f"busy_states={snapshot['busy_states']} "
             f"queued_manual={snapshot['queued_manual']} "
             f"manual_pending={snapshot['manual_pending']} "
