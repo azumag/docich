@@ -1696,7 +1696,15 @@ def _battle_resources(record):
             ledger_only = (not measured and (egg or 0) > 0
                            and not egg_selected
                            and metric.get('egg_battle') is not True)
-            egg = 1 if (measured or ledger_only) else 0
+            # docich#8223 (owner 2026-12-29): 残数1の温存は意図どおりなので、
+            # 残数の推定には台帳値をそのまま使う (1に潰さない)。卵は使用でしか
+            # 減らず使用時に台帳も更新されるため、台帳値は通常新しい。台帳が
+            # 欠けた白行だけの実測は残数1と区別できないので1として扱い、
+            # 起票側の 2回以上ゲートで除かれる。
+            if measured or ledger_only:
+                egg = egg if (egg or 0) > 0 else 1
+            else:
+                egg = 0
     selected = [card for card in (metric.get('cards_selected') or [])
                 if isinstance(card, str)][:12]
     used = [card for card in (metric.get('cards_used') or [])
@@ -1732,8 +1740,14 @@ def _battle_resources(record):
                  if isinstance(card, str)][:12]
     retried = [card for card in (metric.get('cards_spend_retry') or ())
                if isinstance(card, str)][:12]
+    # docich#8223 (owner 2026-12-29): 残り使用1回の卵は意図的に温存する
+    # (劣勢・危険HPでも最後の1回を使わない現行挙動は意図どおり)。温存分を
+    # 機会損失として起票すると検出ノイズになるため、実測で2回以上残って
+    # いる場合だけを卵の証拠とする。台帳・白行の実測は残数1と区別できず、
+    # 2回以上を証明できないため起票しない (除外判断は owner 委任)。
+    egg_conserved_last_use = bool(egg) and egg < 2
     resources = []
-    if egg:
+    if (egg or 0) >= 2:
         resources.append('egg')
     if remaining:
         resources.append('card')
@@ -1743,6 +1757,7 @@ def _battle_resources(record):
         'egg_uses_ledger': egg_ledger,
         'egg_selected': egg_selected,
         'egg_ledger_only': bool(ledger_only),
+        'egg_conserved_last_use': egg_conserved_last_use,
         'cards_selected': selected,
         'cards_used': used,
         'cards_remaining': remaining[:12],
@@ -2579,7 +2594,9 @@ def _track_boss_entry_eggs(runtime, state, after, records, now, on_sealed=None):
             uses, source = _boss_entry_eggs(mem, general)
             cards = _boss_entry_confirmed_cards(mem, general, step)
             resources = []
-            if uses:
+            # docich#8223 (owner 2026-12-29): 残り1回の卵は意図的な温存であり
+            # ボス突入でも使わない現行は意図どおり。2回以上ある場合だけ追跡する。
+            if uses and uses >= 2:
                 resources.append('egg')
             if cards:
                 resources.append('card')

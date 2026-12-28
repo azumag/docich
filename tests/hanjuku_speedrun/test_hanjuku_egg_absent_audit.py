@@ -18,9 +18,17 @@ def test_a_known_absent_egg_is_not_counted_as_remaining():
 
 
 def test_a_ledger_only_egg_still_counts_as_remaining():
+    # docich#8223 (owner 2026-12-29): 残り1回の温存は意図どおりなので起票は
+    # 台帳値が2回以上の場合だけ。台帳3回は残数の最良推定として起票される。
     resources = audit._battle_resources({"observed_metric": _metric()})
-    assert resources["egg_uses"] == 1
+    assert resources["egg_uses"] == 3
     assert "egg" in resources["resources"]
+    assert resources["egg_conserved_last_use"] is False
+    # 台帳が1回なら温存の正当ケースとして起票しない。
+    conserved = audit._battle_resources({"observed_metric": _metric(egg_uses=1, egg_uses_ledger=1)})
+    assert conserved["egg_uses"] == 1
+    assert "egg" not in conserved["resources"]
+    assert conserved["egg_conserved_last_use"] is True
 
 
 def test_the_rotten_egg_row_is_a_usable_zombie_egg():

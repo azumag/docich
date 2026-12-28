@@ -231,8 +231,10 @@ def test_t10_egg_fingerprints_match_and_card_fingerprint_stays_legacy(runtime_di
         return audit._build_battle_resource_incident(
             runtime_dir, {}, after, event, now)
 
+    # docich#8223 (owner 2026-12-29): 残数1の温存は起票しないため、指紋の
+    # 安定性は 2回以上の実測値どうしで確認する。
     first = build({'egg_uses': 2, 'ally_hp': 0, 'enemy_hp': 40}, 1000)
-    second = build({'egg_uses': 1, 'ally_hp': 0, 'enemy_hp': 40}, 1100)
+    second = build({'egg_uses': 3, 'ally_hp': 0, 'enemy_hp': 40}, 1100)
     card = build({'cards_selected': ['クースカン'], 'cards_used': [],
                   'ally_hp': 0, 'enemy_hp': 40}, 1200)
     assert first['fingerprint'] == second['fingerprint'] == egg_fingerprint()
@@ -579,7 +581,9 @@ def test_t26_unresolved_command_open_at_terminal_loss_is_medium(runtime_dir):
                  egg_summon_seen=True, resource_menu_observed=True,
                  command_open_pending={'owner': 'survival', 'waits': 2,
                                        'ally_hp': 20, 'enemy_hp': 100})
-    mem['egg_uses'] = {'キッシュ': 1}
+    # docich#8223: 残数1は温存の正当ケースで起票されないため、信頼度の
+    # シナリオが成り立つよう台帳は複数回残しにする。
+    mem['egg_uses'] = {'キッシュ': 3}
     incidents = run_battle(runtime_dir, mem)
     assert len(incidents) == 1
     incident = incidents[0]
@@ -599,7 +603,7 @@ def test_t27_post_egg_resource_menu_keeps_the_loss_high(runtime_dir):
                  resource_menu_after_egg=True,
                  command_open_pending={'owner': 'survival', 'waits': 1,
                                        'ally_hp': 20, 'enemy_hp': 100})
-    mem['egg_uses'] = {'キッシュ': 1}
+    mem['egg_uses'] = {'キッシュ': 3}
     incidents = run_battle(runtime_dir, mem)
     assert len(incidents) == 1
     assert incidents[0]['confidence'] == 'high'
