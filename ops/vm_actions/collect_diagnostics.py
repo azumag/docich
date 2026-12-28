@@ -13656,6 +13656,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2477-speedrun-critical-tier-unify",
             "hanjuku-chart-v2478-speedrun-egg-empty-visibility",
             "hanjuku-chart-v2480-speedrun-mechanical-boss-card-purchase",
+            "hanjuku-chart-v2482-speedrun-boss-road-kit-reserve",
             "hanjuku-chart-v2176-recall-arrival-read",
             "hanjuku-chart-v2175-zero-power-skills",
             "hanjuku-chart-v2159-dark-eggman-melee",
