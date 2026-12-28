@@ -3547,13 +3547,16 @@ html[data-soren-pip="1"] .ops-dashboard.micro .dash-kpi-value { font-size: 12px;
       feedNLines.textContent = '0L';
       lastFeedNKey = '';
     }
-    feedAge.textContent = ageLabel(Math.max(
-      g?.updatedAt || 0,
-      s?.updatedAt || 0,
-      improveActive ? (i?.logUpdatedAt || 0) : (i?.updatedAt || 0),
-      nethackActive ? (n?.logUpdatedAt || 0) : 0,
-    ));
-    feedProgress.textContent = `${(g?.lineCount || 0) + (s?.lineCount || 0) + (improveActive ? (i?.lineCount || 0) : 0) + (nethackActive ? (n?.lineCount || 0) : 0)}L`;
+    feedAge.textContent = ageLabel(nethackActive
+      ? (n?.logUpdatedAt || 0)
+      : Math.max(
+        g?.updatedAt || 0,
+        s?.updatedAt || 0,
+        improveActive ? (i?.logUpdatedAt || 0) : (i?.updatedAt || 0),
+      ));
+    feedProgress.textContent = nethackActive
+      ? `${n?.lineCount || 0}L`
+      : `${(g?.lineCount || 0) + (s?.lineCount || 0) + (improveActive ? (i?.lineCount || 0) : 0)}L`;
     adaptSorenMonitor(feedG);
     adaptOpsDashboard(feedS);
     // Raw feeds retain every source row. New panel chrome must not push the last

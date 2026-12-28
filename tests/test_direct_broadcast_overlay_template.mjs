@@ -300,6 +300,7 @@ async function runBroadcastOverlayScript(initialState) {
     feedS: byId['feed-s'],
     feedI: byId['feed-i'],
     summary: byId.summary,
+    feedAge: byId['feed-age'],
     feedProgress: byId['feed-progress'],
     documentElement: document.documentElement,
     setState: (next) => { state = next; },
@@ -343,6 +344,44 @@ test('live-status toasts stay stable and never re-animate while idle', async () 
   await overlay.tick(1);
   await overlay.tick(2);
   assert.equal(overlay.calls.toastRebuilds, 1, 'idle live-status cards must not rebuild every second');
+});
+
+
+test('nethack feed summary counts only the visible nethack panel', async () => {
+  const base = {
+    version: 1,
+    updatedAt: 1780000090,
+    feeds: {
+      showStatusG: {
+        label: 'SHOW-STATUS-G',
+        text: 'STALE GAME',
+        updatedAt: 1780000000,
+        lineCount: 20,
+      },
+      showStatus: {
+        label: 'SHOW-STATUS',
+        text: 'STALE OPS',
+        updatedAt: 1780000000,
+        lineCount: 30,
+      },
+      improve: {
+        active: false,
+        updatedAt: 1780000000,
+        lineCount: 40,
+        logLines: [],
+      },
+      nethack: {
+        active: true,
+        logLines: ['12:00:01 key:h', '12:00:02 key:j'],
+        lineCount: 2,
+        logUpdatedAt: 1780000995,
+      },
+    },
+    notifications: { visibleSec: 18, events: [], work: { active: false }, generators: [] },
+  };
+  const overlay = await runBroadcastOverlayScript(base);
+  assert.equal(overlay.feedProgress.textContent, '2L');
+  assert.equal(overlay.feedAge.textContent, '5s');
 });
 
 
