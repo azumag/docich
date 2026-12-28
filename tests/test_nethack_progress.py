@@ -22,7 +22,7 @@ from docich.nethack_policy import (
     step_out_of_hold,
     turn_ready,
 )
-from docich.nethack_progress import assert_production_safe
+from docich.nethack_progress import MAX_ANSWERED_PROMPT_RESENDS, assert_production_safe
 
 
 def frame(neighbors=None, *, message="", hp="16(16)", condition="", turn=12, depth=1):
@@ -739,6 +739,30 @@ def test_unknown_dangerous_stale_or_malformed_prompts_are_fail_closed(message):
 
 
 @pytest.mark.parametrize("message", [
+    "What do you want to call this kitten?",
+    "What do you want to name an object?",
+    "Call a potion:",
+])
+def test_optional_naming_prompt_is_cancelled_without_llm(message, tmp_path):
+    text = frame(message=message)
+    assert normalize_tty(text).prompt == "text"
+    agent = brain(tmp_path)
+    assert act(agent, text, canonical=READY) == ["Escape"]
+    assert agent.last_progress_decision.intent == "cancel_text_prompt"
+
+
+def test_cancel_text_prompt_escape_is_rejected_outside_a_text_prompt():
+    decision = PolicyDecision(
+        "tactical", "cancel_text_prompt", "test",
+        (Action(type="special", key="Escape"),),
+    )
+    assert_production_safe(decision, normalize_tty(frame(message="Call a potion:")))
+    for message in ("", "Really quit? [yn]"):
+        with pytest.raises(RuntimeError):
+            assert_production_safe(decision, normalize_tty(frame(message=message)))
+
+
+@pytest.mark.parametrize("message", [
     "Would you like to inspect " + "this unusual object " * 5 + "before continuing?",
     "Really attack the " + "very " * 20 + "peaceful kitten? [yn] (n)",
     " " * 68 + "Really save? [yn] (n)",
@@ -1160,14 +1184,19 @@ def test_same_more_frame_is_resent_a_bounded_number_of_times_until_frame_changes
     "Call a ruby potion:",
     "What do you want to name this long sword?",
 ])
-def test_blocking_text_prompt_gets_one_safe_escape_when_canonical_ready(message, tmp_path):
+def test_blocking_text_prompt_gets_bounded_safe_escape_when_canonical_ready(message, tmp_path):
     agent = brain(tmp_path)
     text = frame(message=message)
     assert normalize_tty(text).prompt == "text"
 
     assert act(agent, text, canonical=READY) == ["Escape"]
     assert agent.last_decision.intent == "prompt_decision"
+    # Like a dropped --More-- acknowledgement, an unchanged prompt may receive
+    # a bounded re-send; it must never become an unlimited Escape loop.
+    for _ in range(MAX_ANSWERED_PROMPT_RESENDS):
+        assert act(agent, text, canonical=READY) == ["Escape"]
     assert act(agent, text, canonical=READY) == []
+    assert agent.last_progress_decision.intent == "progress_blocked"
 
 
 @pytest.mark.parametrize("message", [
@@ -1181,6 +1210,32 @@ def test_blocking_text_prompt_answer_requires_ready_canonical(message, tmp_path)
     assert act(agent, text) == []
     busy = {**READY, "request_id": "boundary-in-progress"}
     assert act(agent, text, canonical=busy) == []
+
+
+def test_rejected_deterministic_text_cancel_retries_when_canonical_becomes_ready(tmp_path):
+    agent = brain(tmp_path)
+    text = frame(message="Call a ruby potion:")
+    busy = {**READY, "request_id": "boundary-in-progress"}
+    assert act(agent, text, canonical=busy) == []
+    assert act(agent, text, canonical=READY) == ["Escape"]
+    assert agent.last_progress_decision.intent == "cancel_text_prompt"
+
+
+def test_rejected_advisory_prompt_answer_is_not_suppressed_forever(tmp_path):
+    # Production 2026-12-26/27: the strategist sidecar was disabled, so the
+    # deterministic default Escape was the only answer to a blocking prompt.
+    # The advisory controller marked that frame answered when it *proposed*
+    # the key, before the canonical/fresh-frame send gate accepted it; one
+    # rejection therefore suppressed every retry for the rest of the session.
+    agent = brain(tmp_path)
+    # Force the legacy advisory path even where the newer deterministic
+    # resolver would otherwise own this particular optional naming prompt.
+    agent.progress.resolve = lambda decision, obs, explorer: decision
+    text = frame(message="Call a ruby potion:")
+    assert normalize_tty(text).prompt == "text"
+    busy = {**READY, "request_id": "boundary-in-progress"}
+    assert act(agent, text, canonical=busy) == []
+    assert act(agent, text, canonical=READY) == ["Escape"]
 
 
 def test_repeated_policy_hold_emits_one_bounded_stall_diagnostic(capsys):
@@ -1929,6 +1984,22 @@ def test_adjacent_non_pet_target_uses_probed_projectile_and_reuses_it():
     assert agent.last_progress_decision.intent == "throw_direction"
     assert act(agent, frame({"k": "o"}, turn=21)) == ["t"]
     assert agent.last_progress_decision.intent == "throw_start"
+
+
+def test_projectile_probe_with_no_throwable_uses_the_normal_reprobe_window():
+    # Harness baseline 2026-12-28: a carried food ration made the no-use
+    # inventory cooldown fall to 6 turns, so every weak melee target reopened
+    # and closed the menu several times per short corridor. Food being present
+    # is irrelevant when the unmet need was a projectile.
+    agent = brain()
+    contact = frame({"k": "o"}, turn=20)
+    assert act(agent, contact) == ["i"]
+    assert act(agent, EAT_LISTING) == ["Escape"]
+    assert act(agent, contact) == ["k"]
+    assert agent.last_progress_decision.intent == "bump_creature"
+    later = frame({"k": "o"}, turn=27)
+    assert act(agent, later) == ["k"]
+    assert agent.last_progress_decision.intent == "bump_creature"
 
 
 def test_low_hp_healing_reuse_precedes_projectile_reuse():

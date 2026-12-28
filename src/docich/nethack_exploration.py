@@ -26,6 +26,10 @@ CARDINAL = (
 DIAGONAL = ((-1, -1, "y"), (1, -1, "u"), (-1, 1, "b"), (1, 1, "n"))
 DIRECTIONS = CARDINAL + DIAGONAL
 MOVE_KEYS = frozenset(key for _dx, _dy, key in DIRECTIONS)
+REVERSE_MOVE_KEYS = {
+    "h": "l", "l": "h", "k": "j", "j": "k",
+    "y": "n", "n": "y", "u": "b", "b": "u",
+}
 PASSABLE = frozenset({".", "#", "<", ">"})
 OPEN_DOOR_GLYPHS = frozenset({"-", "|", "−"})
 WALL_GLYPHS = frozenset({"-", "|", "−"})
@@ -83,6 +87,11 @@ class LevelMemory:
     map_version: int = 0
     searches: dict[tuple[int, int], int] = field(default_factory=dict)
     search_coverage: dict[tuple[int, int], int] = field(default_factory=dict)
+    # Most recent one-step movement observed on this level. Exploration uses
+    # it only as a first-step anti-backtrack tie-break; it never blocks a
+    # dead-end reversal or a staircase route.
+    last_move_key: str | None = None
+    last_move_turn: int | None = None
 
 
 class NethackExplorationMemory:
@@ -91,6 +100,7 @@ class NethackExplorationMemory:
     def __init__(self) -> None:
         self.levels: dict[int, LevelMemory] = {}
         self._last_visit_marker: tuple[int, tuple[int, int], object] | None = None
+        self._last_player_position: tuple[int, tuple[int, int]] | None = None
         # depth -> (map_version, turn) of the last terrain change, updated on
         # every observation rather than only when a stagnation planner runs.
         self.last_change: dict[int, tuple[int, int]] = {}
@@ -162,6 +172,32 @@ class NethackExplorationMemory:
                     elif glyph == "+":
                         memory.doors.add((x, y))
         if obs.player is not None:
+            if (
+                memory.last_move_key is not None
+                and memory.last_move_turn is not None
+                and obs.vitals.turn is not None
+                and obs.vitals.turn > memory.last_move_turn
+            ):
+                memory.last_move_key = None
+                memory.last_move_turn = None
+            prior_position = self._last_player_position
+            if prior_position is not None and prior_position[0] == depth:
+                dx = obs.player[0] - prior_position[1][0]
+                dy = obs.player[1] - prior_position[1][1]
+                move_key = next(
+                    (key for step_dx, step_dy, key in DIRECTIONS if (step_dx, step_dy) == (dx, dy)),
+                    None,
+                )
+                if move_key is not None:
+                    memory.last_move_key = move_key
+                    memory.last_move_turn = obs.vitals.turn
+                elif (dx, dy) != (0, 0):
+                    # A non-adjacent same-level displacement (for example a
+                    # teleport) says nothing about the direction that preceded
+                    # it; retaining an older one would bias the next plan.
+                    memory.last_move_key = None
+                    memory.last_move_turn = None
+            self._last_player_position = (depth, obs.player)
             # Multiple planners can examine the same capture (base policy,
             # then the production fallback). A tile visit means time/occupancy,
             # not the number of planning passes, so count a frame only once.
@@ -901,21 +937,51 @@ class NethackExplorer:
     ) -> ExplorationStep | None:
         start = obs.player
         assert start is not None
-        queue = deque([start])
-        parent: dict[tuple[int, int], tuple[tuple[int, int], str] | None] = {start: None}
-        distance: dict[tuple[int, int], int] = {start: 0}
-        candidates: list[tuple[int, int]] = []
+        reverse_key = REVERSE_MOVE_KEYS.get(memory.last_move_key or "")
 
-        while queue:
-            pos = queue.popleft()
-            if pos != start and _glyph(obs, pos) not in movable_glyphs:
-                candidates.append(pos)
-            for nxt, key in self._neighbors(obs, pos, directions, movable_glyphs):
-                if nxt in parent:
-                    continue
-                parent[nxt] = (pos, key)
-                distance[nxt] = distance[pos] + 1
-                queue.append(nxt)
+        def scan(avoid_reverse: bool):
+            queue = deque([start])
+            parent: dict[tuple[int, int], tuple[tuple[int, int], str] | None] = {start: None}
+            distance: dict[tuple[int, int], int] = {start: 0}
+            candidates: list[tuple[int, int]] = []
+
+            while queue:
+                pos = queue.popleft()
+                if pos != start and _glyph(obs, pos) not in movable_glyphs:
+                    candidates.append(pos)
+                for nxt, key in self._neighbors(obs, pos, directions, movable_glyphs):
+                    if avoid_reverse and pos == start and key == reverse_key:
+                        continue
+                    if nxt in parent:
+                        continue
+                    parent[nxt] = (pos, key)
+                    distance[nxt] = distance[pos] + 1
+                    queue.append(nxt)
+            return parent, distance, candidates
+
+        # A least-visited frontier target is often the tile the hero just came
+        # from. In a corridor or pet swap that degenerates into a two-step
+        # ping-pong (2026-12-28 baselines: 26-34% of movement keys were exact
+        # backtracks). Prefer any route whose first step is not the exact
+        # reverse, but keep the unrestricted graph as a fallback: backing out
+        # of a real dead end remains legal, and a visible down staircase always
+        # wins even when it lies behind the hero.
+        avoid_reverse = not stairs_only and reverse_key is not None
+        parent, distance, candidates = scan(avoid_reverse)
+        if avoid_reverse:
+            unrestricted_parent, unrestricted_distance, unrestricted_candidates = scan(False)
+
+            def stairs_in(scan_parent):
+                return [
+                    pos
+                    for pos in memory.down_stairs
+                    if pos != start and pos in scan_parent and _glyph(obs, pos) == ">"
+                ]
+
+            if (not candidates or stairs_in(unrestricted_parent)) and not stairs_in(parent):
+                parent, distance, candidates = (
+                    unrestricted_parent, unrestricted_distance, unrestricted_candidates,
+                )
 
         visible_stairs = [
             pos

@@ -25,13 +25,13 @@ from docich.nethack_policy import (
 )
 
 
-def obs(map_rows: tuple[str, str], *, hp="10(10)", condition=""):
+def obs(map_rows: tuple[str, str], *, hp="10(10)", condition="", turn=12):
     text = (
         "msg\n"
         f"{map_rows[0]}\n"
         f"{map_rows[1]}\n"
         f"Dlvl:2 HP:{hp} Pw:4(4) AC:5 Exp:2\n"
-        f"T:12 {condition}\n"
+        f"T:{turn} {condition}\n"
     )
     # Real NetHack TTY uses 80 columns. Keep the status line intact here;
     # shrinking cols for a compact map would truncate HP/condition evidence.
@@ -177,6 +177,66 @@ class TestNethackExplorer(unittest.TestCase):
         self.assertIsNotNone(strict_step)
         assert strict_step is not None
         self.assertEqual(strict_step.key, "h")
+
+    def test_exploration_does_not_immediately_reverse_when_forward_exists(self) -> None:
+        # Harness baselines spent 26-34% of movement keys in exact two-step
+        # backtracks. The corridor shape alone cannot distinguish "the way
+        # ahead was already visited" from "the tile I just came from is the
+        # better target", so least-visited tie-breaking kept undoing the last
+        # swap/step instead of crossing the corridor.
+        explorer = NethackExplorer()
+        before = obs((".@...      ", "           "))
+        explorer.plan_step(before)
+        depth = before.vitals.dungeon_level
+        assert depth is not None
+        memory = explorer.memory.level(depth)
+        # Simulate the step east having been taken, then make the forward
+        # tile more heavily visited than the backward tile. Pure visit-ordering
+        # chooses the immediate reversal; the anti-backtrack tie-break must not.
+        memory.visits[(3, 0)] = 5
+        row = list(".....      ")
+        row[1] = "."
+        row[2] = "@"
+        current = obs(("".join(row), "           "))
+        step = explorer.plan_step(current)
+        self.assertIsNotNone(step)
+        assert step is not None
+        self.assertEqual(step.key, "l")
+
+    def test_backtrack_bias_expires_after_a_nonmovement_turn(self) -> None:
+        explorer = NethackExplorer()
+        explorer.plan_step(obs((".@...      ", "           ")))
+        row = list(".....      ")
+        row[1] = "."
+        row[2] = "@"
+        current = obs(("".join(row), "           "))
+        depth = current.vitals.dungeon_level
+        assert depth is not None
+        memory = explorer.memory.level(depth)
+        memory.visits[(3, 0)] = 5
+        explorer.plan_step(current)
+        # A melee round, search, rest or prompt can consume turns without
+        # moving. The one-step backtrack bias must not become a permanent
+        # repulsion from the tile behind the hero.
+        explorer._travel_target = None
+        later = obs(("".join(row), "           "), turn=13)
+        step = explorer.plan_step(later)
+        self.assertIsNotNone(step)
+        assert step is not None
+        self.assertEqual(step.key, "h")
+
+    def test_exploration_may_reverse_when_it_is_the_only_route(self) -> None:
+        explorer = NethackExplorer()
+        before = obs(("...        ", "           "))
+        explorer.plan_step(before)
+        row = list("...        ")
+        row[1] = "."
+        row[2] = "@"
+        current = obs(("".join(row), "           "))
+        step = explorer.plan_step(current)
+        self.assertIsNotNone(step)
+        assert step is not None
+        self.assertEqual(step.key, "h")
 
     def test_visit_memory_changes_tie_breaking(self) -> None:
         explorer = NethackExplorer()

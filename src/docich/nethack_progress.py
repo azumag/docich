@@ -429,6 +429,14 @@ def assert_production_safe(
                 and decision.actions[0].key == "Escape" and inventory_pending):
             return
         raise RuntimeError("production action violates its observed context")
+    if intent == "cancel_text_prompt":
+        # The parser's ``text`` kind is intentionally narrow: optional call/name
+        # prompts only. Escape cancels that cosmetic input without changing the
+        # game state; unknown questions remain fail-closed.
+        if (decision.actions[0].type == "special"
+                and decision.actions[0].key == "Escape" and obs.prompt == "text"):
+            return
+        raise RuntimeError("production action violates its observed context")
     if decision.actions[0].type != "text":
         raise RuntimeError("production action must be one literal text key")
     key = decision.actions[0].text
@@ -1054,7 +1062,10 @@ class NethackProgressResolver:
                         if self._pray_step >= len(PRAY_RECOVERY_STEPS):
                             self._pray_step = None
                 return
-            if decision.intent in {"decline_save", "decline_attack", "decline_burden", "advance_message"}:
+            if decision.intent in {
+                "decline_save", "decline_attack", "decline_burden", "advance_message",
+                "cancel_text_prompt",
+            }:
                 # Count only acknowledged re-sends of the same unchanged frame.
                 if self._answered_prompt == obs.raw_text:
                     self._answered_prompt_resends += 1
@@ -1158,11 +1169,11 @@ class NethackProgressResolver:
             return None
         if stage in {"close", "ready"}:
             if self._use_command is None or self._use_letter is None:
-                self._cooldown_probe(
-                    obs,
-                    INVENTORY_REPROBE_TURNS if self._inv_no_food
-                    else MAX_UNCHANGED_INVENTORY_CAPTURES * 2,
-                )
+                # A completed listing with no needed item is still a successful
+                # probe verdict, not an abandoned flow. Keep the normal window
+                # regardless of unrelated inventory contents (for example food
+                # when the current need was a projectile).
+                self._cooldown_probe(obs, INVENTORY_REPROBE_TURNS)
                 self._clear_inventory()
                 return None
             if not turn_ready(obs):
@@ -1384,6 +1395,19 @@ class NethackProgressResolver:
             handled = self._resolve_inventory(decision, obs)
             if handled is not None:
                 return handled
+        if decision.intent == "prompt_decision" and obs.prompt == "text":
+            if (
+                self._answered_prompt == obs.raw_text
+                and self._answered_prompt_resends >= MAX_ANSWERED_PROMPT_RESENDS
+            ):
+                return self._hold(
+                    "the unchanged optional naming prompt did not accept bounded cancellation",
+                )
+            return self._special(
+                "cancel_text_prompt",
+                "cancel the optional object or creature naming prompt",
+                "Escape",
+            )
         # #2806: hunger, low HP and throwable combat first prove what the
         # visible inventory holds. Viewing is free and read-only; using an
         # item is gated by the pending flow and final-context check.
