@@ -51,6 +51,31 @@ BACKEND_FAMILIES = (
     "other",
 )
 
+# Fixed structural validator outcomes emitted by the native Direct HTTP chain.
+# They explain *why* a candidate was rejected without carrying any candidate
+# text.  ``unspecified`` is the legacy shell validator path, whose validator
+# only returned a boolean to ai_stats.
+VALIDATOR_DETAIL_BUCKETS = (
+    "empty_candidate",
+    "provider_error_text",
+    "japanese_guard_empty",
+    "clean_empty",
+    "invalid_comment_talk",
+    "semantic_quality_rejected",
+    "radio_guard_empty",
+    "radio_provider_error_text",
+    "radio_parse_failed",
+    "radio_body_provider_error_text",
+    "radio_invalid_talk",
+    "timeout",
+    "spawn_error",
+    "error",
+    "rejected",
+    "exception",
+    "unspecified",
+    "other",
+)
+
 STALE_LOCK_LANES = (
     "radio",
     "comment",
@@ -168,7 +193,7 @@ def _fixed_recent_failure_summary(ai):
         "schema", "sampled", "causes", "components",
         "rate_limit_backends", "rate_limit_backend_distinct_agents",
         "timeout_buckets", "timeout_exact_20s_origins",
-        "timeout_exact_20s_backends", "timeout_components",
+        "timeout_exact_20s_backends", "timeout_components", "validator_details",
     }
     if not set(value).issubset(allowed_keys):
         return None
@@ -182,7 +207,8 @@ def _fixed_recent_failure_summary(ai):
     timeout_buckets = _fixed_count_map(value.get("timeout_buckets", {}), TIMEOUT_BUCKETS)
     timeout_origins = _fixed_count_map(value.get("timeout_exact_20s_origins", {}), TIMEOUT_ORIGINS)
     timeout_backends = _fixed_count_map(value.get("timeout_exact_20s_backends", {}), BACKEND_FAMILIES)
-    if None in (causes, components, backends, distinct_agents, timeout_buckets, timeout_origins, timeout_backends):
+    validator_details = _fixed_count_map(value.get("validator_details", {}), VALIDATOR_DETAIL_BUCKETS)
+    if None in (causes, components, backends, distinct_agents, timeout_buckets, timeout_origins, timeout_backends, validator_details):
         return None
     nested_value = value.get("timeout_components", {})
     if not isinstance(nested_value, dict) or not set(nested_value).issubset(set(TIMEOUT_BUCKETS)):
@@ -203,6 +229,8 @@ def _fixed_recent_failure_summary(ai):
         return None
     if sum(timeout_backends.values()) != timeout_buckets["exact_20s"]:
         return None
+    if sum(validator_details.values()) > causes["invalid_output"]:
+        return None
     for family in BACKEND_FAMILIES:
         if distinct_agents[family] > backends[family]:
             return None
@@ -219,6 +247,7 @@ def _fixed_recent_failure_summary(ai):
         "timeout_origins": timeout_origins,
         "timeout_backends": timeout_backends,
         "timeout_components": timeout_components,
+        "validator_details": validator_details,
     }
 
 
@@ -286,6 +315,12 @@ def _failure_cause(event):
 
     if rc == "79" or re.search(r"\b429\b|rate[ _-]?limit|quota", text):
         return "rate_limit"
+    # Native validator detail is a fixed structural rejection even when its
+    # enum name contains a transport-like word such as ``validator_timeout``.
+    # Preserve the outer validator_failed classification instead of folding it
+    # into the provider-timeout cause.
+    if re.search(r"(?<![a-z0-9_])validator_[a-z0-9_]+(?![a-z0-9_])", preview):
+        return "invalid_output"
     if re.search(r"timed? out|timeout|deadline exceeded", text):
         return "timeout"
     if re.search(r"\b401\b|\b403\b|unauthori[sz]ed|forbidden|permission denied|restricted.?model", text):
@@ -297,6 +332,23 @@ def _failure_cause(event):
     if re.search(r"validation|validator|empty output|output empty|too short|provider error text|invalid output", text):
         return "invalid_output"
     return "other"
+
+
+def _validator_detail_bucket(event):
+    """Return the fixed validator-rejection bucket, or None outside validators."""
+    if _failure_cause(event) != "invalid_output" or not isinstance(event, dict):
+        return None
+    preview = str(event.get("error_preview") or "").lower()
+    for bucket in VALIDATOR_DETAIL_BUCKETS:
+        if bucket in {"unspecified", "other"}:
+            continue
+        if re.search(rf"(?<![a-z0-9_])validator_{re.escape(bucket)}(?![a-z0-9_])", preview):
+            return bucket
+    if re.search(r"invalid output rejected by validator", preview):
+        return "unspecified"
+    if re.search(r"validation|validator", preview):
+        return "other"
+    return None
 
 
 def _timeout_bucket(event):
@@ -404,6 +456,7 @@ def summarize(data):
     exact_20s_backend_counts = Counter()
     timeout_component_counts = Counter()
     fail_component_counts = Counter()
+    validator_detail_counts = Counter()
     queue_giveup_component_counts = Counter()
     all_failed_component_counts = Counter()
     stale_lock_counts = _stale_lock_counts(queues)
@@ -423,6 +476,10 @@ def summarize(data):
                         model = str(event.get("model") or "").strip().lower()
                         if provider or model:
                             rate_limit_backend_agents[family].add((provider, model))
+                if cause == "invalid_output":
+                    detail_bucket = _validator_detail_bucket(event)
+                    if detail_bucket is not None:
+                        validator_detail_counts[detail_bucket] += 1
                 if cause == "timeout":
                     bucket = _timeout_bucket(event)
                     timeout_counts[bucket] += 1
@@ -451,6 +508,7 @@ def summarize(data):
             exact_20s_origin_counts.update(fixed_recent["timeout_origins"])
             exact_20s_backend_counts.update(fixed_recent["timeout_backends"])
             fixed_distinct_agent_counts = fixed_recent["distinct_agents"]
+            validator_detail_counts.update(fixed_recent["validator_details"])
             for bucket in TIMEOUT_BUCKETS:
                 for component in COMPONENTS:
                     timeout_component_counts[(bucket, component)] += fixed_recent["timeout_components"][bucket][component]
@@ -513,6 +571,11 @@ def summarize(data):
         ]
     )
     parts.extend(f"ai_recent_fail_{cause}={cause_counts[cause]}" for cause in CAUSES)
+    parts.append(f"ai_recent_validator_detail_sampled={sum(validator_detail_counts.values())}")
+    parts.extend(
+        f"ai_recent_validator_detail_{bucket}={validator_detail_counts[bucket]}"
+        for bucket in VALIDATOR_DETAIL_BUCKETS
+    )
     parts.extend(
         f"ai_recent_rate_limit_backend_{family}={rate_limit_backend_counts[family]}"
         for family in BACKEND_FAMILIES

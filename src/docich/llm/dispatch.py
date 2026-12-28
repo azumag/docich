@@ -333,6 +333,7 @@ class Dispatcher:
                 agents=legacy_agents,
                 include_all_failed=self.legacy_include_all_failed,
                 include_winner=self.legacy_include_winner,
+                detail=detail,
                 **kwargs,
             )
 

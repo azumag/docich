@@ -18,19 +18,16 @@ import {
 } from './direct_overlay.mjs';
 import {
   DIRECT_BROADCAST_STATE_ROUTE,
-} from './direct_broadcast_overlay_legacy.mjs';
-import { loadBroadcastStateBuilder } from './broadcast_state_loader.mjs';
+  buildDirectBroadcastOverlayState,
+} from './direct_broadcast_overlay_state.mjs';
 
 
 const OVERLAY_DIR = path.dirname(fileURLToPath(import.meta.url));
 
 
-// Broadcast state belongs to docich (the same transitional loader the game
-// bridge already uses). The loader keeps Soviet's self-contained builder as
-// the fail-open fallback, so a standalone game or an incomplete docich
-// deployment still renders the sidebar. Loading it here is what carries
-// docich's corner advance notice (`nextCorner`) to the shared sidebar.
-const buildDirectBroadcastOverlayState = await loadBroadcastStateBuilder();
+// Broadcast state belongs to docich. Static import is intentional: a missing
+// or damaged canonical module fails overlay startup closed instead of entering
+// a second legacy implementation.
 
 export const SHARED_OVERLAY_DEFAULT_PORT = 8092;
 export const SHARED_OVERLAY_DEFAULT_HOST = '127.0.0.1';

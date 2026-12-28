@@ -65,7 +65,7 @@ def test_validation_fallback_projects_legacy_chain_rows(tmp_path):
         ("winner", "amd:second"),
     ]
     assert rows[1]["rc"] == "0"
-    assert rows[1]["error"] == "validator_failed"
+    assert rows[1]["error"] == "validator_rejected"
     assert rows[3]["rc"] == "0"
     assert rows[4]["rc"] == "0"
     text = (tmp_path / "ai_stats" / f"{time.strftime('%Y%m%d')}.jsonl").read_text(encoding="utf-8")
@@ -242,7 +242,7 @@ def test_scoped_failure_backoff_skip_does_not_emit_new_all_failed(tmp_path):
     assert _rows(tmp_path / "ai_stats") == rows_before
 
 
-def test_validator_failure_detail_is_native_only_and_skips_backoff(tmp_path):
+def test_validator_failure_detail_is_fixed_in_legacy_stats_and_skips_backoff(tmp_path):
     env = _env(tmp_path)
     spec = _spec("opencode:only")
 
@@ -273,7 +273,9 @@ def test_validator_failure_detail_is_native_only_and_skips_backoff(tmp_path):
     assert legacy and all("detail" not in row for row in legacy)
     legacy_text = (tmp_path / "ai_stats" / f"{time.strftime('%Y%m%d')}.jsonl").read_text(
         encoding="utf-8")
-    assert "validator_invalid_comment_talk" not in legacy_text
+    assert "validator_invalid_comment_talk" in legacy_text
+    legacy_failure = next(row for row in legacy if row["event"] == "fail")
+    assert legacy_failure["error"] == "validator_invalid_comment_talk"
     native_text = (tmp_path / "native-stats" / f"{time.strftime('%Y%m%d')}.jsonl").read_text(
         encoding="utf-8")
     assert "PRIVATE_CANDIDATE" not in legacy_text
