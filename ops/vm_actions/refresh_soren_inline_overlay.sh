@@ -39,6 +39,20 @@ case "$owner_probe" in
 esac
 echo "direct overlay implementation source: $owner_probe"
 
+# Persist the same closed category for the read-only diagnostics collector.
+# The record is schema-validated there; a transient write failure never blocks
+# the bounded rail refresh itself.
+record="$root/tmp/state/direct_overlay_implementation_source.json"
+if [[ -d "$root/tmp/state" ]]; then
+  tmp_record="$record.tmp.$$"
+  if printf '{"schema_version":1,"source":"%s","recorded_at":%d}\n' "$owner_probe" "$(date +%s)" >"$tmp_record" 2>/dev/null \
+    && mv "$tmp_record" "$record" 2>/dev/null; then
+    :
+  else
+    rm -f "$tmp_record" 2>/dev/null || true
+  fi
+fi
+
 # The reviewed helper attaches to loopback CDP, replaces only an already-owned
 # broadcast rail, never navigates or stops the game, and detaches immediately.
 timeout 15 node "$tool" >/dev/null

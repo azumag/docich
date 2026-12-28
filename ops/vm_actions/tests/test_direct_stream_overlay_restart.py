@@ -1,4 +1,5 @@
 import subprocess
+import json
 import os
 import tempfile
 import threading
@@ -94,6 +95,44 @@ class DirectStreamOverlayRestartTests(unittest.TestCase):
             )
             self.assertEqual(proc.returncode, 0, proc.stderr)
 
+    def test_inline_refresh_records_fixed_owner_evidence(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / 'tools').mkdir()
+            (root / 'tmp/state').mkdir(parents=True)
+            (root / 'tools/refresh_inline_broadcast_overlay.mjs').write_text('', encoding='utf-8')
+            (root / '.env').write_text(
+                'SOREN_STREAM_BACKEND=ffmpeg\n'
+                'SOREN_DIRECT_BROADCAST_OVERLAY_ENABLED=1\n'
+                'SOREN_DIRECT_STAGE_LAYOUT=dashboard\n',
+                encoding='utf-8',
+            )
+            bin_dir = root / 'bin'
+            bin_dir.mkdir()
+            node = bin_dir / 'node'
+            node.write_text(
+                '#!/bin/sh\n'
+                'if [ "$1" = "--input-type=module" ]; then echo docich; exit 0; fi\n'
+                'exit 0\n',
+                encoding='utf-8',
+            )
+            node.chmod(0o755)
+            proc = subprocess.run(
+                ['bash', str(REFRESH_HELPER), '--root', str(root)],
+                cwd=ROOT,
+                env={**os.environ, 'PATH': str(bin_dir) + ':' + os.environ['PATH']},
+                capture_output=True,
+                text=True,
+                timeout=5,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertIn('direct overlay implementation source: docich', proc.stdout)
+            record = json.loads((root / 'tmp/state/direct_overlay_implementation_source.json').read_text(encoding='utf-8'))
+            self.assertEqual(set(record), {'schema_version', 'source', 'recorded_at'})
+            self.assertEqual(record['schema_version'], 1)
+            self.assertEqual(record['source'], 'docich')
+            self.assertIs(type(record['recorded_at']), int)
+
     def test_workflow_refreshes_active_inline_rails_after_soren_gitlink_change(self):
         text = WORKFLOW.read_text(encoding="utf-8")
         marker = "- name: Refresh active Soren91 GAME OPS rails after reviewed Soren update"
@@ -106,6 +145,9 @@ class DirectStreamOverlayRestartTests(unittest.TestCase):
         self.assertIn("overlays/direct_broadcast_overlay.html", block)
         self.assertIn("refresh_soren_inline_overlay.sh", block)
         self.assertIn("ops/vm_actions/refresh_soren_inline_overlay.sh", block)
+        self.assertIn("diagnostics docich production", block)
+        self.assertIn("direct_overlay_implementation", block)
+        self.assertIn("GITHUB_STEP_SUMMARY", block)
         # Owner decision 2026-12-20: deploys are never deferred, so no
         # partial-projection vocabulary remains in the refresh decision.
         self.assertNotIn("SOREN_ADVANCED_FILES", block)
@@ -119,6 +161,7 @@ class DirectStreamOverlayRestartTests(unittest.TestCase):
         self.assertIn('DIRECT_OVERLAY_IMPLEMENTATION_SOURCE', text)
         self.assertIn("source==='docich'||source==='soren-fallback'", text)
         self.assertIn('direct overlay implementation source:', text)
+        self.assertIn('direct_overlay_implementation_source.json', text)
         self.assertNotIn('console.log(source)', text.replace("if(source==='docich'||source==='soren-fallback')console.log(source)", ''))
 
     def test_overlay_watcher_helper_is_inert_when_watchers_are_disabled(self):

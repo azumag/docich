@@ -277,12 +277,14 @@ _HARD_DROP_ORDER = ("corners", "ai", "workers", "nethack_history",
 # ``twitch_oauth``, ``kick_oauth`` and ``tracked_drift`` are the fixed-shape
 # records (well under 1 KiB each) that vm-storage-monitor.yml opens and closes
 # alerts from; dropping them hid the real state and raised false reauth alerts
-# (#8440, #8441).
+# (#8440, #8441). The direct-overlay owner record is likewise tiny fixed-shape
+# migration evidence and carries no path/module text.
 _HARD_KEEP = ("meta", "prediction", "lawsim", "severity_triggers",
               "worker_severity_summary", "ab_rejection_streak",
               "soren_deadline_audit", "soren_landing_residuals",
               "opencode_retention", "opencode_session_file",
-              "twitch_oauth", "kick_oauth", "tracked_drift")
+              "twitch_oauth", "kick_oauth", "tracked_drift",
+              "direct_overlay_implementation")
 # Fixed tokens that let a reduced ``hanjuku_tactical`` section still say why
 # its detail is missing (live status otherwise collapses every cause into
 # ``output_omitted``: g1163 2026-11-14 13:38 could not tell a stopped game
@@ -25337,6 +25339,38 @@ def _diagnostics_budget(payload):
                       separators=(",", ":"))
 
 
+DIRECT_OVERLAY_IMPLEMENTATION_SOURCES = frozenset({"docich", "soren-fallback", "unknown"})
+DIRECT_OVERLAY_IMPLEMENTATION_RECORD_MAX = 256
+
+
+def _collect_direct_overlay_implementation(soren, now):
+    """Project only the fixed owner category recorded by the refresh helper."""
+    path = Path(soren) / "tmp" / "state" / "direct_overlay_implementation_source.json"
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError as exc:
+        return {"status": "invalid" if exc.errno == errno.ELOOP else "missing"}
+    try:
+        with os.fdopen(fd, "rb") as handle:
+            info = os.fstat(handle.fileno())
+            if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= DIRECT_OVERLAY_IMPLEMENTATION_RECORD_MAX:
+                return {"status": "invalid"}
+            raw = handle.read(DIRECT_OVERLAY_IMPLEMENTATION_RECORD_MAX + 1)
+        if len(raw) > DIRECT_OVERLAY_IMPLEMENTATION_RECORD_MAX:
+            return {"status": "invalid"}
+        data = json.loads(raw)
+    except (OSError, ValueError, UnicodeDecodeError):
+        return {"status": "invalid"}
+    if not isinstance(data, dict) or set(data) != {"schema_version", "source", "recorded_at"}:
+        return {"status": "invalid"}
+    source = data.get("source")
+    recorded_at = data.get("recorded_at")
+    if (data.get("schema_version") != 1 or source not in DIRECT_OVERLAY_IMPLEMENTATION_SOURCES
+            or type(recorded_at) is not int or not 0 < recorded_at <= now + 60):
+        return {"status": "invalid"}
+    return {"status": "ok", "source": source, "age_sec": max(0, now - recorded_at)}
+
+
 def _collect_nethack_tiles(state_dir, now):
     """Project the fixed, generation-owned tile supervisor health fields.
 
@@ -25836,6 +25870,7 @@ def main(argv):
         ),
         "tracked_drift": _collect_tracked_drift(PROD_ROOT),
         "broadcast_template": _collect_broadcast_template(soren),
+        "direct_overlay_implementation": _collect_direct_overlay_implementation(soren, now),
         # The ring lives in the runtime user's home. Resolve it with the same
         # rule the sampler uses (the passwd entry), not the checkout location
         # and not a config/state_dir value (#2578: reboot-persistent evidence).

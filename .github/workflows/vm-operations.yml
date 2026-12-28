@@ -1264,6 +1264,31 @@ jobs:
           cat control/ops/vm_actions/refresh_soren_inline_overlay.sh |
             ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "exec docich production $SHA"
 
+          # Gateway exec output is intentionally withheld. Read back only the
+          # schema-validated fixed ownership evidence through diagnostics and
+          # project one closed category into the Actions log/step summary.
+          diag="$RUNNER_TEMP/direct-overlay-diagnostics.json"
+          ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "diagnostics docich production $SHA" > "$diag" 2>/dev/null || true
+          python3 - "$diag" <<'PY2'
+          import json, os, pathlib, sys
+          source = "unavailable"
+          try:
+              payload = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
+          except (OSError, TypeError, ValueError):
+              payload = {}
+          section = ((payload.get("diagnostics") or {}).get("direct_overlay_implementation") or {})
+          if section.get("status") == "ok" and section.get("source") in {"docich", "soren-fallback", "unknown"}:
+              source = section["source"]
+          elif section.get("status") in {"missing", "invalid"}:
+              source = section["status"]
+          line = f"direct overlay implementation source: {source}"
+          print(line)
+          summary = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary:
+              with open(summary, "a", encoding="utf-8") as handle:
+                  print(line, file=handle)
+          PY2
+
       - name: Restart reviewed Soren status overlay watchers after Soren update
         if: ${{ !cancelled() && ((github.event_name == 'push' || (steps.deploy_retry.outputs.projection_status || steps.deploy_initial.outputs.projection_status) == 'applied') && steps.auth.outputs.operation == 'deploy' && steps.auth.outputs.target == 'production' && (steps.deploy_initial.outcome == 'success' || steps.deploy_retry.outcome == 'success')) }}
         shell: bash
