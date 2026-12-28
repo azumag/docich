@@ -13786,6 +13786,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2483-speedrun-chart-card-purchase",
             "hanjuku-chart-v2484-speedrun-ch4-king-recruit-cap",
             "hanjuku-chart-v2485-speedrun-ch5-boss-card-stock",
+            "hanjuku-chart-v2486-speedrun-boss-weak-order",
             "hanjuku-chart-v2476-speedrun-align-keeps-visual-proof",
             "hanjuku-chart-v2477-speedrun-critical-tier-unify",
             "hanjuku-chart-v2478-speedrun-egg-empty-visibility",

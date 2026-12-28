@@ -103,7 +103,7 @@ def test_the_chart_names_the_weakest_too():
     mem = _memory('move')
     assert rta_chart._pick(mem, rta_chart.ANY, NAMES, set()) == weakest(NAMES)
     boss = chart.boss_castle(9)
-    assert rta_chart._pick(mem, rta_chart.ANY, NAMES, set(), boss) != weakest(NAMES)
+    assert rta_chart._pick(mem, rta_chart.ANY, NAMES, set(), boss) == weakest(NAMES)
     mem['chapter'] = 8
     assert rta_chart._pick(mem, rta_chart.ANY, NAMES, set()) != weakest(NAMES)
 

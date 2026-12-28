@@ -1250,7 +1250,7 @@ def weakest_march(mem) -> bool:
 
 
 def _pick(mem, wish, names, used, target=None):
-    from docich.hanjuku_speedrun.hanjuku.strategy.orders import _march_ordered
+    from docich.hanjuku_speedrun.hanjuku.strategy.orders import _march_ordered, _sortie_ordered
     from docich.hanjuku_speedrun.hanjuku.strategy.replan import _strongest_first, _too_hurt_to_attack
     free = [g for g in names if g not in used and g not in marches(mem)
             and g != chart_adjust.PROBE_GENERAL and not _too_hurt_to_attack(mem, g)]
@@ -1259,7 +1259,11 @@ def _pick(mem, wish, names, used, target=None):
     free = [g for g in free if g != chart.HERO and not kept(g)]
     if wish != ANY:
         return wish if wish in free else None
-    weakest = weakest_march(mem) and not chart.is_boss_castle(target)
+    if chart.is_boss_castle(target):
+        # Boss waves deliberately consume the weak generals first (owner
+        # 2026-12-17); the launch list already substitutes them in that order.
+        return next(iter(_sortie_ordered(mem, free, weakest_first=True)), None)
+    weakest = weakest_march(mem)
     return next(iter(_march_ordered(mem, free, attack=True) if weakest else _strongest_first(mem, free)), None)
 
 
