@@ -17,7 +17,7 @@ from docich.hanjuku_speedrun.hanjuku_reference import CARDS as REFERENCE_CARDS
 from docich.hanjuku_speedrun.hanjuku.decision_log import _record
 from docich.hanjuku_speedrun.hanjuku.os_layer.readers import STATUS_NAMES
 from docich.hanjuku_speedrun.hanjuku.os_layer.world import NAME, _owned
-from docich.hanjuku_speedrun.hanjuku.strategy.orders import _hero_egg_broken
+from docich.hanjuku_speedrun.hanjuku.strategy.orders import _hero_egg_broken, boss_only_phase
 from docich.hanjuku_speedrun.hanjuku.strategy.soldier_fallback import egg_deferred_for_soldiers, refresh_soldier_egg_deferral
 
 
@@ -1072,6 +1072,11 @@ def _speedrun_general_cap(mem):
         # the boss; at WAVE_ARMY both that limit and the wait for the kit end.
         # The kept ones, added again by ``_recruit_target``, count here too.
         return max(0, rta_chart.WAVE_ARMY - 1 - rta_chart.kept_count(mem))
+    if mem.get('chapter') == 4 and boss_only_phase(mem):
+        # The season kings consume wave attackers while every castle still
+        # keeps a defender. Twelve counted generals can mean nobody spare at
+        # all (a0004 2-6..2-11: six months without a hire, no wave source).
+        return SPEEDRUN_GENERALS_WITH_CASH
     gold = mem.get('gold')
     return (SPEEDRUN_GENERALS_WITH_CASH if type(gold) is int and gold >= RECRUIT_BATCH_GOLD
             else SPEEDRUN_GENERALS)

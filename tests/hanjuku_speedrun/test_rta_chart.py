@@ -497,6 +497,16 @@ def _chapter_four(garrison, count):
 KINGS_ARMY = ['キャラウェイ', 'ビーツ', 'クミン', 'ポワソン', 'ヘーゼル', 'ガルバンゾー', 'ヘスティア', 'シャルドネ']
 
 
+def test_the_season_kings_lift_the_speedrun_recruit_cap(monkeypatch):
+    normal = [c for c in chart.castles(4) if not chart.is_boss_castle(c)]
+    mem = memory(chapter=4, captured=normal[:-1], gold=485)
+    monkeypatch.setattr(economy, '_serving_headcount', lambda mem: (12, True, []))
+    assert economy._recruit_target(mem) == 12
+    mem['captured'] = normal
+    assert economy._recruit_target(mem) == 17      # 2 per castle plus 3 attackers
+    assert economy._recruit_shortage(mem)['target'] == 17
+
+
 def test_the_spare_army_marches_on_the_nearest_kings():
     garrison = {'ビクトリア': [chart.HERO, *KINGS_ARMY], 'アルカ': ['デュオニソス']}
     wave = rta_chart._king_wave(_chapter_four(garrison, 10), garrison)
