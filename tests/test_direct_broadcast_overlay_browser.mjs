@@ -140,7 +140,7 @@ print('\\n'.join(sd.render_docich_corner_stats({'kind':'retro','label':'RETRO','
   }, notifications:{visibleSec:18, events:[], generators:kind==='generator'?[{key:'comment',label:'コメント生成中',ts:now-60}]:[],
     work:{active:['work','long','work-two-line'].includes(kind),ts:now-240,
       title:kind==='work-two-line'?'復旧方針とコメント応答の状態を確認しています。'.repeat(8):'復旧方針の確認中',
-      body:kind==='work-two-line'?'状態を確認し、復旧方針とコメント応答の経過を記録しています。'.repeat(10):
+      body:kind==='work-two-line'?'status-check-and-repair-progress-'.repeat(5):
         kind==='long'?'状態確認が長引いた場合にも、通知の説明文と経過時間をゲーム領域へ重ねずに表示します。':'レイド応答の状態を確認しています'}}};
 }
 
