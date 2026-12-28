@@ -464,6 +464,24 @@ def _chapter_two_balmung_inventory(mem, order, inventory):
     return []  # the following observation selects and verifies the actual kit
 
 
+def _card_scan_bottom_proof(inventory):
+    """How this panel proves the monthly sweep reached the card-list bottom.
+
+    A measured missing ▼ is direct proof. A visible row with the catalogue's
+    largest card ID is proof even when the arrow pixels cannot be read: the
+    ID-sorted list has no row after it.
+    """
+    if inventory.get('more_below') is True:
+        return None
+    if inventory.get('more_below') is False:
+        return 'bottom_arrow'
+    ids = [CARD_IDS.get(row.get('card')) for row in inventory.get('rows') or ()]
+    if (ids and None not in ids and ids == sorted(ids)
+            and max(ids) == max(CARD_IDS.values())):
+        return 'catalogue_bottom'
+    return None
+
+
 def _rare_card_inventory(screen, mem, order, inventory):
     """Discover event stock before picking; freeze a positive, measured kit.
 
@@ -541,8 +559,21 @@ def _rare_card_inventory(screen, mem, order, inventory):
         return None
     rows = [r['card'] for r in inventory['rows']]
     at_bottom = inventory['selected_y'] == inventory['rows'][-1]['y']
-    if (len(rows) < 4 or scan['presses'] >= RARE_SCAN_LIMIT
-            or (at_bottom and scan['rows'] == rows and scan.get('was_bottom'))):
+    bottom_proof = _card_scan_bottom_proof(inventory)
+    if bottom_proof and scan['presses'] == 0 and inventory.get('more_above') is not False:
+        # A first panel that may be a lower window is not a whole-month sweep yet.
+        bottom_proof = None
+    scan_started_from_top = scan['presses'] > 0 or inventory.get('more_above') is False
+    scan_end = None
+    if len(rows) < 4 and scan_started_from_top:
+        scan_end = 'short_window'
+    elif scan['presses'] >= RARE_SCAN_LIMIT:
+        scan_end = 'scan_limit'
+    elif bottom_proof:
+        scan_end = bottom_proof
+    elif at_bottom and scan['rows'] == rows and scan.get('was_bottom'):
+        scan_end = 'bottom_repeat'
+    if scan_end is not None:
         mem[scan_field] = scan_key
         if scan['presses']:
             first = min(rewind_steps, scan['presses']) if rta_chart.enabled() else 1
@@ -551,8 +582,9 @@ def _rare_card_inventory(screen, mem, order, inventory):
                 mem.pop('rare_scan', None)
             _clear_deploy_holds(mem, order)
             _record(mem, 'sortie_input', **_deploy_context(order, mem),
-                    screen='card_select', observed_metric={'rare_scan': 'rewind', 'remaining': scan['rewind']},
-                    reason='レア札探索の末尾または上限に達したため選択カーソルを戻す')
+                    screen='card_select', observed_metric={'rare_scan': 'rewind', 'remaining': scan['rewind'],
+                                                           'end': scan_end},
+                    reason='レア札探索の終了条件に達したため選択カーソルを戻す')
             return [pad('up') for _ in range(first)]
         mem.pop('rare_scan', None)
         return None

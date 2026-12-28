@@ -14,10 +14,11 @@ from docich.hanjuku_speedrun.hanjuku.state.regions import plan as _plan_region
 RARE = 'キャトルミュー'
 
 
-def inventory(names, selected=55, remaining=3):
+def inventory(names, selected=55, remaining=3, more_above=None, more_below=None):
     return {'rows': [{'card': name, 'stock': stock, 'y': 55 + 16*i}
                      for i, (name, stock) in enumerate(names)],
-            'selected_y': selected, 'remaining': remaining}
+            'selected_y': selected, 'remaining': remaining,
+            'more_above': more_above, 'more_below': more_below}
 
 
 def memory(boss=False, confirmed=True):
@@ -111,6 +112,105 @@ def test_hidden_rare_row_becomes_usable_during_inventory_sweep(month):
         ('イッテツーン',3),('ブラッキー',2),('ノリウツール',1),('クースカン',1)]))) >= 1
     assert policy._rare_card_inventory(None,mem,order,inventory([(RARE,5)])) == []
     assert mem['rare_card_kit'][order['step']] == [RARE]
+
+
+def test_rare_sweep_stops_when_the_catalogue_bottom_row_is_visible(monkeypatch):
+    """The largest card ID proves the list bottom even when ▼ cannot be read.
+
+    Live g1906 (2026-12-28 21:02): リューキーシ/ドデカヘー/マグネガキン/
+    ファバード(31) was already the bottom row, yet the sweep sent four more
+    downs and then rewound those phantom presses.
+    """
+    monkeypatch.setenv('DOCICH_HANJUKU_RTA_CHART', '1')
+    order, mem = memory(); mem.pop('rare_card_kit')
+    first = inventory([('イッテツーン', 3), ('ブラッキー', 2),
+                       ('ノリウツール', 1), ('クースカン', 1)])
+    first_out = policy._rare_card_inventory(None, mem, order, first)
+    assert first_out and all(a == policy.pad('down') for a in first_out)
+    assert len(first_out) == 4
+    bottom = inventory([('リューキーシ', 6), ('ドデカヘー', 1),
+                        ('マグネガキン', 11), ('ファバード', 20)])
+    out = policy._rare_card_inventory(None, mem, order, bottom)
+    assert out and all(a == policy.pad('up') for a in out)
+    assert len(out) == 4
+    assert mem['_records'][-1]['observed_metric']['end'] == 'catalogue_bottom'
+    assert mem['rare_scan_month'] == mem['month']
+    assert not mem.get('rare_scan')
+
+
+def test_cattlemyu_gap_alone_does_not_close_the_monthly_inventory_sweep(monkeypatch):
+    """ID 29 can still hide the purchasable boss cards ハリケーン(30)/ファバード(31)."""
+    monkeypatch.setenv('DOCICH_HANJUKU_RTA_CHART', '1')
+    order, mem = memory(); mem.pop('rare_card_kit')
+    first = inventory([('イッテツーン', 3), ('ブラッキー', 2),
+                       ('ノリウツール', 1), ('クースカン', 1)])
+    assert policy._rare_card_inventory(None, mem, order, first)
+    gap_not_bottom = inventory([('リューキーシ', 6), ('ドデカヘー', 1),
+                                ('マグネガキン', 11), ('ビッグウェイブ', 20)])
+    out = policy._rare_card_inventory(None, mem, order, gap_not_bottom)
+    assert out and all(a == policy.pad('down') for a in out)
+    assert 'rare_scan_month' not in mem
+
+
+def test_bottom_arrow_alone_closes_the_sweep_without_catalogue_bottom(monkeypatch):
+    monkeypatch.setenv('DOCICH_HANJUKU_RTA_CHART', '1')
+    order, mem = memory(); mem.pop('rare_card_kit')
+    first = inventory([('イッテツーン', 3), ('ブラッキー', 2),
+                       ('ノリウツール', 1), ('クースカン', 1)])
+    assert policy._rare_card_inventory(None, mem, order, first)
+    bottom = inventory([('リューキーシ', 6), ('ドデカヘー', 1),
+                        ('マグネガキン', 11), ('ビッグウェイブ', 20)],
+                       more_above=True, more_below=False)
+    out = policy._rare_card_inventory(None, mem, order, bottom)
+    assert out and all(a == policy.pad('up') for a in out)
+    assert mem['_records'][-1]['observed_metric']['end'] == 'bottom_arrow'
+
+
+def test_catalogue_bottom_row_does_not_override_a_measured_below_arrow(monkeypatch):
+    monkeypatch.setenv('DOCICH_HANJUKU_RTA_CHART', '1')
+    order, mem = memory(); mem.pop('rare_card_kit')
+    first = inventory([('イッテツーン', 3), ('ブラッキー', 2),
+                       ('ノリウツール', 1), ('クースカン', 1)])
+    assert policy._rare_card_inventory(None, mem, order, first)
+    not_bottom = inventory([('リューキーシ', 6), ('ドデカヘー', 1),
+                            ('マグネガキン', 11), ('ファバード', 20)],
+                           more_above=True, more_below=True)
+    out = policy._rare_card_inventory(None, mem, order, not_bottom)
+    assert out and all(a == policy.pad('down') for a in out)
+    assert 'rare_scan_month' not in mem
+
+
+def test_measured_complete_window_can_close_rare_sweep_before_any_scroll():
+    order, mem = memory(); mem.pop('rare_card_kit')
+    complete = inventory([('リューキーシ', 6), ('ドデカヘー', 1),
+                          ('マグネガキン', 11), ('ビッグウェイブ', 20)],
+                         more_above=False, more_below=False)
+    assert policy._rare_card_inventory(None, mem, order, complete) is None
+    assert mem['rare_scan_month'] == mem['month']
+    assert not mem.get('rare_scan')
+
+
+def test_short_lower_window_does_not_close_before_any_scroll(monkeypatch):
+    monkeypatch.setenv('DOCICH_HANJUKU_RTA_CHART', '1')
+    order, mem = memory(); mem.pop('rare_card_kit')
+    short = inventory([('リューキーシ', 6), ('ドデカヘー', 1), ('マグネガキン', 11)],
+                      more_above=True, more_below=False)
+    out = policy._rare_card_inventory(None, mem, order, short)
+    assert out and all(a == policy.pad('down') for a in out)
+    assert 'rare_scan_month' not in mem
+
+
+def test_catalogue_bottom_waits_for_a_scroll_when_the_top_is_unmeasured(monkeypatch):
+    monkeypatch.setenv('DOCICH_HANJUKU_RTA_CHART', '1')
+    order, mem = memory(); mem.pop('rare_card_kit')
+    bottom = inventory([('リューキーシ', 6), ('ドデカヘー', 1),
+                        ('マグネガキン', 11), ('ファバード', 20)])
+    out = policy._rare_card_inventory(None, mem, order, bottom)
+    assert out and all(a == policy.pad('down') for a in out)
+    assert 'rare_scan_month' not in mem
+    out = policy._rare_card_inventory(None, mem, order, bottom)
+    assert out and all(a == policy.pad('up') for a in out)
+    assert mem['rare_scan_month'] == mem['month']
 
 
 def test_no_rare_tactic_without_actual_carry_or_after_selected_use():

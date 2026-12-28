@@ -105,7 +105,8 @@ def test_exact_card_selection_is_only_a_plan_and_clears_stale_context():
 def test_unknown_card_name_row_is_read_but_never_selected():
     # g454 10:02: バルムンク (an event card outside CARD_NAMES) made every
     # card_select reading fail and the sortie held forever.
-    screen = measured_card_select(('バルムンク', 'フットバース'), stocks=[1, 2])
+    screen = measured_card_select(('バルムンク', 'フットバース'), stocks=[1, 2],
+                                  more_above=False, more_below=False)
     inventory = policy._measured_card_select(screen)
     assert [row['card'] for row in inventory['rows']] == ['バルムンク', 'フットバース']
     assert inventory['remaining'] == 3
@@ -889,7 +890,8 @@ def test_old_complete_name_synthetic_does_not_confirm_unmeasured_layout():
 
 
 def test_measured_three_row_menu_after_final_footbath_pick_allows_only_valid_exit():
-    screen = measured_card_select(('イッテツーン', 'ダイチスイム', 'ブラッキー'), selected=2, remaining='2')
+    screen = measured_card_select(('イッテツーン', 'ダイチスイム', 'ブラッキー'), selected=2,
+                                  remaining='2', more_above=False, more_below=False)
     screen.hand = (138, 81, 156, 94)  # g328 step 3066 measured hand
     mem = {'chapter': 1, 'active': '1-V2', 'variant': 'chart',
            'orders': {'1-V2': 'pending'}, 'picked': ['フットバース']}

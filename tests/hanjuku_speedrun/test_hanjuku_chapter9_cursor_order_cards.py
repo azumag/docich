@@ -59,11 +59,13 @@ def test_the_enemy_egg_threshold_still_caps_the_kit():
 def test_boss_only_balmung_is_skipped_in_cursor_order():
     mem = _card_memory()
     rows = ('バルムンク', 'フットバース')
-    screen = measured_card_select(rows, selected=0, stocks=[2, 2])
+    screen = measured_card_select(rows, selected=0, stocks=[2, 2],
+                                  more_above=False, more_below=False)
     assert _step(mem, screen) == [policy.pad('down')]
     assert mem['picked'] == []
 
-    screen = measured_card_select(rows, selected=1, stocks=[2, 2])
+    screen = measured_card_select(rows, selected=1, stocks=[2, 2],
+                                  more_above=False, more_below=False)
     assert _step(mem, screen) == [policy.pad('a')]
     assert mem['picked'] == ['フットバース']
 
@@ -72,11 +74,13 @@ def test_unusable_zero_drop_cards_are_skipped_in_cursor_order():
     for card in ('デッドガン', 'ブレイコウ', 'ブラックホール', 'シュプレボイス'):
         mem = _card_memory()
         rows = (card, 'フットバース')
-        screen = measured_card_select(rows, selected=0, stocks=[2, 2])
+        screen = measured_card_select(rows, selected=0, stocks=[2, 2],
+                                  more_above=False, more_below=False)
         assert _step(mem, screen) == [policy.pad('down')], card
         assert mem['picked'] == []
 
-        screen = measured_card_select(rows, selected=1, stocks=[2, 2])
+        screen = measured_card_select(rows, selected=1, stocks=[2, 2],
+                                  more_above=False, more_below=False)
         assert _step(mem, screen) == [policy.pad('a')], card
         assert mem['picked'] == ['フットバース']
 
