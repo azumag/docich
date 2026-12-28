@@ -501,6 +501,28 @@ class OpsCache:
         return self.raw or ""
 
 
+def _broadcast_yield_active(state_file=None):
+    """Mirror of ``lib/broadcast_yield.sh`` ``broadcast_yield_active`` (fail-closed).
+
+    A missing/corrupt/expired state file is inactive, so a broken file never
+    suppresses rendering forever.
+    """
+    import json
+    import math
+    path = state_file or os.environ.get("BROADCAST_YIELD_STATE_FILE") or "tmp/state/broadcast_yield.json"
+    try:
+        with open(path, encoding="utf-8") as fh:
+            state = json.load(fh)
+    except Exception:
+        return False
+    if not isinstance(state, dict) or state.get("active") is not True:
+        return False
+    expires = state.get("expires_at")
+    if type(expires) not in (int, float) or not math.isfinite(expires) or expires <= 0:
+        return False
+    return time.time() <= expires
+
+
 def serve(interval, **kwargs) -> None:
     """Render every ``interval`` seconds until the supervisor is gone.
 
@@ -529,7 +551,11 @@ def serve(interval, **kwargs) -> None:
         if os.getppid() != parent:
             return
         try:
-            render(ops_raw=ops.get(time.monotonic(), show_status_once), **kwargs)
+            # docich#8736 item8: broadcast yield 中は描画と show_status 実行を
+            # スキップするがループは維持する (render_once と同じ抑止を watch
+            # 常駐側にもそろえる。yield 解除で自動復帰する)。
+            if not _broadcast_yield_active():
+                render(ops_raw=ops.get(time.monotonic(), show_status_once), **kwargs)
         except Exception:
             pass
         time.sleep(interval)
