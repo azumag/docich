@@ -1,6 +1,6 @@
 # ADR: soviet_now をソ連ゲーム専用に縮小し、配信共通基盤を docich に移す
 
-- 状態: **段階的移行を継続中**（2026-12-05 更新）。第1段階（表示テンプレート）は本番適用済み。第2段階は docich 側実装（`soren_corner_stats` / `soren_corner_text` / `broadcast_dashboard_cards` / `broadcast_event_overlay`）と soviet_now 側の `DOCICH_ROOT` 優先動的読込が**コード上は委譲済み**だが、本番実測・旧ローカル実装撤去は未了。第3段階の shared overlay service は本番移行済み（旧実装撤去も `soviet_now#991` で完了）。第4段階の音声・ラジオ・コメントは未移行。`#826` prepass バイパスは外部ゲームコーナー汎用・既定 ON で適用済み。台帳外だった podcast / radio-archive / title-day / 非ゲーム worker 群も移行対象として台帳へ追記済み。**最終形は soviet_now をソ連ゲーム専用にし、他ゲームの表示・配信共通コード・旧互換経路を残さない完全分離**とする（台帳: `docs/operations/common-migration-ledger.md`）。
+- 状態: **段階的移行を継続中**（2026-12-28 更新）。第1段階（表示テンプレート）は本番適用済み。第2段階は主要な表示データ整形・overlay renderer/workerがdocich正本へ移り、direct live pathの個別観測と残るfallback整理が継続中。第3段階の shared overlay service は本番移行済み（旧実装撤去も `soviet_now#991` で完了）。第4段階の音声・ラジオ・コメント・BGMはdocich委譲またはowner切替の本番実測済み。ADR 0007 段階 F/G（旧 `direct_stream` / OBS 残骸撤去）は `soviet_now#1074` で完了。`#826` prepass バイパスは外部ゲームコーナー汎用・既定 ON で適用済み。radio-archive / title-day はimplementation委譲済みで unit/runtime config が残り、podcast / 非ゲーム worker 群は未移行。**最終形は soviet_now をソ連ゲーム専用にし、他ゲームの表示・配信共通コード・旧互換経路を残さない完全分離**とする（台帳: `docs/operations/common-migration-ledger.md`）。
 - 所有者: 共通配信・音声・オーバーレイ・ゲーム切替・半熟英雄などは **docich**。ソ連ゲームの盤面、ルール、戦略、ゲーム固有の入力と評価のみ **soviet_now**。
 - 原則: データ・契約の変更は生存するゲームと共通FFmpeg／音声を止めず、互換経路と回帰テストを伴う。独立の運用系に二重の「正典」を残さない。
 
@@ -11,7 +11,7 @@
 | soviet_now | `soviet_local.mjs` の Unity WebGL入出力、`strategy.py` / `strategy_runner.py`、`analyze_board.py`、`soren_loop.sh`、`soren91/`、ソ連ゲーム専用観測／戦略 | 保持。ただし混在する配信部分を切り出す |
 | docich | `overlays/direct_broadcast_overlay.html`（配信レール、半熟英雄速報／チャート） | **本PRで正典コピーを追加**。次のSoren互換PRでdocich版を優先して参照 |
 | docich | `lib/direct_overlay.mjs`、`lib/direct_broadcast_overlay.mjs`、`lib/shared_overlay.mjs`、`shared_overlay.mjs`、`generate_*_overlay.*`、`overlay_notify.sh` | ゲーム固有stateを入力契約に分離してから移管 |
-| docich | `lib/direct_stream.py`、`direct_stream.sh`、`start_shared_overlay_service.sh`、配信用 `deploy/`、OBS/TwiCa/RTMPS、監視と復旧 | 既存のdocich配信サービスへ統合。稼働中のencoderとserviceの所有権を一度に変更しない |
+| docich | encoder、shared overlay、配信用 `deploy/`、TwiCa/RTMPS、監視と復旧（旧 `lib/direct_stream.py` / `direct_stream.sh` / OBS integration は撤去済み） | 既存のdocich配信サービスへ統合済みで、encoder所有権は `docich-stream.service` へ切替済み。現行必須の nginx-rtmp relay は残置 |
 | docich | `broadcast/`、`workers/radio_worker.sh`、`say_enqueue.sh`、VOICEVOX/TTS、コメント・YouTube/Twitch連携、汎用リレー／通知 | producer/consumerの契約・フェンス・queue・永続化先を照合し段階的移管 |
 | docich | 半熟英雄、NetHack、その他ゲーム固有の配信表示／制御 | ソ連ゲームrepoには追加しない |
 | docich | podcast（`deploy/podcast/`）、radio-archive、title-day、非ゲーム常駐 worker（chat/youtube/kick/audio/radio/prediction/poll/goal/stream_noon_audit 等） | ソ連ゲーム固有ではない配信共通要素。soviet_now に残存するが最終形では docich へ移管（台帳 §3・§8） |
@@ -31,7 +31,7 @@
 - 第2段階の委譲経路がコード上存在する: `status_dashboard.py` → `lib/docich_corner_text_loader.py`、`lib/overlay_dashboard_cards.py`、`lib/docich_broadcast_state_loader.mjs` が `DOCICH_ROOT` 優先で docich モジュールを動的読込（失敗時はローカル実装へ fail-open）。docich 側の正典は `src/docich/soren_corner_stats.py` / `soren_corner_text.py` / `broadcast_dashboard_cards.py` / `broadcast_event_overlay.py`。
 - `#826` prepass バイパスは外部ゲームコーナー汎用・既定 ON（soviet_now `aec128f34` / `64fe311e1`）。
 - soviet_now には非ゲーム要素（`deploy/podcast/`、`deploy/radio-archive/`、`deploy/title-day/`、非ゲーム worker 群）が残存し、最終形では docich へ移す対象として台帳に記録した。
-- ADR 0007 段階 F（旧 `direct_stream` 撤去）・段階 G（OBS 撤去）は未適用で、対象ファイルは soviet_now に残存。
+- ADR 0007 段階 F（旧 `direct_stream` 撤去）・段階 G（OBS 撤去）は `soviet_now#1074` で撤去済み（2026-12-20）。`install_direct_stream_relay.sh` / `deploy/soren-rtmp/` は現行必須インフラの nginx-rtmp relay 正本として残置。
 
 VM 実測（shared overlay service は 2026-12-05 01:13 JST 実測、その他は最終実測 2026-11-09 18:00 JST、再実測待ち）:
 
@@ -44,7 +44,7 @@ VM 実測（shared overlay service は 2026-12-05 01:13 JST 実測、その他�
   - X11 `:99`: Shared overlay window `0x1400004`（PID `3957755`）、ゲーム窓 `docich-present-g1502-4fed04bc` は `0x2000008`（PID `3692698`）のまま。
   - PID 不変: encoder `docich-stream.service` (`3602539`)、Xvfb (`1095463`)、RTMP relay (`349239`)、`audio_worker` (`2368909`, `2369806`)、ゲーム関連 (`3692314`, `3692370`, `3692402`, `3692698`, `3697696`)。
   - 残件: 旧 unit の `disable` + `reset-failed` 整理は follow-up。旧実装のリポジトリ側撤去（PR 8）は `soviet_now#991`（2026-12-06）で完了済み。
-- 音声・ラジオ・コメント・BGM: `soren-runtime.service` 配下の soviet_now コード。未移行。
+- 音声・ラジオ・コメント: docich委譲への切替を本番実測済み。BGM: `docich-bgm.service` owner切替を本番実測済み。細かい留保と長期観測は台帳 §6 を正本とする。
 - 半熟の表示データ整形: 本番で docich 版が実際に使われているかは VM 実測待ち（コード上は委譲経路あり）。
 
 ## 暫定互換と完了条件

@@ -1,10 +1,10 @@
 # ADR 0007: 直接配信エンコーダーの単一所有者を docich にする
 
-- 状態: **方針確定（2026-11-07）。段階 A〜D、D2、unit の配置ツールは実装・マージ済み。段階 E（本番切替）は 2026-11-07 14:10–14:11 JST に適用済み**（実測は §5「適用記録」）。段階 F（旧 Soren 実装の撤去）と段階 G（OBS 関連の撤去）は未適用。
+- 状態: **適用完了（2026-12-28 更新）。段階 A〜D、D2、unit の配置ツールは実装・マージ済み。段階 E（本番切替）は 2026-11-07 14:10–14:11 JST に適用済み**（実測は §5「適用記録」）。段階 F（旧 Soren 実装の撤去）と段階 G（OBS 関連の撤去）は `soviet_now#1074` で撤去済み（2026-12-20）。
 - 関連: ADR 0006（リポジトリ境界）、docich #3621 / #3625 / #3633 / #3635 / #3638 / #3640 / #3642
 - 方針: 二重 encoder を絶対に起こさない。稼働中の配信を止める手順は、利用者の明示承認と作業窓なしに実行しない。
 
-## 1. 現行構成（リポジトリのコードで確認した事実）
+## 1. 移行前構成（段階 E 以前の記録）
 
 ```
 systemd: soren-runtime.service   (User=ubuntu, WorkingDirectory=/home/ubuntu/soren,
@@ -41,7 +41,7 @@ systemd: soren-runtime.service   ← worker "direct_stream" を登録しない�
 ```
 
 - Soren はゲーム固有処理だけを持つ。encoder を起動・再起動・停止しない。
-- `lib/direct_stream.py` は互換期間のみ薄い委譲アダプターとして残し、docich が不正・未配備なら **起動しない（fail-closed）**。二重 encoder を許すフォールバックは作らない。
+- `lib/direct_stream.py` / `direct_stream.sh` / OBS integration は段階 F/G で撤去済み。二重 encoder を許すフォールバックは残さない。
 
 ## 3. 所有権の切替規則（二重起動を作らない仕組み）
 
@@ -60,8 +60,8 @@ systemd: soren-runtime.service   ← worker "direct_stream" を登録しない�
 | D（完了、docich #3654、soviet_now #816） | `docich-stream.service`（配置のみ、`.env` は shell 方式のラッパー経由）、`DOCICH_STREAM_OWNER`（既定 `soren`）、Pulse 前提確認。`start_all.sh` と `direct_stream.py run` が `owner=docich` で何も起動しない | なし（owner 既定 `soren`＝現状維持） | CI + 静的検証 + Linux コンテナ |
 | D2（完了、docich #3668/#3670/#3671/#3669、soviet_now #817） | 運用ツールの所有者認識（§8）。`stream_identity`（厳密な cmdline 判別）、docich 用一時停止マーカー、unit を `Restart=always`（sudo なしの停止/開始）、WebUI、`ops/vm_actions`、正午監査 | なし（旧 owner のままなら挙動不変を契約テストで固定） | CI + 実プロセステスト + Linux コンテナ |
 | E（適用済み 2026-11-07 14:11 JST） | **本番切替**（本書 §5）。 | 適用時に短い中断が発生（実測は §5 末尾）。 | 適用済み。ロールバック手順は §5 |
-| F | 旧 Soren 実装の撤去 | なし | E 後の実配信確認 |
-| G | OBS 関連の撤去（`obs_*.sh`、backend `obs` 分岐、`obs.service` drop-in、`obs_capture_watchdog`） | なし（OBS が使われていないことを E で確認済みの場合） | 撤去前に参照箇所の網羅検索 |
+| F（完了） | 旧 Soren 実装の撤去 | なし | `soviet_now#1074` で撤去済み（2026-12-20） |
+| G（完了） | OBS 関連の撤去（`obs_*.sh`、backend `obs` 分岐、`obs.service` drop-in、`obs_capture_watchdog`） | なし | `soviet_now#1074` で撤去済み（2026-12-20） |
 
 A〜D は本番を触らずに進められる。E は §5 の承認なしに実行しない。
 
@@ -105,7 +105,7 @@ A〜D は本番を触らずに進められる。E は §5 の承認なしに実�
 - `docich-stream.service` は active（2026-11-07 14:11:02 JST 起動）。`.env` の `DOCICH_STREAM_OWNER=docich`、backend は `ffmpeg`。
 - FFmpeg と `docich.twica_encoder` は `docich-stream.service` の cgroup 内で動作している。旧 `lib/direct_stream.py run` の runner プロセスは無い。
 - `bin/docich-stream-install --status` の読取結果: `unit.installed=true` / `matches_source=true` / `enabled=enabled` / `active=active`、`lock_dir=ready`、`pulse.server_answers=true` かつ `soren_null_sink=true`、`markers.legacy_paused=true`、`markers.docich_paused=false`。
-- 未適用: 段階 F（旧 Soren 実装の撤去）、段階 G（OBS 関連の撤去）。
+- 当時未適用だった段階 F（旧 Soren 実装の撤去）と段階 G（OBS 関連の撤去）は、後に `soviet_now#1074` で撤去済み（2026-12-20）。
 - 運用上の注意: 同日時点で `docich-stream.service` を含む複数 unit が systemd 上 "changed on disk"（daemon-reload 未実施）と表示された。unit の配置・再起動を行う作業では、daemon-reload の扱いを先に決める。
 
 ## 6. 決定事項と残る確認事項
