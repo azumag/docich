@@ -1,7 +1,7 @@
 /** Site-independent, visible-information-only Tsuitate move selection. */
 // Keep src/docich/tsuitate_brain_changelog.json contiguous: the broadcast
 // corner speaks only complete reviewed version-to-version strategy summaries.
-export const BRAIN_VERSION = "tsuitate-brain-v48";
+export const BRAIN_VERSION = "tsuitate-brain-v49";
 const ROLES = new Set(["P", "L", "N", "S", "G", "B", "R", "K", "+P", "+L", "+N", "+S", "+B", "+R"]);
 const HAND_ROLES = ["P", "L", "N", "S", "G", "B", "R"];
 const HAND_LIMITS = { P: 18, L: 4, N: 4, S: 4, G: 4, B: 2, R: 2 };
@@ -72,7 +72,7 @@ const FINAL_FALLBACK_COVERAGE_RESCUE_MARGIN = 0.4;
 const FINAL_FALLBACK_COVERAGE_RESCUE_EXPOSURE_SLACK = 12;
 const FINAL_FALLBACK_COVERAGE_RESCUE_MIN_EXPOSURE = 25;
 const DROP_HOME_RANK_WEIGHT = 0.30;
-const DROP_EVIDENCE_NEIGHBOR_AGE_LIMIT = 2;
+const DROP_EVIDENCE_NEIGHBOR_AGE_LIMIT = 3;
 const DROP_EVIDENCE_NEIGHBOR_WEIGHT = 1;
 const VACATED_KING_RAY_HIDDEN_TAIL_LIMIT = 3;
 const VACATED_KING_RAY_LATE_ATTEMPT_BUDGET = 2;
@@ -108,7 +108,7 @@ export const LINEAR_PROFILE = Object.freeze({
     advance: 1.2, centrality: 0.25, promotion: 1.4, drop: 0.25,
     kingMove: -0.35, distance: 0.1, repeat: -1.5,
   }),
-  exploration: 0.02,
+  exploration: 0,
 });
 
 function record(value) {
@@ -1098,7 +1098,8 @@ export function chooseMove(rawObservation, { profile = LINEAR_PROFILE, seed = ""
         candidate,
         exposure: kingPiece ? escapeExposure(observation, kingPiece.square, candidate.usi.slice(2, 4)) : 0,
         hypothesisRisk: candidate.coverage.uncovered ?? 1,
-        evidenceCapture: (kingEvidenceAge.get(candidate.usi.slice(2, 4)) ?? Infinity) <= KING_EVIDENCE_AGE_LIMIT ? 1 : 0,
+        evidenceCapture: ((kingEvidenceAge.get(candidate.usi.slice(2, 4)) ?? Infinity) <= KING_EVIDENCE_AGE_LIMIT
+        || (observation.attemptBudget === 1 && (kingEvidenceAge.get(candidate.usi.slice(2, 4)) ?? -1) >= 5)) ? 1 : 0,
       }));
       const minimumCombinedRisk = Math.min(...fallbackRisk.map((entry) =>
         entry.exposure + KING_ESCAPE_HYPOTHESIS_RISK_WEIGHT * entry.hypothesisRisk));
