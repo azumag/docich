@@ -234,7 +234,7 @@ class AssessTests(unittest.TestCase):
             pending_corner="geography-world", pending_phase="dispatched", pending_age_sec=42,
             last_result_corner="trpg-corner", last_result_status="completed", last_result_age_sec=77,
             next_corner="geography-world", next_corner_due_in_sec=120,
-            next_corner_updated_age_sec=20)
+            next_corner_updated_age_sec=20, toire_go_eligible=True)
         snapshot = health.assess(document)["snapshot"]
         self.assertEqual(snapshot, {
             "active_game": "geography-world-view",
@@ -247,6 +247,7 @@ class AssessTests(unittest.TestCase):
             "rotation_status": "running",
             "rotation_reason": "none",
             "rotation_excluded": "none",
+            "rotation_toire_go_eligible": "yes",
             "busy_states": "new_corner:active/-1s",
             "queued_manual": "absent",
             "manual_pending": "absent",
@@ -297,6 +298,14 @@ class AssessTests(unittest.TestCase):
         self.assertEqual(snapshot["trpg_state_status"], "absent")
         self.assertEqual(snapshot["trpg_state_end_reason"], "none")
         self.assertNotIn("hanjuku_mirror", snapshot)
+
+    def test_snapshot_projects_toire_go_eligibility_as_fixed_yes_no(self):
+        cases = ((True, "yes"), (False, "no"), ("free-text", "unknown"))
+        for value, expected in cases:
+            with self.subTest(value=value):
+                document = base_document(rotation={"toire_go_eligible": value})
+                snapshot = health.assess(document)["snapshot"]
+                self.assertEqual(snapshot["rotation_toire_go_eligible"], expected)
 
     def test_snapshot_projects_rotation_excluded_fixed_reasons_without_unsafe_ids(self):
         document = base_document(rotation={"excluded": {
@@ -1619,6 +1628,7 @@ class RunTests(unittest.TestCase):
         snapshot = next(line for line in logs if line.startswith("corner health snapshot: "))
         self.assertIn("last_result=none/unknown", snapshot)
         self.assertIn("rotation_excluded=none", snapshot)
+        self.assertIn("toire_go_eligible=unknown", snapshot)
         self.assertIn("trpg_last=none/none", snapshot)
         self.assertIn("trpg_ledger=unknown/unknown/-1", snapshot)
         self.assertIn("trpg_state=absent/none", snapshot)

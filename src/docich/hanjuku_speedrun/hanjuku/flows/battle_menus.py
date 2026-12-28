@@ -2838,6 +2838,28 @@ def _summon_card_open_counts(cur):
     return counts if isinstance(counts, dict) else {}
 
 
+def _summon_void_card(card):
+    """敵召喚後に開く価値を失う札 (docich#8641, owner 2026-12-29)。
+
+    敵将軍は卵を1つしか持てず、召喚でその卵は消費済みになる。卵落としは
+    不可能で、将軍も舞台を降りるため general_damage の対象はいない。
+    召喚獣戦で舞台にいるのはモンスターなので monster_damage だけが効くが、
+    16 未満の札は削りきるのに十数ターンを要し実質無意味 (ミックミー 7 は
+    HP192 の召喚獣に 27 発必要)。回復効果を持つ札はダメージに依らず価値が
+    あるため残す。高ダメージ札や仕留め札は既存の致死優先ロジックが別途
+    先頭へ挿すため、このフィルタで仕留めが潰れることはない。
+    """
+    entry = reference.CARDS.get(card) or {}
+    if (entry.get('monster_damage') or 0) >= 16:
+        return False
+    # 追加効果を持つ札 (混乱・回復等) はダメージが低くても召喚獣へ効きうるため残す。
+    # 効果空欄で低ダメージの札は、卵落とし/対将軍ダメージだけが目的だった札
+    # (ミックミー 7・ころぼぐんだん 1) で、召喚後はその両方が消えている。
+    if (entry.get('effect') or '').strip():
+        return False
+    return True
+
+
 def _summon_card_open_candidates(cur, cards):
     """Cards whose bounded summon-menu open attempts are not exhausted.
 
@@ -3491,6 +3513,13 @@ def battle_menu_step(screen: Screen, mem):
         # card is worth opening even without a rare tactic. Leaving it unopened
         # while attacking melee is the card_miss signal the audit files.
         carried = lethal or (_carried_card_left(mem, cur) if rare is None else None)
+        # docich#8641 (owner 2026-12-29): 敵召喚で卵は消費済み・将軍は退場している。
+        # 卵落とし/対将軍用途の札 (ミックミー等、monster_damage 16 未満) を開き直しても
+        # 無意味で、資源使い切り doctrine (#5600) の対象は「使える札」に限る。
+        # lethal (仕留め札) と rare (明示戦術) はこの判定を通さない。
+        if (carried and not lethal and cur.get('egg_battle')
+                and _summon_void_card(carried)):
+            carried = None
         move = _battle_menu_move(screen, mem, 'きりふだ') if (rare or carried) else None
         if move == []:
             return []  # an identical frame is still not the card row
@@ -6671,6 +6700,11 @@ def egg_battle_step(screen: Screen, mem):
                         reason='退却禁止のため切り札一覧の再オープンが空転する。札は使えないものとして攻撃へ切り替える')
         cards_left = _summon_card_open_candidates(
             battle, _carried_cards_with_reconcile(mem, battle))
+        # docich#8641: 敵召喚で卵は消費済み・将軍は退場しているため、卵落とし用途や
+        # 対将軍ダメージ用途の札 (ミックミー等) は開き直しても無意味。resume 対象が
+        # ここで落ちれば下の reconcile 判定が summon_card_resume を掃除し、
+        # 窓が閉じた後にメニュー操作だけが続く空転を止める。
+        cards_left = [card for card in cards_left if not _summon_void_card(card)]
         finishing = _boss_finishing_cards(mem, battle)
         cards_left = (cards_before_egg
                       or [*finishing, *(card for card in cards_left if card not in finishing)])
