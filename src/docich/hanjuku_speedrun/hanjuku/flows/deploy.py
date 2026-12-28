@@ -471,10 +471,13 @@ def _card_scan_bottom_proof(inventory):
     largest card ID is proof even when the arrow pixels cannot be read: the
     ID-sorted list has no row after it.
     """
+    if inventory.get('more_below') is True:
+        return None
     if inventory.get('more_below') is False:
         return 'bottom_arrow'
     ids = [CARD_IDS.get(row.get('card')) for row in inventory.get('rows') or ()]
-    if ids and None not in ids and max(ids) == max(CARD_IDS.values()):
+    if (ids and None not in ids and ids == sorted(ids)
+            and max(ids) == max(CARD_IDS.values())):
         return 'catalogue_bottom'
     return None
 
