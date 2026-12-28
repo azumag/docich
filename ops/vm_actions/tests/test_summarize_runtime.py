@@ -90,6 +90,8 @@ class RuntimeSummaryTests(unittest.TestCase):
             "ai": {
                 "recent_events": [
                     {"event": "fail", "component": "RADIO:main", "rc": "0", "error_preview": "validator_radio_parse_failed"},
+                    {"event": "fail", "component": "RADIO:main", "rc": "0", "error_preview": "validator_radio_parse_missing_onair_marker"},
+                    {"event": "fail", "component": "RADIO:main", "rc": "0", "error_preview": "validator_radio_parse_missing_summary_marker"},
                     {"event": "fail", "component": "RADIO:main", "rc": "0", "error_preview": "validator_radio_invalid_talk"},
                     {"event": "fail", "component": "COMMENT", "rc": "0", "error_preview": "validator_invalid_comment_talk"},
                     {"event": "fail", "component": "RADIO:main", "rc": "0", "error_preview": "invalid output rejected by validator"},
@@ -101,8 +103,10 @@ class RuntimeSummaryTests(unittest.TestCase):
             "improvement": {},
         }
         _severity, summary = self.mod.summarize(data)
-        self.assertIn("ai_recent_validator_detail_sampled=5", summary)
+        self.assertIn("ai_recent_validator_detail_sampled=7", summary)
         self.assertIn("ai_recent_validator_detail_radio_parse_failed=1", summary)
+        self.assertIn("ai_recent_validator_detail_radio_parse_missing_onair_marker=1", summary)
+        self.assertIn("ai_recent_validator_detail_radio_parse_missing_summary_marker=1", summary)
         self.assertIn("ai_recent_validator_detail_radio_invalid_talk=1", summary)
         self.assertIn("ai_recent_validator_detail_invalid_comment_talk=1", summary)
         self.assertIn("ai_recent_validator_detail_unspecified=1", summary)

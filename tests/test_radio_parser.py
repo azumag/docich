@@ -109,7 +109,7 @@ ON_AIR_SCRIPT_START
 境界なし
 """
         result, body, _, _ = self.run_parser(raw)
-        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.returncode, 25)
         self.assertEqual(body, "")
         self.assertIn("missing ON_AIR_SCRIPT_START", result.stderr)
 
@@ -118,7 +118,7 @@ ON_AIR_SCRIPT_START
 こんばんは。終端境界のない原稿です。
 """
         result, body, _, _ = self.run_parser(raw)
-        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.returncode, 26)
         self.assertEqual(body, "")
         self.assertIn("missing ===SUMMARY===", result.stderr)
 
@@ -166,7 +166,7 @@ printf '%s' '境界のない原稿です。===SUMMARY===要約' | \
   _radio_parse_output_to_files "$work/body" "$work/summary" "$work/selected"
 '''
         result = subprocess.run(["bash", "-c", shell], text=True, capture_output=True)
-        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.returncode, 25)
 
 
 if __name__ == "__main__":

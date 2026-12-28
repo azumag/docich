@@ -75,6 +75,8 @@ KNOWN_FAILURE_DETAILS = frozenset({
     "validator_radio_guard_empty",
     "validator_radio_provider_error_text",
     "validator_radio_parse_failed",
+    "validator_radio_parse_missing_onair_marker",
+    "validator_radio_parse_missing_summary_marker",
     "validator_radio_body_provider_error_text",
     "validator_radio_invalid_talk",
     "validator_rejected",

@@ -481,6 +481,10 @@ printf 'body_provider=%s\n' "$(call_candidate x)"
 _contains_provider_error_text() {{ return 1; }}
 _radio_parse_output_to_files() {{ return 1; }}
 printf 'parse=%s\n' "$(call_candidate x)"
+_radio_parse_output_to_files() {{ return 25; }}
+printf 'parse_onair=%s\n' "$(call_candidate x)"
+_radio_parse_output_to_files() {{ return 26; }}
+printf 'parse_summary=%s\n' "$(call_candidate x)"
 _radio_parse_output_to_files() {{ printf '%s' body-text >"$1"; return 0; }}
 _is_valid_radio_talk() {{ return 1; }}
 printf 'talk=%s\n' "$(call_candidate x)"
@@ -494,5 +498,7 @@ printf 'talk=%s\n' "$(call_candidate x)"
         "provider=21",
         "body_provider=23",
         "parse=22",
+        "parse_onair=25",
+        "parse_summary=26",
         "talk=24",
     ]
