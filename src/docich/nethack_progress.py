@@ -237,10 +237,11 @@ RANGED_TARGET_GLYPHS = frozenset({
     "t", "w", "x", "y", "z", "F",
 })
 
+_ATTACK_VERBS = r"(?:hits|bites|stings|slashes|claws|kicks|butts|strikes|touches|gores|scratches|pierces)"
 _HOSTILE_ATTACK_RE = re.compile(
-    r"\bThe ([A-Za-z][A-Za-z -]*?) "
-    r"(?:hits|bites|stings|slashes|claws|kicks|butts|strikes|touches|gores|scratches|pierces)!"
+    r"\bThe ([A-Za-z][A-Za-z -]*?) " + _ATTACK_VERBS + r"!"
 )
+_INVISIBLE_ATTACK_RE = re.compile(r"\bIt " + _ATTACK_VERBS + r"!")
 _HOSTILE_SPECIES_GLYPHS = {
     "jackal": "d",
     "fox": "d",
@@ -269,6 +270,12 @@ def _hostile_message_glyphs(message: str) -> frozenset[str]:
         glyph = _HOSTILE_SPECIES_GLYPHS.get(species)
         if glyph is not None:
             glyphs.add(glyph)
+    if _INVISIBLE_ATTACK_RE.search(message):
+        # ``I`` is not a species: it is the last known position of an unseen
+        # monster. A capital-It attack message is visible evidence that such a
+        # creature is hostile, so the ordinary bump/throw surfaces may target
+        # the marker even though an unprovoked ``I`` remains unreviewed.
+        glyphs.add("I")
     return frozenset(glyphs)
 
 
@@ -330,14 +337,17 @@ def _boulder_push_direction(
     return None
 
 
-def _adjacent_creature_glyphs(obs: NethackObservation) -> tuple[str, ...]:
+def _adjacent_creature_glyphs(
+    obs: NethackObservation,
+    hostile_glyphs: set[str] | frozenset[str] = frozenset(),
+) -> tuple[str, ...]:
     values: list[str] = []
     if obs.player is None:
         return ()
     for _dx, _dy, key in DIRECTIONS:
         target = move_target(obs, key)
         glyph = _glyph(obs, target) if target is not None else " "
-        if creature_glyph(glyph) and glyph != "I":
+        if creature_glyph(glyph) and (glyph != "I" or glyph in hostile_glyphs):
             values.append(glyph)
     return tuple(values)
 
@@ -416,6 +426,7 @@ def assert_production_safe(
     pending_use: tuple[str, str] | None = None,
     inventory_pending: bool = False,
     pending_throw: tuple[tuple[int, int], int, str] | None = None,
+    hostile_glyphs: set[str] | frozenset[str] = frozenset(),
 ) -> None:
     """Check the observation as well as key shape at the final action boundary.
 
@@ -498,11 +509,13 @@ def assert_production_safe(
         allowed = movement_ready(obs) and visible_safe_step(obs, key, opened_doors)
     elif intent == "bump_creature":
         target = move_target(obs, key)
+        target_glyph = _glyph(obs, target)
         allowed = (
             movement_ready(obs) and target is not None
-            and creature_glyph(_glyph(obs, target))
-            # I is an invisible-monster marker, not a visible creature.
-            and _glyph(obs, target) != "I"
+            and creature_glyph(target_glyph)
+            # I is only a last-known-position marker. Attack evidence for an
+            # unseen creature can make it reviewed; an unprovoked marker cannot.
+            and (target_glyph != "I" or target_glyph in hostile_glyphs)
         )
     elif intent == "rest_turn":
         # Any complete frame may spend one wait turn (owner decision
@@ -925,6 +938,7 @@ class NethackProgressResolver:
             pending_door=self._pending_door,
             opened_doors=getattr(explorer, "opened_doors", frozenset()),
             down_stairs=explorer.memory.down_stairs_at(obs.vitals.dungeon_level),
+            hostile_glyphs=self._hostile_glyphs.get(obs.vitals.dungeon_level or -1, set()),
             pending_use=(
                 (self._use_command, self._use_letter)
                 if self._use_command is not None and self._use_letter is not None
@@ -1529,8 +1543,8 @@ class NethackProgressResolver:
                     "o",
                 )
         if turn_ready(obs):
-            adjacent_glyphs = _adjacent_creature_glyphs(obs)
             hostile_glyphs = self._hostile_glyphs.get(obs.vitals.dungeon_level or -1, set())
+            adjacent_glyphs = _adjacent_creature_glyphs(obs, hostile_glyphs)
             contact = any(
                 glyph not in DOMESTIC_PET_GLYPHS or glyph in hostile_glyphs
                 for glyph in adjacent_glyphs
@@ -1650,8 +1664,8 @@ class NethackProgressResolver:
         if not turn_ready(obs):
             return decision
 
-        adjacent_glyphs = _adjacent_creature_glyphs(obs)
         hostile_glyphs = self._hostile_glyphs.get(obs.vitals.dungeon_level or -1, set())
+        adjacent_glyphs = _adjacent_creature_glyphs(obs, hostile_glyphs)
         contact = any(
             glyph not in DOMESTIC_PET_GLYPHS or glyph in hostile_glyphs
             for glyph in adjacent_glyphs
@@ -1708,7 +1722,7 @@ class NethackProgressResolver:
                 if (
                     (glyph in MELEE_ENGAGE_GLYPHS or glyph in hostile_glyphs)
                     and creature_glyph(glyph)
-                    and glyph != "I"
+                    and (glyph != "I" or glyph in hostile_glyphs)
                     and (obs.player, key) not in explorer.blocked_steps
                 ):
                     return self._action("bump_creature", "engage the adjacent visible creature", key)
@@ -1722,7 +1736,7 @@ class NethackProgressResolver:
         # movement (seek_food/food_acquisition/assess_contact).
         low_hp_creatureless = (
             decision.intent in {"hold_low_hp", "survival_emergency"}
-            and not _adjacent_creature_glyphs(obs)
+            and not _adjacent_creature_glyphs(obs, hostile_glyphs)
             # Hunger overrides the low-HP rest even at critical HP (contract:
             # "Hungry （critical HPとの同時発生も含む）"): resting cannot find
             # food, so the hero keeps moving toward it instead.
@@ -1771,7 +1785,11 @@ class NethackProgressResolver:
             for _dx, _dy, key in DIRECTIONS:
                 target = move_target(obs, key)
                 glyph = _glyph(obs, target)
-                if creature_glyph(glyph) and glyph != "I" and (obs.player, key) not in explorer.blocked_steps:
+                if (
+                    creature_glyph(glyph)
+                    and (glyph != "I" or glyph in hostile_glyphs)
+                    and (obs.player, key) not in explorer.blocked_steps
+                ):
                     # Deliberate expansion from P3b: ordinary bump preserves
                     # NetHack's pet/peaceful handling. F+direction or y would
                     # bypass that protection and remain forbidden.
