@@ -272,6 +272,30 @@ class HardCeilingTests(unittest.TestCase):
         self.assertEqual(decoded["corners"]["status"], "output_omitted")
         self.assertEqual(decoded["ab_rejection_streak"], streak)
 
+    def test_ab_experiment_gate_evidence_survives_the_hard_ceiling(self):
+        # improvement_blocked_by_ab_pending is actionable only if the small
+        # fixed-shape experiment ages/counts survive the same corner drop.
+        ab_experiment = {
+            "state_present": True,
+            "state_readable": True,
+            "state_age_sec": 120,
+            "games_recorded": 24,
+            "games_present": True,
+            "games_age_sec": 30,
+            "candidate_pending": False,
+        }
+        payload = production_scale_payload(ab_experiment=ab_experiment)
+        for index in range(400):
+            payload[f"slice_{index:04d}"] = {"p": "x" * 200}
+
+        text = self.module._diagnostics_budget(payload)
+
+        self.assertLessEqual(len(text.encode("utf-8")),
+                             self.module.HARD_JSON_BYTES)
+        decoded = json.loads(text)
+        self.assertEqual(decoded["ab_experiment"], ab_experiment)
+        self.assertIn("ab_experiment", self.module._HARD_KEEP)
+
     def test_improvement_severity_evidence_survives_the_hard_ceiling(self):
         # The improvement severity triggers are hard-kept. Their small fixed-shape
         # explanation must survive with them; otherwise a WARN can say

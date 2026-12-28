@@ -4203,10 +4203,10 @@ class CollectorContractTests(CollectorFixture):
         # ~300MB telemetry input. It is not the gateway cap itself (65,536 per
         # #2537): the fixed attribution sections (storage breakdown version 2
         # adds the #2583 roots) sit below it with a wide margin. The hard-kept
-        # retention health and improvement severity evidence contracts
-        # intentionally survive this reduction, so the bound includes their
-        # fixed bytes as well.
-        self.assertLessEqual(len(proc.stdout.encode()), 43264)
+        # retention health, improvement severity evidence and A/B gate
+        # freshness contracts intentionally survive this reduction, so the
+        # bound includes their fixed bytes as well.
+        self.assertLessEqual(len(proc.stdout.encode()), 43520)
         data = json.loads(proc.stdout)
         self.assertLessEqual(len(data["ai"]["recent_events"]), 20)
         # The scanned tail is real telemetry, not the sparse hole.
@@ -4547,6 +4547,35 @@ class ProgramCornerStateTests(CollectorFixture):
         self.assertEqual(audio["quiet"], True)
         self.assertEqual(audio["reason"], "unreadable")
 
+    def test_ab_experiment_projection_is_small_fixed_shape(self):
+        module = load_collector()
+        projection = module._ab_experiment_projection({
+            "ab": {
+                "state_present": True,
+                "state_readable": True,
+                "pattern": "ABBA",
+                "started_at": "2026-12-29T00:00:00Z",
+                "state_age_sec": 120,
+                "games_recorded": 24,
+                "games_present": True,
+                "games_age_sec": 30,
+                "last_arm": "B",
+                "candidate_pending": False,
+            }
+        })
+        self.assertEqual(projection, {
+            "state_present": True,
+            "state_readable": True,
+            "state_age_sec": 120,
+            "games_recorded": 24,
+            "games_present": True,
+            "games_age_sec": 30,
+            "candidate_pending": False,
+        })
+        self.assertNotIn("pattern", projection)
+        self.assertNotIn("started_at", projection)
+        self.assertNotIn("last_arm", projection)
+
     def test_ab_state_is_reported_without_hashes_or_env(self):
         module = load_collector()
         root = self.soren / "tmp" / "state"
@@ -4578,9 +4607,11 @@ class ProgramCornerStateTests(CollectorFixture):
         result = module._collect_programs(self.soren / "nonexistent-state", self.soren, self.now)
         ab = result["ab"]
         self.assertEqual(ab["state_present"], True)
+        self.assertEqual(ab["state_readable"], True)
         self.assertEqual(ab["pattern"], "ABBA")
         self.assertEqual(ab["games_recorded"], 12)
         self.assertEqual(ab["game_num_start"], 50140)
+        self.assertEqual(ab["games_present"], True)
         self.assertEqual(ab["games_lines"], 2)
         self.assertEqual(ab["games_tainted"], 1)
         self.assertEqual(ab["last_arm"], "B")
