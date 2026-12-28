@@ -26,7 +26,12 @@ _docich_direct_validator_wrapper() {
 	wrapper=$(mktemp "${TMPDIR:-/tmp}/docich_direct_validator_XXXXXXXX") || return 1
 	{
 		printf '%s\n' '#!/usr/bin/env bash'
-		for var in _COMMENT_DOCICH_ROOT _RADIO_DIRECT_DOCICH_ROOT ELOOP_LIB_DIR SOREN_ROOT DOCICH_BIN TMP_STATE_DIR TMP_DEBUG_DIR \
+		# declare -f copies function bodies into a new bash process, but not the
+		# shell variables those bodies close over.  Export the fixed roots needed
+		# by radio/comment validators; otherwise the child looks for parser and
+		# helper files under a wrong root and every structural parse becomes a
+		# generic validation failure.
+		for var in _COMMENT_DOCICH_ROOT _RADIO_DIRECT_DOCICH_ROOT _RADIO_ENGINE_DOCICH_ROOT ELOOP_LIB_DIR SOREN_ROOT DOCICH_BIN TMP_STATE_DIR TMP_DEBUG_DIR \
 			comment_batch_file \
 			COMMENT_SEMANTIC_QUALITY_ENABLED COMMENT_MIN_JP_RATIO RADIO_FACT_CHECK_MIN_CHARS RADIO_FRAMING_LEAD_MAX; do
 			if [ "${!var+x}" = "x" ]; then
