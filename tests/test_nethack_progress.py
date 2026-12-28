@@ -80,6 +80,16 @@ def act_after_noitem_probe(agent, text):
     return keys
 
 
+def test_staircase_down_message_marks_the_current_tile_and_descends():
+    # The hero glyph replaces '>' once stepped on, so terrain memory cannot
+    # learn a staircase discovered by accident from the map alone. NetHack's
+    # floor message is direct visible evidence for the current tile.
+    agent = brain()
+    keys = act(agent, frame(message="There is a staircase down here."))
+    assert keys == [">"]
+    assert agent.last_progress_decision.intent == "descend_stairs"
+
+
 def test_reported_generation_252_diagonal_only_escape():
     # Attachment's public evidence: player (40,14), HP 4/16, adjacent ':' and
     # feline, with '#' only southeast. No production state/credentials needed.

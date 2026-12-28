@@ -183,6 +183,15 @@ class NethackExplorationMemory:
                         elif glyph == "+":
                             memory.doors.add((x, y))
         if obs.player is not None:
+            # The player glyph hides the terrain underneath. When the hero
+            # first steps onto stairs without having seen the glyph, only the
+            # floor message proves the tile; retain that direct evidence so
+            # the next turn can use the staircase instead of wandering off.
+            message = obs.message.lower()
+            if "staircase down here" in message:
+                memory.down_stairs.add(obs.player)
+            if "staircase up here" in message:
+                memory.up_stairs.add(obs.player)
             if (
                 memory.last_move_key is not None
                 and memory.last_move_turn is not None
