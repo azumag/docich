@@ -44,8 +44,10 @@ def render_python() -> str:
     return SCRIPT.read_text(encoding="utf-8").split("<<'PY'\n", 1)[1].split("\nPY\n", 1)[0]
 
 
-def render_html(runtime: Path, output: Path, raw: str) -> str:
+def render_html(runtime: Path, output: Path, raw: str, extra_env: dict | None = None) -> str:
     env = dict(os.environ, STATUS_OVERLAY_RAW=raw)
+    if extra_env:
+        env.update(extra_env)
     subprocess.run(
         [sys.executable, "-", str(output), "560", "820"],
         input=render_python(),
@@ -219,6 +221,21 @@ class GenerateStatusOverlayOwnershipTests(unittest.TestCase):
             )
             self.assertIn('<span class="rail-only">', html)
             self.assertIn('</span>\nScore Timeline', html)
+
+    def test_refresh_seconds_invalid_values_fall_back_and_positive_values_clamp(self):
+        with tempfile.TemporaryDirectory(prefix="docich-status-refresh-") as tmp_raw:
+            tmp = Path(tmp_raw)
+            runtime = tmp / "runtime"
+            runtime.mkdir()
+            make_runtime(runtime)
+            for raw, expected in (("", "2"), ("abc", "2"), ("nan", "2"), ("0", "1"), ("7", "7")):
+                html = render_html(
+                    runtime,
+                    tmp / "overlay.html",
+                    "Score Timeline",
+                    {"STATUS_OVERLAY_REFRESH_SEC": raw},
+                )
+                self.assertIn(f'<meta http-equiv="refresh" content="{expected}">', html)
 
 
 if __name__ == "__main__":

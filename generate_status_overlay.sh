@@ -146,6 +146,12 @@ def ansi_to_html(text):
         stack.pop()
     return "".join(out)
 
+def overlay_refresh_seconds():
+    try:
+        return max(1, int(os.environ.get("STATUS_OVERLAY_REFRESH_SEC", "2") or 2))
+    except (TypeError, ValueError):
+        return 2
+
 def hide_header_box(text):
     """ヘッダーの枠だけを画面から隠す (テキストは残す)。
 
@@ -204,7 +210,7 @@ doc = f"""<!doctype html>
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="refresh" content="{max(1, int(os.environ.get('STATUS_OVERLAY_REFRESH_SEC', '2')))}">
+<meta http-equiv="refresh" content="{overlay_refresh_seconds()}">
 <style>
 html, body {{
   margin: 0;
