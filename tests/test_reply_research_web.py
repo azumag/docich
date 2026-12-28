@@ -341,6 +341,16 @@ def test_search_worker_classifies_structured_rate_limit(monkeypatch):
         w.search_worker("公開仕様", 2)
 
 
+def test_search_worker_classifies_http_429_as_rate_limit(monkeypatch):
+    body = b'{"synthetic":"rate limited"}'
+    fake_network(monkeypatch, FakeResponse(
+        body=body, status=429,
+        headers=[("Content-Type", "application/json"), ("Content-Length", str(len(body)))],
+    ))
+    with pytest.raises(ValueError, match="search_rate_limited"):
+        w.search_worker("公開仕様", 2)
+
+
 def test_search_worker_rejects_malformed_key_before_dns(monkeypatch):
     trace, _ = fake_network(monkeypatch)
     with pytest.raises(ValueError, match="search_unavailable"):
