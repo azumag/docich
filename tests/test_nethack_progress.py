@@ -292,6 +292,55 @@ def test_boulder_push_does_not_preempt_unvisited_floor_beyond_a_visited_item_cor
     assert agent.last_progress_decision.intent == "unblock_step"
 
 
+def diagonal_only_item_floor_frame() -> str:
+    grid = [list(" " * 80) for _ in range(18)]
+    grid[14][38] = "`"
+    grid[14][39] = "@"
+    grid[14][40] = ")"
+    grid[14][41] = "."
+    grid[13][42] = "."
+    return "\n".join([
+        "", *("".join(row) for row in grid),
+        "Dlvl:1 HP:16(16) Pw:2(2) AC:6 Xp:1",
+        "T:12 ",
+    ])
+
+
+def test_boulder_push_applies_when_item_floor_is_only_diagonally_reachable():
+    agent = brain()
+    memory = agent.policy.explorer.memory.level(1)
+    memory.visits[(40, 14)] = 1
+    memory.visits[(41, 14)] = 1
+
+    # The unvisited tile at (42,13) is only diagonal from the visited corridor.
+    # Cardinal-first exploration cannot actually choose it while the cardinal
+    # corridor route exists, so it must not suppress the boulder push.
+    assert act(agent, diagonal_only_item_floor_frame()) == ["h"]
+    assert agent.last_progress_decision.intent == "push_boulder"
+
+
+def pet_blocked_item_floor_frame() -> str:
+    grid = [list(" " * 80) for _ in range(18)]
+    grid[14][38] = "`"
+    grid[14][39] = "@"
+    grid[14][40] = ")"
+    grid[14][41] = "d"
+    grid[14][42] = "."
+    return "\n".join([
+        "", *("".join(row) for row in grid),
+        "Dlvl:1 HP:16(16) Pw:2(2) AC:6 Xp:1",
+        "T:12 ",
+    ])
+
+
+def test_boulder_push_yields_when_pet_blocked_item_route_reaches_unvisited_floor():
+    agent = brain()
+    agent.policy.explorer.memory.level(1).visits[(40, 14)] = 1
+
+    assert act(agent, pet_blocked_item_floor_frame()) == ["l"]
+    assert agent.last_progress_decision.intent == "unblock_step"
+
+
 def test_boulder_push_resumes_after_a_blank_rock_item_dead_end_is_explored():
     agent = brain()
 

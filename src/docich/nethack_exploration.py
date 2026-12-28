@@ -12,7 +12,7 @@ is preferable to silently adding unreviewed door/item/combat semantics.
 from __future__ import annotations
 
 from collections import deque
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 
 from .nethack_inventory import has_visible_inventory_overlay
 from .nethack_observation import NethackObservation
@@ -384,34 +384,6 @@ class NethackExplorer:
             ):
                 yield nxt, key
 
-    def _item_route_reaches_unvisited(
-        self,
-        obs: NethackObservation,
-        memory: LevelMemory,
-        start: tuple[int, int],
-    ) -> bool:
-        """Whether safe unvisited floor is reachable beyond a floor item."""
-        queue = deque([start])
-        seen = {start}
-        while queue:
-            pos = queue.popleft()
-            glyph = _glyph(obs, pos)
-            if (
-                pos != start
-                and glyph not in ITEM_GLYPHS
-                and _passable(obs, pos, self.opened_doors)
-                and memory.visits.get(pos, 0) == 0
-            ):
-                return True
-            for nxt, _key in self._neighbors(
-                obs, pos, DIRECTIONS, movable_glyphs=ITEM_GLYPHS
-            ):
-                if nxt in seen:
-                    continue
-                seen.add(nxt)
-                queue.append(nxt)
-        return False
-
     def plan_step(
         self,
         obs: NethackObservation,
@@ -493,22 +465,7 @@ class NethackExplorer:
                     )
                 if prefer_movable:
                     movable_destination = movable_step.destination
-                    # Blank rock around a corridor remains blank forever, so
-                    # frontier shape or the selected destination's visits alone
-                    # must not decide priority. Protect the item route only
-                    # while reachable safe floor beyond the item is unvisited;
-                    # once those tiles are crossed, certain progress such as a
-                    # boulder push may win again.
-                    protects_fresh = (
-                        movable_step.target_glyph in ITEM_GLYPHS
-                        and self._item_route_reaches_unvisited(
-                            obs, memory, movable_step.target
-                        )
-                    )
-                    step = replace(
-                        movable_step,
-                        protects_fresh_coverage=protects_fresh,
-                    )
+                    step = movable_step
         if step is not None and depth is not None and step.destination is not None:
             self._travel_target = (depth, step.destination)
         return step
@@ -1148,6 +1105,39 @@ class NethackExplorer:
 
         if first_key is None or first_target is None:
             return None
+
+        def movable_path_details(pos: tuple[int, int]) -> tuple[bool, tuple[int, int] | None]:
+            cursor = pos
+            crosses_movable = False
+            path_first_target = None
+            while cursor != start:
+                if _glyph(obs, cursor) in movable_glyphs:
+                    crosses_movable = True
+                edge = parent.get(cursor)
+                if edge is None:
+                    return False, None
+                prev, _key = edge
+                if prev == start:
+                    path_first_target = cursor
+                cursor = prev
+            return crosses_movable, path_first_target
+
+        protects_fresh_coverage = False
+        if movable_glyphs:
+            for pos in parent:
+                glyph = _glyph(obs, pos)
+                crosses_movable, path_first_target = movable_path_details(pos)
+                if (
+                    pos != start
+                    and glyph not in movable_glyphs
+                    and _passable(obs, pos, self.opened_doors)
+                    and memory.visits.get(pos, 0) == 0
+                    and crosses_movable
+                    and path_first_target == first_target
+                ):
+                    protects_fresh_coverage = True
+                    break
+
         glyph = _glyph(obs, first_target)
         if not _passable(obs, first_target, self.opened_doors) and glyph not in movable_glyphs:
             # Final fail-closed check: never let a stale parent map move onto a
@@ -1161,4 +1151,5 @@ class NethackExplorer:
             target_glyph=glyph,
             reason=reason,
             destination=target,
+            protects_fresh_coverage=protects_fresh_coverage,
         )
