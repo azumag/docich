@@ -113,6 +113,33 @@ def test_hidden_rare_row_becomes_usable_during_inventory_sweep(month):
     assert mem['rare_card_kit'][order['step']] == [RARE]
 
 
+def test_rare_sweep_stops_when_sorted_rows_prove_cattlemyu_absent():
+    """A window that jumps past ID28 proves キャトルミュー absent immediately.
+
+    Live g1906 (2026-12-28 21:02): リューキーシ/ドデカヘー/マグネガキン/
+    ファバード straddled キャトルミュー(28), yet the sweep sent four more
+    downs and then rewound those phantom presses.
+    """
+    order, mem = memory(); mem.pop('rare_card_kit')
+    first = inventory([('イッテツーン', 3), ('ブラッキー', 2),
+                       ('ノリウツール', 1), ('クースカン', 1)])
+    assert all(a == policy.pad('down') for a in policy._rare_card_inventory(None, mem, order, first))
+    straddling = inventory([('リューキーシ', 6), ('ドデカヘー', 1),
+                            ('マグネガキン', 11), ('ファバード', 20)])
+    out = policy._rare_card_inventory(None, mem, order, straddling)
+    assert out and all(a == policy.pad('up') for a in out)
+    assert mem['rare_scan_month'] == mem['month']
+
+
+def test_sorted_rows_can_close_rare_sweep_before_any_scroll():
+    order, mem = memory(); mem.pop('rare_card_kit')
+    straddling = inventory([('リューキーシ', 6), ('ドデカヘー', 1),
+                            ('マグネガキン', 11), ('ファバード', 20)])
+    assert policy._rare_card_inventory(None, mem, order, straddling) is None
+    assert mem['rare_scan_month'] == mem['month']
+    assert not mem.get('rare_scan')
+
+
 def test_no_rare_tactic_without_actual_carry_or_after_selected_use():
     order,mem=memory(confirmed=False)
     assert not any(t['card']==RARE for t in policy._tactics(mem,order['step']))

@@ -542,6 +542,7 @@ def _rare_card_inventory(screen, mem, order, inventory):
     rows = [r['card'] for r in inventory['rows']]
     at_bottom = inventory['selected_y'] == inventory['rows'][-1]['y']
     if (len(rows) < 4 or scan['presses'] >= RARE_SCAN_LIMIT
+            or _card_proven_absent('キャトルミュー', inventory)
             or (at_bottom and scan['rows'] == rows and scan.get('was_bottom'))):
         mem[scan_field] = scan_key
         if scan['presses']:
