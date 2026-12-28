@@ -13474,6 +13474,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2464-speedrun-general-card-window",
             "hanjuku-chart-v2466-speedrun-census-launch-window",
             "hanjuku-chart-v2467-speedrun-resumed-target-proof",
+            "hanjuku-chart-v2468-speedrun-okunote-summon-context",
             "hanjuku-chart-v2176-recall-arrival-read",
             "hanjuku-chart-v2175-zero-power-skills",
             "hanjuku-chart-v2159-dark-eggman-melee",

@@ -8,7 +8,7 @@ them reads the screen or produces pad input (see ``flows.battle``).
 """
 from __future__ import annotations
 from docich.hanjuku_speedrun.hanjuku.state import egg_memory
-from docich.hanjuku_speedrun.hanjuku.state.regions import world as _world, sorties as _sorties, plan as _plan_region
+from docich.hanjuku_speedrun.hanjuku.state.regions import world as _world, sorties as _sorties, plan as _plan_region, flow as _flow_region
 
 import time
 from collections import Counter
@@ -183,6 +183,23 @@ def _battle_context(mem, ally):
         if attack.get('continuous_attack') is True:
             context['continuous_attack'] = True
         return context
+    plan = _plan_region(mem)
+    active_step = plan.get('active')
+    active_order = _order_for_step(mem, active_step)
+    active_status = (plan.get('orders') or {}).get(active_step)
+    attempt = _flow_region(mem).get('sortie_attempt') or {}
+    if (isinstance(active_order, dict) and active_status in (None, 'pending')
+            and attempt.get('step') == active_step
+            and not attempt.get('interrupted') and not attempt.get('picker_gone')):
+        order_context = (plan.get('order_context') or {}).get(active_step) or {}
+        selected = order_context.get('actual_general')
+        if isinstance(ally, str) and ally and selected == ally:
+            target = active_order.get('target')
+            purpose = active_order.get('purpose')
+            return {'castle': None, 'side': None, 'step': active_step,
+                    'march_purpose': purpose or ('attack' if target and target not in captured else 'move'),
+                    'context': 'unclassified_location',
+                    'entry_evidence': 'active_sortie_picker'}
     captured = set(mem.get('captured', []))
     en_route = [step for step, sortie in _sorties(mem).items()
                 if sortie.get('general') == ally
@@ -890,7 +907,7 @@ def _note_angel_used(mem, cur, card):
     (mem.get('egg_selection_upper_bounds') or {}).pop(ally, None)
     cur.update(ally_egg_lost=False, ally_egg_summoned=False, own_egg_zero_observed=False)
     for key in ('ally_egg_lost_tick', 'resource_menu_after_egg', 'egg_menu_unavailable_seen',
-                'summon_egg_unavailable', 'survival'):
+                'summon_egg_unavailable', 'summon_egg_row_missing_reads', 'survival'):
         cur.pop(key, None)
     _record(mem, 'battle_angel_egg_restored', **_card_actor_labels(cur), card=card,
             observed_metric={'ally_hp': cur.get('ally_hp'), 'egg': rec.get('egg'), 'uses': 5},
