@@ -6294,11 +6294,13 @@ class _Handler(BaseHTTPRequestHandler):
             return 200
         elif typ == "broadcast":
             # For broadcast, we return the static HTML source for preview; dynamic state is via /__soren_overlay/broadcast/state but we can embed.
-            # Try to find direct_broadcast_overlay.html
-            cand = self.soren_root / "overlays/direct_broadcast_overlay.html"
+            repo_root = Path(__file__).resolve().parents[2]
+            cand = repo_root / "overlays/direct_broadcast_overlay.html"
+            if not cand.is_file():
+                cand = self.soren_root / "overlays/direct_broadcast_overlay.html"
             if not cand.is_file():
                 # try games/soviet_now
-                cand2 = Path(__file__).resolve().parents[2] / "games/soviet_now/overlays/direct_broadcast_overlay.html"
+                cand2 = repo_root / "games/soviet_now/overlays/direct_broadcast_overlay.html"
                 if cand2.is_file():
                     cand = cand2
             try:

@@ -70,6 +70,31 @@ class TestResolveSorenRoot(unittest.TestCase):
             )
 
 
+class TestBroadcastPreviewTemplate(unittest.TestCase):
+    def test_canonical_docich_template_wins_over_legacy_runtime_copy(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            soren_root = Path(tmp) / "runtime"
+            (soren_root / "overlays").mkdir(parents=True)
+            (soren_root / "overlays/direct_broadcast_overlay.html").write_text(
+                "legacy copy", encoding="utf-8"
+            )
+            handler = object.__new__(webui._Handler)
+            handler.soren_root = soren_root
+            sent = []
+            handler._send_json = lambda status, payload: sent.append((status, payload))
+
+            status = handler._handle_get_preview("broadcast", "full")
+
+            repo_root = Path(webui.__file__).resolve().parents[2]
+            canonical = repo_root / "overlays/direct_broadcast_overlay.html"
+            self.assertEqual(status, 200)
+            self.assertEqual(len(sent), 1)
+            self.assertEqual(sent[0][0], 200)
+            self.assertEqual(sent[0][1]["path"], str(canonical))
+            self.assertNotEqual(sent[0][1]["html"], "legacy copy")
+            self.assertGreater(sent[0][1]["mtime"], 0)
+
+
 class TestReadDotenv(unittest.TestCase):
     def test_parses_values(self):
         with tempfile.TemporaryDirectory() as tmp:
