@@ -68,6 +68,13 @@ def mechanical_boss_kit(mem, *, alternatives=False):
     from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
     if not rta_chart.enabled():
         return None
+    if chapter == 2:
+        need = dict(rta_chart.BOSS_NEED_2)
+        if alternatives:
+            for card in (*rta_chart.BOSS_CARDS_2, *rta_chart.WEAK_KIT_2):
+                for name in _card_choice(card, alternatives=True):
+                    need[name] = max(need.get(name, 0), 1)
+        return 'rta-2-boss', Counter(need)
     need = {}
     for rule in rta_chart.rules(chapter) or ():
         for wish in rule.get('send', ()) or ():
@@ -82,6 +89,15 @@ def mechanical_boss_kit(mem, *, alternatives=False):
     return f'rta-{chapter}-boss', Counter(need)
 
 
+def _static_boss_order(mem):
+    """The legacy static chart's boss order when that chart is active."""
+    chapter = mem.get('chapter')
+    if type(chapter) is not int or mem.get('boss_defeated') == chapter:
+        return None
+    boss = chart.boss_castle(chapter)
+    return next((o for o in chart.orders(chapter) if o['target'] == boss), None)
+
+
 def boss_kit(mem):
     """``(step, Counter)`` of this chapter's base boss kit while it can still sortie.
 
@@ -89,13 +105,9 @@ def boss_kit(mem):
     in-flight boss sortie already carries its cards, a measured event-card kit
     replaced them, and an exhausted (failed) or won boss needs no more.
     """
-    chapter = mem.get('chapter')
-    if type(chapter) is not int or mem.get('boss_defeated') == chapter:
-        return None
-    boss = chart.boss_castle(chapter)
-    order = next((o for o in chart.orders(chapter) if o['target'] == boss), None)
+    order = _static_boss_order(mem)
     if order is None or not order['cards']:
-        return mechanical_boss_kit(mem)
+        return None
     step = order['step']
     if ((_plan_region(mem).get('orders') or {}).get(step) not in (None, 'pending')
             or (mem.get('rare_card_kit') or {}).get(step) is not None):
@@ -107,6 +119,12 @@ def _boss_kit_for_card(mem, card):
     """The boss kit that can use ``card`` (including charted alternatives)."""
     kit = boss_kit(mem)
     if kit is not None and card in kit[1]:
+        return kit
+    static_order = _static_boss_order(mem)
+    if static_order is not None and static_order.get('cards'):
+        # An active static boss order owns its lifecycle.  When it is already
+        # launched/failed or replaced by a measured rare-card kit, do not let
+        # the mechanical fallback reopen card drops or reserve different cards.
         return kit
     mechanical = mechanical_boss_kit(mem, alternatives=True)
     if mechanical is not None and card in mechanical[1]:
