@@ -278,9 +278,11 @@ _HARD_DROP_ORDER = ("corners", "ai", "workers", "nethack_history",
 # records (well under 1 KiB each) that vm-storage-monitor.yml opens and closes
 # alerts from; dropping them hid the real state and raised false reauth alerts
 # (#8440, #8441). The direct-overlay owner record is likewise tiny fixed-shape
-# migration evidence and carries no path/module text.
+# migration evidence and carries no path/module text. ``improvement`` is the
+# small fixed-shape section that explains the improvement severity triggers;
+# dropping it made a WARN say retry_pending=1 while the detail read 0 (#8738).
 _HARD_KEEP = ("meta", "prediction", "lawsim", "severity_triggers",
-              "worker_severity_summary", "ab_rejection_streak",
+              "worker_severity_summary", "ab_rejection_streak", "improvement",
               "soren_deadline_audit", "soren_landing_residuals",
               "opencode_retention", "opencode_session_file",
               "twitch_oauth", "kick_oauth", "tracked_drift",

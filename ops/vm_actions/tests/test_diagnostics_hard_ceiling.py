@@ -272,6 +272,34 @@ class HardCeilingTests(unittest.TestCase):
         self.assertEqual(decoded["corners"]["status"], "output_omitted")
         self.assertEqual(decoded["ab_rejection_streak"], streak)
 
+    def test_improvement_severity_evidence_survives_the_hard_ceiling(self):
+        # The improvement severity triggers are hard-kept. Their small fixed-shape
+        # explanation must survive with them; otherwise a WARN can say
+        # improvement_retry_pending=1 while the detail projection reads 0 (#8738).
+        improvement = {
+            "running": False,
+            "stale": False,
+            "retry_pending": True,
+            "retry_age_sec": 12,
+            "blocked_by": ["unknown"],
+            "persist": {"result": "fail", "stale": False},
+            "test_padding": "x" * 400,
+        }
+        payload = production_scale_payload(improvement=improvement)
+        for index in range(400):
+            payload[f"slice_{index:04d}"] = {"p": "x" * 200}
+        before = len(json.dumps(payload, sort_keys=True,
+                                ensure_ascii=False).encode("utf-8"))
+        self.assertGreater(before, self.module.HARD_JSON_BYTES)
+
+        text = self.module._diagnostics_budget(payload)
+
+        self.assertLessEqual(len(text.encode("utf-8")),
+                             self.module.HARD_JSON_BYTES)
+        decoded = json.loads(text)
+        self.assertEqual(decoded["improvement"], improvement)
+        self.assertIn("improvement", self.module._HARD_KEEP)
+
     def test_stream_recent_survives_host_metrics_whole_section_drop(self):
         stream_recent = [
             [120, "o", 20, 3600, 15, 13, 1, "o", 7000, 0],
