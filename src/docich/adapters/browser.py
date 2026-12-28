@@ -46,6 +46,8 @@ def browser_raw(game) -> dict:
 
 
 def _playwright_revision(path: Path) -> int:
+    if not path.name.startswith("chromium-"):
+        return -1
     suffix = path.name.removeprefix("chromium-")
     digits = []
     for char in suffix:
