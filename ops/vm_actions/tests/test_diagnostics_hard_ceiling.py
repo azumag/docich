@@ -296,6 +296,25 @@ class HardCeilingTests(unittest.TestCase):
         self.assertEqual(decoded["ab_experiment"], ab_experiment)
         self.assertIn("ab_experiment", self.module._HARD_KEEP)
 
+    def test_direct_overlay_runtime_owner_survives_the_hard_ceiling(self):
+        # The live-runtime owner evidence is small fixed-shape migration gate
+        # evidence: dropping it with ``corners`` would make the deploy-time
+        # helper probe indistinguishable from actual runtime implementation use.
+        runtime_owner = {"status": "ok", "source": "docich", "age_sec": 30}
+        payload = production_scale_payload(
+            direct_overlay_runtime_implementation=runtime_owner,
+        )
+        for index in range(400):
+            payload[f"slice_{index:04d}"] = {"p": "x" * 200}
+
+        text = self.module._diagnostics_budget(payload)
+
+        self.assertLessEqual(len(text.encode("utf-8")),
+                             self.module.HARD_JSON_BYTES)
+        decoded = json.loads(text)
+        self.assertEqual(decoded["direct_overlay_runtime_implementation"], runtime_owner)
+        self.assertIn("direct_overlay_runtime_implementation", self.module._HARD_KEEP)
+
     def test_improvement_severity_evidence_survives_the_hard_ceiling(self):
         # The improvement severity triggers are hard-kept. Their small fixed-shape
         # explanation must survive with them; otherwise a WARN can say

@@ -135,6 +135,29 @@ class RuntimeSummaryTests(unittest.TestCase):
         self.assertIn("improvement_daemon_pause_age_sec=86400", summary)
         self.assertIn("improvement_daemon_pause_age_capped=1", summary)
 
+    def test_direct_overlay_runtime_owner_is_fixed_public_evidence(self):
+        data = {
+            "status": "warn",
+            "workers": {},
+            "queues": {},
+            "ai": {},
+            "improvement": {},
+            "direct_overlay_runtime_implementation": {
+                "status": "ok",
+                "source": "docich",
+                "age_sec": 90000,
+            },
+        }
+        _severity, summary = self.mod.summarize(data)
+        self.assertIn("direct_overlay_runtime_record_present=1", summary)
+        self.assertIn("direct_overlay_runtime_record_ok=1", summary)
+        self.assertIn("direct_overlay_runtime_record_invalid=0", summary)
+        self.assertIn("direct_overlay_runtime_source_docich=1", summary)
+        self.assertIn("direct_overlay_runtime_source_fallback=0", summary)
+        self.assertIn("direct_overlay_runtime_source_unknown=0", summary)
+        self.assertIn("direct_overlay_runtime_age_sec=86400", summary)
+        self.assertIn("direct_overlay_runtime_age_capped=1", summary)
+
     def test_ab_experiment_freshness_survives_corners_section_omission(self):
         data = {
             "status": "warn",
