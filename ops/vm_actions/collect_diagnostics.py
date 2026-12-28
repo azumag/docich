@@ -8622,6 +8622,20 @@ def _collect_improvement(soren, now):
         retry_bytes = int(retry_batch.stat().st_size) if retry_pending else 0
     except OSError:
         retry_pending, retry_age, retry_bytes = False, -1, 0
+    daemon_pause = state_dir / "improve_daemon.paused"
+    try:
+        daemon_pause_present = daemon_pause.is_file()
+        daemon_pause_age = (
+            int(now - daemon_pause.stat().st_mtime) if daemon_pause_present else -1
+        )
+    except OSError:
+        daemon_pause_present, daemon_pause_age = False, -1
+    # Fixed ownership enum only. The marker body may name a request/operator
+    # path or free-form source and is never copied into diagnostics.
+    daemon_pause_owner = (
+        _pause_owner(state_dir, "improve_daemon", now)
+        if daemon_pause_present else None
+    )
     running = status in ("running", "manual") and pid_alive
     stale = False
     if running and updated is not None and now - updated > 1800:
@@ -8645,7 +8659,7 @@ def _collect_improvement(soren, now):
         # or aborted state.
         if (state_dir / "ab_state.json").exists():
             blocked_by.append("ab_pending")
-        if (state_dir / "improve_daemon.paused").is_file():
+        if daemon_pause_present:
             blocked_by.append("daemon_paused")
         if (lock_present or retry_pending) and not blocked_by:
             blocked_by.append("unknown")
@@ -8666,6 +8680,9 @@ def _collect_improvement(soren, now):
         "retry_pending": bool(retry_pending),
         "retry_age_sec": retry_age,
         "retry_bytes": retry_bytes,
+        "daemon_pause_present": bool(daemon_pause_present),
+        "daemon_pause_owner": daemon_pause_owner,
+        "daemon_pause_age_sec": daemon_pause_age,
         "blocked_by": blocked_by,
         "persist": _collect_strategy_persist(soren, now),
         "monitor": {
