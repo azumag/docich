@@ -184,12 +184,15 @@ def discover_candidates(
                     rejected_results=rejected_results,
                 )
             if search_status == "search_rate_limited":
-                return DiscoveryResult(
-                    "rate_limited", (), tuple(used),
-                    search_failures=search_failures + 1,
-                    empty_results=empty_results,
-                    rejected_results=rejected_results,
-                )
+                search_failures += 1
+                if not seen:
+                    return DiscoveryResult(
+                        "rate_limited", (), tuple(used),
+                        search_failures=search_failures,
+                        empty_results=empty_results,
+                        rejected_results=rejected_results,
+                    )
+                break
             if search_status != "ok":
                 search_failures += 1
                 continue
