@@ -235,6 +235,10 @@ def test_stage1_toilet_sprite_is_a_finish_fallback(tmp_path):
     run_brain({"ts": 1000.0, "screenshot": str(shot)}, state)
     actions = run_brain({"ts": 1010.1, "screenshot": str(shot)}, state)
     assert any(action["type"] == "key" and action["keys"] == ["Return"] for action in actions)
+    # docich#8736 item10: 1 tick の欠測では UP を発火しない (帯外張り付き防止)。
+    assert not any(action["keys"] == ["Up"] for action in actions)
+    # 欠測が続くなら従来の楽観フォールバック (デッドロック回避) が効く。
+    actions = run_brain({"ts": 1010.2, "screenshot": str(shot)}, state)
     assert any(action["keys"] == ["Up"] for action in actions)
     assert not any("space" in action.get("keys", []) for action in actions)
 
@@ -424,6 +428,46 @@ def test_stage1_finish_horizontal_correction_is_bounded_but_fast(tmp_path, monke
     right = next(action for action in actions if action.get("keys") == ["Right"])
     assert right["hold_ms"] == module.FINISH_HORIZONTAL_HOLD_MS
     assert right["background"] is True
+    assert not any(action.get("keys") == ["Up"] for action in actions)
+
+
+def test_stage1_finish_up_is_cancelled_when_redetected_outside_the_band(tmp_path, monkeypatch):
+    """docich#8736 item10: 帯外再検出で進行中の UP をキャンセルする。"""
+    module = load_brain_module()
+    reading = {"player_x": 260.0}
+    monkeypatch.setattr(
+        module,
+        "screenshot_features",
+        lambda *_args: {
+            "stage2_cyan": 0,
+            "red_hud": 0,
+            "stage1_toilet": 0,
+            "distance_finish_diff": 999,
+            "restart_digit_diff": 999,
+            "player_x": reading["player_x"],
+            "player_y": 148.0,
+        },
+    )
+    state_path = tmp_path / "state.json"
+    state_path.write_text(json.dumps({
+        "schema": module.STATE_SCHEMA,
+        "stage1_finish": True,
+        "stage1_finish_since": 1000.0,
+        "stage1_red_last_seen": 1009.0,
+        "stage1_cancel_sent": True,
+    }))
+    # 帯内: UP が発火する。この tick ではキャンセル済みなので Return は出ない。
+    actions, _state = module.decide(
+        {"ts": 1010.1, "screenshot": "unused.png"}, state_path=state_path,
+    )
+    assert any(action.get("keys") == ["Up"] for action in actions)
+    assert not any(action["type"] == "key" and action["keys"] == ["Return"] for action in actions)
+    # 帯外で再検出: 進行中の UP を止める Return が出て、UP は再発行されない。
+    reading["player_x"] = 100.0
+    actions, _state = module.decide(
+        {"ts": 1010.2, "screenshot": "unused.png"}, state_path=state_path,
+    )
+    assert any(action["type"] == "key" and action["keys"] == ["Return"] for action in actions)
     assert not any(action.get("keys") == ["Up"] for action in actions)
 
 
