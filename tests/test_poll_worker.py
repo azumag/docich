@@ -25,6 +25,14 @@ def test_worker_is_executable_and_shell_syntax_is_valid() -> None:
     assert result.returncode == 0, result.stderr
 
 
+def test_signal_handlers_use_deferred_poll_trap() -> None:
+    lines = WORKER.read_text(encoding="utf-8").splitlines()
+    traps = [line for line in lines if line.startswith("trap '") and not line.endswith(" EXIT")]
+    assert traps
+    for line in traps:
+        assert line.startswith("trap 'docich_poll_trap "), line
+
+
 def test_worker_keeps_poll_behavior_wiring() -> None:
     text = WORKER.read_text(encoding="utf-8")
     for needle in (
