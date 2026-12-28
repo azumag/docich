@@ -48,6 +48,12 @@ def test_worker_is_executable_and_shell_syntax_is_valid() -> None:
     assert result.returncode == 0, result.stderr
 
 
+def test_single_instance_guard_ignores_a_supervisor_recorded_own_pid() -> None:
+    lines = WORKER.read_text(encoding="utf-8").splitlines()
+    index = next(i for i, line in enumerate(lines) if "already running (PID=$old_pid)" in line)
+    assert '[ "$old_pid" != "$$" ] && ' in lines[index - 1]
+
+
 def test_missing_soren_root_fails_closed(tmp_path: Path) -> None:
     result = subprocess.run(
         ["bash", str(WORKER), "--once"],
