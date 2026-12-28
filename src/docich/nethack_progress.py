@@ -812,12 +812,28 @@ class NethackProgressResolver:
             else None
         )
         tick_expiry = self._observe_tick + HOSTILE_POSITION_MEMORY_TURNS
-        attack_text = bool(
-            _HOSTILE_ATTACK_RE.search(obs.message) or _INVISIBLE_ATTACK_RE.search(obs.message)
-        )
+        named_attack = bool(_HOSTILE_ATTACK_RE.search(obs.message))
+        attack_text = named_attack or bool(_INVISIBLE_ATTACK_RE.search(obs.message))
         if attack_text and depth is not None:
             self._attack_evidence[depth] = (turn_expiry, tick_expiry)
         hostile = _hostile_message_glyphs(obs.message)
+        if depth is not None and obs.player is not None:
+            adjacent = _adjacent_positions(obs)
+            positions = self._hostile_positions.setdefault(depth, {})
+            if named_attack:
+                # A named melee attacker is necessarily adjacent. Even when the
+                # species is outside the small glyph lookup (for example a
+                # garter snake), exactly one visible adjacent creature is the
+                # attacker rather than a guess among several creatures. Stale
+                # ``I`` markers are not visible evidence for that inference.
+                creature_matches = [
+                    pos
+                    for pos in adjacent
+                    if creature_glyph(_glyph(obs, pos)) and _glyph(obs, pos) != "I"
+                ]
+                if len(creature_matches) == 1:
+                    pos = creature_matches[0]
+                    positions[pos] = (_glyph(obs, pos), turn_expiry, tick_expiry)
         if hostile and depth is not None and obs.player is not None:
             # Attack text names a species but not a position. Mark it only when
             # exactly one adjacent creature carries the matching glyph; with a

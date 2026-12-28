@@ -2342,6 +2342,17 @@ def test_hostile_pet_shaped_glyph_engages_after_visible_attack_miss():
     assert agent.last_progress_decision.intent == "bump_creature"
 
 
+def test_named_attacker_is_engaged_as_the_only_adjacent_creature():
+    # 2000-turn harness run b met a garter snake (`S`) on Dlvl5. Snake species
+    # are not in the small pet-shaped lookup, but a named melee attack plus
+    # exactly one adjacent visible creature still identifies the attacker
+    # without guessing among several creatures.
+    agent = brain()
+    text = frame({"k": "S", "h": "."}, message="The garter snake bites!")
+    assert act_after_noitem_probe(agent, text) == ["k"]
+    assert agent.last_progress_decision.intent == "bump_creature"
+
+
 def test_jackal_evidence_does_not_condemn_the_pet_dog_elsewhere():
     # Post-combat harness runs r/s/u spent dozens of turns bumping the hero's
     # own little dog: one jackal attack marked every `d` on the level hostile,
