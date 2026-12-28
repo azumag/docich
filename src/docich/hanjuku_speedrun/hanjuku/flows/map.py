@@ -3969,9 +3969,24 @@ def _target_visual_proof_matches(mem, order, screen=None):
                 and abs(marker[1] - current[1]) <= UNDER_CURSOR_PX)
 
 
-def _target_deploy_input(screen, mem, order, actions, reason):
+def _target_deploy_input(screen, mem, order, actions, reason, keep_proof=False):
     if actions:
-        _drop_target_visual_proof(mem, order.get('step'))
+        # docich#8736 item2: 屋根合わせの微調整は証明済みの目的城へマーカーを
+        # 近づける移動なので、proof を破棄すると次フレームで出撃が取消される。
+        # align 経路 (keep_proof=True) では同一 step の proof のマーカーを
+        # カーソルへ追従させて保持し、ジャンプやナビ移動・未検証ターゲット遷移
+        # では従来どおり破棄する。
+        proof_kept = False
+        if keep_proof:
+            attempt = _flow(mem).get('sortie_attempt')
+            proof = attempt.get('target_visual_proof') if isinstance(attempt, dict) else None
+            current = _cursor(screen) if screen is not None else None
+            if (isinstance(proof, dict) and proof.get('step') == order.get('step')
+                    and _point_pair(current)):
+                proof['marker'] = list(current)
+                proof_kept = True
+        if not proof_kept:
+            _drop_target_visual_proof(mem, order.get('step'))
     return _deploy_input(screen, mem, order, actions, reason)
 
 
@@ -4271,7 +4286,7 @@ def target_step(screen: Screen, mem, frame):
             mem['cursor'], mem['uncertain'] = list(goal), False
             result = 'arrived'
         elif aligned:
-            return _target_deploy_input(screen, mem, order, aligned, '全体マップで選んだ出撃先の屋根へマーカーを合わせる')
+            return _target_deploy_input(screen, mem, order, aligned, '全体マップで選んだ出撃先の屋根へマーカーを合わせる', keep_proof=True)
         else:
             mismatch = _target_owner_mismatch_response(screen, mem, order, frame, ALIGN_RADIUS)
             if mismatch is not None:
@@ -4362,7 +4377,7 @@ def target_step(screen: Screen, mem, frame):
                 _record(mem, 'target_roof_align', chart_step=order['step'], target=order['target'],
                         observed_metric={'cursor': mem.get('cursor'), 'marker': list(_cursor(screen) or ())},
                         reason='推定到着点の近くに目的と同じ色の屋根があるため、その屋根へマーカーを合わせる')
-                return _target_deploy_input(screen, mem, order, aligned, '推定到着点の近くの屋根へ出撃先マーカーを合わせる')
+                return _target_deploy_input(screen, mem, order, aligned, '推定到着点の近くの屋根へ出撃先マーカーを合わせる', keep_proof=True)
         if aligned is None:
             mismatch = _target_owner_mismatch_response(screen, mem, order, frame, UNDER_CURSOR_PX)
             if mismatch is not None:
