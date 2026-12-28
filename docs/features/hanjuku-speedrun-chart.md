@@ -2272,3 +2272,23 @@ corridor 注文は携行札の計画が空なので、読み取れた携行札�
   「うむッ!」の位置を確認してから送る。
 - 空の携行確認と、一覧先頭の札を実際に携行した確認の両方で、実行 binding が `execution_order` から
   復元できることを回帰テストにする。
+
+## v2471: 主人公SELECT後の長い暗転は shortcut 失敗ではなく月替わり遷移として譲る
+
+第9話 12:29（2026-12-28、g1906、v2470）に、`castle_jump_failed why:hero_select_no_field` が出た。
+ドンドンへのSELECT後に `unknown` が6観測続き、既存の上限に達した直後、月替わりの美女イベント文と
+`month_menu` が続いた。一方、同日の成功した hero SELECT ジャンプでは、SELECT後の `unknown` は
+1観測でフィールドへ戻っていた。主人公の位置情報が古い場合でも、SELECTそのものはフィールドへ戻る。
+誤った城を開く形は城名照合で検出するため、フィールドへ戻らない長い暗転は shortcut 失敗の証拠ではなく、
+月替わり・イベントなど外部遷移がSELECTへ割り込んだ証拠として扱う。
+
+- hero SELECT 後の `unknown` は従来の6観測まで待つが、上限到達時は `castle_jump_failed` ではなく
+  `castle_jump_interrupted why:foreign_transition` としてそのフレームを画面の担当へ返す。単発では
+  `hero_select_miss` を立てず、Xメニューのしろ一覧へは落とさない。
+- 外部画面が先に読めた場合は従来どおり `foreign_screen` として譲る。月替わり処理の後は、同じ主人公位置根拠で
+  SELECTだけの経路を再試行する。
+- 同じ指示で暗転タイムアウトだけが3回繰り返された場合に限り、無制限ループを防ぐ安全弁として
+  `hero_select_no_field`・`hero_select_miss` を記録してしろ一覧へ落とす。フィールド復帰に成功した時点で
+  この反復回数は消える。
+- 回帰テストでは、本番と同じ `unknown`×6→イベント文→`month_menu` の合成列で interruption・非介入・
+  SELECT経路維持を確認し、境界での `month_menu`、反復時のfallback、成功時の反復回数リセットを確認する。
