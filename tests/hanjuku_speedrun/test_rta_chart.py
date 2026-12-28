@@ -509,7 +509,11 @@ def test_the_season_kings_lift_the_speedrun_recruit_cap(monkeypatch):
 
 
 def test_chapter_five_stocks_the_shop_sold_boss_fallback():
-    mem = memory(chapter=5, card_stock={}, card_bought_unseen={})
+    before_open = memory(chapter=5, card_stock={}, card_bought_unseen={})
+    assert 'リューキーシ' not in rta_chart.boss_need(before_open)
+    assert max(goal for card, goal in rta_chart.card_goals(before_open) if card == 'リューキーシ') == 6
+
+    mem = memory(chapter=5, card_stock={}, card_bought_unseen={}, rta_boss_open=5)
     need = rta_chart.boss_need(mem)
     assert need['マグネガキン'] == 8
     assert need['ファバード'] == 4
@@ -524,7 +528,7 @@ def test_chapter_five_stocks_the_shop_sold_boss_fallback():
     kit = rta_chart._boss_kit(mem, ('マグネガキン', 'マグネガキン', 'ファバード'), 'ゼウス')
     assert kit == ['マグネガキン', 'マグネガキン', 'ファバード']
 
-    shop_mem = memory(chapter=5, card_stock={'リューキーシ': 0}, card_bought_unseen={})
+    shop_mem = memory(chapter=5, card_stock={'リューキーシ': 0}, card_bought_unseen={}, rta_boss_open=5)
     shop = {'key': '3-7', 'bought': [], 'items': [], 'gold_start': 1000,
             'soldiers_done': True, 'egg': 'not_needed', 'recruit': 'not_needed', 'chikujou': 'done'}
     planned = bargains.plan_bargains(shop_mem, shop, {'year': 3, 'month': 7, 'gold': 1000},
@@ -532,7 +536,7 @@ def test_chapter_five_stocks_the_shop_sold_boss_fallback():
     assert planned['items'][0][0] == 'リューキーシ'
     assert planned['items'][0][1] > 6       # the old general-stock goal stopped at six
 
-    other = memory(chapter=6, card_stock={}, card_bought_unseen={})
+    other = memory(chapter=6, card_stock={}, card_bought_unseen={}, rta_boss_open=6)
     assert 'リューキーシ' not in rta_chart.boss_need(other)
 
 

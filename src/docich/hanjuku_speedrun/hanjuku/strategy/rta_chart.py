@@ -1077,7 +1077,9 @@ def boss_need(mem) -> dict:
             if chart.is_boss_castle(wish['target'])]
     names = {card for kit in kits for card in kit if isinstance(card, str)}
     need = {card: BOSS_ARMIES * max(kit.count(card) for kit in kits) for card in sorted(names)}
-    for card, count in BOSS_FALLBACK_NEED.get(chapter, {}).items():
+    fallback = (BOSS_FALLBACK_NEED.get(chapter, {})
+                if mem.get('rta_boss_open') == chapter else {})
+    for card, count in fallback.items():
         need[card] = max(need.get(card, 0), count)
     return need
 
