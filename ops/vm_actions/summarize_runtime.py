@@ -548,6 +548,10 @@ def summarize(data):
     improvement_pause_owner = (
         improvement.get("daemon_pause_owner") if isinstance(improvement, dict) else None
     )
+    overlay_runtime = data.get("direct_overlay_runtime_implementation") or {}
+    overlay_runtime_age, overlay_runtime_age_capped = _capped_age(overlay_runtime, "age_sec")
+    overlay_runtime_status = overlay_runtime.get("status") if isinstance(overlay_runtime, dict) else None
+    overlay_runtime_source = overlay_runtime.get("source") if isinstance(overlay_runtime, dict) else None
     old_unref_known = (
         isinstance(storage_artifacts, dict)
         and storage_artifacts.get("reference_scan_complete") is True
@@ -655,6 +659,14 @@ def summarize(data):
             f"improvement_daemon_pause_owner_unknown={int(improvement.get('daemon_pause_present') is True and improvement_pause_owner == 'unknown')}",
             f"improvement_daemon_pause_age_sec={improvement_pause_age}",
             f"improvement_daemon_pause_age_capped={improvement_pause_age_capped}",
+            f"direct_overlay_runtime_record_present={int(overlay_runtime_status in {'ok', 'invalid'})}",
+            f"direct_overlay_runtime_record_ok={int(overlay_runtime_status == 'ok')}",
+            f"direct_overlay_runtime_record_invalid={int(overlay_runtime_status == 'invalid')}",
+            f"direct_overlay_runtime_source_docich={int(overlay_runtime_source == 'docich')}",
+            f"direct_overlay_runtime_source_fallback={int(overlay_runtime_source == 'soren-fallback')}",
+            f"direct_overlay_runtime_source_unknown={int(overlay_runtime_source == 'unknown')}",
+            f"direct_overlay_runtime_age_sec={overlay_runtime_age}",
+            f"direct_overlay_runtime_age_capped={overlay_runtime_age_capped}",
             f"corner_game_switch_busy={int(_game_switch_busy(corners))}",
             f"hanjuku_resume_detached_claim={int(isinstance(hanjuku_resume, dict) and hanjuku_resume.get('status') == 'detached_claim')}",
             f"game_switch_fifo_queued={_integer(fifo, 'queued_count')}",

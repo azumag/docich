@@ -59,6 +59,27 @@ def test_direct_overlay_implementation_rejects_free_text_and_missing_record(tmp_
     assert module._collect_direct_overlay_implementation(tmp_path, now) == {"status": "invalid"}
 
 
+def test_direct_overlay_runtime_implementation_projects_only_fixed_owner(tmp_path):
+    module = load_collector()
+    state = tmp_path / "tmp" / "state"
+    state.mkdir(parents=True)
+    now = 1_800_000_000
+    assert module._collect_direct_overlay_runtime_implementation(tmp_path, now) == {"status": "missing"}
+    (state / "direct_overlay_runtime_implementation_source.json").write_text(
+        json.dumps({"schema_version": 1, "source": "soren-fallback", "recorded_at": now - 25}),
+        encoding="utf-8",
+    )
+    assert module._collect_direct_overlay_runtime_implementation(tmp_path, now) == {
+        "status": "ok", "source": "soren-fallback", "age_sec": 25,
+    }
+    assert "direct_overlay_runtime_implementation" in module._HARD_KEEP
+    (state / "direct_overlay_runtime_implementation_source.json").write_text(
+        json.dumps({"schema_version": 1, "source": "../secret", "recorded_at": now}),
+        encoding="utf-8",
+    )
+    assert module._collect_direct_overlay_runtime_implementation(tmp_path, now) == {"status": "invalid"}
+
+
 def test_soren_landing_residuals_projects_only_fixed_numeric_stats(tmp_path):
     module = load_collector()
     (tmp_path / "game_history").mkdir()
@@ -4203,10 +4224,10 @@ class CollectorContractTests(CollectorFixture):
         # ~300MB telemetry input. It is not the gateway cap itself (65,536 per
         # #2537): the fixed attribution sections (storage breakdown version 2
         # adds the #2583 roots) sit below it with a wide margin. The hard-kept
-        # retention health, improvement severity evidence and A/B gate
-        # freshness contracts intentionally survive this reduction, so the
-        # bound includes their fixed bytes as well.
-        self.assertLessEqual(len(proc.stdout.encode()), 43520)
+        # retention health, improvement severity evidence, A/B gate freshness
+        # and direct-overlay runtime-owner contracts intentionally survive this
+        # reduction, so the bound includes their fixed bytes as well.
+        self.assertLessEqual(len(proc.stdout.encode()), 43648)
         data = json.loads(proc.stdout)
         self.assertLessEqual(len(data["ai"]["recent_events"]), 20)
         # The scanned tail is real telemetry, not the sparse hole.

@@ -289,7 +289,8 @@ _HARD_KEEP = ("meta", "prediction", "lawsim", "severity_triggers",
               "ab_experiment", "soren_deadline_audit", "soren_landing_residuals",
               "opencode_retention", "opencode_session_file",
               "twitch_oauth", "kick_oauth", "tracked_drift",
-              "direct_overlay_implementation")
+              "direct_overlay_implementation",
+              "direct_overlay_runtime_implementation")
 # Fixed tokens that let a reduced ``hanjuku_tactical`` section still say why
 # its detail is missing (live status otherwise collapses every cause into
 # ``output_omitted``: g1163 2026-11-14 13:38 could not tell a stopped game
@@ -25399,9 +25400,9 @@ DIRECT_OVERLAY_IMPLEMENTATION_SOURCES = frozenset({"docich", "soren-fallback", "
 DIRECT_OVERLAY_IMPLEMENTATION_RECORD_MAX = 256
 
 
-def _collect_direct_overlay_implementation(soren, now):
-    """Project only the fixed owner category recorded by the refresh helper."""
-    path = Path(soren) / "tmp" / "state" / "direct_overlay_implementation_source.json"
+def _collect_direct_overlay_implementation_record(soren, now, record_name):
+    """Project only the fixed owner category in one bounded evidence record."""
+    path = Path(soren) / "tmp" / "state" / record_name
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except OSError as exc:
@@ -25425,6 +25426,20 @@ def _collect_direct_overlay_implementation(soren, now):
             or type(recorded_at) is not int or not 0 < recorded_at <= now + 60):
         return {"status": "invalid"}
     return {"status": "ok", "source": source, "age_sec": max(0, now - recorded_at)}
+
+
+def _collect_direct_overlay_implementation(soren, now):
+    """Project only the fixed owner category recorded by the refresh helper."""
+    return _collect_direct_overlay_implementation_record(
+        soren, now, "direct_overlay_implementation_source.json"
+    )
+
+
+def _collect_direct_overlay_runtime_implementation(soren, now):
+    """Project only the fixed owner category recorded by a game runtime."""
+    return _collect_direct_overlay_implementation_record(
+        soren, now, "direct_overlay_runtime_implementation_source.json"
+    )
 
 
 def _collect_nethack_tiles(state_dir, now):
@@ -25927,6 +25942,7 @@ def main(argv):
         "tracked_drift": _collect_tracked_drift(PROD_ROOT),
         "broadcast_template": _collect_broadcast_template(soren),
         "direct_overlay_implementation": _collect_direct_overlay_implementation(soren, now),
+        "direct_overlay_runtime_implementation": _collect_direct_overlay_runtime_implementation(soren, now),
         # The ring lives in the runtime user's home. Resolve it with the same
         # rule the sampler uses (the passwd entry), not the checkout location
         # and not a config/state_dir value (#2578: reboot-persistent evidence).
