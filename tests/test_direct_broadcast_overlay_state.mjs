@@ -5,8 +5,8 @@ import path from 'node:path';
 import test from 'node:test';
 
 // Canonical behavior contracts shared with the legacy Soviet builder. Standalone
-// Soviet template/view probes and NetHack-specific sidebar coverage stay outside
-// this file until the direct-overlay template boundary is redesigned.
+// Soviet template/view probes stay outside this file until the direct-overlay
+// template boundary is redesigned.
 const isolatedDocichRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'docich-broadcast-state-root-'));
 process.env.DOCICH_ROOT = isolatedDocichRoot;
 process.on('exit', () => fs.rmSync(isolatedDocichRoot, { recursive: true, force: true }));
@@ -94,6 +94,27 @@ const VISIBLE_SEC = 18;
   assert.equal(state.feeds.showStatus.lineCount, 2);
   assert.equal(state.notifications.visibleSec, 18);
   assert.doesNotMatch(JSON.stringify(state), new RegExp(temp.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+  fs.rmSync(temp, { recursive: true, force: true });
+});
+
+
+test('nethack feed streams the corner action log only while nethack is the current game', () => {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'docich-broadcast-nethack-'));
+  const nhLog = path.join(temp, 'nethack_action_log.txt');
+  const curGame = path.join(temp, 'current_game');
+  fs.writeFileSync(nhLog, '12:00:01 key:h\n12:00:02 key:j\n--- 2 件のアクションを実行 ---\n');
+  fs.writeFileSync(curGame, 'nethack\n');
+  const sources = { nethackLogFile: nhLog, currentGameFile: curGame };
+  const active = buildDirectBroadcastOverlayState({ sources });
+  assert.equal(active.feeds.nethack.active, true);
+  assert.equal(active.feeds.nethack.lineCount, 3);
+  assert.match(active.feeds.nethack.logLines.join('\n'), /key:h/);
+  assert.equal(active.feeds.nethack.available, true);
+  fs.writeFileSync(curGame, 'sorengame\n');
+  const inactive = buildDirectBroadcastOverlayState({ sources });
+  assert.equal(inactive.feeds.nethack.active, false);
+  assert.equal(inactive.feeds.nethack.lineCount, 0);
+  assert.equal(inactive.feeds.nethack.available, false);
   fs.rmSync(temp, { recursive: true, force: true });
 });
 

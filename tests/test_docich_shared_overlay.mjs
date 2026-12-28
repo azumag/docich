@@ -73,6 +73,20 @@ test('broadcast template resolves to the docich canonical html', () => {
   assert.ok(fs.existsSync(sidebar.htmlFile), sidebar.htmlFile);
 });
 
+test('nethack broadcast sources default to the live docich state root', () => {
+  const fixture = tmpEnv();
+  fixture.env.DOCICH_ROOT = fixture.dir;
+  const config = direct.loadDirectOverlayConfig(fixture.env, 'linux');
+  assert.equal(
+    config.broadcast.sources.nethackLogFile,
+    path.join(fixture.dir, 'run-soren-live', 'nethack', 'action_log.txt'),
+  );
+  assert.equal(
+    config.broadcast.sources.currentGameFile,
+    path.join(fixture.dir, 'run-soren-live', 'current_game'),
+  );
+});
+
 test('canonical broadcast state exposes the docich-only state shape', () => {
   const state = canonicalState.buildDirectBroadcastOverlayState({ sources: {} }, 0);
   assert.equal(state.version, canonicalState.DIRECT_BROADCAST_VERSION);

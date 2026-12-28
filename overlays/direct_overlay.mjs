@@ -352,13 +352,17 @@ export function loadDirectOverlayConfig(env = process.env, platform = process.pl
     env.BROADCAST_TOP_OVERRIDE_FILE,
     'tmp/state/broadcast_top_override.json',
   );
+  const docichStateDir = path.join(
+    path.resolve(String(env.DOCICH_ROOT || '/home/ubuntu/docich')),
+    'run-soren-live',
+  );
   const nethackLogFile = resolveRepoFile(
     env.SOREN_NETHACK_ACTION_LOG_FILE,
-    'tmp/state/nethack_action_log.txt',
+    path.join(docichStateDir, 'nethack', 'action_log.txt'),
   );
   const currentGameFile = resolveRepoFile(
     env.SOREN_CURRENT_GAME_FILE,
-    'tmp/state/current_game',
+    path.join(docichStateDir, 'current_game'),
   );
   const twicaUpstreamUrl = env.SOREN_DIRECT_TWICA_OVERLAY_URL || '';
   const twicaProxyPort = parseInt(env.SOREN_DIRECT_TWICA_PROXY_PORT || '18080', 10);
