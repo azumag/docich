@@ -44,8 +44,9 @@ UNREGISTERED_CATEGORY_BY_NAME = {
     "soren_loop.manual": "manual_loop",
     "explore": "exploration",
     "explore_bridge": "exploration_bridge",
+    "main_audio_route_watchdog": "audio_route",
 }
-UNREGISTERED_CATEGORIES = ("manual_loop", "exploration", "exploration_bridge", "other")
+UNREGISTERED_CATEGORIES = ("manual_loop", "exploration", "exploration_bridge", "audio_route", "other")
 
 CATEGORY_BY_NAME = {name: category for name, _required, category, _pid, _kind in WORKERS}
 REQUIRED_CATEGORY_BY_NAME = {
