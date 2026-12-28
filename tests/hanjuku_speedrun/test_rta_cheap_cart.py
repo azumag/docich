@@ -13,7 +13,9 @@ def cart(monkeypatch, flag='1', **shop):
     monkeypatch.setenv('DOCICH_HANJUKU_RTA_CHART', flag)
     monkeypatch.setattr(bargains, '_egg_recovery_targets', lambda mem: ['ブリオッシュ'])
     stock = {name: 20 for name in bargains.CARD_PURCHASE_PRIORITY}
-    stock.update({'ハリケーン': 15, 'ビッグウェイブ': 7, 'リューキーシ': 10})
+    # 21 held leaves the same three-copy chart-goal shortfall as 15 did before
+    # chapter 8's boss reserve grew from 12 to 18 copies (v2488).
+    stock.update({'ハリケーン': 21, 'ビッグウェイブ': 7, 'リューキーシ': 10})
     row = {'key': '8-6', 'items': [], 'bargain_cards': [], 'bargain_planned': True,
            'bargain_listing_planned': True, 'merchant_done': True, 'closed': True,
            'month_done_recorded': True, 'soldiers': 0, 'soldiers_done': True, 'reserve': 0,
