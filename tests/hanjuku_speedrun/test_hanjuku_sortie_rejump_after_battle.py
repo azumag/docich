@@ -7,9 +7,12 @@ the Y jump it made before the fight. Confirming that receipt sends the general
 to a cell offset from the plan. After a battle the target jump has to be redone
 so the marker is placed on the measured cell again.
 """
+from contextlib import ExitStack
+from pathlib import Path
 from unittest.mock import patch
 
 from docich.hanjuku_speedrun import hanjuku_chart as chart, hanjuku_policy as p
+from docich.hanjuku_speedrun.hanjuku.os_layer.pixels import read_png
 from docich.hanjuku_speedrun.hanjuku.os_layer.screen import Screen
 from docich.hanjuku_speedrun.hanjuku.state.regions import flow as _flow
 
@@ -152,3 +155,226 @@ def test_the_third_rejump_abandons_the_order_for_the_month():
     abandoned = [r for r in mem['_records'] if r['decision'] == 'sortie_rejump_abandoned'][-1]
     assert abandoned['observed_metric']['rejump_count'] == 3
     assert mem['failed_local_step'][STEP.rsplit(':', 1)[-1]]
+
+
+
+def _goal_y_cursor(goal):
+    offset = chart.Y_JUMP_OFFSET[1]
+    return [goal[0] / 8 + offset[0], goal[1] / 8 + offset[1]]
+
+
+def _settled_y_view(goal, tick):
+    return {'cursor': _goal_y_cursor(goal), 'tick': tick,
+            'settled': True, 'source': 'world_map_survey'}
+
+
+def _interrupted_target_memory(order=None):
+    mem = memory(); confirm(mem, order); placement(mem, 15)
+    battle_interrupts(mem)
+    p.observe_sortie_transition(target_map(), mem, 'defense_started')
+    return mem
+
+
+def _proof_roof(kind='enemy', target=(52, 53), clipped=False):
+    return {'kind': kind, 'target': target, 'clipped': clipped}
+
+
+def _resumed_actions(mem, frame, roofs, *, constellation=None):
+    with ExitStack() as stack:
+        stack.enter_context(patch.object(p, 'castle_roofs', return_value=roofs))
+        stack.enter_context(patch.object(p, '_align_on_roof', return_value='on'))
+        stack.enter_context(patch.object(p, '_target_roof_under_marker', return_value=True))
+        if constellation is not None:
+            stack.enter_context(patch.object(p, 'observed_cursor_cell', return_value=constellation))
+        return p.target_step(target_map(), mem, frame)
+
+
+def test_post_interrupt_y_view_proves_the_restored_target_without_a_rejump():
+    """A single-roof screen can still be identified by the fresh Y view."""
+    mem = _interrupted_target_memory()
+    goal = list(chart.aim_cell(1, 'カストーラ', TARGET))
+    mem['last_y_view_cursor'] = _settled_y_view(goal, mem['tick'])
+    actions = _resumed_actions(mem, object(), [_proof_roof()])
+    assert actions == [p.pad('a')]
+    verified = [r for r in mem['_records'] if r['decision'] == 'sortie_target_rejump_verified']
+    assert verified and verified[-1]['observed_metric']['evidence'] == 'post_interrupt_y_view'
+    assert not any(r['decision'] == 'sortie_target_rejump' for r in mem['_records'])
+    assert not mem.get('sortie_target_rejump_counts', {}).get(STEP)
+    assert not mem.get('y_jumped') and not mem.get('y_jump_target_confirmed')
+    assert _flow(mem)['departure_request']['step'] == STEP
+
+
+def test_a_current_constellation_proves_the_restored_target_without_a_y_read():
+    mem = _interrupted_target_memory()
+    constellation = list(chart.castles(1)[TARGET])
+    actions = _resumed_actions(mem, object(), [_proof_roof()], constellation=constellation)
+    assert actions == [p.pad('a')]
+    verified = [r for r in mem['_records'] if r['decision'] == 'sortie_target_rejump_verified']
+    assert verified and verified[-1]['observed_metric']['evidence'] == 'constellation'
+    assert not any(r['decision'] == 'sortie_target_rejump' for r in mem['_records'])
+
+
+def test_a_pre_interrupt_y_view_does_not_prove_the_restored_target():
+    mem = _interrupted_target_memory()
+    goal = list(chart.aim_cell(1, 'カストーラ', TARGET))
+    mem['last_y_view_cursor'] = _settled_y_view(goal, mem['tick'] - 1)
+    actions = _resumed_actions(mem, object(), [_proof_roof()])
+    assert actions == [p.pad('y')]
+    assert not any(r['decision'] == 'sortie_target_rejump_verified' for r in mem['_records'])
+    assert mem['sortie_target_rejump_counts'][STEP] == 1
+
+
+def test_a_clipped_or_opposite_roof_does_not_prove_the_restored_target():
+    for roof in (_proof_roof(clipped=True), _proof_roof(kind='own')):
+        mem = _interrupted_target_memory()
+        goal = list(chart.aim_cell(1, 'カストーラ', TARGET))
+        mem['last_y_view_cursor'] = _settled_y_view(goal, mem['tick'])
+        actions = _resumed_actions(mem, object(), [roof])
+        assert actions == [p.pad('y')]
+        assert not any(r['decision'] == 'sortie_target_rejump_verified' for r in mem['_records'])
+        assert mem['sortie_target_rejump_counts'][STEP] == 1
+
+
+def test_a_post_interrupt_y_view_on_another_cell_does_not_prove_the_target():
+    mem = _interrupted_target_memory()
+    goal = list(chart.aim_cell(1, 'カストーラ', TARGET))
+    cursor = _goal_y_cursor([goal[0] + 16, goal[1]])
+    mem['last_y_view_cursor'] = {'cursor': cursor, 'tick': mem['tick'],
+                                     'settled': True, 'source': 'world_map_survey'}
+    actions = _resumed_actions(mem, object(), [_proof_roof()])
+    assert actions == [p.pad('y')]
+    assert not any(r['decision'] == 'sortie_target_rejump_verified' for r in mem['_records'])
+    assert mem['sortie_target_rejump_counts'][STEP] == 1
+
+
+def test_two_same_owner_roofs_do_not_prove_the_restored_target():
+    mem = _interrupted_target_memory()
+    goal = list(chart.aim_cell(1, 'カストーラ', TARGET))
+    mem['last_y_view_cursor'] = _settled_y_view(goal, mem['tick'])
+    roofs = [_proof_roof(), _proof_roof(target=(70, 53))]
+    actions = _resumed_actions(mem, object(), roofs)
+    assert actions == [p.pad('y')]
+    assert not any(r['decision'] == 'sortie_target_rejump_verified' for r in mem['_records'])
+    assert mem['sortie_target_rejump_counts'][STEP] == 1
+
+
+def test_the_actual_ch7_single_roof_screen_is_proven_by_the_post_interrupt_y_view():
+    fixture = (Path(__file__).resolve().parents[1] / 'fixtures' / 'hanjuku'
+               / 'g1906-ch7-roqueta-single-roof-after-battle.png')
+    frame = read_png(fixture)
+    screen = Screen([], None, '', kind='map_target', marker=(142, 124))
+    mem = {'chapter': 7, 'tick': 100, 'captured': [],
+           'last_y_view_cursor': {'cursor': [89.5, 69.5], 'tick': 100,
+                                    'settled': True, 'source': 'world_map_survey'}}
+    order = {'step': '7-test', 'target': 'ロキュータ', 'source': 'ベンゴディ', 'purpose': 'attack'}
+    proof = p._resumed_target_proof(screen, mem, order, frame, 99)
+    assert proof is not None
+    assert proof['evidence'] == 'post_interrupt_y_view'
+    assert proof['roof'] == [144, 127]
+    assert proof['y_view']['world'] == [212, 176]
+
+
+def test_the_owned_target_roof_gate_accepts_the_same_current_screen_proof():
+    mem = memory(); confirm(mem)
+    mem['captured'] = [TARGET]
+    order = next(o for o in chart.orders(1) if o['step'] == STEP)
+    attempt = _flow(mem)['sortie_attempt']
+    attempt['target_visual_proof'] = {'step': STEP, 'target': TARGET, 'tick': mem['tick'],
+                                      'marker': [50, 50],
+                                      'evidence': 'post_interrupt_y_view'}
+    with patch.object(p, 'castle_roofs', return_value=[_proof_roof(kind='own', target=(50, 50))]), \
+            patch.object(p, 'observed_cursor_cell', return_value=[0, 0]):
+        assert p._target_roof_under_marker(target_map(), mem, object(), order)
+    attempt.pop('target_visual_proof')
+    with patch.object(p, 'castle_roofs', return_value=[_proof_roof(kind='own', target=(50, 50))]), \
+            patch.object(p, 'observed_cursor_cell', return_value=[0, 0]):
+        assert not p._target_roof_under_marker(target_map(), mem, object(), order)
+
+def test_a_second_battle_refreshes_the_interrupt_tick():
+    mem = memory(); confirm(mem); placement(mem, 15)
+    battle_interrupts(mem)
+    first = _flow(mem)['sortie_attempt']['battle_interrupt_tick']
+    assert first == mem['tick']
+    # The first interruption is over once the game gives the same picker back.
+    # A second fight over that live picker must replace the freshness stamp,
+    # or the proof below could borrow a pre-second-battle Y view.
+    p.observe_sortie_transition(target_map(), mem, 'defense_started')
+    mem['tick'] = first + 1
+    mem['last_y_view_cursor'] = {'cursor': [1.0, 1.0], 'tick': mem['tick'],
+                                 'settled': True, 'source': 'world_map_survey'}
+    mem['tick'] = first + 2
+    battle_interrupts(mem)
+    assert _flow(mem)['sortie_attempt']['battle_interrupt_tick'] == first + 2
+
+
+def test_unsettled_stale_or_out_of_context_y_views_do_not_prove_the_target():
+    for mutate in (
+            lambda seen: {**seen, 'settled': False},
+            lambda seen: {**seen, 'source': 'field_map'},
+            lambda seen: {**seen, 'tick': seen['tick'] + 1},
+            lambda seen: {**seen, 'tick': seen['tick'] - (p.TARGET_REJUMP_Y_VIEW_MAX_AGE + 1)}):
+        mem = _interrupted_target_memory()
+        goal = list(chart.aim_cell(1, 'カストーラ', TARGET))
+        seen = mutate(_settled_y_view(goal, mem['tick']))
+        mem['last_y_view_cursor'] = seen
+        actions = _resumed_actions(mem, object(), [_proof_roof()])
+        assert actions == [p.pad('y')]
+        assert not any(r['decision'] == 'sortie_target_rejump_verified' for r in mem['_records'])
+        assert mem['sortie_target_rejump_counts'][STEP] == 1
+
+
+def test_a_non_finite_y_view_cursor_does_not_prove_the_target():
+    mem = _interrupted_target_memory()
+    goal = list(chart.aim_cell(1, 'カストーラ', TARGET))
+    cursor = _goal_y_cursor(goal)
+    cursor[0] = float('nan')
+    mem['last_y_view_cursor'] = {'cursor': cursor, 'tick': mem['tick'],
+                                 'settled': True, 'source': 'world_map_survey'}
+    actions = _resumed_actions(mem, object(), [_proof_roof()])
+    assert actions == [p.pad('y')]
+    assert not any(r['decision'] == 'sortie_target_rejump_verified' for r in mem['_records'])
+
+
+def test_visual_proof_expires_with_age_or_marker_motion():
+    mem = memory(); confirm(mem)
+    order = next(o for o in chart.orders(1) if o['step'] == STEP)
+    attempt = _flow(mem)['sortie_attempt']
+    proof = {'step': STEP, 'target': TARGET, 'tick': mem['tick'], 'marker': [50, 50]}
+    attempt['target_visual_proof'] = dict(proof)
+    assert p._target_visual_proof_matches(mem, order, target_map())
+    attempt['target_visual_proof'] = {**proof, 'tick': mem['tick'] - (p.TARGET_VISUAL_PROOF_TICKS + 1)}
+    assert not p._target_visual_proof_matches(mem, order, target_map())
+    attempt['target_visual_proof'] = {**proof, 'marker': [70, 50]}
+    assert not p._target_visual_proof_matches(mem, order, target_map())
+
+
+def test_unverified_target_and_marker_movement_invalidate_visual_proof():
+    mem = memory(); confirm(mem)
+    order = next(o for o in chart.orders(1) if o['step'] == STEP)
+    attempt = _flow(mem)['sortie_attempt']
+    proof = {'step': STEP, 'target': TARGET, 'tick': mem['tick'], 'marker': [50, 50]}
+    attempt['target_visual_proof'] = dict(proof)
+    p._target_deploy_input(target_map(), mem, order, [p.pad('up')], 'test movement')
+    assert 'target_visual_proof' not in attempt
+    attempt['target_visual_proof'] = dict(proof)
+    mem.pop('cursor', None)
+    assert p._unverified_target(target_map(), mem, order, None) == []
+    assert 'target_visual_proof' not in attempt
+
+
+def test_an_owned_target_with_visual_proof_reinforces_instead_of_falling_unverified():
+    chart_order = next(o for o in chart.orders(1) if o['step'] == STEP)
+    mem = _interrupted_target_memory({**chart_order, 'purpose': 'attack'})
+    mem['captured'] = [TARGET, 'カストーラ']
+    goal = list(chart.aim_cell(1, 'カストーラ', TARGET))
+    mem['last_y_view_cursor'] = _settled_y_view(goal, mem['tick'])
+    with ExitStack() as stack:
+        stack.enter_context(patch.object(p, 'castle_roofs',
+                                         return_value=[_proof_roof(kind='own', target=(50, 50))]))
+        stack.enter_context(patch.object(p, '_align_on_roof', return_value='on'))
+        stack.enter_context(patch.object(p, 'observed_cursor_cell', return_value=[0, 0]))
+        actions = p.target_step(target_map(), mem, object())
+    assert actions == [p.pad('a')]
+    assert _flow(mem)['departure_request']['step'] == STEP
+    assert _flow(mem)['departure_request']['snapshot']['purpose'] == 'move'
+    assert any(r['decision'] == 'sortie_target_reinforced' for r in mem['_records'])

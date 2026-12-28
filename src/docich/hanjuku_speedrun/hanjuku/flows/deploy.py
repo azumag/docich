@@ -3274,7 +3274,7 @@ def _settle_self_target_sortie(mem, order):
     return [pad('b'), pad('b')]
 
 
-def _hold_unrouted_sortie(mem, order):
+def _hold_unrouted_sortie(mem, order, *, allow_owned_target=False):
     from docich.hanjuku_speedrun.hanjuku.strategy import routes
     if order.get('source_probe') or order.get('roster_probe'):
         # A source/roster probe only opens the castle's general list; it does
@@ -3289,6 +3289,10 @@ def _hold_unrouted_sortie(mem, order):
     if source and source == order.get('target'):
         return _settle_self_target_sortie(mem, order)
     if routes.order_allowed(mem, order, source):
+        return None
+    if (allow_owned_target and order.get('purpose') == 'attack'
+            and order.get('target') in _owned(mem)
+            and routes.order_allowed(mem, order, source, ignore_owned_target=True)):
         return None
     mem.pop('y_jump', None)
     _flow(mem).pop('sortie_attempt', None)
