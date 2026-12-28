@@ -163,6 +163,22 @@ class TestNethackExplorer(unittest.TestCase):
         assert strict_step is not None
         self.assertEqual(strict_step.key, "h")
 
+    def test_policy_uses_a_floor_item_route_when_it_protects_fresh_coverage(self) -> None:
+        # Harness review-candidate-b oscillated west/east at a corridor item:
+        # the strict graph always had the backward tile, so the existing
+        # last-resort unblock path never activated even though the explorer
+        # already knows how to compare item-crossing routes safely.
+        observation = obs(("#@)#      ", "           "))
+        policy = NethackLayeredPolicy()
+        depth = observation.vitals.dungeon_level
+        assert depth is not None
+        policy.explorer.memory.level(depth).visits[(0, 0)] = 4
+
+        decision = policy.decide(observation)
+
+        self.assertEqual(decision.intent, "unblock_step")
+        self.assertEqual([action.text for action in decision.actions], ["l"])
+
     def test_floor_item_route_is_used_when_it_protects_fresh_coverage(self) -> None:
         observation = obs(("#@)..      ", "            "))
         explorer = NethackExplorer()
