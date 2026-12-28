@@ -98,3 +98,6 @@ class SharedOverlayReloadTests(unittest.TestCase):
         assert 'overlays/broadcast_pip_presets.json' in block
         assert 'reload_shared_overlay.sh' in block
         assert 'restart_direct_stream_overlay.sh' not in block
+        helper=(Path(__file__).resolve().parents[3]/'ops/vm_actions/reload_shared_overlay.sh').read_text()
+        assert 'SOREN_STREAM_BACKEND:-ffmpeg' in helper
+        assert 'SOREN_STREAM_BACKEND:-obs' not in helper
