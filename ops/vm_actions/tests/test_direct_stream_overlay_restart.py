@@ -53,7 +53,7 @@ class DirectStreamOverlayRestartTests(unittest.TestCase):
                     proc = subprocess.run(['bash', str(WATCHER_HELPER), '--root', str(root)],
                         env={**os.environ, 'PATH': str(bin_dir) + ':' + os.environ['PATH']},
                         capture_output=True, text=True, timeout=5)
-                    self.assertEqual(proc.returncode, 0 if fresh else 1, proc.stderr)
+                    self.assertEqual(proc.returncode, 0 if fresh else 15, proc.stderr)
                     self.assertIsNotNone(old.poll())
                 finally:
                     if old.poll() is None:
@@ -63,6 +63,71 @@ class DirectStreamOverlayRestartTests(unittest.TestCase):
                         if child.poll() is None:
                             child.terminate()
                         child.wait(timeout=2)
+
+    @unittest.skipUnless(Path('/proc/self/cmdline').exists(), 'Linux process identity contract')
+    def test_watcher_waits_for_graceful_old_process_before_accepting_replacement(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            state = root / 'tmp/state'
+            state.mkdir(parents=True)
+            (root / '.env').write_text('SOREN_STATUS_OVERLAY_WATCHERS_ENABLED=1\nSOREN_UNIFIED_OVERLAY_ENABLED=1\n')
+            output = state / 'soren_overlay.html'
+            output.write_text('SOREN CONTROL DECK')
+            term_seen = root / 'term-seen'
+            script = root / 'generate_soren_overlay.sh'
+            script.write_text(
+                '#!/bin/bash\n'
+                f'trap \'printf term > "{term_seen}"; sleep 1; exit 0\' TERM\n'
+                'while :; do sleep 0.1; done\n'
+            )
+            pid_file = state / 'soren_overlay_watch.pid'
+            bin_dir = root / 'bin'
+            bin_dir.mkdir()
+            seq = bin_dir / 'seq'
+            seq.write_text('#!/bin/sh\nfor i in 1 2 3 4 5 6 7 8 9 10 11 12; do echo "$i"; done\n')
+            seq.chmod(0o755)
+            children = []
+
+            def launch():
+                child = subprocess.Popen(['bash', str(script), 'watch'])
+                children.append(child)
+                pid_file.write_text(str(child.pid))
+                return child
+
+            old = launch()
+            replacement_ready = threading.Event()
+
+            def respawn():
+                deadline = threading.Event()
+                for _ in range(500):
+                    if term_seen.exists():
+                        break
+                    deadline.wait(0.01)
+                if not term_seen.exists():
+                    return
+                launch()
+                replacement = state / 'new.html'
+                replacement.write_text('SOREN CONTROL DECK')
+                replacement.replace(output)
+                replacement_ready.set()
+
+            supervisor = threading.Thread(target=respawn)
+            supervisor.start()
+            try:
+                proc = subprocess.run(['bash', str(WATCHER_HELPER), '--root', str(root)],
+                    env={**os.environ, 'PATH': str(bin_dir) + ':' + os.environ['PATH']},
+                    capture_output=True, text=True, timeout=8)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertTrue(replacement_ready.is_set())
+                self.assertIsNotNone(old.poll())
+            finally:
+                if old.poll() is None:
+                    old.terminate()
+                supervisor.join(timeout=3)
+                for child in children:
+                    if child.poll() is None:
+                        child.terminate()
+                    child.wait(timeout=2)
 
     def test_helper_is_inert_outside_ffmpeg_backend(self):
         with tempfile.TemporaryDirectory() as temp:
