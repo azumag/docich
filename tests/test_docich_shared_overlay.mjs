@@ -84,40 +84,36 @@ test('legacy runtime broadcast template override resolves to the canonical html'
   const fixture = tmpEnv();
   const baseline = direct.loadDirectOverlayConfig(fixture.env, 'linux');
   const canonical = baseline.surfaces.find((item) => item.key === 'broadcastSidebar').htmlFile;
-  const hadRuntimeRepo = Object.hasOwn(process.env, 'SOREN_RUNTIME_REPO');
-  const previousRuntimeRepo = process.env.SOREN_RUNTIME_REPO;
-  process.env.SOREN_RUNTIME_REPO = fixture.dir;
-  try {
-    for (const legacyOverride of [
-      'overlays/direct_broadcast_overlay.html',
-      path.join(fixture.dir, 'overlays', 'direct_broadcast_overlay.html'),
-      `${fixture.dir}//overlays/direct_broadcast_overlay.html`,
-    ]) {
-      const config = direct.loadDirectOverlayConfig({
-        ...fixture.env,
-        SOREN_DIRECT_BROADCAST_OVERLAY_HTML_FILE: legacyOverride,
-      }, 'linux');
-      assert.equal(
-        config.surfaces.find((item) => item.key === 'broadcastSidebar').htmlFile,
-        canonical,
-      );
-    }
-    const custom = path.join(fixture.dir, 'custom-broadcast.html');
-    fs.writeFileSync(custom, '<html></html>');
-    const customConfig = direct.loadDirectOverlayConfig({
-      ...fixture.env,
-      SOREN_DIRECT_BROADCAST_OVERLAY_HTML_FILE: custom,
+  const runtimeEnv = { ...fixture.env, SOREN_RUNTIME_REPO: fixture.dir };
+  for (const legacyOverride of [
+    'overlays/direct_broadcast_overlay.html',
+    path.join(fixture.dir, 'overlays', 'direct_broadcast_overlay.html'),
+    `${fixture.dir}//overlays/direct_broadcast_overlay.html`,
+  ]) {
+    const config = direct.loadDirectOverlayConfig({
+      ...runtimeEnv,
+      SOREN_DIRECT_BROADCAST_OVERLAY_HTML_FILE: legacyOverride,
     }, 'linux');
     assert.equal(
-      customConfig.surfaces.find((item) => item.key === 'broadcastSidebar').htmlFile,
-      custom,
+      config.surfaces.find((item) => item.key === 'broadcastSidebar').htmlFile,
+      canonical,
     );
-  } finally {
-    if (hadRuntimeRepo) process.env.SOREN_RUNTIME_REPO = previousRuntimeRepo;
-    else delete process.env.SOREN_RUNTIME_REPO;
+    assert.equal(
+      config.broadcast.sources.eventHtmlFile,
+      path.join(fixture.dir, 'tmp/state/event_overlay.html'),
+    );
   }
+  const custom = path.join(fixture.dir, 'custom-broadcast.html');
+  fs.writeFileSync(custom, '<html></html>');
+  const customConfig = direct.loadDirectOverlayConfig({
+    ...runtimeEnv,
+    SOREN_DIRECT_BROADCAST_OVERLAY_HTML_FILE: custom,
+  }, 'linux');
+  assert.equal(
+    customConfig.surfaces.find((item) => item.key === 'broadcastSidebar').htmlFile,
+    custom,
+  );
 });
-
 test('nethack broadcast sources default to the live docich state root', () => {
   const fixture = tmpEnv();
   fixture.env.DOCICH_ROOT = fixture.dir;
