@@ -224,6 +224,25 @@ class BroadcastEventOverlayTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("cli-ready", output.read_text(encoding="utf-8"))
 
+    def test_work_indicator_stays_recent_and_expires_after_updates_stop(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "work.json"
+            path.write_text('{"active":true,"ts":100,"title":"調査中"}', encoding="utf-8")
+            with mock.patch.dict(os.environ, {"CODEX_WORK_OVERLAY_STALE_SEC": "60"}):
+                item = MODULE.read_work_indicator(path, now=160)
+            self.assertEqual(item["title"], "調査中")
+            self.assertTrue(path.exists())
+            with mock.patch.dict(os.environ, {"CODEX_WORK_OVERLAY_STALE_SEC": "60"}):
+                self.assertIsNone(MODULE.read_work_indicator(path, now=161))
+            self.assertFalse(path.exists())
+
+    def test_work_indicator_invalid_timestamp_is_removed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "work.json"
+            path.write_text('{"active":true,"title":"調査中"}', encoding="utf-8")
+            self.assertIsNone(MODULE.read_work_indicator(path, now=100))
+            self.assertFalse(path.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

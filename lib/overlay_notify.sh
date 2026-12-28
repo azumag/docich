@@ -4,8 +4,9 @@
 # The queue/lock/atomic-write contract lives in src/docich/overlay_queue.py.
 # This shell entrypoint preserves the worker-facing command contract: source the
 # runtime config, honor broadcast-yield/explore suppression, append one bounded
-# event, then prefer the reviewed docich renderer with the Soviet standalone
-# renderer only as a rendering fallback.
+# event, then render through the reviewed docich renderer. Event presentation is
+# canonical docich infrastructure; a broken renderer fails closed rather than
+# re-entering the Soviet runtime.
 set -euo pipefail
 
 # 探索モード (EXPLORE_MODE=1) では OBS オーバーレイ通知を行わない
@@ -103,29 +104,20 @@ except Exception as exc:
     raise SystemExit(1)
 PY
 
-# Event presentation belongs to docich. Keep the standalone Soviet renderer
-# as a fallback until the live VM and its read-only overlay sources are verified.
-# The queue append above runs exactly once; fallback retries only HTML rendering.
-legacy_renderer="$SOREN_ROOT/generate_event_overlay.py"
+# Event presentation belongs to docich. The queue append above runs exactly
+# once; renderer failure must not retry through another implementation.
 docich_renderer="$DOCICH_ROOT/src/docich/broadcast_event_overlay.py"
-
-render_event_overlay() {
-	EVENT_OVERLAY_STATE_BASE="$SOREN_ROOT" \
-	EVENT_OVERLAY_COMMENT_GEN_STATE="$COMMENT_GEN_STATE_FILE" \
-	EVENT_OVERLAY_RADIO_STATE="$RADIO_STATE_FILE" \
-	python3 "$1" \
-		"$EVENT_OVERLAY_EVENTS_FILE" \
-		"$EVENT_OVERLAY_HTML_FILE" \
-		"$EVENT_OVERLAY_KEEP_EVENTS" \
-		"$EVENT_OVERLAY_VISIBLE_SEC" \
-		"$CODEX_WORK_OVERLAY_STATE_FILE"
-}
-
-if [ -f "$docich_renderer" ]; then
-	if ! render_event_overlay "$docich_renderer"; then
-		echo "overlay_notify: docich renderer failed; falling back to legacy" >&2
-		render_event_overlay "$legacy_renderer"
-	fi
-else
-	render_event_overlay "$legacy_renderer"
+if [ ! -f "$docich_renderer" ]; then
+	echo "overlay_notify: docich renderer unavailable" >&2
+	exit 78
 fi
+
+EVENT_OVERLAY_STATE_BASE="$SOREN_ROOT" \
+EVENT_OVERLAY_COMMENT_GEN_STATE="$COMMENT_GEN_STATE_FILE" \
+EVENT_OVERLAY_RADIO_STATE="$RADIO_STATE_FILE" \
+python3 "$docich_renderer" \
+	"$EVENT_OVERLAY_EVENTS_FILE" \
+	"$EVENT_OVERLAY_HTML_FILE" \
+	"$EVENT_OVERLAY_KEEP_EVENTS" \
+	"$EVENT_OVERLAY_VISIBLE_SEC" \
+	"$CODEX_WORK_OVERLAY_STATE_FILE"
