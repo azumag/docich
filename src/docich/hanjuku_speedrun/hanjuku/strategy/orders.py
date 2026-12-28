@@ -1350,6 +1350,10 @@ WAVE_CONCURRENT_MAX = 6
 # plan step, launch probe and departure state all remain for the real
 # launch confirmation.
 LAUNCH_LATCH_FOREIGN_LIMIT = 40    # ~60 s at the 1.5 s cadence, inside the 300 s stall
+# Once the launch itself is this old, probe verification must not keep every
+# housekeeping scan latched off the field. The probe/roster evidence remains
+# authoritative for settling the sortie; only the foreground priority ends.
+LAUNCH_PROBE_PRIORITY_TICKS = 200
 LAUNCH_LATCH_FOREIGN_KINDS = frozenset({
     'month_menu', 'shop_list', 'shop_quantity_prompt', 'shop_quantity',
     'shop_exit_confirm', 'main_menu', 'castle_info', 'sealed_castle',
@@ -1474,6 +1478,18 @@ def clear_sortie_launch_priority(mem, step):
         flow_state.pop('sortie_attempt', None)
 
 
+def _launch_probe_priority_expired(mem, probe):
+    """Whether a probe is too old to keep the foreground launch latch."""
+    if not isinstance(probe, dict):
+        return True
+    stamp = probe.get('tick')
+    if type(stamp) is not int:
+        stamp = probe.get('confirmation_tick')
+    now = mem.get('tick')
+    return not (type(stamp) is int and type(now) is int
+                and 0 <= now - stamp < LAUNCH_PROBE_PRIORITY_TICKS)
+
+
 def active_sortie_launch_priority(mem):
     """Return the latched step only while its launch is still genuinely in flight.
 
@@ -1509,8 +1525,12 @@ def active_sortie_launch_priority(mem):
         elif _launch_latch_offscreen(mem):
             _release_sortie_launch_offscreen(mem, step)
             return None
-        else:
+        elif not (probe.get('roster_wait_expired')
+                  or _launch_probe_priority_expired(mem, probe)):
             return step
+        # An expired probe is only verification residue. Fall through to the
+        # pre-launch evidence below: a reopened retry may still own the latch,
+        # but the old probe itself must not hold housekeeping off the field.
     plan = _plan_region(mem)
     status = (plan.get('orders') or {}).get(step)
     if status in LAUNCH_PRIORITY_TERMINAL:
