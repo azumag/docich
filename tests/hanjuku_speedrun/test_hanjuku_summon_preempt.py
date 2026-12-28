@@ -226,6 +226,33 @@ def test_an_active_sortie_picker_battle_is_not_a_defense_lottery():
     assert not judgment.okunote_place_possible(mem, context)
 
 
+def test_an_active_sortie_picker_never_claims_an_unread_or_unconfirmed_actor():
+    from copy import deepcopy
+    from docich.hanjuku_speedrun.hanjuku.judgment import battle as judgment
+    order = {'step': 'S1', 'general': 'リースリング', 'source': 'アルマムーン',
+             'target': 'ボス', 'purpose': 'attack'}
+    base = {'chapter': 7, 'tick': 20, 'captured': [],
+            'chart_plan': {'orders': [order]}, 'orders': {'S1': 'pending'},
+            'active': 'S1', 'order_context': {'S1': {}},
+            'sortie_attempt': {'step': 'S1', 'target_seen': False}}
+    context = judgment._battle_context(deepcopy(base), 'リースリング')
+    assert context['context'] != 'unclassified_location'
+    confirmed = deepcopy(base)
+    confirmed['order_context'] = {'S1': {'actual_general': 'リースリング'}}
+    context = judgment._battle_context(confirmed, None)
+    assert context['context'] != 'unclassified_location'
+
+
+def test_angel_restoration_clears_the_missing_egg_row_count(monkeypatch):
+    from docich.hanjuku_speedrun.hanjuku.judgment import battle as judgment
+    mem = egg_fight_memory(summon_egg_row_missing_reads=2)
+    mem['battle']['summon_egg_unavailable'] = True
+    monkeypatch.setattr(judgment, '_angel_restores_egg', lambda mem, cur: True)
+    judgment._note_angel_used(mem, mem['battle'], 'エンジェリン')
+    assert not mem['battle'].get('summon_egg_unavailable')
+    assert not mem['battle'].get('summon_egg_row_missing_reads')
+
+
 def test_a_batch_never_presses_past_the_scroll_limit():
     mem = egg_fight_memory()
     # One press of room left: the batch shrinks to it instead of overshooting.
