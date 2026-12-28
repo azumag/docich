@@ -25,6 +25,21 @@ def test_worker_is_executable_and_shell_syntax_is_valid() -> None:
     assert result.returncode == 0, result.stderr
 
 
+def test_worker_keeps_poll_behavior_wiring() -> None:
+    text = WORKER.read_text(encoding="utf-8")
+    for needle in (
+        "TWITCH_POLL_INTERVAL_SEC:-43200",
+        "corner_poll_plan.json",
+        "choice_values",
+        'ai_generate_list "RADIO_POLL_QUESTION"',
+        'ai_generate_list "RADIO_POLL_RESULT"',
+        'enqueue_chat_message "アンケート結果：${title:+「${title}」}${commentary}"',
+        "手動または別プロセスのアンケートが進行中",
+    ):
+        assert needle in text
+    assert "enqueue_audio_text" not in text
+
+
 def test_missing_soren_root_fails_closed(tmp_path: Path) -> None:
     result = subprocess.run(
         ["bash", str(WORKER)],
