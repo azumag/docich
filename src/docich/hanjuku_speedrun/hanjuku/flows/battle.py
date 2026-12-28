@@ -24,7 +24,7 @@ from docich.hanjuku_speedrun import hanjuku_reference as reference
 from docich.hanjuku_speedrun.hanjuku_egg_reference import enemy_egg_triggers, general_max_hp
 from docich.hanjuku_speedrun.hanjuku_egg_stock import observed_uses
 from docich.hanjuku_speedrun.hanjuku.decision_log import _record, _tally
-from docich.hanjuku_speedrun.hanjuku.judgment.battle import EGG_WALL_DAMAGE, _wall_egg_due, _defense_clash_only_melee, _even_eggless_melee, _egg_push_risk, _egg_lethal_flow, DEFENDER_SUMMON_OPEN_LIMIT, CARD_LIST_OPEN_WAITS, COMMAND_OPEN_CONFIRM_SECONDS, COMMAND_OPEN_CRITICAL_MELEE, COMMAND_OPEN_CRITICAL_RETRY_SECONDS, COMMAND_OPEN_RETRY, DEFENDER_EGG_OPEN_LIMIT, DUEL_EVENT_TOKENS, DUEL_EVENT_WINDOW, OPENING_RESOURCE_MENU_LIMIT, CARD_CONTROL_SETUP, _conserved_army_recheck, ENTRY_RETURN_KINDS, GENERAL_CRITICAL_RETREAT_HP, HERO_RECALL_MIN_HP, RETREAT_CARD_GRACE_LIMIT, CARD_OPEN_ATTEMPTS, CARD_SPEND_ATTEMPT_LIMIT, _retreat_cards_to_spend, _retreat_immediate_loss, HERO_RECALL_RATIO_TENTHS, MELEE_HOLD_LIMIT, MELEE_HP_HOLD_DIVISOR, MELEE_HP_HOLD_FLOOR, _battle_context, _battle_labels, _card_actor_labels, _begin_card_flow, _bind_battle_strategy, _bind_event_duel, _bind_substitute_defender, _boss_tactics_allowed, _card_advantage_conservation, _card_chain_attempt_count, _card_damage_context, _card_damage_gate, _card_damage_key, _card_damage_recheck_resources, _card_selection_copy_entries, _card_healing_needed, _card_miss_evidence, _confirm_card_effect, _card_melee_ready, _card_menu_open_retry_counters, _card_menu_open_retry_step, _read_kit_menu_open_retry_step, _card_use_unclassified, _card_usable_here, _charted_melee, _command_open_critical_egg_melee, _command_open_critical_melee, _command_open_dying_egg, _command_open_retry, _command_open_wait, _copycat_egg_hold, _critical_safe_card, _critical_survival_needed, _defender_egg_window, _defender_last_resort, _defender_summon_preempt, _defense_kit_read_unread, _defense_kit_read_window, _egg_attempt_spent, _egg_before_retreat, _egg_rescue_pending, _egg_drop_evidence, _egg_drop_tactics, _egg_drop_trace, _egg_plan, _hero_marching, EGG_CAPTURE_CARDS, EGG_LETHAL_CARDS, _egg_capture_conditions, _egg_capture_tactics, _egg_denial_lethal_tactics, _egg_race_pressure, _score_pressure, _monster_only_eggless_card_allowed, _release_interrupted_card_flow, _remember_egg_preempted_card, _hero_losing_melee, _hero_retreat_needed, _is_hero_general, _hold_general_loss_metric, _hold_melee_egg, _melee_balance, _measured_boss_entry_context, _measured_boss_kit, _boss_late_entry_ticks, _launched_carried_snapshot, _note_card_used, _dying_with_egg, _migrate_card_evidence, _observe_egg_drop_candidate, _one_hit_lethal, _hp1_resource_hold, _opening_resource_menu, _single_digit_eggless_melee_finish, _early_resource_rescue_needed, _own_egg_empty, _own_egg_positive, _strong_card_tactics, _strong_enemy, _survival_needed, _survival_state, _tactic_enemy_ok, _unreadable_power_mash_ready, reset_battle_controls, HERO_SURVIVAL_REOPEN_LIMIT
+from docich.hanjuku_speedrun.hanjuku.judgment.battle import EGG_WALL_DAMAGE, _wall_egg_due, _defense_clash_only_melee, _even_eggless_melee, _egg_push_risk, _egg_lethal_flow, DEFENDER_SUMMON_OPEN_LIMIT, CARD_LIST_OPEN_WAITS, COMMAND_OPEN_CONFIRM_SECONDS, COMMAND_OPEN_CRITICAL_MELEE, COMMAND_OPEN_CRITICAL_RETRY_SECONDS, COMMAND_OPEN_RETRY, DEFENDER_EGG_OPEN_LIMIT, DUEL_EVENT_TOKENS, DUEL_EVENT_WINDOW, OPENING_RESOURCE_MENU_LIMIT, CARD_CONTROL_SETUP, _conserved_army_recheck, ENTRY_RETURN_KINDS, GENERAL_CRITICAL_RETREAT_HP, HERO_RECALL_MIN_HP, RETREAT_CARD_GRACE_LIMIT, CARD_OPEN_ATTEMPTS, CARD_SPEND_ATTEMPT_LIMIT, _retreat_cards_to_spend, _retreat_immediate_loss, HERO_RECALL_RATIO_TENTHS, MELEE_HOLD_LIMIT, MELEE_HP_HOLD_DIVISOR, MELEE_HP_HOLD_FLOOR, _battle_context, _battle_labels, _card_actor_labels, _begin_card_flow, _bind_battle_strategy, _bind_event_duel, _bind_substitute_defender, _boss_battle, _boss_tactics_allowed, _card_advantage_conservation, _card_chain_attempt_count, _card_damage_context, _card_damage_gate, _card_damage_key, _card_damage_recheck_resources, _card_selection_copy_entries, _card_healing_needed, _card_miss_evidence, _confirm_card_effect, _card_melee_ready, _card_menu_open_retry_counters, _card_menu_open_retry_step, _read_kit_menu_open_retry_step, _card_use_unclassified, _card_usable_here, _charted_melee, _command_open_critical_egg_melee, _command_open_critical_melee, _command_open_dying_egg, _command_open_retry, _command_open_wait, _copycat_egg_hold, _critical_safe_card, _critical_survival_needed, _defender_egg_window, _defender_last_resort, _defender_summon_preempt, _defense_kit_read_unread, _defense_kit_read_window, _egg_attempt_spent, _egg_before_retreat, _egg_rescue_pending, _egg_drop_evidence, _egg_drop_tactics, _egg_drop_trace, _egg_plan, _hero_marching, EGG_CAPTURE_CARDS, EGG_LETHAL_CARDS, _egg_capture_conditions, _egg_capture_tactics, _egg_denial_lethal_tactics, _egg_race_pressure, _score_pressure, _monster_only_eggless_card_allowed, _release_interrupted_card_flow, _remember_egg_preempted_card, _hero_losing_melee, _hero_retreat_needed, _is_hero_general, _hold_general_loss_metric, _hold_melee_egg, _melee_balance, _measured_boss_entry_context, _measured_boss_kit, _boss_late_entry_ticks, _launched_carried_snapshot, _note_card_used, _dying_with_egg, _migrate_card_evidence, _observe_egg_drop_candidate, _one_hit_lethal, _hp1_resource_hold, _opening_resource_menu, _single_digit_eggless_melee_finish, _early_resource_rescue_needed, _own_egg_empty, _own_egg_positive, _strong_card_tactics, _strong_enemy, _survival_needed, _survival_state, _tactic_enemy_ok, _unreadable_power_mash_ready, reset_battle_controls, HERO_SURVIVAL_REOPEN_LIMIT
 from docich.hanjuku_speedrun.hanjuku.judgment.retreat import retreat_allowed_general
 from docich.hanjuku_speedrun.hanjuku.os_layer.commands import BATTLE_TEXT_HOLD_A_FRAMES, _human_menu_open, hold_a, pad
 from docich.hanjuku_speedrun.hanjuku.os_layer.navigation import forget_target_placement
@@ -2433,7 +2433,6 @@ def battle_step(screen: Screen, mem):
             and not _one_hit_lethal(cur) and not _hp1_resource_hold(cur)
             and _single_digit_eggless_melee_finish(mem, cur) is None):
         from docich.hanjuku_speedrun.hanjuku.flows.battle_menus import _egg_lost_lethal_card
-        from docich.hanjuku_speedrun.hanjuku.judgment.battle import _boss_battle
         lethal = (None if _boss_battle(cur)
                   else _egg_lost_lethal_card(mem, cur, b.enemy_hp, b.enemy))
         if lethal:
@@ -2865,16 +2864,18 @@ def battle_step(screen: Screen, mem):
     # 'd:') is a last resort: ranked above the strong-only tactic it opened
     # with the dropper and the carried strong card never fired against a strong
     # general (g1133 2026-11-04 16:00:50, キール vs マンゴスチン).
-    # 通常キット (kit_policy) の注文だけ、未検証開幕戦術 (d:/carried:/pressure:)
-    # の中を「現在致死 → 要回復時のエンジェリン → 制御札 → 統一優先順」で並べる。
-    # marker 戦闘では d:/carried: を同一tier(2)に統合し、pressure: (egg_race) は
-    # tier 1 を維持する。卵捕獲/卵落/extra/チャート/strong のtierは不変で、
-    # marker 無し注文は従来の tier のみで完全不変。
+    # 通常キット (kit_policy) の注文と危険HPの戦闘では、未検証開幕戦術
+    # (d:/carried:/pressure:) の中を「現在致死 → 要回復時のエンジェリン → 制御札 →
+    # 統一優先順」で並べる。marker 戦闘では d:/carried: を同一tier(2)に統合し、
+    # pressure: (egg_race) は tier 1 を維持する。卵捕獲/卵落/extra/チャート/strong
+    # のtierは不変で、marker無しの通常HPでは従来の tier のみで完全不変。
     _normal_kit_order = _order_for_step(mem, cur.get('step')) or {}
     _normal_kit_battle = (_normal_kit_order.get('kit_policy') == 'normal_sortie'
                           and not _boss_tactics_allowed(mem, cur))
-    _damage_context = _card_damage_context(mem, cur) if _normal_kit_battle else None
-    _healing_needed = _card_healing_needed(mem, cur) if _normal_kit_battle else False
+    _critical_card_order = _critical_survival_needed(cur) and not _boss_battle(cur)
+    _card_order_relevant = _normal_kit_battle or _critical_card_order
+    _damage_context = _card_damage_context(mem, cur) if _card_order_relevant else None
+    _healing_needed = _card_healing_needed(mem, cur) if _card_order_relevant else False
     _lethal_now_cache = {}
     _carry_priority_index = {c: i for i, c in enumerate(reference.CARRY_PRIORITY_CARDS)}
 
@@ -2900,7 +2901,7 @@ def battle_step(screen: Screen, mem):
             tier = 3                   # unverified default: only when nothing else is due
         else:
             tier = 2                   # verified chart tactic / strong card
-        if not _normal_kit_battle:
+        if not _card_order_relevant:
             return tier
         if str(tactic.get('tactic_id') or '').startswith(('d:', 'carried:', 'pressure:')):
             # marker戦闘では d:/carried: を同一tier(2)で致死順に統合する
@@ -2911,7 +2912,9 @@ def battle_step(screen: Screen, mem):
                    0 if (_healing_needed and card == 'エンジェリン') else 1,
                    0 if card in CARD_CONTROL_SETUP else 1,
                    _carry_priority_index.get(card, len(_carry_priority_index)))
-            return (1 if tactic.get('egg_race') else 2, 1, sub, index)
+            if _normal_kit_battle:
+                return (1 if tactic.get('egg_race') else 2, 1, sub, index)
+            return (tier, 1, sub, index)
         return (tier, 0, (1, 1, 1, len(_carry_priority_index)), index)
 
     ordered = sorted(enumerate(tactics), key=_tactic_rank)
