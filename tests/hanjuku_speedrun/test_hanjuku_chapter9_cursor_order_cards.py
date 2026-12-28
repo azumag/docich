@@ -143,7 +143,8 @@ def test_an_empty_corridor_confirmation_binds_the_departure_context():
         attempt = _flow(mem).get('sortie_attempt') or {}
     assert attempt['step'] == step and attempt['confirmation_tick'] == 10
     assert execution_order(mem, step)['general'] == 'ゼウス'
-    assert any(r.get('decision') == 'sortie_kit_corridor_approve' for r in mem['_records'])
+    approvals = [r for r in mem['_records'] if r.get('decision') == 'sortie_kit_corridor_approve']
+    assert len(approvals) == 1 and approvals[0]['general'] == 'ゼウス'
     assert mem['_records'][-1]['decision'] == 'sortie_confirm'
 
 
@@ -155,7 +156,8 @@ def test_a_carried_corridor_kit_binds_the_cards_it_approved():
     assert context['observed_metric'] == {'general': 'ゼウス', 'cards': ['イッテツーン']}
     assert context['departure_order']['cards'] == ['イッテツーン']
     assert execution_order(mem, step)['cards'] == ['イッテツーン']
-    assert any(r.get('decision') == 'sortie_kit_corridor_approve' for r in mem['_records'])
+    approvals = [r for r in mem['_records'] if r.get('decision') == 'sortie_kit_corridor_approve']
+    assert len(approvals) == 1 and approvals[0]['general'] == 'ゼウス'
     assert mem['_records'][-1]['decision'] == 'sortie_confirm'
 
 

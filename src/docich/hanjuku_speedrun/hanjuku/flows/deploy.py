@@ -4675,7 +4675,7 @@ def deploy_step(screen: Screen, mem, *, frame=None):
                 **({'departure_order': departure} if departure is not None else {})}
             if corridor_approved:
                 _record(mem, 'sortie_kit_corridor_approve',
-                        **_deploy_context(order, mem, expected_metric=want),
+                        **context,
                         carried=carried,
                         observed_metric={'carried': carried, 'planned': want},
                         reason='第9話は切り札を選ばないため、読み取れた携行札をそのまま承認する')
