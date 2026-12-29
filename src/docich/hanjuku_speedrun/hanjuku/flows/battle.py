@@ -3227,8 +3227,12 @@ def _melee_step(mem, cur):
         held = bool(push_risk['risk']) and zone_holds < EGG_ZONE_HOLD_LIMIT and not (
             type(start_hp) is int and type(hp) is int and hp * 2 <= start_hp)
         cur['egg_zone_holds'] = zone_holds + 1 if held else zone_holds
+        cur['clash_zone_holds'] = (int(cur.get('clash_zone_holds') or 0) + 1
+                                   if held and push_risk['risk'] == 'clash' else 0)
         safe, forced = not held, bool(cur.get('melee_forced'))
         holds = 0
+    else:
+        cur['clash_zone_holds'] = 0
     cur['melee_forced'] = forced
     # A probe is in `safe`, so melee_holds stays zero.  Only probe_ticks is
     # incremented below; inventory rechecks are not copied into either count.

@@ -3146,11 +3146,11 @@ def _wall_egg_due(mem, cur):
     if push is None:
         return False
     # g1990 06:41: passive soldier/general exchanges kept アルファルファ at the
-    # contact check after mashing stopped; the first hold was not proof, but a
-    # persistent one was already the race the menu lost. Soldiers do not make
+    # contact check after mashing stopped; the first hold was not proof, but
+    # consecutive ones were already the race the menu lost. Soldiers do not make
     # this safe: they are exactly what keeps the collision loop moving.
     if (triggers.clash_position is True and push['risk'] == 'clash'
-            and int(cur.get('egg_zone_holds') or 0) >= CLASH_ZONE_PREEMPT_HOLDS):
+            and int(cur.get('clash_zone_holds') or 0) >= CLASH_ZONE_PREEMPT_HOLDS):
         return True
     if (cur.get('enemy_soldiers') != 0 or triggers.wall_critical is not True
             or push['thrown_to'] > CLASH_LEFT_WALL):
