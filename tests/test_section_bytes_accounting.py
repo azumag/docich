@@ -115,6 +115,9 @@ class SectionBytesAccountingTests(unittest.TestCase):
         ns["_collect_opencode_retention"].return_value = {
             "attempt": {"present": False}, "timer": {"active": True}
         }
+        ns["_retro_evidence_projection"].return_value = {
+            "retro_scores": {}, "rotation_evidence": {}
+        }
         # main() reads status/triggers from _severity_report (#3658), not _severity.
         ns["_severity_report"].return_value = {"status": "ok", "triggers": []}
         ns["_diagnostics_budget"] = lambda payload: json.dumps(
