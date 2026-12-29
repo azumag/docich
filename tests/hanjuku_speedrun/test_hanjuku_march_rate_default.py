@@ -29,9 +29,28 @@ def test_the_measured_chapter_6_rate_is_unchanged():
     assert rate == world.DEFAULT_MARCH_TICKS_PER_CELL == 3.2
 
 
-def test_chapters_3_and_4_keep_their_calibrated_window():
-    """Their relaunch budgets are calibrated to the fixed bound."""
-    for chapter in (3, 4):
-        assert world.march_arrival_limit(
-            {'chapter': chapter},
-            {'source': 'アルマムーン', 'target': 'ボス'}) == world.BOSS_ARRIVAL_LIMIT
+def test_chapter_3_keeps_its_calibrated_window():
+    """Its relaunch budget is still calibrated to the fixed bound."""
+    assert world.march_arrival_limit(
+        {'chapter': 3},
+        {'source': 'アルマムーン', 'target': 'ボス'}) == world.BOSS_ARRIVAL_LIMIT
+
+
+def test_chapter_4_uses_the_measured_season_king_rate():
+    """g1990 2026-12-30: the slowest measured site march was 2.05 ticks/cell."""
+    assert world.MARCH_TICKS_PER_CELL[4] == 2.1
+    near = world.march_arrival_limit(
+        {'chapter': 4}, {'source': 'ミヒラギアン', 'target': '四季王城(南西)'})
+    far = world.march_arrival_limit(
+        {'chapter': 4}, {'source': 'ビクトリア', 'target': '四季王城(北東)'})
+    assert near == world.BOSS_ARRIVAL_LIMIT
+    assert 959 < far < world.MARCH_ARRIVAL_CAP
+
+
+def test_the_chapter_4_battle_interrupted_measurement_fits_the_rate():
+    """アルカ→北西 took about 549 observations across 268 cells including battles."""
+    limit = world.march_arrival_limit(
+        {'chapter': 4}, {'source': 'アルカ', 'target': '四季王城(北西)'})
+    # The 800-tick floor covers this short approach even with the two measured
+    # field battles; the rate matters once the source is across the map.
+    assert limit == world.BOSS_ARRIVAL_LIMIT

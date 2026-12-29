@@ -81,6 +81,47 @@ def test_a_march_inside_the_limit_is_left_alone():
     assert not decisions(mem, 'boss_sortie_overdue')
 
 
+def chapter4_boss_memory(tick, *, source='ビクトリア', target='四季王城(北東)'):
+    step = '4-B3'
+    return {
+        'chapter': 4, 'tick': tick,
+        'orders': {step: 'launched'},
+        'sorties': {step: {'general': 'フェットチーネ', 'source': source, 'target': target,
+                           'status': 'en_route', 'tick': LAUNCH,
+                           'confirmation_tick': LAUNCH - 6}},
+        'launched_orders': {step: {'step': step, 'general': 'フェットチーネ',
+                                   'source': source, 'target': target, 'cards': []}},
+        'captured': [c for c in chart.CASTLE_NAMES[4] if c != 'ボス'],
+        'lost': [],
+        'garrison': {'ビクトリア': ['どうし', 'エピィ']},
+    }
+
+
+def test_a_measured_crossmap_season_king_march_is_not_overdue_at_959():
+    """g1990 2026-12-30: フェットチーネ entered 22 s after the old 800 bound.
+
+    ビクトリア→四季王城(北東) is 837 chart cells. He was still walking when the
+    fixed chapter-4 window relaunched the step at 959 observations, then his
+    entry matched the old march. The measured distance-scaled window must not
+    relaunch that live march.
+    """
+    mem = chapter4_boss_memory(LAUNCH + 959)
+    O._relaunch_overdue_boss(mem)
+    assert _plan_region(mem)['orders']['4-B3'] == 'launched'
+    assert _sorties(mem)['4-B3']['status'] == 'en_route'
+    assert not decisions(mem, 'boss_sortie_overdue')
+
+    limit = O._arrival_limit(mem, _sorties(mem)['4-B3'])
+    assert 959 < limit < O.MARCH_ARRIVAL_CAP
+    mem['tick'] = LAUNCH + limit
+    O._relaunch_overdue_boss(mem)
+    assert _plan_region(mem)['orders']['4-B3'] == 'pending'
+    assert _sorties(mem)['4-B3']['status'] == 'overdue'
+    (record,) = decisions(mem, 'boss_sortie_overdue')
+    assert record['general'] == 'フェットチーネ'
+    assert record['observed_metric']['marching'] == limit
+
+
 def moving_boss_memory(tick, *, status='en_route'):
     step = 'A:boss:M1'
     return {

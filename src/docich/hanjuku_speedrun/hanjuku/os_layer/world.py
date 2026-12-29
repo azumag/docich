@@ -370,13 +370,19 @@ BOSS_ARRIVAL_LIMIT = 2 * SORTIE_BUSY_TICKS
 # entry used the fixed 800-observation default and declared long marches overdue
 # while they were still walking (g1163 chapter 8 2026-11-09 23:22: three
 # あるまむーん marches to おだわら/まつやま were abandoned at 1675-1813).
-MARCH_TICKS_PER_CELL = {6: 3.2}
+# g1990 chapter 4 2026-12-30 06:01-06:43: all four 四季王城 entries were
+# measured. The slowest upper bound was アルカ→北西: 268 chart cells in about
+# 549 observations including two field battles (2.05 per cell). The cross-map
+# walk that exposed the fixed-window bug, ビクトリア→北東, was 837 cells in
+# about 950 observations with no field battle (1.13 per cell), so 2.1 covers
+# the measured slow end without treating every short site march as a 40-minute
+# one.
+MARCH_TICKS_PER_CELL = {4: 2.1, 6: 3.2}
 DEFAULT_MARCH_TICKS_PER_CELL = 3.2
-# Chapters whose short-map marches keep the fixed window: chapter 3's sites and
-# chapter 4's four kings are reached across a road map whose walking time was
-# never measured in cells, and their relaunch budgets are calibrated to the
+# Chapter 3's sites are reached across a road map whose walking time was never
+# measured in cells, and their relaunch budgets are calibrated to the fixed
 # 800-observation bound (tests/test_hanjuku_boss_sortie_overdue.py).
-FIXED_LIMIT_CHAPTERS = frozenset({3, 4})
+FIXED_LIMIT_CHAPTERS = frozenset({3})
 LONG_MARCH_TICKS = 6 * SORTIE_BUSY_TICKS   # window for late arrival binding
 MARCH_ARRIVAL_CAP = LONG_MARCH_TICKS
 
@@ -482,7 +488,11 @@ def march_arrival_limit(mem, sortie):
     distance = ((source[0] - target[0]) ** 2 + (source[1] - target[1]) ** 2) ** 0.5
     limit = max(BOSS_ARRIVAL_LIMIT, min(MARCH_ARRIVAL_CAP, round(distance * rate)))
     # Boss paths can detour through forest; the Euclidean distance underestimates.
-    if chart.is_boss_castle(target_name):
+    # Chapter 4's four sites instead use their measured rate above: production
+    # covered every site, and the longest measured cross-map approach needs
+    # about half the cap. Treating those approaches as cap-length marches would
+    # hold a genuinely stuck short site wave for 40 minutes.
+    if chart.is_boss_castle(target_name) and chapter_now != 4:
         limit = MARCH_ARRIVAL_CAP
     hops = chart.corridor_gap(chapter_now, sortie.get('source'), target_name)
     if hops:
