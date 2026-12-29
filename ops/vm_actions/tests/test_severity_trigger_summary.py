@@ -205,6 +205,40 @@ class SeverityTriggerTests(unittest.TestCase):
         report = self.report(corners={"game_switch": entry})
         self.assertTrue(report["triggers"]["game_switch_in_flight_expired"])
 
+    def test_retry_batch_behind_ab_is_designed_wait_not_warn(self):
+        # docich#8837: _improve_ab_pending intentionally holds a failed retry
+        # batch until the active experiment retires ab_state.json. Presence of
+        # the batch alone is therefore not actionable during that designed wait.
+        improvement = {"retry_pending": True, "blocked_by": ["ab_pending"]}
+        report = self.report(improvement=improvement)
+        self.assertEqual(report["status"], "ok")
+        self.assertFalse(report["triggers"]["improvement_retry_pending"])
+
+    def test_retry_batch_snapshot_during_live_improvement_is_progress_not_warn(self):
+        # soviet_now writes improve_retry_batch.json at every job start, not
+        # only after failed_no_apply. A live job must not alert merely because
+        # that restart snapshot exists.
+        improvement = {"retry_pending": True, "running": True, "blocked_by": []}
+        report = self.report(improvement=improvement)
+        self.assertEqual(report["status"], "ok")
+        self.assertFalse(report["triggers"]["improvement_retry_pending"])
+
+    def test_retry_batch_still_warns_for_unknown_or_mixed_blockers(self):
+        cases = {
+            "missing blocker detail": {"retry_pending": True},
+            "unknown blocker": {"retry_pending": True, "blocked_by": ["unknown"]},
+            "mixed blocker": {
+                "retry_pending": True,
+                "blocked_by": ["rate_limit_backoff", "ab_pending"],
+            },
+            "empty blocker detail": {"retry_pending": True, "blocked_by": []},
+        }
+        for name, improvement in cases.items():
+            with self.subTest(name):
+                report = self.report(improvement=improvement)
+                self.assertEqual(report["status"], "warn")
+                self.assertTrue(report["triggers"]["improvement_retry_pending"])
+
     def test_persist_fail_names_trigger(self):
         _, _, _, i = self.quiet_inputs()
         i["persist"] = {"result": "fail"}

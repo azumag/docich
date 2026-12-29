@@ -18591,6 +18591,29 @@ def _actionable_stale_locks(queues):
     return actionable
 
 
+def _improvement_retry_pending_actionable(improvement):
+    """Return whether a retry batch is an actionable health warning.
+
+    A failed improvement batch is intentionally preserved while an A/B gate is
+    active: ``_improve_ab_pending`` blocks the retry until the experiment's
+    bookkeeping retires ``ab_state.json``. That wait is the designed priority
+    of the experiment gate, not a stuck retry, so the mere presence of
+    ``improve_retry_batch.json`` must not page every monitor cycle. The same
+    snapshot is also written at the start of every normal improvement job, so
+    a live job is progress rather than a pending failure; a stale live job is
+    already covered by ``improvement_stale``. Long games and corner rotations
+    can make A/B ledger freshness misleading, so this branch deliberately uses
+    only the scheduler's fixed blocker enum. Every other idle blocker shape
+    remains fail-closed and warns; the detailed A/B ages stay available in the
+    fixed ``ab_experiment`` projection for investigation.
+    """
+    if not improvement.get("retry_pending"):
+        return False
+    if improvement.get("running") is True:
+        return False
+    return improvement.get("blocked_by") != ["ab_pending"]
+
+
 def _severity_report(workers, queues, ai, improvement, corners=None, hanjuku_resume=None, lifecycle_pause=None, opencode_retention=None, corner_bgm=None):
     """Evaluate every severity condition and name the branches that fired.
 
@@ -18662,7 +18685,9 @@ def _severity_report(workers, queues, ai, improvement, corners=None, hanjuku_res
     triggers["ai_all_failed"] = actionable_all_failed > 0
     triggers["ai_queue_giveups"] = _positive_count(ai.get("queue_giveups"))
     triggers["improvement_stale"] = bool(improvement.get("stale"))
-    triggers["improvement_retry_pending"] = bool(improvement.get("retry_pending"))
+    triggers["improvement_retry_pending"] = _improvement_retry_pending_actionable(
+        improvement
+    )
     # An adopted strategy that never reached the reviewed lineage (docich#657,
     # #2489) is an actionable regression even while the loop itself keeps
     # running. A later successful/no-change persist overwrites the status and
