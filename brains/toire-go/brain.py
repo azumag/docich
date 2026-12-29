@@ -37,13 +37,21 @@ import tempfile
 import time
 
 SPACE_PULSE_HOLD_MS = 20
-SPACE_PULSE_GAP_MS = 20
+SPACE_PULSE_GAP_MS = 10
 # A thousand pulses is the action-contract maximum, but its nominal forty
 # seconds becomes long enough under xdotool/X11 overhead that the adapter can
-# treat the bounded process as stuck on a loaded software-rendering host.  A
-# ten-second burst has the same input grid, is still finite and explicitly
-# cancellable, and its measured overhead stays well inside the adapter grace.
-SPACE_PULSES = 250
+# treat the bounded process as stuck on a loaded software-rendering host.  The
+# game targets a 60fps loop.  Its main loop reads input before collision
+# detection, so a fresh Space keydown on the landing frame starts the next
+# jump before the collision check; keydowns that arrive while still airborne
+# are ignored.  A 30ms pulse period is therefore meaningfully safer than the
+# old 40ms grid even though neither can promise exact frame alignment.  Even
+# shorter total cycles were not reliable in the earlier live X11 measurement,
+# while this 20ms-down/10ms-up grid was.
+# Three hundred twenty pulses keep a 9.6 second finite burst.  This stays
+# close to the prior ten-second stream while leaving more adapter timing
+# grace for the extra xdotool work caused by the denser pulse count.
+SPACE_PULSES = 320
 SHIFT_HOLD_MS = 100
 SHIFT_GAP_MS = 100
 SHIFT_PULSES = 35
@@ -628,14 +636,15 @@ def continuous_run_actions(player_x: float | None, target_x: float = NORMAL_X) -
 
     Live browser measurement is decisive for the input shape here: one long
     Space hold jumps once but does not reliably re-arm after landing in this
-    Emscripten/HSP build.  A 20ms-down/20ms-up pulse grid is the empirical
+    Emscripten/HSP build.  A 20ms-down/10ms-up pulse grid is the empirical
     compromise on this software-rendered path: very short pulses can end
-    between browser input samples, while much sparser pulses leave several
-    grounded frames after each landing.  The exact browser input coalescing
-    mechanism is not part of the contract; the bounded grid simply keeps
-    ordered release and press transitions close to the frame interval.  The
-    stream is finite so a crashed agent cannot hold the keyboard forever, but
-    long enough that adapter-side replacement seams are rare.
+    between browser input samples, while much sparser pulses leave more
+    frames in which the landing happens before any fresh keydown.  The exact
+    browser input coalescing mechanism is not part of the contract; the
+    bounded grid simply keeps ordered release and press transitions close to
+    the frame interval.  The stream is finite so a crashed agent cannot hold
+    the keyboard forever, but long enough that adapter-side replacement seams
+    are rare.
     Down is held in its own stream: vertical input is ignored while
     airborne, but each landing frame moves the lane downward.  The bottom lane
     is intentionally used during the long run because random obstacle y

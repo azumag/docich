@@ -238,6 +238,14 @@ def test_stage1_jump_locks_with_continuous_bounded_inputs(tmp_path):
     assert (actions[2]["hold_ms"], actions[2]["gap_ms"], actions[2]["count"]) == (100, 100, 35)
     assert actions[2]["background"] is True
 
+def test_space_pulse_grid_stays_dense_and_bounded():
+    module = load_brain_module()
+    cycle_ms = module.SPACE_PULSE_HOLD_MS + module.SPACE_PULSE_GAP_MS
+    nominal_ms = cycle_ms * module.SPACE_PULSES
+    assert cycle_ms <= 30
+    assert 9000 <= nominal_ms <= 10000
+
+
 def test_continuous_run_horizontal_targeting():
     module = load_brain_module()
     right = module.continuous_run_actions(0.0)
