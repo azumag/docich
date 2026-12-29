@@ -1331,6 +1331,56 @@ def _battle_record(decision, *, outcome=None, metric=None, general=None,
             'chart_step': step, 'reason': 'battle result', 'at': 1000.0}
 
 
+def _loss_row():
+    return _battle_record(
+        'battle_result', outcome='loss',
+        metric={'egg_uses': 4, 'egg_uses_source': 'ledger',
+                'ally_hp': 0, 'enemy_hp': 100}, general='キッシュ')
+
+
+def _write_lethal_rows(runtime, *, cancel=True, cancel_before=False):
+    if cancel and cancel_before:
+        note(runtime, 985.0, 'battle_command_open_terminal_cancelled',
+             chart_step='A:1:1')
+    note(runtime, 990.0, 'battle_start', chart_step='A:1:1', general='キッシュ')
+    if cancel and not cancel_before:
+        note(runtime, 998.0, 'battle_command_open_terminal_cancelled',
+             chart_step='A:1:1')
+    row = _loss_row()
+    note(runtime, 1000.0, 'battle_result', chart_step='A:1:1', outcome='loss',
+         general='キッシュ', observed_metric=row['observed_metric'])
+    return [row]
+
+
+def test_lethal_pace_menu_preempted_downgrades_to_medium(runtime_dir):
+    # docich#8805: 救済メニューの開放が戦闘終了に潰された (terminal_cancelled)
+    # 構造は戦闘内行動の改善余地がゼロなので high ではなく detection-limit の
+    # medium に留める。
+    rows = _write_lethal_rows(runtime_dir)
+    value = state(6, '1-12', 0)
+    audit.observe(runtime_dir, audit.capture(value), value, rows, now=1000)
+    incident = audit.load_incidents(runtime_dir)[0]
+    assert incident['confidence'] == 'medium'
+    assert incident['confidence_reasons'] == ['lethal_pace_menu_preempted']
+
+
+def test_no_terminal_cancellation_keeps_high(runtime_dir):
+    rows = _write_lethal_rows(runtime_dir, cancel=False)
+    value = state(6, '1-12', 0)
+    audit.observe(runtime_dir, audit.capture(value), value, rows, now=1000)
+    incident = audit.load_incidents(runtime_dir)[0]
+    assert incident['confidence'] == 'high'
+
+
+def test_previous_battle_cancellation_does_not_leak(runtime_dir):
+    # 前の戦闘の cancellation は battle_start 境界より前なので数えない。
+    rows = _write_lethal_rows(runtime_dir, cancel=True, cancel_before=True)
+    value = state(6, '1-12', 0)
+    audit.observe(runtime_dir, audit.capture(value), value, rows, now=1000)
+    incident = audit.load_incidents(runtime_dir)[0]
+    assert incident['confidence'] == 'high'
+
+
 def test_a_ledger_egg_count_counts_only_when_no_egg_battle_was_entered():
     # owner 2026-11-26 (option B): 台帳は実残数ではないが、その戦闘で卵戦に
     # 入っていないなら「使わなかった」証拠にはなる。判別用に egg_ledger_only を
