@@ -100,6 +100,42 @@ def test_a_precombat_seed_closed_on_the_map_does_not_mark_the_entry():
     assert 'entry_closed_tick' not in _sorties(mem)['12-B1']
 
 
+def test_an_intermediate_final_boss_defeat_stage_keeps_the_seed_for_the_next_form():
+    mem = seeded()
+    mem['tick'] = 1234
+    mem['sorties'] = {'12-B1': {'general': 'ラクレット', 'target': 'ボス', 'status': 'arrived'}}
+    see(mem, 'スーモン', 28)
+    battle.observe_boss_monster(Screen([], None, 'スーモン「ぐふぅ', kind='text'), mem)
+    assert mem['battle']['boss_fight']['enemy'] == 'スーモン'
+    assert 'entry_closed_tick' not in _sorties(mem)['12-B1']
+    assert not [r for r in mem['_records'] if r['decision'] == 'battle_result']
+    see(mem, 'サナギボイルド', 217)
+    assert rows(mem) == [('battle_start', 'スーモン', None, 28),
+                         ('battle_result', 'スーモン', 'win', 0),
+                         ('battle_start', 'サナギボイルド', None, 217)]
+
+
+def test_a_terminal_final_boss_form_text_close_marks_the_entry():
+    mem = seeded()
+    mem['tick'] = 1234
+    mem['sorties'] = {'12-B1': {'general': 'ラクレット', 'target': 'ボス', 'status': 'arrived'}}
+    see(mem, 'ボイルド', 77)
+    battle._close_boss_entry_seed(mem, mem['battle'], 'text', 'test')
+    assert _sorties(mem)['12-B1']['entry_closed_tick'] == 1234
+
+
+def test_an_unclassified_continuation_battle_end_marks_the_original_boss_entry():
+    mem = {'chapter': 12, 'tick': 1234, '_records': [],
+           'sorties': {'12-B1': {'general': 'ラクレット', 'target': 'ボス', 'status': 'arrived'}},
+           'battle': {'ally': 'ラクレット', 'enemy': None, 'castle': 'ボス', 'side': 'attack',
+                      'step': '12-B1', 'ally_hp': 9, 'enemy_hp': None,
+                      'cards_used': [], 'cards_selected': [], 'cards_missing': [],
+                      'cards_unclassified': [], 'card_consumption_complete': True}}
+    battle.battle_end(mem, 'boss_attack_started')
+    battle.battle_end(mem, 'boss_attack_started')
+    assert _sorties(mem)['12-B1']['entry_closed_tick'] == 1234
+
+
 def test_the_clear_reflection_names_the_last_boss(tmp_path):
     log = [{'decision': 'boss_battle_seeded', 'chapter': 12, 'ally': 'ラクレット', 'castle': 'ボス'},
            {'decision': 'battle_result', 'chapter': 12, 'outcome': 'win', 'side': 'defense',
