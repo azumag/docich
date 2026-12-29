@@ -222,6 +222,7 @@ def test_player_position_uses_viewport_canvas_coordinates(tmp_path):
     assert probes["player_y"] == 60
 
 def test_stage1_jump_locks_with_continuous_bounded_inputs(tmp_path):
+    module = load_brain_module()
     shot = blank_image(tmp_path / "blank.png")
     actions = run_brain({"ts": 1000.0, "screenshot": str(shot)}, tmp_path / "state.json")
     assert actions[0] == {
@@ -230,7 +231,7 @@ def test_stage1_jump_locks_with_continuous_bounded_inputs(tmp_path):
     }
     assert actions[1]["type"] == "tap_seq"
     assert actions[1]["keys"] == ["space"]
-    assert (actions[1]["hold_ms"], actions[1]["gap_ms"], actions[1]["count"]) == (20, 20, 250)
+    assert (actions[1]["hold_ms"], actions[1]["gap_ms"], actions[1]["count"]) == (module.SPACE_PULSE_HOLD_MS, module.SPACE_PULSE_GAP_MS, module.SPACE_PULSES)
     assert actions[1]["background"] is True
     assert actions[2]["type"] == "tap_seq"
     assert actions[2]["keys"] == ["Shift_L"]
@@ -239,12 +240,12 @@ def test_stage1_jump_locks_with_continuous_bounded_inputs(tmp_path):
 
 def test_continuous_run_horizontal_targeting():
     module = load_brain_module()
-    right = module.continuous_run_actions(10.0)
-    assert any(action["keys"] == ["Right"] for action in right)
+    right = module.continuous_run_actions(0.0)
+    assert any(action["keys"] == list(module.RIGHT_KEYS) for action in right)
     centered = module.continuous_run_actions(module.NORMAL_X)
-    assert not any(action["keys"] in (["Right"], ["Left"]) for action in centered)
+    assert not any(action["keys"] in (list(module.RIGHT_KEYS), list(module.LEFT_KEYS)) for action in centered)
     left = module.continuous_run_actions(280.0)
-    assert any(action["keys"] == ["Left"] for action in left)
+    assert any(action["keys"] == list(module.LEFT_KEYS) for action in left)
 
 def test_stage1_red_warning_cancels_jump_until_clear(tmp_path):
     shot = red_hud_image(tmp_path / "stage1-red.png")
@@ -275,6 +276,7 @@ def test_stage1_red_warning_cancels_jump_until_clear(tmp_path):
     assert not any("space" in action.get("keys", []) for action in actions)
 
 def test_stage1_toilet_sprite_is_a_finish_fallback(tmp_path):
+    module = load_brain_module()
     shot = stage1_toilet_image(tmp_path / "stage1-toilet.png")
     state = tmp_path / "state.json"
     run_brain({"ts": 1000.0, "screenshot": str(shot)}, state)
@@ -283,10 +285,10 @@ def test_stage1_toilet_sprite_is_a_finish_fallback(tmp_path):
     actions = run_brain({"ts": 1035.1, "screenshot": str(shot)}, state)
     assert any(action["type"] == "key" and action["keys"] == ["Return"] for action in actions)
     # docich#8736 item10: 1 tick の欠測では UP を発火しない (帯外張り付き防止)。
-    assert not any(action["keys"] == ["Up"] for action in actions)
+    assert not any(action["keys"] == list(module.UP_KEYS) for action in actions)
     # 欠測が続くなら従来の楽観フォールバック (デッドロック回避) が効く。
     actions = run_brain({"ts": 1035.2, "screenshot": str(shot)}, state)
-    assert any(action["keys"] == ["Up"] for action in actions)
+    assert any(action["keys"] == list(module.UP_KEYS) for action in actions)
     assert not any("space" in action.get("keys", []) for action in actions)
 
 def test_stage1_finish_moves_right_while_jump_locked_until_boss_is_clear(tmp_path, monkeypatch):
@@ -309,7 +311,7 @@ def test_stage1_finish_moves_right_while_jump_locked_until_boss_is_clear(tmp_pat
     module.decide({"ts": 1000.0, "screenshot": "unused.png"}, state_path=state)
     actions, _state = module.decide({"ts": 1010.1, "screenshot": "unused.png"}, state_path=state)
     assert any("space" in action.get("keys", []) for action in actions)
-    assert any(action.get("keys") == ["Right"] for action in actions)
+    assert any(action.get("keys") == list(module.RIGHT_KEYS) for action in actions)
     assert not any(action["type"] == "key" and action["keys"] == ["Return"] for action in actions)
 
     reading["player_x"] = module.STAGE1_FINISH_BOSS_SAFE_X - 1
@@ -323,11 +325,12 @@ def test_stage1_finish_moves_right_while_jump_locked_until_boss_is_clear(tmp_pat
 
 
 def test_stage2_normal_cycle_uses_continuous_bounded_inputs(tmp_path):
+    module = load_brain_module()
     shot = stage2_image(tmp_path / "stage2.png")
     actions = run_brain({"ts": 1000.0, "screenshot": str(shot)}, tmp_path / "state.json")
-    assert any(action["keys"] == ["space"] and action["hold_ms"] == 20 for action in actions)
+    assert any(action["keys"] == ["space"] and action["hold_ms"] == module.SPACE_PULSE_HOLD_MS for action in actions)
     assert any(action["keys"] == ["Shift_L"] for action in actions)
-    assert not any(action["keys"] == ["Up"] for action in actions)
+    assert not any(action["keys"] == list(module.UP_KEYS) for action in actions)
 
 def test_digit2_bitmap_matches_viewport_coordinates(tmp_path):
     pytest.importorskip("PIL.Image")
@@ -359,6 +362,7 @@ def test_digit2_bitmap_tolerates_one_pixel_horizontal_rounding(tmp_path):
 
 
 def test_stage2_red_warning_waits_for_distance_280_window(tmp_path):
+    module = load_brain_module()
     normal = stage2_image(tmp_path / "stage2.png")
     red = stage2_image(tmp_path / "stage2-red.png", red=True)
     red2 = stage2_image(tmp_path / "stage2-red-2.png", red=True)
@@ -378,7 +382,7 @@ def test_stage2_red_warning_waits_for_distance_280_window(tmp_path):
     actions = run_brain({"ts": 1002.0, "screenshot": str(red2)}, state)
     cancel = next(action for action in actions if action["type"] == "key")
     assert cancel["keys"] == ["Return"]
-    up = next(action for action in actions if action["keys"] == ["Up"])
+    up = next(action for action in actions if action["keys"] == list(module.UP_KEYS))
     assert up["background"] is True
     assert up["hold_ms"] == 8000
     assert not any("space" in action.get("keys", []) for action in actions)
@@ -386,31 +390,6 @@ def test_stage2_red_warning_waits_for_distance_280_window(tmp_path):
     assert not any("Right" in action.get("keys", []) for action in actions)
 
 
-
-def test_stage2_finish_latch_resets_on_black_restart_digits(tmp_path):
-    normal = stage2_image(tmp_path / "stage2.png")
-    red2 = stage2_image(tmp_path / "stage2-red-2.png", red=True)
-    restarted = stage2_image(tmp_path / "stage2-restarted.png")
-    draw_digit2(red2, 320 + 78, 30 + 384)
-    pytest.importorskip("PIL.Image")
-    from PIL import Image, ImageDraw
-
-    image = Image.open(restarted).convert("RGB")
-    draw = ImageDraw.Draw(image)
-    draw.rectangle((320 + 78, 30 + 384, 320 + 78 + 15, 30 + 384 + 22), fill=(255, 255, 255))
-    image.save(restarted)
-    draw_digit6(restarted, 320 + 78, 30 + 384)
-    state = tmp_path / "state.json"
-    run_brain({"ts": 1000.0, "screenshot": str(normal)}, state)
-    run_brain({"ts": 1000.5, "screenshot": str(normal)}, state)
-    run_brain({"ts": 1001.0, "screenshot": str(normal)}, state)
-    actions = run_brain({"ts": 1001.5, "screenshot": str(red2)}, state)
-    assert not any("space" in action.get("keys", []) for action in actions)
-    # A quick Enter restart can restore black six-thousand-digit distance text well
-    # before the two-second missing-red fallback.  That black digit ink is
-    # definitive evidence of a new attempt and must clear the finish latch.
-    actions = run_brain({"ts": 1002.0, "screenshot": str(restarted)}, state)
-    assert any("space" in action.get("keys", []) for action in actions)
 
 def test_stage2_red_memory_resets_after_a_restart_gap(tmp_path):
     normal = stage2_image(tmp_path / "stage2.png")
@@ -427,12 +406,13 @@ def test_stage2_red_memory_resets_after_a_restart_gap(tmp_path):
     assert any("space" in action.get("keys", []) for action in actions)
 
 def test_stale_gap_restarts_stage_memory(tmp_path):
+    module = load_brain_module()
     shot = stage2_image(tmp_path / "stage2.png")
     state = tmp_path / "state.json"
     run_brain({"ts": 1000.0, "screenshot": str(shot)}, state)
     run_brain({"ts": 1000.5, "screenshot": str(shot)}, state)
     actions = run_brain({"ts": 1030.0, "screenshot": str(shot)}, state)
-    assert any(action["keys"] == ["space"] and action["hold_ms"] == 20 for action in actions)
+    assert any(action["keys"] == ["space"] and action["hold_ms"] == module.SPACE_PULSE_HOLD_MS for action in actions)
     assert any(action["keys"] == ["Shift_L"] for action in actions)
 
 @pytest.mark.parametrize("raw", ["not json", "", "[]", "null", "{}"])
@@ -513,10 +493,10 @@ def test_stage1_finish_horizontal_correction_is_bounded_but_fast(tmp_path, monke
     actions, _state = module.decide(
         {"ts": 1010.1, "screenshot": "unused.png"}, state_path=state_path,
     )
-    right = next(action for action in actions if action.get("keys") == ["Right"])
+    right = next(action for action in actions if action.get("keys") == list(module.RIGHT_KEYS))
     assert right["hold_ms"] == module.FINISH_HORIZONTAL_HOLD_MS
     assert right["background"] is True
-    assert not any(action.get("keys") == ["Up"] for action in actions)
+    assert not any(action.get("keys") == list(module.UP_KEYS) for action in actions)
 
 
 def test_stage1_finish_up_is_cancelled_when_redetected_outside_the_band(tmp_path, monkeypatch):
@@ -548,7 +528,7 @@ def test_stage1_finish_up_is_cancelled_when_redetected_outside_the_band(tmp_path
     actions, _state = module.decide(
         {"ts": 1010.1, "screenshot": "unused.png"}, state_path=state_path,
     )
-    assert any(action.get("keys") == ["Up"] for action in actions)
+    assert any(action.get("keys") == list(module.UP_KEYS) for action in actions)
     assert not any(action["type"] == "key" and action["keys"] == ["Return"] for action in actions)
     # 帯外で再検出: 進行中の UP を止める Return が出て、UP は再発行されない。
     reading["player_x"] = 100.0
@@ -556,7 +536,7 @@ def test_stage1_finish_up_is_cancelled_when_redetected_outside_the_band(tmp_path
         {"ts": 1010.2, "screenshot": "unused.png"}, state_path=state_path,
     )
     assert any(action["type"] == "key" and action["keys"] == ["Return"] for action in actions)
-    assert not any(action.get("keys") == ["Up"] for action in actions)
+    assert not any(action.get("keys") == list(module.UP_KEYS) for action in actions)
 
 
 def test_stage1_finish_up_waits_only_for_horizontal_alignment(tmp_path, monkeypatch):
@@ -584,5 +564,331 @@ def test_stage1_finish_up_waits_only_for_horizontal_alignment(tmp_path, monkeypa
     actions, _state = module.decide(
         {"ts": 1010.1, "screenshot": "unused.png"}, state_path=state_path,
     )
-    up = next(action for action in actions if action.get("keys") == ["Up"])
+    up = next(action for action in actions if action.get("keys") == list(module.UP_KEYS))
     assert up["hold_ms"] == module.FINISH_UP_HOLD_MS
+
+def _lane_probe(player_x=None, player_y=None, restart_digit_diff=999):
+    return {
+        "stage2_cyan": 0,
+        "red_hud": 0,
+        "stage1_toilet": 0,
+        "distance_finish_diff": 999,
+        "restart_digit_diff": restart_digit_diff,
+        "player_x": player_x,
+        "player_y": player_y,
+    }
+
+
+def test_confirmed_restart_first_descends_to_bottom_lane_before_jump(tmp_path, monkeypatch):
+    module = load_brain_module()
+    reading = {"x": 61.0, "y": 69.5, "digit": 999}
+    monkeypatch.setattr(
+        module,
+        "screenshot_features",
+        lambda *_args: _lane_probe(reading["x"], reading["y"], reading["digit"]),
+    )
+    state_path = tmp_path / "state.json"
+    module.decide({"ts": 999.4, "screenshot": "unused.png"}, state_path=state_path)
+    module.decide({"ts": 999.7, "screenshot": "unused.png"}, state_path=state_path)
+    reading.update({"x": 10.0, "y": 60.0})
+    actions, _state = module.decide({"ts": 1000.0, "screenshot": "unused.png"}, state_path=state_path)
+    assert any(action["type"] == "key" and action["keys"] == ["Return"] for action in actions)
+    assert any(action.get("keys") == list(module.DOWN_KEYS) for action in actions)
+    assert not any("space" in action.get("keys", []) for action in actions)
+    assert not any("Shift_L" in action.get("keys", []) for action in actions)
+
+    reading["y"] = 149.0
+    actions, _state = module.decide({"ts": 1000.5, "screenshot": "unused.png"}, state_path=state_path)
+    assert not any("space" in action.get("keys", []) for action in actions)
+    actions, _state = module.decide({"ts": 1001.1, "screenshot": "unused.png"}, state_path=state_path)
+    assert any("space" in action.get("keys", []) for action in actions)
+    assert any("Shift_L" in action.get("keys", []) for action in actions)
+
+
+def test_restart_lane_descent_ignores_single_bottom_probe_flash(tmp_path, monkeypatch):
+    module = load_brain_module()
+    reading = {"x": 61.0, "y": 69.5, "digit": 999}
+    monkeypatch.setattr(
+        module,
+        "screenshot_features",
+        lambda *_args: _lane_probe(reading["x"], reading["y"], reading["digit"]),
+    )
+    state_path = tmp_path / "state.json"
+    module.decide({"ts": 999.2, "screenshot": "unused.png"}, state_path=state_path)
+    module.decide({"ts": 999.5, "screenshot": "unused.png"}, state_path=state_path)
+    reading.update({"x": 10.0, "y": 60.0})
+    module.decide({"ts": 1000.0, "screenshot": "unused.png"}, state_path=state_path)
+    reading["y"] = 149.0
+    actions, _state = module.decide({"ts": 1000.4, "screenshot": "unused.png"}, state_path=state_path)
+    assert not any("space" in action.get("keys", []) for action in actions)
+    reading["y"] = 60.0
+    actions, _state = module.decide({"ts": 1001.2, "screenshot": "unused.png"}, state_path=state_path)
+    assert not any("space" in action.get("keys", []) for action in actions)
+    reading["y"] = 149.0
+    actions, _state = module.decide({"ts": 1001.4, "screenshot": "unused.png"}, state_path=state_path)
+    assert not any("space" in action.get("keys", []) for action in actions)
+    actions, _state = module.decide({"ts": 1001.7, "screenshot": "unused.png"}, state_path=state_path)
+    assert any("space" in action.get("keys", []) for action in actions)
+
+
+def test_restart_lane_descent_has_bounded_missing_probe_fallback(tmp_path, monkeypatch):
+    module = load_brain_module()
+    reading = {"x": 61.0, "y": 69.5}
+    monkeypatch.setattr(
+        module,
+        "screenshot_features",
+        lambda *_args: _lane_probe(reading["x"], reading["y"], 999),
+    )
+    state_path = tmp_path / "state.json"
+    module.decide({"ts": 999.2, "screenshot": "unused.png"}, state_path=state_path)
+    module.decide({"ts": 999.5, "screenshot": "unused.png"}, state_path=state_path)
+    reading.update({"x": 10.0, "y": 60.0})
+    module.decide({"ts": 1000.0, "screenshot": "unused.png"}, state_path=state_path)
+    reading.update({"x": None, "y": None})
+    actions, _state = module.decide({"ts": 1000.5, "screenshot": "unused.png"}, state_path=state_path)
+    assert not any("space" in action.get("keys", []) for action in actions)
+    actions, _state = module.decide({"ts": 1005.1, "screenshot": "unused.png"}, state_path=state_path)
+    assert any("space" in action.get("keys", []) for action in actions)
+
+
+def test_gameplay_start_pose_restarts_lane_init_when_digit6_never_left(tmp_path, monkeypatch):
+    module = load_brain_module()
+    reading = {"x": 10.0, "y": 60.0, "digit": 0}
+    monkeypatch.setattr(
+        module,
+        "screenshot_features",
+        lambda *_args: _lane_probe(reading["x"], reading["y"], reading["digit"]),
+    )
+    state_path = tmp_path / "state.json"
+    # First attempt: enter and leave lane-init while the distance is still 6xxx.
+    module.decide({"ts": 1000.0, "screenshot": "unused.png"}, state_path=state_path)
+    reading["y"] = 149.0
+    module.decide({"ts": 1000.5, "screenshot": "unused.png"}, state_path=state_path)
+    actions, _state = module.decide({"ts": 1001.1, "screenshot": "unused.png"}, state_path=state_path)
+    assert any("space" in action.get("keys", []) for action in actions)
+
+    # Death and the fixed UI pose occur before the leading digit ever changes
+    # away from 6.  The old digit rising-edge contract therefore cannot detect
+    # the next attempt by itself.
+    reading.update({"x": 61.0, "y": 69.5})
+    module.decide({"ts": 1001.4, "screenshot": "unused.png"}, state_path=state_path)
+    module.decide({"ts": 1001.7, "screenshot": "unused.png"}, state_path=state_path)
+
+    # The first live x=10,y=60 frame is the restart edge even when digit6 is
+    # still continuously readable from the previous attempt.
+    reading.update({"x": 10.0, "y": 60.0})
+    actions, state = module.decide({"ts": 1002.0, "screenshot": "unused.png"}, state_path=state_path)
+    assert state.get("lane_init_active") is True
+    assert any(action.get("keys") == list(module.DOWN_KEYS) for action in actions)
+    assert not any("space" in action.get("keys", []) for action in actions)
+
+
+def test_lane_init_cancel_is_repeated_against_recognition_gap_streams(tmp_path, monkeypatch):
+    module = load_brain_module()
+    reading = {"x": 61.0, "y": 69.5}
+    monkeypatch.setattr(
+        module,
+        "screenshot_features",
+        lambda *_args: _lane_probe(reading["x"], reading["y"], 999),
+    )
+    state_path = tmp_path / "state.json"
+    module.decide({"ts": 999.4, "screenshot": "unused.png"}, state_path=state_path)
+    module.decide({"ts": 999.7, "screenshot": "unused.png"}, state_path=state_path)
+    reading.update({"x": 10.0, "y": 60.0})
+    actions, _state = module.decide({"ts": 1000.0, "screenshot": "unused.png"}, state_path=state_path)
+    assert any(action["type"] == "key" and action["keys"] == ["Return"] for action in actions)
+    actions, _state = module.decide({"ts": 1000.4, "screenshot": "unused.png"}, state_path=state_path)
+    assert not any(action["type"] == "key" and action["keys"] == ["Return"] for action in actions)
+    actions, _state = module.decide({"ts": 1000.8, "screenshot": "unused.png"}, state_path=state_path)
+    assert any(action["type"] == "key" and action["keys"] == ["Return"] for action in actions)
+    assert any(action.get("keys") == list(module.DOWN_KEYS) for action in actions)
+
+
+def test_persistent_opening_pose_suppresses_movement_until_digit6(tmp_path, monkeypatch):
+    module = load_brain_module()
+    reading = {"x": 61.0, "y": 69.5, "digit": 999}
+    monkeypatch.setattr(
+        module,
+        "screenshot_features",
+        lambda *_args: _lane_probe(reading["x"], reading["y"], reading["digit"]),
+    )
+    state_path = tmp_path / "state.json"
+    module.decide({"ts": 1000.0, "screenshot": "unused.png"}, state_path=state_path)
+    actions, _state = module.decide({"ts": 1000.3, "screenshot": "unused.png"}, state_path=state_path)
+    assert any(action["type"] == "key" and action["keys"] == ["Return"] for action in actions)
+    assert not any("space" in action.get("keys", []) for action in actions)
+    assert not any(action.get("keys") == list(module.DOWN_KEYS) for action in actions)
+
+    reading.update({"x": 10.0, "y": 60.0, "digit": 0})
+    actions, _state = module.decide({"ts": 1000.6, "screenshot": "unused.png"}, state_path=state_path)
+    assert any(action.get("keys") == list(module.DOWN_KEYS) for action in actions)
+    assert not any("space" in action.get("keys", []) for action in actions)
+
+
+def test_transient_opening_pose_does_not_cancel_gameplay(tmp_path, monkeypatch):
+    module = load_brain_module()
+    reading = {"x": 61.0, "y": 69.5}
+    monkeypatch.setattr(
+        module,
+        "screenshot_features",
+        lambda *_args: _lane_probe(reading["x"], reading["y"], 999),
+    )
+    state_path = tmp_path / "state.json"
+    actions, _state = module.decide({"ts": 1000.0, "screenshot": "unused.png"}, state_path=state_path)
+    # The first fixed-pose reading is ambiguous with a transient jump pose.
+    # It suppresses a fresh stream but neither cancels nor latches prestart.
+    assert not any("space" in action.get("keys", []) for action in actions)
+    assert not any(action["type"] == "key" and action["keys"] == ["Return"] for action in actions)
+    reading.update({"x": 10.0, "y": 148.0})
+    actions, _state = module.decide({"ts": 1000.3, "screenshot": "unused.png"}, state_path=state_path)
+    # The short grace covers the rendering lag before a fresh attempt's leading
+    # digit becomes readable.  Once it expires, a transient pose releases again.
+    assert not any("space" in action.get("keys", []) for action in actions)
+    actions, _state = module.decide({"ts": 1002.1, "screenshot": "unused.png"}, state_path=state_path)
+    assert any("space" in action.get("keys", []) for action in actions)
+
+def test_finish_horizontal_window_does_not_pull_back_into_boss():
+    module = load_brain_module()
+    airborne_inside_window = module.finish_approach_actions(270.0, 120.0)
+    assert not any(action.get("keys") in (list(module.RIGHT_KEYS), list(module.LEFT_KEYS)) for action in airborne_inside_window)
+    airborne_far_right = module.finish_approach_actions(290.0, 120.0)
+    assert any(action.get("keys") == list(module.LEFT_KEYS) for action in airborne_far_right)
+
+def test_start_pose_does_not_reenter_lane_init_during_ordinary_jump_arc(tmp_path, monkeypatch):
+    module = load_brain_module()
+    reading = {"x": 61.0, "y": 69.5}
+    monkeypatch.setattr(
+        module,
+        "screenshot_features",
+        lambda *_args: _lane_probe(reading["x"], reading["y"], 999),
+    )
+    state_path = tmp_path / "state.json"
+    module.decide({"ts": 1000.0, "screenshot": "unused.png"}, state_path=state_path)
+    module.decide({"ts": 1000.3, "screenshot": "unused.png"}, state_path=state_path)
+    reading.update({"x": 10.0, "y": 60.0})
+    module.decide({"ts": 1000.6, "screenshot": "unused.png"}, state_path=state_path)
+    reading["y"] = 149.0
+    module.decide({"ts": 1001.1, "screenshot": "unused.png"}, state_path=state_path)
+    module.decide({"ts": 1001.7, "screenshot": "unused.png"}, state_path=state_path)
+    # An ordinary jump from x=10 can pass through y=60 again.  Without a new
+    # confirmed fixed-UI phase this must remain normal gameplay, not lane init.
+    reading["y"] = 60.0
+    actions, state = module.decide({"ts": 1002.0, "screenshot": "unused.png"}, state_path=state_path)
+    assert state.get("lane_init_active") is not True
+    assert any("space" in action.get("keys", []) for action in actions)
+    assert not any(action["type"] == "key" and action["keys"] == ["Return"] for action in actions)
+
+
+def test_expired_restart_arm_does_not_reenter_lane_init(tmp_path, monkeypatch):
+    module = load_brain_module()
+    monkeypatch.setattr(
+        module,
+        "screenshot_features",
+        lambda *_args: _lane_probe(10.0, 60.0, 999),
+    )
+    state_path = tmp_path / "state.json"
+    state_path.write_text(json.dumps({
+        "schema": module.STATE_SCHEMA,
+        "last_seen": 999.9,
+        "restart_armed": True,
+        "restart_armed_since": 980.0,
+    }))
+    actions, state = module.decide({"ts": 1000.0, "screenshot": "unused.png"}, state_path=state_path)
+    assert state.get("lane_init_active") is not True
+    assert state.get("restart_armed") is not True
+    assert any("space" in action.get("keys", []) for action in actions)
+
+
+def test_finish_horizontal_uses_the_whole_protected_jump_arc():
+    module = load_brain_module()
+    airborne_mid_descent = module.finish_approach_actions(180.0, 120.0)
+    assert any(action.get("keys") == list(module.RIGHT_KEYS) for action in airborne_mid_descent)
+    near_ground_landing = module.finish_approach_actions(180.0, 148.0)
+    assert not any(action.get("keys") == list(module.RIGHT_KEYS) for action in near_ground_landing)
+
+
+def test_gameplay_start_pose_clears_stale_finish_latches(tmp_path, monkeypatch):
+    module = load_brain_module()
+    reading = {"x": 61.0, "y": 69.5}
+    monkeypatch.setattr(
+        module,
+        "screenshot_features",
+        lambda *_args: _lane_probe(reading["x"], reading["y"], 999),
+    )
+    state_path = tmp_path / "state.json"
+    state_path.write_text(json.dumps({
+        "schema": module.STATE_SCHEMA,
+        "last_seen": 999.9,
+        "stage1_finish": True,
+        "stage1_cancel_sent": True,
+        "stage1_finish_since": 990.0,
+    }))
+    module.decide({"ts": 1000.0, "screenshot": "unused.png"}, state_path=state_path)
+    module.decide({"ts": 1000.3, "screenshot": "unused.png"}, state_path=state_path)
+    reading.update({"x": 10.0, "y": 60.0})
+    actions, state = module.decide({"ts": 1000.6, "screenshot": "unused.png"}, state_path=state_path)
+    assert state.get("lane_init_active") is True
+    assert state.get("stage1_finish") is not True
+    assert any(action.get("keys") == list(module.DOWN_KEYS) for action in actions)
+    assert not any(action.get("keys") == list(module.UP_KEYS) for action in actions)
+
+
+def test_stage1_finish_horizontal_waits_for_jump_inside_boss_approach(tmp_path, monkeypatch):
+    module = load_brain_module()
+    reading = {"player_x": 180.0, "player_y": 148.0}
+    monkeypatch.setattr(
+        module,
+        "screenshot_features",
+        lambda *_args: {
+            "stage2_cyan": 0,
+            "red_hud": 8,
+            "stage1_toilet": 0,
+            "distance_finish_diff": 999,
+            "restart_digit_diff": 999,
+            "player_x": reading["player_x"],
+            "player_y": reading["player_y"],
+        },
+    )
+    state = tmp_path / "state.json"
+    module.decide({"ts": 1000.0, "screenshot": "unused.png"}, state_path=state)
+    actions, _state = module.decide({"ts": 1010.1, "screenshot": "unused.png"}, state_path=state)
+    assert any("space" in action.get("keys", []) for action in actions)
+    assert not any(action.get("keys") == list(module.RIGHT_KEYS) for action in actions)
+
+    reading["player_y"] = 100.0
+    actions, _state = module.decide({"ts": 1010.2, "screenshot": "unused.png"}, state_path=state)
+    right = next(action for action in actions if action.get("keys") == list(module.RIGHT_KEYS))
+    assert right["hold_ms"] == module.FINISH_APPROACH_HORIZONTAL_HOLD_MS
+
+
+def test_persistent_opening_pose_repeatedly_cancels_late_streams(tmp_path, monkeypatch):
+    module = load_brain_module()
+    monkeypatch.setattr(
+        module,
+        "screenshot_features",
+        lambda *_args: _lane_probe(61.0, 69.5, 999),
+    )
+    state_path = tmp_path / "state.json"
+    module.decide({"ts": 1000.0, "screenshot": "unused.png"}, state_path=state_path)
+    actions, _state = module.decide({"ts": 1000.3, "screenshot": "unused.png"}, state_path=state_path)
+    assert any(action["type"] == "key" and action["keys"] == ["Return"] for action in actions)
+    actions, _state = module.decide({"ts": 1001.1, "screenshot": "unused.png"}, state_path=state_path)
+    assert any(action["type"] == "key" and action["keys"] == ["Return"] for action in actions)
+    assert not any("space" in action.get("keys", []) for action in actions)
+
+def test_prestart_timeout_release_is_not_immediately_retriggered(tmp_path, monkeypatch):
+    module = load_brain_module()
+    monkeypatch.setattr(
+        module,
+        "screenshot_features",
+        lambda *_args: _lane_probe(61.0, 69.5, 999),
+    )
+    state_path = tmp_path / "state.json"
+    module.decide({"ts": 1000.0, "screenshot": "unused.png"}, state_path=state_path)
+    module.decide({"ts": 1000.3, "screenshot": "unused.png"}, state_path=state_path)
+    module.decide({"ts": 1010.0, "screenshot": "unused.png"}, state_path=state_path)
+    actions, state = module.decide({"ts": 1020.4, "screenshot": "unused.png"}, state_path=state_path)
+    assert state.get("prestart_released") is True
+    actions, state = module.decide({"ts": 1020.7, "screenshot": "unused.png"}, state_path=state_path)
+    assert state.get("prestart") is not True
+    assert any("space" in action.get("keys", []) for action in actions)

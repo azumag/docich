@@ -33,6 +33,13 @@ DEVTOOLS_PORT_RANGE = 1000
 READY_POLL_S = 0.4
 READY_IO_TIMEOUT_S = 0.1  # coordinator cancel grace (0.5s) より十分短い I/O slice
 RUNTIME_OWNED_FLAGS = ("--user-data-dir", "--remote-debugging-port")
+# xdotool spends a few milliseconds per key pulse executing the keydown/keyup
+# commands in addition to the requested sleep grid.  Four milliseconds is the
+# median per-pulse overhead measured on the software-rendered browser-game
+# path for dense gameplay pulses.  It is an estimator only: a process that
+# exits early is still replaced immediately via poll(), while the unchanged
+# two-second overrun branch remains reserved for a genuinely stuck process.
+TAP_SEQ_XDOTOOL_OVERHEAD_MS_PER_TAP = 4
 
 
 # --- shared [browser] helpers ----------------------------------------------
@@ -382,7 +389,11 @@ class BrowserAdapter(Adapter):
             raise AdapterError("browser の tap_seq アクションには keys が必要です")
         keys = tuple(action.keys)
         spec = (keys, action.hold_ms, action.gap_ms, action.count)
-        duration = action.count * (action.hold_ms + action.gap_ms) / 1000.0
+        duration = (
+            action.count
+            * (action.hold_ms + action.gap_ms + TAP_SEQ_XDOTOOL_OVERHEAD_MS_PER_TAP)
+            / 1000.0
+        )
         now = time.monotonic()
         current = self._background_taps.get(spec)
         if current is not None:

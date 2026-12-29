@@ -83,21 +83,84 @@ STAGE1_FINISH_MAX_AIRBORNE_S = 35.0
 # normal targeting nudge: software rendering otherwise turns a 100ms key hold
 # into only a couple of game frames, making the left-side-to-toilet crossing
 # take most of the remaining stamina.
-FINISH_HORIZONTAL_HOLD_MS = 500
+FINISH_HORIZONTAL_HOLD_MS = 200
 # Forward distance decreases regardless of the runner's x position.  Normal
 # play therefore keeps the runner far left, where a newly spawned obstacle at
 # x=320 leaves several seconds of reaction time even under software rendering.
 # Moving toward the fixed stage-1 toilet x is delayed until residual finish
 # obstacles have cleared; there is no rush because that toilet is stationary.
-NORMAL_X = 40
+NORMAL_X = 10
 STAGE1_TOILET_X = 260
 DISTANCE_FINISH_HAMMING_MAX = 72
 ENTER_PERIOD_S = 2.5
 STALE_AFTER_S = 15.0
+# A fresh attempt starts at x=10,y=60, but vertical input is ignored for the
+# whole jump arc.  If the jump chain starts immediately, the runner can remain
+# in that much more dangerous middle lane for the entire attempt.  The start
+# of every 7000cm attempt is therefore used as a controlled grounding phase:
+# stop Shift/Space, let the runner walk to the bottom lane first, and only then
+# restart the protective jump chain.  With Shift off the fastest initial car
+# still needs roughly fifty game frames to reach the left side, while the
+# y=60 -> y=150 descent needs forty-five.  The Down+S chord below halves that
+# exposure; the target is verified from the screenshot instead of wall-clock
+# time alone.
+LANE_INIT_TARGET_Y = 147.0
+# The bottom-lane probe can transiently inherit the final game-over corpse or
+# another one-frame skin artifact during the fixed-UI-to-gameplay transition.
+# Requiring two target readings plus one second of descent keeps
+# the guard tied to the observed state transition instead of a fixed wall-clock
+# guess; the maximum below remains only a missing-probe deadlock fallback.
+LANE_INIT_READY_TICKS = 2
+LANE_INIT_MIN_S = 1.0
+LANE_INIT_MAX_S = 5.0
+# Title/opening/game-over screens draw the runner sprite at a fixed pos(60,70).
+# The exact skin probe quantizes this to approximately x=61,y=69.  Treating
+# only that fixed pose as prestart avoids continuing an old Space pulse stream
+# into the next attempt, where it would start a jump before the lane descent.
+OPENING_PLAYER_X_MIN = 56.0
+OPENING_PLAYER_X_MAX = 66.0
+OPENING_PLAYER_Y_MIN = 65.0
+OPENING_PLAYER_Y_MAX = 75.0
+# The first live gameplay frame starts at x=10,y=60.  This pose is distinct
+# from the fixed UI sprite above and is especially important when a run dies
+# while its distance still has leading digit 6: in that case the digit never
+# leaves the 6xxx range, so a digit6 rising edge cannot prove the restart.
+GAMEPLAY_START_X_MAX = 22.0
+GAMEPLAY_START_Y_MIN = 52.0
+GAMEPLAY_START_Y_MAX = 68.0
+# A confirmed fixed-UI phase normally reaches the first live gameplay pose in
+# a few seconds.  Keep the arm bounded so a missed/corrupted observation cannot
+# turn a much later ordinary jump pose into a lane reset.
+RESTART_ARM_MAX_S = 12.0
+# Enter normally skips the fixed UI screens within a few seconds.  A bounded
+# fallback nevertheless releases prestart if both Enter and the leading-digit
+# probe fail; a probe regression must never freeze the corner permanently.
+PRESTART_MAX_S = 20.0
+# A single fixed-pose reading can belong to the title/opening sequence moments
+# before the first gameplay frame.  Keep its no-new-stream guard alive briefly
+# after the pose disappears: browser/frame capture can lag the first runner
+# frame, and without this grace the first normal Space pulse is issued exactly
+# in that recognition gap.  The cost of a transient gameplay false positive is
+# only suppression of replacement streams; existing bounded streams continue.
+OPENING_CANDIDATE_GRACE_S = 2.0
+# During the stage-1 boss crossing, horizontal input must not carry the
+# runner into x=175..225 while grounded: the boss copies the grounded lane,
+# so grounded horizontal movement there is the fatal part.  y<145 is the
+# airborne approximation for the bottom lane; lower readings are already close
+# to landing, while the bounded xdotool pulse can outlive the sampled
+# observation and continue into the first grounded frames.  The toilet collision
+# radius is 25, so horizontal control intentionally uses a wide x=250..280
+# window instead of tightly centering on x=260.  Tight centering overshoots
+# under the sampled input loop and then pulls the runner left back into the boss.
+FINISH_APPROACH_HORIZONTAL_HOLD_MS = 150
+FINISH_APPROACH_GROUND_SAFE_X = 150.0
+FINISH_APPROACH_AIRBORNE_Y = 145.0
+FINISH_TOILET_X_MIN = 250.0
+FINISH_TOILET_X_MAX = 280.0
 STAGE2_CYAN_MIN = 1500
 RED_HUD_MIN = 8
 STAGE1_TOILET_MIN = 80
-STATE_SCHEMA = 5
+STATE_SCHEMA = 6
 # The stock Emscripten/HSP shell reserves a small fixed amount of vertical
 # space above the bordered canvas even after the loading spinner is hidden.
 # On the production 960px-wide app window the canvas content begins 30 CSS pixels
@@ -149,6 +212,16 @@ DOWN = "Down"
 SPACE = "space"
 SHIFT = "Shift_L"
 ENTER = "Return"
+# HSP treats arrow keys and WASD as independent bits in the same directional
+# controls.  Pressing both forms together is ordinary keyboard input, but the
+# game's two separate `my += 2` / `mx += 2` branches both fire.  That halves
+# the vulnerable initial descent and the protected boss crossing without any
+# renderer or page-state manipulation.  Vertical overshoot is clamped by the
+# game, so the faster chord is safe for lane control.
+RIGHT_KEYS = (RIGHT, "d")
+LEFT_KEYS = (LEFT, "a")
+UP_KEYS = (UP, "w")
+DOWN_KEYS = (DOWN, "s")
 
 def default_state_file() -> Path:
     return Path(__file__).resolve().parents[2] / "run" / "brain" / "toire-go" / "state.json"
@@ -506,6 +579,33 @@ def screenshot_features(path: str | None, meta: dict | None = None) -> dict:
             "distance_finish_diff": 999, "restart_digit_diff": 999,
             "player_x": None, "player_y": None}
 
+def begin_lane_init(state: dict, now: float) -> None:
+    """Start the controlled initial descent and clear any fixed-UI state."""
+    state["lane_init_active"] = True
+    state["lane_init_since"] = now
+    state["lane_init_cancel_sent"] = False
+    state.pop("lane_init_last_cancel", None)
+    state["lane_init_ready_ticks"] = 0
+    state["prestart"] = False
+    state.pop("prestart_since", None)
+    state.pop("prestart_cancel_sent", None)
+    state.pop("prestart_released", None)
+    state.pop("opening_candidate", None)
+    state.pop("opening_candidate_until", None)
+    state.pop("restart_armed", None)
+    state.pop("restart_armed_since", None)
+    # Restart evidence must clear finish state even when the leading distance
+    # digit never left 6xxx on the failed attempt.  Otherwise a death during
+    # the toilet approach would make the next 7000cm run resume the grounded
+    # finish script instead of the normal jump chain.
+    for key in (
+        "stage1_finish", "stage1_cancel_sent", "stage1_red_last_seen",
+        "stage1_finish_since", "stage2_finish", "stage2_cancel_sent",
+        "stage2_red_last_seen", "stage1_finish_up_fired", "stage1_x_missing_ticks",
+    ):
+        state.pop(key, None)
+
+
 def enter_action(state: dict, now: float) -> dict | None:
     last_enter = state.get("last_enter")
     if type(last_enter) not in (int, float) or now - float(last_enter) >= ENTER_PERIOD_S:
@@ -528,13 +628,14 @@ def continuous_run_actions(player_x: float | None, target_x: float = NORMAL_X) -
 
     Live browser measurement is decisive for the input shape here: one long
     Space hold jumps once but does not reliably re-arm after landing in this
-    Emscripten/HSP build, while a 20ms-down/20ms-up pulse grid keeps the
-    runner chaining jumps.  The exact browser input coalescing mechanism is
-    not part of the contract; the bounded grid simply keeps ordered release
-    and press transitions shorter than the roughly 50ms software-rendered
-    frame interval.  The stream is finite so a crashed agent cannot hold the
-    keyboard forever, but long enough that adapter-side replacement seams are
-    rare.
+    Emscripten/HSP build.  A 20ms-down/20ms-up pulse grid is the empirical
+    compromise on this software-rendered path: very short pulses can end
+    between browser input samples, while much sparser pulses leave several
+    grounded frames after each landing.  The exact browser input coalescing
+    mechanism is not part of the contract; the bounded grid simply keeps
+    ordered release and press transitions close to the frame interval.  The
+    stream is finite so a crashed agent cannot hold the keyboard forever, but
+    long enough that adapter-side replacement seams are rare.
     Down is held in its own stream: vertical input is ignored while
     airborne, but each landing frame moves the lane downward.  The bottom lane
     is intentionally used during the long run because random obstacle y
@@ -562,7 +663,7 @@ def continuous_run_actions(player_x: float | None, target_x: float = NORMAL_X) -
         },
         {
             "type": "tap_seq",
-            "keys": [DOWN],
+            "keys": list(DOWN_KEYS),
             "hold_ms": DOWN_HOLD_MS,
             "gap_ms": 0,
             "count": 1,
@@ -571,20 +672,62 @@ def continuous_run_actions(player_x: float | None, target_x: float = NORMAL_X) -
     ]
     if type(player_x) in (int, float):
         if player_x < target_x - 6:
-            horizontal = RIGHT
+            horizontal = RIGHT_KEYS
         elif player_x > target_x + 6:
-            horizontal = LEFT
+            horizontal = LEFT_KEYS
         else:
             horizontal = None
         if horizontal is not None:
             actions.append({
                 "type": "tap_seq",
-                "keys": [horizontal],
+                "keys": list(horizontal),
                 "hold_ms": HORIZONTAL_HOLD_MS,
                 "gap_ms": 0,
                 "count": 1,
                 "background": True,
             })
+    return actions
+
+def finish_approach_actions(player_x: float | None, player_y: float | None) -> list[dict]:
+    """Return jump-lock actions with boss-safe horizontal movement.
+
+    Collision checks are skipped for the whole jump arc in the HSP game loop,
+    while horizontal movement itself remains available airborne.  The correct
+    crossing pattern is therefore not the earlier high-arc-only gate: advance
+    whenever the runner is measurably above the bottom lane, but never when
+    grounded inside the boss's x reach.  Far left movement is still allowed
+    when grounded because the boss collision radius cannot yet reach the
+    runner there.
+    """
+    actions = continuous_run_actions(None, target_x=STAGE1_TOILET_X)
+    if type(player_x) not in (int, float):
+        return actions
+    # In the normal finish contract the grounded lane is y=150.  The exact
+    # skin probe has small frame-dependent noise, so y<145 is the conservative
+    # airborne test.  Unlike a vertical-separation gate this uses nearly the
+    # whole protected jump arc; the game skips collision while jump!=0.
+    airborne = (
+        type(player_y) in (int, float)
+        and float(player_y) < FINISH_APPROACH_AIRBORNE_Y
+    )
+    grounded_but_safe = float(player_x) < FINISH_APPROACH_GROUND_SAFE_X
+    boss_clear = float(player_x) >= STAGE1_FINISH_BOSS_SAFE_X
+    if not (airborne or grounded_but_safe or boss_clear):
+        return actions
+    horizontal = None
+    if player_x < FINISH_TOILET_X_MIN:
+        horizontal = RIGHT_KEYS
+    elif player_x > FINISH_TOILET_X_MAX:
+        horizontal = LEFT_KEYS
+    if horizontal is not None:
+        actions.append({
+            "type": "tap_seq",
+            "keys": list(horizontal),
+            "hold_ms": FINISH_APPROACH_HORIZONTAL_HOLD_MS,
+            "gap_ms": 0,
+            "count": 1,
+            "background": True,
+        })
     return actions
 
 def cancel_streams_action() -> dict:
@@ -617,21 +760,194 @@ def decide(obs: dict, *, state_path: Path | None = None) -> tuple[list[dict], di
     stage2 = probes["stage2_cyan"] >= STAGE2_CYAN_MIN
     red_hud = probes["red_hud"] >= RED_HUD_MIN
     player_x = probes.get("player_x")
+    player_y = probes.get("player_y")
 
-    if probes["restart_digit_diff"] <= 28:
-        # A leading black 6 means a fresh sub-7000cm attempt.  This is stronger
-        # evidence than a missing red frame and must clear finish latches even
-        # when Enter restarts a failed attempt in less than two seconds.
-        for key in (
-            "stage1_finish", "stage1_cancel_sent", "stage1_red_last_seen",
-            "stage1_finish_since", "stage2_finish", "stage2_cancel_sent",
-            "stage2_red_last_seen", "stage1_finish_up_fired", "stage1_x_missing_ticks",
-        ):
-            state.pop(key, None)
+    opening_pose = (
+        type(player_x) in (int, float)
+        and type(player_y) in (int, float)
+        and OPENING_PLAYER_X_MIN <= float(player_x) <= OPENING_PLAYER_X_MAX
+        and OPENING_PLAYER_Y_MIN <= float(player_y) <= OPENING_PLAYER_Y_MAX
+    )
+    if opening_pose:
+        opening_ticks = int(state.get("opening_pose_ticks") or 0) + 1
+    else:
+        opening_ticks = 0
+        candidate_until = state.get("opening_candidate_until")
+        if type(candidate_until) not in (int, float) or now >= float(candidate_until):
+            state.pop("opening_candidate", None)
+            state.pop("opening_candidate_until", None)
+        state.pop("prestart_released", None)
+    state["opening_pose_ticks"] = opening_ticks
+    if opening_ticks == 1:
+        # Do not emit a fresh jump stream on the first fixed-pose reading.
+        # Requiring two readings without such a candidate state otherwise
+        # guarantees one leaky Space stream at every game-over/title screen.
+        # Existing streams are not cancelled yet: a real jump can pass through
+        # this quantized pose for one frame, and the long-lived streams already
+        # continue without needing replacement.  If the pose persists, the next
+        # reading becomes full prestart and performs the cancel.
+        state["opening_candidate"] = True
+        state["opening_candidate_until"] = now + OPENING_CANDIDATE_GRACE_S
+    elif opening_pose and state.get("prestart") is not True:
+        state["opening_candidate_until"] = now + OPENING_CANDIDATE_GRACE_S
+    if (opening_ticks >= 2 and state.get("prestart") is not True
+            and state.get("prestart_released") is not True):
+        # The fixed pos(60,70) sprite is used by title, opening, clear and
+        # game-over screens.  Require the pose to persist for two observations:
+        # a real jump can transiently pass through the same quantized position,
+        # while the fixed UI sprite is stable.  Those UI moments are exactly
+        # when old movement streams must not leak into the next 7000cm attempt.
+        # Enter remains active below and continues to advance the UI normally.
+        state["prestart"] = True
+        state["prestart_since"] = now
+        state["prestart_cancel_sent"] = False
+        # Only this confirmed fixed-UI phase may arm the x=10,y=60 restart
+        # pose.  The same coordinates are also passed through by ordinary jump
+        # arcs, so the pose alone must never re-enter lane initialization.
+        state["restart_armed"] = True
+        state["restart_armed_since"] = now
+        state.pop("opening_candidate", None)
+        state.pop("opening_candidate_until", None)
+        state.pop("lane_init_active", None)
+        state.pop("lane_init_since", None)
+        state.pop("lane_init_cancel_sent", None)
+        state.pop("lane_init_last_cancel", None)
+        state.pop("lane_init_ready_ticks", None)
+
+    # restart_digit_diff remains only a screenshot probe.  It is deliberately
+    # not a behavioural restart edge: the leading digit cell moves/flickers
+    # with variable-width HUD text, and live validation showed false digit6
+    # rising edges during ordinary pre-boss play.  Confirmed fixed UI followed
+    # by the first x=10,y=60 gameplay pose is the only restart edge.
+
+    gameplay_start_pose = (
+        type(player_x) in (int, float)
+        and type(player_y) in (int, float)
+        and float(player_x) <= GAMEPLAY_START_X_MAX
+        and GAMEPLAY_START_Y_MIN <= float(player_y) <= GAMEPLAY_START_Y_MAX
+    )
+    arm_since = state.get("restart_armed_since")
+    if (state.get("restart_armed") is True
+            and type(arm_since) in (int, float)
+            and now - float(arm_since) > RESTART_ARM_MAX_S):
+        state.pop("restart_armed", None)
+        state.pop("restart_armed_since", None)
+    if gameplay_start_pose:
+        # Most deaths happen before the distance leaves 6xxx, so digit6 alone
+        # cannot be a restart edge.  The first live x=10,y=60 pose is reliable
+        # restart evidence only immediately after the confirmed fixed UI pose;
+        # without that bounded arm bit the same coordinates can recur in jump
+        # noise and must not re-enter lane initialization.
+        if (state.get("restart_armed") is True
+                and state.get("gameplay_start_seen") is not True
+                and state.get("lane_init_active") is not True):
+            begin_lane_init(state, now)
+        state["gameplay_start_seen"] = True
+    else:
+        state["gameplay_start_seen"] = False
+
+    lane_init_active = state.get("lane_init_active") is True
+    if lane_init_active:
+        lane_since = state.get("lane_init_since")
+        if type(lane_since) not in (int, float):
+            lane_since = now
+            state["lane_init_since"] = now
+        lane_elapsed = now - float(lane_since)
+        lane_ready = (
+            type(player_y) in (int, float)
+            and float(player_y) >= LANE_INIT_TARGET_Y
+        )
+        if lane_ready:
+            ready_ticks = int(state.get("lane_init_ready_ticks") or 0) + 1
+        else:
+            ready_ticks = 0
+        state["lane_init_ready_ticks"] = ready_ticks
+        sustained_ready = (
+            ready_ticks >= LANE_INIT_READY_TICKS
+            and lane_elapsed >= LANE_INIT_MIN_S
+        )
+        if sustained_ready or lane_elapsed >= LANE_INIT_MAX_S:
+            # Normally two consecutive bottom-lane screenshots end the descent
+            # after the accelerated chord walk.  The wall-clock fallback only
+            # prevents a missing skin probe from freezing the corner; it is not
+            # the lane control mechanism itself.
+            lane_init_active = False
+            state.pop("lane_init_active", None)
+            state.pop("lane_init_since", None)
+            state.pop("lane_init_cancel_sent", None)
+            state.pop("lane_init_last_cancel", None)
+            state.pop("lane_init_ready_ticks", None)
 
     gameplay_actions: list[dict] = []
 
-    if stage2:
+    if state.get("prestart") is True:
+        prestart_since = state.get("prestart_since")
+        if type(prestart_since) not in (int, float):
+            prestart_since = now
+            state["prestart_since"] = now
+        if now - float(prestart_since) >= PRESTART_MAX_S:
+            state.pop("prestart", None)
+            state.pop("prestart_since", None)
+            state.pop("prestart_cancel_sent", None)
+            # Do not immediately re-enter prestart while the same fixed pose
+            # persists.  Otherwise the deadlock fallback itself deadlocks.
+            # The release is cleared when the pose leaves, so a later genuine
+            # game-over still gets full protection.
+            state["prestart_released"] = True
+        else:
+            last_cancel = state.get("prestart_last_cancel")
+            if (type(last_cancel) not in (int, float)
+                    or now - float(last_cancel) >= 0.75):
+                gameplay_actions.append(cancel_streams_action())
+                state["prestart_last_cancel"] = now
+                state["prestart_cancel_sent"] = True
+            # No movement stream is started on fixed UI screens.  In particular,
+            # an old Space pulse must not already be running when the next attempt
+            # enters its first frame.  Cancellation repeats while prestart lasts:
+            # a stream created just before death can otherwise finish starting or
+            # be replaced after the one-shot cancel has already passed.
+    elif state.get("opening_candidate") is True:
+        # A single fixed-pose reading is ambiguous with a transient jump pose.
+        # Suppress only new streams for that one tick; if it was gameplay, the
+        # existing long-lived streams continue and almost no input is lost.
+        pass
+    elif lane_init_active:
+        # Repeat the foreground cancel during the descent.  A normal jump
+        # stream can otherwise be emitted in the narrow recognition gap just
+        # before the fixed-UI/restart pose is read, and an eleven-second pulse
+        # grid would outlive the whole lane correction.  Return is inert in
+        # gameplay but, through the adapter contract, kills every background
+        # movement process before the tap itself.
+        last_cancel = state.get("lane_init_last_cancel")
+        if (type(last_cancel) not in (int, float)
+                or now - float(last_cancel) >= 0.75):
+            gameplay_actions.append(cancel_streams_action())
+            state["lane_init_last_cancel"] = now
+            state["lane_init_cancel_sent"] = True
+        gameplay_actions.append({
+            "type": "tap_seq",
+            "keys": list(DOWN_KEYS),
+            "hold_ms": DOWN_HOLD_MS,
+            "gap_ms": 0,
+            "count": 1,
+            "background": True,
+        })
+        if type(player_x) in (int, float):
+            horizontal = None
+            if player_x < NORMAL_X - 6:
+                horizontal = RIGHT_KEYS
+            elif player_x > NORMAL_X + 6:
+                horizontal = LEFT_KEYS
+            if horizontal is not None:
+                gameplay_actions.append({
+                    "type": "tap_seq",
+                    "keys": list(horizontal),
+                    "hold_ms": HORIZONTAL_HOLD_MS,
+                    "gap_ms": 0,
+                    "count": 1,
+                    "background": True,
+                })
+    elif stage2:
         state.pop("stage1_finish", None)
         state.pop("stage1_cancel_sent", None)
         state.pop("stage1_red_last_seen", None)
@@ -669,7 +985,7 @@ def decide(obs: dict, *, state_path: Path | None = None) -> tuple[list[dict], di
             # x position by itself.
             gameplay_actions.append({
                 "type": "tap_seq",
-                "keys": [UP],
+                "keys": list(UP_KEYS),
                 "hold_ms": FINISH_UP_HOLD_MS,
                 "gap_ms": 0,
                 "count": 1,
@@ -718,7 +1034,7 @@ def decide(obs: dict, *, state_path: Path | None = None) -> tuple[list[dict], di
             if (state.get("stage1_cancel_sent") is not True
                     and (finish_elapsed < STAGE1_FINISH_JUMP_CLEAR_S or not boss_clear)):
                 gameplay_actions.extend(
-                    continuous_run_actions(player_x, target_x=STAGE1_TOILET_X)
+                    finish_approach_actions(player_x, player_y)
                 )
             else:
                 if state.get("stage1_cancel_sent") is not True:
@@ -737,7 +1053,7 @@ def decide(obs: dict, *, state_path: Path | None = None) -> tuple[list[dict], di
                 if detected:
                     state.pop("stage1_x_missing_ticks", None)
                     horizontal_aligned = (
-                        STAGE1_TOILET_X - 15 <= player_x <= STAGE1_TOILET_X + 14
+                        FINISH_TOILET_X_MIN <= player_x <= FINISH_TOILET_X_MAX
                     )
                 else:
                     # docich#8736 item10: 1 tick の欠測で楽観フォールバックすると
@@ -757,7 +1073,7 @@ def decide(obs: dict, *, state_path: Path | None = None) -> tuple[list[dict], di
                     state["stage1_finish_up_fired"] = True
                     gameplay_actions.append({
                         "type": "tap_seq",
-                        "keys": [UP],
+                        "keys": list(UP_KEYS),
                         "hold_ms": FINISH_UP_HOLD_MS,
                         "gap_ms": 0,
                         "count": 1,
@@ -770,14 +1086,14 @@ def decide(obs: dict, *, state_path: Path | None = None) -> tuple[list[dict], di
                 # obstacles have had time to leave the screen.
                 if type(player_x) in (int, float):
                     horizontal = None
-                    if player_x < STAGE1_TOILET_X - 15:
-                        horizontal = RIGHT
-                    elif player_x > STAGE1_TOILET_X + 14:
-                        horizontal = LEFT
+                    if player_x < FINISH_TOILET_X_MIN:
+                        horizontal = RIGHT_KEYS
+                    elif player_x > FINISH_TOILET_X_MAX:
+                        horizontal = LEFT_KEYS
                     if horizontal is not None:
                         gameplay_actions.append({
                             "type": "tap_seq",
-                            "keys": [horizontal],
+                            "keys": list(horizontal),
                             "hold_ms": FINISH_HORIZONTAL_HOLD_MS,
                             "gap_ms": 0,
                             "count": 1,
