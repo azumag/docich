@@ -1985,16 +1985,20 @@ class CornerRotationManager:
         return result, excluded
 
     def _least_cooled_corner(self, history, eligible, reserved_corner=None, *, at=None):
-        """The eligible corner with the shortest remaining cooldown.
+        """The eligible corner that has waited longest, weighted by boosts.
 
         The rolling cooldown is the basic rule, but it must not leave the
         rotation idle after every eligible corner has been used.  When no
-        corner is past cooldown, the slot goes to the corner whose cooldown
-        ends first, i.e. the least recently used one.  Its last use is the
-        newest history row for that corner (reservation, completion, manual
-        use or failure all count).  ``None`` means no eligible corner has a
-        recorded use.  Ties are broken by corner id so the choice is stable
-        across restarts and does not depend on catalog order.
+        corner is past cooldown, the slot goes to the corner with the largest
+        ``elapsed / cooldown_factor``: the least recently used one without a
+        boost, and about twice as often for a corner boosted by 0.5.  Do not
+        rank by remaining cooldown: a halved cooldown stays the shortest right
+        after the boosted corner ran, which repeated it back to back
+        (2026-12-29).  The last use is the newest history row for that corner
+        (reservation, completion, manual use or failure all count).  ``None``
+        means no eligible corner has a recorded use.  Ties are broken by corner
+        id so the choice is stable across restarts and does not depend on
+        catalog order.
         """
 
         eligible = set(eligible)
@@ -2003,16 +2007,19 @@ class CornerRotationManager:
             corner = row.get("corner")
             if corner not in eligible or corner == reserved_corner:
                 continue
-            at = row["at"]
-            if corner not in latest or at > latest[corner]:
-                latest[corner] = at
+            used_at = row["at"]
+            if corner not in latest or used_at > latest[corner]:
+                latest[corner] = used_at
         if not latest:
             return None
         at = timestamp(self.clock()) if at is None else at
-        return min(
-            latest,
-            key=lambda corner: (latest[corner] + self._cooldown_for(corner, at), corner),
-        )
+
+        def weighted_wait(corner):
+            boost = self._boost_for(corner, at)
+            factor = float(boost.get("cooldown_factor", 1.0)) if boost else 1.0
+            return (at - latest[corner]) / factor
+
+        return min(latest, key=lambda corner: (-weighted_wait(corner), corner))
 
     # --- advance notice for the next corner ---------------------------------
     # The next corner is decided before it is due (the same seeded ranking the

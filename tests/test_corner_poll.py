@@ -242,7 +242,52 @@ def test_tuning_gaps_and_boost_reach_rotation(tmp_path):
         [{"corner": "alpha", "at": now - 11 * 3600},
          {"corner": "bravo", "at": now - 13 * 3600}],
         ["alpha", "bravo"], at=now) == "alpha"
+    # The wait is measured from ``at``, not from any row, so row order is moot.
+    assert manager._least_cooled_corner(
+        [{"corner": "bravo", "at": now - 13 * 3600},
+         {"corner": "alpha", "at": now - 11 * 3600}],
+        ["alpha", "bravo"], at=now) == "alpha"
     # The fixed round cannot express a boost, so it stays disabled while one
     # is active.
     assert manager._maybe_generate_timetable(
         state, now, ["alpha", "bravo"], None) is None
+
+
+@pytest.mark.parametrize("boosted", [True, False])
+def test_boosted_corner_does_not_repeat_while_every_corner_is_cooling(tmp_path, boosted):
+    """2026-12-29: a boosted corner was picked seven times in a row."""
+    g, _soren = make_env(tmp_path)
+    now = 100_000.0
+    if boosted:
+        corner_tuning.apply_boost(g, "alpha", now)
+    manager = _manager(tmp_path, g)
+    eligible = ["alpha", "bravo", "charlie", "delta"]
+    # Same shape as production: the boosted corner ran last, and every other
+    # corner still has more than the halved cooldown left.
+    state = {
+        "seed": "seed", "slot": 0, "last_slot_at": None, "next_due_at": now,
+        "history": [
+            {"corner": "bravo", "at": now - 8 * 3600},
+            {"corner": "charlie", "at": now - 5 * 3600},
+            {"corner": "delta", "at": now - 2 * 3600},
+            {"corner": "alpha", "at": now - 60},
+        ],
+    }
+    picked = []
+    for index in range(20):
+        at = now + index * 480
+        state["next_due_at"] = at
+        chosen, _due, _source = manager._auto_notice_choice(
+            state, at, eligible, allow_planned=False)
+        picked.append(chosen)
+        state["history"].append({"corner": chosen, "at": at})
+        state["slot"] += 1
+    assert picked[0] == "bravo"
+    assert all(a != b for a, b in zip(["alpha"] + picked, picked))
+    assert set(picked) == set(eligible)
+    if boosted:
+        # The viewers' vote still counts: alpha runs more often than the rest.
+        assert picked.count("alpha") > max(
+            picked.count(corner) for corner in eligible if corner != "alpha")
+    else:
+        assert picked == ["bravo", "charlie", "delta", "alpha"] * 5
