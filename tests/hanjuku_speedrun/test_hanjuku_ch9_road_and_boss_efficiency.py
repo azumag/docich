@@ -309,7 +309,7 @@ def test_ch9_cliff_detour_boundary_and_pursuit_avoids_stuck_loop():
 
     second = bp._ambush(mem, 'コンポート')
     assert second != first
-    assert not bp._aim_failed(entry, second)
+    assert not bp._aim_failed(mem, entry, second)
 
     # Previously failed detour leg is not forced again.
     entry['failed_aims'] = [list(chart.CH9_BOSS_WAYPOINT)]
