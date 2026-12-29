@@ -13793,6 +13793,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2492-speedrun-camp-reopen-reset",
             "hanjuku-chart-v2491-speedrun-egg-lastuse-conserved",
             "hanjuku-chart-v2494-speedrun-bijin-warrior-threshold",
+            "hanjuku-chart-v2496-speedrun-lethal-pace-menu-preempted",
             "hanjuku-chart-v2476-speedrun-align-keeps-visual-proof",
             "hanjuku-chart-v2477-speedrun-critical-tier-unify",
             "hanjuku-chart-v2478-speedrun-egg-empty-visibility",
