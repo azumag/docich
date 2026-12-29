@@ -22,6 +22,7 @@ class ChatActivationWorkflowTest(unittest.TestCase):
         # The one-shot epoch is per push.
         self.assertIn('git -C candidate diff --quiet "$BEFORE_SHA" "$SHA" -- ops/vm_actions/chat_worker_restart_epoch', step)
         self.assertIn('ops/vm_actions/chat_worker_restart_epoch', step)
+        self.assertIn('kick_chat.sh kick_chat_daemon.mjs scripts/kick/kick_worker.sh', step)
 
     def test_epoch_file_is_bounded_fixed_content(self):
         self.assertRegex((ROOT / 'ops/vm_actions/chat_worker_restart_epoch').read_text(encoding='ascii'), r'\A[0-9]+\n\Z')
