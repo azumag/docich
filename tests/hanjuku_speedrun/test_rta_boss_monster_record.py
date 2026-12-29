@@ -54,6 +54,14 @@ def test_the_next_form_proves_the_one_before_fell():
                          ('battle_start', 'スーモン', None, 1585)]
 
 
+def test_an_earlier_final_boss_form_does_not_rewrite_a_later_one():
+    mem = seeded()
+    see(mem, 'ボイルド', 30)
+    see(mem, 'スーモン', 100)
+    assert rows(mem) == [('battle_start', 'ボイルド', None, 30)]
+    assert mem['battle']['boss_fight']['enemy'] == 'ボイルド'
+
+
 def test_an_ordinary_summon_is_not_the_boss():
     mem = seeded()
     see(mem, 'キングエッグマン', 999)
@@ -134,6 +142,53 @@ def test_an_unclassified_continuation_battle_end_marks_the_original_boss_entry()
     battle.battle_end(mem, 'boss_attack_started')
     battle.battle_end(mem, 'boss_attack_started')
     assert _sorties(mem)['12-B1']['entry_closed_tick'] == 1234
+
+
+def test_a_stale_intermediate_form_seed_still_closes_the_entry_after_the_text_bound():
+    mem = seeded()
+    mem['tick'] = 1234
+    mem['sorties'] = {'12-B1': {'general': 'ラクレット', 'target': 'ボス', 'status': 'arrived'}}
+    see(mem, 'スーモン', 28)
+    mem['battle']['text_stale_n'] = battle.BATTLE_TEXT_STALE_MAX
+    assert battle.close_stale_text_battle(mem, 'text') is True
+    assert not mem.get('battle')
+    assert _sorties(mem)['12-B1']['entry_closed_tick'] == 1234
+
+
+def test_a_measured_boss_fight_closed_on_the_targeting_map_marks_the_entry():
+    mem = seeded()
+    mem['tick'] = 1234
+    mem['sorties'] = {'12-B1': {'general': 'ラクレット', 'target': 'ボス', 'status': 'arrived'}}
+    see(mem, 'ボイルド', 793)
+    battle._close_boss_entry_seed(mem, mem['battle'], 'map_target', 'test')
+    assert _sorties(mem)['12-B1']['entry_closed_tick'] == 1234
+
+
+def test_a_continuation_battle_end_on_a_prompt_does_not_mark_the_entry():
+    mem = {'chapter': 12, 'tick': 1234, '_records': [],
+           'sorties': {'12-B1': {'general': 'ラクレット', 'target': 'ボス', 'status': 'arrived'}},
+           'battle': {'ally': 'ラクレット', 'enemy': None, 'castle': 'ボス', 'side': 'attack',
+                      'step': '12-B1', 'ally_hp': 9, 'enemy_hp': None,
+                      'cards_used': [], 'cards_selected': [], 'cards_missing': [],
+                      'cards_unclassified': [], 'card_consumption_complete': True}}
+    battle.battle_end(mem, 'yes_no')
+    battle.battle_end(mem, 'yes_no')
+    assert 'entry_closed_tick' not in _sorties(mem)['12-B1']
+
+
+def test_a_continuation_battle_end_marks_only_its_own_step_as_unmeasured():
+    mem = {'chapter': 4, 'tick': 1234, '_records': [],
+           'sorties': {'4-B1': {'general': 'ラクレット', 'target': '四季王城(南西)', 'status': 'arrived'},
+                       '4-B4': {'general': 'ラクレット', 'target': '四季王城(北西)', 'status': 'arrived'}},
+           'battle': {'ally': 'ラクレット', 'enemy': None, 'castle': '四季王城(南西)', 'side': 'attack',
+                      'step': '4-B1', 'ally_hp': 9, 'enemy_hp': None,
+                      'cards_used': [], 'cards_selected': [], 'cards_missing': [],
+                      'cards_unclassified': [], 'card_consumption_complete': True}}
+    battle.battle_end(mem, 'map')
+    battle.battle_end(mem, 'map')
+    assert _sorties(mem)['4-B1']['entry_closed_tick'] == 1234
+    assert _sorties(mem)['4-B1']['entry_closed_fight'] is False
+    assert 'entry_closed_tick' not in _sorties(mem)['4-B4']
 
 
 def test_the_clear_reflection_names_the_last_boss(tmp_path):
