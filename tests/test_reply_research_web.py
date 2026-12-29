@@ -1,4 +1,5 @@
 """Synthetic DNS/TLS/HTTP and local fixture children; no external/API calls."""
+import ast
 import base64
 from email.message import Message
 import hashlib
@@ -816,6 +817,43 @@ def test_search_chain_arxiv_fallback_has_backend_provenance(monkeypatch):
     assert calls == ["exa", "arxiv"]
 
 
+def _literal_frozenset(path, name):
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    for node in tree.body:
+        if not isinstance(node, ast.Assign) or len(node.targets) != 1:
+            continue
+        target = node.targets[0]
+        value = node.value
+        if (isinstance(target, ast.Name) and target.id == name
+                and isinstance(value, ast.Call) and isinstance(value.func, ast.Name)
+                and value.func.id == "frozenset" and len(value.args) == 1
+                and isinstance(value.args[0], ast.Set)):
+            values = {
+                element.value for element in value.args[0].elts
+                if isinstance(element, ast.Constant) and isinstance(element.value, str)
+            }
+            if len(values) == len(value.args[0].elts):
+                return frozenset(values)
+    raise AssertionError(f"{path}:{name} is not a literal frozenset")
+
+
+def test_prepare_search_backend_allowlists_stay_in_sync():
+    root = Path(__file__).resolve().parents[1]
+    adapter_path = root / "src" / "docich" / "adapters" / "new_corner_program.py"
+    collector_path = root / "ops" / "vm_actions" / "collect_diagnostics.py"
+    health_path = root / "ops" / "vm_actions" / "corner_health.py"
+    if not all(path.is_file() for path in (adapter_path, collector_path, health_path)):
+        pytest.skip("minimal docker image does not contain the full operations source tree")
+
+    adapter = _literal_frozenset(adapter_path, "PREPARE_SEARCH_BACKENDS")
+    collector = _literal_frozenset(collector_path, "NEW_CORNER_PREPARE_SEARCH_BACKENDS")
+    health = _literal_frozenset(health_path, "NEW_CORNER_PREPARE_SEARCH_BACKENDS")
+
+    assert adapter == w.SEARCH_BACKENDS
+    assert collector == w.SEARCH_BACKENDS
+    assert health == w.SEARCH_BACKENDS
+
+
 def test_arxiv_child_uses_fixed_mode_and_credential_free_env(monkeypatch):
     seen = fixture_process(monkeypatch, payload={"urls": []})
     assert w.search_public_with_status(
@@ -843,3 +881,16 @@ def test_arxiv_child_launch_fail_closed_when_interval_exceeds_budget(monkeypatch
         [], "search_rate_limited"
     )
     assert seen == []
+
+
+
+def test_arxiv_child_launch_fail_fast_when_rate_wait_leaves_no_start_budget(monkeypatch):
+    seen = fixture_process(monkeypatch, payload={"urls": []})
+    monkeypatch.setattr(w, "ARXIV_MIN_REQUEST_INTERVAL", 0.26)
+    last_request = time.monotonic()
+    monkeypatch.setattr(w, "_ARXIV_LAST_REQUEST_AT", last_request)
+    assert w._search_backend_once("arxiv", "site:arxiv.org/abs quantum research", 0.3, env={}) == (
+        [], "search_rate_limited"
+    )
+    assert seen == []
+    assert w._ARXIV_LAST_REQUEST_AT == last_request

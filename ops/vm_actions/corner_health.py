@@ -152,7 +152,7 @@ NEW_CORNER_PREPARE_REASONS = frozenset({
     "collector_invalid_input", "collector_invalid_config",
     "collector_io_error", "collector_internal_error",
 })
-NEW_CORNER_PREPARE_SEARCH_BACKENDS = frozenset({"exa", "cloudflare", "wikipedia"})
+NEW_CORNER_PREPARE_SEARCH_BACKENDS = frozenset({"exa", "cloudflare", "wikipedia", "arxiv"})
 NEW_CORNER_PREPARE_SEARCH_FALLBACK_REASONS = frozenset({"transport_failure", "search_rate_limited"})
 TIMETABLE_SKIP_REASONS = frozenset({
     "not-eligible", "reserved-manual", "reused-after-freeze",

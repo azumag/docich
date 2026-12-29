@@ -10208,7 +10208,7 @@ NEW_CORNER_PREPARE_STATUSES = frozenset({
     "draft_agents_missing", "record_contract_failed", "record_too_large",
     "record_store_failed", "unknown",
 })
-NEW_CORNER_PREPARE_SEARCH_BACKENDS = frozenset({"exa", "cloudflare", "wikipedia"})
+NEW_CORNER_PREPARE_SEARCH_BACKENDS = frozenset({"exa", "cloudflare", "wikipedia", "arxiv"})
 NEW_CORNER_PREPARE_SEARCH_FALLBACK_REASONS = frozenset({"transport_failure", "search_rate_limited"})
 NEW_CORNER_PREPARE_REASONS = frozenset({
     "empty_output", "output_too_large", "no_json", "json_parse_error",

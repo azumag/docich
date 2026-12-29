@@ -71,7 +71,7 @@ PREPARE_REASONS = INVALID_OUTPUT_REASONS | MATERIAL_COLLECTOR_REASONS | frozense
     "candidates_rejected", "mixed_discovery_failure", "material_fetch_failure",
     "search_invalid_config",
 })
-PREPARE_SEARCH_BACKENDS = frozenset({"exa", "cloudflare", "wikipedia"})
+PREPARE_SEARCH_BACKENDS = frozenset({"exa", "cloudflare", "wikipedia", "arxiv"})
 PREPARE_SEARCH_FALLBACK_REASONS = frozenset({"transport_failure", "search_rate_limited"})
 # Generation can spend up to the produce_record 60 s cap in preflight: theme
 # generation, verified-web collection, the first draft chain, and one bounded
