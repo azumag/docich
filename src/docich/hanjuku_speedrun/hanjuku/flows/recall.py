@@ -2718,6 +2718,13 @@ def recall_y_jump_transition_step(screen, mem, *, hold_dropped=True):
     return None
 
 
+def _ch9_orbit_choice_pending(mem):
+    """A measured open orbit can still be selected once the Y view opens."""
+    return ((mem.get('chapter') or 0) == 9
+            and len(chart.ch9_orbit_aims(mem)) >= 3
+            and bool(chart.ch9_open_orbit_aims(mem)))
+
+
 def _boss_redirect_dest_step(screen, mem, frame, state, marker):
     """Aim the destination marker at the moving boss's measured cell and confirm.
 
@@ -2753,7 +2760,8 @@ def _boss_redirect_dest_step(screen, mem, frame, state, marker):
         boss_cell = _boss_redirect_boss_cell(mem, goal)
         boss_aim = (chart.ch9_boss_x_shifted(mem.get('chapter') or 0, boss_cell)
                     if _camp_target(boss_cell) else None)
-        if chart.ch9_shared_failed_orbit_aim(mem, boss_aim):
+        if (chart.ch9_shared_failed_orbit_aim(mem, boss_aim)
+                and not _ch9_orbit_choice_pending(mem)):
             return _abort_boss_redirect(mem, state, 'boss_cell_rejected',
                                         '現在ボスセルの照準が共有失敗点なため、同じ失敗行軍を出さず野営を待機させる',
                                         screen=screen, marker=marker)

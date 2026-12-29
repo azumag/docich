@@ -13794,6 +13794,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2491-speedrun-egg-lastuse-conserved",
             "hanjuku-chart-v2493-speedrun-ch9-shared-failed-aims",
             "hanjuku-chart-v2494-speedrun-bijin-warrior-threshold",
+            "hanjuku-chart-v2495-speedrun-ch9-shared-failed-aims",
             "hanjuku-chart-v2476-speedrun-align-keeps-visual-proof",
             "hanjuku-chart-v2477-speedrun-critical-tier-unify",
             "hanjuku-chart-v2478-speedrun-egg-empty-visibility",

@@ -303,6 +303,27 @@ def test_a_camp_redirect_does_not_use_a_rejected_current_boss_cell():
     assert record['resulting_event'] == 'boss_cell_rejected'
 
 
+def test_a_roofless_camp_with_an_open_orbit_reaches_the_y_view(monkeypatch):
+    state = {'stage': 'dest', 'steps': 0, 'boss': True, 'goal': BOSS, 'target': [60, 60]}
+    mem = _recall_mem(recall=state)
+    mem[bp.SHARED_FAILED_AIMS] = {'chapter': 9, 'cells': [aim(C)]}
+    screen = Screen(lines=[], hand=None, text='', kind='map_target', cursor=(70, 70))
+    screen.marker = (70, 70)
+    assert recall._boss_redirect_dest_step(screen, mem, FRAME, state, (70, 70)) == [pad('y')]
+    assert mem['y_jump']['step'] == 'RECALL'
+    assert 'recall' in _flow(mem)
+
+    spot = chart.CH9_BOSS_WAYPOINT
+    ox, oy = nav.Y_JUMP_OFFSET[9]
+    monkeypatch.setattr(nav, 'world_cursor', lambda f, ch=None: (spot[0] / 8 + ox,
+                                                                  spot[1] / 8 + oy))
+    monkeypatch.setattr(nav, 'world_flags', lambda *a, **k: {})
+    nav._y_jump_step(mem, object())
+    assert state['camp_world'] == list(spot)
+    assert mem['recall_orbit_aim'] == aim(A)
+    assert mem['y_jump']['goal_cell'] == aim(A)
+
+
 def test_a_thin_track_redirects_at_the_current_boss_cell(monkeypatch):
     mem = _recall_mem(cells=(A, B))
     _find_camp(mem, monkeypatch, chart.CH9_BOSS_WAYPOINT)
