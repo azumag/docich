@@ -125,8 +125,28 @@ def _candidate_weight_bounds(game: str, key: str) -> tuple[float, float]:
     minimum = _minimum_candidate_weight(game, key)
     maximum = MAX_CANDIDATE_WEIGHT
     if game == "moon-buggy":
-        minimum, maximum = 2.0, 100.0
+        minimum, maximum = 24.0, 40.0
     return minimum, maximum
+
+
+def _moon_buggy_effective_engagement(weights: dict) -> int | None:
+    """Return the laser distance the Moon Buggy brain actually uses.
+
+    The historical ``laser_period`` key is kept only for weight-file and A/B
+    snapshot compatibility.  The brain clamps it to 24..40 before casting to
+    ``int``; comparing raw JSON values would therefore treat 7 and 24 (or any
+    pair below 24) as different experiments even though every live frame uses
+    exactly the same policy.  Keep this helper bit-compatible with
+    ``brains/moon-buggy/brain.py`` rather than "fixing" the runtime contract:
+    older pinned ABBA snapshots remain valid, while newly generated candidates
+    are constrained before they consume scarce live matches.
+    """
+    if not isinstance(weights, dict):
+        return None
+    period = weights.get("laser_period")
+    if type(period) not in (int, float) or not math.isfinite(period):
+        return None
+    return int(max(24, min(40, period)))
 
 
 def _lane_path(state_dir) -> Path:
@@ -658,9 +678,9 @@ def build_prompt(*, game: str, stats: dict, current: dict, previous: dict) -> st
     elif game == "moon-buggy":
         game_guidance = (
             "\nMoon Buggy の laser_period は互換のため残る数値キーで、実装上は"
-            "レーザー射程として24〜40へクランプされます。実戦ABBAの固定snapshotでは"
-            "2 以上 100 以下の範囲だけが有効です。2 未満や 100 超の候補は"
-            "評価前に不正値として棄却されます。\n"
+            "レーザー射程として24〜40へクランプされます。そのため候補は"
+            "24 以上 40 以下に限定します。現行値が24未満でも実効値は24なので、"
+            "24ちょうどの候補は現行7などと同じ挙動になります。\n"
         )
     return f"""あなたはテキストベースゲームコーナーの戦略改善担当です。
 対象ゲーム: {game}
@@ -1277,7 +1297,14 @@ def _run_corner_improve(
     )
 
     try:
-        if weights_sha256(current) == weights_sha256(candidate):
+        # Raw hash equality is not sufficient for Moon Buggy: values outside
+        # the brain's 24..40 useful engagement range collapse onto the same
+        # behaviour.  Staging those pairs would burn four live ABBA matches on
+        # a predetermined no-op comparison, which is how the previous 14.0 vs
+        # 14.5 experiment produced noise rather than evidence.
+        if (weights_sha256(current) == weights_sha256(candidate)
+                or _moon_buggy_effective_engagement(current)
+                == _moon_buggy_effective_engagement(candidate)):
             summary.update(promoted=False, ab_staged=False, reason_code="policy-identical")
             _append_log(g.state_dir, game, summary)
             return {"status": "kept", **summary}

@@ -389,7 +389,7 @@ class TestLiveBrainHotSwap(unittest.TestCase):
 
             result = run_corner_improve(
                 _G(state_dir), game="moon-buggy", date_str="2026-09-10", agents="a",
-                llm=lambda _prompt: '{"laser_period": 8.0}', evaluator=evaluator,
+                llm=lambda _prompt: '{"laser_period": 32.0}', evaluator=evaluator,
                 margin_pct=50.0,
             )
 
@@ -397,8 +397,35 @@ class TestLiveBrainHotSwap(unittest.TestCase):
             self.assertLess(result["candidate_mean"], result["baseline_mean"])
             experiment = moon_buggy_ab.read_experiment(state_dir)
             self.assertEqual(experiment["status"], "staged")
-            self.assertEqual(experiment["candidate"], {"laser_period": 8.0})
+            self.assertEqual(experiment["candidate"], {"laser_period": 32.0})
             self.assertFalse((self.brain / "moon-buggy" / "weights.json").exists())
+
+    def test_moon_buggy_rejects_candidate_with_same_clamped_engagement(self):
+        import tempfile
+
+        from docich import moon_buggy_ab
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state_dir = _setup_completed(Path(tmp), "moon-buggy", [12, 20])
+
+            def evaluator(weights):
+                # A fake headless evaluator can still report different noise
+                # for the raw values; the live-policy guard must reject the
+                # pair before that noise consumes four production matches.
+                return {
+                    "mean_score": 10.0 if weights["laser_period"] == 7.0 else 100.0,
+                    "played": 2,
+                }
+
+            result = run_corner_improve(
+                _G(state_dir), game="moon-buggy", date_str="2026-09-10", agents="a",
+                llm=lambda _prompt: '{"laser_period": 24.0}', evaluator=evaluator,
+                margin_pct=50.0,
+            )
+
+            self.assertEqual(result["status"], "kept")
+            self.assertEqual(result["reason_code"], "policy-identical")
+            self.assertIsNone(moon_buggy_ab.read_experiment(state_dir))
 
     def test_moon_buggy_promotes_only_after_candidate_wins_live_abba(self):
         import tempfile
@@ -438,7 +465,7 @@ class TestLiveBrainHotSwap(unittest.TestCase):
                     _G(state_dir), game="moon-buggy", date_str="2026-09-10", agents="a",
                     window=(completed_at - 1, completed_at + 1),
                     rotation_request_id=request_id,
-                    llm=lambda _prompt: '{"laser_period": 9.0}',
+                    llm=lambda _prompt: '{"laser_period": 33.0}',
                 )["status"],
                 "promoted",
             )

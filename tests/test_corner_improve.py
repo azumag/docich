@@ -757,13 +757,13 @@ def test_missing_result_status_fails_closed(tmp_path, monkeypatch):
 
 
 def test_moon_buggy_candidate_bounds_are_enforced_before_ab_staging():
-    assert parse_candidate('{"laser_period": 2}', {'laser_period'}, game='moon-buggy') == {
-        'laser_period': 2,
+    assert parse_candidate('{"laser_period": 24}', {'laser_period'}, game='moon-buggy') == {
+        'laser_period': 24,
     }
-    assert parse_candidate('{"laser_period": 100}', {'laser_period'}, game='moon-buggy') == {
-        'laser_period': 100,
+    assert parse_candidate('{"laser_period": 40}', {'laser_period'}, game='moon-buggy') == {
+        'laser_period': 40,
     }
-    for payload in ('{"laser_period": 1.999}', '{"laser_period": 100.1}'):
+    for payload in ('{"laser_period": 23.999}', '{"laser_period": 40.1}'):
         with pytest.raises(CornerImproveError) as excinfo:
             parse_candidate(payload, {'laser_period'}, game='moon-buggy')
         assert excinfo.value.code == 'llm-values'
@@ -775,5 +775,5 @@ def test_moon_buggy_prompt_states_ab_weight_bounds():
         game='moon-buggy', stats={'n': 1, 'mean': 10.0, 'best': 12},
         current={'laser_period': 2.0}, previous={'laser_period': 3.0},
     )
-    assert '2 以上 100 以下にしてください' in prompt
+    assert '24 以上 40 以下にしてください' in prompt
     assert 'laser_period' in prompt
