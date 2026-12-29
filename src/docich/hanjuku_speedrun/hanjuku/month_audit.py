@@ -2009,7 +2009,31 @@ def _build_battle_resource_incident(runtime, state, after, event, now):
     resource_menu_opportunity = (event.get('resource_menu_observed') is True
                                  and (not post_summon
                                       or event.get('resource_menu_after_egg') is True))
-    if (event.get('command_open_pending') is True
+    # docich#8805: a rescue menu open that the battle end pre-empted
+    # (battle_command_open_terminal_cancelled) is strictly stronger evidence of
+    # no opportunity than a pending open: the bot tried and the fight outran
+    # it. Lethal-pace losses (~10 s) structurally cannot spend anything, so the
+    # in-battle waste signal is a detection-limit occurrence, not a high-confidence
+    # loss. Scope the row to this fight: the cancellation must sit between the
+    # last battle boundary (start/result) and the result being audited.
+    event_at = event.get('at') if type(event.get('at')) in (int, float) else None
+    lethal_pace = False
+    if event_at is not None:
+        boundary = None
+        cancelled = False
+        for row in rows:
+            if row.get('decision') in ('battle_start', 'battle_result'):
+                boundary = row.get('at')
+            if row.get('decision') == 'battle_command_open_terminal_cancelled':
+                at = row.get('at')
+                if (type(at) in (int, float) and at <= event_at
+                        and type(boundary) in (int, float) and at >= boundary):
+                    cancelled = True
+        lethal_pace = cancelled and not resource_menu_opportunity
+    if lethal_pace:
+        confidence = 'medium'
+        confidence_reasons = ['lethal_pace_menu_preempted']
+    elif (event.get('command_open_pending') is True
             and not resource_menu_opportunity):
         confidence = 'medium'
         confidence_reasons = ['resource_menu_open_unconfirmed']

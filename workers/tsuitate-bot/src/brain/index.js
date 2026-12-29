@@ -1,7 +1,7 @@
 /** Site-independent, visible-information-only Tsuitate move selection. */
 // Keep src/docich/tsuitate_brain_changelog.json contiguous: the broadcast
 // corner speaks only complete reviewed version-to-version strategy summaries.
-export const BRAIN_VERSION = "tsuitate-brain-v49";
+export const BRAIN_VERSION = "tsuitate-brain-v50";
 const ROLES = new Set(["P", "L", "N", "S", "G", "B", "R", "K", "+P", "+L", "+N", "+S", "+B", "+R"]);
 const HAND_ROLES = ["P", "L", "N", "S", "G", "B", "R"];
 const HAND_LIMITS = { P: 18, L: 4, N: 4, S: 4, G: 4, B: 2, R: 2 };
@@ -31,6 +31,10 @@ const DEEP_PATH_PENALTY = 1.5;
 const CLOSE_RESPONSE_DISTANCE = 1;
 const CLOSE_RESPONSE_PRIORITY = 2;
 const FINAL_NO_KING_DROP_RESPONSE_PRIORITY = 3;
+// Distant knight hypotheses carry no normal coverage weight because their
+// multiplicity is noise. On the final response, exactly one active knight
+// origin is concentrated enough to order its capture ahead of a blocking drop.
+const FINAL_LONE_KNIGHT_CAPTURE_RESPONSE_PRIORITY = 4;
 // While checked, a visible king escape is tried before a blind block/capture.
 // The 2026-11-24 50-game replay A/B found that probing even highly exposed
 // escapes first reduced fouls and foul-limit losses versus switching to blocks
@@ -1038,6 +1042,21 @@ export function chooseMove(rawObservation, { profile = LINEAR_PROFILE, seed = ""
       : tiedDrops.filter((candidate) => forwardRank(candidate) === minimumForwardRank);
     return selectable[hash(seed) % selectable.length];
   };
+  // A checking knight cannot be blocked. When exactly one active knight
+  // origin remains, a non-king move to that square is the only response class
+  // that can capture that checker. This is ordering only; the hidden square
+  // may be empty or hold a different piece, and the server remains the oracle.
+  const activeKnightCheckers = activeCheckHypotheses.filter((piece) => piece.role === "N");
+  if (!legacy && observation.inCheck === true && observation.attemptBudget === 1
+      && !scored.some((candidate) => candidate.role === "K")
+      && activeKnightCheckers.length === 1) {
+    const knightOrigin = activeKnightCheckers[0].square;
+    for (const candidate of scored) {
+      if (candidate.role !== "K" && candidate.usi[1] !== "*" && candidate.usi.slice(2, 4) === knightOrigin) {
+        candidate.priority = Math.max(candidate.priority, FINAL_LONE_KNIGHT_CAPTURE_RESPONSE_PRIORITY);
+      }
+    }
+  }
   // With no king candidate on the final check response, a drop may be the only
   // remaining interposition. Keep fresh-evidence captures ahead, but order
   // otherwise eligible drops before speculative move probes. Ordering only:

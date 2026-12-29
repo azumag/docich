@@ -378,6 +378,8 @@ def test_production_rotation_contains_toire_go_browser_corner():
     assert corner.duration_class == "short"
     assert corner.enabled is True
     assert corner.manual_only is False
+    text_game = next(item for item in load_catalog(live) if item.id == "text-game")
+    assert "toire-go" not in text_game.games
     raw = tomllib.loads((ROOT / "config" / "docich.soren-live.toml").read_text(encoding="utf-8"))
     row = next(item for item in raw["corner_rotation"]["corners"] if item["id"] == "toire-go")
     assert row["enabled"] is True
@@ -386,6 +388,9 @@ def test_production_rotation_contains_toire_go_browser_corner():
     assert game.adapter == "browser"
     assert game.raw["browser"]["window_pattern"] == "トイレへGO"
     assert game.raw["browser"]["extra_args"] == ["--enable-unsafe-swiftshader"]
+    assert game.raw["twitch"]["category_id"] == "2108886697"
+    assert game.raw["twitch"]["category_name"] == "Toilet he Go 1+2"
+    assert "トイレへGO" in game.raw["twitch"]["tags"]
     assert game.raw["lifecycle"]["require_round_boundary"] is False
 
 def test_toire_go_preflight_accepts_installed_playwright_chromium(tmp_path, monkeypatch):
