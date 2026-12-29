@@ -149,6 +149,11 @@ def validate_browser_preflight(game) -> None:
         use_viewport = raw.get("use_viewport", False)
         if type(use_viewport) is not bool:
             raise AdapterError("[browser] use_viewport は boolean である必要があります")
+        prevent_game_key_scroll = raw.get("prevent_game_key_scroll", False)
+        if type(prevent_game_key_scroll) is not bool:
+            raise AdapterError(
+                "[browser] prevent_game_key_scroll は boolean である必要があります"
+            )
         for arg in extra_args:
             text = str(arg)
             if any(text == flag or text.startswith(f"{flag}=") for flag in RUNTIME_OWNED_FLAGS):
@@ -577,6 +582,36 @@ class BrowserCoordinatorAdapter:
             data = json.loads(response.read().decode("utf-8", errors="replace"))
         return data if isinstance(data, list) else []
 
+    def _install_game_key_scroll_guard(self, expected_url: str, timeout: float) -> None:
+        """Install the fixed key-scroll guard through loopback DevTools.
+
+        Gameplay input deliberately remains on the X11 path.  This one-time
+        page hook only prevents the browser's default Space/arrow scrolling;
+        it does not send game input or stop propagation to the game.  The hook
+        is a capture-quality mitigation, so helper failure is logged with a
+        fixed message and does not make an otherwise healthy browser corner
+        fail closed.
+        """
+        if browser_raw(self.game).get("prevent_game_key_scroll", False) is not True:
+            return
+        node = procs.which("node")
+        script = (
+            Path(__file__).resolve().parents[3]
+            / "scripts" / "browser" / "prevent_game_key_scroll.mjs"
+        )
+        if node is None or not script.is_file():
+            print("docich: 警告: browser key scroll guard を install できません", file=sys.stderr)
+            return
+        try:
+            result = procs.run(
+                [node, str(script), str(self._debug_port()), expected_url],
+                timeout=timeout,
+            )
+        except (OSError, TimeoutExpired):
+            result = None
+        if result is None or result.returncode != 0:
+            print("docich: 警告: browser key scroll guard を install できません", file=sys.stderr)
+
     def _probe_expected_url(self, deadline: float, cancel) -> None:
         expected = str(browser_raw(self.game).get("url") or "")
         timeout_message = "DevTools で期待URLのページを確認できません"
@@ -591,6 +626,15 @@ class BrowserCoordinatorAdapter:
             except (urllib.error.URLError, OSError, ValueError):
                 pages = []
             if any(expected in str(page.get("url", "")) for page in pages):
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise ReadinessTimeoutError(timeout_message)
+                # One local Node/CDP round trip is normally well under 100ms.
+                # Keep even this one-time install inside the coordinator cancel
+                # grace instead of adding an unbounded synchronous subprocess.
+                self._install_game_key_scroll_guard(
+                    expected, min(READY_POLL_S, max(0.05, remaining))
+                )
                 return
             self._poll_wait(deadline, cancel, timeout_message)
 

@@ -197,6 +197,23 @@ class TestPreflight(BrowserCoordinatorTestBase):
         with self.assertRaises(AdapterError):
             adapter.preflight(time.monotonic() + 5, None)
 
+    def test_preflight_rejects_non_boolean_scroll_guard(self):
+        self.game_path.write_text(
+            '[game]\nname = "sorengame"\nadapter = "browser"\n\n'
+            '[browser]\nurl = "http://127.0.0.1:8080"\n'
+            'prevent_game_key_scroll = "yes"\n',
+            encoding="utf-8",
+        )
+        adapter = browser.BrowserCoordinatorAdapter(
+            self.g, config.load_game(self.g, "sorengame"), self.spec, xkit=self.xkit
+        )
+        adapter.tmux = self.tmux
+        with mock.patch(
+            "docich.adapters.browser.procs.which", return_value="/usr/bin/chromium"
+        ):
+            with self.assertRaises(AdapterError):
+                adapter.preflight(time.monotonic() + 5, None)
+
     def test_preflight_rejects_runtime_owned_extra_arg(self):
         self.game_path.write_text(
             '[game]\nname = "sorengame"\nadapter = "browser"\n\n'
@@ -261,6 +278,45 @@ class TestReadiness(BrowserCoordinatorTestBase):
             return_value=[{"url": "http://127.0.0.1:8080/"}],
         ):
             self.adapter.readiness(time.monotonic() + 5, None)
+
+    def test_readiness_installs_scroll_guard_when_enabled(self):
+        self._ready_window()
+        self.adapter.game.raw["browser"]["prevent_game_key_scroll"] = True
+        with mock.patch.object(
+            self.adapter, "_devtools_pages",
+            return_value=[{"url": "http://127.0.0.1:8080/"}],
+        ), mock.patch(
+            "docich.adapters.browser.procs.which", return_value="/usr/bin/node"
+        ), mock.patch("docich.adapters.browser.procs.run") as run:
+            run.return_value.returncode = 0
+            self.adapter.readiness(time.monotonic() + 5, None)
+        argv = run.call_args.args[0]
+        self.assertEqual(argv[0], "/usr/bin/node")
+        self.assertTrue(argv[1].endswith("scripts/browser/prevent_game_key_scroll.mjs"))
+        self.assertEqual(argv[2], str(browser.DEVTOOLS_BASE_PORT + 1))
+        self.assertEqual(argv[3], "http://127.0.0.1:8080")
+        self.assertLessEqual(run.call_args.kwargs["timeout"], browser.READY_POLL_S)
+
+    def test_readiness_scroll_guard_helper_failure_is_best_effort(self):
+        self._ready_window()
+        self.adapter.game.raw["browser"]["prevent_game_key_scroll"] = True
+        with mock.patch.object(
+            self.adapter, "_devtools_pages",
+            return_value=[{"url": "http://127.0.0.1:8080/"}],
+        ), mock.patch(
+            "docich.adapters.browser.procs.which", return_value="/usr/bin/node"
+        ), mock.patch("docich.adapters.browser.procs.run") as run:
+            run.return_value.returncode = 1
+            self.adapter.readiness(time.monotonic() + 5, None)
+
+    def test_readiness_scroll_guard_is_disabled_by_default(self):
+        self._ready_window()
+        with mock.patch.object(
+            self.adapter, "_devtools_pages",
+            return_value=[{"url": "http://127.0.0.1:8080/"}],
+        ), mock.patch("docich.adapters.browser.procs.run") as run:
+            self.adapter.readiness(time.monotonic() + 5, None)
+        run.assert_not_called()
 
     def test_readiness_missing_window_fails(self):
         with mock.patch.object(self.adapter, "_devtools_pages", return_value=[]):
