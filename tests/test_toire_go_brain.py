@@ -193,7 +193,7 @@ def test_stage1_jump_locks_with_continuous_bounded_inputs(tmp_path):
     }
     assert actions[1]["type"] == "tap_seq"
     assert actions[1]["keys"] == ["space"]
-    assert (actions[1]["hold_ms"], actions[1]["gap_ms"], actions[1]["count"]) == (20, 20, 1000)
+    assert (actions[1]["hold_ms"], actions[1]["gap_ms"], actions[1]["count"]) == (20, 20, 250)
     assert actions[1]["background"] is True
     assert actions[2]["type"] == "tap_seq"
     assert actions[2]["keys"] == ["Shift_L"]
@@ -220,27 +220,70 @@ def test_stage1_red_warning_cancels_jump_until_clear(tmp_path):
     assert any("Shift_L" in action.get("keys", []) for action in actions)
     actions = run_brain({"ts": 1009.9, "screenshot": str(shot)}, state)
     assert any("space" in action.get("keys", []) for action in actions)
+    # Without player-x evidence the brain cannot prove the runner is beyond
+    # the fixed boss, so the old time-only cancel is only a bounded fallback.
     actions = run_brain({"ts": 1010.1, "screenshot": str(shot)}, state)
+    assert any("space" in action.get("keys", []) for action in actions)
+    run_brain({"ts": 1020.0, "screenshot": str(shot)}, state)
+    run_brain({"ts": 1030.0, "screenshot": str(shot)}, state)
+    actions = run_brain({"ts": 1034.9, "screenshot": str(shot)}, state)
+    assert any("space" in action.get("keys", []) for action in actions)
+    actions = run_brain({"ts": 1035.1, "screenshot": str(shot)}, state)
     cancel = next(action for action in actions if action["type"] == "key")
     assert cancel["keys"] == ["Return"]
     assert cancel["hold_ms"] == 40
     assert not any("space" in action.get("keys", []) for action in actions)
     assert not any("Shift_L" in action.get("keys", []) for action in actions)
-    actions = run_brain({"ts": 1010.6, "screenshot": str(shot)}, state)
+    actions = run_brain({"ts": 1035.6, "screenshot": str(shot)}, state)
     assert not any("space" in action.get("keys", []) for action in actions)
 
 def test_stage1_toilet_sprite_is_a_finish_fallback(tmp_path):
     shot = stage1_toilet_image(tmp_path / "stage1-toilet.png")
     state = tmp_path / "state.json"
     run_brain({"ts": 1000.0, "screenshot": str(shot)}, state)
-    actions = run_brain({"ts": 1010.1, "screenshot": str(shot)}, state)
+    run_brain({"ts": 1014.0, "screenshot": str(shot)}, state)
+    run_brain({"ts": 1028.0, "screenshot": str(shot)}, state)
+    actions = run_brain({"ts": 1035.1, "screenshot": str(shot)}, state)
     assert any(action["type"] == "key" and action["keys"] == ["Return"] for action in actions)
     # docich#8736 item10: 1 tick の欠測では UP を発火しない (帯外張り付き防止)。
     assert not any(action["keys"] == ["Up"] for action in actions)
     # 欠測が続くなら従来の楽観フォールバック (デッドロック回避) が効く。
-    actions = run_brain({"ts": 1010.2, "screenshot": str(shot)}, state)
+    actions = run_brain({"ts": 1035.2, "screenshot": str(shot)}, state)
     assert any(action["keys"] == ["Up"] for action in actions)
     assert not any("space" in action.get("keys", []) for action in actions)
+
+def test_stage1_finish_moves_right_while_jump_locked_until_boss_is_clear(tmp_path, monkeypatch):
+    module = load_brain_module()
+    reading = {"player_x": 100.0}
+    monkeypatch.setattr(
+        module,
+        "screenshot_features",
+        lambda *_args: {
+            "stage2_cyan": 0,
+            "red_hud": 8,
+            "stage1_toilet": 0,
+            "distance_finish_diff": 999,
+            "restart_digit_diff": 999,
+            "player_x": reading["player_x"],
+            "player_y": 148.0,
+        },
+    )
+    state = tmp_path / "state.json"
+    module.decide({"ts": 1000.0, "screenshot": "unused.png"}, state_path=state)
+    actions, _state = module.decide({"ts": 1010.1, "screenshot": "unused.png"}, state_path=state)
+    assert any("space" in action.get("keys", []) for action in actions)
+    assert any(action.get("keys") == ["Right"] for action in actions)
+    assert not any(action["type"] == "key" and action["keys"] == ["Return"] for action in actions)
+
+    reading["player_x"] = module.STAGE1_FINISH_BOSS_SAFE_X - 1
+    actions, _state = module.decide({"ts": 1010.2, "screenshot": "unused.png"}, state_path=state)
+    assert any("space" in action.get("keys", []) for action in actions)
+
+    reading["player_x"] = module.STAGE1_FINISH_BOSS_SAFE_X
+    actions, _state = module.decide({"ts": 1010.3, "screenshot": "unused.png"}, state_path=state)
+    assert any(action["type"] == "key" and action["keys"] == ["Return"] for action in actions)
+    assert not any("space" in action.get("keys", []) for action in actions)
+
 
 def test_stage2_normal_cycle_uses_continuous_bounded_inputs(tmp_path):
     shot = stage2_image(tmp_path / "stage2.png")
@@ -427,6 +470,7 @@ def test_stage1_finish_horizontal_correction_is_bounded_but_fast(tmp_path, monke
         "stage1_finish": True,
         "stage1_finish_since": 1000.0,
         "stage1_red_last_seen": 1009.0,
+        "stage1_cancel_sent": True,
     }))
     actions, _state = module.decide(
         {"ts": 1010.1, "screenshot": "unused.png"}, state_path=state_path,

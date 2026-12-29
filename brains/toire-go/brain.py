@@ -38,10 +38,12 @@ import time
 
 SPACE_PULSE_HOLD_MS = 20
 SPACE_PULSE_GAP_MS = 20
-# A thousand pulses is the action-contract maximum.  At the measured xdotool
-# period this is roughly forty seconds of input, while remaining finite and
-# explicitly cancellable at the finish.
-SPACE_PULSES = 1000
+# A thousand pulses is the action-contract maximum, but its nominal forty
+# seconds becomes long enough under xdotool/X11 overhead that the adapter can
+# treat the bounded process as stuck on a loaded software-rendering host.  A
+# ten-second burst has the same input grid, is still finite and explicitly
+# cancellable, and its measured overhead stays well inside the adapter grace.
+SPACE_PULSES = 250
 SHIFT_HOLD_MS = 100
 SHIFT_GAP_MS = 100
 SHIFT_PULSES = 35
@@ -64,6 +66,18 @@ FINISH_UP_HOLD_MS = 8000
 # rate this lets even the slow residual walker leave the screen before the final
 # landing/climb begins.
 STAGE1_FINISH_JUMP_CLEAR_S = 10.0
+# The stage-1 boss is fixed at x=200 and uses a radius-25 collision probe.
+# Once the runner lands right of x=225 the boss cannot collide regardless of
+# the shared y position.  Keep the collision-skipping jump chain until the
+# runner is safely past that line; cancelling only because a fixed grace had
+# elapsed left slow software-rendered runs grounded at x~170 while moving
+# toward the toilet.
+STAGE1_FINISH_BOSS_SAFE_X = 230.0
+# Even if player detection or horizontal input is unhealthy, do not jump-lock
+# forever.  This fallback is deliberately much longer than the residual
+# obstacle grace: at the slow rate observed in the local end-to-end run,
+# x=40 -> x=230 takes roughly twenty-four seconds.
+STAGE1_FINISH_MAX_AIRBORNE_S = 35.0
 # Post-grace horizontal correction happens only after residual obstacles are
 # expected to be gone.  A half-second pulse is intentionally longer than the
 # normal targeting nudge: software rendering otherwise turns a 100ms key hold
@@ -83,7 +97,7 @@ STALE_AFTER_S = 15.0
 STAGE2_CYAN_MIN = 1500
 RED_HUD_MIN = 8
 STAGE1_TOILET_MIN = 80
-STATE_SCHEMA = 4
+STATE_SCHEMA = 5
 # The stock Emscripten/HSP shell reserves a small fixed amount of vertical
 # space above the bordered canvas even after the loading spinner is hidden.
 # On the production 960px-wide app window the canvas content begins 30 CSS pixels
@@ -426,7 +440,7 @@ def enter_action(state: dict, now: float) -> dict | None:
         }
     return None
 
-def continuous_run_actions(player_x: float | None) -> list[dict]:
+def continuous_run_actions(player_x: float | None, target_x: float = NORMAL_X) -> list[dict]:
     """Keep the runner airborne with a dense bounded input grid.
 
     Live browser measurement is decisive for the input shape here: one long
@@ -473,9 +487,9 @@ def continuous_run_actions(player_x: float | None) -> list[dict]:
         },
     ]
     if type(player_x) in (int, float):
-        if player_x < NORMAL_X - 6:
+        if player_x < target_x - 6:
             horizontal = RIGHT
-        elif player_x > NORMAL_X + 6:
+        elif player_x > target_x + 6:
             horizontal = LEFT
         else:
             horizontal = None
@@ -605,8 +619,24 @@ def decide(obs: dict, *, state_path: Path | None = None) -> tuple[list[dict], di
             if type(finish_since) not in (int, float):
                 finish_since = now
                 state["stage1_finish_since"] = now
-            if now - float(finish_since) < STAGE1_FINISH_JUMP_CLEAR_S:
-                gameplay_actions.extend(continuous_run_actions(player_x))
+            finish_elapsed = now - float(finish_since)
+            detected_x = type(player_x) in (int, float)
+            # Horizontal movement remains available during a jump.  Use the
+            # protected finish arc itself to move toward the fixed toilet, and
+            # cancel only after the runner is horizontally beyond the boss's
+            # collision reach.  Missing detection or stuck horizontal input
+            # eventually falls back to the old time-only behaviour rather than
+            # deadlocking the corner.  Once cancellation has started it is
+            # terminal: post-cancel horizontal correction must be allowed to
+            # cross the pre-cancel safety threshold while centering on x=260.
+            boss_clear = (
+                detected_x and float(player_x) >= STAGE1_FINISH_BOSS_SAFE_X
+            ) or finish_elapsed >= STAGE1_FINISH_MAX_AIRBORNE_S
+            if (state.get("stage1_cancel_sent") is not True
+                    and (finish_elapsed < STAGE1_FINISH_JUMP_CLEAR_S or not boss_clear)):
+                gameplay_actions.extend(
+                    continuous_run_actions(player_x, target_x=STAGE1_TOILET_X)
+                )
             else:
                 if state.get("stage1_cancel_sent") is not True:
                     gameplay_actions.append(cancel_streams_action())
