@@ -37,20 +37,21 @@ def test_critical_hp_opens_the_lethal_carried_card_first(monkeypatch):
     assert _open_card(monkeypatch, ['ブラッキー', 'クースカン', 'ファバード'], 8) == 'ファバード'
 
 
-def test_critical_hp_without_a_lethal_card_prefers_control_over_fixed_damage(monkeypatch):
-    # g1906 ch10 15:59: ジェラート HP8 vs キール HP65。前戦でファバードを使った後の
-    # 実一覧はブラッキーとクースカンで、先に選ばれたブラッキーは兵士を抜けず敗北した。
+def test_critical_hp_without_a_lethal_card_prefers_the_larger_damage(monkeypatch):
+    # g1906 ch10 15:59 の札構成では、owner 2026-12-30 の非致死ダメージ順でも
+    # クースカン(HP半減) がブラッキー(固定22)より先になる。
     assert _open_card(monkeypatch, ['ブラッキー', 'クースカン'], 8) == 'クースカン'
 
 
-def test_ordinary_hp_keeps_the_existing_unverified_opening_order(monkeypatch):
-    assert _open_card(monkeypatch, ['ブラッキー', 'クースカン', 'ファバード'], 40) == 'ブラッキー'
+def test_ordinary_hp_uses_the_largest_unverified_opening_card(monkeypatch):
+    # owner 2026-12-30: 卵落とし以外では、倒し切れない敵へは最大ダメージの札から使う。
+    assert _open_card(monkeypatch, ['ブラッキー', 'クースカン', 'ファバード'], 40) == 'ファバード'
 
 
-def test_boss_battle_keeps_the_existing_unverified_opening_order(monkeypatch):
+def test_boss_battle_uses_the_largest_unverified_opening_card(monkeypatch):
     assert _open_card(monkeypatch, ['ブラッキー', 'クースカン', 'ファバード'], 8,
                       enemy='せいめいたい', chapter=9,
-                      order_extra={'target': 'ボス'}) == 'ブラッキー'
+                      order_extra={'target': 'ボス'}) == 'ファバード'
 
 
 def test_critical_hp_lethal_unverified_outranks_nonlethal_carried(monkeypatch):
