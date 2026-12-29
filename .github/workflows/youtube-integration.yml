@@ -1,0 +1,47 @@
+name: YouTube integration
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/youtube-integration.yml'
+      - 'youtube_chat.sh'
+      - 'scripts/youtube/**'
+      - 'lib/curl_secure.sh'
+      - 'lib/comment_viewer_memory.py'
+      - 'src/docich/comment/viewer_memory.py'
+      - 'tests/test_youtube_*.py'
+      - 'requirements-test.txt'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/youtube-integration.yml'
+      - 'youtube_chat.sh'
+      - 'scripts/youtube/**'
+      - 'lib/curl_secure.sh'
+      - 'lib/comment_viewer_memory.py'
+      - 'src/docich/comment/viewer_memory.py'
+      - 'tests/test_youtube_*.py'
+      - 'requirements-test.txt'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: youtube-integration-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  contracts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.0
+        with:
+          python-version: '3.12'
+      - name: Install pytest (pinned in requirements-test.txt)
+        run: python3 -m pip install --quiet "$(grep -m1 '^pytest==' requirements-test.txt)"
+      - run: bash -n youtube_chat.sh scripts/youtube/youtube_worker.sh
+      - run: python3 -m pytest -q tests/test_youtube_worker.py tests/test_youtube_chat_runtime_root.py

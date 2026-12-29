@@ -7,10 +7,12 @@ on:
       - 'src/docich/comment/**'
       - 'src/docich/onair_text.py'
       - 'scripts/**'
+      - 'youtube_chat.sh'
       - 'games/soviet_now'
       - '.github/scripts/soren_gitlink_gate.py'
       - 'tests/test_comment*.py'
       - 'tests/test_viewer_chat_ack_identity.py'
+      - 'tests/test_youtube_chat_runtime_root.py'
       - 'src/docich/chat.py'
       - 'src/docich/ai_generate.py'
       - 'src/docich/llm/**'
@@ -27,10 +29,12 @@ on:
       - 'src/docich/comment/**'
       - 'src/docich/onair_text.py'
       - 'scripts/**'
+      - 'youtube_chat.sh'
       - 'games/soviet_now'
       - '.github/scripts/soren_gitlink_gate.py'
       - 'tests/test_comment*.py'
       - 'tests/test_viewer_chat_ack_identity.py'
+      - 'tests/test_youtube_chat_runtime_root.py'
       - 'src/docich/chat.py'
       - 'src/docich/ai_generate.py'
       - 'src/docich/llm/**'
@@ -76,6 +80,8 @@ jobs:
             --root-path 'scripts/**' \
             --root-path 'tests/test_comment*.py' \
             --root-path 'tests/test_viewer_chat_ack_identity.py' \
+            --root-path 'youtube_chat.sh' \
+            --root-path 'tests/test_youtube_chat_runtime_root.py' \
             --root-path 'src/docich/chat.py' \
             --root-path 'src/docich/ai_generate.py' \
             --root-path 'src/docich/llm/**' \
