@@ -63,13 +63,12 @@ def _format_number(value) -> str:
 
 def summarize_retro_evidence(data: dict) -> str:
     diagnostics = data.get("diagnostics") if isinstance(data, dict) else None
-    corners = diagnostics.get("corners") if isinstance(diagnostics, dict) else None
-    if not isinstance(corners, dict):
+    if not isinstance(diagnostics, dict):
         return "retro_evidence_available=0"
 
-    scores = corners.get("retro_scores") if isinstance(corners.get("retro_scores"), dict) else {}
+    scores = diagnostics.get("retro_scores") if isinstance(diagnostics.get("retro_scores"), dict) else {}
     score_games = scores.get("games") if isinstance(scores.get("games"), dict) else {}
-    rotation = corners.get("rotation_evidence") if isinstance(corners.get("rotation_evidence"), dict) else {}
+    rotation = diagnostics.get("rotation_evidence") if isinstance(diagnostics.get("rotation_evidence"), dict) else {}
     improvements = rotation.get("improvements") if isinstance(rotation.get("improvements"), dict) else {}
     moon_ab = rotation.get("moon_buggy_ab") if isinstance(rotation.get("moon_buggy_ab"), dict) else {}
 
