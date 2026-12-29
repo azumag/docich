@@ -167,6 +167,11 @@ jobs:
           python3 ops/vm_actions/summarize_runtime_queue_attribution.py "$RUNNER_TEMP/runtime-diagnostics.json" >> "$GITHUB_OUTPUT"
           python3 ops/vm_actions/summarize_worker_state.py "$RUNNER_TEMP/runtime-diagnostics.json" >> "$GITHUB_OUTPUT"
 
+      - name: Print bounded retro evidence projection
+        run: |
+          set -euo pipefail
+          python3 ops/vm_actions/summarize_retro_evidence.py "$RUNNER_TEMP/runtime-diagnostics.json"
+
       - name: Update deduplicated shared overlay renderer RSS alert
         run: |
           set -euo pipefail
