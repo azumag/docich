@@ -238,11 +238,45 @@ def test_tuning_gaps_and_boost_reach_rotation(tmp_path):
     }
     assert manager._auto_candidates(
         state, ["alpha", "bravo"], now, None) == ["alpha"]
+    # The exhausted fallback ignores the boost: the least recently used wins.
     assert manager._least_cooled_corner(
         [{"corner": "alpha", "at": now - 11 * 3600},
          {"corner": "bravo", "at": now - 13 * 3600}],
-        ["alpha", "bravo"], at=now) == "alpha"
+        ["alpha", "bravo"]) == "bravo"
     # The fixed round cannot express a boost, so it stays disabled while one
     # is active.
     assert manager._maybe_generate_timetable(
         state, now, ["alpha", "bravo"], None) is None
+
+
+def test_boosted_corner_does_not_repeat_while_every_corner_is_cooling(tmp_path):
+    """2026-12-29: a boosted corner was picked seven times in a row."""
+    g, _soren = make_env(tmp_path)
+    now = 100_000.0
+    corner_tuning.apply_boost(g, "alpha", now)
+    manager = _manager(tmp_path, g)
+    eligible = ["alpha", "bravo", "charlie", "delta"]
+    # Same shape as production: the boosted corner ran last, and every other
+    # corner still has more than the halved cooldown left.
+    state = {
+        "seed": "seed", "slot": 0, "last_slot_at": None, "next_due_at": now,
+        "history": [
+            {"corner": "bravo", "at": now - 8 * 3600},
+            {"corner": "charlie", "at": now - 5 * 3600},
+            {"corner": "delta", "at": now - 2 * 3600},
+            {"corner": "alpha", "at": now - 60},
+        ],
+    }
+    picked = []
+    for index in range(8):
+        at = now + index * 480
+        state["next_due_at"] = at
+        chosen, _due, _source = manager._auto_notice_choice(
+            state, at, eligible, allow_planned=False)
+        picked.append(chosen)
+        state["history"].append({"corner": chosen, "at": at})
+        state["slot"] += 1
+    assert picked == ["bravo", "charlie", "delta", "alpha"] * 2
+    # The boost still works: only alpha is selectable after half the cooldown.
+    assert manager._auto_candidates(
+        state, eligible, now + 7 * 480 + 13 * 3600, None) == ["alpha"]
