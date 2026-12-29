@@ -409,7 +409,10 @@ def _bijin_hold_fallback(screen: Screen, mem, guard, gold):
 
 
 BIJIN_HAIR = ((255, 189, 82), (189, 113, 32))   # her blond hair, light and shade
-BIJIN_HAIR_MIN = (10, 20)                       # measured 27-44 / 62-78 pixels, every other frame 0
+BIJIN_HAIR_MIN = (20, 40)                       # measured 27-44 / 62-78 pixels, every other frame 0.
+                       # docich#8497: the wandering duel warrior is blond enough to fire
+                       # (10, 20) — his hero-story fixture measures [13, 24]. Her dimmest
+                       # measured frame is [27, 62], so (20, 40) keeps margin on both sides.
 BIJIN_TURN_WAIT_MS = 40     # as in the menu batches
 BIJIN_STAGE_LEASE = 3       # observations she stays the owner on an unreadable frame
 

@@ -21,7 +21,10 @@ def frame(name):
 
 
 @pytest.mark.parametrize('name,seen', [('bijin', True), ('bijin_wink', True),
-                                       ('sugiyama', False), ('recruits', False)])
+                                       ('sugiyama', False), ('recruits', False),
+                                       # docich#8497: the blond wandering warrior must not
+                                       # fire her detection (he steals the duel screens).
+                                       ('hero_story', False)])
 def test_only_the_beauty_is_recognised(name, seen):
     assert prompts.bijin_on_stage(frame(name)) is seen
 
