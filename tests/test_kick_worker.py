@@ -100,10 +100,12 @@ def test_paused_worker_writes_runtime_state_under_soren_root(tmp_path: Path) -> 
     try:
         pid_file = state / "kick_worker.pid"
         deadline = time.monotonic() + 5
-        while time.monotonic() < deadline and not pid_file.exists():
+        while time.monotonic() < deadline:
             if proc.poll() is not None:
                 stdout, stderr = proc.communicate()
                 raise AssertionError(f"worker exited early rc={proc.returncode}: {stderr or stdout}")
+            if pid_file.exists() and pid_file.read_text(encoding="utf-8").strip():
+                break
             time.sleep(0.05)
         assert pid_file.exists(), "runtime pid file was not written"
         assert pid_file.read_text(encoding="utf-8").strip() == str(proc.pid)
