@@ -110,13 +110,14 @@ def proves_clear(runtime_dir, run, chapter, now, *, stalled=False):
     """A won final boss, no play since, and now the title: that is the clear.
 
     The fallback for an ending whose text could not be read. A game over needs
-    another battle or map first, which ``last_play_at`` would show. A stall is
-    weaker than a title return, so it also needs the boss's last form.
+    another battle or map first, which ``last_play_at`` would show. Because the
+    first boss forms also record their transformation as a win, even a title
+    return is a clear only after one of the boss's last forms.
     """
     found = after_boss(runtime_dir, run, chapter, now)
     if not found or found['won'] is not True:
         return None
-    return found if not stalled or found['form'] in LAST_FORMS else None
+    return found if found['form'] in LAST_FORMS else None
 
 
 def stage(runtime_dir, run, chapter, now):

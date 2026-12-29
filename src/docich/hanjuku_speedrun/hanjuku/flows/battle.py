@@ -4045,7 +4045,9 @@ def observe_boss_monster(screen, mem, phase=None):
     foe, fight = foes[0], cur.get('boss_fight')
     own = allies[0].hp if len(allies) == 1 and allies[0].name == cur.get('ally') else None
     if fight and fight['enemy'] != foe.name:
-        if foe.name not in reference.FINAL_BOSS_FORMS:
+        old_rank = final_boss_forms.FORM_ORDER.get(fight['enemy'])
+        new_rank = final_boss_forms.FORM_ORDER.get(foe.name)
+        if old_rank is None or new_rank is None or new_rank <= old_rank:
             return
         # The last boss takes its next form only when the one before it falls.
         _record_boss_fight_end(mem, cur, 'win')
@@ -4077,12 +4079,18 @@ def _record_boss_fight_end(mem, cur, outcome=None):
             reason='召喚戦のメニューだけで進んだボス戦の、最後に見えたHPを残す')
 
 
-def _mark_arrived_boss_entry_closed(mem, general):
-    for sortie in _sorties(mem).values():
+def _mark_arrived_boss_entry_closed(mem, general, *, step=None, measured=True):
+    for key, sortie in _sorties(mem).items():
+        if step is not None and key != step:
+            continue
         if (isinstance(sortie, dict) and sortie.get('status') == 'arrived'
                 and general and sortie.get('general') == general
                 and chart.is_boss_castle(sortie.get('target') or '')):
-            sortie['entry_closed_tick'] = int(mem.get('tick') or 0)
+            sortie.setdefault('entry_closed_tick', int(mem.get('tick') or 0))
+            if measured:
+                sortie['entry_closed_fight'] = True
+            else:
+                sortie.setdefault('entry_closed_fight', False)
 
 
 def _boss_fight_close_ends_entry(mem, fight, screen_kind):
@@ -4091,7 +4099,7 @@ def _boss_fight_close_ends_entry(mem, fight, screen_kind):
     The last boss's first forms fall inside the same engagement: their defeat
     stage is the transformation into the next form, not the attacker's return.
     """
-    if screen_kind == 'map':
+    if screen_kind in ('map', 'map_target'):
         return True
     if screen_kind != 'text' or not isinstance(fight, dict):
         return False
@@ -4100,7 +4108,7 @@ def _boss_fight_close_ends_entry(mem, fight, screen_kind):
                 and rank is not None and rank < max(final_boss_forms.FORM_ORDER.values()))
 
 
-def _close_boss_entry_seed(mem, cur, screen_kind, reason, *, preserve_attack=False):
+def _close_boss_entry_seed(mem, cur, screen_kind, reason, *, preserve_attack=False, force_entry_end=False):
     # A boss_attack_started frame while this general's entry hold is still
     # alive must not close the pre-seed created for that hold (U3): the same
     # entry text is still being held, and the seed is the context the later
@@ -4117,12 +4125,13 @@ def _close_boss_entry_seed(mem, cur, screen_kind, reason, *, preserve_attack=Fal
     mem.pop('melee_opening_candidate', None)
     mem.pop('boss_seed_handoff', None)
     mem.pop('battle', None)
-    if screen_kind in ENTRY_RETURN_KINDS or (fight_closed and fight_entry_ended):
+    if (screen_kind in ENTRY_RETURN_KINDS or force_entry_end
+            or (fight_closed and fight_entry_ended)):
         _pop_boss_entry_hold_for(mem, cur.get('ally'))
         _forget_boss_entry(mem, cur.get('ally'))
         # The army is back on the map without a readable result: the boss order
         # is re-sent after a short grace instead of the whole march limit.
-        _mark_arrived_boss_entry_closed(mem, cur.get('ally'))
+        _mark_arrived_boss_entry_closed(mem, cur.get('ally'), measured=fight_closed)
     if not preserve_attack:
         _plan_region(mem)['attack'] = None
     _record(mem, 'boss_battle_seed_closed', **_battle_labels(cur),
@@ -4181,7 +4190,8 @@ def close_stale_text_battle(mem, screen_kind):
     if _is_boss_entry_seed(cur):
         _close_boss_entry_seed(
             mem, cur, screen_kind,
-            '戦闘前記録のまま戦闘証拠のない文体画面が上限まで続いたため、生存不能な記録として閉じる')
+            '戦闘前記録のまま戦闘証拠のない文体画面が上限まで続いたため、生存不能な記録として閉じる',
+            force_entry_end=True)
         return True
     _migrate_card_evidence(mem)
     labels = _battle_labels(cur)
@@ -4749,10 +4759,11 @@ def battle_end(mem, next_kind, *, defense_continues=False, actor_continues=False
     sortie = (_sorties(mem).get(step)) if step else None
     if (isinstance(sortie, dict) and cur.get('side') == 'attack'
             and outcome == 'unclassified' and not attack_continues
+            and next_kind in (ENTRY_RETURN_KINDS | {'map', 'map_target', 'boss_attack_started'})
             and cur.get('ally') == sortie.get('general')):
         target = sortie.get('target') or sortie.get('planned_target')
         if castle and target and castle == target and chart.is_boss_castle(target):
-            _mark_arrived_boss_entry_closed(mem, cur.get('ally'))
+            _mark_arrived_boss_entry_closed(mem, cur.get('ally'), step=step, measured=False)
     # g1163 2026-11-10 23:24: キール fell to 0 HP in a field encounter on the
     # way to おかざき (side None, castle None: a road battle bound to his
     # step); the order stayed 'launched' until the march deadline at 23:47
