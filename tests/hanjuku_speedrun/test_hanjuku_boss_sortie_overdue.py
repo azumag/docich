@@ -211,6 +211,16 @@ def test_an_entered_fight_closed_on_the_map_is_sent_again_after_a_short_grace():
     assert not mem['boss_relaunch'].get('3-B1')
 
 
+def test_an_unmeasured_continuation_close_spends_the_rapid_relaunch_budget():
+    closed = LAUNCH + 500
+    mem = memory(closed + O.BOSS_ENTRY_CLOSED_GRACE, status='arrived')
+    _sorties(mem)['3-B1']['entry_closed_tick'] = closed
+    _sorties(mem)['3-B1']['entry_closed_fight'] = False
+    O.next_order(mem)
+    assert _plan_region(mem)['orders']['3-B1'] == 'pending'
+    assert mem['boss_relaunch'] == {'3-B1': 1}
+
+
 def test_an_entry_with_a_live_fight_is_not_sent_again():
     mem = memory(79599, status='arrived')
     mem['battle'] = {'step': '3-B1', 'ally': 'アポロン', 'enemy': 'プリンス'}

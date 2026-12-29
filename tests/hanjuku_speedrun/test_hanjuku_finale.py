@@ -123,7 +123,7 @@ def test_a_failed_clear_record_is_retried(tmp_path):
 
 @pytest.mark.parametrize(('row', 'play_at'), [
     (fight(895, 'ボイルド', 'loss'), 900.0),
-    (fight(500, 'クーモン'), 900.0),
+    (fight(895, 'クーモン'), 900.0),
 ])
 def test_a_title_return_without_the_final_win_stays_a_game_over(tmp_path, row, play_at):
     _prime(tmp_path, last_play_at=play_at)

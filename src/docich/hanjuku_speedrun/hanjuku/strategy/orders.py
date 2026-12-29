@@ -1920,7 +1920,11 @@ def _relaunch_overdue_boss(mem):
                 and not stale_ready):
             continue
         entered = sortie.get('status') == 'arrived'
-        fought = _boss_entry_closed(sortie, now)
+        # v2504/v2506 rows without the flag were measured boss-fight closes.
+        # The legacy continuation fallback explicitly marks False so an
+        # unmeasured unclassified end still spends the rapid relaunch budget.
+        fought = (_boss_entry_closed(sortie, now)
+                  and sortie.get('entry_closed_fight', True) is not False)
         transition_sortie_status(sortie, SortieStatus.OVERDUE,
                                   reason='march_overdue', strict=True)
         _queue_overdue_location_recheck(mem, sortie)
