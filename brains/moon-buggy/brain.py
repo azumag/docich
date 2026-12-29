@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""Stateless moon-buggy CommandBrain: repeated jumps with periodic laser fire.
+"""Stateless moon-buggy CommandBrain: crater jumps and meteor-directed laser.
 
-Controls verified in Debian bookworm moon-buggy(6): Space/j jumps; a/l fires.
-https://manpages.debian.org/bookworm/moon-buggy/moon-buggy.6.en.html
-There is no verified Up/Down acceleration binding, so none is sent. Scrolling
-is automatic; a jump pressed in the air is ignored. This is a baseline, not
-crater tracking: a score-derived laser cadence is deterministic and needs no
-persistent state. Collision avoidance and timing still require real-game tests.
-Transitions belong exclusively to the wrapper. Only stdlib, no token usage.
+Controls verified in Debian moon-buggy(6): Space/j jumps; a/l fires.  The
+parser works backwards from the HUD row: the upper ground row carries craters,
+and the buggy baseline carries meteor glyphs (`O`/`o`/`,`).  Jumps are sent
+only when a crater is inside the fixed approach window; laser fire is sent only
+while grounded with a meteor in range, because fire costs score and airborne
+shots cannot hit ground meteors.  The legacy `laser_period` weight remains the
+single numeric A/B weight but is clamped as the laser engagement distance.
+Transitions belong exclusively to the wrapper.  Only stdlib, no token usage.
 """
 from __future__ import annotations
 
@@ -75,6 +76,25 @@ def load_weights() -> dict | None:
     return weights
 
 
+def _play_rows(text: str) -> tuple[list[str], int, int, int] | None:
+    """Return (lines, hud, baseline, crater-row) for an in-play pane.
+
+    The curses layout is fixed: HUD, key help, two ground rows, then the buggy
+    baseline above them.  Work backwards from the HUD instead of using absolute
+    row numbers so leading blank lines in tmux captures cannot shift the parser.
+    """
+    lines = text.splitlines()
+    for hud in range(len(lines) - 1, max(len(lines) - 5, -1), -1):
+        line = lines[hud].lower()
+        if re.search(r"\blevel:\s*[0-9]+\b", line) and re.search(r"\bscore:\s*[0-9]+\b", line):
+            baseline = hud - 4
+            crater_row = hud - 3
+            if baseline >= 0 and crater_row >= 0:
+                return lines, hud, baseline, crater_row
+            return None
+    return None
+
+
 def decide(text: str, weights: dict) -> str | None:
     lower = text.lower()
     if any(marker in lower for marker in (
@@ -82,15 +102,39 @@ def decide(text: str, weights: dict) -> str | None:
         "press any key", "enter your name", "high score", "paused",
     )):
         return None
-    score = re.search(r"\bscore:\s*([0-9]+)\b", lower)
-    if score is None or not re.search(r"\blevel:\s*[0-9]+\b", lower):
+    parsed = _play_rows(text)
+    if parsed is None or not isinstance(weights, dict):
         return None
-    if not isinstance(weights, dict):
+    lines, _hud, baseline_row, crater_row = parsed
+    width = max(80, len(lines[baseline_row]), len(lines[crater_row]))
+    baseline = lines[baseline_row].ljust(width)
+    ground = lines[crater_row].ljust(width)
+    # moon-buggy keeps the buggy at min(COLS, 80) - 12.  Obstacles scroll
+    # rightwards towards it, so only the left side is ahead of the car.
+    car_x = max(0, min(width, 80) - 12)
+    car_baseline = baseline[car_x:car_x + 7]
+    grounded = "(" in car_baseline
+    if not grounded:
         return None
-    period = int(max(2, min(100, weights["laser_period"])))
-    # A minority of score values fire, all other cycles attempt a jump. The
-    # game keeps moving even when the score (and therefore action) is unchanged.
-    return "l" if int(score[1]) % period == period - 1 else "Space"
+
+    # A jump is airborne for about 11 scroll ticks.  Starting too early lands
+    # the buggy before a wide crater has passed the right wheel, so the trigger
+    # is deliberately late: once the crater is five columns ahead of the car,
+    # an immediate jump still clears it and the landing happens past the gap.
+    crater_window = ground[max(0, car_x - 5):min(width, car_x + 6)]
+    if " " in crater_window:
+        return "Space"
+
+    # The laser costs 1 point and needs repeated hits, but a destroyed meteor
+    # is worth 13 and avoids a crash.  Fire only when an actual meteor glyph is
+    # in range on the ground baseline; score-cadence fire usually shoots while
+    # airborne or when no meteor exists.  The legacy laser_period weight is
+    # clamped into the useful engagement distance so old weight files remain safe.
+    engagement = int(max(24, min(40, weights.get("laser_period", DEFAULT_WEIGHTS["laser_period"]))))
+    meteor_positions = [x for x, ch in enumerate(baseline[:car_x]) if ch in {"O", "o", ","}]
+    if meteor_positions and car_x - max(meteor_positions) <= engagement:
+        return "l"
+    return None
 
 
 def main() -> int:

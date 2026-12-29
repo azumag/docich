@@ -657,7 +657,8 @@ def build_prompt(*, game: str, stats: dict, current: dict, previous: dict) -> st
         )
     elif game == "moon-buggy":
         game_guidance = (
-            "\nMoon Buggy の laser_period は実戦ABBAで固定snapshotとして検証されるため、"
+            "\nMoon Buggy の laser_period は互換のため残る数値キーで、実装上は"
+            "レーザー射程として24〜40へクランプされます。実戦ABBAの固定snapshotでは"
             "2 以上 100 以下の範囲だけが有効です。2 未満や 100 超の候補は"
             "評価前に不正値として棄却されます。\n"
         )
