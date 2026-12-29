@@ -1984,19 +1984,19 @@ class CornerRotationManager:
                 excluded[corner.id] = "adapter-unavailable"
         return result, excluded
 
-    def _least_cooled_corner(self, history, eligible, reserved_corner=None):
-        """The least recently used eligible corner.
+    def _least_cooled_corner(self, history, eligible, reserved_corner=None, *, at=None):
+        """The eligible corner that has waited longest, weighted by boosts.
 
         The rolling cooldown is the basic rule, but it must not leave the
         rotation idle after every eligible corner has been used.  When no
-        corner is past cooldown, the slot goes to the least recently used one.
-        Boosted cooldowns are deliberately ignored here: ranking by a halved
-        cooldown lets a boosted corner win again right after it ran, which
-        repeated one corner back to back (2026-12-29).  A boost still takes
-        effect through ``_auto_candidates`` once its shortened cooldown ends.
-        The last use is the newest history row for that corner (reservation,
-        completion, manual use or failure all count).  ``None`` means no eligible corner has a
-        recorded use.  Ties are broken by corner id so the choice is stable
+        corner is past cooldown, the slot goes to the corner with the largest
+        ``elapsed / cooldown_factor``: the least recently used one without a
+        boost, and about twice as often for a corner boosted by 0.5.  Do not
+        rank by remaining cooldown: a halved cooldown stays the shortest right
+        after the boosted corner ran, which repeated it back to back
+        (2026-12-29).  The last use is the newest history row for that corner
+        (reservation, completion, manual use or failure all count).  ``None``
+        means no eligible corner has a recorded use.  Ties are broken by corner id so the choice is stable
         across restarts and does not depend on catalog order.
         """
 
@@ -2011,7 +2011,14 @@ class CornerRotationManager:
                 latest[corner] = at
         if not latest:
             return None
-        return min(latest, key=lambda corner: (latest[corner], corner))
+        at = timestamp(self.clock()) if at is None else at
+
+        def weighted_wait(corner):
+            boost = self._boost_for(corner, at)
+            factor = float(boost.get("cooldown_factor", 1.0)) if boost else 1.0
+            return (at - latest[corner]) / factor
+
+        return min(latest, key=lambda corner: (-weighted_wait(corner), corner))
 
     # --- advance notice for the next corner ---------------------------------
     # The next corner is decided before it is due (the same seeded ranking the
@@ -2076,6 +2083,7 @@ class CornerRotationManager:
             least_cooled = self._least_cooled_corner(
                 state["history"],
                 _without_corners(eligible, reserved_corner, failure_retry_exclusion(state, eligible)),
+                at=max(due_at, now) if due_at is not None else now,
             )
             if least_cooled is not None:
                 candidates = [least_cooled]
@@ -2302,7 +2310,7 @@ class CornerRotationManager:
             return current["corner"], due_at, "auto"
         least_pool = _without_corners(eligible, reserved_corner, failure_retry_exclusion(state, eligible))
         if not candidates and self._least_cooled_corner(
-                state["history"], least_pool) == current["corner"]:
+                state["history"], least_pool, at=at) == current["corner"]:
             # The exhausted rotation promised the least-cooled corner; keep
             # that promise until another corner becomes the least cooled.
             return current["corner"], due_at, "auto"
@@ -3701,6 +3709,7 @@ class CornerRotationManager:
                         least_cooled = self._least_cooled_corner(
                             state["history"],
                             _without_corners(eligible, reserved_corner, failure_retry_exclusion(state, eligible)),
+                            at=now,
                         )
                         if least_cooled is not None:
                             candidates = [least_cooled]

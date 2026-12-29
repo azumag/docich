@@ -238,22 +238,23 @@ def test_tuning_gaps_and_boost_reach_rotation(tmp_path):
     }
     assert manager._auto_candidates(
         state, ["alpha", "bravo"], now, None) == ["alpha"]
-    # The exhausted fallback ignores the boost: the least recently used wins.
     assert manager._least_cooled_corner(
         [{"corner": "alpha", "at": now - 11 * 3600},
          {"corner": "bravo", "at": now - 13 * 3600}],
-        ["alpha", "bravo"]) == "bravo"
+        ["alpha", "bravo"], at=now) == "alpha"
     # The fixed round cannot express a boost, so it stays disabled while one
     # is active.
     assert manager._maybe_generate_timetable(
         state, now, ["alpha", "bravo"], None) is None
 
 
-def test_boosted_corner_does_not_repeat_while_every_corner_is_cooling(tmp_path):
+@pytest.mark.parametrize("boosted", [True, False])
+def test_boosted_corner_does_not_repeat_while_every_corner_is_cooling(tmp_path, boosted):
     """2026-12-29: a boosted corner was picked seven times in a row."""
     g, _soren = make_env(tmp_path)
     now = 100_000.0
-    corner_tuning.apply_boost(g, "alpha", now)
+    if boosted:
+        corner_tuning.apply_boost(g, "alpha", now)
     manager = _manager(tmp_path, g)
     eligible = ["alpha", "bravo", "charlie", "delta"]
     # Same shape as production: the boosted corner ran last, and every other
@@ -268,7 +269,7 @@ def test_boosted_corner_does_not_repeat_while_every_corner_is_cooling(tmp_path):
         ],
     }
     picked = []
-    for index in range(8):
+    for index in range(20):
         at = now + index * 480
         state["next_due_at"] = at
         chosen, _due, _source = manager._auto_notice_choice(
@@ -276,7 +277,12 @@ def test_boosted_corner_does_not_repeat_while_every_corner_is_cooling(tmp_path):
         picked.append(chosen)
         state["history"].append({"corner": chosen, "at": at})
         state["slot"] += 1
-    assert picked == ["bravo", "charlie", "delta", "alpha"] * 2
-    # The boost still works: only alpha is selectable after half the cooldown.
-    assert manager._auto_candidates(
-        state, eligible, now + 7 * 480 + 13 * 3600, None) == ["alpha"]
+    assert picked[0] == "bravo"
+    assert all(a != b for a, b in zip(["alpha"] + picked, picked))
+    assert set(picked) == set(eligible)
+    if boosted:
+        # The viewers' vote still counts: alpha runs more often than the rest.
+        assert picked.count("alpha") > max(
+            picked.count(corner) for corner in eligible if corner != "alpha")
+    else:
+        assert picked == ["bravo", "charlie", "delta", "alpha"] * 5
