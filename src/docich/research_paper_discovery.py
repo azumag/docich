@@ -14,7 +14,7 @@ from collections.abc import Mapping, Sequence
 from typing import Callable
 from urllib.parse import urlsplit
 
-from .reply_research_web import canonical_url, search_public_with_status
+from .reply_research_web import canonical_url, search_public_chain
 from .reply_routing import _has_private_route_input
 
 ENABLE_ENV = "DOCICH_RESEARCH_PAPER_DISCOVERY_ENABLED"
@@ -68,6 +68,11 @@ class DiscoveryResult:
     # Internal fixed operational facts; not part of the candidate wire contract.
     rate_limited: bool = False
     auth_failed: bool = False
+    # Fixed operational provenance for the explicit search backend chain.
+    # Values are backend enum names and temporary-failure enums only.
+    search_backends: tuple[str, ...] = ()
+    search_fallback_reasons: tuple[str, ...] = ()
+    search_attempted_backends: tuple[str, ...] = ()
 
     @property
     def ok(self) -> bool:
@@ -169,6 +174,9 @@ def discover_candidates(
     timed_out = False
     rate_limited = False
     auth_failed = False
+    search_backends: list[str] = []
+    search_fallback_reasons: list[str] = []
+    search_attempted_backends: list[str] = []
     for query_index, query in enumerate(planned):
         remaining = deadline - clock()
         if remaining <= 0:
@@ -177,7 +185,24 @@ def discover_candidates(
         used.append(query)
         if search is None:
             try:
-                found, search_status = search_public_with_status(query, min(8.0, remaining), env=env)
+                search_result = search_public_chain(
+                    query, min(8.0, remaining), env=env,
+                    # Research-paper themes are static scholarly topics. The
+                    # Wikipedia backend is used only as discovery: article URLs
+                    # themselves are rejected below, while cited primary-source
+                    # links can still satisfy the primary-host contract.
+                    allow_wikipedia=True,
+                )
+                found, search_status = list(search_result.urls), search_result.status
+                for backend in search_result.attempted_backends:
+                    if backend not in search_attempted_backends:
+                        search_attempted_backends.append(backend)
+                if (search_status == "ok" and search_result.backend
+                        and search_result.backend not in search_backends):
+                    search_backends.append(search_result.backend)
+                if (search_status == "ok" and search_result.fallback_reason
+                        and search_result.fallback_reason not in search_fallback_reasons):
+                    search_fallback_reasons.append(search_result.fallback_reason)
             except Exception:
                 search_failures += 1
                 continue
@@ -257,6 +282,9 @@ def discover_candidates(
             search_failures=search_failures,
             empty_results=empty_results,
             rejected_results=rejected_results,
+            search_backends=tuple(search_backends),
+            search_fallback_reasons=tuple(search_fallback_reasons),
+            search_attempted_backends=tuple(search_attempted_backends),
         )
 
     ordered = sorted(
@@ -284,4 +312,7 @@ def discover_candidates(
         rejected_results=rejected_results,
         rate_limited=rate_limited,
         auth_failed=auth_failed,
+        search_backends=tuple(search_backends),
+        search_fallback_reasons=tuple(search_fallback_reasons),
+        search_attempted_backends=tuple(search_attempted_backends),
     )

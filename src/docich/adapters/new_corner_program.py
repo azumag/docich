@@ -71,6 +71,8 @@ PREPARE_REASONS = INVALID_OUTPUT_REASONS | MATERIAL_COLLECTOR_REASONS | frozense
     "candidates_rejected", "mixed_discovery_failure", "material_fetch_failure",
     "search_invalid_config",
 })
+PREPARE_SEARCH_BACKENDS = frozenset({"exa", "cloudflare", "wikipedia"})
+PREPARE_SEARCH_FALLBACK_REASONS = frozenset({"transport_failure", "search_rate_limited"})
 # Generation can spend up to the produce_record 60 s cap in preflight: theme
 # generation, verified-web collection, the first draft chain, and one bounded
 # schema repair. Holding the writer lock for that whole span would needlessly
@@ -167,7 +169,10 @@ class NewCornerProgramViewAdapter(ProgramViewAdapter):
         # lives beside the manager state instead.
         return Path(self.g.state_dir) / PREPARE_STATE_FILENAME
 
-    def _write_prepare_evidence(self, status: str, stage: str, reason: str = "") -> None:
+    def _write_prepare_evidence(
+        self, status: str, stage: str, reason: str = "", *,
+        search_backends=(), search_fallback_reasons=(), search_attempted_backends=(),
+    ) -> None:
         # Observability must never change the fail-closed production result.
         try:
             entry = {
@@ -180,6 +185,24 @@ class NewCornerProgramViewAdapter(ProgramViewAdapter):
             }
             if reason in PREPARE_REASONS:
                 entry["reason"] = reason
+            backends = [
+                value for value in search_backends
+                if isinstance(value, str) and value in PREPARE_SEARCH_BACKENDS
+            ]
+            if backends:
+                entry["search_backends"] = list(dict.fromkeys(backends))[:3]
+            attempted_backends = [
+                value for value in search_attempted_backends
+                if isinstance(value, str) and value in PREPARE_SEARCH_BACKENDS
+            ]
+            if attempted_backends:
+                entry["search_attempted_backends"] = list(dict.fromkeys(attempted_backends))[:3]
+            fallback_reasons = [
+                value for value in search_fallback_reasons
+                if isinstance(value, str) and value in PREPARE_SEARCH_FALLBACK_REASONS
+            ]
+            if fallback_reasons:
+                entry["search_fallback_reasons"] = list(dict.fromkeys(fallback_reasons))[:3]
             # schema_version 2: entries keyed by game.  The file is shared by
             # every new-corner program adapter (ai-civilization-observer and
             # research-paper as of 2026-12-20), so a single-slot write let one
@@ -201,7 +224,8 @@ class NewCornerProgramViewAdapter(ProgramViewAdapter):
                     }
                 elif existing.get("schema_version") == 1 and isinstance(existing.get("game"), str):
                     migrated = {key: existing[key] for key in
-                                ("corner", "game", "generation", "status", "stage", "recorded_at", "reason")
+                                ("corner", "game", "generation", "status", "stage", "recorded_at", "reason",
+                                 "search_backends", "search_fallback_reasons", "search_attempted_backends")
                                 if key in existing}
                     entries[migrated["game"]] = migrated
             entries[self.spec.game] = entry
@@ -286,7 +310,12 @@ class NewCornerProgramViewAdapter(ProgramViewAdapter):
             raise
         if not result.ok:
             stage = result.phase if result.phase in PREPARE_STAGES else "production"
-            self._write_prepare_evidence(result.status, stage, result.reason)
+            self._write_prepare_evidence(
+                result.status, stage, result.reason,
+                search_backends=getattr(result, "search_backends", ()),
+                search_fallback_reasons=getattr(result, "search_fallback_reasons", ()),
+                search_attempted_backends=getattr(result, "search_attempted_backends", ()),
+            )
             raise AdapterError(f"new-corner record unavailable ({result.status})")
         record = dict(result.record)
         try:
@@ -294,7 +323,12 @@ class NewCornerProgramViewAdapter(ProgramViewAdapter):
         except (CornerRuntimeError, TypeError, ValueError, KeyError):
             self._write_prepare_evidence("record_contract_failed", "validation")
             raise AdapterError("new-corner record failed the runtime contract") from None
-        self._write_prepare_evidence("ok", "production")
+        self._write_prepare_evidence(
+            "ok", "production",
+            search_backends=getattr(result, "search_backends", ()),
+            search_fallback_reasons=getattr(result, "search_fallback_reasons", ()),
+            search_attempted_backends=getattr(result, "search_attempted_backends", ()),
+        )
         return {"corner": self.corner_id, "record": record}
 
     def _write_runtime_state(self, status: str) -> None:

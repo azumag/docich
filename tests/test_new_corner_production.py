@@ -1585,6 +1585,41 @@ def _spec(tmp_path, *, generation=4, runtime_id="g4-a1b2c3d4"):
     )
 
 
+def test_static_corner_passes_wikipedia_opt_in_but_politics_does_not():
+    captured = {}
+
+    def collect(queries, *, env, timeout_sec, max_sources, allow_wikipedia=False):
+        captured.setdefault("allow_wikipedia", []).append(allow_wikipedia)
+        return _bundle()
+
+    for corner in (CORNER_ID, INTERNATIONAL_ID):
+        result = produce_record(
+            corner, env=_env(), agents=AGENTS,
+            collector=collect, generator=_generator(output=_generation_payload(corner)),
+            clock=lambda: 1000.0,
+        )
+        assert result.status == "ok"
+    assert captured["allow_wikipedia"] == [True, False]
+
+
+def test_material_backend_provenance_is_projected_to_production_result():
+    bundle = _bundle()
+    bundle = VerifiedWebBundle(
+        bundle.status, bundle.items, bundle.queries_used, bundle.failure_reason,
+        search_backends=("wikipedia",),
+        search_fallback_reasons=("search_rate_limited",),
+        search_attempted_backends=("exa", "wikipedia"),
+    )
+    result = produce_record(
+        CORNER_ID, env=_env(), agents=AGENTS,
+        collector=_collector(bundle), generator=_generator(), clock=lambda: 1000.0,
+    )
+    assert result.status == "ok"
+    assert result.search_backends == ("wikipedia",)
+    assert result.search_fallback_reasons == ("search_rate_limited",)
+    assert result.search_attempted_backends == ("exa", "wikipedia")
+
+
 def _program_adapter(tmp_path, *, generation=4, config_text='[new_corner]\ndraft_agents="openrouter-api:openai/gpt-4.1-nano"\n'):
     from types import SimpleNamespace
 

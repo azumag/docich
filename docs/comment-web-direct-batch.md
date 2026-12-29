@@ -13,7 +13,7 @@
 - `DOCICH_ALLOW_REAL_AI=1`
 - JEV aggregate scopeが `web`
 
-`DOCICH_REPLY_WEB_SEARCH_BACKEND=cloudflare` を明示すれば既存Cloudflare Web Search adapterを使う。provider/account/gateway/tokenの選択、credential handling、検索childの環境分離は既存 `search_public()` の契約を変更しない。
+`DOCICH_REPLY_WEB_SEARCH_BACKEND=cloudflare` を明示すれば既存Cloudflare Web Search adapterを使う。provider/account/gateway/tokenの選択、credential handling、検索childの環境分離は既存 `search_public()` の契約を変更しない。`DOCICH_REPLY_WEB_SEARCH_BACKENDS` は明示chain用の別設定であり、未設定なら単一backendのままである。コメント/news系経路はWikipedia fallbackにopt-inしない。
 
 ## 安全境界
 

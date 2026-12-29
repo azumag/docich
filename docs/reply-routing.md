@@ -66,6 +66,8 @@ Python 3.11のurllib既定CONNECT（HTTP/1.0/Hostなし）には依存せず、�
 
 2026-10-06追加の `DOCICH_REPLY_WEB_SEARCH_BACKEND=cloudflare` は明示opt-inで、Cloudflare Web Search RESTの固定 `api.cloudflare.com/client/v4/accounts/<account>/ai/websearch/` だけを呼ぶ。providerは `ceramic/exa/linkup` のallowlist、limitは8、gateway/provider/account/credentialをモデル出力から選ばせない。検索childへ渡すのはpurpose-specificな `DOCICH_REPLY_WEB_SEARCH_CLOUDFLARE_*` 設定だけで、Discord token、OpenCode key、proxy等は継承しない。本文fetch workerは従来どおりcredential-free。Cloudflare backendを未設定・不正設定・失敗時に別providerやOpenCodeへ暗黙fallbackしない。production既定はExaのままで、この追加だけではCloudflareへの実call・課金・本番切替を行わない。
 
+2026-12-29追加の `DOCICH_REPLY_WEB_SEARCH_BACKENDS` は、明示的なbackend chainだけを許可する別設定である。未設定なら従来の単一backendでfallbackは無い。chainは最大3件で、`transport_failure` / `search_rate_limited` の一時的な取得不可のときだけ次へ進み、auth/input/config errorや0件成功では進まない。`wikipedia` はkeylessな encyclopedia/citation discovery backendだが、news-shaped consumerではcaller側opt-inが無い限りchainから除かれる。実backend・fallback理由・attempted backendはfixed enumの内部prepare evidenceにだけ記録し、生成promptやbroadcast recordには載せない。
+
 検索結果は候補選択だけで、snippetを本文根拠にしない。モデルが勝手に提案したURLは検索候補登録なしでは取得不可。本文workerはcredential-freeで固定GETのみ。HTTPS443、認証userinfoなし、秘密queryなし、control/backslashなし。全DNS回答がglobalであることを検査し、multicast/reserved/IPv4-mapped/6to4/Teredoを除外。検査したsockaddrへ直接接続し再解決しない。TLS hostname/証明書を検証、redirectは追わない。
 
 ### Web-only direct evidence（opt-in）

@@ -2544,6 +2544,32 @@ def test_new_corner_prepare_projection_is_fixed_and_bounded(tmp_path):
     assert entry['generation'] is None and entry['age_sec'] is None
 
 
+def test_new_corner_prepare_projects_fixed_search_backend_provenance(tmp_path):
+    module=load_collector()
+    state_dir=tmp_path/'run'
+    state_dir.mkdir(parents=True)
+    now=int(time.time())
+    (state_dir/'new_corner_prepare.json').write_text(json.dumps({
+        'schema_version':1,
+        'corner':'geography-world',
+        'game':'geography-world-view',
+        'generation':7,
+        'status':'ok',
+        'stage':'production',
+        'recorded_at':now-120,
+        'search_backends':['wikipedia','DO-NOT-PUBLISH'],
+        'search_fallback_reasons':['search_rate_limited','free-text'],
+        'search_attempted_backends':['exa','wikipedia','wikipedia'],
+    }),encoding='utf-8')
+
+    entry=module._collect_new_corner_prepare(state_dir,now)
+    assert entry['search_backends']==['wikipedia']
+    assert entry['search_fallback_reasons']==['search_rate_limited']
+    assert entry['search_attempted_backends']==['exa','wikipedia']
+    assert 'DO-NOT-PUBLISH' not in json.dumps(entry)
+    assert 'free-text' not in json.dumps(entry)
+
+
 def test_new_corner_prepare_v2_entries_are_per_game(tmp_path):
     module=load_collector()
     state_dir=tmp_path/'run'

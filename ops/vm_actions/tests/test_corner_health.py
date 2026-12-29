@@ -610,6 +610,44 @@ class AssessTests(unittest.TestCase):
             "research-paper-view:material_unavailable/discovery/search_transport_failure/120s",
         )
 
+
+    def test_prepare_search_backend_provenance_is_fixed_and_rendered(self):
+        document = base_document(
+            states={
+                "new_corner": {
+                    "readable": True,
+                    "status": "interrupted",
+                    "game": "research-paper-view",
+                    "completed_at": NOW - 900,
+                    "end_reason": "switch-terminal-before-corner-active",
+                    "start_failure_code": "prepare_failed",
+                },
+                "new_corner_prepare": {
+                    "present": True,
+                    "readable": True,
+                    "status": "material_unavailable",
+                    "stage": "discovery",
+                    "reason": "search_rate_limited",
+                    "game": "research-paper-view",
+                    "age_sec": 870,
+                    "search_backends": ["wikipedia", "DO-NOT-PUBLISH"],
+                    "search_fallback_reasons": ["search_rate_limited", "free-text"],
+                    "search_attempted_backends": ["exa", "wikipedia"],
+                },
+            },
+        )
+        assessment = health.assess(document)
+        row = assessment["abnormal"][0]
+        self.assertEqual(row["prepare_search_backends"], ["wikipedia"])
+        self.assertEqual(row["prepare_search_fallback_reasons"], ["search_rate_limited"])
+        self.assertEqual(row["prepare_search_attempted_backends"], ["exa", "wikipedia"])
+        body = health.render_abnormal_body(assessment, repo="azumag/docich")
+        self.assertIn("search_backends: `wikipedia`", body)
+        self.assertIn("search_fallback_reasons: `search_rate_limited`", body)
+        self.assertIn("search_attempted_backends: `exa,wikipedia`", body)
+        self.assertNotIn("DO-NOT-PUBLISH", body)
+        self.assertNotIn("free-text", body)
+
     def test_prepare_evidence_does_not_attach_to_a_different_new_corner_game(self):
         document = base_document(
             states={

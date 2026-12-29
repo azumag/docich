@@ -152,6 +152,8 @@ NEW_CORNER_PREPARE_REASONS = frozenset({
     "collector_invalid_input", "collector_invalid_config",
     "collector_io_error", "collector_internal_error",
 })
+NEW_CORNER_PREPARE_SEARCH_BACKENDS = frozenset({"exa", "cloudflare", "wikipedia"})
+NEW_CORNER_PREPARE_SEARCH_FALLBACK_REASONS = frozenset({"transport_failure", "search_rate_limited"})
 TIMETABLE_SKIP_REASONS = frozenset({
     "not-eligible", "reserved-manual", "reused-after-freeze",
 })
@@ -386,6 +388,16 @@ def _bounded_int(value, maximum):
     return value if type(value) is int and 0 <= value <= maximum else -1
 
 
+def _prepare_fixed_list(value, allowed):
+    if not isinstance(value, list):
+        return []
+    result = []
+    for item in value:
+        if isinstance(item, str) and item in allowed and item not in result:
+            result.append(item)
+    return result[:3]
+
+
 def _prepare_detail_row(item):
     age = _age(item.get("age_sec"))
     if age is not None and age > 30 * 86400:
@@ -397,6 +409,12 @@ def _prepare_detail_row(item):
         "prepare_reason": reason if reason in NEW_CORNER_PREPARE_REASONS else None,
         "prepare_age_sec": age if age is not None else -1,
         "prepare_game": _safe_id(item.get("game")),
+        "prepare_search_backends": _prepare_fixed_list(
+            item.get("search_backends"), NEW_CORNER_PREPARE_SEARCH_BACKENDS),
+        "prepare_search_fallback_reasons": _prepare_fixed_list(
+            item.get("search_fallback_reasons"), NEW_CORNER_PREPARE_SEARCH_FALLBACK_REASONS),
+        "prepare_search_attempted_backends": _prepare_fixed_list(
+            item.get("search_attempted_backends"), NEW_CORNER_PREPARE_SEARCH_BACKENDS),
     }
 
 
@@ -1468,6 +1486,13 @@ def _abnormal_rows(corners, rotation, now):
                 row["prepare_stage"] = prepare_detail["prepare_stage"]
                 if prepare_detail.get("prepare_reason"):
                     row["prepare_reason"] = prepare_detail["prepare_reason"]
+                for key in (
+                    "prepare_search_backends",
+                    "prepare_search_fallback_reasons",
+                    "prepare_search_attempted_backends",
+                ):
+                    if prepare_detail.get(key):
+                        row[key] = prepare_detail[key]
                 row["prepare_age_sec"] = prepare_detail["prepare_age_sec"]
         rows[name] = row
 
@@ -1713,6 +1738,12 @@ def render_abnormal_body(assessment, *, repo, server=DEFAULT_SERVER):
             lines.append(f"  - prepare_stage: `{row['prepare_stage']}`")
         if row.get("prepare_reason"):
             lines.append(f"  - prepare_reason: `{row['prepare_reason']}`")
+        if row.get("prepare_search_backends"):
+            lines.append(f"  - search_backends: `{','.join(row['prepare_search_backends'])}`")
+        if row.get("prepare_search_fallback_reasons"):
+            lines.append(f"  - search_fallback_reasons: `{','.join(row['prepare_search_fallback_reasons'])}`")
+        if row.get("prepare_search_attempted_backends"):
+            lines.append(f"  - search_attempted_backends: `{','.join(row['prepare_search_attempted_backends'])}`")
         if row.get("audio_delivery_status"):
             lines.append(f"  - audio_delivery_status: `{row['audio_delivery_status']}`")
         if row.get("audio_delivery_reason"):

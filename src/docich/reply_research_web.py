@@ -28,7 +28,7 @@ import subprocess
 import sys
 import threading
 import time
-from urllib.parse import quote, unquote, urlsplit, urlunsplit
+from urllib.parse import quote, unquote, urlencode, urlsplit, urlunsplit
 import re
 import uuid
 
@@ -37,7 +37,7 @@ MAX_TEXT = 16384
 MAX_REPLY = 65536
 MAX_FETCHES = 4
 FETCH_TIMEOUT = 8.0
-SEARCH_BACKENDS = frozenset({"exa", "cloudflare"})
+SEARCH_BACKENDS = frozenset({"exa", "cloudflare", "wikipedia"})
 CLOUDFLARE_SEARCH_PROVIDERS = frozenset({"ceramic", "exa", "linkup"})
 _CF_ACCOUNT_RE = re.compile(r"^[A-Fa-f0-9]{32}$")
 _CF_GATEWAY_ID_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
@@ -52,6 +52,11 @@ WEB_FAILURE_REASONS = frozenset({
     'search_rate_limited', 'search_auth_failed', 'search_unavailable',
 })
 EXA_API_KEY_ENV = 'DOCICH_REPLY_WEB_SEARCH_EXA_API_KEY'
+SEARCH_BACKEND_ENV = 'DOCICH_REPLY_WEB_SEARCH_BACKEND'
+SEARCH_BACKEND_CHAIN_ENV = 'DOCICH_REPLY_WEB_SEARCH_BACKENDS'
+MAX_SEARCH_BACKENDS = 3
+TEMPORARY_SEARCH_STATUSES = frozenset({'transport_failure', 'search_rate_limited'})
+
 
 
 def failure_reason(error):
@@ -463,6 +468,171 @@ def cloudflare_search_worker(
             return {"urls": urls[:8]}
 
 
+def wikipedia_search_worker(query: str, timeout: float) -> dict:
+    """Fixed keyless Wikipedia search plus citation-link expansion.
+
+    The backend returns only canonical candidate URLs. Article text is fetched
+    later through the ordinary WebBroker receipt path; search snippets never
+    enter evidence. Article URLs are ordered before citation links for
+    general explanatory corners. A caller supplied ``site:`` restriction is
+    host-specific primary-source discovery syntax rather than encyclopedia
+    intent, so citation links are ordered first for those queries; consumers
+    still reject article URLs or non-primary hosts under their own contracts.
+    """
+    if (not isinstance(query, str) or not 1 <= len(query) <= 256
+            or any(ord(c) < 32 for c in query)):
+        raise ValueError("query")
+    if type(timeout) not in (int, float) or not 0 < timeout <= FETCH_TIMEOUT:
+        raise ValueError("url")
+
+    # Search-engine site restrictions are meaningful to the primary backend
+    # but not to MediaWiki. They are discovery syntax rather than evidence, so
+    # the Wikipedia adaptation drops those tokens instead of treating the
+    # operator string as part of the article search text.
+    query_tokens = query.split()
+    has_site_operator = any(token.lower().startswith("site:") for token in query_tokens)
+    mediawiki_query = " ".join(
+        token for token in query_tokens if not token.lower().startswith("site:")
+    )
+    if not mediawiki_query:
+        raise ValueError("query")
+    # Japanese broadcast themes are usually Japanese queries, while research
+    # paper discovery is usually English. One deterministic host keeps the
+    # bounded worker to one public API request.
+    host = ("ja.wikipedia.org" if any(
+        "\u3040" <= ch <= "\u30ff" or "\u3400" <= ch <= "\u9fff" for ch in mediawiki_query
+    ) else "en.wikipedia.org")
+    params = {
+        "action": "query",
+        "format": "json",
+        "formatversion": "2",
+        "generator": "search",
+        "gsrsearch": mediawiki_query,
+        "gsrnamespace": "0",
+        "gsrlimit": "4",
+        "prop": "extlinks",
+        "ellimit": "20",
+    }
+    target = "/w/api.php?" + urlencode(params)
+    deadline = time.monotonic() + timeout
+    answers = socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
+    if not 1 <= len(answers) <= 64:
+        raise ValueError("dns")
+    for family, kind, proto, _, address in answers:
+        ip = ipaddress.ip_address(address[0])
+        if (family not in {socket.AF_INET, socket.AF_INET6} or kind != socket.SOCK_STREAM
+                or not public_address(ip) or address[1] != 443
+                or (family == socket.AF_INET6 and (len(address) != 4 or address[3] != 0))):
+            raise ValueError("nonpublic_dns")
+    context = ssl.create_default_context()
+    context.check_hostname = True
+    context.verify_mode = ssl.CERT_REQUIRED
+    http.client._MAXLINE = 4096
+    http.client._MAXHEADERS = 32
+    with _connect_validated(answers, deadline) as raw:
+        with context.wrap_socket(raw, server_hostname=host) as conn:
+            conn.settimeout(_remaining(deadline))
+            conn.sendall((
+                f"GET {target} HTTP/1.1\r\nHost: {host}\r\n"
+                "User-Agent: docich-public-evidence/1.0 (https://github.com/azumag/docich)\r\n"
+                "Accept: application/json\r\nAccept-Encoding: identity\r\n"
+                "Connection: close\r\n\r\n"
+            ).encode("ascii"))
+            response = http.client.HTTPResponse(conn)
+            response.begin()
+            if response.status == 429:
+                raise ValueError("search_rate_limited")
+            if response.status in {401, 403}:
+                raise ValueError("search_auth_failed")
+            if response.status != 200:
+                raise ValueError("http_status")
+            if response.getheader("Content-Encoding", "identity").lower() != "identity":
+                raise ValueError("encoding")
+            types = response.headers.get_all("Content-Type", [])
+            lengths = response.headers.get_all("Content-Length", [])
+            transfers = response.headers.get_all("Transfer-Encoding", [])
+            if (len(types) != 1 or len(lengths) > 1 or len(transfers) > 1
+                    or (lengths and transfers)
+                    or (transfers and transfers[0].lower() != "chunked")):
+                raise ValueError("headers")
+            media = types[0].split(";", 1)[0].strip().lower()
+            if media != "application/json":
+                raise ValueError("mime")
+            if lengths and (not lengths[0].isascii() or not lengths[0].isdigit()
+                            or int(lengths[0]) > MAX_BODY):
+                raise ValueError("body_limit")
+            chunks, total = [], 0
+            while True:
+                conn.settimeout(_remaining(deadline))
+                chunk = response.read1(min(8192, MAX_BODY + 1 - total))
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                total += len(chunk)
+                if total > MAX_BODY:
+                    raise ValueError("body_limit")
+            raw_body = b"".join(chunks)
+            if lengths and len(raw_body) != int(lengths[0]):
+                raise ValueError("incomplete_body")
+            value = json.loads(raw_body.decode("utf-8"))
+            if type(value) is not dict or type(value.get("query")) is not dict:
+                raise ValueError("search_unavailable")
+            pages = value["query"].get("pages")
+            if type(pages) is not list:
+                raise ValueError("search_unavailable")
+
+            def page_order(page):
+                return page.get("index") if type(page) is dict and type(page.get("index")) is int else 999
+
+            external_urls: list[str] = []
+            article_urls: list[str] = []
+            for page in sorted((p for p in pages if type(p) is dict), key=page_order)[:4]:
+                title = page.get("title")
+                if type(title) is str and 1 <= len(title) <= 256:
+                    article = canonical_url(
+                        f"https://{host}/wiki/" + quote(title.replace(" ", "_"), safe="")
+                    )
+                    if article and article not in article_urls:
+                        article_urls.append(article)
+                extlinks = page.get("extlinks", [])
+                if not isinstance(extlinks, list):
+                    continue
+                for link in extlinks[:20]:
+                    if type(link) is not dict:
+                        continue
+                    raw_url = link.get("url", link.get("*"))
+                    candidate = canonical_url(raw_url) if type(raw_url) is str else None
+                    if candidate and candidate not in external_urls:
+                        external_urls.append(candidate)
+            urls = []
+            ordered_candidates = (
+                external_urls + article_urls if has_site_operator
+                else article_urls + external_urls
+            )
+            for candidate in ordered_candidates:
+                if candidate not in urls:
+                    urls.append(candidate)
+            return {"urls": urls[:8]}
+
+
+@dataclass(frozen=True)
+class SearchResult:
+    """Fixed-shape public-search outcome with operational backend provenance.
+
+    Backend identifiers are bounded configuration enum values, never provider
+    credentials, response text, queries, URLs beyond the candidate contract,
+    or exception details. ``fallback_reason`` is set only when an earlier
+    backend had a temporary acquisition failure and a later explicitly chained
+    backend completed the search.
+    """
+
+    urls: tuple[str, ...]
+    status: str
+    backend: str = ""
+    fallback_reason: str = ""
+    attempted_backends: tuple[str, ...] = ()
+
+
 @dataclass(frozen=True)
 class Receipt:
     url: str
@@ -609,37 +779,54 @@ class WebBroker:
                 emit(self._diagnostic, {'stage': 'web_fetch', 'web_reason': reason})
 
 
-def search_public_with_status(query, timeout, *, env=None):
-    """Search public candidates and report only a fixed operational status.
+def parse_search_backend_chain(env, *, allow_wikipedia: bool = False) -> tuple[str, ...]:
+    """Parse the explicit backend chain; empty means invalid configuration.
 
-    ``ok`` means the search transport completed, including when it completed
-    with zero results.  No provider name, URL, query, response text or exception
-    detail is returned in the status.
+    The singular legacy setting remains the default single-backend path. The
+    plural chain is authoritative when set, preserving operator-visible order.
+    Wikipedia is additionally caller-gated because encyclopedia material is
+    appropriate only for static educational topics, never news-shaped input.
     """
-    from .reply_routing import _has_private_route_input
-    if (not isinstance(query, str) or not 1 <= len(query) <= 256
-            or any(ord(c) < 32 or ord(c) == 127 for c in query)
-            or _has_private_route_input(query) or not 0 < timeout <= FETCH_TIMEOUT):
-        return [], "invalid_input"
-    effective = os.environ if env is None else env
-    backend = effective.get("DOCICH_REPLY_WEB_SEARCH_BACKEND", "exa")
-    if backend not in SEARCH_BACKENDS:
-        return [], "invalid_config"
+    if type(allow_wikipedia) is not bool:
+        return ()
+    chain_value = env.get(SEARCH_BACKEND_CHAIN_ENV)
+    if isinstance(chain_value, str) and chain_value.strip():
+        raw_parts = chain_value.split(",")
+    elif chain_value is None:
+        raw_parts = [env.get(SEARCH_BACKEND_ENV, "exa")]
+    else:
+        return ()
+    if not 1 <= len(raw_parts) <= MAX_SEARCH_BACKENDS:
+        return ()
+    backends: list[str] = []
+    for part in raw_parts:
+        if not isinstance(part, str):
+            return ()
+        backend = part.strip()
+        if backend not in SEARCH_BACKENDS or backend in backends:
+            return ()
+        backends.append(backend)
+    if not allow_wikipedia:
+        backends = [backend for backend in backends if backend != "wikipedia"]
+    return tuple(backends)
+
+
+def _search_backend_once(backend: str, query, timeout, *, env) -> tuple[list[str], str]:
     child_env = {'PATH': os.defpath, 'LANG': 'C.UTF-8', 'LC_ALL': 'C.UTF-8'}
     mode = '--search'
     if backend == "exa":
-        api_key = effective.get(EXA_API_KEY_ENV, "")
+        api_key = env.get(EXA_API_KEY_ENV, "")
         if api_key:
             if (not isinstance(api_key, str) or len(api_key) > 4096
                     or any(not 33 <= ord(c) <= 126 for c in api_key)):
                 return [], "invalid_config"
             child_env[EXA_API_KEY_ENV] = api_key
-    if backend == "cloudflare":
-        account = effective.get("DOCICH_REPLY_WEB_SEARCH_CLOUDFLARE_ACCOUNT_ID", "")
-        token = effective.get("DOCICH_REPLY_WEB_SEARCH_CLOUDFLARE_API_TOKEN", "")
-        gateway = effective.get("DOCICH_REPLY_WEB_SEARCH_CLOUDFLARE_GATEWAY_ID", "default")
-        provider = effective.get("DOCICH_REPLY_WEB_SEARCH_CLOUDFLARE_PROVIDER", "ceramic")
-        byok = effective.get("DOCICH_REPLY_WEB_SEARCH_CLOUDFLARE_BYOK_ALIAS", "")
+    elif backend == "cloudflare":
+        account = env.get("DOCICH_REPLY_WEB_SEARCH_CLOUDFLARE_ACCOUNT_ID", "")
+        token = env.get("DOCICH_REPLY_WEB_SEARCH_CLOUDFLARE_API_TOKEN", "")
+        gateway = env.get("DOCICH_REPLY_WEB_SEARCH_CLOUDFLARE_GATEWAY_ID", "default")
+        provider = env.get("DOCICH_REPLY_WEB_SEARCH_CLOUDFLARE_PROVIDER", "ceramic")
+        byok = env.get("DOCICH_REPLY_WEB_SEARCH_CLOUDFLARE_BYOK_ALIAS", "")
         if (not _CF_ACCOUNT_RE.fullmatch(account or "")
                 or not isinstance(token, str) or not 1 <= len(token) <= 4096
                 or any(not 33 <= ord(c) <= 126 for c in token)
@@ -656,6 +843,11 @@ def search_public_with_status(query, timeout, *, env=None):
         })
         if byok:
             child_env['DOCICH_REPLY_WEB_SEARCH_CLOUDFLARE_BYOK_ALIAS'] = byok
+    elif backend == "wikipedia":
+        mode = '--search-wikipedia'
+    else:
+        return [], "invalid_config"
+
     proc = None
     try:
         proc = subprocess.Popen([sys.executable, '-I', '-B', str(Path(__file__).resolve()), mode, query, str(timeout)],
@@ -684,6 +876,64 @@ def search_public_with_status(query, timeout, *, env=None):
             proc.communicate()
 
 
+def search_public_chain(query, timeout, *, env=None, allow_wikipedia: bool = False) -> SearchResult:
+    """Search through an explicit backend chain with bounded provenance.
+
+    Fallback is never implicit: without ``DOCICH_REPLY_WEB_SEARCH_BACKENDS``
+    the legacy single backend behavior is unchanged. A later backend is tried
+    only after ``transport_failure`` or ``search_rate_limited``. Authentication,
+    input and configuration errors stop the chain fail-closed. A successful
+    empty result is a complete search result, not a fallback trigger.
+    """
+    from .reply_routing import _has_private_route_input
+    if (not isinstance(query, str) or not 1 <= len(query) <= 256
+            or any(ord(c) < 32 or ord(c) == 127 for c in query)
+            or _has_private_route_input(query) or not 0 < timeout <= FETCH_TIMEOUT):
+        return SearchResult((), "invalid_input")
+    effective = os.environ if env is None else env
+    if not hasattr(effective, "get"):
+        return SearchResult((), "invalid_config")
+    backends = parse_search_backend_chain(effective, allow_wikipedia=allow_wikipedia)
+    if not backends:
+        return SearchResult((), "invalid_config")
+
+    attempted: list[str] = []
+    first_temporary = ""
+    last_temporary = ""
+    deadline = time.monotonic() + timeout
+    for backend in backends:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        attempted.append(backend)
+        urls, status = _search_backend_once(backend, query, remaining, env=effective)
+        if status == "ok":
+            return SearchResult(
+                tuple(value for value in urls if isinstance(value, str)),
+                "ok", backend, first_temporary, tuple(attempted),
+            )
+        if status in TEMPORARY_SEARCH_STATUSES:
+            if not first_temporary:
+                first_temporary = status
+            last_temporary = status
+            continue
+        return SearchResult((), status, backend, "", tuple(attempted))
+    return SearchResult((), last_temporary or "transport_failure", backends[-1], "", tuple(attempted))
+
+
+def search_public_with_status(query, timeout, *, env=None, allow_wikipedia: bool = False):
+    """Search public candidates and report only a fixed operational status.
+
+    ``ok`` means the search transport completed, including when it completed
+    with zero results.  No provider name, URL, query, response text or exception
+    detail is returned in the status.
+    """
+    result = search_public_chain(
+        query, timeout, env=env, allow_wikipedia=allow_wikipedia
+    )
+    return list(result.urls), result.status
+
+
 def search_public(query, timeout, *, env=None):
     urls, _status = search_public_with_status(query, timeout, env=env)
     return urls
@@ -698,6 +948,8 @@ def main():
                 sys.argv[2], float(sys.argv[3]),
                 api_key=os.environ.get(EXA_API_KEY_ENV, ''),
             )
+        elif len(sys.argv) == 4 and sys.argv[1] == '--search-wikipedia':
+            value = wikipedia_search_worker(sys.argv[2], float(sys.argv[3]))
         elif len(sys.argv) == 4 and sys.argv[1] == '--search-cloudflare':
             value = cloudflare_search_worker(
                 sys.argv[2], float(sys.argv[3]),

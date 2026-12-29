@@ -74,8 +74,8 @@ def _pipeline_env() -> dict[str, str]:
     # credential-free default is Exa, while an operator-provided backend is
     # inherited unchanged. Selecting Cloudflare in this pipeline made the
     # corner depend on credentials that are not part of the GameSwitch service
-    # contract, and a missing backend must fail closed rather than silently
-    # fall back after a search failure.
+    # contract. A missing or misconfigured backend still fails closed; any
+    # fallback must come only from the operator's explicit reviewed chain.
     return env
 
 
@@ -177,7 +177,12 @@ class ResearchPaperProgramViewAdapter(NewCornerProgramViewAdapter):
                 reason = ""
                 if discovery is not None and status not in {"disabled", "invalid_config", "invalid_input"}:
                     reason = _discovery_failure_reason(discovery)
-                self._write_prepare_evidence(evidence_status, "discovery", reason)
+                self._write_prepare_evidence(
+                    evidence_status, "discovery", reason,
+                    search_backends=getattr(discovery, "search_backends", ()),
+                    search_fallback_reasons=getattr(discovery, "search_fallback_reasons", ()),
+                    search_attempted_backends=getattr(discovery, "search_attempted_backends", ()),
+                )
                 raise AdapterError(
                     f"research-paper discovery unavailable ({status}; discovery_rounds={rounds})"
                 )
@@ -212,7 +217,12 @@ class ResearchPaperProgramViewAdapter(NewCornerProgramViewAdapter):
         except (CornerRuntimeError, TypeError, ValueError, KeyError):
             self._write_prepare_evidence("invalid_record", "validation")
             raise AdapterError("research-paper record failed the runtime contract") from None
-        self._write_prepare_evidence("ok", "production")
+        self._write_prepare_evidence(
+            "ok", "production",
+            search_backends=getattr(discovery, "search_backends", ()),
+            search_fallback_reasons=getattr(discovery, "search_fallback_reasons", ()),
+            search_attempted_backends=getattr(discovery, "search_attempted_backends", ()),
+        )
         return {"corner": CORNER_ID, "record": record}
 
 

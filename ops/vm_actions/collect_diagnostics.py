@@ -10208,6 +10208,8 @@ NEW_CORNER_PREPARE_STATUSES = frozenset({
     "draft_agents_missing", "record_contract_failed", "record_too_large",
     "record_store_failed", "unknown",
 })
+NEW_CORNER_PREPARE_SEARCH_BACKENDS = frozenset({"exa", "cloudflare", "wikipedia"})
+NEW_CORNER_PREPARE_SEARCH_FALLBACK_REASONS = frozenset({"transport_failure", "search_rate_limited"})
 NEW_CORNER_PREPARE_REASONS = frozenset({
     "empty_output", "output_too_large", "no_json", "json_parse_error",
     "duplicate_key", "not_object", "missing_keys", "extra_keys",
@@ -10225,6 +10227,16 @@ def _prepare_safe_id(value):
             and re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", value) else None)
 
 
+def _prepare_fixed_list(value, allowed):
+    if not isinstance(value, list):
+        return None
+    result = []
+    for item in value:
+        if isinstance(item, str) and item in allowed and item not in result:
+            result.append(item)
+    return result[:3] or None
+
+
 def _prepare_entry(data, now):
     """One fixed preflight outcome; never prompts, URLs, or model text."""
     if not isinstance(data, dict):
@@ -10234,7 +10246,7 @@ def _prepare_entry(data, now):
     if recorded_at is not None and 0 < recorded_at <= now + 300:
         age_sec = max(0, min(30 * 86400, int(now - recorded_at)))
     generation = _bounded_int(data.get("generation"))
-    return {
+    row = {
         "status": (data.get("status") if data.get("status") in NEW_CORNER_PREPARE_STATUSES
                    else "unknown"),
         "stage": (data.get("stage") if data.get("stage") in NEW_CORNER_PREPARE_STAGES
@@ -10247,6 +10259,18 @@ def _prepare_entry(data, now):
         "recorded_at": recorded_at,
         "age_sec": age_sec,
     }
+    backends = _prepare_fixed_list(data.get("search_backends"), NEW_CORNER_PREPARE_SEARCH_BACKENDS)
+    if backends:
+        row["search_backends"] = backends
+    fallback_reasons = _prepare_fixed_list(
+        data.get("search_fallback_reasons"), NEW_CORNER_PREPARE_SEARCH_FALLBACK_REASONS)
+    if fallback_reasons:
+        row["search_fallback_reasons"] = fallback_reasons
+    attempted = _prepare_fixed_list(
+        data.get("search_attempted_backends"), NEW_CORNER_PREPARE_SEARCH_BACKENDS)
+    if attempted:
+        row["search_attempted_backends"] = attempted
+    return row
 
 
 # schema_version 2 stores one entry per game because the state file is shared

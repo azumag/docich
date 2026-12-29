@@ -13,7 +13,7 @@ geography/politics/economics corners and other future content pipelines while
 
 ```text
 consumer-owned query plan
-  -> search_public()
+  -> search_public_chain()
   -> configured Web Search backend
   -> canonical URL candidates only
   -> WebBroker.authorize()
@@ -38,8 +38,19 @@ One collection call accepts:
 - at most 45 seconds total
 - at most 8 KiB UTF-8 per returned excerpt
 
-A failed search or fetch never escalates to OpenCode, another search backend,
-runtime access, code access or an unbounded model call.
+A failed search or fetch never escalates to OpenCode, runtime access, code
+access or an unbounded model call. It also never implicitly falls back to
+another search backend. The only backend fallback is an operator-configured
+`DOCICH_REPLY_WEB_SEARCH_BACKENDS` comma-separated chain (for example
+`exa,wikipedia`), tried in order only after `transport_failure` or
+`search_rate_limited`; authentication, input and configuration errors stop the
+chain fail-closed. When the chain variable is unset, the legacy single
+`DOCICH_REPLY_WEB_SEARCH_BACKEND` behavior is unchanged. `wikipedia` is a
+keyless encyclopedia/citation-discovery backend and is additionally caller
+gated: news-shaped consumers do not opt in, while static educational topics
+may. Search-chain backend and fallback enums are internal operational
+provenance only; they are not placed in generation prompts or broadcast
+records.
 
 ## Evidence contract
 
