@@ -74,3 +74,43 @@ def test_the_dest_phase_arms_the_lead_before_the_jump(monkeypatch):
                              text='', hand=None, selected=None)
     assert bp.step(picker, mem, object()) == ['jump']
     assert mem['pursuit_lead'] == [150, -90]
+    assert mem['pursuit_aim'] == [1100 + 150 + bp.CH9_AMBUSH_X_OFFSET, 940 - 90]
+
+
+def test_a_frozen_lead_does_not_follow_a_remeasurement_into_a_rejected_cell(monkeypatch):
+    mem = memory(boss_pursuit={'general': 'ミント', 'step': 'A', 'phase': 'dest',
+                               'reads': 5, 'seeks': 0, 'x_retries': 0,
+                               'boss_cell0': {'cell': [1000, 1000], 'tick': 100}},
+                 boss_cell={'cell': [1100, 940], 'tick': 200})
+    monkeypatch.setattr(bp.chart, 'moving_boss_cell', lambda ch: (1100, 940))
+    import docich.hanjuku_speedrun.hanjuku.flows.map as m
+    monkeypatch.setattr(m, '_target_roof_under_marker', lambda *a, **k: False)
+    picker = SimpleNamespace(kind='map_target', marker=(132, 113), cursor=None,
+                             text='', hand=None, selected=None)
+    assert bp.step(picker, mem, object()) == [bp.pad('y')]
+    frozen = [1100 + 150 + bp.CH9_AMBUSH_X_OFFSET, 940 - 90]
+    assert mem['pursuit_aim'] == frozen
+    assert mem['pursuit_lead'] == [150, -90]
+
+    # The first view frame is still fading in, so nothing freezes yet.  Before
+    # the first readable cursor the boss measurement advances to a cell where
+    # re-applying the lead would land on a shared failure.
+    ox, oy = nav.Y_JUMP_OFFSET[9]
+    opening = [850, 500]
+    cursor = {'value': None}
+    monkeypatch.setattr(nav, 'world_cursor', lambda f, ch=None: cursor['value'])
+    monkeypatch.setattr(nav, 'world_flags', lambda *a, **k: {})
+    chart.set_boss_cell(9, (1100, 940))
+    try:
+        assert nav._y_jump_step(mem, object()) == []
+        assert 'goal_cell' not in mem['y_jump']
+        mem['boss_cell'] = {'chapter': 9, 'cell': [1124, 940], 'tick': 210, 'readings': 2}
+        chart.set_boss_cell(9, (1124, 940))
+        recomputed = [1124 + 150 + bp.CH9_AMBUSH_X_OFFSET, 940 - 90]
+        mem[bp.SHARED_FAILED_AIMS] = {'chapter': 9, 'cells': [recomputed]}
+        cursor['value'] = (opening[0] / 8 + ox, opening[1] / 8 + oy)
+        assert nav._y_jump_step(mem, object())
+        assert mem['y_jump']['goal_cell'] == frozen
+        assert mem['y_jump']['goal_cell'] != recomputed
+    finally:
+        chart.set_boss_cell(9, None)

@@ -693,10 +693,18 @@ def _select_pursuit_aim(mem, general, unit_world, probe, entry):
         else:
             aim = candidate
     fallback_rejected = False
+    source = 'lead'
     if aim is None and isinstance(cell, (list, tuple)) and len(cell) == 2:
         fallback = chart.ch9_boss_x_shifted(mem.get('chapter') or 0, cell)
         fallback_rejected = _aim_failed(mem, entry, fallback)
-    return aim, lead, 'lead', orbit_ready or lead_rejected or fallback_rejected
+        if not fallback_rejected and not orbit_ready and not lead_rejected:
+            # Freeze the fallback at the picker measurement too.  A moving
+            # boss cell must not be re-expanded into a rejected cell while
+            # the Y view is still opening.
+            aim = fallback
+            source = 'boss_cell'
+    return (aim, lead, source if aim is not None else 'lead',
+            orbit_ready or lead_rejected or fallback_rejected)
 
 
 def _close_orbit_exhausted(mem, probe):
@@ -1471,17 +1479,20 @@ def step(screen, mem, frame):
                                      home, 'target')
             _close(mem, probe, 'boss_jump_failed' if home else 'detour_exhausted')
             return [pad('b')]
-        if aim is not None and lead is None:
-            # Fixed placement on the orbit: the general waits where the boss
-            # will come round instead of following today's cell. A detour leg
-            # replaces it when the Y jump knows where the unit stands.
+        if aim is not None:
+            # Freeze the absolute aim chosen in the picker.  A lead offset is
+            # kept as evidence of how that aim was derived, but the Y jump
+            # must not re-apply it to a newer boss reading and freeze a cell
+            # the blacklist rejected after the picker decision.
             mem['pursuit_aim'] = list(aim)
             probe['aim_cell'] = list(aim)
-            mem.pop('pursuit_lead', None)
-        else:
-            mem.pop('pursuit_aim', None)
             if lead:
                 mem['pursuit_lead'] = list(lead)
+            else:
+                mem.pop('pursuit_lead', None)
+        else:
+            mem.pop('pursuit_aim', None)
+            mem.pop('pursuit_lead', None)
         if (mem.get('y_jumps') or {}).get('PURSUIT:target', 0) < 3:
             return _start_y_jump(mem, pseudo, goal, 'target')
         _close(mem, probe, 'boss_jump_failed')

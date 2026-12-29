@@ -324,6 +324,38 @@ def test_a_roofless_camp_with_an_open_orbit_reaches_the_y_view(monkeypatch):
     assert mem['y_jump']['goal_cell'] == aim(A)
 
 
+def test_a_roofless_camp_closes_instead_of_freezing_a_newly_rejected_fallback(monkeypatch):
+    state = {'stage': 'dest', 'steps': 0, 'boss': True, 'goal': BOSS, 'target': [60, 60]}
+    mem = _recall_mem(recall=state)
+    mem[bp.SHARED_FAILED_AIMS] = {'chapter': 9, 'cells': [aim(C)]}
+    screen = Screen(lines=[], hand=None, text='', kind='map_target', cursor=(70, 70))
+    screen.marker = (70, 70)
+    assert recall._boss_redirect_dest_step(screen, mem, FRAME, state, (70, 70)) == [pad('y')]
+
+    # The view opened because A and B were still open.  If fresh shared evidence
+    # rejects them before the first cursor read, the jump must close rather than
+    # freeze the rejected current-boss fallback.
+    mem[bp.SHARED_FAILED_AIMS] = {'chapter': 9, 'cells': [aim(c) for c in (A, B, C)]}
+    spot = chart.CH9_BOSS_WAYPOINT
+    ox, oy = nav.Y_JUMP_OFFSET[9]
+    monkeypatch.setattr(nav, 'world_cursor', lambda f, ch=None: (spot[0] / 8 + ox,
+                                                                  spot[1] / 8 + oy))
+    monkeypatch.setattr(nav, 'world_flags', lambda *a, **k: {})
+    from docich.hanjuku_speedrun.hanjuku.flows import map as map_flow
+    world_map = SimpleNamespace(kind='world_map', marker=None, cursor=None,
+                                text='', hand=None, selected=None)
+    assert map_flow.world_map_step(world_map, mem, object()) == [pad('y')]
+    assert 'y_jump' not in mem
+    assert state['camp_world'] == list(spot)
+    assert 'recall_orbit_aim' not in mem
+    assert mem['_records'][-1]['decision'] == 'camp_boss_redirect_rejected'
+
+    assert recall._boss_redirect_dest_step(screen, mem, FRAME, state, (70, 70)) == [pad('b')]
+    record = mem['_records'][-1]
+    assert record['decision'] == 'camp_boss_redirect_aborted'
+    assert record['resulting_event'] == 'orbit_exhausted'
+
+
 def test_a_thin_track_redirects_at_the_current_boss_cell(monkeypatch):
     mem = _recall_mem(cells=(A, B))
     _find_camp(mem, monkeypatch, chart.CH9_BOSS_WAYPOINT)
