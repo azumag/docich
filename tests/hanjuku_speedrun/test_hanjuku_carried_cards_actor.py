@@ -16,7 +16,8 @@ def test_the_actors_launched_cards_are_used_under_another_step(monkeypatch):
                'I:c9:サヌト>オシロガ:64': {'general': 'キール',
                                           'cards': ['イッテツーン', 'クースカン'],
                                           'corridor': True, 'confirmation_tick': 5}}}}
-    cur = {'step': 'I:c9:サヌト>オシロガ:99', 'ally': 'キール', 'enemy': 'カッペリーニ'}
+    cur = {'step': 'I:c9:サヌト>オシロガ:99', 'ally': 'キール', 'enemy': 'クミン',
+           'ally_hp': 40, 'enemy_hp': 60}
     tactics = battle._carried_opening_tactics(mem, cur, [])
     assert [t['card'] for t in tactics] == ['クースカン', 'イッテツーン']
 

@@ -4667,37 +4667,44 @@ def card_list_step(screen: Screen, mem):
             cur['card_flow'] = None
             return [pad('b'), pad('b')]
         gate = _card_damage_gate(mem, cur, flow['card'], listed_cards=names)
-        if not gate['allowed']:
-            rejected = flow['card']
-            retired = _card_refusal_retired(gate.get('role'), cur)
-            if not retired:
-                _card_gate_refused(mem, cur, rejected, gate, listed_cards=names)
-            alternatives = _card_gate_alternatives(mem, cur, names, omit=rejected)
-            if retired:
-                # A retired refusal still licenses the planned card.  Keep the
-                # damage roles as ordering evidence, though: a visible lethal
-                # or otherwise higher-priority card wins without treating the
-                # planned card as refused.
-                choice = _card_gate_choice(mem, cur, [rejected, *alternatives], names)
-                alternate = choice if choice != rejected else None
-            else:
-                alternate = _card_gate_choice(mem, cur, alternatives, names)
-                if alternate is None:
-                    # Keep the last assessment on the rejected chart card, not
-                    # on a candidate inspected only to find a safe alternative.
-                    _card_damage_gate(mem, cur, rejected, listed_cards=names)
-                    return _card_gate_close(mem, cur, names)
-            if alternate is not None:
-                flow.update(card=alternate,
-                            note='予定札より優先度の高い実一覧の札へ変更')
-                gate = _card_damage_gate(mem, cur, alternate, listed_cards=names)
-                _record(mem, 'battle_card_damage_replan', **_battle_labels(cur), card=alternate,
-                        observed_metric={'rejected_card': rejected, 'listed_cards': names,
-                                         'card_damage_gate': gate,
-                                         'retired_refusal': retired},
-                        resulting_event='replacement_not_yet_selected',
-                        reason=('非致死拒否は撤回するが、実一覧では致死・回復など優先度の高い札を先に選ぶ'
-                                if retired else '予定札の致死判定を満たさないため実一覧で根拠を満たす札へ移動'))
+        rejected = flow['card']
+        retired = _card_refusal_retired(gate.get('role'), cur)
+        if not gate['allowed'] and not retired:
+            _card_gate_refused(mem, cur, rejected, gate, listed_cards=names)
+        selection_locked = bool(
+            rejected in (cur.get('cards_selected') or [])
+            or flow.get('announce_retried')
+            or flow.get('egg_drop_only')
+            or flow.get('egg_capture')
+            or flow.get('egg_denial_lethal')
+            or gate.get('role') == 'egg_drop_candidate_not_a_kill'
+            or gate.get('egg_capture') is not None
+            or gate.get('egg_denial_lethal') is not None)
+        alternatives = [] if selection_locked else _card_gate_alternatives(mem, cur, names, omit=rejected)
+        # owner 2026-12-30: 使用順は実一覧を見た時点で再評価する。許可された
+        # 予定札でも、弱い致死札が足りるならそれを先に使い、非致死同士なら
+        # 最大ダメージの札へ差し替える。選択済み・卵落とし・卵奪取/封じの
+        # 特例flowは差し替えない。ボス専用・対象不一致などの hard refusal は
+        # 候補へ戻さず、撤回済みの非致死拒否だけは従来どおり使用可能な札と
+        # して順位付けする。
+        planned_pool = [rejected] if gate['allowed'] or retired or selection_locked else []
+        choice = rejected if selection_locked else _card_gate_choice(mem, cur, [*planned_pool, *alternatives], names)
+        alternate = choice if choice is not None and choice != rejected else None
+        if alternate is not None:
+            flow.update(card=alternate,
+                        note='予定札より優先度の高い実一覧の札へ変更')
+            gate = _card_damage_gate(mem, cur, alternate, listed_cards=names)
+            _record(mem, 'battle_card_damage_replan', **_battle_labels(cur), card=alternate,
+                    observed_metric={'rejected_card': rejected, 'listed_cards': names,
+                                     'card_damage_gate': gate,
+                                     'retired_refusal': retired},
+                    resulting_event='replacement_not_yet_selected',
+                    reason='owner 2026-12-30の切り札順に従い、実一覧の弱い致死札または更大ダメージ札を先に選ぶ')
+        elif not gate['allowed'] and not retired:
+            # Keep the last assessment on the rejected chart card, not on a
+            # candidate inspected only to find a safe alternative.
+            _card_damage_gate(mem, cur, rejected, listed_cards=names)
+            return _card_gate_close(mem, cur, names)
         conserved_close = _conserved_strong_card_close(mem, cur, flow['card'], names, gate)
         if conserved_close is not None:
             return conserved_close

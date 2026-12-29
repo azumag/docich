@@ -66,9 +66,11 @@ def test_confirmed_unused_cards_open_immediately_without_balmung(monkeypatch):
         'general': 'ココット', 'cards': ['ノリウツール', 'ミックミー', 'バルムンク']})
     monkeypatch.setattr(flow, '_is_boss_order', lambda order, mem: False)
     monkeypatch.setattr(flow, '_boss_tactics_allowed', lambda mem, cur: False)
-    cur = {'step': 'test-step', 'ally': 'ココット', 'enemy': 'クミン'}
+    cur = {'step': 'test-step', 'ally': 'ココット', 'enemy': 'クミン',
+           'ally_hp': 40, 'enemy_hp': 60, 'ally_soldiers': 0, 'enemy_soldiers': 0,
+           'card_soldiers_current': True}
     tactics = flow._carried_opening_tactics({}, cur, [])
-    assert [t['card'] for t in tactics] == ['ノリウツール', 'ミックミー']
+    assert [t['card'] for t in tactics] == ['ミックミー', 'ノリウツール']
     assert all(t['open'] for t in tactics)
     # If the chart already owns a card's timing, do not fire that copy twice.
     specified = [{'card': 'ミックミー'}]

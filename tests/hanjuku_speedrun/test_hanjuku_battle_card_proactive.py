@@ -88,16 +88,27 @@ def test_a_reserved_dropper_can_open_against_another_enemy_with_an_egg(monkeypat
     assert [t['card'] for t in tactics] == ['ころぼぐんだん']
 
 
-def test_half_control_setup_opens_before_fixed_damage(monkeypatch):
-    # docich#6525: the carried kit kept クースカン behind fixed-damage cards;
-    # the direct hits were selected first and the halving setup was never
-    # reached before the enemy summon decided the battle.
-    _bound(monkeypatch, ['ミックミー', 'ミックミー', 'ノリウツール',
-                         'ノリウツール', 'クースカン'])
-    mem = memory()
+def test_nonlethal_attack_cards_open_in_descending_damage_order(monkeypatch):
+    # owner 2026-12-30: 卵落とし札以外の攻撃札は、倒し切れない場合は
+    # ダメージの大きい順に使う。致死のミックミー2枚を先に使い、非致死の
+    # クースカン(HP半減=30) はノリウツール(HP半分=20) より先へ並ぶ。
+    _bound(monkeypatch, ['ノリウツール', 'クースカン', 'ミックミー',
+                         'ノリウツール', 'ミックミー'])
+    mem = memory(ally_soldiers=0, enemy_soldiers=0,
+                 card_soldiers_current=True)
     tactics = flow._carried_opening_tactics(mem, mem['battle'], [])
     assert [t['card'] for t in tactics] == [
-        'クースカン', 'ミックミー', 'ミックミー', 'ノリウツール', 'ノリウツール']
+        'ミックミー', 'ミックミー', 'クースカン', 'ノリウツール', 'ノリウツール']
+
+
+def test_weakest_sufficient_lethal_card_opens_before_a_stronger_one(monkeypatch):
+    # owner 2026-12-30: enemy HP20 にはゼンマイン(32)でも十分なので、
+    # より強いミックミー(64)を温存して弱い致死札から使う。
+    _bound(monkeypatch, ['ミックミー', 'ゼンマイン'])
+    mem = memory(enemy_hp=20, ally_soldiers=0, enemy_soldiers=0,
+                 card_soldiers_current=True)
+    tactics = flow._carried_opening_tactics(mem, mem['battle'], [])
+    assert [t['card'] for t in tactics] == ['ゼンマイン', 'ミックミー']
 
 
 def test_unbound_sortie_falls_back_to_the_measured_remaining_kit(monkeypatch):

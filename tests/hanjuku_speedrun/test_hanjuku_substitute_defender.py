@@ -27,7 +27,9 @@ def test_a_stronger_substitute_defender_gets_the_steps_opening_cards():
     assert mem['battle']['tactic_substitute'] == {'expected': 'タピオカ', 'actual': 'ソーピニヨン'}
     assert mem['battle']['planned_cards'] == ['ダイチスイム', 'ブラッキー']
     assert actions and actions[0]['buttons'] == ['b']
-    assert mem['battle']['card_flow']['card'] == 'ダイチスイム'
+    # owner 2026-12-30: HP48 にはどちらも非致死なので、ダイチスイム(6)より
+    # ブラッキー(22)が先になる。
+    assert mem['battle']['card_flow']['card'] == 'ブラッキー'
     assert any(r['decision'] == 'tactic_substitute_defender' for r in mem['_records'])
 
 

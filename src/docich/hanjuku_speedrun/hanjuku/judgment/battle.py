@@ -1172,6 +1172,32 @@ def _card_damage_key(mem, cur):
     return [2, cur.get('ally'), cur.get('side'), *context.values()]
 
 
+def _card_attack_order_key(mem, cur, card):
+    """Owner 2026-12-30 attack-card order: weakest sufficient kill, else largest hit.
+
+    The egg-drop exception is enforced by callers before this key is used.  A
+    lethal row sorts by ascending damage so a small sufficient card is spent
+    and a stronger card remains available.  A non-lethal row sorts by
+    descending damage.  Non-lethal rows use the card's raw damage because the
+    owner instruction orders the cards by their strength; soldier absorption
+    is still used when deciding whether a card is already sufficient to kill.
+    Halving cards expose only their lower bound.  Unknown/no-damage utility
+    cards sort after measurable attacks while stable caller order breaks ties.
+    """
+    if not isinstance(card, str) or not card:
+        return (2, 0)
+    estimate = reference.card_damage_estimate(card, **_card_damage_context(mem, cur))
+    raw = estimate.get('raw_damage_min')
+    lower = estimate.get('damage_lower_bound')
+    damage = raw if type(raw) is int else lower if type(lower) is int else -1
+    if estimate.get('lethal') is True:
+        # Sufficiency is judged from the guaranteed post-absorption lower
+        # bound, so the weakest card that still kills is the one conserved
+        # strongest-first ordering must not skip.
+        return (0, lower if type(lower) is int else damage)
+    return (1, -damage)
+
+
 CARD_CONTROL_SETUP = frozenset({'クースカン', 'ブレイコウ'})
 
 
@@ -1666,7 +1692,7 @@ def _card_gate_refused(mem, cur, card, gate, *, listed_cards):
 
 def _card_gate_alternatives(mem, cur, names, *, omit=None):
     allowed = []
-    for candidate in SURVIVAL_CARDS:
+    for candidate in GATE_REORDER_CANDIDATE_CARDS:
         if (candidate in names and candidate != omit
                 and candidate not in (cur.get('cards_selected') or [])):
             gate = _card_damage_gate(mem, cur, candidate, listed_cards=names)
@@ -1702,13 +1728,10 @@ def _card_healing_needed(mem, cur):
 
 
 def _card_gate_choice(mem, cur, candidates, names):
-    """Healing when needed, proven lethal, drop candidate, then control setup."""
+    """Healing when needed, lethal/egg-drop exceptions, then the owner's damage order."""
     if not candidates:
         return None
     gates = {card: _card_damage_gate(mem, cur, card, listed_cards=names) for card in candidates}
-    measured_boss = bool(cur.get('enemy') in reference.BOSS_GENERALS
-                         or cur.get('enemy') in chart.BOSSES.values()
-                         or cur.get('entry_evidence') == 'measured_boss_entry')
     healing_needed = _card_healing_needed(mem, cur)
     capture_choice = next(
         (cap for cap in EGG_CAPTURE_CARDS
@@ -1718,21 +1741,28 @@ def _card_gate_choice(mem, cur, candidates, names):
         choice = capture_choice     # 敵を倒せば戦闘が終わるので回復より先
     elif 'エンジェリン' in candidates and healing_needed:
         choice = 'エンジェリン'
-    elif measured_boss:
-        # Boss candidates arrive in carry/priority order.  In particular
-        # キャトルミュー must not jump ahead of the nine higher cards, and
-        # an unneeded エンジェリン is held instead of being spent full.
-        choice = next((card for card in candidates if card != 'エンジェリン'), None)
     else:
+        # Owner 2026-12-30: 卵落とし目的の札はダメージ順の対象外なので、
+        # 従来の致死→卵落の優先順は変えない。致死札が複数あるときだけ
+        # 必要最小の弱い札を選び、倒し切れない札同士は最大ダメージ順へ
+        # 並べ替える。回復不要のエンジェリンは攻撃順では消費しない。
+        lethal_choices = [card for card in candidates
+                          if gates[card]['role'] == 'single_card_lethal']
+        drop_choices = [card for card in candidates
+                        if gates[card]['role'] == 'egg_drop_candidate_not_a_kill']
+        attack_candidates = [card for card in candidates
+                             if card not in lethal_choices
+                             and card not in drop_choices
+                             and card != 'エンジェリン']
         choice = None
-        for role in ('single_card_lethal', 'egg_drop_candidate_not_a_kill', 'damage_not_a_kill',
-                     'observed_control_chain_not_a_kill', 'control_then_melee_not_a_kill',
-                     'halving_not_a_kill'):
-            choices = [card for card in candidates if gates[card]['role'] == role]
-            if choices:
-                choice = _rescue_card(mem, choices, cur)
-                # Stronger finishers need not be conserved for a later fight.
-                break
+        if lethal_choices:
+            choice = min(lethal_choices,
+                         key=lambda card: _card_attack_order_key(mem, cur, card))
+        elif drop_choices:
+            choice = _rescue_card(mem, drop_choices, cur)
+        elif attack_candidates:
+            choice = min(attack_candidates,
+                         key=lambda card: _card_attack_order_key(mem, cur, card))
         if choice is None:
             choice = _rescue_card(mem, candidates, cur)
     if choice is not None:
@@ -2102,6 +2132,32 @@ SURVIVAL_CARDS = ('エンジェリン', 'バルムンク', 'キャトルミュ�
                   'カンケリン', 'フットバース', 'ダイチスイム', 'ノリウツール')
 # 実在庫の札が順位表に無くても ValueError にしない (全32札を表に持つようになったため)。
 SURVIVAL_RANK = {card: index for index, card in enumerate(SURVIVAL_CARDS)}
+
+
+def _gate_reorder_candidate_cards():
+    """Cards eligible for the owner-ordered live-list comparison.
+
+    SURVIVAL_CARDS remains first so existing rescue/tie behavior is stable.
+    The owner 2026-12-30 rule is about every visible attack trump, though:
+    rare/high-damage cards such as グルミー are not survival-rescue staples but
+    must still be able to replace a weaker planned card.  Positive-damage and
+    egg-drop cards are therefore included after the established order.  Pure
+    retreat/mutual-annihilation/status-only cards stay outside the automatic
+    comparison unless they were already survival cards.
+    """
+    positive = []
+    for card, row in reference.CARDS.items():
+        if card in {'デッドガン', 'シュプレボイス', 'ブレイコウ'}:
+            continue
+        if (row['general_damage'] > 0 or row['monster_damage'] > 0
+                or row['boss_damage'] > 0 or row['egg_drop'] > 0
+                or card in {'クースカン', 'バグストーム'}):
+            positive.append(card)
+    return tuple(dict.fromkeys([
+        *SURVIVAL_CARDS, *reference.CARRY_PRIORITY_CARDS, *positive]))
+
+
+GATE_REORDER_CANDIDATE_CARDS = _gate_reorder_candidate_cards()
 
 
 def _egg_max_hp(cur):

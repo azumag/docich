@@ -36,7 +36,8 @@ def test_attack_battle_still_uses_launched_orders_fallback_when_step_differs():
     cur = {'step': 'A:retry:M2', 'side': 'attack', 'castle': 'ピランドリア',
            'ally': 'マサラ', 'enemy': 'ガルバンゾー', 'ally_hp': 77, 'enemy_hp': 30}
     tactics = battle._carried_opening_tactics(mem, cur, [])
-    assert [t['card'] for t in tactics] == ['イッテツーン', 'イッテツーン', 'キャトルミュー']
+    # owner 2026-12-30: HP30 を確実に削り切れるキャトルミューが先。
+    assert [t['card'] for t in tactics] == ['キャトルミュー', 'イッテツーン', 'イッテツーン']
 
 
 def test_visible_kirifuda_with_okunote_does_not_let_okunote_close_card_flow():

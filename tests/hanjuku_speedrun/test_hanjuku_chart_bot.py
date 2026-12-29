@@ -1393,6 +1393,9 @@ def test_a_chained_hp_card_does_not_early_fire_for_the_egg():
 def test_missing_and_selected_cards_do_not_confirm_use_but_chain_the_charted_follow_up():
     mem, screen = _card_evidence_battle()
     cur = mem['battle']
+    # owner 2026-12-30順でもクースカン(HP半減=29)がノリウツール
+    # (8+allyHP/4=23)より先になるHPへ揃え、証跡処理だけを検証する。
+    cur['ally_hp'] = screen.battle.ally_hp = 60
     # The opening kit already claimed this fight's deviation slot (v82), so the
     # missing-card reporting is checked on a fight with no deviation of its own.
     cur.pop('strategy_variant', None); cur.pop('deviation_reason', None)
@@ -1429,6 +1432,9 @@ def test_missing_and_selected_cards_do_not_confirm_use_but_chain_the_charted_fol
 def test_uncalibrated_card_text_never_confirms_use_but_chains_the_charted_follow_up(statement):
     mem, screen = _card_evidence_battle()
     cur = mem['battle']
+    # owner 2026-12-30順でもクースカンが先になるHPへ揃え、未確定証跡の
+    # 扱いだけを検証する。
+    cur['ally_hp'] = screen.battle.ally_hp = 60
     cur['card_flow'] = {'card': 'クースカン', 'stage': 'list'}
     mem['stats'] = {'cards_used': 0, 'cards_confirmed': 0, 'card_evidence_version': 1,
                     'wins': 0, 'losses': 0, 'unclassified': 0}
@@ -4166,6 +4172,9 @@ def test_unselected_chart_open_retry_is_bounded_and_keeps_the_carried_card():
 def test_selected_unconfirmed_card_still_spends_and_chains_once():
     mem, screen = _card_evidence_battle()
     cur = mem['battle']
+    # owner 2026-12-30順でもクースカンが先になるHPへ揃え、未確定選択の
+    # 消費扱いとchain解除だけを検証する。
+    cur['ally_hp'] = screen.battle.ally_hp = 60
     tid = cur['card_flow']['tactic_id']
     cur['tactics_done'] = [tid]
     cur['card_flow'] = {'card': 'クースカン', 'stage': 'list'}

@@ -34,6 +34,9 @@ def test_chart_card_does_not_move_past_an_already_selected_target():
 
 def test_chart_card_observes_each_movement_before_confirming():
     mem = chart_card('グリンボー')
+    # HP23 ではブラッキー(22)が非致死なので、owner 2026-12-30順でも
+    # 対象はグリンボーのままになり、カーソル移動自体を検証できる。
+    mem['battle']['enemy_hp'] = 23
     for row in (0, 1):
         assert policy.card_list_step(menu(CARDS, selected=row, kind='text'), mem) == [policy.pad('down')]
         assert mem['battle']['card_flow']['stage'] == 'list'

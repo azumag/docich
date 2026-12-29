@@ -314,6 +314,32 @@ def test_lethal_card_beats_nonlethal_egg_drop_in_both_live_selection_routes(surv
     assert cur['card_assessment']['reason'] == 'single_card_lethal'
 
 
+def test_weakest_sufficient_lethal_card_is_the_live_choice():
+    from docich.hanjuku_speedrun.hanjuku.judgment import battle as rules
+    mem = memory('ミックミー', enemy_hp=20, soldiers=(0, 0))
+    cur = mem['battle']
+    names = ['ミックミー', 'ゼンマイン']
+    assert rules._card_gate_choice(mem, cur, names, names) == 'ゼンマイン'
+
+
+def test_largest_damage_card_is_the_live_choice_when_nothing_is_lethal():
+    from docich.hanjuku_speedrun.hanjuku.judgment import battle as rules
+    mem = memory('ノリウツール', enemy_hp=70, soldiers=(0, 0))
+    cur = mem['battle']
+    names = ['ノリウツール', 'ミックミー']
+    assert rules._card_gate_choice(mem, cur, names, names) == 'ミックミー'
+
+
+def test_high_damage_rare_card_is_not_excluded_from_the_live_choice():
+    from docich.hanjuku_speedrun.hanjuku.judgment import battle as rules
+    mem = memory('ミックミー', enemy_hp=100, soldiers=(0, 0))
+    cur = mem['battle']
+    names = ['ミックミー', 'グルミー']
+    alternatives = rules._card_gate_alternatives(mem, cur, names)
+    assert 'グルミー' in alternatives
+    assert rules._card_gate_choice(mem, cur, alternatives, names) == 'グルミー'
+
+
 @pytest.mark.parametrize('hp,choice', [(12, 'エンジェリン'), (22, 'ゼンマイン'), (24, 'ゼンマイン')])
 def test_health_need_decides_whether_healing_precedes_a_lethal_card(hp, choice):
     mem = memory('ブラッキー', ally_hp=hp, enemy_hp=27, soldiers=(0, 0))
