@@ -295,7 +295,25 @@ class TestReadiness(BrowserCoordinatorTestBase):
         self.assertTrue(argv[1].endswith("scripts/browser/prevent_game_key_scroll.mjs"))
         self.assertEqual(argv[2], str(browser.DEVTOOLS_BASE_PORT + 1))
         self.assertEqual(argv[3], "http://127.0.0.1:8080")
+        self.assertEqual(argv[4], "0")
+        self.assertEqual(argv[5], "1")
         self.assertLessEqual(run.call_args.kwargs["timeout"], browser.READY_POLL_S)
+
+    def test_readiness_fit_canvas_does_not_implicitly_enable_key_scroll_guard(self):
+        self._ready_window()
+        self.adapter.game.raw["browser"]["fit_game_canvas"] = True
+        self.adapter.game.raw["browser"]["prevent_game_key_scroll"] = False
+        with mock.patch.object(
+            self.adapter, "_devtools_pages",
+            return_value=[{"url": "http://127.0.0.1:8080/"}],
+        ), mock.patch(
+            "docich.adapters.browser.procs.which", return_value="/usr/bin/node"
+        ), mock.patch("docich.adapters.browser.procs.run") as run:
+            run.return_value.returncode = 0
+            self.adapter.readiness(time.monotonic() + 5, None)
+        argv = run.call_args.args[0]
+        self.assertEqual(argv[4], "1")
+        self.assertEqual(argv[5], "0")
 
     def test_readiness_scroll_guard_helper_failure_is_best_effort(self):
         self._ready_window()

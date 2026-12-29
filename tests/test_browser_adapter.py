@@ -184,6 +184,9 @@ class TestCommandBuild(BrowserAdapterTestBase):
         # the injected page expression; one backslash is expanded before CDP
         # evaluation and makes the expression a syntax error.
         self.assertIn('].join("\\\\n");', text)
+        self.assertIn("const PREVENT_GAME_KEY_SCROLL", text)
+        self.assertIn("PREVENT_GAME_KEY_SCROLL && !window.__docichGameKeyScrollGuard", text)
+        self.assertIn('PREVENT_GAME_KEY_SCROLL && "scrollRestoration" in history', text)
 
     def test_kiosk_false_omits_flag(self):
         ctx = self._make_ctx(
