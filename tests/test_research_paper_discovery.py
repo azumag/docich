@@ -186,7 +186,7 @@ def test_discovery_timeout_is_distinguished_from_unavailable():
 def test_default_search_transport_failure_is_not_counted_as_empty(monkeypatch):
     monkeypatch.setattr(
         discovery_module, "search_public_chain",
-        lambda query, timeout, *, env, allow_wikipedia=False: SearchResult((), "transport_failure"),
+        lambda query, timeout, *, env, allow_wikipedia=False, allow_arxiv=False: SearchResult((), "transport_failure"),
     )
     result = discover_candidates(["recent quiet research"], env=ENV)
     assert result.status == "unavailable"
@@ -196,7 +196,7 @@ def test_default_search_transport_failure_is_not_counted_as_empty(monkeypatch):
 def test_default_search_empty_result_is_not_counted_as_transport_failure(monkeypatch):
     monkeypatch.setattr(
         discovery_module, "search_public_chain",
-        lambda query, timeout, *, env, allow_wikipedia=False: SearchResult((), "ok"),
+        lambda query, timeout, *, env, allow_wikipedia=False, allow_arxiv=False: SearchResult((), "ok"),
     )
     result = discover_candidates(["recent quiet research"], env=ENV)
     assert result.status == "unavailable"
@@ -206,7 +206,7 @@ def test_default_search_empty_result_is_not_counted_as_transport_failure(monkeyp
 def test_default_search_invalid_config_stops_before_later_queries(monkeypatch):
     calls = []
 
-    def search(query, timeout, *, env, allow_wikipedia=False):
+    def search(query, timeout, *, env, allow_wikipedia=False, allow_arxiv=False):
         calls.append(query)
         return SearchResult((), "invalid_config")
 
@@ -220,7 +220,7 @@ def test_default_search_invalid_config_stops_before_later_queries(monkeypatch):
 def test_default_search_rate_limit_stops_before_later_queries(monkeypatch):
     calls = []
 
-    def search(query, timeout, *, env, allow_wikipedia=False):
+    def search(query, timeout, *, env, allow_wikipedia=False, allow_arxiv=False):
         calls.append(query)
         return SearchResult((), "search_rate_limited")
 
@@ -236,7 +236,7 @@ def test_default_search_rate_limit_stops_before_later_queries(monkeypatch):
 def test_default_search_auth_failure_stops_before_later_queries(monkeypatch):
     calls = []
 
-    def search(query, timeout, *, env, allow_wikipedia=False):
+    def search(query, timeout, *, env, allow_wikipedia=False, allow_arxiv=False):
         calls.append(query)
         return SearchResult((), "search_auth_failed")
 
@@ -252,7 +252,7 @@ def test_default_search_auth_failure_stops_before_later_queries(monkeypatch):
 def test_later_auth_failure_preserves_candidates_from_completed_queries(monkeypatch):
     calls = []
 
-    def search(query, timeout, *, env, allow_wikipedia=False):
+    def search(query, timeout, *, env, allow_wikipedia=False, allow_arxiv=False):
         calls.append(query)
         if len(calls) == 1:
             return SearchResult(("https://arxiv.org/abs/2610.12345",), "ok")
@@ -273,7 +273,7 @@ def test_later_auth_failure_preserves_candidates_from_completed_queries(monkeypa
 def test_later_rate_limit_preserves_candidates_from_completed_queries(monkeypatch):
     calls = []
 
-    def search(query, timeout, *, env, allow_wikipedia=False):
+    def search(query, timeout, *, env, allow_wikipedia=False, allow_arxiv=False):
         calls.append(query)
         if len(calls) == 1:
             return SearchResult(("https://arxiv.org/abs/2610.12345",), "ok")
@@ -292,8 +292,9 @@ def test_later_rate_limit_preserves_candidates_from_completed_queries(monkeypatc
 
 
 def test_default_search_backend_chain_provenance_is_aggregated(monkeypatch):
-    def search(query, timeout, *, env, allow_wikipedia=False):
+    def search(query, timeout, *, env, allow_wikipedia=False, allow_arxiv=False):
         assert allow_wikipedia is True
+        assert allow_arxiv is True
         return SearchResult(
             ("https://arxiv.org/abs/2610.12345",), "ok",
             "wikipedia", "search_rate_limited", ("exa", "wikipedia"),

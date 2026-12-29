@@ -18,7 +18,7 @@ Issue #1706 の一次情報取得slice。URL-only discovery (#2690) で選ばれ
 - Search snippet / title / description をmetadataや根拠へ昇格しない。
 - PDFを取得しない。`WebBroker` の `text/plain` / `text/html` MIME、DNS、TLS、redirect、SSRF境界は変更しない。
 - 独自Web検索、OpenCode research prepass、暗黙のprovider fallbackを追加しない。backend fallbackは `DOCICH_REPLY_WEB_SEARCH_BACKENDS` の明示chainだけであり、research-paperではWikipedia記事そのものは一次資料候補にしない。Wikipedia backendが返す外部引用URLのうち既存primary-host契約を満たすものだけを discovery candidate として扱う。
-- arXiv API、OpenReview API、出版社APIの新しい外部API契約はこのsliceでは追加しない。
+- keylessな `arxiv` backendはarXiv公式公開APIを discovery に限定して使い、canonical `/abs/` URLだけを返す。返されたURLはsearch snippetではなく、既存 `WebBroker` + primary adapterが本文を再取得して初めて証拠になる。OpenReview APIや出版社APIの外部API契約はこの変更では追加しない。
 - production schedule / credential / model / 配信開始設定は変更しない。
 - 実HTTP、実Web Search、実model callをCIで行わない。テストはsynthetic receiptとinjected broker/generatorを使う。
 
