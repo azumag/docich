@@ -618,6 +618,41 @@ def test_search_backend_chain_wikipedia_only_is_invalid_for_news():
     assert w.parse_search_backend_chain(env, allow_wikipedia=False) == ()
 
 
+def test_search_backend_chain_primary_preserves_operator_backend():
+    chain = "primary,arxiv,wikipedia"
+    assert w.parse_search_backend_chain(
+        {w.SEARCH_BACKEND_CHAIN_ENV: chain}, allow_wikipedia=True, allow_arxiv=True
+    ) == ("exa", "arxiv", "wikipedia")
+    assert w.parse_search_backend_chain(
+        {
+            w.SEARCH_BACKEND_CHAIN_ENV: chain,
+            w.SEARCH_BACKEND_ENV: "cloudflare",
+        },
+        allow_wikipedia=True,
+        allow_arxiv=True,
+    ) == ("cloudflare", "arxiv", "wikipedia")
+    assert w.parse_search_backend_chain(
+        {
+            w.SEARCH_BACKEND_CHAIN_ENV: chain,
+            w.SEARCH_BACKEND_ENV: "unknown",
+        },
+        allow_wikipedia=True,
+        allow_arxiv=True,
+    ) == ()
+    assert w.parse_search_backend_chain(
+        {w.SEARCH_BACKEND_CHAIN_ENV: "primary,exa,wikipedia"},
+        allow_wikipedia=True,
+    ) == ("exa", "wikipedia")
+    assert w.parse_search_backend_chain(
+        {
+            w.SEARCH_BACKEND_CHAIN_ENV: "primary,arxiv,wikipedia",
+            w.SEARCH_BACKEND_ENV: "arxiv",
+        },
+        allow_wikipedia=True,
+        allow_arxiv=True,
+    ) == ("arxiv", "wikipedia")
+
+
 def _wikipedia_response(payload):
     body = json.dumps(payload, ensure_ascii=False).encode()
     return FakeResponse(body, headers=[

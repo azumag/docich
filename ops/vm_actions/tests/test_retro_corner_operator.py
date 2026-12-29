@@ -110,6 +110,10 @@ class RetroCornerOperatorPolicyTests(unittest.TestCase):
         self.assertIn("maintain-fifo", service)
         self.assertIn("TimeoutStartSec=infinity", service)
         self.assertIn("Environment=DOCICH_NEW_CORNER_ENABLED=1", service)
+        self.assertIn(
+            "Environment=DOCICH_REPLY_WEB_SEARCH_BACKENDS=primary,arxiv,wikipedia",
+            service,
+        )
         self.assertNotIn("Environment=DOCICH_ALLOW_REAL_AI=1", service)
         self.assertIn("OnActiveSec=30s", timer)
         self.assertIn("OnUnitActiveSec=30s", timer)

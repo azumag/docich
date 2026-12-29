@@ -964,11 +964,32 @@ def parse_search_backend_chain(env, *, allow_wikipedia: bool = False,
     if not 1 <= len(raw_parts) <= MAX_SEARCH_BACKENDS:
         return ()
     backends: list[str] = []
+    has_primary_alias = any(
+        isinstance(part, str) and part.strip() == "primary" for part in raw_parts
+    )
     for part in raw_parts:
         if not isinstance(part, str):
             return ()
         backend = part.strip()
-        if backend not in SEARCH_BACKENDS or backend in backends:
+        # ``primary`` lets a reviewed unit template preserve whichever single
+        # backend the operator already selected (including one injected through
+        # an optional capability file) while adding fixed keyless fallbacks.
+        # Without this indirection a static chain would silently demote that
+        # operator-selected backend or exceed the bounded three-backend shape.
+        if backend == "primary":
+            backend = env.get(SEARCH_BACKEND_ENV, "exa")
+            if not isinstance(backend, str):
+                return ()
+            backend = backend.strip()
+        if backend not in SEARCH_BACKENDS:
+            return ()
+        if backend in backends:
+            # A primary alias can resolve to one of the fixed fallback names.
+            # Collapse that dynamic duplicate instead of making the whole
+            # production chain invalid; literal duplicate chains without the
+            # alias remain invalid configuration.
+            if has_primary_alias:
+                continue
             return ()
         backends.append(backend)
     if not allow_wikipedia:
