@@ -82,6 +82,7 @@ CORNER_LABELS = {
     "jiji-news": "時事ニュース",
     "research-paper": "研究論文紹介",
     "ai-civilization-observer": "AI文明観察日記",
+    "toire-go": "トイレへGO",
 }
 
 
