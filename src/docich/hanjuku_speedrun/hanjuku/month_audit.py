@@ -2033,8 +2033,19 @@ def _build_battle_resource_incident(runtime, state, after, event, now):
         boundary = None
         cancelled = False
         for row in rows:
-            if row.get('decision') in ('battle_start', 'battle_result'):
+            row_at = row.get('at')
+            if type(row_at) in (int, float) and row_at > event_at:
+                # Rows after the audited result belong to the next fight: they
+                # must not move the boundary nor count as this fight's cancel.
+                continue
+            if (row.get('decision') in ('battle_start', 'battle_result')
+                    and type(row_at) in (int, float) and row_at < event_at):
                 boundary = row.get('at')
+                # A new boundary closes the previous fight: a cancel from that
+                # fight must not leak into this one (docich#8862 item 1). The
+                # audited result itself (row_at == event_at) is this fight's
+                # end, not a new boundary, so it must not reset the evidence.
+                cancelled = False
             if row.get('decision') == 'battle_command_open_terminal_cancelled':
                 at = row.get('at')
                 if (type(at) in (int, float) and at <= event_at
@@ -2894,8 +2905,17 @@ def _track_blind_a(runtime, state, after, actions, now, records=None, on_sealed=
         evidence_rows = _read_decisions(
             runtime, max(0.0, float(now) - BLIND_A_COMBAT_EVIDENCE_WINDOW_SECONDS),
             now, state.get('identity'))
-        if not any(str(row.get('decision') or '').startswith(
-                BLIND_A_COMBAT_EVIDENCE_PREFIXES) for row in evidence_rows):
+        # The evidence must prove a battle is live at the streak, not just
+        # somewhere in the window: a long-closed fight's rows must not pass
+        # the guard for a chapter-transition cinema (docich#8862 item 5).
+        combat_evidence = False
+        for row in evidence_rows:
+            decision = str(row.get('decision') or '')
+            if decision == 'battle_result':
+                combat_evidence = False
+            elif decision.startswith(BLIND_A_COMBAT_EVIDENCE_PREFIXES):
+                combat_evidence = True
+        if not combat_evidence:
             # 章遷移の導入演出を battle 系 phase が拾った形 (通常側 #5855 で誤検知確定)。
             # filed にはせず証拠が現れた時点で起票できるよう残す。
             return
