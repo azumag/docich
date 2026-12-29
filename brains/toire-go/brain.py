@@ -828,8 +828,8 @@ def decide(obs: dict, *, state_path: Path | None = None) -> tuple[list[dict], di
     )
     arm_since = state.get("restart_armed_since")
     if (state.get("restart_armed") is True
-            and type(arm_since) in (int, float)
-            and now - float(arm_since) > RESTART_ARM_MAX_S):
+            and (type(arm_since) not in (int, float)
+                 or now - float(arm_since) > RESTART_ARM_MAX_S)):
         state.pop("restart_armed", None)
         state.pop("restart_armed_since", None)
     if gameplay_start_pose:
