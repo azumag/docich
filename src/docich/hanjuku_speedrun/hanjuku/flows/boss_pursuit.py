@@ -561,8 +561,7 @@ def _note_redirect_move(mem, entry, probe, metric):
                 del failed_aims[:-FAILED_AIMS_LIMIT]
         if (probe.get('aim_source') == 'orbit'
                 and _pair(probe.get('pre_detour_aim'))
-                and abs(probe['pre_detour_aim'][0] - failed_aim[0])
-                + abs(probe['pre_detour_aim'][1] - failed_aim[1]) <= 8):
+                and list(probe['pre_detour_aim']) == list(failed_aim)):
             _note_shared_failed_aim(mem, failed_aim)
         entry['ambush_offset'] = int(entry.get('ambush_offset') or 0) + 1
         entry['no_move_streak'] = int(entry.get('no_move_streak') or 0) + 1
