@@ -89,6 +89,17 @@ class RetroEvidenceSummaryTests(unittest.TestCase):
             summary,
         )
 
+    def test_nested_corner_shape_still_reads_as_legacy_fallback(self):
+        payload = self.payload()
+        diagnostics = payload["diagnostics"]
+        diagnostics["corners"] = {
+            "retro_scores": diagnostics.pop("retro_scores"),
+            "rotation_evidence": diagnostics.pop("rotation_evidence"),
+        }
+        summary = self.mod.summarize_retro_evidence(payload)
+        self.assertIn("retro_evidence_available=1", summary)
+        self.assertIn("retro_score game=ninvaders present=1 readable=1 records=97", summary)
+
     def test_missing_data_is_compact_and_nonzero_exit_free_shape(self):
         self.assertEqual(self.mod.summarize_retro_evidence({}), "retro_evidence_available=0")
         summary = self.mod.summarize_retro_evidence({"diagnostics": {}})

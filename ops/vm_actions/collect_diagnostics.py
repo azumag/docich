@@ -286,13 +286,17 @@ _HARD_DROP_ORDER = ("corners", "ai", "workers", "nethack_history",
 # a progressing experiment from a stalled one even after ``corners`` is dropped.
 # ``stream_title_day`` is the small fixed-shape subset that proves the daily
 # title timer/log path even when the larger title-attempt section is shed.
+# ``retro_scores`` / ``rotation_evidence`` are likewise compact fixed-game
+# command-brain improvement evidence; the full copies inside ``corners`` can be
+# stubbed exactly when the daily strategy-improvement rotation needs them.
 _HARD_KEEP = ("meta", "prediction", "lawsim", "severity_triggers",
               "worker_severity_summary", "ab_rejection_streak", "improvement",
               "ab_experiment", "soren_deadline_audit", "soren_landing_residuals",
               "opencode_retention", "opencode_session_file",
               "twitch_oauth", "kick_oauth", "tracked_drift",
               "direct_overlay_implementation",
-              "direct_overlay_runtime_implementation", "stream_title_day")
+              "direct_overlay_runtime_implementation", "stream_title_day",
+              "retro_scores", "rotation_evidence")
 # Fixed tokens that let a reduced ``hanjuku_tactical`` section still say why
 # its detail is missing (live status otherwise collapses every cause into
 # ``output_omitted``: g1163 2026-11-14 13:38 could not tell a stopped game
@@ -10326,7 +10330,7 @@ ROTATION_IMPROVE_GAMES = (
 ROTATION_STATUSES = frozenset({
     "idle", "waiting", "starting", "active", "restoring", "preparing",
     "recovery_required", "failed", "completed", "interrupted", "expired",
-    "running", "promoted", "kept", "improved", "dry-run", "skipped", "ab-staged",
+    "running", "promoted", "kept", "rejected", "improved", "dry-run", "skipped", "ab-staged",
 })
 ROTATION_LAST_RESULT_STATUSES = frozenset({
     "completed", "interrupted", "expired", "unverified", "failed",
@@ -11487,6 +11491,105 @@ def _collect_retro_scores(state_dir, now):
         entry["last"] = last[-RETRO_SCORELOG_LAST:]
         result["games"][game] = entry
     return result
+
+
+RETRO_COMMAND_BRAIN_GAMES = ("ninvaders", "nsnake", "bastet", "moon-buggy", "pacman4console")
+RETRO_EVIDENCE_RECORD_CAP = 1_000_000
+RETRO_EVIDENCE_AGE_CAP = 31_536_000
+RETRO_EVIDENCE_RUN_CAP = 10_000
+RETRO_MOON_AB_STATUSES = frozenset({"staged", "running", "completed", "promoted", "kept"})
+
+
+def _retro_evidence_int(value, maximum):
+    return value if type(value) is int and 0 <= value <= maximum else None
+
+
+def _retro_evidence_projection(corners):
+    """Compact command-brain evidence retained outside ``corners``.
+
+    The full scorelog/rotation projections already live in ``corners`` and are
+    sanitized, but that section is also the first hard-ceiling casualty.  This
+    copy keeps only the five command-brain games and the fields the public
+    monitor prints.  It revalidates every dynamic value instead of passing the
+    full entries through, so weights, timestamps, paths, producer detail and
+    free text never become hard-kept public diagnostics.
+    """
+    corners = corners if isinstance(corners, dict) else {}
+    source_scores = corners.get("retro_scores")
+    source_scores = source_scores if isinstance(source_scores, dict) else {}
+    source_games = source_scores.get("games")
+    source_games = source_games if isinstance(source_games, dict) else {}
+    source_rotation = corners.get("rotation_evidence")
+    source_rotation = source_rotation if isinstance(source_rotation, dict) else {}
+    source_improvements = source_rotation.get("improvements")
+    source_improvements = source_improvements if isinstance(source_improvements, dict) else {}
+
+    games = {}
+    improvements = {}
+    for game in RETRO_COMMAND_BRAIN_GAMES:
+        row = source_games.get(game)
+        row = row if isinstance(row, dict) else {}
+        last = []
+        rows = row.get("last")
+        if isinstance(rows, list):
+            for item in rows[-RETRO_SCORELOG_LAST:]:
+                score = item.get("score") if isinstance(item, dict) else None
+                score = _retro_evidence_int(score, RETRO_SCORELOG_MAX_SCORE)
+                if score is not None:
+                    last.append({"score": score})
+        if row.get("present") is True or row.get("readable") is True:
+            games[game] = {
+                "present": row.get("present") is True,
+                "readable": row.get("readable") is True,
+                "records": _retro_evidence_int(row.get("records"), RETRO_EVIDENCE_RECORD_CAP),
+                "age_sec": _retro_evidence_int(row.get("age_sec"), RETRO_EVIDENCE_AGE_CAP),
+                "max_same_score_run": _retro_evidence_int(row.get("max_same_score_run"), RETRO_EVIDENCE_RUN_CAP),
+                "last": last,
+            }
+
+        item = source_improvements.get(game)
+        item = item if isinstance(item, dict) else {}
+        status = item.get("status")
+        reason = item.get("reason_code")
+        phase = item.get("phase")
+        if item.get("present") is True or item.get("readable") is True:
+            improvements[game] = {
+                "present": item.get("present") is True,
+                "readable": item.get("readable") is True,
+                "status": status if status in ROTATION_STATUSES else None,
+                "reason_code": reason if reason in ROTATION_IMPROVE_REASON_CODES else None,
+                "phase": phase if phase in ROTATION_IMPROVE_PHASES else None,
+            }
+
+    source_ab = source_rotation.get("moon_buggy_ab")
+    source_ab = source_ab if isinstance(source_ab, dict) else {}
+    ab_status = source_ab.get("status")
+    winner = source_ab.get("winner")
+    ab = {
+        "present": source_ab.get("present") is True,
+        "readable": source_ab.get("readable") is True,
+        "status": ab_status if ab_status in RETRO_MOON_AB_STATUSES else None,
+        "matches": _retro_evidence_int(source_ab.get("matches"), 4),
+        "winner": winner if winner in {"A", "B"} else None,
+    }
+    for key in ("baseline_mean", "candidate_mean"):
+        value = source_ab.get(key)
+        try:
+            number = float(value) if type(value) in (int, float) and not isinstance(value, bool) else None
+        except OverflowError:
+            number = None
+        ab[key] = number if number is not None and math.isfinite(number) else None
+
+    return {
+        "retro_scores": {
+            "present": any(entry["present"] for entry in games.values()),
+            "games": games,
+        },
+        "rotation_evidence": {
+            "improvements": improvements,
+            "moon_buggy_ab": ab,
+        },
+    }
 
 
 _HOTLOAD_STATES = frozenset({"consistent", "mixed", "partial", "unestablished"})
@@ -26142,6 +26245,7 @@ def main(argv):
     title_attempts = _collect_stream_title_attempts(
         soren, _program_state_dir(), now, title_sync
     )
+    retro_evidence = _retro_evidence_projection(corners)
     payload = {
         "status": severity_report["status"],
         "severity_triggers": severity_report["triggers"],
@@ -26196,6 +26300,12 @@ def main(argv):
         # The full corner block is the first hard-ceiling drop, while this small
         # projection explains improvement_blocked_by_ab_pending (#8738).
         "ab_experiment": _ab_experiment_projection(corners),
+        # Five-command-brain score/improvement evidence duplicated outside
+        # ``corners``.  Keep this next to the A/B projection: the full corner
+        # block can be stubbed at the hard ceiling, while the daily retro
+        # improvement rotation still needs these bounded counters.
+        "retro_scores": retro_evidence["retro_scores"],
+        "rotation_evidence": retro_evidence["rotation_evidence"],
         "corners": corners,
         "prediction": _prediction_projection(corners, now),
         "lawsim": _lawsim_projection(corners, now),
