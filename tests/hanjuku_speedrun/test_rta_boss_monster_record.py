@@ -108,6 +108,21 @@ def test_a_precombat_seed_closed_on_the_map_does_not_mark_the_entry():
     assert 'entry_closed_tick' not in _sorties(mem)['12-B1']
 
 
+def test_a_live_boss_menu_resets_nonconsecutive_map_evidence():
+    mem = seeded()
+    mem['tick'] = 1234
+    mem['sorties'] = {'12-B1': {'general': 'ラクレット', 'target': 'ボス', 'status': 'arrived'}}
+    see(mem, 'ボイルド', 793)
+    battle.battle_end(mem, 'map')
+    assert mem['battle']['away'] == 1
+    see(mem, 'ボイルド', 411)
+    assert mem['battle']['away'] == 0
+    battle.battle_end(mem, 'map')
+    assert mem.get('battle')
+    assert mem['battle']['away'] == 1
+    assert 'entry_closed_tick' not in _sorties(mem)['12-B1']
+
+
 def test_an_intermediate_final_boss_defeat_stage_keeps_the_seed_for_the_next_form():
     mem = seeded()
     mem['tick'] = 1234

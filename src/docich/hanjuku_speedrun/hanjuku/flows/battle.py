@@ -4042,6 +4042,7 @@ def observe_boss_monster(screen, mem, phase=None):
         or reference.is_boss_target(r.name))]
     if len(foes) != 1 or type(foes[0].hp) is not int:
         return
+    cur['away'] = 0
     foe, fight = foes[0], cur.get('boss_fight')
     own = allies[0].hp if len(allies) == 1 and allies[0].name == cur.get('ally') else None
     if fight and fight['enemy'] != foe.name:
