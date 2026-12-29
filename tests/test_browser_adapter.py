@@ -381,6 +381,24 @@ class TestAct(BrowserAdapterTestBase):
         self.assertIn(("tap_seq", ["space"], 30, 20, 12), xkit.calls)
 
 
+    def test_background_tap_seq_duration_includes_xdotool_command_overhead(self):
+        xkit = FakeXKit(find_window_return="0x42")
+        ctx = self._make_ctx(
+            browser_raw={"url": "https://example.invalid/game", "binary": "/usr/bin/chromium"}, xkit=xkit
+        )
+        adapter = browser.BrowserAdapter(ctx)
+        action = Action(type="tap_seq", keys=["space"], hold_ms=5, gap_ms=5,
+                        count=500, background=True)
+        before = browser.time.monotonic()
+        adapter.act(action)
+        after = browser.time.monotonic()
+        end = adapter._background_taps[(("space",), 5, 5, 500)][2]
+        nominal = 500 * (5 + 5) / 1000.0
+        estimated = 500 * (5 + 5 + browser.TAP_SEQ_XDOTOOL_OVERHEAD_MS_PER_TAP) / 1000.0
+        self.assertGreater(end - after, nominal)
+        self.assertLessEqual(end - before, estimated + 0.1)
+        self.assertGreaterEqual(end - after, estimated - 0.1)
+
     def test_background_tap_seq_keeps_one_process_and_allows_independent_streams(self):
         xkit = FakeXKit(find_window_return="0x42")
         ctx = self._make_ctx(
