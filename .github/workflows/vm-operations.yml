@@ -525,6 +525,15 @@ jobs:
             restart_required=1
           fi
 
+          # Canonical Kick implementation changes do not appear in the Soviet
+          # comparison below.  They affect the resident worker/helper/daemon in
+          # the same way, so activate them through the same reviewed restart.
+          if [[ "$BEFORE_SHA" =~ ^[0-9a-f]{40}$ ]] && git -C candidate cat-file -e "$BEFORE_SHA^{commit}" 2>/dev/null \
+             && ! git -C candidate diff --quiet "$BEFORE_SHA" "$SHA" -- \
+               kick_chat.sh kick_chat_daemon.mjs scripts/kick/kick_worker.sh; then
+            restart_required=1
+          fi
+
           scope_base_sha="$base_sha"
           if [[ "$scope_base_sha" =~ ^[0-9a-f]{40}$ ]] && git -C candidate cat-file -e "$scope_base_sha^{commit}" 2>/dev/null \
              && ! git -C candidate diff --quiet "$scope_base_sha" "$SHA" -- games/soviet_now; then

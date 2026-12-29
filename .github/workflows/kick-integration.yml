@@ -1,0 +1,60 @@
+name: Kick integration contracts
+
+on:
+  pull_request:
+    paths:
+      - '.node-version'
+      - 'kick_chat.sh'
+      - 'kick_chat_daemon.mjs'
+      - 'scripts/kick/kick_worker.sh'
+      - 'lib/kick_daemon_state.py'
+      - 'lib/comment_viewer_memory.py'
+      - 'src/docich/comment/viewer_memory.py'
+      - 'tests/test_kick_chat.sh'
+      - 'tests/test_kick_chat_daemon.mjs'
+      - 'tests/test_kick_chat_runtime_root.py'
+      - 'tests/test_kick_daemon_state.py'
+      - 'tests/test_kick_worker.py'
+      - '.github/workflows/kick-integration.yml'
+  push:
+    branches: [main]
+    paths:
+      - '.node-version'
+      - 'kick_chat.sh'
+      - 'kick_chat_daemon.mjs'
+      - 'scripts/kick/kick_worker.sh'
+      - 'lib/kick_daemon_state.py'
+      - 'lib/comment_viewer_memory.py'
+      - 'src/docich/comment/viewer_memory.py'
+      - 'tests/test_kick_chat.sh'
+      - 'tests/test_kick_chat_daemon.mjs'
+      - 'tests/test_kick_chat_runtime_root.py'
+      - 'tests/test_kick_daemon_state.py'
+      - 'tests/test_kick_worker.py'
+      - '.github/workflows/kick-integration.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  contracts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: '.node-version'
+      - name: Install pytest (pinned in requirements-test.txt)
+        run: python3 -m pip install --quiet "$(grep -m1 '^pytest==' requirements-test.txt)"
+      - run: bash -n kick_chat.sh scripts/kick/kick_worker.sh tests/test_kick_chat.sh
+      - run: node --check kick_chat_daemon.mjs
+      - run: bash tests/test_kick_chat.sh
+      - run: node tests/test_kick_chat_daemon.mjs
+      - run: python3 -m pytest -q tests/test_kick_worker.py tests/test_kick_chat_runtime_root.py
+      - run: python3 -m unittest -v tests.test_kick_daemon_state
