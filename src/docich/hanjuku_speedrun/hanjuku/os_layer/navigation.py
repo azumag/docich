@@ -13,6 +13,7 @@ from docich.hanjuku_speedrun.hanjuku.decision_log import _record, _tally
 from docich.hanjuku_speedrun.hanjuku.os_layer.commands import FPS, pad
 from docich.hanjuku_speedrun.hanjuku.os_layer.readers import UNDER_CURSOR_PX, _cursor, world_cursor, world_flags
 from docich.hanjuku_speedrun.hanjuku.os_layer.world import _apply_world_flags, _hero_castle, update_world
+from docich.hanjuku_speedrun.hanjuku.state.recall_phases import recall_owner_state
 from docich.hanjuku_speedrun.hanjuku.state.regions import flow as _flow, plan as _plan_region
 
 
@@ -878,7 +879,7 @@ def _ch9_jump_leg(mem, jump, origin, goal):
     """
     step = jump.get('step')
     if step == 'RECALL':
-        state = _flow(mem).get('recall')
+        state = recall_owner_state(_flow(mem))
         state = state if isinstance(state, dict) else {}
         name = state.get('general') or state.get('fort_actor')
         unit = origin
@@ -894,10 +895,14 @@ def _ch9_jump_leg(mem, jump, origin, goal):
             state['camp_world'] = list(origin)
         holder = state
         if state.get('boss') and not mem.get('recall_orbit_aim'):
-            orbit = chart.ch9_nearest_orbit_cell(mem, unit)
+            orbit = chart.ch9_nearest_orbit_cell(mem, unit, avoid_shared=True)
             if orbit is not None:
                 mem['recall_orbit_aim'] = list(orbit)
                 goal = (orbit[0], orbit[1])
+        if state.get('boss'):
+            final_aim = mem.get('recall_orbit_aim') or goal
+            if chart.ch9_shared_failed_orbit_aim(mem, final_aim):
+                jump['boss_cell_rejected'] = True
     else:
         probe = _flow(mem).get('boss_pursuit')
         probe = probe if isinstance(probe, dict) else {}
@@ -920,6 +925,7 @@ def _ch9_jump_leg(mem, jump, origin, goal):
         rc_cell = ((chart.castles(9) or {}).get(recall_castle)
                    if recall_castle else None)
         if recall_castle and rc_cell:
+            jump.pop('boss_cell_rejected', None)
             jump['goal'] = recall_castle
             jump['detour'] = True
             if holder.get('boss'):
@@ -1028,6 +1034,14 @@ def _y_jump_step(mem, frame):
                 origin = (int(round((cursor[0] - ox) * 8)),
                           int(round((cursor[1] - oy) * 8)))
                 gx, gy = _ch9_jump_leg(mem, jump, origin, (gx, gy))
+                if jump.pop('boss_cell_rejected', None):
+                    mem.pop('y_jump', None)
+                    _record(mem, 'camp_boss_redirect_rejected', chart_step=jump.get('step'),
+                            target=jump.get('goal'),
+                            observed_metric={'rejected_cell': [gx, gy]},
+                            resulting_event='boss_cell_rejected',
+                            reason='全体マップ計測後もボス照準が共有失敗点なため、決定せず閉じて野営再出撃を中止させる')
+                    return _close_target_jump(mem, jump)
             elif (chapter == 10 and jump.get('step') == 'RECALL'
                     and isinstance(gx, int) and isinstance(gy, int)):
                 # v1946 relay: a camp marching on the boss through the

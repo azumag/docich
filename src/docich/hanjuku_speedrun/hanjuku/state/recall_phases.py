@@ -74,6 +74,25 @@ CAMP_RECHECK_HANDOFF_STAGES = frozenset({
     RecallStage.MENU, RecallStage.DEST,
     RecallStage.AWAIT_DISPATCH, RecallStage.AWAIT_DISPATCH_STALE,
 })
+RECALL_OPERATIONAL_STAGES = frozenset({
+    RecallStage.MENU, RecallStage.DEST, RecallStage.Y_ROUTE,
+    RecallStage.AWAIT_DISPATCH, RecallStage.AWAIT_DISPATCH_STALE,
+})
+
+
+def recall_owner_state(store):
+    """The operational recall session, whichever owner key currently holds it.
+
+    A camp-recheck episode can move a live recall-shaped state into
+    ``camp_recheck`` while it crosses MENU/DEST/Y_ROUTE/AWAIT_DISPATCH inside
+    one frame. Readers that must not migrate it mid-frame use this lookup;
+    ``camp_recheck.camp_state`` remains the migration boundary.
+    """
+    state = store.get('camp_recheck') if isinstance(store, dict) else None
+    if isinstance(state, dict) and state.get('stage') in RECALL_OPERATIONAL_STAGES:
+        return state
+    state = store.get('recall') if isinstance(store, dict) else None
+    return state if isinstance(state, dict) and state else None
 
 
 def coerce_recall_stage(value) -> RecallStage:

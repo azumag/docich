@@ -143,6 +143,18 @@ def test_a_lead_aim_is_not_held_as_an_orbit_target(monkeypatch):
     assert 'orbit_cell' not in mem[bp.LIST_KEY]['ミント']
 
 
+def test_orbit_exhaustion_closes_without_rejected_jump(monkeypatch):
+    mem = memory(boss_pursuit=_dest_probe(unit_world=[700, 500]))
+    mem[bp.SHARED_FAILED_AIMS] = {'chapter': 9, 'cells': [aim(c) for c in (A, B, C)]}
+    jumps = []
+    assert _dest_step(mem, monkeypatch, jumps=jumps) == [pad('b')]
+    assert jumps == []
+    probe = _flow(mem)['boss_pursuit']
+    assert probe['outcome'] == 'orbit_exhausted'
+    assert 'pursuit_aim' not in mem and 'pursuit_lead' not in mem
+    assert 'boss_pursuit_orbit_exhausted' in decisions(mem)
+
+
 # ------------------------------------------------------------------ cliff dead end
 
 def _exhausted_wave():
@@ -253,6 +265,146 @@ def test_a_camp_off_the_orbit_heads_for_the_nearest_orbit_cell(monkeypatch):
     assert _flow(mem)['recall'].get('boss') is True
     assert mem['recall_orbit_aim'] == aim(A)
     assert nav.boss_probe_cell(mem, BOSS, 'RECALL') == tuple(aim(A))
+
+
+def test_a_camp_redirect_skips_a_shared_failed_orbit_cell(monkeypatch):
+    mem = _recall_mem()
+    mem[bp.SHARED_FAILED_AIMS] = {'chapter': 9, 'cells': [aim(A)]}
+    _find_camp(mem, monkeypatch, chart.CH9_BOSS_WAYPOINT)
+    assert _flow(mem)['recall'].get('boss') is True
+    assert mem['recall_orbit_aim'] == aim(B)
+    assert nav.boss_probe_cell(mem, BOSS, 'RECALL') == tuple(aim(B))
+
+
+def test_a_camp_redirect_with_no_open_orbit_aborts_instead_of_using_a_failed_cell():
+    mem = _dest_recall()
+    mem[bp.SHARED_FAILED_AIMS] = {'chapter': 9, 'cells': [aim(c) for c in (A, B, C)]}
+    state = _flow(mem)['recall']
+    screen = Screen(lines=[], hand=None, text='', kind='map_target', cursor=(70, 70))
+    screen.marker = (70, 70)
+    assert recall._boss_redirect_dest_step(screen, mem, FRAME, state, (70, 70)) == [pad('b')]
+    assert 'recall' not in _flow(mem)
+    assert 'recall_orbit_aim' not in mem
+    record = mem['_records'][-1]
+    assert record['decision'] == 'camp_boss_redirect_aborted'
+    assert record['resulting_event'] == 'orbit_exhausted'
+
+
+def test_a_camp_redirect_does_not_use_a_rejected_current_boss_cell():
+    mem = _dest_recall(cells=(A, B))
+    mem.pop('recall_orbit_aim', None)
+    mem[bp.SHARED_FAILED_AIMS] = {'chapter': 9, 'cells': [aim(C)]}
+    state = _flow(mem)['recall']
+    screen = Screen(lines=[], hand=None, text='', kind='map_target', cursor=(70, 70))
+    screen.marker = (70, 70)
+    assert recall._boss_redirect_dest_step(screen, mem, FRAME, state, (70, 70)) == [pad('b')]
+    record = mem['_records'][-1]
+    assert record['decision'] == 'camp_boss_redirect_aborted'
+    assert record['resulting_event'] == 'boss_cell_rejected'
+
+
+def test_a_roofless_camp_with_an_open_orbit_reaches_the_y_view(monkeypatch):
+    state = {'stage': 'dest', 'steps': 0, 'boss': True, 'goal': BOSS, 'target': [60, 60]}
+    mem = _recall_mem(recall=state)
+    mem[bp.SHARED_FAILED_AIMS] = {'chapter': 9, 'cells': [aim(C)]}
+    screen = Screen(lines=[], hand=None, text='', kind='map_target', cursor=(70, 70))
+    screen.marker = (70, 70)
+    assert recall._boss_redirect_dest_step(screen, mem, FRAME, state, (70, 70)) == [pad('y')]
+    assert mem['y_jump']['step'] == 'RECALL'
+    assert 'recall' in _flow(mem)
+
+    spot = chart.CH9_BOSS_WAYPOINT
+    ox, oy = nav.Y_JUMP_OFFSET[9]
+    monkeypatch.setattr(nav, 'world_cursor', lambda f, ch=None: (spot[0] / 8 + ox,
+                                                                  spot[1] / 8 + oy))
+    monkeypatch.setattr(nav, 'world_flags', lambda *a, **k: {})
+    nav._y_jump_step(mem, object())
+    assert state['camp_world'] == list(spot)
+    assert mem['recall_orbit_aim'] == aim(A)
+    assert mem['y_jump']['goal_cell'] == aim(A)
+
+
+def test_a_roofless_camp_closes_instead_of_freezing_a_newly_rejected_fallback(monkeypatch):
+    state = {'stage': 'dest', 'steps': 0, 'boss': True, 'goal': BOSS, 'target': [60, 60]}
+    mem = _recall_mem(recall=state)
+    mem[bp.SHARED_FAILED_AIMS] = {'chapter': 9, 'cells': [aim(C)]}
+    screen = Screen(lines=[], hand=None, text='', kind='map_target', cursor=(70, 70))
+    screen.marker = (70, 70)
+    assert recall._boss_redirect_dest_step(screen, mem, FRAME, state, (70, 70)) == [pad('y')]
+
+    # The view opened because A and B were still open.  If fresh shared evidence
+    # rejects them before the first cursor read, the jump must close rather than
+    # freeze the rejected current-boss fallback.
+    mem[bp.SHARED_FAILED_AIMS] = {'chapter': 9, 'cells': [aim(c) for c in (A, B, C)]}
+    spot = chart.CH9_BOSS_WAYPOINT
+    ox, oy = nav.Y_JUMP_OFFSET[9]
+    monkeypatch.setattr(nav, 'world_cursor', lambda f, ch=None: (spot[0] / 8 + ox,
+                                                                  spot[1] / 8 + oy))
+    monkeypatch.setattr(nav, 'world_flags', lambda *a, **k: {})
+    from docich.hanjuku_speedrun.hanjuku.flows import map as map_flow
+    world_map = SimpleNamespace(kind='world_map', marker=None, cursor=None,
+                                text='', hand=None, selected=None)
+    assert map_flow.world_map_step(world_map, mem, object()) == [pad('y')]
+    assert 'y_jump' not in mem
+    assert state['camp_world'] == list(spot)
+    assert 'recall_orbit_aim' not in mem
+    assert mem['_records'][-1]['decision'] == 'camp_boss_redirect_rejected'
+
+    assert recall._boss_redirect_dest_step(screen, mem, FRAME, state, (70, 70)) == [pad('b')]
+    record = mem['_records'][-1]
+    assert record['decision'] == 'camp_boss_redirect_aborted'
+    assert record['resulting_event'] == 'orbit_exhausted'
+
+
+def test_a_recheck_owned_boss_redirect_rejects_and_aborts_the_owner_state(monkeypatch):
+    state = {'stage': 'dest', 'steps': 0, 'boss': True, 'goal': BOSS, 'target': [60, 60]}
+    mem = _recall_mem()
+    _flow(mem)['camp_recheck'] = state
+    mem[bp.SHARED_FAILED_AIMS] = {'chapter': 9, 'cells': [aim(C)]}
+    screen = Screen(lines=[], hand=None, text='', kind='map_target', cursor=(70, 70))
+    screen.marker = (70, 70)
+    assert recall._boss_redirect_dest_step(screen, mem, FRAME, state, (70, 70)) == [pad('y')]
+
+    mem[bp.SHARED_FAILED_AIMS] = {'chapter': 9, 'cells': [aim(c) for c in (A, B, C)]}
+    spot = chart.CH9_BOSS_WAYPOINT
+    ox, oy = nav.Y_JUMP_OFFSET[9]
+    monkeypatch.setattr(nav, 'world_cursor', lambda f, ch=None: (spot[0] / 8 + ox,
+                                                                  spot[1] / 8 + oy))
+    monkeypatch.setattr(nav, 'world_flags', lambda *a, **k: {})
+    from docich.hanjuku_speedrun.hanjuku.flows import map as map_flow
+    world_map = SimpleNamespace(kind='world_map', marker=None, cursor=None,
+                                text='', hand=None, selected=None)
+    assert map_flow.world_map_step(world_map, mem, object()) == [pad('y')]
+    assert mem['_records'][-1]['decision'] == 'camp_boss_redirect_rejected'
+
+    assert recall._boss_redirect_dest_step(screen, mem, FRAME, state, (70, 70)) == [pad('b')]
+    record = mem['_records'][-1]
+    assert record['decision'] == 'camp_boss_redirect_aborted'
+    assert record['resulting_event'] == 'orbit_exhausted'
+    assert 'camp_recheck' not in _flow(mem)
+    assert 'recall' not in _flow(mem)
+
+
+def test_a_blacklisted_orbit_invalidates_the_stale_recall_jump_receipt():
+    state = {'stage': 'dest', 'steps': 0, 'boss': True, 'goal': BOSS,
+             'target': [60, 60], 'camp_world': list(chart.CH9_BOSS_WAYPOINT)}
+    mem = _recall_mem(recall=state)
+    mem['recall_orbit_aim'] = aim(A)
+    mem[bp.SHARED_FAILED_AIMS] = {'chapter': 9, 'cells': [aim(A)]}
+    mem['y_jumped'] = {'RECALL': BOSS}
+    mem['y_jumped_res'] = {'RECALL': [0.0, 0.0]}
+    mem['y_jump_target_confirmed'] = {'step': 'RECALL', 'tick': 99}
+    mem['near_goal'] = {'step': 'RECALL', 'goal': BOSS, 'mode': 'target'}
+    screen = Screen(lines=[], hand=None, text='', kind='map_target', cursor=(70, 70))
+    screen.marker = (70, 70)
+
+    assert recall._boss_redirect_dest_step(screen, mem, FRAME, state, (70, 70)) == [pad('y')]
+    assert mem['recall_orbit_aim'] == aim(B)
+    assert 'RECALL' not in (mem.get('y_jumped') or {})
+    assert 'RECALL' not in (mem.get('y_jumped_res') or {})
+    assert 'y_jump_target_confirmed' not in mem
+    assert 'near_goal' not in mem
+    assert 'camp_recall_requested' not in decisions(mem)
 
 
 def test_a_thin_track_redirects_at_the_current_boss_cell(monkeypatch):

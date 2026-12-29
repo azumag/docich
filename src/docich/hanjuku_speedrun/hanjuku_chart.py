@@ -448,10 +448,50 @@ def ch9_orbit_aims(mem):
             for c in ch9_boss_track_cells(mem)]
 
 
-def ch9_nearest_orbit_cell(mem, world):
+CH9_SHARED_FAILED_ORBIT_AIMS = 'boss_pursuit_failed_orbit_aims'
+CH9_SHARED_FAILED_ORBIT_PX = 8
+
+
+def ch9_shared_failed_orbit_cells(mem):
+    """Shared rejected chapter-9 orbit aims recorded in ``mem``."""
+    if not isinstance(mem, dict) or (mem.get('chapter') or 0) != 9:
+        return []
+    row = mem.get(CH9_SHARED_FAILED_ORBIT_AIMS)
+    if not isinstance(row, dict) or row.get('chapter') != 9:
+        return []
+    return [list(cell) for cell in row.get('cells') or ()
+            if _ch9_pair(cell)]
+
+
+def ch9_shared_failed_orbit_aim(mem, cell) -> bool:
+    """True when ``cell`` is the same orbit aim as a shared rejection.
+
+    The shared evidence is exact-order evidence, so it uses a narrower radius
+    than a general's own 16 px re-aim memory: adjacent measurements of the
+    same tile are folded, but the next distinct orbit cell is not condemned.
+    """
+    return bool(_ch9_pair(cell)) and any(
+        abs(cell[0] - old[0]) + abs(cell[1] - old[1]) <= CH9_SHARED_FAILED_ORBIT_PX
+        for old in ch9_shared_failed_orbit_cells(mem))
+
+
+def ch9_open_orbit_aims(mem):
+    """Tracked orbit aims not blacklisted by a shared rejection."""
+    return [aim for aim in ch9_orbit_aims(mem)
+            if not ch9_shared_failed_orbit_aim(mem, aim)]
+
+
+def ch9_orbit_exhausted(mem) -> bool:
+    """True when the measured orbit exists but every aim is blacklisted."""
+    return len(ch9_orbit_aims(mem)) >= 3 and not ch9_open_orbit_aims(mem)
+
+
+def ch9_nearest_orbit_cell(mem, world, avoid_shared=False):
     """The aim on the orbit nearest to ``world``; None while the track is thin."""
-    aims = ch9_orbit_aims(mem)
-    if len(aims) < 3 or not (isinstance(world, (list, tuple)) and len(world) == 2):
+    tracked = ch9_orbit_aims(mem)
+    aims = ([aim for aim in tracked if not ch9_shared_failed_orbit_aim(mem, aim)]
+            if avoid_shared else tracked)
+    if len(tracked) < 3 or not aims or not (isinstance(world, (list, tuple)) and len(world) == 2):
         return None
     return min(aims, key=lambda c: (ch9_wall_crossed(world, c),
                                     abs(c[0] - world[0]) + abs(c[1] - world[1]),

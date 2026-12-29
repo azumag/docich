@@ -136,11 +136,11 @@ def test_the_lead_aim_also_detours_for_a_pocket_unit(monkeypatch):
     assert 'pursuit_lead' not in mem
 
 
-def test_an_unmeasured_unit_keeps_the_lead(monkeypatch):
+def test_an_unmeasured_unit_freezes_the_lead_aim(monkeypatch):
     mem = memory(boss_pursuit=_probe(boss_cell0={'cell': [1000, 1000], 'tick': 100}),
                  boss_cell={'cell': [1100, 940], 'tick': 200})
     _dest_step(mem, monkeypatch)
-    assert 'pursuit_aim' not in mem
+    assert mem['pursuit_aim'] == [1100 + 150 + bp.CH9_AMBUSH_X_OFFSET, 940 - 90]
     assert mem['pursuit_lead'] == [150, -90]
 
 

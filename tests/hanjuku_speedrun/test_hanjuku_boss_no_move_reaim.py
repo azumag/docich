@@ -101,3 +101,114 @@ def test_a_rejected_orbit_aim_is_no_longer_held():
                            {'unit_world': [677, 337]})
     assert 'orbit_cell' not in entry and 'orbit_since' not in entry
     assert entry['failed_aims'] == [[900, 333]]
+
+
+def test_a_rejected_final_orbit_aim_is_shared_with_the_wave():
+    mem = memory()
+    entry = mem[bp.LIST_KEY]['ミント']
+    entry.update(ambush_cell=[900, 333], orbit_cell=[900, 333], move_from=[676, 336])
+    probe = {'step': 'A', 'general': 'ミント'}
+    bp._note_redirect_move(mem, entry, probe, {'unit_world': [677, 337]})
+    assert mem[bp.SHARED_FAILED_AIMS]['cells'] == [[900, 333]]
+
+    # Another wave general does not spend a march rediscovering the same tile.
+    wave = {'ギー': {'step': 'B', 'launched': 9500}}
+    cells = [(700, 300), (800, 500), (900, 700)]
+    shared = [700 + bp.CH9_AMBUSH_X_OFFSET, 300]
+    mem.update({bp.LIST_KEY: wave,
+                'boss_cell': {'chapter': 9, 'cell': [900, 700], 'tick': 9990},
+                'boss_cell_track': [{'cell': list(c)} for c in cells],
+                bp.SHARED_FAILED_AIMS: {'chapter': 9, 'cells': [shared]}})
+    assert bp._ambush(mem, 'ギー') == (800 + bp.CH9_AMBUSH_X_OFFSET, 500)
+
+
+def test_a_rejected_detour_leg_is_not_shared_with_the_wave():
+    mem = memory()
+    entry = mem[bp.LIST_KEY]['ミント']
+    leg = list(chart.CH9_EAST_MOUTH)
+    entry.update(ambush_cell=leg, orbit_cell=[900, 333], move_from=[676, 336])
+    probe = {'step': 'A', 'general': 'ミント'}
+    bp._note_redirect_move(mem, entry, probe, {'unit_world': [677, 337]})
+    assert bp.SHARED_FAILED_AIMS not in mem
+
+
+def test_a_detour_leg_near_the_final_orbit_is_not_shared():
+    mem = memory()
+    entry = mem[bp.LIST_KEY]['ミント']
+    leg = list(chart.CH9_EAST_MOUTH)
+    nearby_orbit = [leg[0] + 8, leg[1]]
+    entry.update(ambush_cell=leg, orbit_cell=nearby_orbit, move_from=[676, 336])
+    probe = {'step': 'A', 'general': 'ミント', 'aim_source': 'orbit',
+             'pre_detour_aim': nearby_orbit}
+    bp._note_redirect_move(mem, entry, probe, {'unit_world': [677, 337]})
+    assert bp.SHARED_FAILED_AIMS not in mem
+
+
+def test_shared_orbit_failures_are_chapter_nine_only():
+    mem = memory()
+    mem['chapter'] = 8
+    entry = mem[bp.LIST_KEY]['ミント']
+    entry.update(ambush_cell=[900, 333], orbit_cell=[900, 333], move_from=[676, 336])
+    bp._note_redirect_move(mem, entry, {'step': 'A', 'general': 'ミント'},
+                           {'unit_world': [677, 337]})
+    assert bp.SHARED_FAILED_AIMS not in mem
+
+
+def test_a_fully_rejected_orbit_has_no_fixed_ambush():
+    cells = [(700, 300), (800, 500), (900, 700)]
+    mem = memory()
+    mem.update({bp.LIST_KEY: {'ギー': {'step': 'B', 'launched': 9500}},
+                'boss_cell': {'chapter': 9, 'cell': [900, 700], 'tick': 9990},
+                'boss_cell_track': [{'cell': list(c)} for c in cells],
+                bp.SHARED_FAILED_AIMS: {'chapter': 9, 'cells': [
+                    [700 + bp.CH9_AMBUSH_X_OFFSET, 300],
+                    [800 + bp.CH9_AMBUSH_X_OFFSET, 500],
+                    [900 + bp.CH9_AMBUSH_X_OFFSET, 700]]}})
+    assert bp._ambush(mem, 'ギー') is None
+
+
+def test_a_safe_live_lead_is_still_used_when_the_orbit_is_exhausted():
+    cells = [(700, 300), (800, 500), (900, 700)]
+    mem = memory()
+    mem.update({bp.LIST_KEY: {'ギー': {'step': 'B', 'launched': 9500}},
+                'boss_cell': {'chapter': 9, 'cell': [900, 700], 'tick': 9990},
+                'boss_cell_track': [{'cell': list(c)} for c in cells],
+                bp.SHARED_FAILED_AIMS: {'chapter': 9, 'cells': [
+                    [700 + bp.CH9_AMBUSH_X_OFFSET, 300],
+                    [800 + bp.CH9_AMBUSH_X_OFFSET, 500],
+                    [900 + bp.CH9_AMBUSH_X_OFFSET, 700]]}})
+    probe = {'general': 'ギー', 'step': 'B',
+             'boss_cell0': {'cell': [850, 650], 'tick': 9640}}
+    entry = mem[bp.LIST_KEY]['ギー']
+    aim, lead, source, exhausted = bp._select_pursuit_aim(mem, 'ギー', [700, 500], probe, entry)
+    assert source == 'lead' and exhausted is True
+    assert lead is not None and aim is not None
+    assert not bp._aim_failed(mem, entry, aim)
+
+
+def test_a_rejected_current_boss_fallback_is_not_used_on_a_thin_track():
+    cells = [(800, 500), (900, 700)]
+    mem = memory()
+    mem.update({bp.LIST_KEY: {'ギー': {'step': 'B', 'launched': 9500}},
+                'boss_cell': {'chapter': 9, 'cell': [900, 700], 'tick': 9990},
+                'boss_cell_track': [{'cell': list(c)} for c in cells],
+                bp.SHARED_FAILED_AIMS: {'chapter': 9, 'cells': [
+                    [900 + bp.CH9_AMBUSH_X_OFFSET, 700]]}})
+    probe = {'general': 'ギー', 'step': 'B',
+             'boss_cell0': {'cell': [900, 700], 'tick': 9990}}
+    entry = mem[bp.LIST_KEY]['ギー']
+    aim, lead, source, exhausted = bp._select_pursuit_aim(mem, 'ギー', [700, 500], probe, entry)
+    assert (aim, lead, source, exhausted) == (None, None, 'lead', True)
+
+
+def test_a_stationed_orbit_cell_is_not_abandoned_because_another_general_failed():
+    cells = [(700, 300), (800, 500), (900, 700)]
+    post = [700 + bp.CH9_AMBUSH_X_OFFSET, 300]
+    mem = memory()
+    mem.update({bp.LIST_KEY: {'ギー': {'step': 'B', 'launched': 9500,
+                                       'orbit_cell': list(post)}},
+                'boss_cell': {'chapter': 9, 'cell': [900, 700], 'tick': 9990},
+                'boss_cell_track': [{'cell': list(c)} for c in cells],
+                bp.SHARED_FAILED_AIMS: {'chapter': 9, 'cells': [list(post)]}})
+    assert bp._ambush(mem, 'ギー', post) == tuple(post)
+    assert bp._ambush(mem, 'ギー', (700, 500)) == (800 + bp.CH9_AMBUSH_X_OFFSET, 500)

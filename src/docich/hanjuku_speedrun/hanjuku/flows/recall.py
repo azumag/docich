@@ -2718,6 +2718,13 @@ def recall_y_jump_transition_step(screen, mem, *, hold_dropped=True):
     return None
 
 
+def _ch9_orbit_choice_pending(mem):
+    """A measured open orbit can still be selected once the Y view opens."""
+    return ((mem.get('chapter') or 0) == 9
+            and len(chart.ch9_orbit_aims(mem)) >= 3
+            and bool(chart.ch9_open_orbit_aims(mem)))
+
+
 def _boss_redirect_dest_step(screen, mem, frame, state, marker):
     """Aim the destination marker at the moving boss's measured cell and confirm.
 
@@ -2736,8 +2743,11 @@ def _boss_redirect_dest_step(screen, mem, frame, state, marker):
                                     screen=screen, marker=marker)
     goal = chart.boss_castle(mem.get('chapter') or 0)
     state['goal'] = goal
-    if not mem.get('recall_orbit_aim'):
-        _aim_at_orbit(mem, state)        # a mid-recall jump reset dropped it
+    _aim_at_orbit(mem, state)            # validate or refill the orbit aim
+    if state.get('orbit_exhausted'):
+        return _abort_boss_redirect(mem, state, 'orbit_exhausted',
+                                    '測定済みの周回待ち伏せ点が共有失敗点だけなため、同じ失敗行軍を出さず野営を待機させる',
+                                    screen=screen, marker=marker)
     if not marker or frame is None or not chart.moving_boss_cell(mem.get('chapter')):
         # The measurement aged out or the picker shows nothing: never confirm blind.
         state['boss_lost'] = int(state.get('boss_lost') or 0) + 1
@@ -2746,6 +2756,15 @@ def _boss_redirect_dest_step(screen, mem, frame, state, marker):
         return _abort_boss_redirect(mem, state, 'boss_position_lost',
                                     'ボスの現在位置を確認できないため再出撃を取り消す',
                                     screen=screen, marker=marker)
+    if not mem.get('recall_orbit_aim'):
+        boss_cell = _boss_redirect_boss_cell(mem, goal)
+        boss_aim = (chart.ch9_boss_x_shifted(mem.get('chapter') or 0, boss_cell)
+                    if _camp_target(boss_cell) else None)
+        if (chart.ch9_shared_failed_orbit_aim(mem, boss_aim)
+                and not _ch9_orbit_choice_pending(mem)):
+            return _abort_boss_redirect(mem, state, 'boss_cell_rejected',
+                                        '現在ボスセルの照準が共有失敗点なため、同じ失敗行軍を出さず野営を待機させる',
+                                        screen=screen, marker=marker)
     pseudo = {'step': 'RECALL', 'target': goal, 'source': None}
     # #4937: chapter 9's RECALL jump must also measure the unit's position on
     # the Y view so _ch9_cliff_detour can pick the north corridor / east mouth
@@ -2849,17 +2868,38 @@ def _boss_move_dest_step(screen, mem, frame, state, marker):
 
 
 def _aim_at_orbit(mem, state):
-    """Point a chapter-9 boss redirect at the orbit cell nearest to its camp.
+    """Point a chapter-9 boss redirect at an unrejected orbit cell near its camp.
 
     With a thin track nothing is set and the redirect keeps aiming at the
-    boss's current cell.
+    boss's current cell. When the measured orbit is present but every aim is
+    blacklist evidence, mark it instead: the caller aborts rather than falling
+    through to the same rejected cells through the current-boss fallback.
     """
     if mem.get('chapter') != 9:
         return
-    from docich.hanjuku_speedrun.hanjuku.flows.boss_pursuit import nearest_orbit_cell
-    aim = nearest_orbit_cell(mem, state.get('camp_world'))
-    if aim:
-        mem['recall_orbit_aim'] = list(aim)
+    current = mem.get('recall_orbit_aim')
+    if chart.ch9_shared_failed_orbit_aim(mem, current):
+        mem.pop('recall_orbit_aim', None)
+        current = None
+        # A jump receipt earned for this now-rejected aim must not confirm a
+        # reselected open orbit through the stale target placement.
+        (mem.get('y_jumped') or {}).pop('RECALL', None)
+        (mem.get('y_jumped_res') or {}).pop('RECALL', None)
+        confirmed = mem.get('y_jump_target_confirmed')
+        if isinstance(confirmed, dict) and confirmed.get('step') == 'RECALL':
+            mem.pop('y_jump_target_confirmed', None)
+        near = mem.get('near_goal')
+        if isinstance(near, dict) and near.get('step') == 'RECALL':
+            mem.pop('near_goal', None)
+    if current is None:
+        from docich.hanjuku_speedrun.hanjuku.flows.boss_pursuit import nearest_orbit_cell
+        aim = nearest_orbit_cell(mem, state.get('camp_world'))
+        if aim:
+            mem['recall_orbit_aim'] = list(aim)
+    if chart.ch9_orbit_exhausted(mem) and not mem.get('recall_orbit_aim'):
+        state['orbit_exhausted'] = True
+    else:
+        state.pop('orbit_exhausted', None)
 
 
 def _reset_boss_jump(mem):
@@ -2931,7 +2971,7 @@ def _abort_boss_redirect(mem, state, event, reason, screen=None, marker=None):
             and jump.get('mode') == 'target'):
         mem.pop('y_jump', None)
     _reset_boss_jump(mem)
-    _flow(mem).pop('recall', None)
+    _pop_owner_recall_state(mem, state)
     mem['uncertain'] = True
     _arm_recall_skip(mem, state, BOSS_RETRY_TICKS)
     _record(mem, 'camp_boss_redirect_aborted', resulting_event=event,
