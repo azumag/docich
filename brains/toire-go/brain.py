@@ -105,6 +105,17 @@ STATE_SCHEMA = 5
 # window geometry, so this game-specific probe calibration accounts for that
 # fixed shell layout here rather than complicating the generic adapter.
 HSP_SHELL_TOP_PX = 30
+GAME_CANVAS_WIDTH = 640
+GAME_CANVAS_HEIGHT = 410
+# The legacy probes were calibrated against the unmodified page whose canvas
+# starts 7.5 CSS px left of the brain's centered-canvas approximation.  The
+# fitted reconstruction uses the real canvas instead of that accidental page
+# layout.  HUD digit cells are measured directly in canvas display pixels and
+# therefore move seven columns right; player coordinates are divided by two
+# for internal game units, so the same layout difference is 3.75 there.  Keep
+# the gameplay controller in its validated legacy coordinate frame.
+FITTED_PROBE_X_SHIFT = 3.75
+FITTED_DIGIT_X_SHIFT = 7
 
 # Exact red core bitmaps of HUD digits in the fixed HSP canvas font, packed
 # as 16 bits per row.  The game scales its internal 320x200 canvas by two, so
@@ -279,7 +290,9 @@ def _player_position(
         return None
     return ((min_x - left - 20) / 2.0, (min_y - top) / 2.0 - 6.0)
 
-def _read_ffmpeg_rgb_image(path: str) -> tuple[int, int, bytes]:
+def _read_ffmpeg_rgb_image(
+    path: str, crop_scale: tuple[int, int, int, int] | None = None,
+) -> tuple[int, int, bytes]:
     """Decode a local screenshot through the ffmpeg binary the adapter already requires.
 
     Pillow is the fast path where the optional screen tooling is installed, but
@@ -288,11 +301,21 @@ def _read_ffmpeg_rgb_image(path: str) -> tuple[int, int, bytes]:
     that fixed shape is accepted and malformed output fails closed to neutral
     probes rather than guessed gameplay input.
     """
+    command = [
+        "ffmpeg", "-loglevel", "error", "-i", path,
+    ]
+    if crop_scale is not None:
+        crop_x, crop_y, crop_width, crop_height = crop_scale
+        command += [
+            "-vf",
+            f"crop={crop_width}:{crop_height}:{crop_x}:{crop_y},"
+            f"scale={GAME_CANVAS_WIDTH}:{GAME_CANVAS_HEIGHT}:flags=neighbor",
+        ]
+    command += [
+        "-frames:v", "1", "-f", "image2pipe", "-c:v", "ppm", "-",
+    ]
     result = subprocess.run(
-        [
-            "ffmpeg", "-loglevel", "error", "-i", path,
-            "-frames:v", "1", "-f", "image2pipe", "-c:v", "ppm", "-",
-        ],
+        command,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
         timeout=3,
@@ -313,15 +336,60 @@ def _read_ffmpeg_rgb_image(path: str) -> tuple[int, int, bytes]:
     return width, height, pixels
 
 
-def _read_rgb_image(path: str) -> tuple[int, int, bytes]:
+def _read_rgb_image(
+    path: str, crop_scale: tuple[int, int, int, int] | None = None,
+) -> tuple[int, int, bytes]:
     try:
         from PIL import Image
 
         with Image.open(path) as image:
             rgb = image.convert("RGB")
+            if crop_scale is not None:
+                crop_x, crop_y, crop_width, crop_height = crop_scale
+                rgb = rgb.crop((crop_x, crop_y, crop_x + crop_width, crop_y + crop_height))
+                rgb = rgb.resize(
+                    (GAME_CANVAS_WIDTH, GAME_CANVAS_HEIGHT),
+                    Image.Resampling.NEAREST,
+                )
             return rgb.width, rgb.height, rgb.tobytes()
     except ImportError:
-        return _read_ffmpeg_rgb_image(path)
+        return _read_ffmpeg_rgb_image(path, crop_scale)
+
+
+def _fitted_canvas_crop(meta: dict | None) -> tuple[int, int, int, int] | None:
+    """Return the scaled CSS canvas crop when the capture hook fitted it.
+
+    The presentation hook scales the 640x410 canvas with nearest-neighbor
+    rendering.  Reconstructing that crop back to 640x410 keeps the small
+    digit/skin probes exact-color based instead of forcing every probe to
+    understand fractional browser scaling.
+    """
+    if not isinstance(meta, dict) or meta.get("browser_fit_game_canvas") is not True:
+        return None
+    window = meta.get("browser_window")
+    if not isinstance(window, dict):
+        return None
+    x = window.get("x")
+    y = window.get("y")
+    window_width = window.get("width")
+    window_height = window.get("height")
+    if not (type(x) is int and type(y) is int
+            and type(window_width) is int and type(window_height) is int
+            and x >= 0 and y >= 0 and window_width > 0 and window_height > 0):
+        return None
+    scale = min(
+        window_width / GAME_CANVAS_WIDTH,
+        window_height / GAME_CANVAS_HEIGHT,
+    )
+    scaled_width = GAME_CANVAS_WIDTH * scale
+    scaled_height = GAME_CANVAS_HEIGHT * scale
+    precise_left = x + (window_width - scaled_width) / 2
+    precise_top = y
+    left = int(round(precise_left))
+    right = int(round(precise_left + scaled_width))
+    top = int(round(precise_top))
+    bottom = int(round(precise_top + scaled_height))
+    return (left, top, max(1, right - left), max(1, bottom - top))
 
 def _canvas_origin(width: int, height: int, meta: dict | None) -> tuple[int, int, int, int]:
     """Return the browser-window canvas area inside a full-display screenshot."""
@@ -348,16 +416,25 @@ def screenshot_features(path: str | None, meta: dict | None = None) -> dict:
             "distance_finish_diff": 999, "restart_digit_diff": 999,
             "player_x": None, "player_y": None}
     try:
-        width, height, data = _read_rgb_image(path)
+        crop_scale = _fitted_canvas_crop(meta)
+        width, height, data = _read_rgb_image(path, crop_scale)
         # The game canvas is 640x410 and centered horizontally in the
         # browser viewport.  The large gameplay fills are exact flat colors
         # in live Chrome captures, so exact byte scans stay cheap even at
-        # this game's short observation interval.
-        window_x, window_y, window_width, _window_height = _canvas_origin(width, height, meta)
-        canvas_left = max(0, window_x + (window_width - 640) // 2)
-        canvas_right = min(width, canvas_left + 640)
-        canvas_top = max(0, window_y)
-        canvas_bottom = min(height, canvas_top + 410)
+        # this game's short observation interval.  A fitted browser canvas is
+        # first reconstructed to the same logical 640x410 shape, so the scan
+        # coordinates below intentionally remain shared by both layouts.
+        if crop_scale is not None:
+            canvas_left = 0
+            canvas_right = min(width, GAME_CANVAS_WIDTH)
+            canvas_top = 0
+            canvas_bottom = min(height, GAME_CANVAS_HEIGHT)
+        else:
+            window_x, window_y, window_width, _window_height = _canvas_origin(width, height, meta)
+            canvas_left = max(0, window_x + (window_width - 640) // 2)
+            canvas_right = min(width, canvas_left + 640)
+            canvas_top = max(0, window_y)
+            canvas_bottom = min(height, canvas_top + 410)
         cyan = _count_near_rgb(
             data,
             width,
@@ -384,31 +461,37 @@ def screenshot_features(path: str | None, meta: dict | None = None) -> dict:
             (192, 192, 192),
             0,
         )
+        digit_x_shift = FITTED_DIGIT_X_SHIFT if crop_scale is not None else 0
         digit1_diff = min(
             _red_digit_hamming(
                 data, width, height,
-                canvas_left + 78 + dx, canvas_top + 384, DIGIT1_ROWS,
+                canvas_left + 78 + digit_x_shift + dx, canvas_top + 384 + dy, DIGIT1_ROWS,
             )
             for dx in (-1, 0, 1)
+            for dy in ((-1, 0, 1) if crop_scale is not None else (0,))
         )
         digit2_diff = min(
             _red_digit_hamming(
                 data, width, height,
-                canvas_left + 78 + dx, canvas_top + 384, DIGIT2_ROWS,
+                canvas_left + 78 + digit_x_shift + dx, canvas_top + 384 + dy, DIGIT2_ROWS,
             )
             for dx in (-1, 0, 1)
+            for dy in ((-1, 0, 1) if crop_scale is not None else (0,))
         )
         distance_finish_diff = min(digit1_diff, digit2_diff)
         restart_digit_diff = min(
             _black_digit_hamming(
                 data, width, height,
-                canvas_left + 78 + dx, canvas_top + 384, DIGIT6_ROWS,
+                canvas_left + 78 + digit_x_shift + dx, canvas_top + 384 + dy, DIGIT6_ROWS,
             )
             for dx in (-1, 0, 1)
+            for dy in ((-1, 0, 1) if crop_scale is not None else (0,))
         )
         player = _player_position(
             data, width, height, canvas_left, canvas_top, canvas_right, min(canvas_bottom, canvas_top + 370),
         )
+        if crop_scale is not None and player is not None:
+            player = (player[0] - FITTED_PROBE_X_SHIFT, player[1])
         return {
             "stage2_cyan": cyan,
             "red_hud": red,

@@ -174,7 +174,12 @@ class TestCommandBuild(BrowserAdapterTestBase):
         )
         text = script.read_text(encoding="utf-8")
         self.assertIn("body > *:not(.emscripten_border)", text)
+        # HSP text measurement uses these hidden helper nodes; hiding them makes
+        # gameplay HUD text disappear even though sprites still render.
+        self.assertIn(":not(#hsp3dishFontCanvas):not(#hsp3dishFontDiv)", text)
         self.assertIn("window.innerWidth / baseWidth", text)
+        self.assertIn("canvas.style.width", text)
+        self.assertIn("image-rendering: pixelated", text)
         # The outer Node template literal must preserve a literal backslash-n in
         # the injected page expression; one backslash is expanded before CDP
         # evaluation and makes the expression a syntax error.
@@ -228,6 +233,35 @@ class TestCommandBuild(BrowserAdapterTestBase):
         self.assertEqual(observation.meta, {
             "browser_window": {"x": 0, "y": 90, "width": 960, "height": 540},
         })
+
+    def test_viewport_observation_marks_fitted_game_canvas(self):
+        self.g.display.viewport_x = 0
+        self.g.display.viewport_y = 90
+        self.g.display.viewport_width = 960
+        self.g.display.viewport_height = 540
+        ctx = self._make_ctx(browser_raw={
+            "url": "https://example.invalid/game",
+            "binary": "/usr/bin/chromium",
+            "use_viewport": True,
+            "fit_game_canvas": True,
+        })
+        observation = browser.BrowserAdapter(ctx).observe()
+        self.assertEqual(observation.meta["browser_fit_game_canvas"], True)
+
+    def test_fitted_game_canvas_publishes_geometry_without_viewport(self):
+        ctx = self._make_ctx(browser_raw={
+            "url": "https://example.invalid/game",
+            "binary": "/usr/bin/chromium",
+            "fit_game_canvas": True,
+        })
+        observation = browser.BrowserAdapter(ctx).observe()
+        self.assertEqual(observation.meta["browser_window"], {
+            "x": 0,
+            "y": 0,
+            "width": self.g.display.width,
+            "height": self.g.display.height,
+        })
+        self.assertEqual(observation.meta["browser_fit_game_canvas"], True)
 
 
 

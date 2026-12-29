@@ -44,20 +44,21 @@ const expression = `(() => {
       style.id = "docich-game-canvas-fit";
       style.textContent = [
         "body { margin: 0 !important; overflow: hidden !important; }",
-        "body > *:not(.emscripten_border) { display: none !important; }",
-        ".emscripten_border { border: 0 !important; margin: 0 !important; overflow: hidden !important; }",
-        "canvas.emscripten { transform-origin: top center !important; }",
+        "body > *:not(.emscripten_border):not(#hsp3dishFontCanvas):not(#hsp3dishFontDiv) { display: none !important; }",
+        ".emscripten_border { border: 0 !important; margin: 0 !important; }",
+        "canvas.emscripten { image-rendering: pixelated !important; }",
       ].join("\\n");
       document.documentElement.appendChild(style);
     }
     const fitCanvas = () => {
       const canvas = document.getElementById("canvas");
       if (!(canvas instanceof HTMLCanvasElement)) return;
-      const baseWidth = canvas.offsetWidth;
-      const baseHeight = canvas.offsetHeight;
+      const baseWidth = canvas.width;
+      const baseHeight = canvas.height;
       if (!(baseWidth > 0) || !(baseHeight > 0)) return;
       const scale = Math.min(window.innerWidth / baseWidth, window.innerHeight / baseHeight);
-      canvas.style.transform = scale > 0 ? "scale(" + scale + ")" : "";
+      canvas.style.width = scale > 0 ? String(baseWidth * scale) + "px" : "";
+      canvas.style.height = scale > 0 ? String(baseHeight * scale) + "px" : "";
     };
     if (!window.__docichGameCanvasFit) {
       window.addEventListener("resize", fitCanvas);
