@@ -15,7 +15,9 @@ EGG_HP_THRESHOLD = 100
 def tamagocarry_assessment(ally):
     """HP-only command choice; stateless because the menu re-evaluates on HP change."""
     hp = getattr(ally, 'hp', None)
-    if type(hp) is int and hp <= EGG_HP_THRESHOLD:
+    # 0/negative HP is a dead ally or an OCR misread; neither justifies spending
+    # the scarce egg, so the throw holds unless HP is proven positive and low.
+    if type(hp) is int and 0 < hp <= EGG_HP_THRESHOLD:
         return {'action': 'skill2', 'rule': 'egg_at_low_hp'}
     if type(hp) is not int:
         return {'action': 'skill1', 'rule': 'utchari_hp_unmeasured'}

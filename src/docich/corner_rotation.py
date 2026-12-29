@@ -3151,11 +3151,13 @@ class CornerRotationManager:
         record = state.get("auto_resume")
         if (not isinstance(record, dict)
                 or record.get("request_id") != reservation.get("request_id")):
+            # No exhausted flag here: the latch path below records the failure
+            # through `_record_failed_corner_once` on every re-read, so there is
+            # no resume-specific exhaustion row to dedup (docich#8862 item 6).
             record = {"request_id": reservation.get("request_id"),
                       "corner": reservation.get("corner"),
                       "attempts": 0,
-                      "next_attempt_at": now,
-                      "exhausted_recorded": False}
+                      "next_attempt_at": now}
             state["auto_resume"] = record
         attempts = record.get("attempts")
         if type(attempts) is not int or attempts < 0:
@@ -3168,7 +3170,7 @@ class CornerRotationManager:
             return False, record
         return True, record
 
-    def _release_for_execution_resume(self, state, reservation, adapter, now, *, manual=False):
+    def _release_for_execution_resume(self, state, reservation, adapter, now):
         """Unlatch a reservation whose corner execution is provably undriven.
 
         The latch is written only after ``execute()`` raised or the process
@@ -3285,8 +3287,7 @@ class CornerRotationManager:
                     base_unrestored=self._leftover_corner_game(adapter, reservation),
                     manual=is_manual,
                 )
-        outcome = self._release_for_execution_resume(state, reservation, adapter,
-                                                     now, manual=is_manual)
+        outcome = self._release_for_execution_resume(state, reservation, adapter, now)
         if outcome is not None:
             return outcome
         # Keep the latch, but the failure must stay recorded for the operator

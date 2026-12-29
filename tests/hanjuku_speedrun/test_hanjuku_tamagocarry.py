@@ -93,9 +93,24 @@ def test_neither_named_skill_on_menu_does_not_engage_the_rule(events):
     assert 'tamagocarry' not in str(state.get('battle', {}))
 
 
+def test_zero_hp_never_spends_the_egg(events):
+    state = mem()
+    # A dead-or-misread zero must not burn the scarce egg (docich#8862 item 4).
+    assert menus.monster_menu_step(view(cursor=160, ally_hp=0), state) == [menus.pad('a')]
+    assert state['monster_menu_choice'] == 'skill1'
+
+
+def test_negative_hp_never_spends_the_egg(events):
+    state = mem()
+    assert menus.monster_menu_step(view(cursor=160, ally_hp=-8), state) == [menus.pad('a')]
+    assert state['monster_menu_choice'] == 'skill1'
+
+
 def test_assessment_is_pure_and_hp_driven():
     assert tamagocarry_assessment(panel(hp=300)) == {'action': 'skill1', 'rule': 'utchari_default'}
     assert tamagocarry_assessment(panel(hp=100)) == {'action': 'skill2', 'rule': 'egg_at_low_hp'}
     assert tamagocarry_assessment(panel(hp=1)) == {'action': 'skill2', 'rule': 'egg_at_low_hp'}
     assert tamagocarry_assessment(panel(hp=None)) == {'action': 'skill1', 'rule': 'utchari_hp_unmeasured'}
     assert tamagocarry_assessment(panel(hp=101)) == {'action': 'skill1', 'rule': 'utchari_default'}
+    assert tamagocarry_assessment(panel(hp=0)) == {'action': 'skill1', 'rule': 'utchari_default'}
+    assert tamagocarry_assessment(panel(hp=-5)) == {'action': 'skill1', 'rule': 'utchari_default'}
