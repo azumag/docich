@@ -46,7 +46,7 @@ def _row(message_id: str, display: str, text: str) -> str:
 def _ack(script: str, chat_dir: Path, batch: Path, extra_env: dict[str, str]) -> subprocess.CompletedProcess[str]:
     env_name = SOURCES[script][0]
     env = os.environ.copy()
-    env.update({env_name: str(chat_dir), "CHAT_INGEST_OVERLAY_NOTIFY": "0", **extra_env})
+    env.update({env_name: str(chat_dir), "CHAT_INGEST_OVERLAY_NOTIFY": "0", "DOCICH_ROOT": str(ROOT), **extra_env})
     return subprocess.run(
         ["bash", str(SOVIET_NOW / script), "ack-batch", str(batch)],
         cwd=SOVIET_NOW,
