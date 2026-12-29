@@ -16,6 +16,10 @@ extra_args = ["--enable-unsafe-swiftshader"]
 # Space/方向キーの既定スクロールが復活するとcanvas外へずれる。readiness後に
 # capture段階のpreventDefault hookを入れ、配信captureを先頭へ保つ。
 prevent_game_key_scroll = true
+# 公開ページにはゲームcanvas直下にランキングiframeと説明文がある。通常閲覧では
+# 残し、配信browserだけDevTools hookで非ゲーム要素を隠してcanvasをviewportに
+# 内接フィットさせる。公開ページやrankingデータ自体は変更しない。
+fit_game_canvas = true
 
 [agent]
 enabled = true

@@ -432,6 +432,7 @@ def test_production_rotation_contains_toire_go_browser_corner():
     assert game.raw["browser"]["window_pattern"] == "トイレへGO"
     assert game.raw["browser"]["extra_args"] == ["--enable-unsafe-swiftshader"]
     assert game.raw["browser"]["prevent_game_key_scroll"] is True
+    assert game.raw["browser"]["fit_game_canvas"] is True
     assert game.raw["twitch"]["category_id"] == "2108886697"
     assert game.raw["twitch"]["category_name"] == "Toilet he Go 1+2"
     assert "トイレへGO" in game.raw["twitch"]["tags"]

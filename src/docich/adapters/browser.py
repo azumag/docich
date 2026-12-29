@@ -154,6 +154,11 @@ def validate_browser_preflight(game) -> None:
             raise AdapterError(
                 "[browser] prevent_game_key_scroll は boolean である必要があります"
             )
+        fit_game_canvas = raw.get("fit_game_canvas", False)
+        if type(fit_game_canvas) is not bool:
+            raise AdapterError(
+                "[browser] fit_game_canvas は boolean である必要があります"
+            )
         for arg in extra_args:
             text = str(arg)
             if any(text == flag or text.startswith(f"{flag}=") for flag in RUNTIME_OWNED_FLAGS):
@@ -592,7 +597,11 @@ class BrowserCoordinatorAdapter:
         fixed message and does not make an otherwise healthy browser corner
         fail closed.
         """
-        if browser_raw(self.game).get("prevent_game_key_scroll", False) is not True:
+        raw = browser_raw(self.game)
+        if (
+            raw.get("prevent_game_key_scroll", False) is not True
+            and raw.get("fit_game_canvas", False) is not True
+        ):
             return
         node = procs.which("node")
         script = (
@@ -604,7 +613,13 @@ class BrowserCoordinatorAdapter:
             return
         try:
             result = procs.run(
-                [node, str(script), str(self._debug_port()), expected_url],
+                [
+                    node,
+                    str(script),
+                    str(self._debug_port()),
+                    expected_url,
+                    "1" if raw.get("fit_game_canvas", False) is True else "0",
+                ],
                 timeout=timeout,
             )
         except (OSError, TimeoutExpired):

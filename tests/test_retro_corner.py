@@ -3774,6 +3774,28 @@ class TestRetroCornerAnnounce(RetroCornerTestBase):
         self.assertTrue(chats[0].startswith("半熟英雄コーナーです。"), chats)
         self.assertNotIn("テキストベースゲームコーナー", chats[0])
 
+    def test_browser_game_announcement_uses_browser_heading_and_public_url(self):
+        (self.root / "config" / "games" / "toire-go.toml").write_text(
+            """
+[game]
+name = "toire-go"
+title = "トイレへGO"
+adapter = "browser"
+[browser]
+url = "https://toire-7684c.web.app/1and2/main.html"
+[corner]
+intro = "トイレへGOをお送りします。"
+""",
+            encoding="utf-8",
+        )
+        chats = []
+        mgr, _ = self._manager_with_chat([None], chats.append)
+        mgr._announce_start_locked({"game": "toire-go"})
+        self.assertTrue(chats[0].startswith("ブラウザゲームコーナーです。"), chats)
+        self.assertNotIn("テキストベースゲームコーナー", chats[0])
+        self.assertIn("トイレへGOをお送りします。", chats[0])
+        self.assertIn("ゲームURL: https://toire-7684c.web.app/1and2/main.html", chats[0])
+
     def test_strategy_announcement_uses_game_scoped_history_and_all_value_types(self):
         from docich.resolver import strategy_history_dir, strategy_path
         from docich.resolver.robots import DEFAULT_STRATEGY
