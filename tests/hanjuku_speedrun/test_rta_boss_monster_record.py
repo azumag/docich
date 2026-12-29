@@ -9,6 +9,7 @@ from docich.hanjuku_speedrun.hanjuku.os_layer.phase import classify
 from docich.hanjuku_speedrun.hanjuku.os_layer.pixels import read_png
 from docich.hanjuku_speedrun.hanjuku.os_layer.screen import parse
 from docich.hanjuku_speedrun.hanjuku.os_layer.screen import EggRow, Screen
+from docich.hanjuku_speedrun.hanjuku.state.regions import sorties as _sorties
 from pathlib import Path
 
 
@@ -67,7 +68,8 @@ def test_the_boss_defeat_stage_closes_the_fight_before_the_stale_text_bound():
     frame = read_png(Path(__file__).resolve().parents[1] / 'fixtures/hanjuku/g1874-ch5-boss-defeat-stage.png')
     screen = parse(frame, phase=classify(frame))
     assert screen.kind == 'text' and screen.text.startswith('だいまおう「')
-    mem = {'chapter': 5, 'tick': 5, '_records': []}
+    mem = {'chapter': 5, 'tick': 5, '_records': [],
+           'sorties': {'5-B1': {'general': 'アルテミス', 'target': 'ボス', 'status': 'arrived'}}}
     battle._boss_entry_seed(mem, 'アルテミス', 'ボス', 'A:1')
     see(mem, 'だいまおう', 486, ally=('アルテミス', 49))
     see(mem, 'だいまおう', 62, ally=('アルテミス', 49))
@@ -78,6 +80,24 @@ def test_the_boss_defeat_stage_closes_the_fight_before_the_stale_text_bound():
                          ('battle_result', 'だいまおう', 'unclassified', 62)]
     closed = [r for r in mem['_records'] if r['decision'] == 'boss_battle_seed_closed']
     assert closed and '上限' not in closed[-1]['reason']
+    assert _sorties(mem)['5-B1']['entry_closed_tick'] == 5
+
+
+def test_a_measured_boss_fight_closed_on_the_map_marks_the_entry_for_fast_relaunch():
+    mem = seeded()
+    mem['tick'] = 1234
+    mem['sorties'] = {'12-B1': {'general': 'ラクレット', 'target': 'ボス', 'status': 'arrived'}}
+    see(mem, 'ボイルド', 793)
+    battle._close_boss_entry_seed(mem, mem['battle'], 'map', 'test')
+    assert _sorties(mem)['12-B1']['entry_closed_tick'] == 1234
+
+
+def test_a_precombat_seed_closed_on_the_map_does_not_mark_the_entry():
+    mem = seeded()
+    mem['tick'] = 1234
+    mem['sorties'] = {'12-B1': {'general': 'ラクレット', 'target': 'ボス', 'status': 'arrived'}}
+    battle._close_boss_entry_seed(mem, mem['battle'], 'map', 'test')
+    assert 'entry_closed_tick' not in _sorties(mem)['12-B1']
 
 
 def test_the_clear_reflection_names_the_last_boss(tmp_path):
