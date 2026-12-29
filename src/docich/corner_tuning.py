@@ -5,10 +5,12 @@ and optional: deleting it returns rotation to the values in the TOML config.
 Only two kinds of adjustment are supported:
 
 * per-duration-class post-corner gap overrides (minutes, 5..60)
-* popular-corner boosts (cooldown and post-corner gap factors). Boosts are
-  permanent: they stay active until the next popular poll replaces them or
-  the tuning file is edited (2026-12-27 owner decision). Entries written by
-  the old format keep their finite ``until`` and still expire.
+* popular-poll losses. Every corner that was offered and got no vote gains one
+  loss, and each loss adds one more base cooldown to its rolling cooldown.
+  There is no upper bound; a single vote clears the corner's own losses
+  (2026-12-30 owner decision). Losses never expire by themselves.
+
+The earlier ``boosts`` map (a shortened cooldown for the winner) is ignored.
 """
 from __future__ import annotations
 
@@ -24,9 +26,7 @@ MAX_BYTES = 16 * 1024
 DURATION_CLASSES = ("very_short", "short", "medium", "long")
 GAP_MIN_MINUTES = 5.0
 GAP_MAX_MINUTES = 60.0
-BOOST_COOLDOWN_FACTOR = 0.5
-BOOST_GAP_FACTOR = 0.5
-MAX_BOOSTS = 32
+MAX_LOSS_CORNERS = 128
 
 
 def path(g) -> Path:
@@ -43,7 +43,7 @@ def clamp_gap_minutes(value: float) -> float:
 
 def normalize(raw) -> dict:
     """Return a validated tuning dict, or an empty tuning on bad input."""
-    empty = {"schema": SCHEMA, "updated_at": 0.0, "gaps": {}, "boosts": {}}
+    empty = {"schema": SCHEMA, "updated_at": 0.0, "gaps": {}, "losses": {}}
     if not isinstance(raw, dict) or raw.get("schema") != SCHEMA:
         return empty
     gaps = {}
@@ -53,33 +53,19 @@ def normalize(raw) -> dict:
             value = raw_gaps.get(duration_class)
             if _finite(value) and GAP_MIN_MINUTES <= float(value) <= GAP_MAX_MINUTES:
                 gaps[duration_class] = float(value)
-    boosts = {}
-    raw_boosts = raw.get("boosts")
-    if isinstance(raw_boosts, dict):
-        for corner, boost in list(raw_boosts.items())[:MAX_BOOSTS]:
-            if (not isinstance(corner, str) or not corner or len(corner) > 128
-                    or not isinstance(boost, dict)):
-                continue
-            until = boost.get("until")
-            cooldown_factor = boost.get("cooldown_factor", 1.0)
-            gap_factor = boost.get("gap_factor", 1.0)
-            if ((until is not None and not _finite(until))
-                    or not _finite(cooldown_factor) or not 0 < float(cooldown_factor) <= 1.0
-                    or not _finite(gap_factor) or not 0 < float(gap_factor) <= 1.0):
-                continue
-            boosts[corner] = {
-                "until": None if until is None else float(until),
-                "cooldown_factor": float(cooldown_factor),
-                "gap_factor": float(gap_factor),
-                "source": str(boost.get("source") or "poll")[:32],
-                "at": float(boost["at"]) if _finite(boost.get("at")) else 0.0,
-            }
+    losses = {}
+    raw_losses = raw.get("losses")
+    if isinstance(raw_losses, dict):
+        for corner, count in list(raw_losses.items())[:MAX_LOSS_CORNERS]:
+            if (isinstance(corner, str) and corner and len(corner) <= 128
+                    and type(count) is int and count > 0):
+                losses[corner] = count
     updated_at = raw.get("updated_at")
     return {
         "schema": SCHEMA,
         "updated_at": float(updated_at) if _finite(updated_at) else 0.0,
         "gaps": gaps,
-        "boosts": boosts,
+        "losses": losses,
     }
 
 
@@ -107,15 +93,9 @@ def gap_overrides_seconds(g) -> dict:
     }
 
 
-def active_boosts(tuning: dict, now: float) -> dict:
-    boosts = tuning.get("boosts") if isinstance(tuning, dict) else None
-    if not isinstance(boosts, dict):
-        return {}
-    return {
-        corner: boost for corner, boost in boosts.items()
-        if isinstance(boost, dict)
-        and (boost.get("until") is None or boost.get("until", 0) > now)
-    }
+def cooldown_for(tuning: dict, corner_id: str, base_seconds: float) -> float:
+    """Rolling cooldown: one base cooldown plus one more per lost poll."""
+    return max(0.0, float(base_seconds)) * (1 + tuning["losses"].get(corner_id, 0))
 
 
 def apply_gap_delta(g, delta_minutes: int, now: float, base_gaps: dict) -> dict:
@@ -135,31 +115,14 @@ def apply_gap_delta(g, delta_minutes: int, now: float, base_gaps: dict) -> dict:
     return write(g, tuning)
 
 
-def apply_boost(g, corner_id: str, now: float) -> dict:
+def apply_popular_result(g, voted, unvoted, now: float) -> dict:
+    """Clear the losses of corners that got a vote; add one to the others."""
     tuning = read(g)
-    boosts = {
-        corner: boost for corner, boost in tuning["boosts"].items()
-        if isinstance(boost, dict)
-        and (boost.get("until") is None or boost.get("until", 0) > now)
-        # 人気アンケート由来のブーストは常に最新の勝者1件だけを残す。
-        and (corner == corner_id or boost.get("source") != "popular")
-    }
-    boosts[corner_id] = {
-        # 期限なし — 次の人気アンケート結果または手動解除まで有効。
-        "until": None,
-        "cooldown_factor": BOOST_COOLDOWN_FACTOR,
-        "gap_factor": BOOST_GAP_FACTOR,
-        "source": "popular",
-        "at": float(now),
-    }
-    if len(boosts) > MAX_BOOSTS:
-        ordered = sorted(
-            boosts.items(),
-            key=lambda item: (
-                float("inf") if item[1].get("until") is None else item[1]["until"],
-                item[1].get("at", 0)),
-            reverse=True)
-        boosts = dict(ordered[:MAX_BOOSTS])
-    tuning["boosts"] = boosts
+    losses = dict(tuning["losses"])
+    for corner in voted:
+        losses.pop(corner, None)
+    for corner in unvoted:
+        losses[corner] = losses.get(corner, 0) + 1
+    tuning["losses"] = losses
     tuning["updated_at"] = float(now)
     return write(g, tuning)

@@ -236,14 +236,13 @@ def test_scheduled_manual_corner_is_announced_when_it_comes_first(tmp_path):
     assert record["due_at"] == int(clock[0] + 1800)
 
 
-def test_notice_names_the_least_cooled_corner_after_every_corner_ran(tmp_path):
+def test_notice_names_the_first_cooldown_end_after_every_corner_ran(tmp_path):
     g, clock, _executor, _spoken, make = _manager(tmp_path, cooldown=3)
     manager = make()
     now = clock[0]
     state = manager.load(now)
-    # Every corner is still inside the 3h rolling cooldown. The exhausted
-    # rotation uses the least-cooled corner (retro) at the next interval slot
-    # instead of waiting for retro's cooldown to expire.
+    # Every corner is still inside the 3h rolling cooldown. retro clears
+    # first, one hour from now and after the next interval slot.
     state["history"] = [
         {"corner": "retro", "at": now - 7200, "source": "completion"},
         {"corner": "meriken", "at": now - 3600, "source": "completion"},
@@ -261,7 +260,7 @@ def test_notice_names_the_least_cooled_corner_after_every_corner_ran(tmp_path):
 
     record = corner_notice.read(g)
     assert record is not None
-    assert (record["corner"], record["due_at"]) == ("retro", int(now + 1800))
+    assert (record["corner"], record["due_at"]) == ("retro", int(now + 3600))
 
 
 def test_notice_is_withdrawn_while_another_game_is_on_air(tmp_path):

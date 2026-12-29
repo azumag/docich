@@ -278,7 +278,7 @@ def test_rotation_projection_never_emits_seed_or_request_text(tmp_path):
     # the fixed hourly interval with a 24h rolling cooldown (#2187 follow-up).
     assert projection["schedule_mode"] == "interval"
     assert projection["interval_seconds"] == 3600
-    assert projection["cooldown_seconds"] == 86400.0
+    assert projection["cooldown_seconds"] == 28800.0
     assert "last_result_corner" not in projection
     assert "last_result_status" not in projection
     assert "last_result_age_sec" not in projection

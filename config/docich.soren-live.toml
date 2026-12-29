@@ -65,9 +65,12 @@ very_short_gap_minutes = 5
 medium_gap_minutes = 25
 long_gap_minutes = 25
 # 同一cornerの再選択を許すまでのrolling窓。予約・実開始・終了・手動使用を数える。
-# 全eligible cornerがcooldown中になった場合だけ、残りが最短のcornerを次の枠で開始する
-# （24h cooldownの唯一の例外、2026-11-22 オーナー決定）。
-cooldown_hours = 24.0
+# cooldown中のcornerは自動では開始しない。全cornerがcooldown中なら、最初に明けるまで
+# ソ連ゲームを続ける（2026-12-30 オーナー決定。残り最短を繰り上げる例外は廃止）。
+# 人気投票で0票だったcornerは、そのたびにこの時間が1回分ずつ加算される（上限なし）。
+# 1票でも入れば加算は0に戻る。
+# 実測の一巡（約8.6時間）より少し短くして、加算の無いcornerが途切れず回るようにする。
+cooldown_hours = 8.0
 # 予想がin-flightの間、dueになったコーナーを通常の10分boundaryでexpireさせず、
 # 予想終了まで待つ上限。予想が固まった場合の安全弁（0-180分）。
 prediction_hold_wait_minutes = 90
