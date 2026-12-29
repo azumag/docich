@@ -304,7 +304,7 @@ def test_audit_still_files_when_a_choosable_card_was_not_carried():
     assert event['kind'] in ('sortie_without_cards', 'sortie_kit_unconfirmed')
 
 
-# --- battle層: marker戦闘だけの開幕順 ------------------------------------------
+# --- battle層: marker/通常戦闘の開幕順 ------------------------------------------
 
 def _battle_opening_card(marker, ally='キール', ally_hp=65):
     step = 'S1'
@@ -336,15 +336,16 @@ def test_marker_battle_opens_with_the_lethal_card_first():
     assert _battle_opening_card(marker=True) == 'ファバード'
 
 
-def test_plain_battle_keeps_the_existing_opening_order():
-    assert _battle_opening_card(marker=False) == 'クースカン'
+def test_plain_battle_also_uses_the_lethal_opening_card():
+    # owner 2026-12-30: 卵落とし例外以外では marker の有無で致死順を変えない。
+    assert _battle_opening_card(marker=False) == 'ファバード'
 
 
-def test_score_pressure_marker_battle_opens_lethal_first():
+def test_score_pressure_battle_also_opens_lethal_first():
     # 総合戦力で劣勢 (ココット24 vs ポセイドン85) の pressure 戦闘でも、
-    # marker 注文だけ致死のファバードが先に開く。
+    # owner 2026-12-30順では marker の有無に関係なく致死のファバードが先に開く。
     assert _battle_opening_card(marker=True, ally='ココット', ally_hp=24) == 'ファバード'
-    assert _battle_opening_card(marker=False, ally='ココット', ally_hp=24) == 'クースカン'
+    assert _battle_opening_card(marker=False, ally='ココット', ally_hp=24) == 'ファバード'
 
 
 # --- 境界・伝播・パリティの追加 -----------------------------------------------
