@@ -264,19 +264,19 @@ direct_default = "amd-api:DeepSeek-V4.1-Flash,opencode-go-api:muse-ember-1.1,clo
 [tsuitate_corner]
 review_agents = "@direct_default"
 
-# 分野横断の論文紹介コーナー (#1706)。manual_only = true の間は手動予約のみ。
-# discovery_queries で候補検索クエリを上書き可能。script_agents で原稿生成chainを指定。
-# direct chain は allowlist 済みの concrete model のみ。deprecated な qwen3-30b-a3b-fp8 ではなく
-# Workers AI 推奨 replacement の glm-4.7-flash を使う。
-# 実配信発火観測・overlay目視確認までは manual_only = true で自動抽選から除外。
+# 分野横断の論文紹介コーナー (#1706)。discovery_queries で候補検索クエリを上書き可能。
+# script_agents で原稿生成chainを指定。direct chain は allowlist 済みの concrete model のみ。
+# deprecated な qwen3-30b-a3b-fp8 ではなく Workers AI 推奨 replacement の glm-4.7-flash を使う。
+# arXiv backendはsite:演算子とnovel/surprising等の一般語を落としてcategory/用語queryへ
+# 変換するため、3クエリは生命科学・物理/環境・計算機/数学の分野 cluster で重複させない。
 [research_paper_corner]
 enabled = true
 duration_minutes = 6
 script_agents = "cloudflare-api:cf/zai-org/glm-4.7-flash"
 discovery_queries = [
-  "site:arxiv.org/abs new preprint surprising result 2026",
-  "site:arxiv.org/abs biology physics medicine surprising preprint 2026",
-  "site:arxiv.org/abs novel method unexpected finding 2026",
+  "site:arxiv.org/abs biology medicine neuroscience psychology preprint 2026",
+  "site:arxiv.org/abs physics quantum materials energy climate preprint 2026",
+  "site:arxiv.org/abs computer mathematics hci games preprint 2026",
 ]
 
 # AI文明観察日記 (#1705)。base_url は公開 read-only endpoint のみ。
