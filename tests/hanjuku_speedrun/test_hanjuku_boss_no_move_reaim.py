@@ -101,3 +101,47 @@ def test_a_rejected_orbit_aim_is_no_longer_held():
                            {'unit_world': [677, 337]})
     assert 'orbit_cell' not in entry and 'orbit_since' not in entry
     assert entry['failed_aims'] == [[900, 333]]
+
+
+def test_a_rejected_final_orbit_aim_is_shared_with_the_wave():
+    mem = memory()
+    entry = mem[bp.LIST_KEY]['ミント']
+    entry.update(ambush_cell=[900, 333], move_from=[676, 336])
+    probe = {'step': 'A', 'general': 'ミント', 'aim_source': 'orbit',
+             'pre_detour_aim': [900, 333]}
+    bp._note_redirect_move(mem, entry, probe, {'unit_world': [677, 337]})
+    assert mem[bp.SHARED_FAILED_AIMS]['cells'] == [[900, 333]]
+
+    # Another wave general does not spend a march rediscovering the same tile.
+    wave = {'ギー': {'step': 'B', 'launched': 9500}}
+    cells = [(700, 300), (800, 500), (900, 700)]
+    shared = [700 + bp.CH9_AMBUSH_X_OFFSET, 300]
+    mem.update({bp.LIST_KEY: wave,
+                'boss_cell': {'chapter': 9, 'cell': [900, 700], 'tick': 9990},
+                'boss_cell_track': [{'cell': list(c)} for c in cells],
+                bp.SHARED_FAILED_AIMS: {'chapter': 9, 'cells': [shared]}})
+    assert bp._ambush(mem, 'ギー') != tuple(shared)
+
+
+def test_a_rejected_detour_leg_is_not_shared_with_the_wave():
+    mem = memory()
+    entry = mem[bp.LIST_KEY]['ミント']
+    leg = list(chart.CH9_EAST_MOUTH)
+    entry.update(ambush_cell=leg, move_from=[676, 336])
+    probe = {'step': 'A', 'general': 'ミント', 'aim_source': 'orbit',
+             'pre_detour_aim': [900, 333]}
+    bp._note_redirect_move(mem, entry, probe, {'unit_world': [677, 337]})
+    assert bp.SHARED_FAILED_AIMS not in mem
+
+
+def test_a_stationed_orbit_cell_is_not_abandoned_because_another_general_failed():
+    cells = [(700, 300), (800, 500), (900, 700)]
+    post = [700 + bp.CH9_AMBUSH_X_OFFSET, 300]
+    mem = memory()
+    mem.update({bp.LIST_KEY: {'ギー': {'step': 'B', 'launched': 9500,
+                                       'orbit_cell': list(post)}},
+                'boss_cell': {'chapter': 9, 'cell': [900, 700], 'tick': 9990},
+                'boss_cell_track': [{'cell': list(c)} for c in cells],
+                bp.SHARED_FAILED_AIMS: {'chapter': 9, 'cells': [list(post)]}})
+    assert bp._ambush(mem, 'ギー', post) == tuple(post)
+    assert bp._ambush(mem, 'ギー', (700, 500)) != tuple(post)

@@ -113,6 +113,8 @@ PURSUIT_STUCK_COOLDOWN = 960
 # How far a held orbit cell may sit from a tracked point and still be "on the
 # track": the track points are deduplicated on a 16 px grid.
 TRACK_HOLD_PX = 24
+SHARED_FAILED_AIMS = 'boss_pursuit_failed_orbit_aims'
+SHARED_FAILED_AIMS_LIMIT = 24
 
 
 def _pair(value):
@@ -456,7 +458,48 @@ def ambush_contact(mem):
                 reason='ボスが待ち伏せの狙いセルに到達（将軍との接触とは別）')
 
 
-_aim_failed = chart.ch9_aim_failed
+def _shared_failed_aims(mem):
+    """Orbit aims already rejected by another wave general in this chapter."""
+    row = mem.get(SHARED_FAILED_AIMS)
+    if not isinstance(row, dict) or row.get('chapter') != (mem.get('chapter') or 0):
+        return []
+    return [list(cell) for cell in row.get('cells') or ()
+            if _pair(cell)]
+
+
+def _note_shared_failed_aim(mem, cell):
+    """Blacklist a final orbit aim that produced no movement.
+
+    Detour legs are deliberately not shared: the corridor waypoint and east
+    mouth are the only way onto the boss side, and one unit's rejection there
+    must not close the route for the whole wave.  A final orbit cell is
+    different: the same forest/rock tile that rejected one straight march is
+    terrain every later general would have to cross as well.
+    """
+    if not _pair(cell):
+        return
+    chapter = mem.get('chapter') or 0
+    row = mem.get(SHARED_FAILED_AIMS)
+    cells = _shared_failed_aims(mem)
+    if not isinstance(row, dict) or row.get('chapter') != chapter:
+        row = {'chapter': chapter, 'cells': cells}
+    if not any(abs(cell[0] - old[0]) + abs(cell[1] - old[1]) <= 16 for old in cells):
+        cells.append(list(cell))
+        del cells[:-SHARED_FAILED_AIMS_LIMIT]
+    row['cells'] = cells
+    mem[SHARED_FAILED_AIMS] = row
+
+
+def _shared_aim_failed(mem, cell) -> bool:
+    """Whether another wave general already rejected ``cell``."""
+    return bool(_pair(cell)) and any(
+        abs(cell[0] - old[0]) + abs(cell[1] - old[1]) <= 16
+        for old in _shared_failed_aims(mem))
+
+
+def _aim_failed(mem, entry, cell) -> bool:
+    """Whether this general, or the wave before him, already rejected ``cell``."""
+    return chart.ch9_aim_failed(entry, cell) or _shared_aim_failed(mem, cell)
 
 
 def _note_redirect_move(mem, entry, probe, metric):
@@ -516,6 +559,11 @@ def _note_redirect_move(mem, entry, probe, metric):
             failed_aims.append(failed_aim)
             if len(failed_aims) > FAILED_AIMS_LIMIT:
                 del failed_aims[:-FAILED_AIMS_LIMIT]
+        if (probe.get('aim_source') == 'orbit'
+                and _pair(probe.get('pre_detour_aim'))
+                and abs(probe['pre_detour_aim'][0] - failed_aim[0])
+                + abs(probe['pre_detour_aim'][1] - failed_aim[1]) <= 8):
+            _note_shared_failed_aim(mem, failed_aim)
         entry['ambush_offset'] = int(entry.get('ambush_offset') or 0) + 1
         entry['no_move_streak'] = int(entry.get('no_move_streak') or 0) + 1
         entry.pop('ambush_cell', None)
@@ -564,7 +612,9 @@ def _ambush(mem, general=None, unit=None):
     entry = wave.get(general) or {}
     offset = int(entry.get('ambush_offset') or 0) if isinstance(entry, dict) else 0
     orbit = entry.get('orbit_cell') if isinstance(entry, dict) else None
-    if (_pair(orbit) and not _aim_failed(entry, orbit)
+    at_orbit = _pair(unit) and _pair(orbit) and chart.ch9_near(unit, orbit)
+    if (_pair(orbit) and not chart.ch9_aim_failed(entry, orbit)
+            and (at_orbit or not _shared_aim_failed(mem, orbit))
             and any(_manhattan(orbit, chart.ch9_boss_x_shifted(mem.get('chapter') or 0, c))
                     <= TRACK_HOLD_PX for c in distinct)):
         return (orbit[0], orbit[1])
@@ -579,7 +629,7 @@ def _ambush(mem, general=None, unit=None):
     # Cells nobody holds first; when every cell is held, sharing one is fine.
     for held in (taken, ()):
         for aim in aims:
-            if not (_aim_failed(entry, aim)
+            if not (_aim_failed(mem, entry, aim)
                     or any(_manhattan(aim, other) <= 16 for other in held)):
                 return aim
     cand = distinct[(index + offset) % len(distinct)]
@@ -661,7 +711,7 @@ def _hold_station(mem, probe, unit, aim):
     entry = mem[LIST_KEY][probe['general']]
     entry['pursuit_tick'] = int(mem.get('tick') or 0)
     entry['unit_world'] = list(unit)
-    if _pair(aim) and not _aim_failed(entry, aim):
+    if _pair(aim) and not _aim_failed(mem, entry, aim):
         entry['orbit_cell'] = list(aim)
         entry.setdefault('orbit_since', int(mem.get('tick') or 0))
     if not probe.get('side_observed'):
@@ -1301,7 +1351,7 @@ def step(screen, mem, frame):
                     entry = (mem.get(LIST_KEY) or {}).get(probe['general'])
                 if entry is not None:
                     entry['ambush_until'] = int(mem.get('tick') or 0) + AMBUSH_WAIT_TICKS
-                    if not metric.get('no_move') or not _aim_failed(entry, placed):
+                    if not metric.get('no_move') or not _aim_failed(mem, entry, placed):
                         entry['ambush_cell'] = list(placed)
                         residual = (mem.get('y_jumped_res') or {}).get(PURSUIT_STEP)
                         if isinstance(residual, list) and len(residual) == 2:
@@ -1316,7 +1366,7 @@ def step(screen, mem, frame):
                     # it instead of moving the general along the ring.
                     orbit = probe.get('pre_detour_aim')
                     if (probe.get('aim_source') == 'orbit' and _pair(orbit)
-                            and not _aim_failed(entry, orbit)
+                            and not _aim_failed(mem, entry, orbit)
                             and entry.get('orbit_cell') != list(orbit)):
                         entry['orbit_cell'] = list(orbit)
                         entry['orbit_since'] = int(mem.get('tick') or 0)
