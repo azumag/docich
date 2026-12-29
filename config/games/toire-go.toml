@@ -12,6 +12,10 @@ window_pattern = "トイレへGO"
 # Xvfb配信環境ではGPU WebGLがblocklistされ真っ白になる。固定URLの自動プレイ用に
 # Chrome公式のsoftware WebGL fallbackだけを有効化する。
 extra_args = ["--enable-unsafe-swiftshader"]
+# 公開ページ側にも同等の修正を入れるが、deploy待ちや将来的な回帰で
+# Space/方向キーの既定スクロールが復活するとcanvas外へずれる。readiness後に
+# capture段階のpreventDefault hookを入れ、配信captureを先頭へ保つ。
+prevent_game_key_scroll = true
 
 [agent]
 enabled = true
