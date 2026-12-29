@@ -31,6 +31,7 @@ from docich.game_switch import RuntimeSpec  # noqa: E402
 from docich.naming import runtime_names  # noqa: E402
 from docich.new_corner_manager import NewCornerManager  # noqa: E402
 from docich.new_corner_view import PORTS, load_payload, port_for  # noqa: E402
+from docich.reply_research_web import arxiv_search_query  # noqa: E402
 
 CORNER_ID = "research-paper"
 AGENTS = "cloudflare-api:cf/zai-org/glm-4.7-flash"
@@ -124,6 +125,16 @@ def test_production_catalog_registers_research_paper_for_auto_rotation():
     # the candidate budget while being impossible primary sources.
     assert paper_config["discovery_queries"]
     assert all(query.startswith("site:arxiv.org/abs ") for query in paper_config["discovery_queries"])
+    transformed = [arxiv_search_query(query) for query in paper_config["discovery_queries"]]
+    # Generic novelty-only queries all collapse to the same fallback arXiv
+    # search. Keep the production clusters discipline-specific and distinct so
+    # the three discovery rounds cover different research areas.
+    assert len(set(transformed)) == len(transformed) == 3
+    assert transformed == [
+        "cat:q-bio.* OR cat:q-bio.NC OR all:psychology",
+        "cat:physics.* OR all:quantum OR cat:cond-mat.mtrl-sci OR all:energy OR cat:physics.ao-ph",
+        "cat:cs.* OR cat:math.* OR all:hci OR all:games",
+    ]
     assert (row.adapter, row.game) == ("research_paper", VIEW_NAME)
     assert row.enabled is True and row.manual_only is False
     assert row.live_eligible is False and row.paused is False
