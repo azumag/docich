@@ -113,4 +113,3 @@ def test_daemon_delegated_import_uses_exact_canonical_realpath(tmp_path: Path) -
         stdout, stderr = process.communicate(timeout=5)
     assert process.returncode == 0, stderr
     assert "起動" in (chat_dir / "daemon.log").read_text(encoding="utf-8")
-
