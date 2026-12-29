@@ -1364,6 +1364,24 @@ def test_lethal_pace_menu_preempted_downgrades_to_medium(runtime_dir):
     assert incident['confidence_reasons'] == ['lethal_pace_menu_preempted']
 
 
+def test_prior_fight_cancellation_does_not_leak_into_the_next(runtime_dir):
+    # docich#8862 item 1: 120秒窓内に前の戦闘の terminal_cancelled があるだけで
+    # 次の戦闘の confidence が medium へ落ちていた。境界で cancel は切れる。
+    note(runtime_dir, 900.0, 'battle_start', chart_step='A:1:1', general='キッシュ')
+    note(runtime_dir, 905.0, 'battle_command_open_terminal_cancelled', chart_step='A:1:1')
+    note(runtime_dir, 910.0, 'battle_result', chart_step='A:1:1', outcome='win',
+         general='キッシュ')
+    note(runtime_dir, 990.0, 'battle_start', chart_step='A:1:1', general='キッシュ')
+    row = _loss_row()
+    note(runtime_dir, 1000.0, 'battle_result', chart_step='A:1:1', outcome='loss',
+         general='キッシュ', observed_metric=row['observed_metric'])
+    value = state(6, '1-12', 0)
+    audit.observe(runtime_dir, audit.capture(value), value, [row], now=1000)
+    incident = audit.load_incidents(runtime_dir)[0]
+    assert incident['confidence'] == 'high'
+    assert incident['confidence_reasons'] == []
+
+
 def test_no_terminal_cancellation_keeps_high(runtime_dir):
     rows = _write_lethal_rows(runtime_dir, cancel=False)
     value = state(6, '1-12', 0)
@@ -2098,6 +2116,25 @@ def test_blind_a_streak_battle_phase_without_combat_evidence_is_not_filed(runtim
     # 証拠が現れても streak が継続していれば起票される。
     note(runtime_dir, 1015.0, 'battle_start')
     _press(runtime_dir, 'text', 'battle_intro', 1, start=1020.0)
+    assert _blind_kinds(runtime_dir) == ['blind_a_streak']
+
+
+def test_blind_a_streak_closed_battle_evidence_is_not_filed(runtime_dir):
+    # docich#8862 item 5: 終了済みの戦闘の battle_start/battle_result が窓内に
+    # 残っているだけでは章遷移演出の streak を通さない。未終了の戦闘だけが
+    # 証拠になる。
+    note(runtime_dir, 200.0, 'battle_start')
+    note(runtime_dir, 240.0, 'battle_result')
+    _press(runtime_dir, 'text', 'battle_intro', audit.BLIND_A_BATTLE_THRESHOLD + 5)
+    assert _blind_kinds(runtime_dir) == []
+
+
+def test_blind_a_streak_open_battle_evidence_is_still_filed(runtime_dir):
+    # 対照: battle_result で閉じられていない戦闘の証拠は従来どおり起票する。
+    note(runtime_dir, 200.0, 'battle_start')
+    note(runtime_dir, 240.0, 'battle_result')
+    note(runtime_dir, 990.0, 'battle_start')
+    _press(runtime_dir, 'text', 'battle_intro', audit.BLIND_A_BATTLE_THRESHOLD + 5)
     assert _blind_kinds(runtime_dir) == ['blind_a_streak']
 
 
