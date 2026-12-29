@@ -18603,15 +18603,38 @@ def _improvement_retry_pending_actionable(improvement):
     a live job is progress rather than a pending failure; a stale live job is
     already covered by ``improvement_stale``. Long games and corner rotations
     can make A/B ledger freshness misleading, so this branch deliberately uses
-    only the scheduler's fixed blocker enum. Every other idle blocker shape
-    remains fail-closed and warns; the detailed A/B ages stay available in the
-    fixed ``ab_experiment`` projection for investigation.
+    only the scheduler's fixed blocker enum. A daemon pause is also a designed
+    wait only while its owner/waiting evidence proves an operator action or an
+    active lifecycle handover/fresh launch; expired, orphaned or unknown pause
+    provenance never suppresses the alert. Rate-limit backoff, peak defer,
+    unknown blockers and missing blocker detail remain fail-closed warnings.
+    The detailed A/B ages stay available in the fixed ``ab_experiment``
+    projection for investigation.
     """
     if not improvement.get("retry_pending"):
         return False
     if improvement.get("running") is True:
         return False
-    return improvement.get("blocked_by") != ["ab_pending"]
+    blocked_by = improvement.get("blocked_by")
+    if not isinstance(blocked_by, list) or not blocked_by:
+        return True
+    pause_owner = improvement.get("daemon_pause_owner")
+    pause_waiting = improvement.get("daemon_pause_waiting_for")
+    controlled_daemon_pause = (
+        (pause_owner == "operator_owned" and pause_waiting == "operator_action")
+        or (
+            pause_owner == "lifecycle_owned"
+            and pause_waiting in {"lifecycle_handover", "fresh_launch"}
+        )
+    )
+    actionable = []
+    for blocker in blocked_by:
+        if blocker == "ab_pending":
+            continue
+        if blocker == "daemon_paused" and controlled_daemon_pause:
+            continue
+        actionable.append(blocker)
+    return bool(actionable)
 
 
 def _severity_report(workers, queues, ai, improvement, corners=None, hanjuku_resume=None, lifecycle_pause=None, opencode_retention=None, corner_bgm=None):

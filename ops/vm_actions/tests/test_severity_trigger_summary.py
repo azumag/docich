@@ -214,6 +214,57 @@ class SeverityTriggerTests(unittest.TestCase):
         self.assertEqual(report["status"], "ok")
         self.assertFalse(report["triggers"]["improvement_retry_pending"])
 
+    def test_retry_batch_behind_ab_and_controlled_daemon_pause_is_designed_wait(self):
+        # docich#8846: a lifecycle-owned fresh-launch pause can overlap the A/B
+        # gate. Both are controlled scheduler waits, so their combination is not
+        # a stuck retry even though it is no longer the exact sole-ab_pending shape.
+        improvement = {
+            "retry_pending": True,
+            "blocked_by": ["ab_pending", "daemon_paused"],
+            "daemon_pause_owner": "lifecycle_owned",
+            "daemon_pause_waiting_for": "fresh_launch",
+        }
+        report = self.report(improvement=improvement)
+        self.assertEqual(report["status"], "ok")
+        self.assertFalse(report["triggers"]["improvement_retry_pending"])
+
+    def test_retry_batch_behind_operator_or_handover_pause_is_controlled_wait(self):
+        cases = {
+            "operator": ("operator_owned", "operator_action"),
+            "handover": ("lifecycle_owned", "lifecycle_handover"),
+        }
+        for name, (owner, waiting_for) in cases.items():
+            with self.subTest(name):
+                improvement = {
+                    "retry_pending": True,
+                    "blocked_by": ["daemon_paused"],
+                    "daemon_pause_owner": owner,
+                    "daemon_pause_waiting_for": waiting_for,
+                }
+                report = self.report(improvement=improvement)
+                self.assertEqual(report["status"], "ok")
+                self.assertFalse(report["triggers"]["improvement_retry_pending"])
+
+    def test_retry_batch_behind_unproven_daemon_pause_still_warns(self):
+        cases = {
+            "expired": ("lifecycle_owned", "expired_waiting"),
+            "orphaned": ("lifecycle_owned", "orphaned_lifecycle_pause"),
+            "unknown waiting": ("lifecycle_owned", "unknown"),
+            "unknown owner": ("unknown", "fresh_launch"),
+            "missing detail": (None, None),
+        }
+        for name, (owner, waiting_for) in cases.items():
+            with self.subTest(name):
+                improvement = {
+                    "retry_pending": True,
+                    "blocked_by": ["ab_pending", "daemon_paused"],
+                    "daemon_pause_owner": owner,
+                    "daemon_pause_waiting_for": waiting_for,
+                }
+                report = self.report(improvement=improvement)
+                self.assertEqual(report["status"], "warn")
+                self.assertTrue(report["triggers"]["improvement_retry_pending"])
+
     def test_retry_batch_snapshot_during_live_improvement_is_progress_not_warn(self):
         # soviet_now writes improve_retry_batch.json at every job start, not
         # only after failed_no_apply. A live job must not alert merely because
