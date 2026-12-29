@@ -178,6 +178,25 @@ FINISH_APPROACH_AIRBORNE_Y = 145.0
 FINISH_TOILET_X_MIN = 250.0
 FINISH_TOILET_X_MAX = 280.0
 STAGE2_CYAN_MIN = 1500
+# The stage-2 moving toilet uses toire-enter.png.  Its exact dark fill is
+# effectively unique among gameplay sprites and occupies most of the 44x53
+# internal sprite, so even a partially occluded fully-entered sprite has far
+# more than this exact-color floor in the doubled canvas.
+STAGE2_TOILET_MIN = 1000
+# At the normal finish the brain keeps the protected jump chain alive until
+# the moving toilet is close.  With the half-duty Shift stream the toilet
+# moves about two internal pixels per game frame.  The worst post-cancel delay
+# is the rest of one 74-frame jump arc plus roughly 35 frames of grounded
+# climbing from the bottom lane, or about 218 toilet pixels.  x=250 keeps a
+# small margin for the quarter-second observation grid and the collision
+# radius instead of relying on a perfectly timed final arc.  Favorable cancel
+# timing still leaves only a short accelerated ceiling wait.  A bounded time
+# fallback remains for screenshots where the sprite probe is unavailable.
+# It deliberately matches the measured close-trigger timescale instead of the
+# old immediate cancel: a long fallback would let the Shift-accelerated toilet
+# leave the screen before cancellation.
+STAGE2_TOILET_CANCEL_X = 250.0
+STAGE2_FINISH_FALLBACK_S = 1.8
 RED_HUD_MIN = 8
 STAGE1_TOILET_MIN = 80
 STATE_SCHEMA = 6
@@ -305,6 +324,35 @@ def _count_near_rgb(data: bytes, width: int, height: int, box, target, tolerance
                     and abs(data[index + 2] - target[2]) <= tolerance):
                 total += 1
     return total
+
+
+def _exact_color_count_and_min_x(data: bytes, width: int, height: int, box, target) -> tuple[int, int | None]:
+    """Count an exact sprite color and return its leftmost x in the box."""
+    left = max(0, min(width, int(box[0])))
+    top = max(0, min(height, int(box[1])))
+    right = max(left, min(width, int(box[2])))
+    bottom = max(top, min(height, int(box[3])))
+    if right <= left or bottom <= top:
+        return 0, None
+    needle = bytes((target[0], target[1], target[2]))
+    count = 0
+    min_x = None
+    row_len = (right - left) * 3
+    for y in range(top, bottom):
+        start = (y * width + left) * 3
+        end = start + row_len
+        pos = start
+        while True:
+            pos = data.find(needle, pos, end)
+            if pos < 0:
+                break
+            if (pos - start) % 3 == 0:
+                count += 1
+                x = left + (pos - start) // 3
+                if min_x is None or x < min_x:
+                    min_x = x
+            pos += 1
+    return count, min_x
 
 
 def _red_digit_hamming(data: bytes, width: int, height: int, left: int, top: int, rows: tuple[int, ...]) -> int:
@@ -506,6 +554,7 @@ def screenshot_features(path: str | None, meta: dict | None = None) -> dict:
     """Return bounded stage probes, or neutral values when unavailable."""
     if not path:
         return {"stage2_cyan": 0, "red_hud": 0, "stage1_toilet": 0,
+            "stage2_toilet": 0, "stage2_toilet_x": None,
             "distance_finish_diff": 999, "restart_digit_diff": 999,
             "player_x": None, "player_y": None}
     try:
@@ -554,6 +603,20 @@ def screenshot_features(path: str | None, meta: dict | None = None) -> dict:
             (192, 192, 192),
             0,
         )
+        stage2_toilet, stage2_toilet_min_x = _exact_color_count_and_min_x(
+            data,
+            width,
+            height,
+            (canvas_left, canvas_top + 35, canvas_right, min(canvas_bottom, canvas_top + 170)),
+            (28, 28, 28),
+        )
+        stage2_toilet_x = None
+        if stage2_toilet >= STAGE2_TOILET_MIN and stage2_toilet_min_x is not None:
+            # The dark fill reaches the sprite's left edge on its wide rows,
+            # so the leftmost exact pixel maps directly back to internal x.
+            stage2_toilet_x = (stage2_toilet_min_x - canvas_left) / 2.0
+            if crop_scale is not None:
+                stage2_toilet_x -= FITTED_PROBE_X_SHIFT
         digit_x_shift = FITTED_DIGIT_X_SHIFT if crop_scale is not None else 0
         digit1_diff = min(
             _red_digit_hamming(
@@ -589,6 +652,8 @@ def screenshot_features(path: str | None, meta: dict | None = None) -> dict:
             "stage2_cyan": cyan,
             "red_hud": red,
             "stage1_toilet": stage1_toilet,
+            "stage2_toilet": stage2_toilet,
+            "stage2_toilet_x": stage2_toilet_x,
             "distance_finish_diff": distance_finish_diff,
             "restart_digit_diff": restart_digit_diff,
             "player_x": player[0] if player is not None else None,
@@ -596,6 +661,7 @@ def screenshot_features(path: str | None, meta: dict | None = None) -> dict:
         }
     except Exception:
         return {"stage2_cyan": 0, "red_hud": 0, "stage1_toilet": 0,
+            "stage2_toilet": 0, "stage2_toilet_x": None,
             "distance_finish_diff": 999, "restart_digit_diff": 999,
             "player_x": None, "player_y": None}
 
@@ -621,7 +687,7 @@ def begin_lane_init(state: dict, now: float) -> None:
     for key in (
         "stage1_finish", "stage1_cancel_sent", "stage1_red_last_seen",
         "stage1_finish_since", "stage2_finish", "stage2_cancel_sent",
-        "stage2_red_last_seen", "stage1_finish_up_fired", "stage1_x_missing_ticks",
+        "stage2_finish_since", "stage2_red_last_seen", "stage1_finish_up_fired", "stage1_x_missing_ticks",
         "stage2_latched",
     ):
         state.pop(key, None)
@@ -988,14 +1054,15 @@ def decide(obs: dict, *, state_path: Path | None = None) -> tuple[list[dict], di
         state.pop("stage1_x_missing_ticks", None)
         if red_hud:
             state["stage2_red_last_seen"] = now
-            # The leading 2 first appears at 299cm.  With Shift released the
-            # toilet activates 19 frames later and then needs about 60 more
-            # frames to reach the x=260 lane.  At the low software-rendering
-            # frame rate this is normally close to one 74-frame jump arc, so
-            # most chained jumps end just as the toilet arrives.  Holding Shift
-            # here would shorten that margin and is deliberately avoided.
+            # The leading 2 first appears at 299cm and the moving toilet
+            # activates at 280cm.  Its exact sprite x, not this digit alone,
+            # decides when the protected jump chain is cancelled below: the
+            # fixed frame count otherwise depends too strongly on software
+            # rendering speed and on where the current jump arc happens to be.
             if probes["distance_finish_diff"] <= DISTANCE_FINISH_HAMMING_MAX:
                 state["stage2_finish"] = True
+                if type(state.get("stage2_finish_since")) not in (int, float):
+                    state["stage2_finish_since"] = now
         elif (type(state.get("stage2_red_last_seen")) in (int, float)
                 and now - float(state["stage2_red_last_seen"]) > 4.0):
             # Red distance text is persistent during this phase.  A long
@@ -1003,30 +1070,65 @@ def decide(obs: dict, *, state_path: Path | None = None) -> tuple[list[dict], di
             # classification miss, so do not keep the next attempt grounded.
             state.pop("stage2_finish", None)
             state.pop("stage2_cancel_sent", None)
+            state.pop("stage2_finish_since", None)
             state.pop("stage2_red_last_seen", None)
 
         if state.get("stage2_finish") is True:
-            if state.get("stage2_cancel_sent") is not True:
-                gameplay_actions.append(cancel_streams_action())
-                state["stage2_cancel_sent"] = True
-            # The stage-2 toilet collision band is high (y=24, with upward
-            # movement clamped at y=20).  Keep Up held in an independent
-            # bounded stream; it is inert while the final jump arc finishes
-            # and then moves the runner into that band.  No Space, Shift, or
-            # horizontal input is included: the moving toilet traverses every
-            # x position by itself.
-            gameplay_actions.append({
-                "type": "tap_seq",
-                "keys": list(UP_KEYS),
-                "hold_ms": FINISH_UP_HOLD_MS,
-                "gap_ms": 0,
-                "count": 1,
-                "background": True,
-            })
+            finish_since = state.get("stage2_finish_since")
+            if type(finish_since) not in (int, float):
+                finish_since = now
+                state["stage2_finish_since"] = now
+            finish_elapsed = now - float(finish_since)
+            toilet_x = probes.get("stage2_toilet_x")
+            toilet_close = (
+                type(toilet_x) in (int, float)
+                and float(toilet_x) <= STAGE2_TOILET_CANCEL_X
+            )
+            if not toilet_close and finish_elapsed < STAGE2_FINISH_FALLBACK_S:
+                # Keep the collision-skipping jump chain alive while the
+                # toilet crosses most of the screen.  This also keeps the
+                # half-duty Shift stream active, shortening both the toilet's
+                # approach and the time residual enemies remain on screen.
+                gameplay_actions.extend(continuous_run_actions(player_x, target_x=STAGE2_NORMAL_X))
+            else:
+                if state.get("stage2_cancel_sent") is not True:
+                    gameplay_actions.append(cancel_streams_action())
+                    state["stage2_cancel_sent"] = True
+                # Keep half-duty Shift active while climbing.  The moving
+                # toilet and residual enemies all use the same ``1 + kasoku``
+                # frame movement, so releasing Shift here measurably stretches
+                # the grounded ceiling wait even when the visual trigger already
+                # brought the toilet close.  The adapter de-duplicates this exact
+                # bounded spec while it is running and restarts it if a periodic
+                # Enter cancelled it; the 50% duty cycle is stamina-neutral in
+                # the source rules (average cost one point per frame, regen one).
+                gameplay_actions.append({
+                    "type": "tap_seq",
+                    "keys": [SHIFT],
+                    "hold_ms": SHIFT_HOLD_MS,
+                    "gap_ms": SHIFT_GAP_MS,
+                    "count": SHIFT_PULSES,
+                    "background": True,
+                })
+                # The stage-2 toilet collision band is high (y=24, with upward
+                # movement clamped at y=20).  Keep Up held in an independent
+                # bounded stream; it is inert while the final jump arc finishes
+                # and then moves the runner into that band.  No Space or
+                # horizontal input is included: the moving toilet traverses
+                # every x position by itself.
+                gameplay_actions.append({
+                    "type": "tap_seq",
+                    "keys": list(UP_KEYS),
+                    "hold_ms": FINISH_UP_HOLD_MS,
+                    "gap_ms": 0,
+                    "count": 1,
+                    "background": True,
+                })
         else:
+            state.pop("stage2_finish_since", None)
             gameplay_actions.extend(continuous_run_actions(player_x, target_x=STAGE2_NORMAL_X))
     else:
-        for key in ("stage2_finish", "stage2_cancel_sent", "stage2_red_last_seen"):
+        for key in ("stage2_finish", "stage2_cancel_sent", "stage2_finish_since", "stage2_red_last_seen"):
             state.pop(key, None)
         # In stage 1 the distance is clamped at 500cm and the toilet is fixed
         # at x=260,y=90.  The red HUD itself is therefore a stable finish
