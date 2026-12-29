@@ -2736,8 +2736,11 @@ def _boss_redirect_dest_step(screen, mem, frame, state, marker):
                                     screen=screen, marker=marker)
     goal = chart.boss_castle(mem.get('chapter') or 0)
     state['goal'] = goal
-    if not mem.get('recall_orbit_aim'):
-        _aim_at_orbit(mem, state)        # a mid-recall jump reset dropped it
+    _aim_at_orbit(mem, state)            # validate or refill the orbit aim
+    if state.get('orbit_exhausted'):
+        return _abort_boss_redirect(mem, state, 'orbit_exhausted',
+                                    '測定済みの周回待ち伏せ点が共有失敗点だけなため、同じ失敗行軍を出さず野営を待機させる',
+                                    screen=screen, marker=marker)
     if not marker or frame is None or not chart.moving_boss_cell(mem.get('chapter')):
         # The measurement aged out or the picker shows nothing: never confirm blind.
         state['boss_lost'] = int(state.get('boss_lost') or 0) + 1
@@ -2849,17 +2852,28 @@ def _boss_move_dest_step(screen, mem, frame, state, marker):
 
 
 def _aim_at_orbit(mem, state):
-    """Point a chapter-9 boss redirect at the orbit cell nearest to its camp.
+    """Point a chapter-9 boss redirect at an unrejected orbit cell near its camp.
 
     With a thin track nothing is set and the redirect keeps aiming at the
-    boss's current cell.
+    boss's current cell. When the measured orbit is present but every aim is
+    blacklist evidence, mark it instead: the caller aborts rather than falling
+    through to the same rejected cells through the current-boss fallback.
     """
     if mem.get('chapter') != 9:
         return
-    from docich.hanjuku_speedrun.hanjuku.flows.boss_pursuit import nearest_orbit_cell
-    aim = nearest_orbit_cell(mem, state.get('camp_world'))
-    if aim:
-        mem['recall_orbit_aim'] = list(aim)
+    current = mem.get('recall_orbit_aim')
+    if chart.ch9_shared_failed_orbit_aim(mem, current):
+        mem.pop('recall_orbit_aim', None)
+        current = None
+    if current is None:
+        from docich.hanjuku_speedrun.hanjuku.flows.boss_pursuit import nearest_orbit_cell
+        aim = nearest_orbit_cell(mem, state.get('camp_world'))
+        if aim:
+            mem['recall_orbit_aim'] = list(aim)
+    if chart.ch9_orbit_exhausted(mem) and not mem.get('recall_orbit_aim'):
+        state['orbit_exhausted'] = True
+    else:
+        state.pop('orbit_exhausted', None)
 
 
 def _reset_boss_jump(mem):

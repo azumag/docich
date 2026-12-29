@@ -143,6 +143,18 @@ def test_a_lead_aim_is_not_held_as_an_orbit_target(monkeypatch):
     assert 'orbit_cell' not in mem[bp.LIST_KEY]['ミント']
 
 
+def test_orbit_exhaustion_closes_without_rejected_jump(monkeypatch):
+    mem = memory(boss_pursuit=_dest_probe(unit_world=[700, 500]))
+    mem[bp.SHARED_FAILED_AIMS] = {'chapter': 9, 'cells': [aim(c) for c in (A, B, C)]}
+    jumps = []
+    assert _dest_step(mem, monkeypatch, jumps=jumps) == [pad('b')]
+    assert jumps == []
+    probe = _flow(mem)['boss_pursuit']
+    assert probe['outcome'] == 'orbit_exhausted'
+    assert 'pursuit_aim' not in mem and 'pursuit_lead' not in mem
+    assert 'boss_pursuit_orbit_exhausted' in decisions(mem)
+
+
 # ------------------------------------------------------------------ cliff dead end
 
 def _exhausted_wave():
@@ -253,6 +265,29 @@ def test_a_camp_off_the_orbit_heads_for_the_nearest_orbit_cell(monkeypatch):
     assert _flow(mem)['recall'].get('boss') is True
     assert mem['recall_orbit_aim'] == aim(A)
     assert nav.boss_probe_cell(mem, BOSS, 'RECALL') == tuple(aim(A))
+
+
+def test_a_camp_redirect_skips_a_shared_failed_orbit_cell(monkeypatch):
+    mem = _recall_mem()
+    mem[bp.SHARED_FAILED_AIMS] = {'chapter': 9, 'cells': [aim(A)]}
+    _find_camp(mem, monkeypatch, chart.CH9_BOSS_WAYPOINT)
+    assert _flow(mem)['recall'].get('boss') is True
+    assert mem['recall_orbit_aim'] == aim(B)
+    assert nav.boss_probe_cell(mem, BOSS, 'RECALL') == tuple(aim(B))
+
+
+def test_a_camp_redirect_with_no_open_orbit_aborts_instead_of_using_a_failed_cell():
+    mem = _dest_recall()
+    mem[bp.SHARED_FAILED_AIMS] = {'chapter': 9, 'cells': [aim(c) for c in (A, B, C)]}
+    state = _flow(mem)['recall']
+    screen = Screen(lines=[], hand=None, text='', kind='map_target', cursor=(70, 70))
+    screen.marker = (70, 70)
+    assert recall._boss_redirect_dest_step(screen, mem, FRAME, state, (70, 70)) == [pad('b')]
+    assert 'recall' not in _flow(mem)
+    assert 'recall_orbit_aim' not in mem
+    record = mem['_records'][-1]
+    assert record['decision'] == 'camp_boss_redirect_aborted'
+    assert record['resulting_event'] == 'orbit_exhausted'
 
 
 def test_a_thin_track_redirects_at_the_current_boss_cell(monkeypatch):

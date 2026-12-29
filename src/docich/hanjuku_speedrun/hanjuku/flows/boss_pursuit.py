@@ -113,7 +113,7 @@ PURSUIT_STUCK_COOLDOWN = 960
 # How far a held orbit cell may sit from a tracked point and still be "on the
 # track": the track points are deduplicated on a 16 px grid.
 TRACK_HOLD_PX = 24
-SHARED_FAILED_AIMS = 'boss_pursuit_failed_orbit_aims'
+SHARED_FAILED_AIMS = chart.CH9_SHARED_FAILED_ORBIT_AIMS
 SHARED_FAILED_AIMS_LIMIT = 24
 
 
@@ -157,8 +157,8 @@ def _march_order(spot):
 
 
 def nearest_orbit_cell(mem, world):
-    """The aim on the orbit nearest to ``world``; None while the track is thin."""
-    return chart.ch9_nearest_orbit_cell(mem, world)
+    """The nearest orbit aim not already rejected by the wave."""
+    return chart.ch9_nearest_orbit_cell(mem, world, avoid_shared=True)
 
 
 def _latched_unit(entry, unit_world):
@@ -460,13 +460,7 @@ def ambush_contact(mem):
 
 def _shared_failed_aims(mem):
     """Orbit aims already rejected by another wave general in this chapter."""
-    if (mem.get('chapter') or 0) != 9:
-        return []
-    row = mem.get(SHARED_FAILED_AIMS)
-    if not isinstance(row, dict) or row.get('chapter') != (mem.get('chapter') or 0):
-        return []
-    return [list(cell) for cell in row.get('cells') or ()
-            if _pair(cell)]
+    return chart.ch9_shared_failed_orbit_cells(mem)
 
 
 def _note_shared_failed_aim(mem, cell):
@@ -485,7 +479,8 @@ def _note_shared_failed_aim(mem, cell):
     cells = _shared_failed_aims(mem)
     if not isinstance(row, dict) or row.get('chapter') != chapter:
         row = {'chapter': chapter, 'cells': cells}
-    if not any(abs(cell[0] - old[0]) + abs(cell[1] - old[1]) <= 16 for old in cells):
+    if not any(abs(cell[0] - old[0]) + abs(cell[1] - old[1]) <= chart.CH9_SHARED_FAILED_ORBIT_PX
+               for old in cells):
         cells.append(list(cell))
         del cells[:-SHARED_FAILED_AIMS_LIMIT]
     row['cells'] = cells
@@ -494,9 +489,7 @@ def _note_shared_failed_aim(mem, cell):
 
 def _shared_aim_failed(mem, cell) -> bool:
     """Whether another wave general already rejected ``cell``."""
-    return bool(_pair(cell)) and any(
-        abs(cell[0] - old[0]) + abs(cell[1] - old[1]) <= 16
-        for old in _shared_failed_aims(mem))
+    return chart.ch9_shared_failed_orbit_aim(mem, cell)
 
 
 def _aim_failed(mem, entry, cell) -> bool:
@@ -578,6 +571,24 @@ def _note_redirect_move(mem, entry, probe, metric):
     entry['move_from'] = list(unit)
 
 
+def _measured_orbit_cells(mem):
+    """The distinct boss-track cells once they describe a usable orbit."""
+    cur = (mem.get('boss_cell') or {}).get('cell')
+    track = mem.get('boss_cell_track')
+    if not (isinstance(cur, (list, tuple)) and len(cur) == 2 and isinstance(track, list)):
+        return []
+    cells = [tuple(e['cell']) for e in track
+             if isinstance(e, dict) and isinstance(e.get('cell'), (list, tuple))
+             and len(e['cell']) == 2 and all(type(v) is int for v in e['cell'])]
+    distinct = sorted(set(cells))
+    if len(distinct) < 3:
+        return []
+    far = max(distinct, key=lambda c: abs(c[0] - cur[0]) + abs(c[1] - cur[1]))
+    if abs(far[0] - cur[0]) + abs(far[1] - cur[1]) < 160:
+        return []
+    return distinct
+
+
 def _ambush(mem, general=None, unit=None):
     """A fixed point on the measured boss track for this general.
 
@@ -591,19 +602,11 @@ def _ambush(mem, general=None, unit=None):
     track and was not rejected, so a re-aim never moves a placed unit.
     None until the track has a real extent, or when every candidate was rejected.
     """
+    distinct = _measured_orbit_cells(mem)
+    if not distinct:
+        return None
     cur = (mem.get('boss_cell') or {}).get('cell')
-    track = mem.get('boss_cell_track')
-    if not (isinstance(cur, (list, tuple)) and len(cur) == 2 and isinstance(track, list)):
-        return None
-    cells = [tuple(e['cell']) for e in track
-             if isinstance(e, dict) and isinstance(e.get('cell'), (list, tuple))
-             and len(e['cell']) == 2 and all(type(v) is int for v in e['cell'])]
-    distinct = sorted(set(cells))
-    if len(distinct) < 3:
-        return None
     far = max(distinct, key=lambda c: abs(c[0] - cur[0]) + abs(c[1] - cur[1]))
-    if abs(far[0] - cur[0]) + abs(far[1] - cur[1]) < 160:
-        return None
     if general is None:
         return chart.ch9_boss_x_shifted(mem.get('chapter') or 0, far)
     wave = mem.get(LIST_KEY) or {}
@@ -662,6 +665,50 @@ def _lead(mem, probe):
         lx = int(round(lx * PURSUIT_LEAD_MAX / span))
         ly = int(round(ly * PURSUIT_LEAD_MAX / span))
     return (lx, ly)
+
+
+def _select_pursuit_aim(mem, general, unit_world, probe, entry):
+    """Choose an orbit or live-lead aim without reusing a rejected cell.
+
+    Returns ``(aim, lead, source, exhausted)``. ``exhausted`` means the orbit
+    itself was usable but every candidate was rejected, or the only dynamic
+    lead available also landed on a rejected cell. In that case the caller
+    must not fall through to the current boss cell, which is itself one of
+    the tracked orbit candidates.
+    """
+    orbit = _ambush(mem, general, unit_world)
+    if orbit is not None:
+        return orbit, None, 'orbit', False
+    orbit_ready = bool(_measured_orbit_cells(mem))
+    lead = _lead(mem, probe)
+    aim = None
+    lead_rejected = False
+    cell = (mem.get('boss_cell') or {}).get('cell')
+    if lead and isinstance(cell, (list, tuple)) and len(cell) == 2:
+        candidate = chart.ch9_boss_x_shifted(mem.get('chapter') or 0,
+                                             (cell[0] + lead[0], cell[1] + lead[1]))
+        if _aim_failed(mem, entry, candidate):
+            lead = None
+            lead_rejected = True
+        else:
+            aim = candidate
+    return aim, lead, 'lead', orbit_ready or lead_rejected
+
+
+def _close_orbit_exhausted(mem, probe):
+    """Close the picker instead of re-issuing a march already known to fail."""
+    probe['phase'] = BossPursuitPhase.CLOSE
+    probe['outcome'] = 'orbit_exhausted'
+    entry = (mem.get(LIST_KEY) or {}).get(probe.get('general'))
+    if isinstance(entry, dict):
+        entry['pursuit_tick'] = int(mem.get('tick') or 0)
+    mem.pop('pursuit_aim', None)
+    mem.pop('pursuit_lead', None)
+    _record(mem, 'boss_pursuit_orbit_exhausted', chart_step=probe.get('step'),
+            general=probe.get('general'),
+            observed_metric={'unit_world': list(probe.get('unit_world') or ()),
+                             'shared_failed': _shared_failed_aims(mem)[:8]},
+            reason='測定済みの周回待ち伏せ点が失敗済みで、安全な先行照準もないため、同じ失敗行軍を出さずに閉じる')
 
 
 def _ch9_cliff_detour(unit_world, aim):
@@ -1397,19 +1444,13 @@ def step(screen, mem, frame):
                     return _start_y_jump(mem, {'step': PURSUIT_STEP, 'target': rc, 'source': None}, rc, 'target')
                 _close(mem, probe, 'boss_jump_failed')
                 return [pad('b')]
-        aim = _ambush(mem, probe.get('general'), unit_world)
-        probe['aim_source'] = 'orbit' if aim is not None else 'lead'
-        lead = None
-        if aim is None:
-            # No measured orbit yet: aim one displacement ahead of the boss.
-            # The lead is kept as an offset so the jump follows a fresher
-            # boss reading, unless the detour below replaces it with a leg.
-            lead = _lead(mem, probe)
-            cell = (mem.get('boss_cell') or {}).get('cell')
-            if lead and isinstance(cell, (list, tuple)) and len(cell) == 2:
-                aim = chart.ch9_boss_x_shifted(mem.get('chapter') or 0,
-                                               (cell[0] + lead[0], cell[1] + lead[1]))
+        aim, lead, aim_source, orbit_exhausted = _select_pursuit_aim(
+            mem, probe.get('general'), unit_world, probe, entry)
+        probe['aim_source'] = aim_source
         probe['pre_detour_aim'] = list(aim) if aim is not None else None
+        if orbit_exhausted and aim is None:
+            _close_orbit_exhausted(mem, probe)
+            return [pad('b')]
         probe['unit_world_from_cache'] = bool(
             probe.get('unit_world') is None and entry.get('unit_world') is not None
         )

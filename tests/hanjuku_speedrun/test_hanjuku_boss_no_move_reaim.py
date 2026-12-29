@@ -119,7 +119,7 @@ def test_a_rejected_final_orbit_aim_is_shared_with_the_wave():
                 'boss_cell': {'chapter': 9, 'cell': [900, 700], 'tick': 9990},
                 'boss_cell_track': [{'cell': list(c)} for c in cells],
                 bp.SHARED_FAILED_AIMS: {'chapter': 9, 'cells': [shared]}})
-    assert bp._ambush(mem, 'ギー') != tuple(shared)
+    assert bp._ambush(mem, 'ギー') == (800 + bp.CH9_AMBUSH_X_OFFSET, 500)
 
 
 def test_a_rejected_detour_leg_is_not_shared_with_the_wave():
@@ -154,7 +154,7 @@ def test_shared_orbit_failures_are_chapter_nine_only():
     assert bp.SHARED_FAILED_AIMS not in mem
 
 
-def test_a_fully_rejected_orbit_falls_back_to_the_live_boss_lead():
+def test_a_fully_rejected_orbit_has_no_fixed_ambush():
     cells = [(700, 300), (800, 500), (900, 700)]
     mem = memory()
     mem.update({bp.LIST_KEY: {'ギー': {'step': 'B', 'launched': 9500}},
@@ -165,6 +165,25 @@ def test_a_fully_rejected_orbit_falls_back_to_the_live_boss_lead():
                     [800 + bp.CH9_AMBUSH_X_OFFSET, 500],
                     [900 + bp.CH9_AMBUSH_X_OFFSET, 700]]}})
     assert bp._ambush(mem, 'ギー') is None
+
+
+def test_a_safe_live_lead_is_still_used_when_the_orbit_is_exhausted():
+    cells = [(700, 300), (800, 500), (900, 700)]
+    mem = memory()
+    mem.update({bp.LIST_KEY: {'ギー': {'step': 'B', 'launched': 9500}},
+                'boss_cell': {'chapter': 9, 'cell': [900, 700], 'tick': 9990},
+                'boss_cell_track': [{'cell': list(c)} for c in cells],
+                bp.SHARED_FAILED_AIMS: {'chapter': 9, 'cells': [
+                    [700 + bp.CH9_AMBUSH_X_OFFSET, 300],
+                    [800 + bp.CH9_AMBUSH_X_OFFSET, 500],
+                    [900 + bp.CH9_AMBUSH_X_OFFSET, 700]]}})
+    probe = {'general': 'ギー', 'step': 'B',
+             'boss_cell0': {'cell': [850, 650], 'tick': 9640}}
+    entry = mem[bp.LIST_KEY]['ギー']
+    aim, lead, source, exhausted = bp._select_pursuit_aim(mem, 'ギー', [700, 500], probe, entry)
+    assert source == 'lead' and exhausted is True
+    assert lead is not None and aim is not None
+    assert not bp._aim_failed(mem, entry, aim)
 
 
 def test_a_stationed_orbit_cell_is_not_abandoned_because_another_general_failed():

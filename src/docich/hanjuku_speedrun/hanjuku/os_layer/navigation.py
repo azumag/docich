@@ -894,7 +894,7 @@ def _ch9_jump_leg(mem, jump, origin, goal):
             state['camp_world'] = list(origin)
         holder = state
         if state.get('boss') and not mem.get('recall_orbit_aim'):
-            orbit = chart.ch9_nearest_orbit_cell(mem, unit)
+            orbit = chart.ch9_nearest_orbit_cell(mem, unit, avoid_shared=True)
             if orbit is not None:
                 mem['recall_orbit_aim'] = list(orbit)
                 goal = (orbit[0], orbit[1])
