@@ -315,7 +315,7 @@ const shelteredOptions = {
 };
 
 test("v48 terminal fallback prefers a much better covered escape only when exposure is already high", () => {
-  assert.equal(BRAIN_VERSION, "tsuitate-brain-v49");
+  assert.equal(BRAIN_VERSION, "tsuitate-brain-v50");
   const exposed = chooseMove(exposedState, exposedOptions);
   assert.equal(exposed.usi, "5i5h");
   const sheltered = chooseMove(shelteredState, shelteredOptions);
