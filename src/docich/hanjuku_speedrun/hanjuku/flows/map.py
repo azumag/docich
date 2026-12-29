@@ -20,7 +20,7 @@ from docich.hanjuku_speedrun.hanjuku.state.lifecycle import SortieStatus, transi
 from docich.hanjuku_speedrun.hanjuku.version import BOT_VERSION
 from docich.hanjuku_speedrun.hanjuku.flows.deploy import _cancel_broken_hero_sortie, _deploy_context, _deploy_input, _hold_deploy, _hold_guarded_sortie, _hold_locked_boss, _hold_unrouted_sortie, _settle_owned_target
 from docich.hanjuku_speedrun.hanjuku.strategy.bargains import forget_picked
-from docich.hanjuku_speedrun.hanjuku.state.recall_phases import RecallStage
+from docich.hanjuku_speedrun.hanjuku.state.recall_phases import RecallStage, recall_owner_state
 from docich.hanjuku_speedrun.hanjuku.flows.recall import MENU_HOLD_LIMIT, MOVE_MODE_STAGES, RECALL_LIMIT, _hold_after_picker, _recall_dispatch_step, _request_recall, is_awaiting_dispatch, RELAY_MENU_WAIT, _relay_target, _y_route_step, rebind_recall_goal_from_view, relay_from_picker, camp_recall_step
 from docich.hanjuku_speedrun.hanjuku.os_layer.commands import VISIBLE_LIST_BATCH_MAX, VISIBLE_LIST_RELEASE_MS, castle_list_batch, main_menu_choose, menu_to, pad, roster_list_batch
 from docich.hanjuku_speedrun.hanjuku.os_layer.navigation import ALIGN_RADIUS, Y_JUMP_LIMIT, Y_JUMP_OFFSET, Y_JUMP_TOL, _align_on_roof, _drop_stale_y_jump, _start_y_jump, _forget_failed_jump, _want_y_jump, _y_jump_step, _cell_pair, boss_probe_cell, forget_target_placement, nav_step, target_roof_walk_evidence, y_jump_unreachable
@@ -684,19 +684,8 @@ def _settle_unverified_launches(mem, markers):
         mem.pop('launch_unverified', None)
 
 def _recall_owner_state(mem):
-    """The active camp-recheck or operational recall session, whichever key owns it.
-
-    Read the two keys without the migration side effect in camp_state: a
-    recheck-owned session can cross DEST→Y_ROUTE and back through world_map in
-    one ownership episode, and this dispatcher must not move it mid-frame.
-    """
-    state = _flow(mem).get('camp_recheck')
-    if (isinstance(state, dict) and state.get('stage') in {
-            RecallStage.MENU, RecallStage.DEST, RecallStage.Y_ROUTE,
-            RecallStage.AWAIT_DISPATCH, RecallStage.AWAIT_DISPATCH_STALE}):
-        return state
-    state = _flow(mem).get('recall')
-    return state if isinstance(state, dict) and state else None
+    """The active operational recall session without mid-frame migration."""
+    return recall_owner_state(_flow(mem))
 
 
 def _pop_recall_owner_state(mem, state):

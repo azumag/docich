@@ -2881,6 +2881,16 @@ def _aim_at_orbit(mem, state):
     if chart.ch9_shared_failed_orbit_aim(mem, current):
         mem.pop('recall_orbit_aim', None)
         current = None
+        # A jump receipt earned for this now-rejected aim must not confirm a
+        # reselected open orbit through the stale target placement.
+        (mem.get('y_jumped') or {}).pop('RECALL', None)
+        (mem.get('y_jumped_res') or {}).pop('RECALL', None)
+        confirmed = mem.get('y_jump_target_confirmed')
+        if isinstance(confirmed, dict) and confirmed.get('step') == 'RECALL':
+            mem.pop('y_jump_target_confirmed', None)
+        near = mem.get('near_goal')
+        if isinstance(near, dict) and near.get('step') == 'RECALL':
+            mem.pop('near_goal', None)
     if current is None:
         from docich.hanjuku_speedrun.hanjuku.flows.boss_pursuit import nearest_orbit_cell
         aim = nearest_orbit_cell(mem, state.get('camp_world'))
@@ -2961,7 +2971,7 @@ def _abort_boss_redirect(mem, state, event, reason, screen=None, marker=None):
             and jump.get('mode') == 'target'):
         mem.pop('y_jump', None)
     _reset_boss_jump(mem)
-    _flow(mem).pop('recall', None)
+    _pop_owner_recall_state(mem, state)
     mem['uncertain'] = True
     _arm_recall_skip(mem, state, BOSS_RETRY_TICKS)
     _record(mem, 'camp_boss_redirect_aborted', resulting_event=event,

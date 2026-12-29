@@ -13,6 +13,7 @@ from docich.hanjuku_speedrun.hanjuku.decision_log import _record, _tally
 from docich.hanjuku_speedrun.hanjuku.os_layer.commands import FPS, pad
 from docich.hanjuku_speedrun.hanjuku.os_layer.readers import UNDER_CURSOR_PX, _cursor, world_cursor, world_flags
 from docich.hanjuku_speedrun.hanjuku.os_layer.world import _apply_world_flags, _hero_castle, update_world
+from docich.hanjuku_speedrun.hanjuku.state.recall_phases import recall_owner_state
 from docich.hanjuku_speedrun.hanjuku.state.regions import flow as _flow, plan as _plan_region
 
 
@@ -878,7 +879,7 @@ def _ch9_jump_leg(mem, jump, origin, goal):
     """
     step = jump.get('step')
     if step == 'RECALL':
-        state = _flow(mem).get('recall')
+        state = recall_owner_state(_flow(mem))
         state = state if isinstance(state, dict) else {}
         name = state.get('general') or state.get('fort_actor')
         unit = origin
