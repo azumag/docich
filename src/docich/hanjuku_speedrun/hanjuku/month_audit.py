@@ -85,6 +85,16 @@ BLIND_A_SAFE_PHASES = frozenset({
 BLIND_A_BATTLE_PHASES = frozenset({'battle', 'battle_intro'})
 BLIND_A_THRESHOLD = 6
 BLIND_A_BATTLE_THRESHOLD = 3
+# docich#8588 / 通常側 #5855 (誤検知確定): battle_intro は遭遇プロンプト風の
+# 明るい枠を拾う coarse な視覚分類で、章遷移の導入演出が同じ見た目を持つ。
+# 盲目Aの実害はコマンド欄の誤確定なので、戦闘の実在を示す決定が窓内に無い
+# streak は実害がありえず、章遷移演出を拾ったノイズとして起票しない。
+# 証拠は後方にしか取れないため、intro だけで終わる実戦闘の streak は拾えないが、
+# intro 文の早送り自体は無害で、危険なのは戦闘 phase へ進んだ後 (そこでは
+# battle_start が先行する) なので検出能力は失われない。
+BLIND_A_COMBAT_EVIDENCE_PREFIXES = ('battle_', 'monster_menu', 'summon_',
+                                    'egg_choice')
+BLIND_A_COMBAT_EVIDENCE_WINDOW_SECONDS = 900
 # Boss window (a boss entry by a general with eggs, no egg decision yet): g1373
 # ブカティーニ sent 52 A in ~95 s on text/unknown screens whose phase flipped
 # between dialogue / field / transition (battle messages count as dialogue), so a
@@ -2879,6 +2889,15 @@ def _track_blind_a(runtime, state, after, actions, now, records=None, on_sealed=
         threshold = BLIND_A_BATTLE_THRESHOLD if phase in BLIND_A_BATTLE_PHASES else BLIND_A_THRESHOLD
     if streak.get('filed') or streak['n'] < threshold:
         return
+    if phase in BLIND_A_BATTLE_PHASES:
+        evidence_rows = _read_decisions(
+            runtime, max(0.0, float(now) - BLIND_A_COMBAT_EVIDENCE_WINDOW_SECONDS),
+            now, state.get('identity'))
+        if not any(str(row.get('decision') or '').startswith(
+                BLIND_A_COMBAT_EVIDENCE_PREFIXES) for row in evidence_rows):
+            # 章遷移の導入演出を battle 系 phase が拾った形 (通常側 #5855 で誤検知確定)。
+            # filed にはせず証拠が現れた時点で起票できるよう残す。
+            return
     streak['filed'] = True
     event = {
         'kind': 'blind_a_streak', 'outcome': 'streak', 'decision': None,
