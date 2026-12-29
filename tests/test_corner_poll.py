@@ -242,6 +242,11 @@ def test_tuning_gaps_and_boost_reach_rotation(tmp_path):
         [{"corner": "alpha", "at": now - 11 * 3600},
          {"corner": "bravo", "at": now - 13 * 3600}],
         ["alpha", "bravo"], at=now) == "alpha"
+    # The wait is measured from ``at``, not from any row, so row order is moot.
+    assert manager._least_cooled_corner(
+        [{"corner": "bravo", "at": now - 13 * 3600},
+         {"corner": "alpha", "at": now - 11 * 3600}],
+        ["alpha", "bravo"], at=now) == "alpha"
     # The fixed round cannot express a boost, so it stays disabled while one
     # is active.
     assert manager._maybe_generate_timetable(

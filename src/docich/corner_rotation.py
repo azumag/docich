@@ -1996,8 +1996,9 @@ class CornerRotationManager:
         after the boosted corner ran, which repeated it back to back
         (2026-12-29).  The last use is the newest history row for that corner
         (reservation, completion, manual use or failure all count).  ``None``
-        means no eligible corner has a recorded use.  Ties are broken by corner id so the choice is stable
-        across restarts and does not depend on catalog order.
+        means no eligible corner has a recorded use.  Ties are broken by corner
+        id so the choice is stable across restarts and does not depend on
+        catalog order.
         """
 
         eligible = set(eligible)
@@ -2006,9 +2007,9 @@ class CornerRotationManager:
             corner = row.get("corner")
             if corner not in eligible or corner == reserved_corner:
                 continue
-            at = row["at"]
-            if corner not in latest or at > latest[corner]:
-                latest[corner] = at
+            used_at = row["at"]
+            if corner not in latest or used_at > latest[corner]:
+                latest[corner] = used_at
         if not latest:
             return None
         at = timestamp(self.clock()) if at is None else at
