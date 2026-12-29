@@ -460,6 +460,8 @@ def ambush_contact(mem):
 
 def _shared_failed_aims(mem):
     """Orbit aims already rejected by another wave general in this chapter."""
+    if (mem.get('chapter') or 0) != 9:
+        return []
     row = mem.get(SHARED_FAILED_AIMS)
     if not isinstance(row, dict) or row.get('chapter') != (mem.get('chapter') or 0):
         return []
@@ -473,12 +475,12 @@ def _note_shared_failed_aim(mem, cell):
     Detour legs are deliberately not shared: the corridor waypoint and east
     mouth are the only way onto the boss side, and one unit's rejection there
     must not close the route for the whole wave.  A final orbit cell is
-    different: the same forest/rock tile that rejected one straight march is
-    terrain every later general would have to cross as well.
+    different: a straight march rejected there is evidence that another
+    straight march is likely to hit the same local terrain or obstruction.
     """
-    if not _pair(cell):
-        return
     chapter = mem.get('chapter') or 0
+    if chapter != 9 or not _pair(cell):
+        return
     row = mem.get(SHARED_FAILED_AIMS)
     cells = _shared_failed_aims(mem)
     if not isinstance(row, dict) or row.get('chapter') != chapter:
@@ -559,9 +561,8 @@ def _note_redirect_move(mem, entry, probe, metric):
             failed_aims.append(failed_aim)
             if len(failed_aims) > FAILED_AIMS_LIMIT:
                 del failed_aims[:-FAILED_AIMS_LIMIT]
-        if (probe.get('aim_source') == 'orbit'
-                and _pair(probe.get('pre_detour_aim'))
-                and list(probe['pre_detour_aim']) == list(failed_aim)):
+        orbit = entry.get('orbit_cell')
+        if _pair(orbit) and list(orbit) == failed_aim:
             _note_shared_failed_aim(mem, failed_aim)
         entry['ambush_offset'] = int(entry.get('ambush_offset') or 0) + 1
         entry['no_move_streak'] = int(entry.get('no_move_streak') or 0) + 1
@@ -588,7 +589,7 @@ def _ambush(mem, general=None, unit=None):
     position is unknown, its index in the sorted wave picks the cell.
     A general's confirmed ``orbit_cell`` is kept while it still lies on the
     track and was not rejected, so a re-aim never moves a placed unit.
-    None until the track has a real extent.
+    None until the track has a real extent, or when every candidate was rejected.
     """
     cur = (mem.get('boss_cell') or {}).get('cell')
     track = mem.get('boss_cell_track')
@@ -631,8 +632,10 @@ def _ambush(mem, general=None, unit=None):
             if not (_aim_failed(mem, entry, aim)
                     or any(_manhattan(aim, other) <= 16 for other in held)):
                 return aim
-    cand = distinct[(index + offset) % len(distinct)]
-    return chart.ch9_boss_x_shifted(mem.get('chapter') or 0, cand)
+    # Every candidate was rejected.  Returning a failed cell here would repeat
+    # the stall this blacklist exists to avoid; None falls back to the live
+    # boss lead until fresh orbit evidence produces a usable cell.
+    return None
 
 
 def _lead(mem, probe):
