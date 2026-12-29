@@ -139,3 +139,14 @@ def test_explanation_is_bounded_and_not_a_command_or_filtered_instruction():
     assert not text.startswith("!rotation")
     assert "コマンド" not in text or "実行" not in text
     assert "!rotation" in text
+
+
+def test_simulation_waits_for_cooldowns_and_omits_a_corner_that_sits_out():
+    hour = 3600.0
+    cooldowns = {"alpha": 8 * hour, "bravo": 8 * hour, "charlie": 24 * hour}
+    entries = corner_timetable.simulate_order(
+        seed="seed", first_slot=0, roster=list(cooldowns), first="alpha",
+        first_at=0.0, interval=1800.0, cooldown=cooldowns.__getitem__,
+        history=[{"corner": "bravo", "at": -hour}, {"corner": "charlie", "at": -hour}],
+    )
+    assert entries == ["alpha", "bravo"]

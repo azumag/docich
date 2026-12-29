@@ -2426,6 +2426,8 @@ def _corners_view(g: GlobalConfig, soren_root=None) -> dict[str, Any]:
     catalog: list[dict[str, Any]] = []
     catalog_status = "empty"
     catalog_error = None
+    from . import corner_tuning
+
     ledger = _load_json_file(state_dir / "corner_rotation.json")
     last_run = _rotation_last_runs(ledger)
     eligible_ids = set()
@@ -2438,11 +2440,13 @@ def _corners_view(g: GlobalConfig, soren_root=None) -> dict[str, Any]:
     except Exception:
         cooldown = None
     now = time.time()
+    tuning = corner_tuning.read(g)
     try:
         rows = load_catalog(g)
         for row in rows:
             last = last_run.get(row.id)
-            until = (last + cooldown) if (last is not None and cooldown) else None
+            until = (last + corner_tuning.cooldown_for(tuning, row.id, cooldown)
+                     if (last is not None and cooldown) else None)
             catalog.append({
                 "id": row.id,
                 "adapter": row.adapter,

@@ -16,7 +16,7 @@ ROM/core/adapter適格性を通った項目だけを有効数Nに数える。ゲ
 ついたて将棋も自動抽選の候補とする。既存のWorker statusが終局状態
 (`stopped` / `finished` / `queue_timeout`)かつ`readyForNextRun=true`の場合だけ
 適格とし、対局中・終局未確認・制御経路不通の間はNから除外する。
-1枠で1局を実行し、既存の最大時間・停止確認・元画面への復帰・24時間cooldownを維持する。
+1枠で1局を実行し、既存の最大時間・停止確認・元画面への復帰・cooldownを維持する。
 
 失敗したSoren復元世代が`retiring`に残り、別leaseのSoren ownerが`ready`で
 稼働している場合、正規の`docich recover`は同一外部singletonの旧世代を収束できる。
@@ -82,25 +82,24 @@ lockを使い、毎分lockを先に取った方がdispatchして、そのプロ�
   ごく短い枠（duration 5分、終了後ギャップ5分）用。
   したがって長時間cornerが画面を占有しても、その終了後に同じギャップを取る。
   異常終了・開始失敗・中断ではこのギャップを待たず、直近の失敗cornerを避けて次を即時起動する。
-  N件を消化して全eligible cornerが24h cooldown中でも次の枠は空けず、残りクールダウンが
-  最短のcornerを開始する（2026-11-22 オーナー決定）。
+  全eligible cornerがcooldown中なら、最初に明けるまでコーナーを出さずソ連ゲームを続ける
+  （2026-12-30 オーナー決定。残り最短を繰り上げる2026-11-22の例外は廃止）。
 - `queue`: 間隔アンカーを使わず、共有スロットが空き次第、rolling cooldown外の候補から
   **一様ランダム**に1本選んで連続発火する。乱数は `seed`・`slot`・corner IDのSHA-256で
   与えるため、同じledger seedと同じslotでは再現でき、再起動で再抽選しない（`slot`は発火ごとに
   進むので順序は毎回引き直される）。全eligible cornerがcooldown中（候補が空）のときは、
-  残りクールダウンが最短のcornerを次に開始する。`next_due_at`は「次に発火可能な時刻」の
-  意味になり、このfallbackでは現在時刻になる。
+  最初にcooldownが明ける時刻まで待つ。`next_due_at`は「次に発火可能な時刻」の
+  意味になり、この待機ではその明ける時刻になる。
   発火は常に1本ずつで、重複・並行起動はしない（pending・共通program slotは両modeで同じ）。
 - `prediction_hold_wait_minutes`（既定90、0〜180）は予想in-flight中にdueコーナーを
   待たせる上限。`prediction_handoff_seconds`（既定180、0〜900）はコーナー直後に
   予想を先に開始する猶予。
-- `cooldown_hours`（既定24）は同一cornerを再選択できるまでのrolling窓。小さいほど連続性が上がる。
-  どのmodeでも予約・実開始・終了・手動使用をcooldownへ数える。ただし全eligible cornerが
-  cooldown中で自動選択の候補が尽きた場合だけ、残りが最短のcornerを次の枠へ繰り上げる
-  （24h cooldownの唯一の例外。選択されたcornerのcooldownはその開始時刻から再スタートする）。
-  予約済みmanualのcorner、paused/disabled/manual_onlyのcornerは繰り上げの対象にしない。
+- `cooldown_hours`（既定24、productionは8）は同一cornerを再選択できるまでのrolling窓。小さいほど連続性が上がる。
+  どのmodeでも予約・実開始・終了・手動使用をcooldownへ数える。自動選択がcooldown中のcornerを
+  開始する例外は無い（手動起動だけがcooldownを無視する）。長すぎると空き時間が増えるため、
+  productionは実測の一巡（2026-12-30時点で約8.6時間）より少し短くしている。
 - queue modeの実効間隔は、候補がある間は `max(cooldownが許す範囲, 直前cornerの所要時間 + 改善レーンの待ち)`。
-  全eligible cornerを消化した後はcooldown明けを待たず、残り最短のcornerで連続発火する。
+  全eligible cornerを消化した後は、最初のcooldown明けまで待つ。
 - queue modeでは次のcornerは前の改善ジョブの終端を待たない（`resources_released`の
   改善待ちを外す）。改善ジョブは `locks/corner-improve-lane.lock` の共有レーンで直列化し、
   同時実行を1本に制限する。レーン待ちは1800秒で打ち切り、取得できない回は
@@ -119,16 +118,13 @@ lockを使い、毎分lockを先に取った方がdispatchして、そのプロ�
 
 - `casual`: 従来どおりAIが雑談アンケートを生成。ローテーションへの影響なし。
 - `popular`: 「また見たいコーナーは？」を自動抽選対象から最大4件で尋ねる。
-  0票・同票・不明時は変更なし。単独1位が出たら、そのコーナーをブーストする
-  （cooldownと終了後ギャップをそれぞれ0.5倍）。ブーストに期限はなく、
-  `corner_tuning.json` の手動編集まで有効だが、次の人気アンケートで別の
-  コーナーが単独1位になった時点で前の勝者のブーストは解除される
-  （2026-12-27 オーナー決定で24h期限を撤廃）。ブースト中は固定一巡の
-  タイムテーブルを使わず、rolling cooldown選択に戻して短縮を効かせる。
-  全候補がcooldown中のときの繰り上げは「最終使用からの経過時間 ÷ cooldown倍率」が最大の
-  cornerを選ぶ。ブースト中は約2倍の頻度になり、ブーストが無ければ最終使用の古い順になる。
-  短縮後の残り時間では比べない。実行直後のブースト中cornerが毎回最短になり、
-  同じcornerが連続する（2026-12-29に発生）。
+  0票・同票・不明時は変更なし。単独1位が出たら、選択肢に出て選ばれなかったcornerの
+  cooldownを、基本の `cooldown_hours` 1回分ずつ加算する（2026-12-30 オーナー決定）。
+  加算は負けるたびに積み上がり、上限も期限もない。1回負けで2倍、2回負けで3倍になる。
+  1位になったcornerは自分の加算が0に戻る。選択肢に出なかったcornerは変わらない。
+  負け数は `corner_tuning.json` の `losses` に持つ。勝者のcooldownを縮める以前の
+  ブースト（`boosts`）は廃止し、ファイルに残っていても無視する。以前はブースト中に
+  固定一巡を止めていたため、`!rotation` が予定を出せなくなっていた。
 - `interval`: 「コーナーの間隔は？」（5分短く / 今のまま / 5分長く）を尋ねる。
   過半数のときだけ、既知の `*_gap_minutes` をまとめて±5分（5〜60分の範囲）調整する。
 - 調整値は `state_dir/corner_tuning.json` に保存し、削除すればTOMLの値に戻る。
@@ -153,9 +149,8 @@ lockを使い、毎分lockを先に取った方がdispatchして、そのプロ�
   実行中やlegacy ledgerだけが見える間は、実際に受理/開始したslotから `interval_minutes`（未設定なら24/N）を
   fallback anchorとし、queuedの遅延開始が分かれば更新する。
 - 永続seed、slot番号、corner IDのSHA-256順位で候補を選ぶ。登録順に依存せず、同じseedと
-  clockで再現可能。seedは初回だけ生成し、再起動による再抽選をしない。全cornerがcooldown中の
-  fallbackだけは、最後の使用が最も古いcornerを選ぶ（同時刻ならcorner ID順で安定）。
-  これは24h cooldownを通常より早く再開する唯一の例外で、同一tickで同じcornerを二重起動しない。
+  clockで再現可能。seedは初回だけ生成し、再起動による再抽選をしない。全cornerがcooldown中なら
+  最初に明けるcornerを、明けた時刻に開始する（同時刻ならcorner ID順で安定）。
 - 時刻逆行は以前の観測時刻へ戻るまで待つ。観測間隔が24時間を超えた場合は、長期停止と
   大幅時計変更を区別できないため24時間隔離する。判定は `last_seen_at` だけでなく
   ledger が最後に書いた活動時刻（`last_result.at`・history・`last_slot_at`・
@@ -171,9 +166,9 @@ lockを使い、毎分lockを先に取った方がdispatchして、そのプロ�
 
 - `CornerRotationManager._next_corner_notice` が次のcornerと開始可能時刻を決める。
   interval mode で固定一巡がある間はその先頭を使い、無い場合だけ dispatchと同じ規則
-  （interval anchor → 全eligible cornerがcooldown中なら残り最短のcorner → 予約済みmanualが
+  （interval anchor → 全eligible cornerがcooldown中なら最初に明けるcornerとその時刻 → 予約済みmanualが
   先ならそれ）で決める。動的順位はdispatchと同じ
-  `seed`・`slot`・corner IDのSHA-256（cooldown fallbackだけは最終使用が最も古いcorner）。
+  `seed`・`slot`・corner IDのSHA-256。
 - 決定は `state_dir/next_corner.json` へboundedに投影する。seed・slot・request UUIDは
   含めない。`corner` / `label`（視聴者向け表示名）/ `when`（表示用時刻）/
   `due_at` / `source`（auto|manual）/ `hold` / `remaining_games` / `decided_at` /
@@ -182,8 +177,7 @@ lockを使い、毎分lockを先に取った方がdispatchして、そのプロ�
 - dispatchは、固定一巡がある間はその順序を優先し、無効なentryだけをdispatch時にskipする。
   固定一巡が無い場合は、予告したcornerがまだ候補ならそれを優先する。一度出した予告を
   別のcornerへ差し替えないためで、候補から外れた（pause・cooldown・manual予約との
-  競合）ときだけ引き直して投影も更新する。cooldown fallbackの予告も、そのcornerが
-  引き続き残り最短である間は維持する。
+  競合）ときだけ引き直して投影も更新する。
 - 枠の開始（pending確定）時に投影を消す。sorengameへ戻った次のtickで次の予告を出す。
   `game_switch.json` の `active.game` が `sorengame` でない間（他コーナー・special view・
   復帰失敗）は出さない。queue modeは間隔が無いので、予約済みmanualがあるときだけ出す。
@@ -272,10 +266,11 @@ interval mode では、次の自動コーナーを最初に決められる時点
   既存の eligible 判定で除外する。未来時刻の manual 予約がある corner は、その manual 実行が
   事実上その順番を担うため roster から外す。生成後に catalog へ追加された corner は次の一巡から入る。
 - 先頭はその時点の既存 auto 次コーナー決定（有効な既存予告を含む）に合わせる。残りは
-  seed/slot/corner の SHA-256 rank・rolling cooldown・全員 cooldown 時の least-cooled fallback を
+  seed/slot/corner の SHA-256 rank・rolling cooldown・人気投票による加算を
   shadow history / shadow slot 上で1 interval ずつ進めて決める。shadow 候補はその一巡で未選択の
-  roster corner に限る。本番相当の `(N-1) * interval < cooldown` ではこの制限は既存規則と同じ結果で、
-  それ以外の設定でも「各1回ずつ」を優先する。一巡が固定するのは順序だけであり、各 entry の
+  roster corner に限り、各1回までとする。全員がcooldown中なら最初に明ける時刻まで
+  時計を進める。一巡の長さ（基本cooldownの方が長ければそれ）を過ぎても明けないcornerは、
+  その一巡には入れない。一巡が固定するのは順序だけであり、各 entry の
   実際の開始間隔は通常の interval mode と同じく終了時刻へ `duration_class` 別ギャップを加えた
   end-to-start で決まる（長時間cornerが後続のギャップを食い潰さない #7416 の契約を一巡内でも維持する）。
   24h/N の動的 interval を使う設定では、active な一巡の cadence 基準を途中で短くしない。
@@ -288,7 +283,8 @@ interval mode では、次の自動コーナーを最初に決められる時点
   class別ギャップに従う（次の一巡は新しい roster と生成時点の基準で作り直される）。
   shadow simulation の interval 刻みは cooldown 順位の近似であり、実際の間隔は終了時刻+
   class別ギャップで動くため、short 主体の一巡では実開始が simulated 時刻より早くなり、
-  実行時に cooldown 内の entry が `cooldown_exempt` で始まりうる。順序の固定だけが契約である。
+  実行時に先頭がまだcooldown中のことがある。その場合は開始せず一巡に残し、
+  次の明けているentryを先に実行する。
 - 確定した順序は `corner_rotation.json` schema v1 の optional `timetable` に保存する。
   ledger schema version は変えない。形式は `{"schema":1,"entries":[corner,...],"generated_at":...,
   "announcement_key":...,"history_markers":{...}}` で、`entries` はこれから自動実行する残りだけを保持する。
@@ -304,12 +300,12 @@ interval mode では、次の自動コーナーを最初に決められる時点
   `timetable.json` は保持する。retired / catalog から削除された corner は復帰しない永続除去として
   load 時に entries から除く。
 - dispatch は `entries` の先頭から最初に安全な corner を選ぶ。cooldown 順位は生成時の
-  shadow simulation で近似済みであり（実間隔は class別ギャップで動くため cooldown 内の
-  entry は `cooldown_exempt` で始まりうる）、生成後に roster 外の corner が新しく
+  shadow simulation で近似済みである。cooldown中のentryは消費せず残し、明けているentryを選ぶ。
+  明けているentryが無く一巡の外に明けたcornerがあれば、一巡を残したままそちらを実行する。生成後に roster 外の corner が新しく
   eligible / attractive になっても固定順を壊さない。無効になるのは、catalog から外れた・pause/disabled/adapter unavailable・
   manual reserved・生成時点の `history_markers` より新しい実使用がある entry である。
   それより前の corner はその dispatch の state 保存で skip として消費し、後続順は維持する。
-  有効な entry が1件も無ければ例外的に旧一巡を破棄し、その slot は従来の動的選択へ退避する。
+  残せる entry が1件も無ければ例外的に旧一巡を破棄し、その slot は従来の動的選択へ退避する。
   次の idle tick から新しい一巡を作る。manual 実行は一巡の枠を消費しないが、同じ corner が
   生成後に実行されていれば後で skip される。
 - schedule mode が interval 以外へ切り替わった tick では、古い固定順は破棄する。queue mode の
@@ -334,7 +330,8 @@ interval mode では、次の自動コーナーを最初に決められる時点
   `bin/docich-puyo-chat-inbox` → `docich.puyo_chat_inbox.append_chat` で、soviet_now の
   chat daemon は変更しない。処理は GameSwitch lock や puyo slot の有無に依存せず、
   `corner_rotation.json` や rotation lock は読まず `timetable.json` だけを読む。
-  投影が無い・不正なら固定文「今は自動コーナーの一巡予定を出せません。」を返す。
+  投影が無い・不正なら固定文「次の一巡の予定はまだ決まっていません。
+  決まりしだいチャットでお知らせします。」を返す。一巡の最後のcornerの実行中や復旧待ちが該当する。
 - コマンド応答は残りの予定を同じ 430 bytes 規則で投稿し、続けて `!rotation` の説明文を投稿する。
   説明文は行頭を `!rotation` にせず、チャット入力・ユーザー名・msg-id を含めない。
   全体 cooldown は120秒で、専用 lock と `corner_timetable_reply.json` に atomic claim する。
@@ -603,8 +600,8 @@ request identity・例外本文は出さない。
 [`corner-health-monitor.md`](operations/corner-health-monitor.md) を正本とする。
 復旧操作はこの監視に含めない。
 復旧後の `tick()` のcooldown再検証は `phase=="selected"` の予約だけで、
-`dispatched` の復元はdispatch時の履歴行がcooldownを担保する。cooldown fallbackとして
-選んだ予約は `cooldown_exempt` を持ち、再起動後の再検証でもその意図を保つ。
+`dispatched` の復元はdispatch時の履歴行がcooldownを担保する。
+`cooldown_exempt` は2026-12-30より前に作られた予約にだけ残りうる互換fieldで、新しい予約には付けない。
 
 起動済みcornerは無効化後も安全な終了・復帰を継続する。まだ起動していない予約が無効化
 された場合は予約を保持して待機する。pending対象のcatalog削除は要復旧。

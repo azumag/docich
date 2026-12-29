@@ -326,20 +326,6 @@ def failure_followup_due(state) -> bool:
     return failure_followup_corner(state) is not None
 
 
-def _without_corners(corners, *excluded):
-    blocked = {corner for corner in excluded if isinstance(corner, str)}
-    return [corner for corner in corners if corner not in blocked]
-
-
-def failure_retry_exclusion(state, eligible):
-    """Avoid an instant same-corner retry when a distinct follow-up exists."""
-
-    failed = failure_followup_corner(state)
-    if failed is not None and any(corner != failed for corner in eligible):
-        return failed
-    return None
-
-
 def overdue_wait(state, now, *, warn_after=OVERDUE_WAIT_WARN_S):
     """Overdue-wait probe for read-only projections of the ledger (#4333).
 
@@ -425,23 +411,31 @@ class CornerRotationManager:
         self._saved_reason = None
         self._occupancy_logged = set()
 
-    def _boost_for(self, corner_id, at):
-        boost = self._tuning.get("boosts", {}).get(corner_id)
-        if isinstance(boost, dict) and (
-                boost.get("until") is None or boost.get("until", 0) > at):
-            return boost
-        return None
+    def _cooldown_for(self, corner_id):
+        return corner_tuning.cooldown_for(self._tuning, corner_id, self.cooldown_seconds)
 
-    def _cooldown_for(self, corner_id, at):
-        boost = self._boost_for(corner_id, at)
-        factor = float(boost.get("cooldown_factor", 1.0)) if boost else 1.0
-        return max(0.0, self.cooldown_seconds * factor)
+    def _cooldown_ends_at(self, state, corner_id):
+        """When the corner's last use stops blocking it, or ``None`` if unused."""
+        latest = max((row["at"] for row in state["history"]
+                      if row.get("corner") == corner_id), default=None)
+        return None if latest is None else latest + self._cooldown_for(corner_id)
 
-    def _active_boost_ids(self, at):
-        return [
-            corner for corner in self._tuning.get("boosts", {})
-            if self._boost_for(corner, at) is not None
+    def _cooling(self, state, corner_id, at):
+        ends_at = self._cooldown_ends_at(state, corner_id)
+        return ends_at is not None and ends_at > at
+
+    def _next_cooldown_end(self, state, eligible, reserved_corner=None):
+        """``(ends_at, corner)`` of the cooling corner that is ready first.
+
+        No corner ever starts inside its cooldown (2026-12-30 owner decision,
+        replacing the 2026-11-22 least-cooled exception), so an exhausted
+        rotation leaves sorengame on air until this time.
+        """
+        ends = [
+            (ends_at, corner) for corner in eligible if corner != reserved_corner
+            if (ends_at := self._cooldown_ends_at(state, corner)) is not None
         ]
+        return min(ends, default=None)
 
     @contextmanager
     def locked(self):
@@ -1918,9 +1912,6 @@ class CornerRotationManager:
                 gap = interval / 4.0
             else:
                 gap = interval / 2.0 if duration_class == "short" else interval
-        boost = self._boost_for(corner_id, timestamp(self.clock()))
-        if boost is not None:
-            gap = max(60.0, gap * float(boost.get("gap_factor", 1.0)))
         return gap
 
     def _completion_due_at(self, corner_id, finished, eligible=None, state=None):
@@ -1994,43 +1985,6 @@ class CornerRotationManager:
                 excluded[corner.id] = "adapter-unavailable"
         return result, excluded
 
-    def _least_cooled_corner(self, history, eligible, reserved_corner=None, *, at=None):
-        """The eligible corner that has waited longest, weighted by boosts.
-
-        The rolling cooldown is the basic rule, but it must not leave the
-        rotation idle after every eligible corner has been used.  When no
-        corner is past cooldown, the slot goes to the corner with the largest
-        ``elapsed / cooldown_factor``: the least recently used one without a
-        boost, and about twice as often for a corner boosted by 0.5.  Do not
-        rank by remaining cooldown: a halved cooldown stays the shortest right
-        after the boosted corner ran, which repeated it back to back
-        (2026-12-29).  The last use is the newest history row for that corner
-        (reservation, completion, manual use or failure all count).  ``None``
-        means no eligible corner has a recorded use.  Ties are broken by corner
-        id so the choice is stable across restarts and does not depend on
-        catalog order.
-        """
-
-        eligible = set(eligible)
-        latest = {}
-        for row in history:
-            corner = row.get("corner")
-            if corner not in eligible or corner == reserved_corner:
-                continue
-            used_at = row["at"]
-            if corner not in latest or used_at > latest[corner]:
-                latest[corner] = used_at
-        if not latest:
-            return None
-        at = timestamp(self.clock()) if at is None else at
-
-        def weighted_wait(corner):
-            boost = self._boost_for(corner, at)
-            factor = float(boost.get("cooldown_factor", 1.0)) if boost else 1.0
-            return (at - latest[corner]) / factor
-
-        return min(latest, key=lambda corner: (-weighted_wait(corner), corner))
-
     # --- advance notice for the next corner ---------------------------------
     # The next corner is decided before it is due (the same seeded ranking the
     # dispatcher uses) so the broadcast can promise it.  The published record
@@ -2038,14 +1992,8 @@ class CornerRotationManager:
     # request UUIDs never leave this ledger.
     def _auto_candidates(self, state, eligible, at, reserved_corner):
         """Eligible auto corners whose rolling cooldown is clear at ``at``."""
-        recent = set()
-        eligible_set = set(eligible)
-        for row in state["history"]:
-            corner = row.get("corner")
-            if (corner in eligible_set
-                    and row["at"] > at - self._cooldown_for(corner, at)):
-                recent.add(corner)
-        return [c for c in eligible if c not in recent and c != reserved_corner]
+        return [c for c in eligible
+                if c != reserved_corner and not self._cooling(state, c, at)]
 
     def _rank(self, state, corner):
         # Seeded independent random ranking is stable across restart and
@@ -2081,25 +2029,19 @@ class CornerRotationManager:
         if allow_planned:
             planned = self._planned_notice(state, now, eligible, reserved_corner)
         due_at = self._auto_notice_due_at(state, now, eligible)
-        if planned is not None:
+        at = max(due_at, now)
+        candidates = self._auto_candidates(state, eligible, at, reserved_corner)
+        if planned is not None and planned[0] in candidates:
             # The promised corner survives, but its clock is re-anchored the
             # same way the dispatcher computes it: a completion or failure
             # after the original announcement must not leave a stale time on
             # the viewer-facing card.
             return planned[0], due_at, "auto"
-        candidates = self._auto_candidates(
-            state, eligible, max(due_at, now), reserved_corner
-        )
-        if not candidates:
-            least_cooled = self._least_cooled_corner(
-                state["history"],
-                _without_corners(eligible, reserved_corner, failure_retry_exclusion(state, eligible)),
-                at=max(due_at, now) if due_at is not None else now,
-            )
-            if least_cooled is not None:
-                candidates = [least_cooled]
-        if due_at is not None and candidates:
+        if candidates:
             return self._pick(state, candidates), due_at, "auto"
+        upcoming = self._next_cooldown_end(state, eligible, reserved_corner)
+        if upcoming is not None:
+            return upcoming[1], upcoming[0], "auto"
         return None
 
     def _maybe_generate_timetable(self, state, now, eligible, future_manual=None, *,
@@ -2111,11 +2053,6 @@ class CornerRotationManager:
         an immediate/due manual takes the slot first, so generation waits.
         """
         if self.schedule_mode != "interval" or not eligible:
-            return None
-        if self._active_boost_ids(now):
-            # A temporary popular-corner boost needs the cooldown shortening
-            # to affect selection, which the fixed once-per-round timetable
-            # cannot express; fall back to rolling cooldown selection.
             return None
         if state.get("pending") is not None or state.get("manual_pending") is not None:
             return None
@@ -2147,7 +2084,7 @@ class CornerRotationManager:
         entries = corner_timetable.simulate_order(
             seed=state["seed"], first_slot=state["slot"], roster=roster,
             first=head, first_at=first_at, interval=interval,
-            cooldown=self.cooldown_seconds, history=state["history"],
+            cooldown=self._cooldown_for, history=state["history"],
         )
         history_markers = {corner: None for corner in entries}
         for row in state["history"]:
@@ -2228,14 +2165,15 @@ class CornerRotationManager:
         baseline = markers.get(corner)
         return bool(uses) if baseline is None else any(at > baseline for at in uses)
 
-    def _timetable_notice_head(self, state, reserved_corner):
+    def _timetable_notice_head(self, state, reserved_corner, at):
+        """First entry that dispatch would accept at ``at``, or ``None``."""
         entries = self._timetable_entries(state)
         if not entries:
             return None
         record = state.get("timetable")
         markers = record.get("history_markers", {}) if isinstance(record, dict) else {}
         for corner in entries:
-            if (corner != reserved_corner
+            if (corner != reserved_corner and not self._cooling(state, corner, at)
                     and not self._timetable_entry_reused_after_freeze(state, markers, corner)):
                 return corner
         return None
@@ -2245,14 +2183,16 @@ class CornerRotationManager:
 
         The fixed round is authoritative: a corner is not invalidated merely
         because another catalog row became newly attractive after the roster was
-        frozen.  Cooldown ordering was already applied by the shadow simulation.
-        What does invalidate an entry is a hard visibility/reservation change or
-        real use newer than the history marker captured at generation (manual or
-        out-of-band execution).  Returns ``(chosen, exhausted, cooldown_exempt)``.
+        frozen.  An entry whose cooldown has not cleared yet (real gaps can run
+        faster than the simulated ones) stays in the round and lets the next
+        ready entry go first.  What does invalidate an entry is a hard
+        visibility/reservation change or real use newer than the history marker
+        captured at generation (manual or out-of-band execution).  Returns the
+        chosen corner, or ``None`` when no entry can run now.
         """
         entries = self._timetable_entries(state)
         if not entries:
-            return None, False, False
+            return None
         record = state.get("timetable")
         markers = record.get("history_markers", {}) if isinstance(record, dict) else {}
         eligible_set = set(eligible)
@@ -2266,7 +2206,10 @@ class CornerRotationManager:
                 )
                 if (corner in eligible_set and corner != reserved_corner
                         and not reused_after_freeze):
-                    chosen = corner
+                    if self._cooling(state, corner, now):
+                        tail.append(corner)
+                    else:
+                        chosen = corner
                 else:
                     if corner not in eligible_set:
                         reason = "not-eligible"
@@ -2275,15 +2218,12 @@ class CornerRotationManager:
                     else:
                         reason = "reused-after-freeze"
                     skipped.append((corner, reason))
-                # Entries before the first valid one are this dispatch's skips;
+                # Invalid entries before the chosen one are this dispatch's skips;
                 # deliberately do not carry them into the tail.
             else:
                 tail.append(corner)
         for corner, reason in skipped:
             self._record_timetable_skip(state, corner, reason, now)
-        if chosen is None:
-            state.pop("timetable", None)
-            return None, True, False
         if tail:
             state["timetable"]["entries"] = tail
             if isinstance(state["timetable"].get("history_markers"), dict):
@@ -2293,12 +2233,7 @@ class CornerRotationManager:
                 }
         else:
             state.pop("timetable", None)
-        cooling = any(
-            row.get("corner") == chosen
-            and row["at"] > now - self._cooldown_for(chosen, now)
-            for row in state["history"]
-        )
-        return chosen, False, cooling
+        return chosen
 
     def _planned_notice(self, state, now, eligible, reserved_corner=None):
         """The already-published corner while it is still a valid candidate.
@@ -2319,20 +2254,14 @@ class CornerRotationManager:
         candidates = self._auto_candidates(state, eligible, at, reserved_corner)
         if current["corner"] in candidates:
             return current["corner"], due_at, "auto"
-        least_pool = _without_corners(eligible, reserved_corner, failure_retry_exclusion(state, eligible))
-        if not candidates and self._least_cooled_corner(
-                state["history"], least_pool, at=at) == current["corner"]:
-            # The exhausted rotation promised the least-cooled corner; keep
-            # that promise until another corner becomes the least cooled.
-            return current["corner"], due_at, "auto"
         return None
 
     def _next_corner_notice(self, state, now, eligible, future_manual=None):
         """The corner that will start next, decided ahead of its due time.
 
         The same rules as dispatch: an interval cadence anchors the time, and
-        when every eligible corner is still cooling the least-cooled one is
-        scheduled (instead of idling until its cooldown ends). A scheduled
+        when every eligible corner is still cooling the first one to clear is
+        scheduled at the end of its cooldown. A scheduled
         manual reservation is announced when it comes before the next automatic
         slot. ``None`` means there is nothing to promise (queue mode fires as
         soon as the slot is free, or no corner is eligible).
@@ -2346,12 +2275,12 @@ class CornerRotationManager:
         if self.schedule_mode == "interval" and eligible:
             entries = self._timetable_entries(state)
             if entries:
-                head = self._timetable_notice_head(state, reserved_corner)
+                due_at = self._auto_notice_due_at(state, now, eligible)
+                head = self._timetable_notice_head(state, reserved_corner, max(due_at, now))
                 if head is not None:
                     # The fixed round decides the order, never a timing
                     # compressed by long corners; the clock is the
                     # dispatcher's own anchor.
-                    due_at = self._auto_notice_due_at(state, now, eligible)
                     auto = (head, due_at, "auto")
                 else:
                     auto = self._auto_notice_choice(state, now, eligible, reserved_corner)
@@ -3552,7 +3481,7 @@ class CornerRotationManager:
                 return {"status": "waiting", "reason": "already-running"}
             now = timestamp(self.clock())
             state = self.load(now)
-            if self.schedule_mode != "interval" or self._active_boost_ids(now):
+            if self.schedule_mode != "interval":
                 state.pop("timetable", None)
             self._remember_catalog(state)
             # Terminal corner state invalidates the durable records a dead run
@@ -3761,8 +3690,7 @@ class CornerRotationManager:
                     else:
                         # Queue dispatch: the next eligible corner fires as soon
                         # as the shared slot is free; next_due_at is informational
-                        # (now, because the exhausted rotation continues with the
-                        # least-cooled corner instead of waiting for a cooldown).
+                        # (the first cooldown end when every corner is cooling).
                         state["next_due_at"] = now
                     # An announced/predicted slot is not dispatched into the
                     # prediction boundary: the notice already says it starts
@@ -3783,44 +3711,32 @@ class CornerRotationManager:
                     candidates = self._auto_candidates(
                         state, eligible, now, reserved_corner
                     )
-                    cooldown_exempt = False
                     if not candidates:
-                        # Every eligible corner is still cooling. Do not idle
-                        # until the first cooldown expires: the exhausted
-                        # rotation continues with the least-cooled corner in
-                        # the next slot (owner decision 2026-11-22). This is
-                        # the only case that may start a corner before its
-                        # rolling cooldown has elapsed.
-                        least_cooled = self._least_cooled_corner(
-                            state["history"],
-                            _without_corners(eligible, reserved_corner, failure_retry_exclusion(state, eligible)),
-                            at=now,
-                        )
-                        if least_cooled is not None:
-                            candidates = [least_cooled]
-                            cooldown_exempt = True
-                    if not candidates:
-                        # Only the reserved manual corner is eligible (its
-                        # schedule starts it), or no use history exists yet.
+                        # Every eligible corner is still cooling, or only the
+                        # reserved manual corner is eligible (its schedule
+                        # starts it). Sorengame stays on air until the first
+                        # cooldown ends or the manual schedule is due.
+                        upcoming = self._next_cooldown_end(state, eligible, reserved_corner)
+                        ready_at = upcoming[0] if upcoming is not None else None
                         trigger_due = None
                         if isinstance(future_manual, dict):
                             trigger_due = timestamp(future_manual["trigger_at"])
-                        if trigger_due is not None:
+                        if trigger_due is not None and (ready_at is None or trigger_due <= ready_at):
                             state["next_due_at"] = trigger_due
                             return self._wait(state, "scheduled-manual-not-due")
+                        if ready_at is not None:
+                            state["next_due_at"] = ready_at
                         return self._wait(state, "all-corners-cooling-down")
                     chosen = None
                     if self._timetable_entries(state):
-                        # A fixed round is authoritative once generated; cooldown
-                        # ordering was already applied by its shadow simulation.
+                        # A fixed round is authoritative once generated, except
+                        # that no entry starts inside its own cooldown.
                         # Entries invalidated by post-freeze manual use, pauses or
                         # catalog changes are consumed as skips only here, never
                         # pre-emptively by the advance notice.
-                        chosen, _exhausted, timetable_cooling = self._consume_timetable_choice(
+                        chosen = self._consume_timetable_choice(
                             state, eligible, reserved_corner, now,
                         )
-                        if chosen is not None:
-                            cooldown_exempt = timetable_cooling
                     if chosen is None:
                         # The advance notice decided this corner before it was due
                         # (the dashboard has already promised it). Honour that
@@ -3831,7 +3747,6 @@ class CornerRotationManager:
                                    if announced and announced.get("source") == "auto" else None)
                         chosen = planned if planned in candidates else self._pick(state, candidates)
                     pending = dict(corner=chosen, phase="selected", selected_at=now,
-                                   cooldown_exempt=cooldown_exempt,
                                    request_id=str(uuid.uuid5(uuid.NAMESPACE_URL,
                                        f'corner:{state["seed"]}:{state["slot"]}:{chosen}')))
                     state["pending"] = pending
@@ -3854,19 +3769,19 @@ class CornerRotationManager:
                     if pending["corner"] not in pending_eligible:
                         return self._wait(state, "selected-corner-disabled-or-paused")
                     # Re-check cooldown after importing concurrent/manual
-                    # activity. The exhausted-rotation choice is the deliberate
-                    # exception: it is already the least-cooled candidate.
+                    # activity. ``cooldown_exempt`` only survives on a pending
+                    # reserved before 2026-12-30.
                     if pending.get("source") != "manual":
                         selected_at = timestamp(pending["selected_at"])
                         reused_while_cooling = any(
                             r["corner"] == pending["corner"]
                             and r["at"] > selected_at
-                            and r["at"] > now - self._cooldown_for(pending["corner"], now)
+                            and r["at"] > now - self._cooldown_for(pending["corner"])
                             for r in state["history"]
                         )
                         cooling = any(
                             r["corner"] == pending["corner"]
-                            and r["at"] > now - self._cooldown_for(pending["corner"], now)
+                            and r["at"] > now - self._cooldown_for(pending["corner"])
                             for r in state["history"]
                         )
                         if reused_while_cooling or (cooling and not pending.get("cooldown_exempt")):

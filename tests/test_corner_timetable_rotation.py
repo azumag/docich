@@ -10,7 +10,7 @@ sys.path.insert(0, str(ROOT / "src"))
 from docich.config import load_global
 from docich.corner_catalog import Corner
 from docich.corner_rotation import CornerRotationManager, RotationError
-from docich import corner_notice, corner_timetable
+from docich import corner_notice, corner_timetable, corner_tuning
 
 
 class Adapter:
@@ -349,15 +349,15 @@ def test_newly_eligible_corner_outside_the_frozen_roster_does_not_break_the_roun
     _g, _clock, _executor, _sent, _spoken, make = _manager(tmp_path)
     manager = make()
     entries = ["retro", "paper", "meriken"]
-    markers = {corner: 999_000.0 for corner in entries}
-    history = [{"corner": corner, "at": 999_000.0} for corner in entries]
+    markers = {corner: 980_000.0 for corner in entries}
+    history = [{"corner": corner, "at": 980_000.0} for corner in entries]
     state = _frozen_state(entries, markers, history)
 
-    chosen, exhausted, exempt = manager._consume_timetable_choice(
+    chosen = manager._consume_timetable_choice(
         state, ["retro", "paper", "meriken", "weather"], None, 1_000_000.0,
     )
 
-    assert (chosen, exhausted, exempt) == ("retro", False, True)
+    assert chosen == "retro"
     assert state["timetable"]["entries"] == ["paper", "meriken"]
     assert corner_timetable.validate_ledger(state["timetable"])
 
@@ -366,20 +366,20 @@ def test_post_freeze_use_invalidates_only_that_entry(tmp_path):
     _g, _clock, _executor, _sent, _spoken, make = _manager(tmp_path)
     manager = make()
     entries = ["retro", "paper", "meriken"]
-    markers = {corner: 999_000.0 for corner in entries}
+    markers = {corner: 980_000.0 for corner in entries}
     history = [
-        {"corner": "retro", "at": 999_000.0},
-        {"corner": "paper", "at": 999_000.0},
-        {"corner": "meriken", "at": 999_000.0},
+        {"corner": "retro", "at": 980_000.0},
+        {"corner": "paper", "at": 980_000.0},
+        {"corner": "meriken", "at": 980_000.0},
         {"corner": "retro", "at": 999_800.0},  # manual/out-of-band after the freeze
     ]
     state = _frozen_state(entries, markers, history)
 
-    chosen, exhausted, exempt = manager._consume_timetable_choice(
+    chosen = manager._consume_timetable_choice(
         state, ["retro", "paper", "meriken"], None, 1_000_000.0,
     )
 
-    assert (chosen, exhausted, exempt) == ("paper", False, True)
+    assert chosen == "paper"
     assert state["timetable"]["entries"] == ["meriken"]
     assert corner_timetable.validate_ledger(state["timetable"])
     assert state["timetable_skips"] == [
@@ -391,15 +391,15 @@ def test_reserved_manual_skip_is_recorded_without_using_cooldown_history(tmp_pat
     _g, _clock, _executor, _sent, _spoken, make = _manager(tmp_path)
     manager = make()
     entries = ["retro", "paper", "meriken"]
-    markers = {corner: 999_000.0 for corner in entries}
-    history = [{"corner": corner, "at": 999_000.0} for corner in entries]
+    markers = {corner: 980_000.0 for corner in entries}
+    history = [{"corner": corner, "at": 980_000.0} for corner in entries]
     state = _frozen_state(entries, markers, history)
 
-    chosen, exhausted, exempt = manager._consume_timetable_choice(
+    chosen = manager._consume_timetable_choice(
         state, entries, "retro", 1_000_000.0,
     )
 
-    assert (chosen, exhausted, exempt) == ("paper", False, True)
+    assert chosen == "paper"
     assert state["timetable_skips"] == [
         {"corner": "retro", "reason": "reserved-manual", "at": 1_000_000.0}
     ]
@@ -426,17 +426,17 @@ def test_notice_skips_a_post_freeze_use_without_consuming_the_entry(tmp_path):
     _g, _clock, _executor, _sent, _spoken, make = _manager(tmp_path)
     manager = make()
     entries = ["retro", "paper", "meriken"]
-    markers = {corner: 999_000.0 for corner in entries}
+    markers = {corner: 980_000.0 for corner in entries}
     history = [
-        {"corner": "retro", "at": 999_000.0},
-        {"corner": "paper", "at": 999_000.0},
-        {"corner": "meriken", "at": 999_000.0},
+        {"corner": "retro", "at": 980_000.0},
+        {"corner": "paper", "at": 980_000.0},
+        {"corner": "meriken", "at": 980_000.0},
         {"corner": "retro", "at": 999_800.0},
     ]
     state = _frozen_state(entries, markers, history)
     state.update(
         next_due_at=1_000_000.0,
-        last_slot_at=999_000.0,
+        last_slot_at=980_000.0,
         interval_seconds=3600.0,
     )
 
@@ -453,7 +453,7 @@ def test_all_invalid_fixed_entries_fall_back_without_shrinking_the_round_interva
     )
     manager = make()
     entries = ["retro", "paper"]
-    markers = {corner: 999_000.0 for corner in entries}
+    markers = {corner: 980_000.0 for corner in entries}
     history = [
         {"corner": "retro", "at": 999_800.0},
         {"corner": "paper", "at": 999_800.0},
@@ -464,7 +464,7 @@ def test_all_invalid_fixed_entries_fall_back_without_shrinking_the_round_interva
         seed="test-seed",
         slot=1,
         next_due_at=1_000_000.0,
-        last_slot_at=999_000.0,
+        last_slot_at=980_000.0,
         interval_seconds=captured,
     )
     eligible = ["retro", "paper", "meriken", "weather"]
@@ -472,7 +472,7 @@ def test_all_invalid_fixed_entries_fall_back_without_shrinking_the_round_interva
     decision = manager._next_corner_notice(state, 1_000_000.0, eligible)
 
     assert decision is not None
-    assert decision[1] == 999_000.0 + captured
+    assert decision[1] == 980_000.0 + captured
 
 
 def test_future_manual_corner_is_excluded_from_the_frozen_roster(tmp_path):
@@ -492,3 +492,41 @@ def test_future_manual_corner_is_excluded_from_the_frozen_roster(tmp_path):
         state, clock[0], [corner.id for corner in CATALOG],
         {"corner": "paper", "trigger_at": clock[0]},
     ) is None
+
+
+def test_a_cooling_entry_waits_in_the_round_instead_of_starting_early(tmp_path):
+    _g, _clock, _executor, _sent, _spoken, make = _manager(tmp_path)
+    manager = make()
+    now = 1_000_000.0
+    last = {"retro": now - 3600, "paper": now - 4 * 3600, "meriken": now - 1800}
+    state = _frozen_state(list(last), dict(last), [
+        {"corner": corner, "at": at} for corner, at in last.items()])
+
+    assert manager._consume_timetable_choice(state, list(last), None, now) == "paper"
+    assert state["timetable"]["entries"] == ["retro", "meriken"]
+    # Nothing is ready: the round is kept, not discarded or run early.
+    assert manager._consume_timetable_choice(state, list(last), None, now) is None
+    assert state["timetable"]["entries"] == ["retro", "meriken"]
+    assert "timetable_skips" not in state
+    assert manager._consume_timetable_choice(
+        state, list(last), None, now + 2 * 3600) == "retro"
+
+
+def test_no_automatic_start_ever_falls_inside_the_extended_cooldown(tmp_path):
+    g, clock, executor, sent, _spoken, make = _manager(tmp_path)
+    corner_tuning.apply_popular_result(g, "weather", ["paper"], clock[0])
+    started = {}
+    counts = {}
+    for _ in range(600):
+        before = len(executor.calls)
+        make().tick()
+        if len(executor.calls) > before:
+            corner = executor.calls[-1]["corner"]
+            cooldown = (6 if corner == "paper" else 3) * 3600
+            assert clock[0] - started.get(corner, -cooldown) >= cooldown
+            started[corner] = clock[0]
+            counts[corner] = counts.get(corner, 0) + 1
+        clock[0] += 600
+    assert sent
+    assert set(counts) == {corner.id for corner in CATALOG}
+    assert counts["paper"] < min(n for corner, n in counts.items() if corner != "paper")

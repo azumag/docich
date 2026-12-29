@@ -26,7 +26,7 @@ AUTO_HEADING = "【自動コーナーの一巡】"
 AUTO_CONTINUATION = "【自動コーナーの一巡 つづき】"
 REMAINING_HEADING = "【このあとの自動コーナー】"
 REMAINING_CONTINUATION = "【このあとの自動コーナー つづき】"
-UNAVAILABLE_TEXT = "今は自動コーナーの一巡予定を出せません。"
+UNAVAILABLE_TEXT = "次の一巡の予定はまだ決まっていません。決まりしだいチャットでお知らせします。"
 DISPLAY_TZ = corner_notice.DISPLAY_TZ
 _FORBIDDEN_CHARS = set("`$\\{}|;<>&")
 # Keep in sync with the prompt-injection / shell-operation filters applied to
@@ -166,19 +166,24 @@ def _rank_digest(seed: str, slot: int, corner: str) -> bytes:
 
 
 def simulate_order(*, seed: str, first_slot: int, roster, first: str,
-                   first_at: float, interval: float, cooldown: float,
+                   first_at: float, interval: float, cooldown,
                    history) -> list[str]:
-    """Simulate the existing rolling-cooldown policy for one full roster.
+    """Simulate the rolling-cooldown policy for one round.
 
-    Candidates are restricted to roster corners not yet selected in this
-    cycle.  Under the production cadence ((N-1) * interval < cooldown) that
-    restriction is a no-op; outside it, it is what preserves the defining
-    exactly-once property of one round.
+    Each roster corner appears at most once.  ``cooldown`` is the shared
+    number of seconds or a callable returning them per corner.  No corner is
+    placed before its cooldown clears: when nothing is ready the simulated
+    clock moves to the next expiry.  A corner still cooling a whole round
+    (or one ordinary cooldown, if longer) after the first slot sits it out.
     """
     roster = validate_entries(list(roster))
     if first not in roster:
         raise ValueError("timetable head is outside its roster")
-    if interval <= 0 or cooldown <= 0 or first_at < 0:
+    cooldowns = {
+        corner: float(cooldown(corner) if callable(cooldown) else cooldown)
+        for corner in roster
+    }
+    if interval <= 0 or min(cooldowns.values()) <= 0 or first_at < 0:
         raise ValueError("invalid timetable simulation cadence")
     latest = {}
     for row in history or []:
@@ -196,19 +201,17 @@ def simulate_order(*, seed: str, first_slot: int, roster, first: str,
     # The first automatic pick uses first_slot. After its write-ahead dispatch
     # increments the ledger, the following pick uses first_slot + 1.
     slot = int(first_slot) + 1
+    ready_at = {
+        corner: latest.get(corner, float("-inf")) + cooldowns[corner] for corner in remaining
+    }
+    horizon = at + max(len(roster) * float(interval), min(cooldowns.values()))
     while remaining:
-        at += float(interval)
-        threshold = at - float(cooldown)
-        candidates = [
-            corner for corner in remaining
-            if latest.get(corner, float("-inf")) <= threshold
-        ]
-        if candidates:
-            chosen = min(candidates, key=lambda corner: _rank_digest(seed, slot, corner))
-        else:
-            chosen = min(remaining, key=lambda corner: (latest.get(corner, float("-inf")), corner))
+        at = max(at + float(interval), min(ready_at[corner] for corner in remaining))
+        if min(ready_at[corner] for corner in remaining) > horizon:
+            break
+        candidates = [corner for corner in remaining if ready_at[corner] <= at]
+        chosen = min(candidates, key=lambda corner: _rank_digest(seed, slot, corner))
         entries.append(chosen)
-        latest[chosen] = at
         remaining.remove(chosen)
         slot += 1
     return entries
@@ -264,6 +267,7 @@ def explanation_text(now) -> str:
     moment = dt.datetime.fromtimestamp(float(now), tz=DISPLAY_TZ)
     return (
         "チャットで !rotation と送ると、このあとの自動コーナー予定を表示します。"
-        "予定は一巡ごとに一度だけ自動投稿します。休止や予想待ちで遅れたり、"
+        "予定は一巡ごとに一度だけ自動投稿します。人気投票で選ばれなかったコーナーは"
+        "しばらくお休みが長くなります。休止や予想待ちで遅れたり、"
         f"一部が抜けたりすることがあります。（{moment:%H:%M:%S}時点）"
     )

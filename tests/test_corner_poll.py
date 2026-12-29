@@ -91,70 +91,45 @@ def test_plan_cycle_advances_after_a_planned_result(tmp_path, monkeypatch):
     assert not corner_tuning.path(g).exists()
 
 
-def test_popular_result_boosts_unique_top_choice(tmp_path, monkeypatch):
+def test_popular_losers_accumulate_without_a_cap_and_a_win_clears_them(tmp_path, monkeypatch):
     g, _soren = make_env(tmp_path)
     monkeypatch.setenv(corner_poll.ENV_KINDS, "popular")
-    corner_poll.tick(g, now=1000, eligible=["alpha", "bravo", "charlie", "delta"])
-    plan = json.loads(corner_poll.plan_path(g).read_text(encoding="utf-8"))
-    winner_index = 2
-    votes = [0, 0, 0, 0]
-    votes[winner_index] = 3
-    write_history(g, poll_result(plan, votes))
-    result = corner_poll.tick(g, now=2000, eligible=["alpha", "bravo", "charlie", "delta"])
-    assert result["applied"][0]["applied"] is True
-    winner = plan["values"][winner_index]
+    eligible = ["alpha", "bravo", "charlie", "delta"]
+    corner_poll.tick(g, now=1000, eligible=eligible)
+
+    def vote(winner, now):
+        plan = json.loads(corner_poll.plan_path(g).read_text(encoding="utf-8"))
+        write_history(g, poll_result(plan, [3 if c == winner else 0 for c in plan["values"]]))
+        return corner_poll.tick(g, now=now, eligible=eligible)
+
+    for count in range(1, 13):
+        result = vote("alpha", 1000 + count)
+        assert result["applied"][0]["corner"] == "alpha"
+        assert corner_tuning.read(g)["losses"] == {
+            "bravo": count, "charlie": count, "delta": count}
+        # The same history row is never applied twice.
+        corner_poll.tick(g, now=1000 + count, eligible=eligible)
+        assert corner_tuning.read(g)["losses"]["bravo"] == count
+    vote("bravo", 5000)
     tuning = corner_tuning.read(g)
-    boost = tuning["boosts"][winner]
-    # ブーストは期限なし — 次の人気アンケートか手動解除まで有効。
-    assert boost["until"] is None
-    assert (boost["cooldown_factor"], boost["gap_factor"]) == (
-        corner_tuning.BOOST_COOLDOWN_FACTOR, corner_tuning.BOOST_GAP_FACTOR)
-    # 24hを超えても失効しない。
-    tuning = corner_tuning.read(g)
-    assert winner in corner_tuning.active_boosts(tuning, now=2000 + 30 * 86400)
-    # The same history row is never applied twice.
-    corner_tuning.write(g, {"schema": 1, "updated_at": 0, "gaps": {}, "boosts": {}})
-    corner_poll.tick(g, now=3000, eligible=["alpha", "bravo", "charlie", "delta"])
-    assert corner_tuning.read(g)["boosts"] == {}
+    assert tuning["losses"] == {"alpha": 1, "charlie": 13, "delta": 13}
+    assert corner_tuning.cooldown_for(tuning, "bravo", 3600) == 3600
+    assert corner_tuning.cooldown_for(tuning, "alpha", 3600) == 2 * 3600
+    assert corner_tuning.cooldown_for(tuning, "charlie", 3600) == 14 * 3600
 
 
-def test_legacy_boost_with_finite_until_still_expires(tmp_path):
-    # 旧フォーマット（有限 until を持つエントリ）は従来どおり失効する。
+def test_legacy_boosts_are_ignored_and_gap_poll_keeps_losses(tmp_path):
     g, _soren = make_env(tmp_path)
-    now = 100_000.0
-    corner_tuning.write(g, {
-        "schema": 1, "updated_at": now, "gaps": {},
-        "boosts": {
-            "alpha": {"until": now + 3600, "cooldown_factor": 0.5,
-                      "gap_factor": 0.5, "source": "popular", "at": now},
-        },
-    })
+    corner_tuning.path(g).write_text(json.dumps({
+        "schema": 1, "updated_at": 1, "gaps": {"short": 10.0},
+        "boosts": {"alpha": {"until": None, "cooldown_factor": 0.5}},
+        "losses": {"bravo": 2, "charlie": 0, "delta": True, "echo": "3"},
+    }), encoding="utf-8")
     tuning = corner_tuning.read(g)
-    assert "alpha" in corner_tuning.active_boosts(tuning, now + 10)
-    assert "alpha" not in corner_tuning.active_boosts(tuning, now + 7200)
-
-
-def test_new_popular_winner_replaces_previous_boost(tmp_path):
-    # 人気アンケートの勝者が替わったら、前の勝者のブーストは解除される
-    # （期限撤廃で旧勝者の優遇が残り続けないようにする）。
-    g, _soren = make_env(tmp_path)
-    now = 100_000.0
-    corner_tuning.apply_boost(g, "alpha", now)
-    corner_tuning.apply_boost(g, "bravo", now + 100)
-    boosts = corner_tuning.read(g)["boosts"]
-    assert set(boosts) == {"bravo"}
-    assert "bravo" in corner_tuning.active_boosts(
-        corner_tuning.read(g), now + 30 * 86400)
-    # 人気アンケート由来でないブーストは次の勝者でも解除しない。
-    corner_tuning.write(g, {
-        "schema": 1, "updated_at": now, "gaps": {},
-        "boosts": {
-            "manual": {"until": None, "cooldown_factor": 0.5,
-                       "gap_factor": 0.5, "source": "manual", "at": now},
-        },
-    })
-    corner_tuning.apply_boost(g, "alpha", now + 200)
-    assert set(corner_tuning.read(g)["boosts"]) == {"manual", "alpha"}
+    assert tuning["losses"] == {"bravo": 2}
+    assert corner_tuning.cooldown_for(tuning, "alpha", 100) == 100
+    corner_tuning.apply_gap_delta(g, 5, 2, {})
+    assert corner_tuning.read(g)["losses"] == {"bravo": 2}
 
 
 @pytest.mark.parametrize("votes", [[0, 0, 0, 0], [2, 2, 0, 0]])
@@ -166,7 +141,7 @@ def test_popular_tie_or_no_votes_changes_nothing(tmp_path, monkeypatch, votes):
     write_history(g, poll_result(plan, votes))
     result = corner_poll.tick(g, now=2000, eligible=["alpha", "bravo", "charlie", "delta"])
     assert result["applied"][0]["applied"] is False
-    assert corner_tuning.read(g)["boosts"] == {}
+    assert corner_tuning.read(g)["losses"] == {}
 
 
 def test_interval_majority_moves_all_gaps_together(tmp_path, monkeypatch):
@@ -213,81 +188,48 @@ def _manager(tmp_path, g):
     )
 
 
-def test_tuning_gaps_and_boost_reach_rotation(tmp_path):
+def test_tuning_gaps_and_losses_reach_rotation(tmp_path):
     g, _soren = make_env(tmp_path)
-    now = 100_000.0
+    now = 1_000_000.0
     corner_tuning.write(g, {
-        "schema": 1, "updated_at": now,
-        "gaps": {"short": 5.0},
-        "boosts": {
-            "alpha": {"until": now + 3600, "cooldown_factor": 0.5,
-                      "gap_factor": 0.5, "source": "popular", "at": now},
-        },
+        "schema": 1, "updated_at": now, "gaps": {"short": 5.0}, "losses": {"alpha": 2},
     })
     manager = _manager(tmp_path, g)
     assert manager.explicit_post_corner_gap_seconds["short"] == 300.0
-    assert manager._cooldown_for("alpha", now) == 43200.0
-    assert manager._cooldown_for("bravo", now) == 86400.0
-    assert manager._completion_gap_seconds("alpha") == 150.0
-    assert manager._completion_gap_seconds("bravo") == 300.0
-    state = {
-        "seed": "seed", "slot": 0, "history": [
-            {"corner": "alpha", "at": now - 13 * 3600},
-            {"corner": "bravo", "at": now - 13 * 3600},
-        ],
-    }
-    assert manager._auto_candidates(
-        state, ["alpha", "bravo"], now, None) == ["alpha"]
-    assert manager._least_cooled_corner(
-        [{"corner": "alpha", "at": now - 11 * 3600},
-         {"corner": "bravo", "at": now - 13 * 3600}],
-        ["alpha", "bravo"], at=now) == "alpha"
-    # The wait is measured from ``at``, not from any row, so row order is moot.
-    assert manager._least_cooled_corner(
-        [{"corner": "bravo", "at": now - 13 * 3600},
-         {"corner": "alpha", "at": now - 11 * 3600}],
-        ["alpha", "bravo"], at=now) == "alpha"
-    # The fixed round cannot express a boost, so it stays disabled while one
-    # is active.
-    assert manager._maybe_generate_timetable(
-        state, now, ["alpha", "bravo"], None) is None
+    assert manager._completion_gap_seconds("alpha") == 300.0
+    assert manager._cooldown_for("alpha") == 3 * 86400.0
+    assert manager._cooldown_for("bravo") == 86400.0
+    history = [{"corner": c, "at": now - 25 * 3600} for c in ("alpha", "bravo")]
+    state = {"seed": "seed", "slot": 0, "last_slot_at": None, "next_due_at": now,
+             "history": history}
+    eligible = ["alpha", "bravo"]
+    assert manager._auto_candidates(state, eligible, now, None) == ["bravo"]
+    assert manager._auto_candidates(state, eligible, now + 47 * 3600, None) == eligible
+    # The round leaves out the corner that is still sitting out.
+    record = manager._maybe_generate_timetable(state, now, eligible, None)
+    assert record["entries"] == ["bravo"]
 
 
-@pytest.mark.parametrize("boosted", [True, False])
-def test_boosted_corner_does_not_repeat_while_every_corner_is_cooling(tmp_path, boosted):
-    """2026-12-29: a boosted corner was picked seven times in a row."""
+def test_extended_cooldown_lowers_the_frequency_without_exceptions(tmp_path):
     g, _soren = make_env(tmp_path)
-    now = 100_000.0
-    if boosted:
-        corner_tuning.apply_boost(g, "alpha", now)
+    corner_tuning.write(g, {"schema": 1, "updated_at": 0, "gaps": {}, "losses": {"alpha": 2}})
     manager = _manager(tmp_path, g)
+    manager.cooldown_seconds = 4 * 3600.0
     eligible = ["alpha", "bravo", "charlie", "delta"]
-    # Same shape as production: the boosted corner ran last, and every other
-    # corner still has more than the halved cooldown left.
-    state = {
-        "seed": "seed", "slot": 0, "last_slot_at": None, "next_due_at": now,
-        "history": [
-            {"corner": "bravo", "at": now - 8 * 3600},
-            {"corner": "charlie", "at": now - 5 * 3600},
-            {"corner": "delta", "at": now - 2 * 3600},
-            {"corner": "alpha", "at": now - 60},
-        ],
-    }
-    picked = []
-    for index in range(20):
-        at = now + index * 480
-        state["next_due_at"] = at
-        chosen, _due, _source = manager._auto_notice_choice(
-            state, at, eligible, allow_planned=False)
-        picked.append(chosen)
-        state["history"].append({"corner": chosen, "at": at})
+    start = now = 1_000_000.0
+    state = {"seed": "seed", "slot": 0, "last_slot_at": None, "next_due_at": now, "history": []}
+    runs = {corner: [] for corner in eligible}
+    while now < start + 10 * 86400:
+        state["next_due_at"] = now
+        chosen, due_at, _source = manager._auto_notice_choice(
+            state, now, eligible, allow_planned=False)
+        now = max(now, due_at)
+        runs[chosen].append(now)
+        state["history"].append({"corner": chosen, "at": now})
         state["slot"] += 1
-    assert picked[0] == "bravo"
-    assert all(a != b for a, b in zip(["alpha"] + picked, picked))
-    assert set(picked) == set(eligible)
-    if boosted:
-        # The viewers' vote still counts: alpha runs more often than the rest.
-        assert picked.count("alpha") > max(
-            picked.count(corner) for corner in eligible if corner != "alpha")
-    else:
-        assert picked == ["bravo", "charlie", "delta", "alpha"] * 5
+        now += 1800
+    for corner, times in runs.items():
+        minimum = (12 if corner == "alpha" else 4) * 3600
+        assert all(b - a >= minimum for a, b in zip(times, times[1:]))
+    for corner in ("bravo", "charlie", "delta"):
+        assert len(runs[corner]) > 2 * len(runs["alpha"]) > 0
