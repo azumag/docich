@@ -37,7 +37,7 @@ const state = {
 };
 
 test("v20 orders the final close response by adjacent checker hypotheses", () => {
-  assert.equal(BRAIN_VERSION, "tsuitate-brain-v49");
+  assert.equal(BRAIN_VERSION, "tsuitate-brain-v50");
   const choice = chooseMove(state, {
     profile,
     seed: "fixture:93",
