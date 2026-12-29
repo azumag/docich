@@ -38,6 +38,7 @@ import json
 from docich.corner_issue_setting import issue_title_for, runtime_issues_enabled
 from docich.hanjuku_speedrun.hanjuku.state import egg_memory
 from docich.hanjuku_speedrun.hanjuku.state.regions import flow as _flow, owned_value
+from docich.hanjuku_speedrun.hanjuku.state.recall_phases import recall_owner_state
 import os
 from pathlib import Path
 import re
@@ -1316,7 +1317,7 @@ def _build_camp_incident(runtime, state, after, event, now):
     if event.get('reason_code') and event['reason_code'] != 'other':
         signals.append(event['reason_code'])
     flow = (context or {}).get('flow') or {}
-    if flow.get('recall'):
+    if recall_owner_state(flow):
         signals.append('camp_in_flight')
     if counts.get('camp_menu_unread'):
         signals.append('camp_menu_unread')
@@ -3863,7 +3864,8 @@ def _build_recall_kikan_incident(runtime, state, after, event, now):
     confirmed = month_sorties.get('launches') if isinstance(month_sorties, dict) else None
     battle_count = sum(counts.get(name, 0) for name in counts
                        if name.startswith('battle_') or name == 'monster_menu_choice')
-    recall = ((mem.get('flow') or {}).get('recall') or {})
+    flow_store = (mem.get('flow') or {})
+    recall = recall_owner_state(flow_store) or {}
     recall = recall if isinstance(recall, dict) else {}
     signals = ['recall_kikan_selected', 'recall_y_jump_expected']
     for name in _signals(context, counts, confirmed, departures, battle_count):
@@ -3902,6 +3904,7 @@ def _build_recall_kikan_incident(runtime, state, after, event, now):
             'boss': recall.get('boss') is True,
             'y_jumps': copy.deepcopy(mem.get('y_jumps') or {}),
             'y_jumped': copy.deepcopy(mem.get('y_jumped') or {}),
+            'y_jumped_cells': copy.deepcopy(mem.get('y_jumped_cells') or {}),
         },
         'sorties': {
             'confirmed': confirmed,
@@ -3953,7 +3956,8 @@ def _track_recall_kikan(runtime, state, after, records, now, on_sealed=None):
     event = events[0]
     mem = after.get('policy') or {}
     chapter = mem.get('chapter')
-    recall = ((mem.get('flow') or {}).get('recall') or {})
+    flow_store = (mem.get('flow') or {})
+    recall = recall_owner_state(flow_store) or {}
     recall = recall if isinstance(recall, dict) else {}
     key = '|'.join(str(part or '') for part in (
         chapter, recall.get('goal'), recall.get('general') or recall.get('actor'),

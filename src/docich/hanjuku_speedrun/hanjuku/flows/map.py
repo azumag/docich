@@ -23,7 +23,7 @@ from docich.hanjuku_speedrun.hanjuku.strategy.bargains import forget_picked
 from docich.hanjuku_speedrun.hanjuku.state.recall_phases import RecallStage, recall_owner_state
 from docich.hanjuku_speedrun.hanjuku.flows.recall import MENU_HOLD_LIMIT, MOVE_MODE_STAGES, RECALL_LIMIT, _hold_after_picker, _recall_dispatch_step, _request_recall, is_awaiting_dispatch, RELAY_MENU_WAIT, _relay_target, _y_route_step, rebind_recall_goal_from_view, relay_from_picker, camp_recall_step
 from docich.hanjuku_speedrun.hanjuku.os_layer.commands import VISIBLE_LIST_BATCH_MAX, VISIBLE_LIST_RELEASE_MS, castle_list_batch, main_menu_choose, menu_to, pad, roster_list_batch
-from docich.hanjuku_speedrun.hanjuku.os_layer.navigation import ALIGN_RADIUS, Y_JUMP_LIMIT, Y_JUMP_OFFSET, Y_JUMP_TOL, _align_on_roof, _drop_stale_y_jump, _start_y_jump, _forget_failed_jump, _want_y_jump, _y_jump_step, _cell_pair, boss_probe_cell, forget_target_placement, nav_step, target_roof_walk_evidence, y_jump_unreachable
+from docich.hanjuku_speedrun.hanjuku.os_layer.navigation import ALIGN_RADIUS, Y_JUMP_LIMIT, Y_JUMP_OFFSET, Y_JUMP_TOL, _align_on_roof, _drop_stale_y_jump, _start_y_jump, _forget_failed_jump, _want_y_jump, _y_jump_step, _cell_pair, boss_probe_cell, forget_target_placement, nav_step, target_roof_walk_evidence, y_jump_landing_cell, y_jump_unreachable
 from docich.hanjuku_speedrun.hanjuku.os_layer.readers import STATUS_NAMES, UNDER_CURSOR_PX, WORLD_MAP_OFFSET, _canonical_general, _cursor, _options, _roof_under_cursor, season_sites, world_cursor, world_flags, world_markers
 from docich.hanjuku_speedrun.hanjuku.os_layer.world import CAPTURE_READ_DELAY, NAME, _apply_season_sites, _apply_skull_boss, _apply_world_flags, _hero_castle, _note_attack_successor_capture, _owned, observed_cursor_cell, update_world
 from docich.hanjuku_speedrun.hanjuku.strategy import goals
@@ -73,7 +73,7 @@ def _departure_after_recall(mem):
     recall hid each departure, so its order stayed pending and undeliverable
     while the map only waited.
     """
-    request, recall = _flow(mem).get('departure_request'), _flow(mem).get('recall')
+    request, recall = _flow(mem).get('departure_request'), recall_owner_state(_flow(mem))
     attempt = _flow(mem).get('sortie_attempt')
     if not all(isinstance(row, dict) for row in (request, recall, attempt)):
         return False
@@ -91,9 +91,9 @@ def observe_sortie_transition(screen, mem, previous_kind=None):
     from docich.hanjuku_speedrun.hanjuku.flows.camp_recheck import observe_departure_return
     observe_departure_return(screen, mem)
     _sortie_resume_reconcile(mem)
-    # A recall destination picker belongs to the recall, not to an active
+    # A recall move-mode picker belongs to the recall, not to an active
     # chart sortie's interrupted target selection.
-    if ((_flow(mem).get('recall') or {}).get('stage') == RecallStage.DEST
+    if ((recall_owner_state(_flow(mem)) or {}).get('stage') in MOVE_MODE_STAGES
             or (is_awaiting_dispatch(mem) and not _departure_after_recall(mem))):
         return
     order = _order(mem)
@@ -398,7 +398,7 @@ def boss_stall_escape_step(mem, kind, phase):
     """
     parked = parked_boss_steps(mem)
     if (not parked or _plan_region(mem).get('active') or mem.get('battle') or _plan_region(mem).get('attack')
-            or _flow(mem).get('recall')):
+            or _recall_owner_state(mem)):
         return None
     if kind == 'text':
         if phase not in ('shop', 'month'):
@@ -434,7 +434,7 @@ def boss_sortie_menu_escape_step(mem, kind, actions):
     """
     active = _plan_region(mem).get('active')
     if (not active or kind not in BOSS_SORTIE_MENU_KINDS or actions != []
-            or mem.get('battle') or _plan_region(mem).get('attack') or _flow(mem).get('recall')):
+            or mem.get('battle') or _plan_region(mem).get('attack') or _recall_owner_state(mem)):
         mem.pop('boss_sortie_menu_hold', None)
         return None
     order = _order_for_step(mem, active)
@@ -1390,6 +1390,7 @@ def _drop_jump_state(mem, step):
     _forget_failed_jump(mem, step)
     (mem.get('y_jumped') or {}).pop(step, None)
     (mem.get('y_jumped_res') or {}).pop(step, None)
+    (mem.get('y_jumped_cells') or {}).pop(step, None)
     last = mem.get('y_jump_last') or {}
     if last.get('step') == step:
         mem.pop('y_jump_last', None)
@@ -2968,7 +2969,7 @@ def boss_door_candidate(mem):
     if (not rta_chart.enabled() or boss is None or chapter == chart.MOVING_BOSS_CHAPTER
             or not chart.castles(chapter).get(boss)
             or isinstance(mem.get('general_jump'), dict) or mem.get('y_jump')
-            or mem.get('castle_jump') or _flow(mem).get('recall')
+            or mem.get('castle_jump') or _recall_owner_state(mem)
             or _plan_region(mem).get('active') is not None
             or recall._month_end_soon(mem)):
         return None
@@ -3664,7 +3665,7 @@ def map_step(screen: Screen, mem, frame):
         # left by the previous attempt would confirm the new picker's marker
         # on the old cell without a jump (the rearm path after an interrupted
         # sortie does not pass through the resumed-picker cleanup).
-        for key in ('y_jumped', 'y_jumped_res'):
+        for key in ('y_jumped', 'y_jumped_res', 'y_jumped_cells'):
             bucket = mem.get(key)
             if isinstance(bucket, dict):
                 bucket.pop(order['step'], None)
@@ -5151,6 +5152,12 @@ def _target_roof_under_marker(screen, mem, frame, order) -> bool:
     marched to open fields and camped. A target is confirmed only on a roof:
     enemy for an attack, ours for a move.
     """
+    if (chart.is_boss_castle(order['target'])
+            and (mem.get('y_jumped') or {}).get(order['step']) == order['target']
+            and (mem.get('chapter') or 0) == 9 and order.get('step') == 'RECALL'):
+        receipt_cell = y_jump_landing_cell(mem, 'RECALL')
+        if receipt_cell is None or chart.ch9_shared_failed_orbit_aim(mem, receipt_cell):
+            return False
     s = _cursor(screen)
     if not s or frame is None:
         return True
@@ -5304,6 +5311,7 @@ def _unverified_target(screen, mem, order, frame=None):
                       if not k.startswith(f'{step}:')}
     _forget_failed_jump(mem, step)
     (mem.get('y_jumped') or {}).pop(step, None)
+    (mem.get('y_jumped_cells') or {}).pop(step, None)
     resume_failure = _sortie_resume_target_unverified(mem, step)
     if resume_failure is not None:
         # A resumed picker has already been reached after the source was

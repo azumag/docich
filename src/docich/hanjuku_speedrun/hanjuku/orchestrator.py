@@ -17,7 +17,7 @@ from docich.hanjuku_speedrun.hanjuku import decision_log
 from docich.hanjuku_speedrun.hanjuku.flows import battle as battle_flow, battle_menus as battle_menus_flow, card_census as card_census_flow, deploy as deploy_flow, egg_recovery as egg_recovery_flow, map as map_flow, month as month_flow, name as name_flow, password as password_flow, prompts as prompts_flow, recall as recall_flow, rta_battle, shop as shop_flow, status_panel
 from docich.hanjuku_speedrun.hanjuku.judgment import battle as battle_judgment
 from docich.hanjuku_speedrun.hanjuku.judgment.balloon import balloon_turn_boundary
-from docich.hanjuku_speedrun.hanjuku.state.recall_phases import RecallStage
+from docich.hanjuku_speedrun.hanjuku.state.recall_phases import RecallStage, recall_owner_state
 from docich.hanjuku_speedrun.hanjuku.strategy import campaign, card_census as card_census_booking, edition, goals, orders as strategy_orders
 from docich.hanjuku_speedrun.hanjuku.os_layer import readers
 from docich.hanjuku_speedrun.hanjuku.os_layer.commands import BATTLE_TEXT_HOLD_A_FRAMES, hold_a, hold_battle_open
@@ -732,7 +732,7 @@ def live_summon_scene_battle(mem):
 
 def scene_forced_blocked(mem, kind):
     flow = _flow(mem)
-    recall = bool(flow.get('recall'))
+    recall = bool(recall_owner_state(flow))
     sortie_or_house = bool(flow.get('sortie_attempt') or owned_value(mem, 'house'))
     other_bounded = any(owned_value(mem, key) for key in
                         ('month_sub', 'y_jump', 'resume_egg_ritual'))
@@ -1171,7 +1171,7 @@ def _xmenu_owner_active(mem):
     probe = owned_value(mem, 'arrival_status_probe')
     if (isinstance(probe, dict)
             and not (_flow(mem).get('post_month_status') or _flow(mem).get('house')
-                     or _flow(mem).get('recall'))):
+                     or recall_owner_state(_flow(mem)))):
         return True
     from docich.hanjuku_speedrun.hanjuku.state.house_phases import is_menu_owner
     if is_menu_owner(mem):
@@ -1368,7 +1368,8 @@ def _recall_after_scene(mem, recall, kind, phase):
     if resumes > CAMP_RECALL_SCENE_RESUMES:
         # A recall that keeps being cut by scenes is not transient: give the
         # camp the usual failed skip instead of spending every month on it.
-        _flow(mem).pop('recall', None)
+        from docich.hanjuku_speedrun.hanjuku.flows.camp_recheck import _pop_owner_state
+        _pop_owner_state(mem, recall)
         # #4468: a scene cut is an interruption, not the recall's own failure.
         # The marker is cleared at the head of every new request (so it cannot
         # shorten an unrelated recall), which left the monthly task reading
@@ -1388,8 +1389,8 @@ def _recall_after_scene(mem, recall, kind, phase):
         return None
     recall.update(stage=RecallStage.TO_CAMP, steps=0, resumed_after_scene=True,
                   scene_pending=True, scene_resumes=resumes)
-    _flow(mem)['recall'] = recall
-    return recall
+    from docich.hanjuku_speedrun.hanjuku.flows.camp_recheck import _move_to_recall
+    return _move_to_recall(mem, recall)
 
 
 def plain_text_hold(screen) -> bool:
@@ -2935,7 +2936,7 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
                         and frame is not None and _chapter9_field_recall(mem))
     # Cancel an outstanding repair before an emergency recall can move its
     # general; the old house route must not resume afterwards.
-    if _flow(mem).get('house') and _flow(mem).get('recall'):
+    if _flow(mem).get('house') and recall_owner_state(_flow(mem)):
         hanjuku_house.step(screen, mem, frame)
     # A planned summon-preemption must not become a blind A on an unfinished
     # command menu, or be replaced by an old monthly/house transaction.

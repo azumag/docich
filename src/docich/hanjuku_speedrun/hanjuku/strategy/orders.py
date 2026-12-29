@@ -24,6 +24,7 @@ from docich.hanjuku_speedrun.hanjuku.strategy.execution import bound_fields, exe
 from docich.hanjuku_speedrun.hanjuku.state import egg_memory
 from docich.hanjuku_speedrun.hanjuku.state.lifecycle import LIVE_ORDER_STATES, RETIRED_ORDER_STATES, SortieStatus, transition_sortie_status
 from docich.hanjuku_speedrun.hanjuku.state.regions import world as _world, flow as _flow, journal as _journal, sorties as _sorties, plan as _plan_region
+from docich.hanjuku_speedrun.hanjuku.state.recall_phases import recall_owner_state
 
 
 # ---------------------------------------------------------------- orders
@@ -4774,7 +4775,7 @@ def _recall_owned(mem, chapter, owned, origin=None):
         # (owner 2026-11-17: the ring was steered at the cliff). The castles the
         # recalled general sortied from say which half he is in: a back-half
         # departure means a back-half camp.
-        state = _flow(mem).get('recall') or {}
+        state = recall_owner_state(_flow(mem)) or {}
         sources = [( _sorties(mem).get(step) or {}).get('source')
                    for step in (state.get('sorties') or ())]
         back_only = [s for s in sources if s in gate['back']]
@@ -4888,7 +4889,7 @@ def _recall_goal(mem, flags=None):
     """
     chapter = mem.get('chapter') or 0
     cells = chart.castles(chapter)
-    state = _flow(mem).get('recall') or {}
+    state = recall_owner_state(_flow(mem)) or {}
     # The cliff filter judges from the camp's measured cell even when only
     # camp_world bound (owner 2026-12-15: 崖や障害物を挟む城は除く).
     owned = _recall_owned(mem, chapter, sorted(c for c in _owned(mem) if c in cells

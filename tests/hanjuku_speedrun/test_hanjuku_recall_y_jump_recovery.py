@@ -186,3 +186,12 @@ def test_the_recall_y_route_budget_is_enforced():
         assert 'recall' not in _flow(mem)
         assert decisions(mem, 'camp_recall_y_budget_exhausted')
         assert not mem.get('y_jump')
+
+
+def test_y_goal_failure_ledger_reads_the_camp_owner_key():
+    mem = memory(['アルマムーン'])
+    state = _flow(mem).pop('recall')
+    _flow(mem)['camp_recheck'] = state
+
+    assert nav._note_recall_y_goal_failure(mem, 'アルマムーン', 'residual') == 1
+    assert _flow(mem)['recall_goal_failures']['134,120']['アルマムーン'] == 1

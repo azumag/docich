@@ -411,6 +411,23 @@ def _close_target_jump(mem, jump):
 
 
 
+def y_jump_landing_cell(mem, step):
+    """The absolute landing cell a target-mode Y jump receipt represents.
+
+    Current records keep the frozen cell in ``y_jumped_cells``. A receipt
+    written just before that metadata existed can still be bounded by the
+    cursor cell the same completion wrote; using it only as this compatibility
+    fallback is safer than treating an unknown chapter-9 boss landing as open.
+    """
+    cell = (mem.get('y_jumped_cells') or {}).get(step)
+    if _cell_pair(cell):
+        return (cell[0], cell[1])
+    if (mem.get('y_jumped') or {}).get(step) and _cell_pair(mem.get('cursor')):
+        cursor = mem['cursor']
+        return (cursor[0], cursor[1])
+    return None
+
+
 def forget_target_placement(mem, step=None):
     """Drop a target-marker placement that an interruption made stale.
 
@@ -439,10 +456,11 @@ def forget_target_placement(mem, step=None):
     if step is None:
         mem.pop('y_jumped', None)
         mem.pop('y_jumped_res', None)
+        mem.pop('y_jumped_cells', None)
         mem.pop('y_jump_target_confirmed', None)
         mem.pop('y_jump_target_closed', None)
     else:
-        for key in ('y_jumped', 'y_jumped_res'):
+        for key in ('y_jumped', 'y_jumped_res', 'y_jumped_cells'):
             bucket = mem.get(key)
             if isinstance(bucket, dict):
                 bucket.pop(step, None)
@@ -736,7 +754,7 @@ def _note_recall_y_goal_failure(mem, goal, why):
     A was dispatched. A residual close happens before that A, but it is still
     measured evidence that this camp could not be sent to this castle by Y.
     """
-    recall = _flow(mem).get('recall')
+    recall = recall_owner_state(_flow(mem))
     if not isinstance(recall, dict):
         return None
     if (recall.get('hero') or recall.get('fort') or recall.get('boss')
@@ -763,7 +781,7 @@ def _note_recall_y_goal_failure(mem, goal, why):
 
 def _ensure_recall_y_goal_failure(mem, goal, why):
     """Add one ledger entry for failure evidence produced outside this run."""
-    recall = _flow(mem).get('recall')
+    recall = recall_owner_state(_flow(mem))
     camp = recall.get('target') if isinstance(recall, dict) else None
     if isinstance(camp, (list, tuple)) and len(camp) == 2 and isinstance(goal, str):
         pair = ((_flow(mem).get('recall_goal_failures') or {})
@@ -1058,19 +1076,19 @@ def _y_jump_step(mem, frame):
                 # (the south road starts at oy >= 444, between a camp at
                 # 440 and a stale stop at 446), so even 4px of drift would
                 # send the leg straight to the south gate through the wall.
-                recall_state = _flow(mem).get('recall')
+                recall_state = recall_owner_state(_flow(mem))
                 recall_state = (recall_state if isinstance(recall_state, dict)
                                 else {})
                 camp = recall_state.get('camp_world')
                 unit = origin
                 if _cell_pair(camp):
                     unit = (camp[0], camp[1])
-                elif isinstance(_flow(mem).get('recall'), dict):
+                elif isinstance(recall_state, dict):
                     # No measured camp cell (roofless terrain): keep this
                     # first opening cursor, which sits on the camp itself,
                     # so a later jump that opens at a stale stop still
                     # relays from the camp's own cell (chapter 9 shape).
-                    _flow(mem)['recall']['camp_world'] = [origin[0], origin[1]]
+                    recall_state['camp_world'] = [origin[0], origin[1]]
                 boss_cell = (gx, gy)
                 leg = chart.ch10_whitehouse_boss_leg(unit, boss_cell)
                 if leg is not None and tuple(leg) != boss_cell:
@@ -1225,6 +1243,7 @@ def _y_jump_step(mem, frame):
         mem['y_jump_return'] = jump['mode']
         if jump['mode'] == 'target':
             mem.setdefault('y_jumped', {})[jump['step']] = jump['goal']
+            mem.setdefault('y_jumped_cells', {})[jump['step']] = [gx, gy]
             # The landing residual decides how far the field marker can sit
             # from the measured cell: TOL landings are trusted outright.
             mem.setdefault('y_jumped_res', {})[jump['step']] = [round(dx, 1), round(dy, 1)]

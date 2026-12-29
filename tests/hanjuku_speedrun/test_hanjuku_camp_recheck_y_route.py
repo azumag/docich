@@ -20,6 +20,7 @@ from docich.hanjuku_speedrun.hanjuku_screen import Screen
 
 WORLD = Screen([], None, '', kind='world_map')
 IDENTITY = {'game': 'hanjuku-speedrun', 'runtime_id': 'yroute-test', 'generation': 1, 'lease_id': 'test'}
+CAMP_NEAR_HOME = (670, 770)
 
 
 class Frame:
@@ -35,6 +36,11 @@ def view_xy(castle):
     x, y = chart.castles(1)[castle]
     ox, oy = Y_JUMP_OFFSET[1]
     return (x / 8 + ox, y / 8 + oy)
+
+
+def view_cell(cell):
+    ox, oy = Y_JUMP_OFFSET[1]
+    return (cell[0] / 8 + ox, cell[1] / 8 + oy)
 
 
 def memory(owner):
@@ -68,7 +74,7 @@ def patch_world(monkeypatch, cursor):
 def test_camp_recheck_y_route_keeps_owner_and_moves_g_cursor(monkeypatch, owner):
     mem = memory(owner)
     state = _flow(mem)['camp_recheck']
-    patch_world(monkeypatch, view_xy('キカンドン'))
+    patch_world(monkeypatch, view_cell(CAMP_NEAR_HOME))
 
     actions = map_flow.world_map_step(WORLD, mem, Frame())
 
@@ -88,7 +94,7 @@ def test_camp_recheck_y_route_keeps_owner_and_moves_g_cursor(monkeypatch, owner)
 
 def test_map_y_route_does_not_resend_y_on_already_open_world_map(monkeypatch):
     mem = memory('anonymous')
-    patch_world(monkeypatch, view_xy('キカンドン'))
+    patch_world(monkeypatch, view_cell(CAMP_NEAR_HOME))
 
     actions = map_flow.world_map_step(WORLD, mem, Frame())
 
@@ -98,10 +104,24 @@ def test_map_y_route_does_not_resend_y_on_already_open_world_map(monkeypatch):
     assert mem['y_jump']['moves'] == 1
 
 
-def test_deferring_y_route_owner_drops_orphaned_recall_jump():
+def test_deferring_a_live_y_route_owner_preserves_the_battle_interrupted_jump():
     mem = memory('anonymous')
     state = _flow(mem)['camp_recheck']
     state['stage'] = RecallStage.Y_ROUTE
+    mem['y_jump'] = {'step': 'RECALL', 'goal': 'アルマムーン', 'mode': 'target', 'moves': 0, 'wait': 0}
+
+    camp_recheck._defer(mem, state, 'test cleanup')
+
+    assert _flow(mem)['camp_recheck'] is state
+    assert state['battle_return'] is True
+    assert 'y_jump' in mem
+
+
+def test_deferring_an_invalid_y_route_owner_drops_orphaned_recall_jump():
+    mem = memory('anonymous')
+    state = _flow(mem)['camp_recheck']
+    state['stage'] = RecallStage.Y_ROUTE
+    state['anonymous_chapter'] = 2  # a foreign serialized owner is not safe resume context
     mem['y_jump'] = {'step': 'RECALL', 'goal': 'アルマムーン', 'mode': 'target', 'moves': 0, 'wait': 0}
 
     camp_recheck._defer(mem, state, 'test cleanup')

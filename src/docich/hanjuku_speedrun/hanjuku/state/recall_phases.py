@@ -32,9 +32,10 @@ class CampRecheckStage(str, Enum):
     RECHECK_STATUS = 'recheck_status'
     RECHECK_READ = 'recheck_read'
     RECHECK_CLOSE = 'recheck_close'
-    # Bounded camp-HP probe stages owned by camp_recheck.py. ``PROBE_MENU`` is
-    # deliberately distinct from the recall handoff's operational menu stage.
-    PROBE_MENU = 'menu'
+    # Bounded camp-HP probe stages owned by camp_recheck.py. Keep the probe's
+    # serialized vocabulary distinct from the recall handoff's menu stage so a
+    # JSON round-trip cannot turn one owner into the other.
+    PROBE_MENU = 'probe_menu'
     # Bounded camp-HP probe stages owned by camp_recheck.py.  They are part of
     # the same module vocabulary even though they live on camp_hp_probe.
     READ = 'read'
@@ -89,10 +90,13 @@ def recall_owner_state(store):
     ``camp_recheck.camp_state`` remains the migration boundary.
     """
     state = store.get('camp_recheck') if isinstance(store, dict) else None
-    if isinstance(state, dict) and state.get('stage') in RECALL_OPERATIONAL_STAGES:
+    stage = state.get('stage') if isinstance(state, dict) else None
+    if (isinstance(state, dict) and isinstance(stage, str)
+            and not isinstance(stage, CampRecheckStage)
+            and stage in RECALL_OPERATIONAL_STAGES):
         return state
     state = store.get('recall') if isinstance(store, dict) else None
-    return state if isinstance(state, dict) and state else None
+    return state if isinstance(state, dict) else None
 
 
 def coerce_recall_stage(value) -> RecallStage:

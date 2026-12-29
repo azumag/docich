@@ -173,3 +173,25 @@ def test_receipt_does_not_promote_an_interruption_older_than_the_request():
     assert recall['input_sent'] is True
     assert recall.get('scene_covered') is not True
     assert 'scene_covered_tick' not in recall
+
+
+def test_scene_resume_moves_an_owner_key_recall_back_to_the_recall_key():
+    mem = memory()
+    owner = mem['flow'].pop('recall')
+    mem['flow']['camp_recheck'] = owner
+
+    recall = O._recall_after_scene(mem, owner, 'text', 'concert')
+
+    assert recall is owner
+    assert mem['flow']['recall'] is owner
+    assert 'camp_recheck' not in mem['flow']
+
+
+def test_scene_abandonment_removes_an_owner_key_recall():
+    mem = memory(resumes=2)
+    owner = mem['flow'].pop('recall')
+    mem['flow']['camp_recheck'] = owner
+
+    assert O._recall_after_scene(mem, owner, 'text', 'concert') is None
+    assert 'recall' not in mem['flow']
+    assert 'camp_recheck' not in mem['flow']

@@ -21,7 +21,7 @@ RETRY_TICKS = 200        # after a trip that recalled nobody
 
 _BUSY = ('battle', 'castle_jump', 'general_jump', 'y_jump', 'expect_menu', 'picked',
          'world_map_pending', 'egg_battle')
-_BUSY_FLOWS = ('recall', 'house', 'month_sub', 'post_month_status', 'sortie_attempt',
+_BUSY_FLOWS = ('house', 'month_sub', 'post_month_status', 'sortie_attempt',
                'boss_pursuit')
 
 
@@ -29,6 +29,7 @@ def _free(mem):
     from docich.hanjuku_speedrun.hanjuku.flows import recall
     from docich.hanjuku_speedrun.hanjuku.strategy.orders import order_dispatch_starved
     return not (any(mem.get(key) for key in _BUSY)
+                or recall.recall_state(mem)
                 or any(_flow(mem).get(key) for key in _BUSY_FLOWS)
                 or _plan_region(mem).get('attack')
                 or recall._dispatch_owner_foreign(mem)
@@ -85,7 +86,7 @@ def step(screen, mem, frame):
     from docich.hanjuku_speedrun.hanjuku.os_layer.readers import own_camps
     if own_camps(frame):
         actions = recall.camp_recall_step(screen, mem, frame)
-        if _flow(mem).get('recall') or actions:
+        if recall.recall_state(mem) or actions:
             _finish(mem, state, True, 'recall_started')
             return actions or []
     if trip['reads'] > READ_LIMIT:

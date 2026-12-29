@@ -181,7 +181,7 @@ def test_a_long_interrupted_opening_is_dropped_without_a_completed_failure():
 
 
 def test_after_the_jump_the_boss_target_is_confirmed_and_never_an_own_roof():
-    mem = dest_mem(y_jumped={'RECALL': BOSS})
+    mem = dest_mem(y_jumped={'RECALL': BOSS}, y_jumped_cells={'RECALL': list(BOSS_CELL)})
     actions = recall._camp_recall_step(target_screen(), mem, FRAME)
     assert actions == [pad('a')]
     state = _flow(mem)['recall']
@@ -211,7 +211,7 @@ def test_a_jump_that_keeps_failing_gives_up_and_leaves_the_camp_alone():
 
 def test_a_boss_cell_that_ages_out_mid_redirect_is_never_confirmed():
     chart.set_boss_cell(9, None)
-    mem = dest_mem(y_jumped={'RECALL': BOSS})
+    mem = dest_mem(y_jumped={'RECALL': BOSS}, y_jumped_cells={'RECALL': list(BOSS_CELL)})
     for _ in range(2):
         assert recall._camp_recall_step(target_screen(), mem, FRAME) == []
     assert recall._camp_recall_step(target_screen(), mem, FRAME) == [pad('b')]
@@ -287,7 +287,7 @@ def test_the_incident_cluster_shape_recalls_nonwave_camps_injured_first():
 
 
 def test_a_second_redirect_cannot_reuse_the_first_redirects_jump_receipt():
-    mem = dest_mem(y_jumped={'RECALL': BOSS})
+    mem = dest_mem(y_jumped={'RECALL': BOSS}, y_jumped_cells={'RECALL': list(BOSS_CELL)})
     assert recall._camp_recall_step(target_screen(), mem, FRAME) == [pad('a')]       # first redirect confirmed
     assert 'RECALL' not in (mem.get('y_jumped') or {})
     # The boss moved; a new camp is found and sent again.
@@ -300,7 +300,7 @@ def test_a_second_redirect_cannot_reuse_the_first_redirects_jump_receipt():
 
 
 def test_an_aborted_redirect_also_forgets_its_receipt():
-    mem = dest_mem(y_jumped={'RECALL': BOSS}, y_jumps={'RECALL:target': recall.BOSS_JUMP_LIMIT})
+    mem = dest_mem(y_jumped={'RECALL': BOSS}, y_jumped_cells={'RECALL': list(BOSS_CELL)}, y_jumps={'RECALL:target': recall.BOSS_JUMP_LIMIT})
     chart.set_boss_cell(9, None)
     for _ in range(3):
         recall._camp_recall_step(target_screen(), mem, FRAME)

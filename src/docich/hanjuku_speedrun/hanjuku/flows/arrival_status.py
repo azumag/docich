@@ -12,6 +12,7 @@ from docich.hanjuku_speedrun.hanjuku.decision_log import _record
 from docich.hanjuku_speedrun.hanjuku.os_layer.commands import main_menu_choose, menu_move, menu_to, move_actions, pad
 from docich.hanjuku_speedrun.hanjuku.state.session_phases import ArrivalProbePhase
 from docich.hanjuku_speedrun.hanjuku.state.regions import flow as _flow, world as _world
+from docich.hanjuku_speedrun.hanjuku.state.recall_phases import recall_owner_state
 from docich.hanjuku_speedrun.hanjuku.flows import house
 
 PROBE_READ_LIMIT = 70
@@ -105,7 +106,7 @@ def reads_status_panel(mem, screen):
     if not isinstance(probe, dict) or probe.get('phase') != ArrivalProbePhase.STATUS:
         return False
     if (_flow(mem).get('post_month_status') or _flow(mem).get('house')
-            or _flow(mem).get('recall')):
+            or recall_owner_state(_flow(mem))):
         return False
     return (screen is not None
             and screen.kind in PICKER_KINDS | {'map', 'main_menu', 'text'})
@@ -119,7 +120,7 @@ def step(screen, mem):
     # Foreground monthly/repair/recall owners may already be reading this menu.
     # Do not steal their cursor or assume their status panel belongs to us.
     if (_flow(mem).get('post_month_status') or _flow(mem).get('house')
-            or _flow(mem).get('recall')):
+            or recall_owner_state(_flow(mem))):
         return None
     kind = screen.kind
     if kind not in PICKER_KINDS | {'map', 'main_menu', 'text'}:

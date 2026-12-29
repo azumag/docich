@@ -25,6 +25,7 @@ from docich.hanjuku_speedrun.hanjuku.state import egg_memory
 from docich.hanjuku_speedrun.hanjuku.state.lifecycle import SortieStatus, transition_sortie_status
 from docich.hanjuku_speedrun.hanjuku.state.regions import world as _world, flow as _flow, journal as _journal, owned_value, sorties as _sorties, plan as _plan_region
 from docich.hanjuku_speedrun.hanjuku.state.house_phases import HousePhase, PRE_DISPATCH_PHASES, PREPARE_SORTIE_PHASES, FIELD_HOUSE_PHASES, RETURN_PHASES, HOUSE_IDLE_PHASES, HOUSE_BOSS_DEFER_PHASES, coerce as _coerce_phase, house_state, set_house_state, clear_house_state, is_status_phase
+from docich.hanjuku_speedrun.hanjuku.state.recall_phases import recall_owner_state
 from docich.hanjuku_speedrun.hanjuku.os_layer.screen import BATTLE_FOREGROUND_KINDS, _general_name_spans
 from docich.hanjuku_speedrun.hanjuku.judgment.battle import note_station_left
 
@@ -676,7 +677,7 @@ def _house_visitor(screen):
 
 
 def _recalled_general(mem):
-    recall = _flow(mem).get('recall') or {}
+    recall = recall_owner_state(_flow(mem)) or {}
     return recall.get('general') or recall.get('fort_actor')
 
 
@@ -686,7 +687,7 @@ def travels_beside_recall(mem):
     2026-12-22 18:30 アクアビット left at 18:26:52 and the month's recall of
     チコリ dropped the trip, counting it as a miss of the house cell.
     """
-    state, recall = house_state(mem), _flow(mem).get('recall')
+    state, recall = house_state(mem), recall_owner_state(_flow(mem))
     camper = _recalled_general(mem)
     return (isinstance(state, dict) and isinstance(recall, dict)
             and state.get('phase') == 'travel' and not state.get('departure_pending')
@@ -1719,7 +1720,7 @@ def _step_once(screen, mem, frame):
     if state and screen.kind == 'name_entry':
         _finish(mem)
         return None  # let the caller initialize the new game immediately
-    if state and _flow(mem).get('recall'):
+    if state and recall_owner_state(_flow(mem)):
         if travels_beside_recall(mem):
             if gift_prices(screen) is None and _house_visitor(screen) != state.get('general'):
                 return None
@@ -1776,7 +1777,7 @@ def _step_once(screen, mem, frame):
         if (not monthly and (_flow(mem).get('post_month_status_last') or {}).get('scope') == scope):
             return None
         if monthly:
-            if mem.get('battle') or _flow(mem).get('recall'):
+            if mem.get('battle') or recall_owner_state(_flow(mem)):
                 return None
             from docich.hanjuku_speedrun.hanjuku.flows.month import army_count_owned
             shop = mem.get('shop') or {}

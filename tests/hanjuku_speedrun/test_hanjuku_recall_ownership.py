@@ -52,3 +52,19 @@ def test_transition_helper_rejects_unknown_stage():
 
 def test_menu_stage_recheck_accepts_the_wrong_castle_menu_as_owned_evidence():
     assert 'castle_menu' in camp_recheck._ALLOWED_KINDS[RecallStage.MENU]
+
+
+def test_camp_hp_probe_stage_uses_a_distinct_serialized_value():
+    assert CampRecheckStage.PROBE_MENU == 'probe_menu'
+    assert CampRecheckStage.PROBE_MENU != RecallStage.MENU
+    assert str(CampRecheckStage.PROBE_MENU) != str(RecallStage.MENU)
+
+
+def test_camp_hp_probe_state_does_not_migrate_into_recall():
+    state = mem()
+    probe = {'stage': CampRecheckStage.PROBE_MENU, 'general': 'ゼウス', 'key': 'ゼウス:1'}
+    _flow(state)['camp_recheck'] = probe
+
+    assert camp_recheck.camp_state(state) is probe
+    assert _flow(state)['camp_recheck'] is probe
+    assert 'recall' not in _flow(state)

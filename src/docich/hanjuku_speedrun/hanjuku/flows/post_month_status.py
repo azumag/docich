@@ -16,7 +16,7 @@ from docich.hanjuku_speedrun.hanjuku.os_layer.readers import MAP_PANEL_RIGHT, wo
 from docich.hanjuku_speedrun.hanjuku.os_layer.screen import BATTLE_FOREGROUND_KINDS, camp_body_target, castle_roofs, own_camps
 from docich.hanjuku_speedrun.hanjuku.os_layer.world import NAME
 from docich.hanjuku_speedrun.hanjuku.state.camp_policy import BOSS_CAMP_EXEMPT_MONTHS, CH10_WH_RELAY_EXTRA_MONTHS, _boss_camp_holds_siege, _boss_move_ready, _ch10_whitehouse_relay_camp
-from docich.hanjuku_speedrun.hanjuku.state.recall_phases import RecallStage, RecallVerificationStatus
+from docich.hanjuku_speedrun.hanjuku.state.recall_phases import RecallStage, RecallVerificationStatus, recall_owner_state
 from docich.hanjuku_speedrun.hanjuku.state.session_phases import PostMonthStage, coerce_post_month_stage
 from docich.hanjuku_speedrun.hanjuku.state.regions import flow as _flow, world as _world, plan as _plan_region, sorties as _sorties
 from docich.hanjuku_speedrun.hanjuku.flows import house, recall as recall_flow, map_registration
@@ -2068,7 +2068,7 @@ def recall_opened_castle(mem, recall):
             or job.get('kind') not in ('recall', 'boss_move')
             or not job.get('name') or job['name'] != recall.get('general')):
         return False
-    _flow(mem).pop('recall', None)
+    recall_flow._pop_owner_recall_state(mem, recall)
     state['job'] = {'kind': 'locate', 'name': job['name'], 'from_recall': True,
                     'tent_seen': bool(recall.get('tent_seen'))}
     state['steps'] = 0
@@ -3037,7 +3037,7 @@ def step(screen, mem, frame, *, boss_dispatch=False):
             # dead-reckoned road) before いどう could be chosen. camp_recheck
             # and battle already spare a relay-aimed recall; this handoff was
             # the remaining gap. Hold the frame until that flow releases it.
-            active = _flow(mem).get('recall')
+            active = recall_owner_state(_flow(mem))
             if (isinstance(active, dict)
                     and (active.get('relay') or active.get('relay_menu_waits'))):
                 if not state.get('relay_hold_logged'):
@@ -3205,7 +3205,7 @@ def step(screen, mem, frame, *, boss_dispatch=False):
             return [pad('b')]
         return []
     if stage == PostMonthStage.WAIT_RECALL:
-        if _flow(mem).get('recall'):
+        if recall_owner_state(_flow(mem)):
             return recall_flow.camp_recall_step(screen, mem, frame)
         job = state.get('job') or {}
         name = job.get('name') if isinstance(job, dict) else None

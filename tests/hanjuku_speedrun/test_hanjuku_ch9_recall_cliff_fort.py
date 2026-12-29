@@ -190,6 +190,7 @@ def test_boss_redirect_dest_requires_ch9_y_jump_before_confirm(monkeypatch):
 
     # Once y_jumped['RECALL'] == BOSS, it confirms the move.
     mem['y_jumped'] = {'RECALL': BOSS}
+    mem['y_jumped_cells'] = {'RECALL': [810, 645]}
     actions2 = recall_flow._boss_redirect_dest_step(picker, mem, BLANK_FRAME, state, (132, 113))
     assert actions2 == [{'type': 'pad', 'buttons': ['a'], 'hold_ms': 67}]
 
