@@ -13790,6 +13790,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2487-speedrun-ch7-three-armies",
             "hanjuku-chart-v2488-speedrun-ch8-boss-stock",
             "hanjuku-chart-v2490-speedrun-duel-intro-a-advance",
+            "hanjuku-chart-v2492-speedrun-camp-reopen-reset",
             "hanjuku-chart-v2476-speedrun-align-keeps-visual-proof",
             "hanjuku-chart-v2477-speedrun-critical-tier-unify",
             "hanjuku-chart-v2478-speedrun-egg-empty-visibility",

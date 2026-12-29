@@ -276,3 +276,27 @@ def test_a_partial_camp_menu_word_is_not_closed_as_a_foreign_menu():
         assert recall_flow.camp_recall_step(partial, mem, FRAME) == []
     assert _flow(mem)['recall']['stage'] == 'menu'
     assert not any(r['decision'] == 'camp_recall_wrong_menu' for r in mem['_records'])
+
+
+def test_a_battle_return_restarts_the_menu_reopen_budget():
+    """docich#8702 — ch10 7-6: A presses during the defense battle could never
+    open the camp menu, but they still consumed menu_reopens; the first
+    post-battle failure then hit MENU_REOPEN_LIMIT and the recall aborted.
+    Presses measured under combat are not evidence about the tent, so the
+    battle reset restarts the reopen budget together with the step budget."""
+    mem = memory(stage='menu')
+    mem['chapter'] = 10
+    state = _flow(mem)['recall']
+    state['menu_reopens'] = recall_flow.MENU_REOPEN_LIMIT - 1
+    state['menu_map_waits'] = 2
+    battle = Screen([], None, '', kind='battle')
+    assert recall_flow.camp_recall_step(battle, mem, FRAME) is None
+    assert state['battle_return'] is True
+    field = _camp_frame()
+    recall_flow.camp_recall_step(
+        Screen([], None, '', kind='map', cursor=(80, 90)), mem, field)
+    assert state['battle_resets'] == 1
+    assert 'menu_reopens' not in state
+    # The same map frame already counts as the first post-battle wait; what
+    # matters is the pre-battle 2 did not carry over (would read 3).
+    assert int(state.get('menu_map_waits') or 0) <= 1

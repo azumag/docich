@@ -419,6 +419,14 @@ def _battle_return_reset(mem, state):
     spent = int(state.get('steps') or 0)
     state['battle_resets'] = resets + 1
     state['steps'] = 0
+    # docich#8702: 戦闘・せめこまれました表示の最中に押した A がメニューを開け
+    # なかった記録は、テントの開きやすさの証拠にならない。reopen 予算を戦闘前の
+    # 消費のまま残すと、戦闘後の最初の失敗だけで上限へ達し帰還を断念する
+    # (ch10 7-6: 防衛戦の直後に reopen 1 回で abort)。steps と同じく新しい基準で
+    # やり直す。body retry 判定も reopens を見るが、戦闘後に旗セルへ戻る動作は
+    # 変わらないので再計測で問題ない。
+    state.pop('menu_reopens', None)
+    state.pop('menu_map_waits', None)
     _record(mem, 'camp_recall_battle_reset',
             observed_metric={'stage': state.get('stage'), 'steps_spent': spent,
                              'resets': state['battle_resets']},
