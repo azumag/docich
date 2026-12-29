@@ -4094,12 +4094,13 @@ def _close_boss_entry_seed(mem, cur, screen_kind, reason, *, preserve_attack=Fal
             and cur.get('ally')
             and _boss_entry_hold_general(mem) == cur.get('ally')):
         return
+    fight_closed = isinstance(cur, dict) and isinstance(cur.get('boss_fight'), dict)
     _record_boss_fight_end(mem, cur)
     mem['battle_seen'] = None
     mem.pop('melee_opening_candidate', None)
     mem.pop('boss_seed_handoff', None)
     mem.pop('battle', None)
-    if screen_kind in ENTRY_RETURN_KINDS:
+    if screen_kind in ENTRY_RETURN_KINDS or (fight_closed and screen_kind in ('map', 'text')):
         _pop_boss_entry_hold_for(mem, cur.get('ally'))
         _forget_boss_entry(mem, cur.get('ally'))
         # The army is back on the map without a readable result: the boss order
