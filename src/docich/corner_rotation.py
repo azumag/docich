@@ -168,6 +168,16 @@ TERMINAL_OWNER_STALE_SECONDS = 300.0
 # (#2187, owner decision 2026-10-14).
 AUTO_RESTORE_ATTEMPT_LIMIT = 3
 AUTO_RESTORE_BACKOFF_SECONDS = (300.0, 900.0, 2700.0)
+# A latched reservation whose corner owner never reached a terminal state is
+# the raise-case twin of the post-crash resume: the latch itself proves the
+# executing tick already left ``execute()``, so no process can still be
+# driving that owner, and the corner's own resumable state machine may be
+# re-entered through the normal tick instead of losing the slot. The budget
+# mirrors the restore replay: a corner that deterministically raises retries
+# a few times with backoff and then keeps the latch for the operator.
+AUTO_RESUME_ATTEMPT_LIMIT = 3
+AUTO_RESUME_BACKOFF_SECONDS = (300.0, 900.0, 2700.0)
+AUTO_RESUME_OWNER_STATUSES = frozenset({"waiting", "starting", "active", "restoring", "preparing"})
 AUTO_RESTORE_STATUSES = frozenset({"succeeded", "queued", "failed", "noop", "interrupted",
                                    "completed", "unknown", "none"})
 # Fixed detail codes a reviewed restore replay can report back. ``last_status``
@@ -3167,6 +3177,76 @@ class CornerRotationManager:
         return {"status": "waiting", "corner": reservation["corner"],
                 "reason": RELEASED_REASON, "result": "unverified"}
 
+    def _auto_resume_budget(self, state, reservation, now):
+        """Return (allowed, record) for the bounded execution resume.
+
+        The budget belongs to one reservation: a new request starts a fresh
+        budget, and the attempt count plus the next allowed time are durable
+        so a restart cannot turn the cap into an unbounded loop.
+        """
+
+        record = state.get("auto_resume")
+        if (not isinstance(record, dict)
+                or record.get("request_id") != reservation.get("request_id")):
+            record = {"request_id": reservation.get("request_id"),
+                      "corner": reservation.get("corner"),
+                      "attempts": 0,
+                      "next_attempt_at": now,
+                      "exhausted_recorded": False}
+            state["auto_resume"] = record
+        attempts = record.get("attempts")
+        if type(attempts) is not int or attempts < 0:
+            attempts = 0
+            record["attempts"] = 0
+        if attempts >= AUTO_RESUME_ATTEMPT_LIMIT:
+            return False, record
+        next_at = record.get("next_attempt_at")
+        if isinstance(next_at, (int, float)) and not isinstance(next_at, bool) and now < next_at:
+            return False, record
+        return True, record
+
+    def _release_for_execution_resume(self, state, reservation, adapter, now, *, manual=False):
+        """Unlatch a reservation whose corner execution is provably undriven.
+
+        The latch is written only after ``execute()`` raised or the process
+        died, so a non-terminal owner row for this exact request can no
+        longer have a live driver: re-entering the reservation through the
+        normal tick replays the corner's own crash-resume state machine
+        (``run_rotation`` resumes ``starting``/``active``/``restoring``)
+        instead of losing the slot. The proof is the same one the
+        post-crash resume relies on. Bounded per request; exhaustion keeps
+        the latch exactly like before.
+        """
+
+        if adapter is None:
+            return None
+        request_id = reservation.get("request_id")
+        if not isinstance(request_id, str) or not request_id:
+            return None
+        try:
+            rows = list(adapter.observations())
+        except Exception:
+            return None
+        owned = [raw for raw in rows
+                 if isinstance(raw, dict) and raw.get("rotation_request_id") == request_id]
+        if not any(raw.get("status") in AUTO_RESUME_OWNER_STATUSES for raw in owned):
+            return None
+        allowed, record = self._auto_resume_budget(state, reservation, now)
+        if not allowed:
+            return None
+        record["attempts"] += 1
+        backoff = AUTO_RESUME_BACKOFF_SECONDS[
+            min(record["attempts"], len(AUTO_RESUME_BACKOFF_SECONDS)) - 1]
+        record["next_attempt_at"] = now + backoff
+        record["last_released_at"] = now
+        # Hand the unchanged reservation back to the normal tick, exactly like
+        # the never-started recovery path does: the dispatch history row keeps
+        # the corner inside its rolling cooldown, and the re-execution resumes
+        # the corner's own state machine rather than relaunching it.
+        state.update(last_seen_at=now, status="waiting", reason="execution-resume")
+        return {"status": "waiting", "corner": reservation.get("corner"),
+                "reason": "execution-resume", "resumed": True}
+
     def _auto_release_latch(self, state, now):
         """Try to clear a corner-failure latch without an operator (#2187).
 
@@ -3242,6 +3322,10 @@ class CornerRotationManager:
                     base_unrestored=self._leftover_corner_game(adapter, reservation),
                     manual=is_manual,
                 )
+        outcome = self._release_for_execution_resume(state, reservation, adapter,
+                                                     now, manual=is_manual)
+        if outcome is not None:
+            return outcome
         # Keep the latch, but the failure must stay recorded for the operator
         # even when the tick only re-reads the latch (#2187).
         self._record_failed_corner_once(state, reservation,
