@@ -290,6 +290,19 @@ def test_a_camp_redirect_with_no_open_orbit_aborts_instead_of_using_a_failed_cel
     assert record['resulting_event'] == 'orbit_exhausted'
 
 
+def test_a_camp_redirect_does_not_use_a_rejected_current_boss_cell():
+    mem = _dest_recall(cells=(A, B))
+    mem.pop('recall_orbit_aim', None)
+    mem[bp.SHARED_FAILED_AIMS] = {'chapter': 9, 'cells': [aim(C)]}
+    state = _flow(mem)['recall']
+    screen = Screen(lines=[], hand=None, text='', kind='map_target', cursor=(70, 70))
+    screen.marker = (70, 70)
+    assert recall._boss_redirect_dest_step(screen, mem, FRAME, state, (70, 70)) == [pad('b')]
+    record = mem['_records'][-1]
+    assert record['decision'] == 'camp_boss_redirect_aborted'
+    assert record['resulting_event'] == 'boss_cell_rejected'
+
+
 def test_a_thin_track_redirects_at_the_current_boss_cell(monkeypatch):
     mem = _recall_mem(cells=(A, B))
     _find_camp(mem, monkeypatch, chart.CH9_BOSS_WAYPOINT)

@@ -186,6 +186,21 @@ def test_a_safe_live_lead_is_still_used_when_the_orbit_is_exhausted():
     assert not bp._aim_failed(mem, entry, aim)
 
 
+def test_a_rejected_current_boss_fallback_is_not_used_on_a_thin_track():
+    cells = [(800, 500), (900, 700)]
+    mem = memory()
+    mem.update({bp.LIST_KEY: {'ギー': {'step': 'B', 'launched': 9500}},
+                'boss_cell': {'chapter': 9, 'cell': [900, 700], 'tick': 9990},
+                'boss_cell_track': [{'cell': list(c)} for c in cells],
+                bp.SHARED_FAILED_AIMS: {'chapter': 9, 'cells': [
+                    [900 + bp.CH9_AMBUSH_X_OFFSET, 700]]}})
+    probe = {'general': 'ギー', 'step': 'B',
+             'boss_cell0': {'cell': [900, 700], 'tick': 9990}}
+    entry = mem[bp.LIST_KEY]['ギー']
+    aim, lead, source, exhausted = bp._select_pursuit_aim(mem, 'ギー', [700, 500], probe, entry)
+    assert (aim, lead, source, exhausted) == (None, None, 'lead', True)
+
+
 def test_a_stationed_orbit_cell_is_not_abandoned_because_another_general_failed():
     cells = [(700, 300), (800, 500), (900, 700)]
     post = [700 + bp.CH9_AMBUSH_X_OFFSET, 300]

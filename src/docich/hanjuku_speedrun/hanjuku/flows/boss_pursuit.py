@@ -114,7 +114,7 @@ PURSUIT_STUCK_COOLDOWN = 960
 # track": the track points are deduplicated on a 16 px grid.
 TRACK_HOLD_PX = 24
 SHARED_FAILED_AIMS = chart.CH9_SHARED_FAILED_ORBIT_AIMS
-SHARED_FAILED_AIMS_LIMIT = 24
+SHARED_FAILED_AIMS_LIMIT = 16
 
 
 def _pair(value):
@@ -692,7 +692,11 @@ def _select_pursuit_aim(mem, general, unit_world, probe, entry):
             lead_rejected = True
         else:
             aim = candidate
-    return aim, lead, 'lead', orbit_ready or lead_rejected
+    fallback_rejected = False
+    if aim is None and isinstance(cell, (list, tuple)) and len(cell) == 2:
+        fallback = chart.ch9_boss_x_shifted(mem.get('chapter') or 0, cell)
+        fallback_rejected = _aim_failed(mem, entry, fallback)
+    return aim, lead, 'lead', orbit_ready or lead_rejected or fallback_rejected
 
 
 def _close_orbit_exhausted(mem, probe):
