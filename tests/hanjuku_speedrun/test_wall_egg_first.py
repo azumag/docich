@@ -116,7 +116,7 @@ def test_a_safe_frame_restarts_the_live_clash_zone_count():
     cur = mem['battle']
     flow.battle_step(_alfalfa_screen(), mem)
     assert cur.get('clash_zone_holds') == 1
-    flow.battle_step(_alfalfa_screen((100, 220)), mem)
+    flow.battle_step(_alfalfa_screen((48, 200)), mem)
     assert cur.get('clash_zone_holds') == 0
     first = flow.battle_step(_alfalfa_screen(), mem)
     assert not _pressed_b(first), first
@@ -168,6 +168,26 @@ def test_the_open_menu_picks_our_egg():
 
 
 def test_an_unread_panel_forgets_it():
-    mem, cur = _mem(), _fight(wall_egg_due=True)
+    mem, cur = _mem(), _fight(wall_egg_due=True, clash_zone_holds=2)
     flow._card_battle_reading(Screen([], None, '', kind='battle'), cur, mem)
     assert 'wall_egg_due' not in cur
+    assert cur.get('clash_zone_holds') == 0
+
+
+def test_a_menu_frame_without_the_panel_restarts_the_clash_count():
+    mem, cur = _mem(), _fight(clash_zone_holds=2)
+    screen = Screen([], None, '', kind='battle_menu', field_soldiers=(None, None))
+    flow._card_battle_reading(screen, cur, mem)
+    assert cur.get('clash_zone_holds') == 0
+
+
+def test_wall_or_unknown_push_risk_restarts_the_clash_count(monkeypatch):
+    mem = _mem(egg_uses={'ビシソワーズ': 1})
+    cur = _alfalfa_clash(clash_zone_holds=2)
+    monkeypatch.setattr(flow, '_egg_push_risk', lambda mem, cur, triggers: {'risk': 'wall'})
+    flow._refresh_clash_zone_holds(mem, cur)
+    assert cur.get('clash_zone_holds') == 0
+    cur['clash_zone_holds'] = 2
+    monkeypatch.setattr(flow, '_egg_push_risk', lambda mem, cur, triggers: None)
+    flow._refresh_clash_zone_holds(mem, cur)
+    assert cur.get('clash_zone_holds') == 0
