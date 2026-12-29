@@ -2083,9 +2083,26 @@ def test_blind_a_streak_ignores_dialogue_like_phases(runtime_dir):
 
 
 def test_blind_a_streak_battle_phase_uses_the_lower_threshold(runtime_dir):
+    note(runtime_dir, 900.0, 'battle_start')
     _press(runtime_dir, 'text', 'battle_intro', audit.BLIND_A_BATTLE_THRESHOLD - 1)
     assert _blind_kinds(runtime_dir) == []
     _press(runtime_dir, 'text', 'battle_intro', audit.BLIND_A_BATTLE_THRESHOLD)
+    assert _blind_kinds(runtime_dir) == ['blind_a_streak']
+
+
+def test_blind_a_streak_battle_phase_without_combat_evidence_is_not_filed(runtime_dir):
+    # docich#8588 / 通常側 #5855: 章遷移の導入演出は battle_intro と同じ見た目で、
+    # 戦闘の実在を示す決定が窓内に無ければ盲目Aの実害はありえない。
+    _press(runtime_dir, 'text', 'battle_intro', audit.BLIND_A_BATTLE_THRESHOLD + 5)
+    assert _blind_kinds(runtime_dir) == []
+    # 証拠が現れても streak が継続していれば起票される。
+    note(runtime_dir, 1015.0, 'battle_start')
+    _press(runtime_dir, 'text', 'battle_intro', 1, start=1020.0)
+    assert _blind_kinds(runtime_dir) == ['blind_a_streak']
+
+
+def test_blind_a_streak_non_battle_phase_needs_no_combat_evidence(runtime_dir):
+    _press(runtime_dir, 'unknown', 'field_menu', audit.BLIND_A_THRESHOLD)
     assert _blind_kinds(runtime_dir) == ['blind_a_streak']
 
 
