@@ -91,9 +91,13 @@ def validate_ledger(value) -> dict:
             except (ValueError, TypeError) as exc:
                 raise ValueError("invalid timetable history marker") from exc
         clean_markers[corner] = marker
+    # Corners that joined after generation; stale names are simply dropped.
+    added = value.get("added")
+    added = [corner for corner in entries if corner in added] if isinstance(added, list) else []
     return {
         "schema": SCHEMA,
         "entries": entries,
+        "added": added,
         "generated_at": generated_at,
         "announcement_key": key,
         "history_markers": clean_markers,

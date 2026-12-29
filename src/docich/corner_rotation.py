@@ -2147,12 +2147,46 @@ class CornerRotationManager:
         except Exception:
             pass
 
+    def _add_ready_corners(self, state, now, eligible, future_manual):
+        """Keep every corner that is off cooldown in the active round.
+
+        A corner can clear after the round was frozen.  It joins behind the
+        entries that are already ready and ahead of those still cooling, which
+        is also the order dispatch uses.
+        """
+        entries = self._timetable_entries(state)
+        if not entries:
+            return
+        queued = future_manual if isinstance(future_manual, dict) else state.get("queued_manual")
+        reserved = queued.get("corner") if isinstance(queued, dict) else None
+        joining = [corner for corner in self._auto_candidates(state, eligible, now, reserved)
+                   if corner not in entries]
+        if not joining:
+            return
+        joining.sort(key=lambda corner: self._rank(state, corner))
+        position = max((index + 1 for index, corner in enumerate(entries)
+                        if not self._cooling(state, corner, now)), default=0)
+        record = state["timetable"]
+        record["entries"] = entries[:position] + joining + entries[position:]
+        record["added"] = list(record.get("added") or []) + joining
+        for corner in joining:
+            record["history_markers"][corner] = max(
+                (row["at"] for row in state["history"] if row.get("corner") == corner),
+                default=None)
+
     def _ensure_timetable(self, state, now, eligible, future_manual, *, busy):
         """Generate, durably claim, project, and announce one new round."""
         if busy or not self._sorengame_on_air():
             return None
+        previous = state.get("timetable")
+        if previous is not None and set(previous["entries"]) <= set(previous.get("added") or ()):
+            # Everything this round promised has run; only later arrivals are
+            # left, so they open the next round (and its one-shot post).
+            state["timetable"] = None
         record = self._maybe_generate_timetable(state, now, eligible, future_manual)
         if record is None:
+            if previous is not None:
+                state["timetable"] = previous
             return None
         self.save(state)
         self._sync_timetable_projection(state, now)
@@ -3649,6 +3683,7 @@ class CornerRotationManager:
                 # A fixed round is created as soon as the next automatic corner
                 # can be decided, not when the slot is already due.  Its durable
                 # save is also the one-shot chat-announcement claim.
+                self._add_ready_corners(state, now, eligible, future_manual)
                 self._ensure_timetable(state, now, eligible, future_manual, busy=busy)
                 self._sync_timetable_projection(state, now)
                 # Publish (or withdraw) the next-corner notice before any wait

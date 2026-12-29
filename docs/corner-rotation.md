@@ -286,6 +286,11 @@ interval mode では、次の自動コーナーを最初に決められる時点
   class別ギャップで動くため、short 主体の一巡では実開始が simulated 時刻より早くなり、
   実行時に先頭がまだcooldown中のことがある。その場合は開始せず一巡に残し、
   次の明けているentryを先に実行する。
+- 生成後にcooldownが明けたcornerは、tickごとに一巡へ加える（2026-12-30 オーナー依頼）。
+  位置は明けているentryの後ろ、まだ明けていないentryの前。加えたcornerは `added` に記録し、
+  残りが `added` だけになったら次の一巡として作り直し、そこで自動投稿する。
+  これで `!rotation` には、明けているcornerが常に全部載る。コーナー実行中はtickが
+  進まないため、実行中に明けた分は終了後の最初のtickで加わる。
 - 確定した順序は `corner_rotation.json` schema v1 の optional `timetable` に保存する。
   ledger schema version は変えない。形式は `{"schema":1,"entries":[corner,...],"generated_at":...,
   "announcement_key":...,"history_markers":{...}}` で、`entries` はこれから自動実行する残りだけを保持する。
@@ -303,7 +308,7 @@ interval mode では、次の自動コーナーを最初に決められる時点
 - dispatch は `entries` の先頭から最初に安全な corner を選ぶ。cooldown 順位は生成時の
   shadow simulation で近似済みである。cooldown中のentryは消費せず残し、明けているentryを選ぶ。
   明けているentryが無く一巡の外に明けたcornerがあれば、一巡を残したままそちらを実行する。生成後に roster 外の corner が新しく
-  eligible / attractive になっても固定順を壊さない。無効になるのは、catalog から外れた・pause/disabled/adapter unavailable・
+  明けても既存entryの相対順は変えない。無効になるのは、catalog から外れた・pause/disabled/adapter unavailable・
   manual reserved・生成時点の `history_markers` より新しい実使用がある entry である。
   それより前の corner はその dispatch の state 保存で skip として消費し、後続順は維持する。
   残せる entry が1件も無ければ例外的に旧一巡を破棄し、その slot は従来の動的選択へ退避する。

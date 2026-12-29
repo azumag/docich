@@ -530,3 +530,44 @@ def test_no_automatic_start_ever_falls_inside_the_extended_cooldown(tmp_path):
     assert sent
     assert set(counts) == {corner.id for corner in CATALOG}
     assert counts["paper"] < min(n for corner, n in counts.items() if corner != "paper")
+
+
+def test_a_corner_that_clears_mid_round_joins_before_the_cooling_entries(tmp_path):
+    _g, _clock, _executor, _sent, _spoken, make = _manager(tmp_path)
+    manager = make()
+    now = 1_000_000.0
+    last = {"retro": now - 4 * 3600, "paper": now - 3600}
+    history = [{"corner": c, "at": at} for c, at in last.items()]
+    history.append({"corner": "weather", "at": now - 3 * 3600})
+    state = _frozen_state(list(last), dict(last), history)
+    state.update(seed="test-seed", slot=1)
+
+    manager._add_ready_corners(state, now - 1, list(last) + ["weather"], None)
+    assert state["timetable"]["entries"] == ["retro", "paper"]
+    manager._add_ready_corners(
+        state, now, list(last) + ["weather", "meriken"], {"corner": "meriken"})
+    assert state["timetable"]["entries"] == ["retro", "weather", "paper"]
+    assert state["timetable"]["added"] == ["weather"]
+    assert corner_timetable.validate_ledger(state["timetable"]) == state["timetable"]
+
+
+def test_projection_always_lists_every_corner_off_cooldown(tmp_path):
+    g, clock, executor, sent, _spoken, make = _manager(tmp_path)
+    corner_tuning.apply_popular_result(g, ["weather"], ["paper"], clock[0])
+    posted_at = []
+    for _ in range(400):
+        before, posts = len(executor.calls), len(sent)
+        manager = make()
+        manager.tick()
+        if len(sent) > posts:
+            posted_at.append(clock[0])
+        if len(executor.calls) == before:
+            state = _ledger(manager)
+            ready = {corner.id for corner in CATALOG
+                     if not manager._cooling(state, corner.id, clock[0])}
+            projection = corner_timetable.read_projection(g.state_dir)
+            assert ready <= set(projection["corners"] if projection else [])
+        clock[0] += 600
+    # The one-shot post stays per round instead of per joining corner.
+    assert len(posted_at) > 3
+    assert all(b - a >= 2 * 3600 for a, b in zip(posted_at, posted_at[1:]))
