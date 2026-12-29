@@ -250,10 +250,30 @@ def test_continuous_run_horizontal_targeting():
     module = load_brain_module()
     right = module.continuous_run_actions(0.0)
     assert any(action["keys"] == list(module.RIGHT_KEYS) for action in right)
-    centered = module.continuous_run_actions(module.NORMAL_X)
+    centered = module.continuous_run_actions(module.STAGE1_NORMAL_X)
     assert not any(action["keys"] in (list(module.RIGHT_KEYS), list(module.LEFT_KEYS)) for action in centered)
-    left = module.continuous_run_actions(280.0)
+    left = module.continuous_run_actions(280.0, target_x=module.STAGE2_NORMAL_X)
     assert any(action["keys"] == list(module.LEFT_KEYS) for action in left)
+
+
+def test_stage2_normal_run_moves_back_left_for_moving_toilet_time(tmp_path, monkeypatch):
+    module = load_brain_module()
+    monkeypatch.setattr(
+        module,
+        "screenshot_features",
+        lambda *_args: {
+            "stage2_cyan": module.STAGE2_CYAN_MIN,
+            "red_hud": 0,
+            "stage1_toilet": 0,
+            "distance_finish_diff": 999,
+            "restart_digit_diff": 999,
+            "player_x": module.STAGE1_NORMAL_X,
+            "player_y": 100.0,
+        },
+    )
+    actions, _state = module.decide({"ts": 1000.0, "screenshot": "unused.png"}, state_path=tmp_path / "state.json")
+    assert any(action.get("keys") == list(module.LEFT_KEYS) for action in actions)
+    assert not any(action.get("keys") == list(module.RIGHT_KEYS) for action in actions)
 
 def test_stage1_red_warning_cancels_jump_until_clear(tmp_path):
     shot = red_hud_image(tmp_path / "stage1-red.png")
@@ -339,6 +359,31 @@ def test_stage2_normal_cycle_uses_continuous_bounded_inputs(tmp_path):
     assert any(action["keys"] == ["space"] and action["hold_ms"] == module.SPACE_PULSE_HOLD_MS for action in actions)
     assert any(action["keys"] == ["Shift_L"] for action in actions)
     assert not any(action["keys"] == list(module.UP_KEYS) for action in actions)
+
+def test_stage2_latch_survives_cyan_loss_until_restart(tmp_path, monkeypatch):
+    module = load_brain_module()
+    reading = {"cyan": module.STAGE2_CYAN_MIN}
+    monkeypatch.setattr(
+        module,
+        "screenshot_features",
+        lambda *_args: {
+            "stage2_cyan": reading["cyan"],
+            "red_hud": 0,
+            "stage1_toilet": 0,
+            "distance_finish_diff": 999,
+            "restart_digit_diff": 999,
+            "player_x": module.STAGE1_NORMAL_X,
+            "player_y": 100.0,
+        },
+    )
+    state_path = tmp_path / "state.json"
+    module.decide({"ts": 1000.0, "screenshot": "unused.png"}, state_path=state_path)
+    reading["cyan"] = 0
+    actions, state = module.decide({"ts": 1000.3, "screenshot": "unused.png"}, state_path=state_path)
+    assert state.get("stage2_latched") is True
+    assert any(action.get("keys") == list(module.LEFT_KEYS) for action in actions)
+    assert not any(action.get("keys") == list(module.RIGHT_KEYS) for action in actions)
+
 
 def test_digit2_bitmap_matches_viewport_coordinates(tmp_path):
     pytest.importorskip("PIL.Image")

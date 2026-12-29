@@ -89,16 +89,28 @@ STAGE1_FINISH_MAX_AIRBORNE_S = 35.0
 # Post-grace horizontal correction happens only after residual obstacles are
 # expected to be gone.  A half-second pulse is intentionally longer than the
 # normal targeting nudge: software rendering otherwise turns a 100ms key hold
-# into only a couple of game frames, making the left-side-to-toilet crossing
+# into only a couple of game frames, making late horizontal correction
 # take most of the remaining stamina.
 FINISH_HORIZONTAL_HOLD_MS = 200
-# Forward distance decreases regardless of the runner's x position.  Normal
-# play therefore keeps the runner far left, where a newly spawned obstacle at
-# x=320 leaves several seconds of reaction time even under software rendering.
-# Moving toward the fixed stage-1 toilet x is delayed until residual finish
-# obstacles have cleared; there is no rush because that toilet is stationary.
-NORMAL_X = 10
+# Forward distance decreases regardless of the runner's x position.  Once the
+# protective jump chain is healthy, obstacle reaction time is therefore not a
+# reason to stay left: every obstacle crosses every x position, while collision
+# checks are skipped for almost the whole chain.  Stage 1 instead normalizes to
+# the fixed toilet x.  That position is already inside the toilet's wide finish
+# window and, more importantly, at least 60 logical pixels away from the x=200
+# boss whose radius-25 collision caused grounded finish deaths.  Obstacles
+# spawn at x=320, so x=260 still begins outside their radius-25 reach.
 STAGE1_TOILET_X = 260
+STAGE1_NORMAL_X = STAGE1_TOILET_X
+# Stage 2's toilet enters from x=320 and moves left.  Use the opposite edge
+# there so the finish has the longest possible time budget; the runner can
+# migrate left while airborne because horizontal input remains valid during a
+# jump.  The moving toilet itself traverses every x position during the finish.
+STAGE2_NORMAL_X = 10
+# The initial descent is the one normal-play phase that is intentionally
+# grounded.  Keep the runner left until that vulnerable descent is complete;
+# migration right starts only after the bottom lane and jump chain are ready.
+LANE_INIT_X = 10
 DISTANCE_FINISH_HAMMING_MAX = 72
 ENTER_PERIOD_S = 2.5
 STALE_AFTER_S = 15.0
@@ -610,6 +622,7 @@ def begin_lane_init(state: dict, now: float) -> None:
         "stage1_finish", "stage1_cancel_sent", "stage1_red_last_seen",
         "stage1_finish_since", "stage2_finish", "stage2_cancel_sent",
         "stage2_red_last_seen", "stage1_finish_up_fired", "stage1_x_missing_ticks",
+        "stage2_latched",
     ):
         state.pop(key, None)
 
@@ -631,7 +644,7 @@ def enter_action(state: dict, now: float) -> dict | None:
         }
     return None
 
-def continuous_run_actions(player_x: float | None, target_x: float = NORMAL_X) -> list[dict]:
+def continuous_run_actions(player_x: float | None, target_x: float = STAGE1_NORMAL_X) -> list[dict]:
     """Keep the runner airborne with a dense bounded input grid.
 
     Live browser measurement is decisive for the input shape here: one long
@@ -650,8 +663,9 @@ def continuous_run_actions(player_x: float | None, target_x: float = NORMAL_X) -
     is intentionally used during the long run because random obstacle y
     positions are least dense around its collision point.  Right/Left are
     separate small streams because horizontal position does not affect forward
-    progress.  Normal play uses the left side for reaction time; finish logic
-    uses its own post-grace horizontal correction toward the toilet.
+    progress.  Stage-specific targets choose the migration direction; the
+    movement itself is safe precisely because it happens during the
+    collision-skipping jump chain.
     """
     actions = [
         {
@@ -766,7 +780,16 @@ def decide(obs: dict, *, state_path: Path | None = None) -> tuple[list[dict], di
     state["last_seen"] = now
 
     probes = screenshot_features(obs.get("screenshot"), obs.get("meta"))
-    stage2 = probes["stage2_cyan"] >= STAGE2_CYAN_MIN
+    stage2_probe = probes["stage2_cyan"] >= STAGE2_CYAN_MIN
+    if stage2_probe:
+        # Death/clear transitions can lose the cyan probe for a few frames
+        # before the fixed UI pose is recognized.  Without this latch those
+        # frames look like stage 1 and would start a right-side migration
+        # stream that the next lane-init then has to cancel.  Every genuine
+        # new attempt starts stage 1 through begin_lane_init(), which clears
+        # the latch there.
+        state["stage2_latched"] = True
+    stage2 = stage2_probe or state.get("stage2_latched") is True
     red_hud = probes["red_hud"] >= RED_HUD_MIN
     player_x = probes.get("player_x")
     player_y = probes.get("player_y")
@@ -943,9 +966,9 @@ def decide(obs: dict, *, state_path: Path | None = None) -> tuple[list[dict], di
         })
         if type(player_x) in (int, float):
             horizontal = None
-            if player_x < NORMAL_X - 6:
+            if player_x < LANE_INIT_X - 6:
                 horizontal = RIGHT_KEYS
-            elif player_x > NORMAL_X + 6:
+            elif player_x > LANE_INIT_X + 6:
                 horizontal = LEFT_KEYS
             if horizontal is not None:
                 gameplay_actions.append({
@@ -1001,7 +1024,7 @@ def decide(obs: dict, *, state_path: Path | None = None) -> tuple[list[dict], di
                 "background": True,
             })
         else:
-            gameplay_actions.extend(continuous_run_actions(player_x))
+            gameplay_actions.extend(continuous_run_actions(player_x, target_x=STAGE2_NORMAL_X))
     else:
         for key in ("stage2_finish", "stage2_cancel_sent", "stage2_red_last_seen"):
             state.pop(key, None)
@@ -1090,9 +1113,9 @@ def decide(obs: dict, *, state_path: Path | None = None) -> tuple[list[dict], di
                     })
                 # Grounded at the original y=60 the vertical margin is 20px, so
                 # the fixed toilet can be hit from x=245..274 while passing that
-                # band.  Normal play now stays far left for reaction time, so
-                # the finish phase corrects toward x=260 only after residual
-                # obstacles have had time to leave the screen.
+                # band.  Normal stage-1 play now rides the protected jump chain
+                # toward that same x, so this correction is normally only a
+                # small centering nudge rather than a grounded boss crossing.
                 if type(player_x) in (int, float):
                     horizontal = None
                     if player_x < FINISH_TOILET_X_MIN:
