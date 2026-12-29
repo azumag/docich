@@ -1014,7 +1014,7 @@ def _remember_general_for_summon(mem, cur, name, hp):
         'hp': hp, 'max_hp': full}
 
 
-def _refresh_clash_zone_holds(mem, cur):
+def _refresh_clash_zone_holds(mem, cur, screen_kind='battle'):
     """Count consecutive readable defence frames whose passive risk is clash.
 
     The streak is evidence of the current melee position, so any unread panel,
@@ -1022,7 +1022,8 @@ def _refresh_clash_zone_holds(mem, cur):
     """
     if mem is None:
         return
-    if (cur.get('side') != 'defense' or cur.get('event_duel')
+    if (screen_kind != 'battle' or cur.get('card_hp_unread') or cur.get('card_context_unclassified')
+            or cur.get('side') != 'defense' or cur.get('event_duel')
             or cur.get('enemy_panel_egg_seen') is not True
             or not _own_egg_positive(mem, cur) or _own_egg_empty(mem, cur)):
         cur['clash_zone_holds'] = 0
@@ -1196,6 +1197,9 @@ def _card_battle_reading(screen, cur, mem=None):
         enemy_count = 0
     cur['ally_soldiers'], cur['enemy_soldiers'] = ally_count, enemy_count
     cur['card_soldiers_current'] = True
+    screen_kind = getattr(screen, 'kind', None)
+    if screen_kind != 'battle' or cur.get('card_hp_unread') or cur.get('card_context_unclassified'):
+        cur['clash_zone_holds'] = 0
     due = mem is not None and _wall_egg_due(mem, cur)
     if due and not cur.get('wall_egg_due'):
         _record(mem, 'battle_wall_egg_first', **_battle_labels(cur), enemy=cur.get('enemy'),
@@ -1204,7 +1208,7 @@ def _card_battle_reading(screen, cur, mem=None):
     cur.pop('wall_egg_due', None)
     if due:
         cur['wall_egg_due'] = True
-    _refresh_clash_zone_holds(mem, cur)
+    _refresh_clash_zone_holds(mem, cur, screen_kind)
 
 
 def _card_gate_close(mem, cur, names):

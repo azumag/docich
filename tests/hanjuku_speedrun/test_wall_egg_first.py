@@ -181,6 +181,27 @@ def test_a_menu_frame_without_the_panel_restarts_the_clash_count():
     assert cur.get('clash_zone_holds') == 0
 
 
+def test_a_menu_frame_with_the_panel_still_restarts_the_clash_count():
+    mem = _mem(egg_uses={'ビシソワーズ': 1})
+    cur = _alfalfa_clash(clash_zone_holds=2)
+    screen = Screen([], None, '', kind='battle_menu', melee_fronts=(30, 110), field_soldiers=(None, None),
+                    battle=Battle('アルファルファ', 30, 'ビシソワーズ', 27, enemy_egg=True, ally_egg=True))
+    flow._card_battle_reading(screen, cur, mem)
+    assert cur.get('clash_zone_holds') == 0
+    assert 'wall_egg_due' not in cur
+
+
+def test_an_unread_ally_hp_restarts_the_clash_count():
+    mem = _mem(egg_uses={'ビシソワーズ': 1})
+    cur = _alfalfa_clash(clash_zone_holds=2, ally_hp=0, ally_hp_unread=True)
+    cur.pop('ally_hp_positive_seen', None)
+    screen = Screen([], None, '', kind='battle', melee_fronts=(30, 110), field_soldiers=(None, None),
+                    battle=Battle('アルファルファ', 30, 'ビシソワーズ', 0, enemy_egg=True, ally_egg=True))
+    flow._card_battle_reading(screen, cur, mem)
+    assert cur.get('card_hp_unread') is True
+    assert cur.get('clash_zone_holds') == 0
+
+
 def test_wall_or_unknown_push_risk_restarts_the_clash_count(monkeypatch):
     mem = _mem(egg_uses={'ビシソワーズ': 1})
     cur = _alfalfa_clash(clash_zone_holds=2)
