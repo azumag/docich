@@ -7,7 +7,7 @@ import time
 import pytest
 
 from docich import web_material as m
-from docich.reply_research_web import Receipt
+from docich.reply_research_web import Receipt, SearchResult
 
 URL1 = "https://example.com/a"
 URL2 = "https://example.org/b"
@@ -340,11 +340,11 @@ def test_invalid_search_backend_is_not_misreported_as_empty():
 def test_search_rate_limit_is_not_retried_or_misreported_as_transport_failure(monkeypatch):
     calls = []
 
-    def search(query, timeout, *, env):
+    def search(query, timeout, *, env, allow_wikipedia=False):
         calls.append(query)
-        return [], "search_rate_limited"
+        return SearchResult((), "search_rate_limited", "exa", "", ("exa",))
 
-    monkeypatch.setattr(m, "search_public_with_status", search)
+    monkeypatch.setattr(m, "search_public_chain", search)
     result = m.collect_verified_web_material(
         ["one", "two"], env={}, broker=Broker({})
     )
@@ -356,11 +356,11 @@ def test_search_rate_limit_is_not_retried_or_misreported_as_transport_failure(mo
 def test_search_auth_failure_is_not_retried_or_misreported(monkeypatch):
     calls = []
 
-    def search(query, timeout, *, env):
+    def search(query, timeout, *, env, allow_wikipedia=False):
         calls.append(query)
-        return [], "search_auth_failed"
+        return SearchResult((), "search_auth_failed", "exa", "", ("exa",))
 
-    monkeypatch.setattr(m, "search_public_with_status", search)
+    monkeypatch.setattr(m, "search_public_chain", search)
     result = m.collect_verified_web_material(
         ["one", "two"], env={}, broker=Broker({})
     )
@@ -372,13 +372,50 @@ def test_search_auth_failure_is_not_retried_or_misreported(monkeypatch):
 def test_mixed_rate_limit_and_empty_search_is_mixed_failure(monkeypatch):
     calls = []
 
-    def search(query, timeout, *, env):
+    def search(query, timeout, *, env, allow_wikipedia=False):
         calls.append(query)
-        return [], "ok" if len(calls) == 1 else "search_rate_limited"
+        status = "ok" if len(calls) == 1 else "search_rate_limited"
+        return SearchResult((), status, "exa", "", ("exa",))
 
-    monkeypatch.setattr(m, "search_public_with_status", search)
+    monkeypatch.setattr(m, "search_public_chain", search)
     result = m.collect_verified_web_material(
         ["one", "two"], env={}, broker=Broker({})
     )
     assert result.status == "unavailable"
     assert result.failure_reason == "mixed_discovery_failure"
+
+
+def test_backend_chain_provenance_is_internal_and_not_in_material_wire(monkeypatch):
+    captured = {}
+
+    def search(query, timeout, *, env, allow_wikipedia=False):
+        captured["allow_wikipedia"] = allow_wikipedia
+        return SearchResult(
+            (URL1,), "ok", "wikipedia", "search_rate_limited", ("exa", "wikipedia")
+        )
+
+    monkeypatch.setattr(m, "search_public_chain", search)
+    broker = Broker({URL1: _receipt()})
+    result = m.collect_verified_web_material(
+        [" static topic "], env={}, broker=broker, allow_wikipedia=True,
+    )
+    assert result.ok
+    assert captured["allow_wikipedia"] is True
+    assert result.search_backends == ("wikipedia",)
+    assert result.search_fallback_reasons == ("search_rate_limited",)
+    assert result.search_attempted_backends == ("exa", "wikipedia")
+    wire_text = json.dumps(result.wire(), ensure_ascii=False)
+    assert "wikipedia" not in wire_text and "search_rate_limited" not in wire_text
+
+
+def test_wikipedia_removal_from_chain_is_default_for_unspecified_topics(monkeypatch):
+    captured = {}
+
+    def search(query, timeout, *, env, allow_wikipedia=False):
+        captured["allow_wikipedia"] = allow_wikipedia
+        return SearchResult((), "search_rate_limited", "exa", "", ("exa",))
+
+    monkeypatch.setattr(m, "search_public_chain", search)
+    result = m.collect_verified_web_material(["news topic"], env={}, broker=Broker({}))
+    assert result.status == "unavailable"
+    assert captured["allow_wikipedia"] is False

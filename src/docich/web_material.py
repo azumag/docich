@@ -21,7 +21,7 @@ import time
 from typing import Callable, Mapping, Sequence
 from urllib.parse import urlsplit
 
-from .reply_research_web import WebBroker, Receipt, canonical_url, search_public_with_status
+from .reply_research_web import WebBroker, Receipt, canonical_url, search_public_chain
 from .reply_routing import _has_private_route_input
 
 MAX_QUERIES = 3
@@ -61,6 +61,14 @@ class VerifiedWebBundle:
     # part of the prompt/record wire shape and never carries provider names,
     # queries, URLs, exceptions, or snippets.
     failure_reason: str = ""
+    # Fixed operational provenance for the explicit backend chain. These are
+    # bounded backend enum names and failure enums only; they are deliberately
+    # kept out of ``wire`` so generation and broadcast payloads do not depend
+    # on provider identity. Persistent prepare evidence may project them under
+    # the same fixed-vocabulary contract.
+    search_backends: tuple[str, ...] = ()
+    search_fallback_reasons: tuple[str, ...] = ()
+    search_attempted_backends: tuple[str, ...] = ()
 
     @property
     def ok(self) -> bool:
@@ -192,12 +200,15 @@ def collect_verified_web_material(
     broker=None,
     clock: Callable[[], float] = time.monotonic,
     domain_diverse: bool = False,
+    allow_wikipedia: bool = False,
 ) -> VerifiedWebBundle:
     """Collect verified public material with finite search/fetch budgets.
 
     Caller owns the feature gate. This function performs at most three search
-    calls and at most four public-body fetch attempts. Provider/search failure
-    never escalates to OpenCode or a different backend.
+    calls and at most four public-body fetch attempts. Search failure never
+    escalates to OpenCode; backend fallback is only the explicit chain inside
+    ``search_public_chain`` and Wikipedia additionally requires this caller's
+    static-topic opt-in.
     """
     planned = _queries(queries)
     if (type(timeout_sec) not in (int, float) or not math.isfinite(timeout_sec)
@@ -207,14 +218,26 @@ def collect_verified_web_material(
         raise ValueError("invalid_limit")
     if type(domain_diverse) is not bool:
         raise ValueError("invalid_domain_policy")
+    if type(allow_wikipedia) is not bool:
+        raise ValueError("invalid_wikipedia_policy")
     if not isinstance(env, Mapping):
         raise ValueError("invalid_env")
     hosts = _allowed_hosts(allowed_hosts)
 
     deadline = clock() + float(timeout_sec)
+    search_backends: list[str] = []
+    search_fallback_reasons: list[str] = []
+    search_attempted_backends: list[str] = []
+
+    def bundle_kwargs() -> dict[str, object]:
+        return {
+            "search_backends": tuple(search_backends),
+            "search_fallback_reasons": tuple(search_fallback_reasons),
+            "search_attempted_backends": tuple(search_attempted_backends),
+        }
 
     def unavailable(used: list[str], reason: str) -> VerifiedWebBundle:
-        return VerifiedWebBundle("unavailable", (), tuple(used), reason)
+        return VerifiedWebBundle("unavailable", (), tuple(used), reason, **bundle_kwargs())
 
     def run(active_broker) -> VerifiedWebBundle:
         candidates: list[str] = []
@@ -231,9 +254,20 @@ def collect_verified_web_material(
             used.append(query)
             if searcher is None:
                 try:
-                    found, search_status = search_public_with_status(
-                        query, min(8.0, remaining), env=env
+                    search_result = search_public_chain(
+                        query, min(8.0, remaining), env=env,
+                        allow_wikipedia=allow_wikipedia,
                     )
+                    found, search_status = list(search_result.urls), search_result.status
+                    for backend in search_result.attempted_backends:
+                        if backend not in search_attempted_backends:
+                            search_attempted_backends.append(backend)
+                    if (search_status == "ok" and search_result.backend
+                            and search_result.backend not in search_backends):
+                        search_backends.append(search_result.backend)
+                    if (search_status == "ok" and search_result.fallback_reason
+                            and search_result.fallback_reason not in search_fallback_reasons):
+                        search_fallback_reasons.append(search_result.fallback_reason)
                 except Exception:
                     found, search_status = (), "transport_failure"
             else:
@@ -313,7 +347,7 @@ def collect_verified_web_material(
             reason = "discovery_timeout" if clock() >= deadline else "material_fetch_failure"
             return unavailable(used, reason)
         status = "ok" if len(items) >= min(max_sources, len(candidates)) else "partial"
-        return VerifiedWebBundle(status, tuple(items), tuple(used))
+        return VerifiedWebBundle(status, tuple(items), tuple(used), **bundle_kwargs())
 
     if broker is not None:
         return run(broker)

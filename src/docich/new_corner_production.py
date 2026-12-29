@@ -116,6 +116,17 @@ INVALID_OUTPUT_REASONS = frozenset({
     "invalid_map_spec", "invalid_output",
 })
 
+# Encyclopedic fallback is appropriate only for static educational topics.
+# Current-affairs-adjacent corners (including international politics) and the
+# news pipeline deliberately stay outside this set even when an operator
+# configures a Wikipedia backend in the explicit search chain.
+STATIC_WIKIPEDIA_FALLBACK_CORNERS = frozenset({
+    "architecture", "electronics", "engineering", "geography-world",
+    "information_engineering", "math", "mega-infrastructure", "physics",
+    "world-history",
+})
+
+
 # Fixed operational classification for exceptions raised before the verified-material
 # collector can return a typed bundle.  These labels deliberately name only the
 # failing input/config/io class; they never carry exception text, queries, URLs,
@@ -125,7 +136,7 @@ MATERIAL_COLLECTOR_REASONS = frozenset({
     "collector_io_error", "collector_internal_error",
 })
 _COLLECTOR_INPUT_TOKENS = frozenset({"invalid_query", "invalid_timeout", "invalid_env"})
-_COLLECTOR_CONFIG_TOKENS = frozenset({"invalid_limit", "invalid_hosts", "invalid_domain_policy"})
+_COLLECTOR_CONFIG_TOKENS = frozenset({"invalid_limit", "invalid_hosts", "invalid_domain_policy", "invalid_wikipedia_policy"})
 
 
 def _collector_failure_reason(exc: Exception) -> str:
@@ -148,6 +159,12 @@ class ProductionResult:
     # deliberately not a provider name, raw exception, prompt or model output.
     phase: str = "production"
     reason: str = ""
+    # Fixed operational provenance projected into prepare evidence. These are
+    # backend enum names and temporary-failure enums only, never credentials,
+    # queries, URLs, response text, or provider exception details.
+    search_backends: tuple[str, ...] = ()
+    search_fallback_reasons: tuple[str, ...] = ()
+    search_attempted_backends: tuple[str, ...] = ()
 
     @property
     def ok(self) -> bool:
@@ -933,6 +950,7 @@ def produce_record(
             env=env,
             timeout_sec=min(30.0, max(1.0, deadline - clock())),
             max_sources=MAX_SOURCES,
+            allow_wikipedia=corner_id in STATIC_WIKIPEDIA_FALLBACK_CORNERS,
         )
     except Exception as exc:
         return ProductionResult(
@@ -941,7 +959,12 @@ def produce_record(
         )
     if not isinstance(bundle, VerifiedWebBundle) or not bundle.ok:
         reason = bundle.failure_reason if isinstance(bundle, VerifiedWebBundle) else ""
-        return ProductionResult("material_unavailable", phase="material", reason=reason)
+        return ProductionResult(
+            "material_unavailable", phase="material", reason=reason,
+            search_backends=getattr(bundle, "search_backends", ()),
+            search_fallback_reasons=getattr(bundle, "search_fallback_reasons", ()),
+            search_attempted_backends=getattr(bundle, "search_attempted_backends", ()),
+        )
 
     try:
         prompt = _prompt(corner_id, theme, bundle)
@@ -1047,4 +1070,9 @@ def produce_record(
         validate_record(record, corner_id)
     except (CornerRuntimeError, TypeError, ValueError, KeyError):
         return ProductionResult("invalid_record", phase="record")
-    return ProductionResult("ok", record)
+    return ProductionResult(
+        "ok", record,
+        search_backends=bundle.search_backends,
+        search_fallback_reasons=bundle.search_fallback_reasons,
+        search_attempted_backends=bundle.search_attempted_backends,
+    )

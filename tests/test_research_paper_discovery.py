@@ -1,4 +1,5 @@
 import docich.research_paper_discovery as discovery_module
+from docich.reply_research_web import SearchResult
 from docich.research_paper_discovery import ENABLE_ENV, discover_candidates
 
 
@@ -184,8 +185,8 @@ def test_discovery_timeout_is_distinguished_from_unavailable():
 
 def test_default_search_transport_failure_is_not_counted_as_empty(monkeypatch):
     monkeypatch.setattr(
-        discovery_module, "search_public_with_status",
-        lambda query, timeout, *, env: ([], "transport_failure"),
+        discovery_module, "search_public_chain",
+        lambda query, timeout, *, env, allow_wikipedia=False: SearchResult((), "transport_failure"),
     )
     result = discover_candidates(["recent quiet research"], env=ENV)
     assert result.status == "unavailable"
@@ -194,8 +195,8 @@ def test_default_search_transport_failure_is_not_counted_as_empty(monkeypatch):
 
 def test_default_search_empty_result_is_not_counted_as_transport_failure(monkeypatch):
     monkeypatch.setattr(
-        discovery_module, "search_public_with_status",
-        lambda query, timeout, *, env: ([], "ok"),
+        discovery_module, "search_public_chain",
+        lambda query, timeout, *, env, allow_wikipedia=False: SearchResult((), "ok"),
     )
     result = discover_candidates(["recent quiet research"], env=ENV)
     assert result.status == "unavailable"
@@ -205,11 +206,11 @@ def test_default_search_empty_result_is_not_counted_as_transport_failure(monkeyp
 def test_default_search_invalid_config_stops_before_later_queries(monkeypatch):
     calls = []
 
-    def search(query, timeout, *, env):
+    def search(query, timeout, *, env, allow_wikipedia=False):
         calls.append(query)
-        return [], "invalid_config"
+        return SearchResult((), "invalid_config")
 
-    monkeypatch.setattr(discovery_module, "search_public_with_status", search)
+    monkeypatch.setattr(discovery_module, "search_public_chain", search)
     result = discover_candidates(["first query", "second query"], env=ENV)
     assert result.status == "invalid_config"
     assert result.queries_used == ("first query",)
@@ -219,11 +220,11 @@ def test_default_search_invalid_config_stops_before_later_queries(monkeypatch):
 def test_default_search_rate_limit_stops_before_later_queries(monkeypatch):
     calls = []
 
-    def search(query, timeout, *, env):
+    def search(query, timeout, *, env, allow_wikipedia=False):
         calls.append(query)
-        return [], "search_rate_limited"
+        return SearchResult((), "search_rate_limited")
 
-    monkeypatch.setattr(discovery_module, "search_public_with_status", search)
+    monkeypatch.setattr(discovery_module, "search_public_chain", search)
     result = discover_candidates(["first query", "second query"], env=ENV)
     assert result.status == "rate_limited"
     assert result.rate_limited is True
@@ -235,11 +236,11 @@ def test_default_search_rate_limit_stops_before_later_queries(monkeypatch):
 def test_default_search_auth_failure_stops_before_later_queries(monkeypatch):
     calls = []
 
-    def search(query, timeout, *, env):
+    def search(query, timeout, *, env, allow_wikipedia=False):
         calls.append(query)
-        return [], "search_auth_failed"
+        return SearchResult((), "search_auth_failed")
 
-    monkeypatch.setattr(discovery_module, "search_public_with_status", search)
+    monkeypatch.setattr(discovery_module, "search_public_chain", search)
     result = discover_candidates(["first query", "second query"], env=ENV)
     assert result.status == "auth_failed"
     assert result.auth_failed is True
@@ -251,13 +252,13 @@ def test_default_search_auth_failure_stops_before_later_queries(monkeypatch):
 def test_later_auth_failure_preserves_candidates_from_completed_queries(monkeypatch):
     calls = []
 
-    def search(query, timeout, *, env):
+    def search(query, timeout, *, env, allow_wikipedia=False):
         calls.append(query)
         if len(calls) == 1:
-            return ["https://arxiv.org/abs/2610.12345"], "ok"
-        return [], "search_auth_failed"
+            return SearchResult(("https://arxiv.org/abs/2610.12345",), "ok")
+        return SearchResult((), "search_auth_failed")
 
-    monkeypatch.setattr(discovery_module, "search_public_with_status", search)
+    monkeypatch.setattr(discovery_module, "search_public_chain", search)
     result = discover_candidates(["first query", "second query", "third query"], env=ENV)
     assert result.ok
     assert result.auth_failed is True
@@ -272,13 +273,13 @@ def test_later_auth_failure_preserves_candidates_from_completed_queries(monkeypa
 def test_later_rate_limit_preserves_candidates_from_completed_queries(monkeypatch):
     calls = []
 
-    def search(query, timeout, *, env):
+    def search(query, timeout, *, env, allow_wikipedia=False):
         calls.append(query)
         if len(calls) == 1:
-            return ["https://arxiv.org/abs/2610.12345"], "ok"
-        return [], "search_rate_limited"
+            return SearchResult(("https://arxiv.org/abs/2610.12345",), "ok")
+        return SearchResult((), "search_rate_limited")
 
-    monkeypatch.setattr(discovery_module, "search_public_with_status", search)
+    monkeypatch.setattr(discovery_module, "search_public_chain", search)
     result = discover_candidates(["first query", "second query", "third query"], env=ENV)
     assert result.ok
     assert result.rate_limited is True
@@ -288,3 +289,19 @@ def test_later_rate_limit_preserves_candidates_from_completed_queries(monkeypatc
     assert result.queries_used == ("first query", "second query")
     assert result.search_failures == 1
     assert calls == ["first query", "second query"]
+
+
+def test_default_search_backend_chain_provenance_is_aggregated(monkeypatch):
+    def search(query, timeout, *, env, allow_wikipedia=False):
+        assert allow_wikipedia is True
+        return SearchResult(
+            ("https://arxiv.org/abs/2610.12345",), "ok",
+            "wikipedia", "search_rate_limited", ("exa", "wikipedia"),
+        )
+
+    monkeypatch.setattr(discovery_module, "search_public_chain", search)
+    result = discover_candidates(["recent systems research"], env=ENV)
+    assert result.ok
+    assert result.search_backends == ("wikipedia",)
+    assert result.search_fallback_reasons == ("search_rate_limited",)
+    assert result.search_attempted_backends == ("exa", "wikipedia")

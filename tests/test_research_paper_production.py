@@ -268,6 +268,9 @@ def test_preflight_pipeline_order_gates_and_payload_contract(tmp_path, monkeypat
             ok=True,
             candidates=(candidate,),
             queries_used=tuple(queries),
+            search_backends=("wikipedia",),
+            search_fallback_reasons=("search_rate_limited",),
+            search_attempted_backends=("exa", "wikipedia"),
         )
 
     def primary(value, *, queries_used, env, timeout_sec):
@@ -318,6 +321,9 @@ def test_preflight_pipeline_order_gates_and_payload_contract(tmp_path, monkeypat
     assert evidence["corner"] == CORNER_ID
     assert evidence["game"] == VIEW_NAME
     assert evidence["status"] == "ok" and evidence["stage"] == "production"
+    assert evidence["search_backends"] == ["wikipedia"]
+    assert evidence["search_fallback_reasons"] == ["search_rate_limited"]
+    assert evidence["search_attempted_backends"] == ["exa", "wikipedia"]
 
 
 def test_draft_budget_uses_generator_ceiling_inside_preflight_budget():

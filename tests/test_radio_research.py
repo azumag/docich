@@ -293,18 +293,18 @@ def test_missing_query_coverage_remains_partial_with_verified_items():
 
 def test_real_shared_collector_only_search_fetch_io_is_synthetic(monkeypatch):
     from docich import web_material
-    from docich.reply_research_web import Receipt
+    from docich.reply_research_web import Receipt, SearchResult
     calls, fetched, decisions = [], [], []
     text = "取得した公式本文です。"
     receipt = Receipt("https://example.org/source", "a" * 32, "b" * 64,
                       hashlib.sha256(text.encode()).hexdigest(), text)
-    def search(query, timeout, *, env):
+    def search(query, timeout, *, env, allow_wikipedia=False):
         calls.append((query, timeout, env.get("DOCICH_REPLY_WEB_SEARCH_BACKEND")))
-        return [receipt.url], "ok"
+        return SearchResult((receipt.url,), "ok", "cloudflare", "", ("cloudflare",))
     def fetch(self, url):
         assert url in self._candidates
         fetched.append(url); return receipt
-    monkeypatch.setattr(web_material, "search_public_with_status", search)
+    monkeypatch.setattr(web_material, "search_public_chain", search)
     monkeypatch.setattr(web_material.WebBroker, "fetch", fetch)
     def transport(request, **kwargs):
         decisions.append(request); return _answer()
@@ -322,7 +322,7 @@ def test_shared_search_failure_does_not_start_cli_or_generation(monkeypatch):
     calls = []
     def search(*a, **k):
         calls.append(True); raise RuntimeError("SYNTHETIC_PROVIDER_SECRET")
-    monkeypatch.setattr(web_material, "search_public_with_status", search)
+    monkeypatch.setattr(web_material, "search_public_chain", search)
     result = research.plan_and_collect("topic", ["query"], env=ENV,
         transport=lambda *a, **k: _answer())
     assert calls == [True] and result.status == "material_unavailable"

@@ -529,3 +529,146 @@ def test_broker_fetch_budget_and_cache(monkeypatch,tmp_path):
     assert all(broker.fetch(url) for url in urls[:4])
     assert broker.fetch(urls[0]) is not None and len(seen)==4
     assert broker.fetch(urls[4]) is None and len(seen)==4
+
+
+def test_search_chain_unset_keeps_single_legacy_backend(monkeypatch):
+    calls = []
+    def once(backend, query, timeout, *, env):
+        calls.append(backend)
+        return [URL], "ok"
+    monkeypatch.setattr(w, "_search_backend_once", once)
+    result = w.search_public_chain("公開仕様", 3, env={})
+    assert result.status == "ok" and result.backend == "exa"
+    assert result.fallback_reason == ""
+    assert result.attempted_backends == ("exa",)
+    assert calls == ["exa"]
+
+
+def test_search_chain_order_and_rate_limit_fallback_provenance(monkeypatch):
+    calls = []
+    def once(backend, query, timeout, *, env):
+        calls.append(backend)
+        if backend == "exa":
+            return [], "search_rate_limited"
+        return [URL], "ok"
+    monkeypatch.setattr(w, "_search_backend_once", once)
+    result = w.search_public_chain("公開仕様", 3, env={
+        w.SEARCH_BACKEND_CHAIN_ENV: "exa,wikipedia",
+    }, allow_wikipedia=True)
+    assert result.status == "ok"
+    assert result.backend == "wikipedia"
+    assert result.fallback_reason == "search_rate_limited"
+    assert result.attempted_backends == ("exa", "wikipedia")
+    assert calls == ["exa", "wikipedia"]
+
+
+def test_search_chain_excludes_wikipedia_without_static_topic_opt_in(monkeypatch):
+    calls = []
+    def once(backend, query, timeout, *, env):
+        calls.append(backend)
+        return [], "search_rate_limited"
+    monkeypatch.setattr(w, "_search_backend_once", once)
+    result = w.search_public_chain("最新ニュース", 3, env={
+        w.SEARCH_BACKEND_CHAIN_ENV: "exa,wikipedia",
+    }, allow_wikipedia=False)
+    assert result.status == "search_rate_limited"
+    assert result.attempted_backends == ("exa",)
+    assert calls == ["exa"]
+
+
+@pytest.mark.parametrize("status", ["search_auth_failed", "invalid_config"])
+def test_search_chain_auth_and_config_errors_do_not_advance(monkeypatch, status):
+    calls = []
+    def once(backend, query, timeout, *, env):
+        calls.append(backend)
+        return [], status
+    monkeypatch.setattr(w, "_search_backend_once", once)
+    result = w.search_public_chain("公開仕様", 3, env={
+        w.SEARCH_BACKEND_CHAIN_ENV: "exa,wikipedia",
+    }, allow_wikipedia=True)
+    assert result.status == status
+    assert result.attempted_backends == ("exa",)
+    assert calls == ["exa"]
+
+
+def test_search_chain_empty_success_is_not_a_fallback_trigger(monkeypatch):
+    calls = []
+    def once(backend, query, timeout, *, env):
+        calls.append(backend)
+        return [], "ok"
+    monkeypatch.setattr(w, "_search_backend_once", once)
+    result = w.search_public_chain("公開仕様", 3, env={
+        w.SEARCH_BACKEND_CHAIN_ENV: "exa,wikipedia",
+    }, allow_wikipedia=True)
+    assert result.status == "ok" and result.urls == ()
+    assert result.backend == "exa" and result.fallback_reason == ""
+    assert calls == ["exa"]
+
+
+@pytest.mark.parametrize("chain", ["", "unknown", "exa,unknown", "exa,exa", "exa,cloudflare,wikipedia,exa", "exa,,wikipedia"])
+def test_search_backend_chain_invalid_shape_is_invalid_config(chain):
+    assert w.parse_search_backend_chain({w.SEARCH_BACKEND_CHAIN_ENV: chain}, allow_wikipedia=True) == ()
+    assert w.search_public_chain("公開仕様", 1, env={w.SEARCH_BACKEND_CHAIN_ENV: chain}).status == "invalid_config"
+
+
+def test_search_backend_chain_wikipedia_only_is_invalid_for_news():
+    env = {w.SEARCH_BACKEND_CHAIN_ENV: "wikipedia"}
+    assert w.parse_search_backend_chain(env, allow_wikipedia=True) == ("wikipedia",)
+    assert w.parse_search_backend_chain(env, allow_wikipedia=False) == ()
+
+
+def _wikipedia_response(payload):
+    body = json.dumps(payload, ensure_ascii=False).encode()
+    return FakeResponse(body, headers=[
+        ("Content-Type", "application/json; charset=utf-8"),
+        ("Content-Length", str(len(body))),
+    ])
+
+
+def test_wikipedia_worker_extracts_articles_before_citation_links(monkeypatch):
+    trace, _ = fake_network(monkeypatch, _wikipedia_response({
+        "query": {"pages": [{
+            "title": "淀川", "index": 1,
+            "extlinks": [
+                {"url": "https://www.kkr.mlit.go.jp/yodogawa/know/index.html"},
+                {"url": "https://example.com/not canonical?token=secret"},
+            ],
+        }]},
+    }))
+    result = w.wikipedia_search_worker("淀川 治水", 2)
+    assert result["urls"] == [
+        "https://ja.wikipedia.org/wiki/%E6%B7%80%E5%B7%9D",
+        "https://www.kkr.mlit.go.jp/yodogawa/know/index.html",
+    ]
+    assert ("tls_host", "ja.wikipedia.org") in trace
+    request = next(item[1] for item in trace if item[0] == "request")
+    assert request.startswith(b"GET /w/api.php?")
+    assert b"User-Agent: docich-public-evidence/1.0" in request
+    assert all(word not in request.lower() for word in [b"authorization", b"cookie", b"token=secret"])
+
+
+def test_wikipedia_worker_uses_english_host_for_ascii_query(monkeypatch):
+    trace, _ = fake_network(monkeypatch, _wikipedia_response({"query": {"pages": []}}))
+    assert w.wikipedia_search_worker("recent robotics research", 2) == {"urls": []}
+    assert ("tls_host", "en.wikipedia.org") in trace
+
+
+def test_wikipedia_worker_drops_search_engine_site_operator(monkeypatch):
+    trace, _ = fake_network(monkeypatch, _wikipedia_response({"query": {"pages": []}}))
+    assert w.wikipedia_search_worker("site:arxiv.org/abs recent robotics research", 2) == {"urls": []}
+    request = next(item[1] for item in trace if item[0] == "request")
+    assert b"gsrsearch=recent+robotics+research" in request
+    assert b"site%3Aarxiv.org" not in request
+
+
+def test_wikipedia_worker_prioritizes_citations_for_host_restricted_queries(monkeypatch):
+    fake_network(monkeypatch, _wikipedia_response({
+        "query": {"pages": [{
+            "title": "ArXiv", "index": 1,
+            "extlinks": [{"url": "https://arxiv.org/abs/2601.00001"}],
+        }]},
+    }))
+    assert w.wikipedia_search_worker("site:arxiv.org/abs recent research", 2)["urls"] == [
+        "https://arxiv.org/abs/2601.00001",
+        "https://en.wikipedia.org/wiki/ArXiv",
+    ]
