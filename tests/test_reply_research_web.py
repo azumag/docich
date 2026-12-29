@@ -11,6 +11,7 @@ import sys
 import tempfile
 import threading
 import time
+from urllib.parse import unquote_plus
 
 import pytest
 from docich import reply_research as r
@@ -672,3 +673,138 @@ def test_wikipedia_worker_prioritizes_citations_for_host_restricted_queries(monk
         "https://arxiv.org/abs/2601.00001",
         "https://en.wikipedia.org/wiki/ArXiv",
     ]
+
+
+def test_arxiv_query_transformation_removes_site_operator_and_generic_terms():
+    assert w.arxiv_search_query(
+        "site:arxiv.org/abs new preprint surprising result 2026"
+    ) == w.ARXIV_FALLBACK_QUERY
+    assert w.arxiv_search_query(
+        "site:arxiv.org/abs biology physics medicine surprising preprint 2026"
+    ) == "cat:q-bio.* OR cat:physics.*"
+    assert w.arxiv_search_query(
+        "site:arxiv.org/abs quantum materials surprising preprint 2026"
+    ) == "all:quantum OR cat:cond-mat.mtrl-sci"
+
+
+def _arxiv_response(entries, status=200):
+    items = "".join(
+        f"<entry><id>{identifier}</id><title>snippet text is ignored</title></entry>"
+        for identifier in entries
+    )
+    body = (
+        "<?xml version='1.0' encoding='UTF-8'?>"
+        "<feed xmlns='http://www.w3.org/2005/Atom'>" + items + "</feed>"
+    ).encode()
+    return FakeResponse(body, status=status, headers=[
+        ("Content-Type", "application/atom+xml;type=feed;charset=UTF-8"),
+        ("Content-Length", str(len(body))),
+    ])
+
+
+def test_arxiv_worker_returns_only_canonical_abs_pages_without_snippets(monkeypatch):
+    trace, _ = fake_network(monkeypatch, _arxiv_response([
+        "http://arxiv.org/abs/2612.12345v1",
+        "https://arxiv.org/pdf/2612.12345.pdf",
+        "https://arxiv.org/abs/2612.12346",
+        "https://example.com/abs/2612.12347",
+        "https://arxiv.org/abs/hep-ph/9901001",
+    ]))
+    result = w.arxiv_search_worker(
+        "site:arxiv.org/abs biology physics medicine surprising preprint 2026", 2
+    )
+    assert result == {"urls": [
+        "https://arxiv.org/abs/2612.12345v1",
+        "https://arxiv.org/abs/2612.12346",
+    ]}
+    assert ("tls_host", "export.arxiv.org") in trace
+    request = next(item[1] for item in trace if item[0] == "request")
+    target = unquote_plus(request.decode("ascii").split("?", 1)[1].split(" ", 1)[0])
+    assert "cat:q-bio.* OR cat:physics.*" in target
+    assert "site:arxiv.org" not in target
+    assert "sortBy=submittedDate" in target
+    assert all(word not in request.lower() for word in [b"authorization", b"cookie", b"x-api-key"])
+
+
+def test_arxiv_worker_uses_cross_category_fallback_for_generic_current_query(monkeypatch):
+    trace, _ = fake_network(monkeypatch, _arxiv_response([]))
+    assert w.arxiv_search_worker(
+        "site:arxiv.org/abs new preprint surprising result 2026", 2
+    ) == {"urls": []}
+    request = next(item[1] for item in trace if item[0] == "request")
+    target = unquote_plus(request.decode("ascii").split("?", 1)[1].split(" ", 1)[0])
+    assert w.ARXIV_FALLBACK_QUERY in target
+
+
+@pytest.mark.parametrize("status", [401, 403, 429])
+def test_arxiv_worker_classifies_keyless_provider_refusal_as_temporary(monkeypatch, status):
+    fake_network(monkeypatch, _arxiv_response([], status=status))
+    with pytest.raises(ValueError, match="search_rate_limited"):
+        w.arxiv_search_worker("site:arxiv.org/abs quantum research", 2)
+
+
+def test_search_chain_excludes_arxiv_without_research_opt_in(monkeypatch):
+    calls = []
+    def once(backend, query, timeout, *, env):
+        calls.append(backend)
+        return [], "search_rate_limited"
+    monkeypatch.setattr(w, "_search_backend_once", once)
+    result = w.search_public_chain("最新ニュース", 3, env={
+        w.SEARCH_BACKEND_CHAIN_ENV: "exa,arxiv",
+    }, allow_wikipedia=False, allow_arxiv=False)
+    assert result.status == "search_rate_limited"
+    assert result.attempted_backends == ("exa",)
+    assert calls == ["exa"]
+    assert w.parse_search_backend_chain(
+        {w.SEARCH_BACKEND_CHAIN_ENV: "arxiv"}, allow_arxiv=False
+    ) == ()
+    assert w.parse_search_backend_chain(
+        {w.SEARCH_BACKEND_CHAIN_ENV: "arxiv"}, allow_arxiv=True
+    ) == ("arxiv",)
+
+
+def test_search_chain_arxiv_fallback_has_backend_provenance(monkeypatch):
+    calls = []
+    def once(backend, query, timeout, *, env):
+        calls.append(backend)
+        if backend == "exa":
+            return [], "search_rate_limited"
+        return ["https://arxiv.org/abs/2612.12345"], "ok"
+    monkeypatch.setattr(w, "_search_backend_once", once)
+    result = w.search_public_chain("site:arxiv.org/abs quantum research", 3, env={
+        w.SEARCH_BACKEND_CHAIN_ENV: "exa,arxiv",
+    }, allow_arxiv=True)
+    assert result.status == "ok"
+    assert result.backend == "arxiv"
+    assert result.fallback_reason == "search_rate_limited"
+    assert result.attempted_backends == ("exa", "arxiv")
+    assert calls == ["exa", "arxiv"]
+
+
+def test_arxiv_child_uses_fixed_mode_and_credential_free_env(monkeypatch):
+    seen = fixture_process(monkeypatch, payload={"urls": []})
+    assert w.search_public_with_status(
+        "site:arxiv.org/abs quantum research", 3,
+        env={w.SEARCH_BACKEND_CHAIN_ENV: "arxiv"}, allow_arxiv=True,
+    ) == ([], "ok")
+    argv, kwargs = seen[0]
+    assert argv[4] == "--search-arxiv"
+    assert set(kwargs["env"]) == {"PATH", "LANG", "LC_ALL"}
+
+
+def test_arxiv_child_launch_observes_fixed_request_interval(monkeypatch):
+    seen = fixture_process(monkeypatch, payload={"urls": []})
+    monkeypatch.setattr(w, "ARXIV_MIN_REQUEST_INTERVAL", 0.05)
+    monkeypatch.setattr(w, "_ARXIV_LAST_REQUEST_AT", time.monotonic())
+    urls, status = w._search_backend_once("arxiv", "site:arxiv.org/abs quantum research", 2.0, env={})
+    assert (urls, status) == ([], "ok")
+    assert 1.9 < float(seen[0][0][-1]) < 2.0
+
+
+def test_arxiv_child_launch_fail_closed_when_interval_exceeds_budget(monkeypatch):
+    seen = fixture_process(monkeypatch, payload={"urls": []})
+    monkeypatch.setattr(w, "_ARXIV_LAST_REQUEST_AT", time.monotonic())
+    assert w._search_backend_once("arxiv", "site:arxiv.org/abs quantum research", 0.1, env={}) == (
+        [], "search_rate_limited"
+    )
+    assert seen == []

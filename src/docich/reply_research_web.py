@@ -31,14 +31,44 @@ import time
 from urllib.parse import quote, unquote, urlencode, urlsplit, urlunsplit
 import re
 import uuid
+import xml.etree.ElementTree as ElementTree
 
 MAX_BODY = 131072
 MAX_TEXT = 16384
 MAX_REPLY = 65536
 MAX_FETCHES = 4
 FETCH_TIMEOUT = 8.0
-SEARCH_BACKENDS = frozenset({"exa", "cloudflare", "wikipedia"})
+SEARCH_BACKENDS = frozenset({"exa", "cloudflare", "wikipedia", "arxiv"})
 CLOUDFLARE_SEARCH_PROVIDERS = frozenset({"ceramic", "exa", "linkup"})
+ARXIV_ABS_PATH_RE = re.compile(r"^/abs/\d{4}\.\d{4,5}(?:v\d+)?$", re.IGNORECASE)
+ARXIV_DISCIPLINE_CATEGORIES = {
+    "ai": "cat:cs.AI",
+    "biology": "cat:q-bio.*",
+    "chemistry": "cat:chem-ph",
+    "climate": "cat:physics.ao-ph",
+    "computer": "cat:cs.*",
+    "computing": "cat:cs.*",
+    "materials": "cat:cond-mat.mtrl-sci",
+    "math": "cat:math.*",
+    "mathematics": "cat:math.*",
+    "medicine": "cat:q-bio.*",
+    "neuroscience": "cat:q-bio.NC",
+    "physics": "cat:physics.*",
+    "robotics": "cat:cs.RO",
+}
+ARXIV_GENERIC_TERMS = frozenset({
+    "2024", "2025", "2026", "2027", "abs", "arxiv", "finding", "findings",
+    "latest", "method", "methods", "new", "novel", "paper", "papers",
+    "preprint", "preprints", "recent", "research", "result", "results",
+    "site", "study", "surprising", "unexpected",
+})
+ARXIV_FALLBACK_QUERY = "cat:cs.AI OR cat:q-bio.* OR cat:physics.*"
+# The arXiv API user manual asks clients to make at most one request every
+# three seconds. Search backends run as separate child processes, so the
+# parent enforces that fixed interval before launching each arXiv child.
+ARXIV_MIN_REQUEST_INTERVAL = 3.0
+_ARXIV_RATE_LOCK = threading.Lock()
+_ARXIV_LAST_REQUEST_AT = 0.0
 _CF_ACCOUNT_RE = re.compile(r"^[A-Fa-f0-9]{32}$")
 _CF_GATEWAY_ID_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 _CF_BYOK_ALIAS_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
@@ -468,6 +498,138 @@ def cloudflare_search_worker(
             return {"urls": urls[:8]}
 
 
+def arxiv_search_query(query: str) -> str:
+    """Translate general Web-search syntax into a bounded arXiv API query.
+
+    Live research-paper discovery queries use the search-engine operator
+    ``site:arxiv.org/abs``. That operator is meaningless to the arXiv API, and
+    the current query templates also contain broad novelty words rather than
+    topical terms. The transformation therefore keeps only ASCII topical terms,
+    maps known disciplines to arXiv categories, and otherwise ORs a small number
+    of terms. Queries with no topical term use a fixed cross-disciplinary
+    category set. This intentionally favors stable candidate acquisition:
+    relevance ranking and factual trust remain the later primary-source
+    adapter's responsibility.
+    """
+    if (not isinstance(query, str) or not 1 <= len(query) <= 256
+            or any(ord(c) < 32 or ord(c) == 127 for c in query)):
+        raise ValueError("query")
+    parts: list[str] = []
+    for raw_token in query.lower().split():
+        if raw_token.startswith("site:"):
+            continue
+        for term in re.findall(r"[a-z0-9]+", raw_token):
+            if (term in ARXIV_GENERIC_TERMS or term.isdigit()
+                    or not 2 <= len(term) <= 32):
+                continue
+            replacement = ARXIV_DISCIPLINE_CATEGORIES.get(term, f"all:{term}")
+            if replacement not in parts:
+                parts.append(replacement)
+    return " OR ".join(parts[:6]) if parts else ARXIV_FALLBACK_QUERY
+
+
+def arxiv_search_worker(query: str, timeout: float) -> dict:
+    """Fixed keyless arXiv API search returning canonical abs-page URLs only."""
+    search_query = arxiv_search_query(query)
+    if type(timeout) not in (int, float) or not 0 < timeout <= FETCH_TIMEOUT:
+        raise ValueError("url")
+
+    host = "export.arxiv.org"
+    params = {
+        "search_query": search_query,
+        "start": "0",
+        "max_results": "8",
+        "sortBy": "submittedDate",
+        "sortOrder": "descending",
+    }
+    target = "/api/query?" + urlencode(params)
+    deadline = time.monotonic() + timeout
+    answers = socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
+    if not 1 <= len(answers) <= 64:
+        raise ValueError("dns")
+    for family, kind, proto, _, address in answers:
+        ip = ipaddress.ip_address(address[0])
+        if (family not in {socket.AF_INET, socket.AF_INET6} or kind != socket.SOCK_STREAM
+                or not public_address(ip) or address[1] != 443
+                or (family == socket.AF_INET6 and (len(address) != 4 or address[3] != 0))):
+            raise ValueError("nonpublic_dns")
+    context = ssl.create_default_context()
+    context.check_hostname = True
+    context.verify_mode = ssl.CERT_REQUIRED
+    http.client._MAXLINE = 4096
+    http.client._MAXHEADERS = 32
+    with _connect_validated(answers, deadline) as raw:
+        with context.wrap_socket(raw, server_hostname=host) as conn:
+            conn.settimeout(_remaining(deadline))
+            conn.sendall((
+                f"GET {target} HTTP/1.1\r\nHost: {host}\r\n"
+                "User-Agent: docich-public-evidence/1.0 (https://github.com/azumag/docich)\r\n"
+                "Accept: application/atom+xml, application/xml, text/xml\r\n"
+                "Accept-Encoding: identity\r\nConnection: close\r\n\r\n"
+            ).encode("ascii"))
+            response = http.client.HTTPResponse(conn)
+            response.begin()
+            # arXiv is keyless, so 401/403 cannot indicate a correctable local
+            # credential problem. Treat provider refusal as a temporary
+            # acquisition failure, allowing the explicit chain to continue.
+            if response.status in {401, 403, 429}:
+                raise ValueError("search_rate_limited")
+            if response.status != 200:
+                raise ValueError("http_status")
+            if response.getheader("Content-Encoding", "identity").lower() != "identity":
+                raise ValueError("encoding")
+            types = response.headers.get_all("Content-Type", [])
+            lengths = response.headers.get_all("Content-Length", [])
+            transfers = response.headers.get_all("Transfer-Encoding", [])
+            if (len(types) != 1 or len(lengths) > 1 or len(transfers) > 1
+                    or (lengths and transfers)
+                    or (transfers and transfers[0].lower() != "chunked")):
+                raise ValueError("headers")
+            media = types[0].split(";", 1)[0].strip().lower()
+            if media not in {"application/atom+xml", "application/xml", "text/xml"}:
+                raise ValueError("mime")
+            if lengths and (not lengths[0].isascii() or not lengths[0].isdigit()
+                            or int(lengths[0]) > MAX_BODY):
+                raise ValueError("body_limit")
+            chunks, total = [], 0
+            while True:
+                conn.settimeout(_remaining(deadline))
+                chunk = response.read1(min(8192, MAX_BODY + 1 - total))
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                total += len(chunk)
+                if total > MAX_BODY:
+                    raise ValueError("body_limit")
+            raw_body = b"".join(chunks)
+            if lengths and len(raw_body) != int(lengths[0]):
+                raise ValueError("incomplete_body")
+            try:
+                root = ElementTree.fromstring(raw_body.decode("utf-8"))
+            except (UnicodeDecodeError, ElementTree.ParseError):
+                raise ValueError("search_unavailable") from None
+            namespace = "{http://www.w3.org/2005/Atom}"
+            if root.tag != namespace + "feed":
+                raise ValueError("search_unavailable")
+            urls: list[str] = []
+            for entry in root.findall(namespace + "entry")[:8]:
+                identifier = entry.findtext(namespace + "id")
+                if not isinstance(identifier, str):
+                    continue
+                value = identifier.strip()
+                if value.startswith("http://arxiv.org/"):
+                    value = "https://arxiv.org/" + value[len("http://arxiv.org/"):]
+                candidate = canonical_url(value)
+                if not candidate:
+                    continue
+                parsed = urlsplit(candidate)
+                if ((parsed.hostname or "").lower() == "arxiv.org"
+                        and ARXIV_ABS_PATH_RE.fullmatch(parsed.path)
+                        and candidate not in urls):
+                    urls.append(candidate)
+            return {"urls": urls[:8]}
+
+
 def wikipedia_search_worker(query: str, timeout: float) -> dict:
     """Fixed keyless Wikipedia search plus citation-link expansion.
 
@@ -779,15 +941,18 @@ class WebBroker:
                 emit(self._diagnostic, {'stage': 'web_fetch', 'web_reason': reason})
 
 
-def parse_search_backend_chain(env, *, allow_wikipedia: bool = False) -> tuple[str, ...]:
+def parse_search_backend_chain(env, *, allow_wikipedia: bool = False,
+                               allow_arxiv: bool = False) -> tuple[str, ...]:
     """Parse the explicit backend chain; empty means invalid configuration.
 
     The singular legacy setting remains the default single-backend path. The
     plural chain is authoritative when set, preserving operator-visible order.
     Wikipedia is additionally caller-gated because encyclopedia material is
     appropriate only for static educational topics, never news-shaped input.
+    arXiv is separately caller-gated because scholarly discovery is appropriate
+    only for consumers that enforce the research primary-source contract.
     """
-    if type(allow_wikipedia) is not bool:
+    if type(allow_wikipedia) is not bool or type(allow_arxiv) is not bool:
         return ()
     chain_value = env.get(SEARCH_BACKEND_CHAIN_ENV)
     if isinstance(chain_value, str) and chain_value.strip():
@@ -808,10 +973,13 @@ def parse_search_backend_chain(env, *, allow_wikipedia: bool = False) -> tuple[s
         backends.append(backend)
     if not allow_wikipedia:
         backends = [backend for backend in backends if backend != "wikipedia"]
+    if not allow_arxiv:
+        backends = [backend for backend in backends if backend != "arxiv"]
     return tuple(backends)
 
 
 def _search_backend_once(backend: str, query, timeout, *, env) -> tuple[list[str], str]:
+    global _ARXIV_LAST_REQUEST_AT
     child_env = {'PATH': os.defpath, 'LANG': 'C.UTF-8', 'LC_ALL': 'C.UTF-8'}
     mode = '--search'
     if backend == "exa":
@@ -845,8 +1013,21 @@ def _search_backend_once(backend: str, query, timeout, *, env) -> tuple[list[str
             child_env['DOCICH_REPLY_WEB_SEARCH_CLOUDFLARE_BYOK_ALIAS'] = byok
     elif backend == "wikipedia":
         mode = '--search-wikipedia'
+    elif backend == "arxiv":
+        mode = '--search-arxiv'
     else:
         return [], "invalid_config"
+
+    if backend == "arxiv":
+        started_at = time.monotonic()
+        with _ARXIV_RATE_LOCK:
+            wait = ARXIV_MIN_REQUEST_INTERVAL - (time.monotonic() - _ARXIV_LAST_REQUEST_AT)
+            if wait > 0:
+                if time.monotonic() - started_at + wait >= timeout:
+                    return [], "search_rate_limited"
+                time.sleep(wait)
+            _ARXIV_LAST_REQUEST_AT = time.monotonic()
+        timeout = max(0.001, timeout - (time.monotonic() - started_at))
 
     proc = None
     try:
@@ -876,7 +1057,8 @@ def _search_backend_once(backend: str, query, timeout, *, env) -> tuple[list[str
             proc.communicate()
 
 
-def search_public_chain(query, timeout, *, env=None, allow_wikipedia: bool = False) -> SearchResult:
+def search_public_chain(query, timeout, *, env=None, allow_wikipedia: bool = False,
+                        allow_arxiv: bool = False) -> SearchResult:
     """Search through an explicit backend chain with bounded provenance.
 
     Fallback is never implicit: without ``DOCICH_REPLY_WEB_SEARCH_BACKENDS``
@@ -893,7 +1075,9 @@ def search_public_chain(query, timeout, *, env=None, allow_wikipedia: bool = Fal
     effective = os.environ if env is None else env
     if not hasattr(effective, "get"):
         return SearchResult((), "invalid_config")
-    backends = parse_search_backend_chain(effective, allow_wikipedia=allow_wikipedia)
+    backends = parse_search_backend_chain(
+        effective, allow_wikipedia=allow_wikipedia, allow_arxiv=allow_arxiv
+    )
     if not backends:
         return SearchResult((), "invalid_config")
 
@@ -921,7 +1105,8 @@ def search_public_chain(query, timeout, *, env=None, allow_wikipedia: bool = Fal
     return SearchResult((), last_temporary or "transport_failure", backends[-1], "", tuple(attempted))
 
 
-def search_public_with_status(query, timeout, *, env=None, allow_wikipedia: bool = False):
+def search_public_with_status(query, timeout, *, env=None, allow_wikipedia: bool = False,
+                              allow_arxiv: bool = False):
     """Search public candidates and report only a fixed operational status.
 
     ``ok`` means the search transport completed, including when it completed
@@ -929,7 +1114,8 @@ def search_public_with_status(query, timeout, *, env=None, allow_wikipedia: bool
     detail is returned in the status.
     """
     result = search_public_chain(
-        query, timeout, env=env, allow_wikipedia=allow_wikipedia
+        query, timeout, env=env, allow_wikipedia=allow_wikipedia,
+        allow_arxiv=allow_arxiv,
     )
     return list(result.urls), result.status
 
@@ -950,6 +1136,8 @@ def main():
             )
         elif len(sys.argv) == 4 and sys.argv[1] == '--search-wikipedia':
             value = wikipedia_search_worker(sys.argv[2], float(sys.argv[3]))
+        elif len(sys.argv) == 4 and sys.argv[1] == '--search-arxiv':
+            value = arxiv_search_worker(sys.argv[2], float(sys.argv[3]))
         elif len(sys.argv) == 4 and sys.argv[1] == '--search-cloudflare':
             value = cloudflare_search_worker(
                 sys.argv[2], float(sys.argv[3]),

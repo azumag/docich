@@ -190,8 +190,11 @@ def discover_candidates(
                     # Research-paper themes are static scholarly topics. The
                     # Wikipedia backend is used only as discovery: article URLs
                     # themselves are rejected below, while cited primary-source
-                    # links can still satisfy the primary-host contract.
+                    # links can still satisfy the primary-host contract. arXiv
+                    # is the keyless scholarly backend; it returns only abs
+                    # pages, which the primary verifier independently fetches.
                     allow_wikipedia=True,
+                    allow_arxiv=True,
                 )
                 found, search_status = list(search_result.urls), search_result.status
                 for backend in search_result.attempted_backends:

@@ -42,15 +42,20 @@ A failed search or fetch never escalates to OpenCode, runtime access, code
 access or an unbounded model call. It also never implicitly falls back to
 another search backend. The only backend fallback is an operator-configured
 `DOCICH_REPLY_WEB_SEARCH_BACKENDS` comma-separated chain (for example
-`exa,wikipedia`), tried in order only after `transport_failure` or
+`exa,arxiv,wikipedia`), tried in order only after `transport_failure` or
 `search_rate_limited`; authentication, input and configuration errors stop the
 chain fail-closed. When the chain variable is unset, the legacy single
 `DOCICH_REPLY_WEB_SEARCH_BACKEND` behavior is unchanged. `wikipedia` is a
 keyless encyclopedia/citation-discovery backend and is additionally caller
 gated: news-shaped consumers do not opt in, while static educational topics
-may. Search-chain backend and fallback enums are internal operational
-provenance only; they are not placed in generation prompts or broadcast
-records.
+may. `arxiv` is a keyless scholarly backend and is separately caller gated:
+only consumers that enforce the research primary-source contract may opt in.
+It translates broad Web-search queries into bounded arXiv API queries and
+returns canonical `/abs/` candidate URLs only. The parent enforces the arXiv
+API's one-request-per-three-second guideline within the backend process and
+spends any required wait inside the caller's existing timeout budget.
+Search-chain backend and fallback enums are internal operational provenance
+only; they are not placed in generation prompts or broadcast records.
 
 ## Evidence contract
 
