@@ -5,8 +5,9 @@
 // this boundary.  The helper is intentionally small because browser-game
 // control itself remains on the normal X11 input path.
 
-const [portText, expectedUrl, fitGameCanvasText] = process.argv.slice(2);
+const [portText, expectedUrl, fitGameCanvasText, preventGameKeyScrollText] = process.argv.slice(2);
 const fitGameCanvas = fitGameCanvasText === "1";
+const preventGameKeyScroll = preventGameKeyScrollText === "1";
 const port = Number(portText);
 if (!Number.isInteger(port) || port < 1 || port > 65535 || !expectedUrl) {
   process.exit(2);
@@ -14,6 +15,7 @@ if (!Number.isInteger(port) || port < 1 || port > 65535 || !expectedUrl) {
 
 const expression = `(() => {
   const FIT_GAME_CANVAS = ${fitGameCanvas ? "true" : "false"};
+  const PREVENT_GAME_KEY_SCROLL = ${preventGameKeyScroll ? "true" : "false"};
   const gameControlCodes = new Set([
     "Space",
     "ArrowUp",
@@ -25,7 +27,7 @@ const expression = `(() => {
     target instanceof HTMLElement
     && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))
   );
-  if (!window.__docichGameKeyScrollGuard) {
+  if (PREVENT_GAME_KEY_SCROLL && !window.__docichGameKeyScrollGuard) {
     window.addEventListener("keydown", (event) => {
       if (!isEditingTarget(event.target) && gameControlCodes.has(event.code)) {
         event.preventDefault();
@@ -33,7 +35,7 @@ const expression = `(() => {
     }, { capture: true });
     window.__docichGameKeyScrollGuard = true;
   }
-  if ("scrollRestoration" in history) {
+  if (PREVENT_GAME_KEY_SCROLL && "scrollRestoration" in history) {
     history.scrollRestoration = "manual";
   }
   window.addEventListener("load", () => window.scrollTo(0, 0), { once: true });

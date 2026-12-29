@@ -636,6 +636,7 @@ class BrowserCoordinatorAdapter:
                     str(self._debug_port()),
                     expected_url,
                     "1" if raw.get("fit_game_canvas", False) is True else "0",
+                    "1" if raw.get("prevent_game_key_scroll", False) is True else "0",
                 ],
                 timeout=timeout,
             )
