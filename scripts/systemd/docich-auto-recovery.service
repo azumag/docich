@@ -5,6 +5,9 @@ After=network.target
 [Service]
 Type=oneshot
 Environment=DOCICH_NEW_CORNER_ENABLED=1
+# reviewed explicit chain: configured primary, then consumer-gated keyless arxiv/wikipedia.
+# Unset/unknown backends still fail closed; no implicit provider fallback exists.
+Environment=DOCICH_REPLY_WEB_SEARCH_BACKENDS=primary,arxiv,wikipedia
 WorkingDirectory=__DOCICH_ROOT__
 ExecStart=__DOCICH_ROOT__/bin/docich-auto-recovery --config __DOCICH_ROOT__/config/docich.soren-live.toml
 TimeoutStartSec=3000

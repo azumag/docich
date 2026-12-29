@@ -26,6 +26,9 @@ EXPECTED = f"[Service]\n{ENV_LINE}\n"
 ROTATION_DROP_IN = "55-docich-rotation-env.conf"
 GATE_LINE = "Environment=DOCICH_NEW_CORNER_ENABLED=1"
 ROTATION_EXPECTED = f"[Service]\n{GATE_LINE}\n"
+CHAIN_DROP_IN = "56-docich-web-search-chain.conf"
+CHAIN_LINE = "Environment=DOCICH_REPLY_WEB_SEARCH_BACKENDS=primary,arxiv,wikipedia"
+CHAIN_EXPECTED = f"[Service]\n{CHAIN_LINE}\n"
 
 SYSTEMCTL = r"""#!/usr/bin/env bash
 set -eu
@@ -40,6 +43,8 @@ case "$2" in
         "$UNIT_DIR/docich-paper-corner.service.d/50-docich-paper-ai.conf"
       grep -Fxq 'Environment=DOCICH_NEW_CORNER_ENABLED=1' \
         "$UNIT_DIR/docich-paper-corner.service.d/55-docich-rotation-env.conf"
+      grep -Fxq 'Environment=DOCICH_REPLY_WEB_SEARCH_BACKENDS=primary,arxiv,wikipedia' \
+        "$UNIT_DIR/docich-paper-corner.service.d/56-docich-web-search-chain.conf"
     fi
     [[ "${FAIL_RELOAD:-0}" != 1 ]]
     ;;
@@ -99,6 +104,10 @@ class PaperCornerEnvironmentTests(unittest.TestCase):
     def rotation_drop_in(self):
         return self.units / f"{SERVICE}.d" / ROTATION_DROP_IN
 
+    @property
+    def chain_drop_in(self):
+        return self.units / f"{SERVICE}.d" / CHAIN_DROP_IN
+
     def installed_service(self):
         # Deliberately not the current template: preserve hand-installed
         # WorkingDirectory/ExecStart and other settings rather than replacing it.
@@ -133,6 +142,7 @@ class PaperCornerEnvironmentTests(unittest.TestCase):
             self.assertNotIn(verb, calls)
         self.assertFalse(list(self.units.rglob(".paper-ai.*")))
         self.assertFalse(list(self.units.rglob(".paper-rotation-env.*")))
+        self.assertFalse(list(self.units.rglob(".paper-search-chain.*")))
 
     def assert_reconciled(self):
         self.installed_service()
@@ -143,6 +153,8 @@ class PaperCornerEnvironmentTests(unittest.TestCase):
         self.assertEqual(stat.S_IMODE(self.drop_in.stat().st_mode), 0o644)
         self.assertEqual(self.rotation_drop_in.read_text(encoding="utf-8"), ROTATION_EXPECTED)
         self.assertEqual(stat.S_IMODE(self.rotation_drop_in.stat().st_mode), 0o644)
+        self.assertEqual(self.chain_drop_in.read_text(encoding="utf-8"), CHAIN_EXPECTED)
+        self.assertEqual(stat.S_IMODE(self.chain_drop_in.stat().st_mode), 0o644)
         self.assertEqual(self.service.read_bytes(), original)
         self.assertIn("--user daemon-reload", self.log.read_text(encoding="utf-8"))
         self.assert_preserved(result)
@@ -171,7 +183,10 @@ class PaperCornerEnvironmentTests(unittest.TestCase):
 
     def test_repeat_deploy_keeps_identical_drop_in_inode_and_mtime(self):
         self.assert_reconciled()
-        originals = {path: path.stat() for path in (self.drop_in, self.rotation_drop_in)}
+        originals = {
+            path: path.stat()
+            for path in (self.drop_in, self.rotation_drop_in, self.chain_drop_in)
+        }
         result = self.run_hook()
         self.assertEqual(result.returncode, 0, result.stderr)
         for path, original in originals.items():
@@ -367,6 +382,32 @@ class PaperCornerEnvironmentTests(unittest.TestCase):
         self.assertFalse(self.drop_in.exists())
         self.assertEqual(self.log.read_text(), "")
 
+    def test_conflicting_chain_drop_in_is_not_overwritten(self):
+        self.installed_service()
+        self.chain_drop_in.parent.mkdir()
+        self.chain_drop_in.write_text("[Service]\nEnvironment=LOCAL=1\n", encoding="utf-8")
+        original = self.chain_drop_in.read_bytes()
+        result = self.run_hook()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("unexpected", result.stderr)
+        self.assertEqual(self.chain_drop_in.read_bytes(), original)
+        self.assertEqual(self.log.read_text(), "")
+        self.assert_preserved(result)
+
+    def test_symlinked_chain_drop_in_is_not_followed(self):
+        self.installed_service()
+        self.chain_drop_in.parent.mkdir()
+        target = self.base / "external-chain.conf"
+        target.write_text("do-not-change\n", encoding="utf-8")
+        self.chain_drop_in.symlink_to(target)
+        result = self.run_hook()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(target.read_text(), "do-not-change\n")
+        self.assertEqual(os.readlink(self.chain_drop_in), str(target))
+        self.assertFalse(self.drop_in.exists())
+        self.assertFalse(self.rotation_drop_in.exists())
+        self.assertEqual(self.log.read_text(), "")
+
     def test_every_unit_that_runs_the_rotation_tick_carries_the_same_new_corner_gate(self):
         # docich-corner-rotation.service and docich-paper-corner.service both run
         # CornerRotationManager.tick(); the per-minute lock winner dispatches the
@@ -383,10 +424,16 @@ class PaperCornerEnvironmentTests(unittest.TestCase):
                    for line in exec_lines):
                 tick_units.append(path.name)
                 self.assertEqual(text.splitlines().count(GATE_LINE), 1, path.name)
+                self.assertEqual(text.splitlines().count(CHAIN_LINE), 1, path.name)
         self.assertIn("docich-corner-rotation.service", tick_units)
         self.assertIn(SERVICE, tick_units)
-        # The drop-in installed on older hand-placed units is the same line.
+        # The drop-ins installed on older hand-placed units use the same lines.
         self.assertIn(GATE_LINE, ROTATION_EXPECTED.splitlines())
+        self.assertIn(CHAIN_LINE, CHAIN_EXPECTED.splitlines())
+        for path in sorted(systemd.glob("docich-*.service")):
+            text = path.read_text(encoding="utf-8")
+            if GATE_LINE in text:
+                self.assertIn(CHAIN_LINE, text, path.name)
 
     @unittest.skipUnless(shutil.which("systemd-analyze"), "systemd-analyze is unavailable")
     def test_systemd_accepts_the_service_and_generated_drop_in(self):

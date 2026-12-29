@@ -55,7 +55,11 @@ returns canonical `/abs/` candidate URLs only. The parent enforces the arXiv
 API's one-request-per-three-second guideline within the backend process and
 spends any required wait inside the caller's existing timeout budget.
 Search-chain backend and fallback enums are internal operational provenance
-only; they are not placed in generation prompts or broadcast records.
+only; they are not placed in generation prompts or broadcast records. The
+configuration-only token `primary` may appear as the first chain item and
+resolves to `DOCICH_REPLY_WEB_SEARCH_BACKEND` (or `exa` when unset), so a
+reviewed unit template can append fixed keyless fallbacks without demoting an
+operator-selected primary backend.
 
 ## Evidence contract
 

@@ -84,16 +84,18 @@ place_managed_paper_dropin() {
 # wins the per-minute lock dispatches the corner, so both processes must see the
 # same gate environment. Without DOCICH_NEW_CORNER_ENABLED a dedicated-timer
 # tick treats kenbun as ineligible and silently drops it from the frozen round.
-# Add only the optional capability-file setting and that gate; do not replace
-# the hand-placed service, install/enable a second timer, unmask it, or restart
-# an in-flight tick. The existing daemon-reload below loads these drop-ins for
-# the next invocation. The two files are separate so the first one's content
-# check stays valid on installations that already carry it.
+# Add only the optional capability-file setting, that gate, and the reviewed
+# web-search chain; do not replace the hand-placed service, install/enable a
+# second timer, unmask it, or restart an in-flight tick. The existing
+# daemon-reload below loads these drop-ins for the next invocation. The files
+# are separate so each content check stays valid on installations that already
+# carry an earlier managed drop-in.
 reconcile_paper_corner_environment() {
   local service="$unit_dir/docich-paper-corner.service"
-  local dropin_dir="${service}.d" dest rotation_dest
+  local dropin_dir="${service}.d" dest rotation_dest chain_dest
   dest="$dropin_dir/50-docich-paper-ai.conf"
   rotation_dest="$dropin_dir/55-docich-rotation-env.conf"
+  chain_dest="$dropin_dir/56-docich-web-search-chain.conf"
 
   if [[ -L "$service" ]]; then
     [[ "$(readlink "$service")" == "/dev/null" ]] && return 0
@@ -101,7 +103,7 @@ reconcile_paper_corner_environment() {
   fi
   [[ -e "$service" ]] || return 0
   [[ -f "$service" ]] || fail "dedicated PAPER service is not a regular file" 42
-  [[ ! -L "$dropin_dir" && ! -L "$dest" && ! -L "$rotation_dest" ]] || \
+  [[ ! -L "$dropin_dir" && ! -L "$dest" && ! -L "$rotation_dest" && ! -L "$chain_dest" ]] || \
     fail "unexpected PAPER drop-in symlink; refusing to reconcile" 42
   [[ ! -e "$dropin_dir" || -d "$dropin_dir" ]] || \
     fail "PAPER drop-in directory is not a directory" 42
@@ -109,12 +111,16 @@ reconcile_paper_corner_environment() {
     fail "PAPER drop-in is not a regular file" 42
   [[ ! -e "$rotation_dest" || -f "$rotation_dest" ]] || \
     fail "PAPER drop-in is not a regular file" 42
+  [[ ! -e "$chain_dest" || -f "$chain_dest" ]] || \
+    fail "PAPER drop-in is not a regular file" 42
 
   mkdir -p "$dropin_dir"
   place_managed_paper_dropin "$dropin_dir" "$dest" paper-ai \
     '[Service]' 'EnvironmentFile=-%h/.config/docich/paper-ai.env'
   place_managed_paper_dropin "$dropin_dir" "$rotation_dest" paper-rotation-env \
     '[Service]' 'Environment=DOCICH_NEW_CORNER_ENABLED=1'
+  place_managed_paper_dropin "$dropin_dir" "$chain_dest" paper-search-chain \
+    '[Service]' 'Environment=DOCICH_REPLY_WEB_SEARCH_BACKENDS=primary,arxiv,wikipedia'
 }
 
 verify_timer_enabled_active() {

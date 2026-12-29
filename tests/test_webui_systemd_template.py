@@ -23,6 +23,10 @@ class WebuiSystemdTemplateTests(unittest.TestCase):
 
     def test_template_opens_only_the_reviewed_newcorner_manual_gate(self):
         self.assertIn("Environment=DOCICH_NEW_CORNER_ENABLED=1", self.text)
+        self.assertIn(
+            "Environment=DOCICH_REPLY_WEB_SEARCH_BACKENDS=primary,arxiv,wikipedia",
+            self.text,
+        )
         self.assertNotIn("Environment=DOCICH_ALLOW_REAL_AI=1", self.text)
 
     def test_env_file_line_is_optional_and_inside_service_section(self):
