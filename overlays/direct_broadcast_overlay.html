@@ -3624,8 +3624,10 @@ html[data-soren-pip="1"] .ops-dashboard.micro .dash-kpi-value { font-size: 12px;
     });
   }
   // JST has no daylight saving, so a fixed offset is right on any host timezone.
+  // SYSTEM HEALTH is a narrow sidebar, so keep the date compact while making
+  // day rollovers visible next to the clock.
   function jstClock(ms) {
-    return `${new Date(ms + 9 * 3600 * 1000).toISOString().slice(11, 19)} JST`;
+    return `${new Date(ms + 9 * 3600 * 1000).toISOString().slice(5, 19).replace('T', ' ')} JST`;
   }
   /* ops-summary-pure:end */
   function selectedSummaryLines() {
