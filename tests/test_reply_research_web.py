@@ -1,5 +1,6 @@
 """Synthetic DNS/TLS/HTTP and local fixture children; no external/API calls."""
 import base64
+import importlib.util
 from email.message import Message
 import hashlib
 import json
@@ -816,6 +817,22 @@ def test_search_chain_arxiv_fallback_has_backend_provenance(monkeypatch):
     assert calls == ["exa", "arxiv"]
 
 
+def test_prepare_search_backend_allowlists_stay_in_sync():
+    from docich.adapters import new_corner_program
+    from ops.vm_actions import corner_health
+
+    root = Path(__file__).resolve().parents[1]
+    spec = importlib.util.spec_from_file_location(
+        "collect_diagnostics", root / "ops" / "vm_actions" / "collect_diagnostics.py"
+    )
+    collector = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(collector)
+
+    assert new_corner_program.PREPARE_SEARCH_BACKENDS == w.SEARCH_BACKENDS
+    assert collector.NEW_CORNER_PREPARE_SEARCH_BACKENDS == w.SEARCH_BACKENDS
+    assert corner_health.NEW_CORNER_PREPARE_SEARCH_BACKENDS == w.SEARCH_BACKENDS
+
+
 def test_arxiv_child_uses_fixed_mode_and_credential_free_env(monkeypatch):
     seen = fixture_process(monkeypatch, payload={"urls": []})
     assert w.search_public_with_status(
@@ -843,3 +860,16 @@ def test_arxiv_child_launch_fail_closed_when_interval_exceeds_budget(monkeypatch
         [], "search_rate_limited"
     )
     assert seen == []
+
+
+
+def test_arxiv_child_launch_fail_fast_when_rate_wait_leaves_no_start_budget(monkeypatch):
+    seen = fixture_process(monkeypatch, payload={"urls": []})
+    monkeypatch.setattr(w, "ARXIV_MIN_REQUEST_INTERVAL", 0.26)
+    last_request = time.monotonic()
+    monkeypatch.setattr(w, "_ARXIV_LAST_REQUEST_AT", last_request)
+    assert w._search_backend_once("arxiv", "site:arxiv.org/abs quantum research", 0.3, env={}) == (
+        [], "search_rate_limited"
+    )
+    assert seen == []
+    assert w._ARXIV_LAST_REQUEST_AT == last_request

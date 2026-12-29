@@ -67,6 +67,11 @@ ARXIV_FALLBACK_QUERY = "cat:cs.AI OR cat:q-bio.* OR cat:physics.*"
 # three seconds. Search backends run as separate child processes, so the
 # parent enforces that fixed interval before launching each arXiv child.
 ARXIV_MIN_REQUEST_INTERVAL = 3.0
+# A Python child plus one HTTPS round trip cannot usefully complete in only
+# a few milliseconds.  Below this floor the rate-limit wait has consumed the
+# caller's real budget, so fail fast as rate-limited instead of converting the
+# same condition into a misleading subprocess transport failure.
+ARXIV_MIN_CHILD_LAUNCH_TIMEOUT_S = 0.25
 _ARXIV_RATE_LOCK = threading.Lock()
 _ARXIV_LAST_REQUEST_AT = 0.0
 _CF_ACCOUNT_RE = re.compile(r"^[A-Fa-f0-9]{32}$")
@@ -1047,8 +1052,12 @@ def _search_backend_once(backend: str, query, timeout, *, env) -> tuple[list[str
                 if time.monotonic() - started_at + wait >= timeout:
                     return [], "search_rate_limited"
                 time.sleep(wait)
+            timeout -= time.monotonic() - started_at
+            if timeout < ARXIV_MIN_CHILD_LAUNCH_TIMEOUT_S:
+                # No arXiv request was made, so this fail-fast path must not
+                # consume the provider-rate slot needed by a later viable call.
+                return [], "search_rate_limited"
             _ARXIV_LAST_REQUEST_AT = time.monotonic()
-        timeout = max(0.001, timeout - (time.monotonic() - started_at))
 
     proc = None
     try:

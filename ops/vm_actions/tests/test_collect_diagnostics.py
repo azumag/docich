@@ -2557,15 +2557,15 @@ def test_new_corner_prepare_projects_fixed_search_backend_provenance(tmp_path):
         'status':'ok',
         'stage':'production',
         'recorded_at':now-120,
-        'search_backends':['wikipedia','DO-NOT-PUBLISH'],
+        'search_backends':['arxiv','wikipedia','DO-NOT-PUBLISH'],
         'search_fallback_reasons':['search_rate_limited','free-text'],
-        'search_attempted_backends':['exa','wikipedia','wikipedia'],
+        'search_attempted_backends':['exa','arxiv','wikipedia','wikipedia'],
     }),encoding='utf-8')
 
     entry=module._collect_new_corner_prepare(state_dir,now)
-    assert entry['search_backends']==['wikipedia']
+    assert entry['search_backends']==['arxiv','wikipedia']
     assert entry['search_fallback_reasons']==['search_rate_limited']
-    assert entry['search_attempted_backends']==['exa','wikipedia']
+    assert entry['search_attempted_backends']==['exa','arxiv','wikipedia']
     assert 'DO-NOT-PUBLISH' not in json.dumps(entry)
     assert 'free-text' not in json.dumps(entry)
 

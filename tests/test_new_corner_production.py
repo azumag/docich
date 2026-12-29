@@ -1734,6 +1734,28 @@ def test_program_adapter_scopes_real_ai_consent_to_newcorner_preflight(tmp_path,
     assert "DOCICH_ALLOW_REAL_AI" not in os.environ
 
 
+def test_program_adapter_preserves_arxiv_search_provenance_in_prepare_evidence(tmp_path, monkeypatch):
+    from docich.adapters import new_corner_program
+    from docich.new_corner_production import ProductionResult
+
+    monkeypatch.setenv(ENABLE_ENV, "1")
+    monkeypatch.setenv("DOCICH_ALLOW_REAL_AI", "1")
+    monkeypatch.setattr(
+        new_corner_program, "produce_record",
+        lambda *a, **k: ProductionResult(
+            "ok", record=_produced_record(),
+            search_backends=("arxiv",),
+            search_attempted_backends=("exa", "arxiv"),
+        ),
+    )
+    adapter = _program_adapter(tmp_path, generation=1)
+    assert adapter.build_session_payload()["corner"] == CORNER_ID
+    evidence = json.loads((tmp_path / "run" / PREPARE_STATE_FILENAME).read_text(encoding="utf-8"))
+    entry = evidence["entries"][VIEW_NAME]
+    assert entry["search_backends"] == ["arxiv"]
+    assert entry["search_attempted_backends"] == ["exa", "arxiv"]
+
+
 def test_program_adapter_preserves_an_explicit_real_ai_denial(tmp_path, monkeypatch):
     from docich.adapters import new_corner_program
 

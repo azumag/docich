@@ -630,21 +630,21 @@ class AssessTests(unittest.TestCase):
                     "reason": "search_rate_limited",
                     "game": "research-paper-view",
                     "age_sec": 870,
-                    "search_backends": ["wikipedia", "DO-NOT-PUBLISH"],
+                    "search_backends": ["arxiv", "wikipedia", "DO-NOT-PUBLISH"],
                     "search_fallback_reasons": ["search_rate_limited", "free-text"],
-                    "search_attempted_backends": ["exa", "wikipedia"],
+                    "search_attempted_backends": ["exa", "arxiv", "wikipedia"],
                 },
             },
         )
         assessment = health.assess(document)
         row = assessment["abnormal"][0]
-        self.assertEqual(row["prepare_search_backends"], ["wikipedia"])
+        self.assertEqual(row["prepare_search_backends"], ["arxiv", "wikipedia"])
         self.assertEqual(row["prepare_search_fallback_reasons"], ["search_rate_limited"])
-        self.assertEqual(row["prepare_search_attempted_backends"], ["exa", "wikipedia"])
+        self.assertEqual(row["prepare_search_attempted_backends"], ["exa", "arxiv", "wikipedia"])
         body = health.render_abnormal_body(assessment, repo="azumag/docich")
-        self.assertIn("search_backends: `wikipedia`", body)
+        self.assertIn("search_backends: `arxiv,wikipedia`", body)
         self.assertIn("search_fallback_reasons: `search_rate_limited`", body)
-        self.assertIn("search_attempted_backends: `exa,wikipedia`", body)
+        self.assertIn("search_attempted_backends: `exa,arxiv,wikipedia`", body)
         self.assertNotIn("DO-NOT-PUBLISH", body)
         self.assertNotIn("free-text", body)
 
