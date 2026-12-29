@@ -3627,7 +3627,7 @@ html[data-soren-pip="1"] .ops-dashboard.micro .dash-kpi-value { font-size: 12px;
   // SYSTEM HEALTH is a narrow sidebar, so keep the date compact while making
   // day rollovers visible next to the clock.
   function jstClock(ms) {
-    return `${new Date(ms + 9 * 3600 * 1000).toISOString().slice(5, 19).replace('T', ' ')} JST`;
+    return `${new Date(ms + 9 * 3600 * 1000).toISOString().slice(5, 19).replace('-', '/').replace('T', ' ')} JST`;
   }
   /* ops-summary-pure:end */
   function selectedSummaryLines() {

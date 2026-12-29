@@ -55,8 +55,8 @@ test('missing and malformed rows are ignored without throwing', () => {
 
 test('the SYSTEM HEALTH clock shows JST whatever the host timezone', () => {
   const {jstClock} = loadPureBlock();
-  assert.equal(jstClock(Date.UTC(2026, 11, 22, 6, 7, 12)), '12-22 15:07:12 JST');
-  assert.equal(jstClock(Date.UTC(2026, 11, 22, 15, 0, 5)), '12-23 00:00:05 JST');
+  assert.equal(jstClock(Date.UTC(2026, 11, 22, 6, 7, 12)), '12/22 15:07:12 JST');
+  assert.equal(jstClock(Date.UTC(2026, 11, 22, 15, 0, 5)), '12/23 00:00:05 JST');
   const html = fs.readFileSync(HTML_FILE, 'utf8');
   assert.match(html, /dashNode\('ops-clock', jstClock\(Date\.now\(\)\)\)/);
   assert.match(html, /opsClock\.textContent = jstClock\(Date\.now\(\)\)/);
