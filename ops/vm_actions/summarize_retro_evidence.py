@@ -66,9 +66,18 @@ def summarize_retro_evidence(data: dict) -> str:
     if not isinstance(diagnostics, dict):
         return "retro_evidence_available=0"
 
-    scores = diagnostics.get("retro_scores") if isinstance(diagnostics.get("retro_scores"), dict) else {}
+    corners = diagnostics.get("corners") if isinstance(diagnostics.get("corners"), dict) else {}
+
+    def section(name):
+        top_level = diagnostics.get(name)
+        if isinstance(top_level, dict):
+            return top_level
+        nested = corners.get(name)
+        return nested if isinstance(nested, dict) else {}
+
+    scores = section("retro_scores")
     score_games = scores.get("games") if isinstance(scores.get("games"), dict) else {}
-    rotation = diagnostics.get("rotation_evidence") if isinstance(diagnostics.get("rotation_evidence"), dict) else {}
+    rotation = section("rotation_evidence")
     improvements = rotation.get("improvements") if isinstance(rotation.get("improvements"), dict) else {}
     moon_ab = rotation.get("moon_buggy_ab") if isinstance(rotation.get("moon_buggy_ab"), dict) else {}
 

@@ -6009,6 +6009,15 @@ def test_corner_improve_reason_enum_matches_diagnostics_allowlist():
     assert load_collector().ROTATION_IMPROVE_REASON_CODES == CORNER_IMPROVE_REASON_CODES
 
 
+def test_corner_improve_persisted_statuses_are_projectable_fixed_enums():
+    import sys
+
+    sys.path.insert(0, str(ROOT / "src"))
+    from docich.corner_improve import CORNER_IMPROVE_PERSISTED_STATUSES
+
+    assert CORNER_IMPROVE_PERSISTED_STATUSES <= load_collector().ROTATION_STATUSES
+
+
 def test_a_latched_common_rotation_reaches_warn_severity():
     module = load_collector()
     workers = {"required_down": [], "required_stale": [], "paused": [],
@@ -9641,3 +9650,74 @@ def test_soren_landing_residual_invalid_rows_are_skipped_without_leaking():
     assert len(output["sample_rows_encoded_chunks"]) == 1
     assert len(output["sample_rows_encoded_chunks"][0]) == module.SOREN_RESIDUAL_SAMPLE_ROW_CHARS
     assert "PRIVATE-SAMPLE" not in json.dumps(output)
+
+
+def test_retro_evidence_projection_is_fixed_compact_and_hard_kept():
+    module = load_collector()
+    corners = {
+        "retro_scores": {
+            "games": {
+                "moon-buggy": {
+                    "present": True,
+                    "readable": True,
+                    "records": 64,
+                    "age_sec": 30,
+                    "max_same_score_run": 2,
+                    "last": [
+                        {"score": 16, "source": "wrapper", "ts": 1},
+                        {"score": 25, "source": "wrapper", "ts": 2},
+                    ],
+                    "secret": "DO-NOT-PUBLISH",
+                },
+                "robots": {"present": True, "secret": "DO-NOT-PUBLISH-OTHER-GAME"},
+            }
+        },
+        "rotation_evidence": {
+            "improvements": {
+                "moon-buggy": {
+                    "present": True,
+                    "readable": True,
+                    "status": "ab-staged",
+                    "reason_code": "ab-pending",
+                    "phase": "state",
+                    "secret": "DO-NOT-PUBLISH",
+                },
+                "ninvaders": {
+                    "present": True,
+                    "readable": True,
+                    "status": "SECRET-STATUS",
+                    "reason_code": "SECRET-REASON",
+                    "phase": "SECRET-PHASE",
+                },
+            },
+            "moon_buggy_ab": {
+                "present": True,
+                "readable": True,
+                "status": "running",
+                "matches": 2,
+                "winner": "A",
+                "baseline_mean": 10.5,
+                "candidate_mean": 12.25,
+                "secret": "DO-NOT-PUBLISH",
+            },
+        },
+    }
+    output = module._retro_evidence_projection(corners)
+    assert set(output) == {"retro_scores", "rotation_evidence"}
+    assert set(output["retro_scores"]["games"]) == {"moon-buggy"}
+    assert set(output["rotation_evidence"]["improvements"]) == {"moon-buggy", "ninvaders"}
+    moon = output["retro_scores"]["games"]["moon-buggy"]
+    assert moon["last"] == [{"score": 16}, {"score": 25}]
+    assert moon["records"] == 64
+    improve = output["rotation_evidence"]["improvements"]["moon-buggy"]
+    assert improve["status"] == "ab-staged"
+    invalid = output["rotation_evidence"]["improvements"]["ninvaders"]
+    assert invalid["status"] is None
+    assert invalid["reason_code"] is None
+    assert invalid["phase"] is None
+    ab = output["rotation_evidence"]["moon_buggy_ab"]
+    assert ab["baseline_mean"] == 10.5
+    assert "robots" not in json.dumps(output)
+    assert "DO-NOT-PUBLISH" not in json.dumps(output)
+    assert "retro_scores" in module._HARD_KEEP
+    assert "rotation_evidence" in module._HARD_KEEP

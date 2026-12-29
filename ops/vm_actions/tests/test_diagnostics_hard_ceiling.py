@@ -392,6 +392,23 @@ class HardCeilingTests(unittest.TestCase):
         self.assertNotIn("status", payload["corners"])
         self.assertEqual(payload["corners"]["rotation_evidence"], {"corners": []})
 
+    def test_retro_command_brain_evidence_survives_the_hard_ceiling(self):
+        retro_scores = {"present": True, "games": {"moon-buggy": {"records": 3}}}
+        rotation_evidence = {"improvements": {"moon-buggy": {"status": "ab-staged"}}}
+        payload = production_scale_payload(
+            retro_scores=retro_scores,
+            rotation_evidence=rotation_evidence,
+        )
+        for index in range(400):
+            payload[f"slice_{index:04d}"] = {"p": "x" * 200}
+
+        text = self.module._diagnostics_budget(payload)
+
+        self.assertLessEqual(len(text.encode("utf-8")), self.module.HARD_JSON_BYTES)
+        decoded = json.loads(text)
+        self.assertEqual(decoded["retro_scores"], retro_scores)
+        self.assertEqual(decoded["rotation_evidence"], rotation_evidence)
+
     def test_hard_ceiling_leaves_headroom_for_gateway_metadata(self):
         # ``HARD_JSON_BYTES`` (collector) and ``DIAGNOSTICS_JSON_MAX`` (gateway)
         # are independent constants in different files, and #2533 was caused by
