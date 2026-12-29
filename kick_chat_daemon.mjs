@@ -1614,7 +1614,9 @@ function isDirectRun() {
 // second long-lived process.  It therefore imports this module in the same
 // process after proving the canonical target path, and passes that exact
 // realpath here.  A generic environment flag is not enough: accidental imports
-// in tests or tools must stay inert.
+// in tests or tools must stay inert.  The shim scans this exact contract before
+// import so a stale canonical checkout fails closed instead of importing inertly.
+export const DELEGATION_CONTRACT = 'same-process-realpath-v1';
 function isDelegatedRun() {
   try {
     const selfPath = fs.realpathSync(fileURLToPath(import.meta.url));
