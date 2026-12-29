@@ -124,3 +124,38 @@ def test_paused_worker_writes_runtime_state_under_soren_root(tmp_path: Path) -> 
                 proc.wait(timeout=5)
         stdout, stderr = proc.communicate()
     assert proc.returncode in (0, 130, -signal.SIGTERM), stderr or stdout
+
+
+def test_pidfile_heartbeat_exits_with_worker(tmp_path: Path) -> None:
+    source = WORKER.read_text(encoding="utf-8")
+    head, tail = source.split("WORKER_PID_HEARTBEAT_INTERVAL", 1)
+    block = head[head.rindex("\n(\n") :] + "WORKER_PID_HEARTBEAT_INTERVAL" + tail.split("\n) &\n", 1)[0] + "\n) &\n"
+    pid_path = tmp_path / "pid"
+    script = 'docich_poll_sleep() { sleep "$1"; }\n' + block + "wait\n"
+    env = dict(os.environ, PID_FILE=str(pid_path), WORKER_PID_HEARTBEAT_INTERVAL="0.05")
+    parent = subprocess.Popen(["bash", "-c", script], env=env, start_new_session=True)
+    try:
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline and not (pid_path.exists() and pid_path.read_text().strip()):
+            time.sleep(0.02)
+        assert pid_path.exists()
+        assert pid_path.read_text().strip() == str(parent.pid)
+        parent.kill()
+        parent.wait(timeout=3)
+        time.sleep(0.2)
+        after = pid_path.stat().st_mtime_ns
+        time.sleep(0.2)
+        assert pid_path.stat().st_mtime_ns == after
+    finally:
+        if parent.poll() is None:
+            try:
+                os.killpg(parent.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            parent.wait(timeout=3)
+
+
+def test_worker_ignores_its_own_supervisor_recorded_pid() -> None:
+    lines = WORKER.read_text(encoding="utf-8").splitlines()
+    index = next(i for i, line in enumerate(lines) if "already running (PID=$old_pid)" in line)
+    assert '[ "$old_pid" != "$$" ] && ' in lines[index - 1]
