@@ -102,6 +102,21 @@ def test_the_boss_castle_stays_once_its_skull_was_on_the_map():
     assert '5-boss-wait' in now and not [i for i in now if i.startswith('5-retake')]
 
 
+@pytest.mark.parametrize('marker', [
+    {'boss_spawned': 10},
+    {'boss_cell': {'chapter': 10, 'cell': [482, 381]}},
+])
+def test_the_spawned_late_chapter_boss_stays_open_for_the_chart(marker):
+    normal = [c for c in chart.castles(10) if not chart.is_boss_castle(c) and c != chart.home_castle(10)]
+    mem = memory(chapter=10, captured=normal[1:], lost=normal[:1], **marker)
+    assert rta_chart.situation(mem)['boss_open']
+    rta_chart.observe(mem, [])
+    assert mem['rta_boss_open'] == 10
+    now = ids(mem)
+    assert any(i in now for i in ('10-boss-wait', '10-boss'))
+    assert not [i for i in now if i.startswith('10-retake')]
+
+
 def test_an_unread_value_never_satisfies_a_bound():
     now = rta_chart.situation(memory())
     assert not rta_chart.matches({'gold_max': 1000}, now)
