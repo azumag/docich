@@ -5,8 +5,8 @@ and writes its result to ``tmp/history/polls.jsonl``.  This module only keeps
 a small durable plan for the next poll and applies the result:
 
 * ``popular``: ask which eligible corner viewers want to see more often; the
-  unique top choice keeps the base cooldown and every other offered corner
-  has its cooldown extended, cumulatively, until it wins a poll itself.
+  offered corner without a single vote has its cooldown extended,
+  cumulatively, and any corner with at least one vote returns to the base.
 * ``interval``: ask whether the corner gaps should be 5 minutes shorter,
   unchanged or 5 minutes longer; a strict majority moves every known
   ``*_gap_minutes`` value together within 5..60 minutes.
@@ -286,24 +286,26 @@ def _apply_entry(g, entry, now):
     total = sum(votes)
     if total <= 0:
         return {"kind": kind, "applied": False, "reason": "no_votes", "votes": votes}
+    if kind == "popular":
+        # Every choice is judged on its own votes, so a tie still counts.
+        from .corner_catalog import load_catalog
+        catalog = {corner.id for corner in load_catalog(g)}
+        known = [(value, count) for value, count in zip(values, votes)
+                 if isinstance(value, str) and value in catalog]
+        if not known:
+            return {"kind": kind, "applied": False, "reason": "unknown_corner", "votes": votes}
+        voted = [corner for corner, count in known if count > 0]
+        unvoted = [corner for corner, count in known if count == 0]
+        tuning = corner_tuning.apply_popular_result(g, voted, unvoted, now)
+        return {
+            "kind": kind, "applied": True, "voted": voted, "votes": votes,
+            "losses": {corner: tuning["losses"][corner] for corner in unvoted},
+        }
     top = max(votes)
     top_indexes = [index for index, value in enumerate(votes) if value == top]
     if len(top_indexes) != 1:
         return {"kind": kind, "applied": False, "reason": "tie", "votes": votes}
     winner = top_indexes[0]
-    if kind == "popular":
-        corner_id = values[winner]
-        from .corner_catalog import load_catalog
-        catalog = {corner.id for corner in load_catalog(g)}
-        if not isinstance(corner_id, str) or corner_id not in catalog:
-            return {"kind": kind, "applied": False, "reason": "unknown_corner", "votes": votes}
-        losers = [value for value in values
-                  if isinstance(value, str) and value in catalog and value != corner_id]
-        tuning = corner_tuning.apply_popular_result(g, corner_id, losers, now)
-        return {
-            "kind": kind, "applied": True, "corner": corner_id, "votes": votes,
-            "losses": {corner: tuning["losses"][corner] for corner in losers},
-        }
     if kind == "interval":
         if top * 2 <= total:
             return {"kind": kind, "applied": False, "reason": "no_majority", "votes": votes}

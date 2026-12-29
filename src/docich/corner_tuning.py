@@ -5,9 +5,9 @@ and optional: deleting it returns rotation to the values in the TOML config.
 Only two kinds of adjustment are supported:
 
 * per-duration-class post-corner gap overrides (minutes, 5..60)
-* popular-poll losses. Every corner that was offered and not chosen gains one
+* popular-poll losses. Every corner that was offered and got no vote gains one
   loss, and each loss adds one more base cooldown to its rolling cooldown.
-  There is no upper bound; winning a poll clears the corner's own losses
+  There is no upper bound; a single vote clears the corner's own losses
   (2026-12-30 owner decision). Losses never expire by themselves.
 
 The earlier ``boosts`` map (a shortened cooldown for the winner) is ignored.
@@ -115,14 +115,14 @@ def apply_gap_delta(g, delta_minutes: int, now: float, base_gaps: dict) -> dict:
     return write(g, tuning)
 
 
-def apply_popular_result(g, winner: str, losers, now: float) -> dict:
-    """Clear the winner's losses and add one to every other offered corner."""
+def apply_popular_result(g, voted, unvoted, now: float) -> dict:
+    """Clear the losses of corners that got a vote; add one to the others."""
     tuning = read(g)
     losses = dict(tuning["losses"])
-    losses.pop(winner, None)
-    for corner in dict.fromkeys(losers):
-        if corner != winner:
-            losses[corner] = losses.get(corner, 0) + 1
+    for corner in voted:
+        losses.pop(corner, None)
+    for corner in unvoted:
+        losses[corner] = losses.get(corner, 0) + 1
     tuning["losses"] = losses
     tuning["updated_at"] = float(now)
     return write(g, tuning)

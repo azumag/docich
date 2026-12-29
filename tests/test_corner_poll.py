@@ -91,31 +91,34 @@ def test_plan_cycle_advances_after_a_planned_result(tmp_path, monkeypatch):
     assert not corner_tuning.path(g).exists()
 
 
-def test_popular_losers_accumulate_without_a_cap_and_a_win_clears_them(tmp_path, monkeypatch):
+def test_unvoted_corners_accumulate_without_a_cap_and_one_vote_clears_them(tmp_path, monkeypatch):
     g, _soren = make_env(tmp_path)
     monkeypatch.setenv(corner_poll.ENV_KINDS, "popular")
     eligible = ["alpha", "bravo", "charlie", "delta"]
     corner_poll.tick(g, now=1000, eligible=eligible)
 
-    def vote(winner, now):
+    def vote(ballots, now):
         plan = json.loads(corner_poll.plan_path(g).read_text(encoding="utf-8"))
-        write_history(g, poll_result(plan, [3 if c == winner else 0 for c in plan["values"]]))
+        write_history(g, poll_result(plan, [ballots.get(c, 0) for c in plan["values"]]))
         return corner_poll.tick(g, now=now, eligible=eligible)
 
     for count in range(1, 13):
-        result = vote("alpha", 1000 + count)
-        assert result["applied"][0]["corner"] == "alpha"
+        result = vote({"alpha": 3}, 1000 + count)
+        assert result["applied"][0]["voted"] == ["alpha"]
         assert corner_tuning.read(g)["losses"] == {
             "bravo": count, "charlie": count, "delta": count}
         # The same history row is never applied twice.
         corner_poll.tick(g, now=1000 + count, eligible=eligible)
         assert corner_tuning.read(g)["losses"]["bravo"] == count
-    vote("bravo", 5000)
+    # One vote is enough even without winning, and a tie counts as well.
+    vote({"alpha": 3, "bravo": 1}, 5000)
+    assert corner_tuning.read(g)["losses"] == {"charlie": 13, "delta": 13}
+    vote({"bravo": 2, "delta": 2}, 6000)
     tuning = corner_tuning.read(g)
-    assert tuning["losses"] == {"alpha": 1, "charlie": 13, "delta": 13}
+    assert tuning["losses"] == {"alpha": 1, "charlie": 14}
     assert corner_tuning.cooldown_for(tuning, "bravo", 3600) == 3600
     assert corner_tuning.cooldown_for(tuning, "alpha", 3600) == 2 * 3600
-    assert corner_tuning.cooldown_for(tuning, "charlie", 3600) == 14 * 3600
+    assert corner_tuning.cooldown_for(tuning, "charlie", 3600) == 15 * 3600
 
 
 def test_legacy_boosts_are_ignored_and_gap_poll_keeps_losses(tmp_path):
@@ -132,13 +135,12 @@ def test_legacy_boosts_are_ignored_and_gap_poll_keeps_losses(tmp_path):
     assert corner_tuning.read(g)["losses"] == {"bravo": 2}
 
 
-@pytest.mark.parametrize("votes", [[0, 0, 0, 0], [2, 2, 0, 0]])
-def test_popular_tie_or_no_votes_changes_nothing(tmp_path, monkeypatch, votes):
+def test_popular_poll_without_any_vote_changes_nothing(tmp_path, monkeypatch):
     g, _soren = make_env(tmp_path)
     monkeypatch.setenv(corner_poll.ENV_KINDS, "popular")
     corner_poll.tick(g, now=1000, eligible=["alpha", "bravo", "charlie", "delta"])
     plan = json.loads(corner_poll.plan_path(g).read_text(encoding="utf-8"))
-    write_history(g, poll_result(plan, votes))
+    write_history(g, poll_result(plan, [0, 0, 0, 0]))
     result = corner_poll.tick(g, now=2000, eligible=["alpha", "bravo", "charlie", "delta"])
     assert result["applied"][0]["applied"] is False
     assert corner_tuning.read(g)["losses"] == {}

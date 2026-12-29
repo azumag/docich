@@ -514,7 +514,7 @@ def test_a_cooling_entry_waits_in_the_round_instead_of_starting_early(tmp_path):
 
 def test_no_automatic_start_ever_falls_inside_the_extended_cooldown(tmp_path):
     g, clock, executor, sent, _spoken, make = _manager(tmp_path)
-    corner_tuning.apply_popular_result(g, "weather", ["paper"], clock[0])
+    corner_tuning.apply_popular_result(g, ["weather"], ["paper"], clock[0])
     started = {}
     counts = {}
     for _ in range(600):

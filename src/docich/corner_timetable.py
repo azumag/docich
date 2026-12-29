@@ -267,7 +267,7 @@ def explanation_text(now) -> str:
     moment = dt.datetime.fromtimestamp(float(now), tz=DISPLAY_TZ)
     return (
         "チャットで !rotation と送ると、このあとの自動コーナー予定を表示します。"
-        "予定は一巡ごとに一度だけ自動投稿します。人気投票で選ばれなかったコーナーは"
+        "予定は一巡ごとに一度だけ自動投稿します。人気投票で0票だったコーナーは"
         "しばらくお休みが長くなります。休止や予想待ちで遅れたり、"
         f"一部が抜けたりすることがあります。（{moment:%H:%M:%S}時点）"
     )
