@@ -33,8 +33,9 @@ intro = "トイレへGOは、漏れそうな主人公を操作して障害物を
 unattended = true
 
 [twitch]
-# IGDBに独立項目がない自作ブラウザゲームのため、配信カテゴリは Just Chatting に寄せる。
-category_id = "509658"
-category_name = "Just Chatting"
+# Twitch/IGDBには英語名 `Toilet he Go 1+2` として登録済み。配信タイトルと
+# タグは日本語名を使い、カテゴリは実在する正式IDへ寄せる。
+category_id = "2108886697"
+category_name = "Toilet he Go 1+2"
 title_prefix = "[トイレへGO]"
 tags = ["トイレへGO", "ブラウザゲーム"]

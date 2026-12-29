@@ -388,6 +388,9 @@ def test_production_rotation_contains_toire_go_browser_corner():
     assert game.adapter == "browser"
     assert game.raw["browser"]["window_pattern"] == "トイレへGO"
     assert game.raw["browser"]["extra_args"] == ["--enable-unsafe-swiftshader"]
+    assert game.raw["twitch"]["category_id"] == "2108886697"
+    assert game.raw["twitch"]["category_name"] == "Toilet he Go 1+2"
+    assert "トイレへGO" in game.raw["twitch"]["tags"]
     assert game.raw["lifecycle"]["require_round_boundary"] is False
 
 def test_toire_go_preflight_accepts_installed_playwright_chromium(tmp_path, monkeypatch):
