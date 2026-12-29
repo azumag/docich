@@ -80,8 +80,10 @@ def test_no_latch_without_block(monkeypatch):
 
 def test_month_audit_event_carries_the_gates():
     from docich.hanjuku_speedrun.hanjuku import month_audit
+    # docich#8223 (owner 2026-12-29): 残数1は温存の正当ケースで起票されない
+    # ため、ゲートの受け渡しを検証するには2回以上の残数が要る。
     metric = {'outcome': 'loss', 'decision': 'battle_result',
-              'egg_uses': 1, 'egg_uses_ledger': 4, 'egg_selected': 1,
+              'egg_uses': 2, 'egg_uses_ledger': 4, 'egg_selected': 1,
               'egg_last_resort_gates': {'block': 'total_cap', 'total_cap': True,
                                         'visible_row': False, 'dying': True,
                                         'last_resort_used': False},
@@ -99,7 +101,7 @@ def test_month_audit_event_carries_the_gates():
 def test_month_audit_event_tolerates_missing_gates():
     from docich.hanjuku_speedrun.hanjuku import month_audit
     metric = {'outcome': 'loss', 'decision': 'battle_result',
-              'egg_uses': 1, 'egg_uses_ledger': 4, 'egg_selected': 1,
+              'egg_uses': 2, 'egg_uses_ledger': 4, 'egg_selected': 1,
               'cards_selected': [], 'cards_used': [], 'cards_left_unused': [],
               'cards_missing': [], 'cards_attempted': [], 'cards_spend_retry': [],
               'cards_retry_selected': [], 'cards_unclassified': []}
