@@ -164,6 +164,43 @@ def test_viewport_meta_offsets_canvas_probes(tmp_path):
     })
     assert probes["stage2_cyan"] > 1500
 
+def test_fitted_canvas_meta_reconstructs_scaled_probes(tmp_path):
+    pytest.importorskip("PIL.Image")
+    from PIL import Image, ImageDraw
+
+    module = load_brain_module()
+    canvas_path = tmp_path / "logical-canvas.png"
+    canvas = Image.new("RGB", (640, 410), (255, 255, 255))
+    canvas.save(canvas_path)
+    draw_digit6(canvas_path, 78 + module.FITTED_DIGIT_X_SHIFT, 384)
+    canvas = Image.open(canvas_path).convert("RGB")
+    draw = ImageDraw.Draw(canvas)
+    # A sprite at internal x=100,y=60 has its leftmost skin pixel 10 internal
+    # pixels right and 6 internal pixels down, scaled by two on the logical
+    # 640x410 canvas.
+    probe_x = 100 + module.FITTED_PROBE_X_SHIFT
+    draw.rectangle((2 * (probe_x + 10), 2 * (60 + 6),
+                    2 * (probe_x + 10) + 3, 2 * (60 + 6) + 4), fill=(255, 162, 117))
+
+    # fit_game_canvas hides the shell content that otherwise reserves 30px,
+    # so the scaled canvas starts at the browser window's own top-left.
+    scale = min(960 / 640, 540 / 410)
+    scaled = canvas.resize((round(640 * scale), round(410 * scale)), Image.Resampling.NEAREST)
+    image = Image.new("RGB", (1280, 720), (255, 255, 255))
+    left = round((960 - 640 * scale) / 2)
+    image.paste(scaled, (left, 90))
+    shot = tmp_path / "fitted.png"
+    image.save(shot)
+
+    probes = module.screenshot_features(str(shot), {
+        "browser_window": {"x": 0, "y": 90, "width": 960, "height": 540},
+        "browser_fit_game_canvas": True,
+    })
+    assert probes["restart_digit_diff"] <= 28
+    assert abs(probes["player_x"] - 100) <= 2
+    assert abs(probes["player_y"] - 60) <= 2
+
+
 def test_player_position_uses_viewport_canvas_coordinates(tmp_path):
     pytest.importorskip("PIL.Image")
     from PIL import Image, ImageDraw

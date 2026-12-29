@@ -316,10 +316,10 @@ class BrowserAdapter(Adapter):
         result = self.ctx.xkit.screenshot(out_path, d.width, d.height)
         raw = self._browser_raw()
         meta = {}
-        if raw.get("use_viewport") is True:
-            # The browser is deliberately placed inside the broadcast viewport.
-            # Screen-reading brains need that fixed placement because the
-            # observation image is still the full X display, not a cropped
+        if raw.get("use_viewport") is True or raw.get("fit_game_canvas", False) is True:
+            # Viewport placement and fitted-canvas scaling both require exact
+            # browser geometry.  Screen-reading brains need that placement
+            # because the observation image is still the full X display, not a cropped
             # browser-window bitmap.  Values are dimensions only, never pixels.
             x, y, window_width, window_height = browser_window_rect(self.ctx.g, self.ctx.game)
             meta["browser_window"] = {
@@ -328,6 +328,12 @@ class BrowserAdapter(Adapter):
                 "width": window_width,
                 "height": window_height,
             }
+            if raw.get("fit_game_canvas", False) is True:
+                # The capture hook scales the page canvas after launch.  Screen-reading
+                # brains need this dimensionless flag to reconstruct logical canvas
+                # coordinates; the alternative of inferring scale from pixels is
+                # ambiguous while the game is animating.
+                meta["browser_fit_game_canvas"] = True
         return Observation(
             game=self.ctx.game.name,
             title=self.ctx.game.title,
