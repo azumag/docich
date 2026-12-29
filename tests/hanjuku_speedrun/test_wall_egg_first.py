@@ -46,10 +46,12 @@ def test_without_our_egg_there_is_nothing_to_open():
 
 def _alfalfa_clash(**now):
     """g1990 06:41:54-57: passive exchanges kept the clash risk alive."""
+    base = {'ally_soldiers': None, 'enemy_soldiers': None,
+            'card_soldiers_current': False, 'melee_fronts': (30, 110)}
+    base.update(now)
     return _fight(ally='ビシソワーズ', enemy='アルファルファ', castle='アルカ',
                   start_ally_hp=27, start_enemy_hp=38, ally_hp=27, enemy_hp=30,
-                  ally_soldiers=None, enemy_soldiers=None, card_soldiers_current=False,
-                  melee_fronts=(30, 110), **now)
+                  **base)
 
 
 @pytest.mark.parametrize('holds, due', [(0, False), (1, False), (2, True), (3, True)])
