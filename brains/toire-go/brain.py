@@ -197,6 +197,27 @@ STAGE2_TOILET_MIN = 1000
 # leave the screen before cancellation.
 STAGE2_TOILET_CANCEL_X = 250.0
 STAGE2_FINISH_FALLBACK_S = 1.8
+# Stage-2 walkers use exact RGB(20,20,20) and cars exact RGB(15,15,15).
+# Those fills are not unique over the whole stage-2 screen because the upper
+# window strip also uses dark pixels, so enemy probes deliberately scan only
+# the lower gameplay band.  Obstacles spawn with y=rnd(130)+20, while the
+# bottom-lane collision probe is around my+10=160 and uses radius 25.  A
+# top-left enemy y of roughly 136 or more can therefore collide with the
+# bottom lane.  Horizontal input remains valid during the collision-skipping
+# jump arc: instead of waiting at the left edge for such an enemy to arrive
+# on a landing frame, cross it while airborne and stay to its right until it
+# leaves the screen.  The target margin is 45px, leaving 20px outside the
+# radius-25 collision reach after probe noise.  The trigger distances keep
+# roughly 400ms even for the fastest ordinary enemy of each type plus the
+# half-duty Shift speed: walkers need 120px, cars 220px.  That margin covers
+# the 250ms observation grid; the arrow+WASD chord itself then needs only a
+# small fraction of a 74-frame jump arc to cross the 50px danger zone.
+STAGE2_ENEMY_DANGER_Y = 132.0
+STAGE2_MAN_CROSS_DISTANCE = 120.0
+STAGE2_CAR_CROSS_DISTANCE = 220.0
+STAGE2_ENEMY_CLEAR_MARGIN = 45.0
+STAGE2_MAN_MIN = 800
+STAGE2_CAR_MIN = 300
 RED_HUD_MIN = 8
 STAGE1_TOILET_MIN = 80
 STATE_SCHEMA = 6
@@ -326,8 +347,8 @@ def _count_near_rgb(data: bytes, width: int, height: int, box, target, tolerance
     return total
 
 
-def _exact_color_count_and_min_x(data: bytes, width: int, height: int, box, target) -> tuple[int, int | None]:
-    """Count an exact sprite color and return its leftmost x in the box."""
+def _exact_color_count_and_bounds(data: bytes, width: int, height: int, box, target) -> tuple[int, tuple[int, int, int, int] | None]:
+    """Count an exact sprite color and return its pixel bounds in the box."""
     left = max(0, min(width, int(box[0])))
     top = max(0, min(height, int(box[1])))
     right = max(left, min(width, int(box[2])))
@@ -337,6 +358,9 @@ def _exact_color_count_and_min_x(data: bytes, width: int, height: int, box, targ
     needle = bytes((target[0], target[1], target[2]))
     count = 0
     min_x = None
+    min_y = None
+    max_x = None
+    max_y = None
     row_len = (right - left) * 3
     for y in range(top, bottom):
         start = (y * width + left) * 3
@@ -351,8 +375,22 @@ def _exact_color_count_and_min_x(data: bytes, width: int, height: int, box, targ
                 x = left + (pos - start) // 3
                 if min_x is None or x < min_x:
                     min_x = x
+                if max_x is None or x > max_x:
+                    max_x = x
+                if min_y is None or y < min_y:
+                    min_y = y
+                if max_y is None or y > max_y:
+                    max_y = y
             pos += 1
-    return count, min_x
+    if min_x is None:
+        return 0, None
+    return count, (min_x, min_y, max_x, max_y)
+
+
+def _exact_color_count_and_min_x(data: bytes, width: int, height: int, box, target) -> tuple[int, int | None]:
+    """Count an exact sprite color and return its leftmost x in the box."""
+    count, bounds = _exact_color_count_and_bounds(data, width, height, box, target)
+    return count, (bounds[0] if bounds is not None else None)
 
 
 def _red_digit_hamming(data: bytes, width: int, height: int, left: int, top: int, rows: tuple[int, ...]) -> int:
@@ -555,6 +593,8 @@ def screenshot_features(path: str | None, meta: dict | None = None) -> dict:
     if not path:
         return {"stage2_cyan": 0, "red_hud": 0, "stage1_toilet": 0,
             "stage2_toilet": 0, "stage2_toilet_x": None,
+            "stage2_man_x": None, "stage2_man_y": None,
+            "stage2_car_x": None, "stage2_car_y": None,
             "distance_finish_diff": 999, "restart_digit_diff": 999,
             "player_x": None, "player_y": None}
     try:
@@ -611,12 +651,38 @@ def screenshot_features(path: str | None, meta: dict | None = None) -> dict:
             (28, 28, 28),
         )
         stage2_toilet_x = None
+        probe_x_shift = FITTED_PROBE_X_SHIFT if crop_scale is not None else 0
         if stage2_toilet >= STAGE2_TOILET_MIN and stage2_toilet_min_x is not None:
             # The dark fill reaches the sprite's left edge on its wide rows,
             # so the leftmost exact pixel maps directly back to internal x.
-            stage2_toilet_x = (stage2_toilet_min_x - canvas_left) / 2.0
-            if crop_scale is not None:
-                stage2_toilet_x -= FITTED_PROBE_X_SHIFT
+            stage2_toilet_x = (stage2_toilet_min_x - canvas_left) / 2.0 - probe_x_shift
+        enemy_box = (
+            canvas_left,
+            canvas_top + 190,
+            canvas_right,
+            min(canvas_bottom, canvas_top + 350),
+        )
+        man_count, man_bounds = _exact_color_count_and_bounds(
+            data, width, height, enemy_box, (20, 20, 20),
+        )
+        car_count, car_bounds = _exact_color_count_and_bounds(
+            data, width, height, enemy_box, (15, 15, 15),
+        )
+        stage2_man_x = None
+        stage2_man_y = None
+        if man_count >= STAGE2_MAN_MIN and man_bounds is not None:
+            # The exact dark fill starts two pixels inside gakusei1/2.  The
+            # collision contract uses the sprite's top-left coordinate, not
+            # the fill edge, so subtract that small source-image inset.
+            stage2_man_x = (man_bounds[0] - canvas_left) / 2.0 - probe_x_shift - 2.0
+            stage2_man_y = (man_bounds[1] - canvas_top) / 2.0 - 2.0
+        stage2_car_x = None
+        stage2_car_y = None
+        if car_count >= STAGE2_CAR_MIN and car_bounds is not None:
+            # waru1/2 has a three-pixel transparent/left edge before its exact
+            # dark fill but reaches y=0 of the sprite.
+            stage2_car_x = (car_bounds[0] - canvas_left) / 2.0 - probe_x_shift - 3.0
+            stage2_car_y = (car_bounds[1] - canvas_top) / 2.0
         digit_x_shift = FITTED_DIGIT_X_SHIFT if crop_scale is not None else 0
         digit1_diff = min(
             _red_digit_hamming(
@@ -654,6 +720,10 @@ def screenshot_features(path: str | None, meta: dict | None = None) -> dict:
             "stage1_toilet": stage1_toilet,
             "stage2_toilet": stage2_toilet,
             "stage2_toilet_x": stage2_toilet_x,
+            "stage2_man_x": stage2_man_x,
+            "stage2_man_y": stage2_man_y,
+            "stage2_car_x": stage2_car_x,
+            "stage2_car_y": stage2_car_y,
             "distance_finish_diff": distance_finish_diff,
             "restart_digit_diff": restart_digit_diff,
             "player_x": player[0] if player is not None else None,
@@ -662,6 +732,8 @@ def screenshot_features(path: str | None, meta: dict | None = None) -> dict:
     except Exception:
         return {"stage2_cyan": 0, "red_hud": 0, "stage1_toilet": 0,
             "stage2_toilet": 0, "stage2_toilet_x": None,
+            "stage2_man_x": None, "stage2_man_y": None,
+            "stage2_car_x": None, "stage2_car_y": None,
             "distance_finish_diff": 999, "restart_digit_diff": 999,
             "player_x": None, "player_y": None}
 
@@ -709,6 +781,47 @@ def enter_action(state: dict, now: float) -> dict | None:
             "background": True,
         }
     return None
+
+def stage2_avoidance_target(probes: dict, player_x: float | None) -> float | None:
+    """Return a temporary right-side target for bottom-lane stage-2 enemies.
+
+    Waiting at x=10 makes every dangerous enemy eventually overlap the runner;
+    survival then depends on whether that overlap happens to be airborne.
+    Crossing the enemy instead uses the same collision skip positively: the
+    runner passes through the x danger zone while jump!=0, and once the enemy
+    is behind, its own leftward motion increases separation.  Enemy sprites
+    are probe-only evidence here.  High-lane enemies and enemies still far to
+    the right do not alter the normal x=10 target.
+    """
+    if type(player_x) not in (int, float):
+        return None
+    px = float(player_x)
+    candidates = []
+    for x_key, y_key, cross_distance in (
+        ("stage2_man_x", "stage2_man_y", STAGE2_MAN_CROSS_DISTANCE),
+        ("stage2_car_x", "stage2_car_y", STAGE2_CAR_CROSS_DISTANCE),
+    ):
+        enemy_x = probes.get(x_key)
+        enemy_y = probes.get(y_key)
+        if type(enemy_x) not in (int, float) or type(enemy_y) not in (int, float):
+            continue
+        ex = float(enemy_x)
+        ey = float(enemy_y)
+        if ey < STAGE2_ENEMY_DANGER_Y:
+            continue
+        # Ignore a sprite that has already left the collision scene.  Until
+        # then the target remains enemy+45 even after the runner is ahead:
+        # immediately walking back left toward a slow walker could otherwise
+        # re-enter the same radius-25 danger zone.
+        if ex < -20.0 or ex > px + cross_distance:
+            continue
+        candidates.append(ex + STAGE2_ENEMY_CLEAR_MARGIN)
+    if not candidates:
+        return None
+    # The game clamps rightward movement at x=280.  If several dangerous
+    # enemies are close, the rightmost clear point also clears the others.
+    return min(280.0, max(candidates))
+
 
 def continuous_run_actions(player_x: float | None, target_x: float = STAGE1_NORMAL_X) -> list[dict]:
     """Keep the runner airborne with a dense bounded input grid.
@@ -1052,6 +1165,10 @@ def decide(obs: dict, *, state_path: Path | None = None) -> tuple[list[dict], di
         state.pop("stage1_finish_since", None)
         state.pop("stage1_finish_up_fired", None)
         state.pop("stage1_x_missing_ticks", None)
+        stage2_target_x = STAGE2_NORMAL_X
+        avoidance_target = stage2_avoidance_target(probes, player_x)
+        if avoidance_target is not None:
+            stage2_target_x = max(stage2_target_x, avoidance_target)
         if red_hud:
             state["stage2_red_last_seen"] = now
             # The leading 2 first appears at 299cm and the moving toilet
@@ -1089,7 +1206,7 @@ def decide(obs: dict, *, state_path: Path | None = None) -> tuple[list[dict], di
                 # toilet crosses most of the screen.  This also keeps the
                 # half-duty Shift stream active, shortening both the toilet's
                 # approach and the time residual enemies remain on screen.
-                gameplay_actions.extend(continuous_run_actions(player_x, target_x=STAGE2_NORMAL_X))
+                gameplay_actions.extend(continuous_run_actions(player_x, target_x=stage2_target_x))
             else:
                 if state.get("stage2_cancel_sent") is not True:
                     gameplay_actions.append(cancel_streams_action())
@@ -1126,7 +1243,7 @@ def decide(obs: dict, *, state_path: Path | None = None) -> tuple[list[dict], di
                 })
         else:
             state.pop("stage2_finish_since", None)
-            gameplay_actions.extend(continuous_run_actions(player_x, target_x=STAGE2_NORMAL_X))
+            gameplay_actions.extend(continuous_run_actions(player_x, target_x=stage2_target_x))
     else:
         for key in ("stage2_finish", "stage2_cancel_sent", "stage2_finish_since", "stage2_red_last_seen"):
             state.pop(key, None)
