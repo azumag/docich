@@ -165,6 +165,11 @@ class PersonaVoiceTests(unittest.TestCase):
                     self.assertIn('私', phrase)
                     self.assertNotIn('僕', phrase)
         fallback = challenge_phrase('unknown-game')
+        toire = challenge_phrase('toire-go')
+        assert 'トイレ' in toire
+        assert 'テキスト' not in toire
+        assert toire != fallback
+
         self.assertIn('私', fallback)
         self.assertLessEqual(len(fallback), 40)
 

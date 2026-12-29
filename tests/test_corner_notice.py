@@ -23,6 +23,7 @@ def test_geography_world_has_a_reviewed_broadcast_label():
     assert corner_notice.corner_label("jiji-news") == "時事ニュース"
     assert corner_notice.corner_label("research-paper") == "研究論文紹介"
     assert corner_notice.corner_label("ai-civilization-observer") == "AI文明観察日記"
+    assert corner_notice.corner_label("toire-go") == "トイレへGO"
 
 
 def test_speedrun_uses_the_challenge_title():

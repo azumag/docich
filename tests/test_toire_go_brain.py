@@ -378,6 +378,8 @@ def test_production_rotation_contains_toire_go_browser_corner():
     assert corner.duration_class == "short"
     assert corner.enabled is True
     assert corner.manual_only is False
+    text_game = next(item for item in load_catalog(live) if item.id == "text-game")
+    assert "toire-go" not in text_game.games
     raw = tomllib.loads((ROOT / "config" / "docich.soren-live.toml").read_text(encoding="utf-8"))
     row = next(item for item in raw["corner_rotation"]["corners"] if item["id"] == "toire-go")
     assert row["enabled"] is True
