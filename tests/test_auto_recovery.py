@@ -99,6 +99,39 @@ class Harness:
         self.worker._rotation_unit_name = lambda pid: "docich-corner-rotation.service"
 
 
+    def overdue_meriken_rotation(self, request_id="r1", *, ends_at=None, owner_status="active", game="soren91"):
+        self.rotation(status="running", pending={
+            "corner": "meriken", "phase": "dispatched", "request_id": request_id})
+        self.rotation_heartbeat(request_id=request_id)
+        if ends_at is None:
+            ends_at = self.now - 1
+        (self.state_dir / "soren91_corner.json").write_text(json.dumps({
+            "rotation_request_id": request_id,
+            "status": owner_status,
+            "game": game,
+            "rotation_runtime_id": "g1-abcdef",
+            "ends_at": ends_at,
+        }))
+        runtime = {
+            "game": game, "adapter": "test", "generation": 1,
+            "runtime_id": "g1-abcdef", "lease_id": None,
+            "game_window": "game-g1", "agent_window": "agent-g1",
+            "adapter_session": "docich-game-g1",
+            "started_at": "2026-01-01T00:00:00+00:00",
+        }
+        self.plane = {
+            "phase": "ready",
+            "active": runtime,
+            "candidate": None,
+            "previous": None,
+            "retiring": [],
+        }
+        canonical, _ = self.store.canonical.load()
+        canonical.update(phase="ready", active=runtime, next_generation=2)
+        self.store.canonical.save(canonical)
+        self.worker._rotation_unit_name = lambda pid: "docich-corner-rotation.service"
+
+
 @pytest.fixture
 def h(tmp_path):
     return Harness(tmp_path)
@@ -420,6 +453,158 @@ def test_systemctl_stop_uses_fixed_command_and_minimal_environment(h, monkeypatc
     assert kwargs["timeout"] == ar.SYSTEMCTL_STOP_TIMEOUT_S
     assert kwargs["env"]["PATH"] == "/usr/local/bin:/usr/bin:/bin"
     assert "UNIT_TEST_ONLY" not in kwargs["env"]
+
+
+def test_overdue_active_rotation_is_stopped_only_after_grace(h):
+    h.overdue_meriken_rotation()
+    assert h.tick()["status"] == "waiting"
+    h.now += ar.ROTATION_EXECUTE_OVERDUE_GRACE_S - 1
+    h.rotation_heartbeat()
+    assert h.tick()["status"] == "waiting"
+    h.now += 1
+    h.rotation_heartbeat()
+    result = h.tick()
+    assert result["status"] == "attempted"
+    assert result["rule"] == "rotation-execute-overdue"
+    assert result["last_result"] == "stop:0"
+    assert h.stopped_units == ["docich-corner-rotation.service"]
+    assert not (h.state_dir / "corner_rotation_prestart_cancel.json").exists()
+    owner = json.loads((h.state_dir / "soren91_corner.json").read_text())
+    assert owner["status"] == "active"
+
+
+def test_overdue_rotation_waits_for_the_owner_deadline(h):
+    h.overdue_meriken_rotation(ends_at=h.now + 60)
+    assert h.tick()["status"] == "healthy"
+    assert h.stopped_units == []
+
+
+def test_overdue_rotation_accepts_iso_owner_deadline(h):
+    h.overdue_meriken_rotation(ends_at="1970-01-01T00:00:01+00:00")
+    assert h.tick()["status"] == "waiting"
+    h.now += ar.ROTATION_EXECUTE_OVERDUE_GRACE_S
+    h.rotation_heartbeat()
+    assert h.tick()["rule"] == "rotation-execute-overdue"
+
+
+@pytest.mark.parametrize("plane_update", [
+    {"phase": "draining"},
+    {"candidate": {"runtime_id": "other"}},
+    {"previous": {"runtime_id": "other"}},
+    {"retiring": [{"runtime_id": "other"}]},
+    {"active": {"game": "soren91", "runtime_id": "other"}},
+])
+def test_overdue_rotation_fails_closed_while_switch_or_runtime_is_unproven(h, plane_update):
+    h.overdue_meriken_rotation()
+    h.plane.update(plane_update)
+    h.tick()
+    h.rotation_heartbeat()
+    assert h.tick(10000)["status"] == "healthy"
+    assert h.stopped_units == []
+
+
+def test_overdue_rotation_does_not_stop_terminal_or_nonactive_owner(h):
+    h.overdue_meriken_rotation(owner_status="restoring")
+    h.tick()
+    h.rotation_heartbeat()
+    assert h.tick(10000)["status"] == "healthy"
+    assert h.stopped_units == []
+
+
+def test_overdue_rotation_uses_explicit_hard_end_for_write_ahead_view_owner(h):
+    h.overdue_meriken_rotation()
+    owner = json.loads((h.state_dir / "soren91_corner.json").read_text())
+    owner.pop("rotation_runtime_id")
+    owner.pop("ends_at")
+    owner["hard_ends_at"] = h.now - 1
+    owner["weather_runtime_identity"] = {
+        "game": "soren91", "runtime_id": "g1-abcdef",
+        "generation": 1, "lease_id": None,
+    }
+    (h.state_dir / "soren91_corner.json").write_text(json.dumps(owner))
+    assert h.tick()["status"] == "waiting"
+    h.now += ar.ROTATION_EXECUTE_OVERDUE_GRACE_S
+    h.rotation_heartbeat()
+    assert h.tick()["last_result"] == "stop:0"
+
+
+def test_overdue_rotation_ignores_soft_ends_without_retro_runtime_binding(h):
+    h.overdue_meriken_rotation()
+    owner = json.loads((h.state_dir / "soren91_corner.json").read_text())
+    owner.pop("rotation_runtime_id")
+    owner["custom_runtime_identity"] = {
+        "game": "soren91", "runtime_id": "g1-abcdef",
+        "generation": 1, "lease_id": None,
+    }
+    (h.state_dir / "soren91_corner.json").write_text(json.dumps(owner))
+    h.tick()
+    h.rotation_heartbeat()
+    assert h.tick(10000)["status"] == "healthy"
+    assert h.stopped_units == []
+
+
+def test_overdue_rotation_requires_fresh_exact_heartbeat(h):
+    h.overdue_meriken_rotation()
+    h.rotation_heartbeat(at=h.now - 181)
+    h.tick()
+    assert h.tick(10000)["status"] == "healthy"
+    assert h.stopped_units == []
+
+
+def test_overdue_rotation_revalidates_proof_before_stopping(h):
+    h.overdue_meriken_rotation()
+    owner = json.loads((h.state_dir / "soren91_corner.json").read_text())
+    owner["status"] = "restoring"
+    (h.state_dir / "soren91_corner.json").write_text(json.dumps(owner))
+    assert h.worker._stop_overdue_rotation("r1:4321") == "refused:proof-lost"
+    assert h.stopped_units == []
+
+
+def test_overdue_rotation_attempts_accumulate_across_process_retries(h):
+    h.overdue_meriken_rotation()
+    h.tick()
+    h.now += ar.ROTATION_EXECUTE_OVERDUE_GRACE_S
+    h.rotation_heartbeat()
+    assert h.tick()["attempts"] == 1
+
+    h.rotation_heartbeat(pid=9876)
+    assert h.tick()["status"] == "waiting"
+    h.now += ar.ROTATION_EXECUTE_OVERDUE_GRACE_S
+    h.rotation_heartbeat(pid=9876)
+    result = h.tick()
+    assert result["status"] == "attempted"
+    assert result["attempts"] == 2
+    records = json.loads((h.state_dir / "auto_recovery.json").read_text())["records"]
+    assert list(records) == ["rotation-execute-overdue|r1"]
+
+
+def test_overdue_rotation_never_uses_hanjuku_initial_ends_at(h):
+    h.overdue_meriken_rotation(game="hanjuku-hero")
+    h.tick()
+    h.rotation_heartbeat()
+    assert h.tick(10000)["status"] == "healthy"
+    assert h.stopped_units == []
+
+
+def test_execution_state_resolver_is_not_limited_to_write_ahead_adapters(tmp_path):
+    path = tmp_path / "weather_corner.json"
+    resolve = ar.make_execution_state_file_resolver(
+        {"weather": SimpleNamespace(adapter="weather")},
+        lambda row: SimpleNamespace(state_path=path))
+    assert resolve("weather") == path
+    assert resolve("missing") is None
+
+
+def test_overdue_rotation_fails_closed_on_symlinked_owner_file(h):
+    h.overdue_meriken_rotation()
+    target = h.state_dir / "elsewhere.json"
+    target.write_text("{}")
+    (h.state_dir / "soren91_corner.json").unlink()
+    (h.state_dir / "soren91_corner.json").symlink_to(target)
+    h.tick()
+    h.rotation_heartbeat()
+    assert h.tick(10000)["status"] == "healthy"
+    assert h.stopped_units == []
 
 
 def test_rotation_latch_runs_the_operator_script_after_ten_minutes(h):

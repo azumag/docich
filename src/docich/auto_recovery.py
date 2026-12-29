@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import dataclass
+import datetime as dt
 import json
 from pathlib import Path
 import subprocess
@@ -54,6 +55,7 @@ POLL_LABELS = {
     "base-game": "ソ連ゲームの停止", "rotation-latch": "コーナー進行の停止",
     "yield-unpark": "裏のソ連ゲームの停止", "soren-round": "ソ連ゲームの固まり",
     "rotation-unowned": "コーナー開始前の停止",
+    "rotation-execute-overdue": "コーナー終了処理の停止",
     "hanjuku-dead": "半熟英雄の停止", "dead-runtime": "ゲームの停止",
     "bgm-mute": "BGMの無音",
 }
@@ -80,6 +82,17 @@ ROTATION_EXECUTION_UNITS = (
     "docich-paper-corner.service",
 )
 
+# A live slot heartbeat alone is not execution progress: the heartbeat thread
+# can keep writing while ``execute()`` is wedged inside the corner.  The
+# overdue proof below therefore also requires the exact owner row, its hard
+# end, and a stable canonical plane that still shows the corner runtime.  In
+# that shape no game-switch boundary or restore critical section is in flight;
+# the active owner should notice the end within its normal poll loop.  The
+# fault grace then gives it five more minutes before the process is stopped.
+ROTATION_EXECUTE_OVERDUE_GRACE_S = 300.0
+EXECUTE_OVERDUE_OWNER_STATUSES = frozenset({"active"})
+RUNTIME_IDENTITY_KEYS = ("game", "runtime_id", "generation", "lease_id")
+
 
 def make_owner_state_file_resolver(catalog, adapter_factory):
     """write-ahead が証明済みの adapter だけ、owner state path を引く。
@@ -92,6 +105,26 @@ def make_owner_state_file_resolver(catalog, adapter_factory):
         try:
             spec = catalog.get(corner_id)
             if spec is None or spec.adapter not in WRITE_AHEAD_OWNER_ADAPTERS:
+                return None
+            path = getattr(adapter_factory(spec), "state_path", None)
+            return path if isinstance(path, Path) else None
+        except Exception:
+            return None
+    return resolve
+
+
+def make_execution_state_file_resolver(catalog, adapter_factory):
+    """owner state path を execution-overdue 検証用に adapter 種別へ制限せず引く。
+
+    write-ahead 未証明 adapter を開始前停止の証明に使ってはいけないが、
+    既に exact request を持つ active owner の終了処理停止を読むだけなら
+    adapter 種別は安全根拠ではない。adapter 生成に失敗した corner だけを
+    対象外にし、1つの corner の設定事故で復旧全体を止めない。
+    """
+    def resolve(corner_id):
+        try:
+            spec = catalog.get(corner_id)
+            if spec is None:
                 return None
             path = getattr(adapter_factory(spec), "state_path", None)
             return path if isinstance(path, Path) else None
@@ -124,7 +157,8 @@ class AutoRecovery:
                  clock: Callable[[], float] = time.time,
                  run_script=None, release_pause=None,
                  runtime_dead=None, bgm_muted=None,
-                 owner_state_file=None, rotation_unit_stopper=None, proc_root="/proc",
+                 owner_state_file=None, execution_state_file=None,
+                 rotation_unit_stopper=None, proc_root="/proc",
                  poll_client: Callable[[], object | None] = lambda: None):
         self.state_dir = Path(state_dir)
         self.repo_root = Path(repo_root)
@@ -138,6 +172,10 @@ class AutoRecovery:
         self._runtime_dead = runtime_dead or self._prove_runtime_dead
         self._bgm_muted = bgm_muted or self._owned_bgm_muted
         self._owner_state_file = owner_state_file or (lambda corner: None)
+        # Backward-compatible default for tests and small embedders: without a
+        # separate execution resolver, use the write-ahead resolver only.  The
+        # production entrypoint passes the broader resolver explicitly.
+        self._execution_state_file = execution_state_file or self._owner_state_file
         self._rotation_unit_stopper = rotation_unit_stopper or self._systemctl_stop_rotation_unit
         self.proc_root = Path(proc_root)
         self._poll_client = poll_client
@@ -190,6 +228,15 @@ class AutoRecovery:
                 # 完了する時間を得る必要があるためである。
                 return Fault("rotation-unowned", unowned, 900.0,
                              attempt_key=unowned.rsplit(":", 1)[0])
+        if self.rotation_enabled():
+            overdue = self._overdue_rotation_execution(rotation, plane)
+            if overdue is not None:
+                # active owner の poll loop は秒刻みなので、hard end 後5分の
+                # 持続は normal restore 開始を大きく越える。retry は別 pid の
+                # 署名として grace をやり直し、試行回数だけ request 単位で引く。
+                return Fault("rotation-execute-overdue", overdue,
+                             ROTATION_EXECUTE_OVERDUE_GRACE_S,
+                             attempt_key=overdue.rsplit(":", 1)[0])
         if phase == "ready" and active.get("game") != BASE_GAME:
             ack = _read(self.soren_root / "tmp/state/game_lifecycle/ack.json") or {}
             if ack.get("status") == "stopped":
@@ -365,6 +412,126 @@ class AutoRecovery:
             return None
         return signature
 
+    def _trusted_execution_state_path(self, corner: object) -> Path | None:
+        """execution-overdue 検証に使う state_dir 直下の固定 owner JSON。"""
+        if not isinstance(corner, str) or not corner:
+            return None
+        try:
+            path = self._execution_state_file(corner)
+        except Exception:
+            return None
+        if not isinstance(path, Path):
+            return None
+        if path.parent != self.state_dir or path.is_symlink():
+            return None
+        return path
+
+    @staticmethod
+    def _execution_deadline(owner: dict) -> float | None:
+        """owner が自分で終えるはずの最も遅い固定期限を epoch 秒で返す。"""
+        def numeric(value):
+            return (float(value) if type(value) in (int, float)
+                    and not isinstance(value, bool) and value >= 0 else None)
+
+        if is_hanjuku(owner.get("game")):
+            # Hanjuku intentionally has no fixed session deadline: the active
+            # observer waits for game-over or stasis even after the initial
+            # retro-style ends_at value.  It must never be read as a strict
+            # execution deadline here.
+            return None
+        hard = numeric(owner.get("hard_ends_at"))
+        if hard is not None:
+            return hard
+        # ``ends_at`` alone is not a universal hard stop: interactive corners may
+        # intentionally finish in-flight work after it.  Only retro-style owners
+        # that bind ``rotation_runtime_id`` treat it as the strict slot end in
+        # their wait loop.  Other owners need an explicit hard end before the
+        # watchdog may use the deadline as proof.
+        if not isinstance(owner.get("rotation_runtime_id"), str):
+            return None
+        end = numeric(owner.get("ends_at"))
+        if end is not None:
+            return end
+        raw = owner.get("ends_at")
+        if isinstance(raw, str) and 1 <= len(raw) <= 64:
+            try:
+                parsed = dt.datetime.fromisoformat(raw.replace("Z", "+00:00"))
+            except ValueError:
+                return None
+            if parsed.tzinfo is not None:
+                return parsed.timestamp()
+        return None
+
+    @staticmethod
+    def _runtime_identity_matches(expected: dict, active: dict) -> bool:
+        if not isinstance(expected, dict) or not isinstance(active, dict):
+            return False
+        if set(expected) != set(RUNTIME_IDENTITY_KEYS):
+            return False
+        return all(expected.get(key) == active.get(key) for key in RUNTIME_IDENTITY_KEYS)
+
+    def _owner_runtime_is_stable_active(self, owner: dict, plane: dict) -> bool:
+        """stable plane が owner の exact runtime をまだ映すかだけを見る。
+
+        ``ready`` でも candidate/previous/retiring が残る間は切替の途中なので、
+        execution の停止と切替中の正常待ちを分けるためには使わない。
+        """
+        if not isinstance(plane, dict) or plane.get("phase") != "ready":
+            return False
+        if plane.get("candidate") is not None or plane.get("previous") is not None:
+            return False
+        if plane.get("retiring"):
+            return False
+        active = plane.get("active")
+        if not isinstance(active, dict):
+            return False
+        for key, value in owner.items():
+            if key.endswith("_runtime_identity") and self._runtime_identity_matches(value, active):
+                return True
+        runtime_id = owner.get("rotation_runtime_id")
+        game = owner.get("game")
+        return (isinstance(runtime_id, str) and runtime_id
+                and active.get("runtime_id") == runtime_id
+                and isinstance(game, str) and active.get("game") == game)
+
+    def _overdue_rotation_execution(self, rotation: dict | None, plane: dict) -> str | None:
+        """active owner が hard end を越えても終了処理へ入らない実行署名を返す。
+
+        停止対象は exact request・exact pid の heartbeat が生きている reviewed
+        rotation service だけに限定する。latch や owner state はここでは書かず、
+        process death 後の次 tick が既存の crash-resume を再生する。したがって
+        「latch は execute() 退出後にしか書かれない」不変条件を壊さない。
+        """
+        if not isinstance(rotation, dict) or rotation.get("status") != "running":
+            return None
+        pending = rotation.get("pending")
+        if not isinstance(pending, dict) or pending.get("phase") != "dispatched":
+            return None
+        request_id = pending.get("request_id")
+        corner = pending.get("corner")
+        if not isinstance(request_id, str) or not request_id or not isinstance(corner, str):
+            return None
+        heartbeat_pid = self._fresh_rotation_slot_heartbeat(pending)
+        if heartbeat_pid is None:
+            return None
+        path = self._trusted_execution_state_path(corner)
+        if path is None or not path.is_file():
+            return None
+        try:
+            owner = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError, UnicodeError):
+            return None
+        if not isinstance(owner, dict) or owner.get("rotation_request_id") != request_id:
+            return None
+        if owner.get("status") not in EXECUTE_OVERDUE_OWNER_STATUSES:
+            return None
+        deadline = self._execution_deadline(owner)
+        if deadline is None or self.clock() <= deadline:
+            return None
+        if not self._owner_runtime_is_stable_active(owner, plane):
+            return None
+        return f"{request_id}:{heartbeat_pid}"
+
     def _rotation_unit_name(self, pid: int) -> str | None:
         """pid が属する reviewed rotation unit だけを cgroup から返す。"""
         try:
@@ -397,6 +564,44 @@ class AutoRecovery:
         except (OSError, subprocess.TimeoutExpired):
             return -1
         return done.returncode
+
+    def _stop_overdue_rotation(self, signature: str) -> str:
+        """同じ overdue 証明が残っているときだけ rotation service を止める。
+
+        owner state や latch には触れない。stop された execute は latch を書かずに
+        死ぬため、次の timer tick は write-ahead reservation と非終端 owner から
+        通常の crash-resume へ入る。これが二重駆動を避ける境界である。
+        """
+        try:
+            with self.store.lock(exclusive=False, blocking=False):
+                plane, missing = self.store.canonical.load()
+        except Exception:
+            return "refused:proof-lost"
+        if missing:
+            return "refused:proof-lost"
+        rotation = _read(self.state_dir / "corner_rotation.json")
+        if self._overdue_rotation_execution(rotation, plane) != signature:
+            return "refused:proof-lost"
+        try:
+            pid = int(signature.rsplit(":", 1)[1])
+        except (IndexError, ValueError):
+            return "refused:proof-lost"
+        unit = self._rotation_unit_name(pid)
+        if unit is None:
+            return "refused:unit-unproven"
+        # systemctl stop は完了まで待つ。stop job の実行前にもう一度 cgroup を
+        # 照合し、検知後に別の手動プロセスへ pid が入れ替わったものを止めない。
+        if self._rotation_unit_name(pid) != unit:
+            return "refused:unit-unproven"
+        try:
+            with self.store.lock(exclusive=False, blocking=False):
+                plane, missing = self.store.canonical.load()
+        except Exception:
+            return "refused:proof-lost"
+        rotation = _read(self.state_dir / "corner_rotation.json")
+        if missing or self._overdue_rotation_execution(rotation, plane) != signature:
+            return "refused:proof-lost"
+        return f"stop:{self._rotation_unit_stopper(unit)}"
 
     def _stop_unowned_rotation(self, signature: str) -> str:
         """同じ owner 未作成予約の証明が残っているときだけ rotation service を止める。
@@ -477,6 +682,8 @@ class AutoRecovery:
             return self._release_pause(), False
         if fault.rule == "rotation-unowned":
             return self._stop_unowned_rotation(fault.signature), False
+        if fault.rule == "rotation-execute-overdue":
+            return self._stop_overdue_rotation(fault.signature), False
         if fault.rule == "dead-runtime":
             result = self.coordinator.recover(timeout_s=150.0, expected_snapshot=plane)
             return f"{result.status}:{result.error_code or 'ok'}", False
@@ -675,10 +882,13 @@ def main(argv=None) -> int:
 
     owner_state_file = make_owner_state_file_resolver(
         catalog, lambda spec: make_corner_adapter(g, spec))
+    execution_state_file = make_execution_state_file_resolver(
+        catalog, lambda spec: make_corner_adapter(g, spec))
 
     worker = AutoRecovery(g.state_dir, root, args.soren_root, _coordinator(g),
                           rotation_enabled=lambda: rotation_enabled(g),
                           owner_state_file=owner_state_file,
+                          execution_state_file=execution_state_file,
                           poll_client=lambda: configured_poll_client(g)[0])
     follow(worker.tick, report=lambda result: print(
         json.dumps(result, sort_keys=True), flush=True))
