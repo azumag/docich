@@ -27,6 +27,7 @@ from docich.hanjuku_speedrun.hanjuku.judgment.events import BALLOON_FINCH_MAX_HP
 from docich.hanjuku_speedrun.hanjuku.judgment.balloon import balloon_assessment, balloon_command_selected
 from docich.hanjuku_speedrun.hanjuku.judgment.akematsu import akematsu_assessment, akematsu_command_selected
 from docich.hanjuku_speedrun.hanjuku.judgment.omedetori import omedetori_assessment, omedetori_command_selected
+from docich.hanjuku_speedrun.hanjuku.judgment.tamagocarry import tamagocarry_assessment
 from docich.hanjuku_speedrun.hanjuku.os_layer.commands import BATTLE_TEXT_HOLD_A_FRAMES, FAST_FORWARD_HOLD_A_FRAMES, SUMMON_TURN_HOLD_A_FRAMES, SUMMON_TURN_HOLD_DELAY_MS, SUMMON_TURN_HOLD_TICKS, _battle_menu_to, a_advance_actions, hold_a, menu_to, pad
 from docich.hanjuku_speedrun.hanjuku.os_layer.readers import ALL_CARD_NAMES, BATTLE_MENU, _current, _fold_skill, _options
 from docich.hanjuku_speedrun.hanjuku.os_layer.world import NAME
@@ -7814,13 +7815,18 @@ def monster_menu_step(screen: Screen, mem):
                        and ally.name == 'おめでとり' and len(skill_lines) == 2
                        and (_fold_skill(skill_lines[0].known) == _fold_skill('ミカンをおす')
                             or _fold_skill(skill_lines[1].known) == _fold_skill('あたためる')))
+    tamagocarry_cycle = (owner == 'ally' and ally is not None
+                         and ally.name == 'たまごキャリー' and len(skill_lines) == 2
+                         and (_fold_skill(skill_lines[0].known) == _fold_skill('うっちゃり')
+                              or _fold_skill(skill_lines[1].known) == _fold_skill('たまご')))
     akematsu = akematsu_assessment(mem, ally, enemy) if akematsu_cycle else None
     omedetori = omedetori_assessment(mem, ally, enemy) if omedetori_cycle else None
+    tamagocarry = tamagocarry_assessment(ally) if tamagocarry_cycle else None
     # balloon_assessment resolves the previous turn's pending command. Call it
     # once per menu observation, before the cache test, so an unchanged HP panel
     # after a closed turn cannot hide the consecutive-inflate cap.
     balloon = balloon_assessment(mem, ally, enemy, BALLOON_FINCH_MAX_HP) if balloon_cycle else None
-    special_cycle = balloon_cycle or akematsu_cycle or omedetori_cycle
+    special_cycle = balloon_cycle or akematsu_cycle or omedetori_cycle or tamagocarry_cycle
     # v1948 attempt latch (design §3.1): zero-damage effect skills already
     # sent once against this monster. Dedicated rules above keep priority;
     # the guards below (behind fallback, final guard, stall blocked) are
@@ -7834,7 +7840,8 @@ def monster_menu_step(screen: Screen, mem):
                     if MONSTER_STATUS_SKILL_TRIES <= 1 and not status_same_turn else ())
     # A live deployment can change a rule while the menu HP stays unchanged.
     # Re-evaluate old cached choices on the first new-policy observation.
-    special_epoch = ('20261029-omedetori-v1' if omedetori_cycle
+    special_epoch = ('20261230-tamagocarry-egg-hp-v1' if tamagocarry_cycle
+                     else '20261029-omedetori-v1' if omedetori_cycle
                      else '20261208-balloon-inflate-cap-v1' if balloon_cycle
                      else '20261016-balloon-akematsu-v2')
     if (not mem.get('monster_menu_choice') or mem.get('monster_menu_choice_hp') != hp_state
@@ -7847,6 +7854,7 @@ def monster_menu_step(screen: Screen, mem):
             or (balloon_cycle and mem.get('monster_menu_choice') != balloon['action'])
             or (akematsu_cycle and mem.get('monster_menu_choice') != akematsu['action'])
             or (omedetori_cycle and mem.get('monster_menu_choice') != omedetori['action'])
+            or (tamagocarry_cycle and mem.get('monster_menu_choice') != tamagocarry['action'])
             or (total_cap_reached and mem.get('monster_menu_choice') != 'retreat')
             or mem.get('monster_menu_choice') == 'retreat'
             or (damage_second and mem.get('monster_menu_choice') not in ('skill2', 'retreat'))
@@ -7896,6 +7904,9 @@ def monster_menu_step(screen: Screen, mem):
         elif omedetori_cycle:
             # One ミカンをおす, then the self-destruct あたためる at the next decision.
             default = omedetori['action']
+        elif tamagocarry_cycle:
+            # Owner 2026-12-30: うっちゃり by default, たまご once HP is at or below 100.
+            default = tamagocarry['action']
         elif heal_first:
             # Generic heal-first monsters still use the best HP observed in
             # this menu session as their recovery target.
