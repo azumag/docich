@@ -927,11 +927,18 @@ jobs:
           # Issue #970: audio/youtube/poll/prediction/stream_noon_audit/goal workers
           # are started once by start_all.sh and keep the previously projected
           # code resident, so a reviewed runtime change is not active until they
-          # are replaced. Restarting them is an explicit decision: this step only
-          # runs when the reviewed epoch below changes.
-          if git -C candidate diff --quiet "$BEFORE_SHA" "$SHA" -- ops/vm_actions/restart_poll_workers_epoch; then
-            exit 0
+          # are replaced. Restarting them is an explicit decision: the reviewed
+          # epoch is compared against the immediate parent push. Canonical
+          # YouTube implementation changes do not appear in the Soviet
+          # comparison, so they activate through the same reviewed restart.
+          restart_required=0
+          if ! git -C candidate diff --quiet "$BEFORE_SHA" "$SHA" -- ops/vm_actions/restart_poll_workers_epoch; then
+            restart_required=1
           fi
+          if ! git -C candidate diff --quiet "$BEFORE_SHA" "$SHA" -- youtube_chat.sh scripts/youtube/youtube_worker.sh; then
+            restart_required=1
+          fi
+          [[ "$restart_required" -eq 1 ]] || exit 0
 
           bash -n control/ops/vm_actions/restart_poll_workers.sh
           ssh_args=(-F /dev/null -T -p "$port" -i "$RUNNER_TEMP/vm-ssh/key" -o BatchMode=yes -o IdentitiesOnly=yes -o IdentityAgent=none -o ForwardAgent=no -o ClearAllForwardings=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/vm-ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o ConnectTimeout=20)

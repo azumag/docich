@@ -373,6 +373,18 @@ class AuthorizeTests(unittest.TestCase):
         for forbidden in ("systemctl", "sudo", "tmux", "pkill"):
             self.assertNotIn(forbidden, helper)
 
+    def test_workflow_restart_poll_workers_covers_canonical_youtube_paths(self):
+        workflow = WF.read_text(encoding="utf-8")
+        step = workflow.split(
+            "Restart resident poll workers after reviewed runtime epoch", 1
+        )[1].split("- name:", 1)[0]
+        self.assertIn("ops/vm_actions/restart_poll_workers_epoch", step)
+        self.assertIn("youtube_chat.sh scripts/youtube/youtube_worker.sh", step)
+        self.assertIn('[[ "$restart_required" -eq 1 ]] || exit 0', step)
+        self.assertIn("cat control/ops/vm_actions/restart_poll_workers.sh |", step)
+        self.assertIn("exec docich production $SHA", step)
+        self.assertNotIn("VM_COMMAND", step)
+
     def test_workflow_restart_soviet_watchdog_uses_reviewed_fixed_script(self):
         workflow = WF.read_text(encoding="utf-8")
         self.assertIn("Restart resident soviet_watchdog after reviewed runtime epoch", workflow)
