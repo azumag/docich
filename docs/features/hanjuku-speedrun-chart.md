@@ -2592,3 +2592,23 @@ Yジャンプでは、`y_jumped['RECALL']` がボス城名だけしか残らず�
   通さないこと、exact cell不明の receipt では確認せず再計測へ戻ること、`camp_recheck` keyのY_ROUTEが
   入口・house arrival・battle deferral・failure ledger・sortie observerから見えて abortやscene cleanupでも
   owner keyごと消えること、camp-HP probe enumを operational recallと混同しないことを確認する。
+
+## v2502: 第10-12話のボス出現ラッチをRTAチャートのboss_openへ使う
+
+第10話の実戦 `a0004-g1906` では、17:06:00 に全通常城確保で `boss_spawn_latched` が立ち、
+最初のチャートではコンポート・トレビス・ベーグルの3件がボス行きに並んだ。しかし17:06:32に
+ファルゲが敵へ落ちると、White Houseのドクロを未計測だったため `rta_boss_open` は立たず、
+17:06:42のチャートは `10-open` / `10-retake` へ戻った。ボス2件目の出撃は17:20:39まで遅れ、
+最初の出撃から約14分空いた。機械計画側の `_spawned_boss_open` は第10-12話でボス出現後の
+側面城喪失でもボス城が消えないことを既に扱っていたが、RTAチャート側はその章内ラッチを見ていなかった。
+
+- 第10-12話では、`boss_spawned` の章内ラッチ、または同じ章の測定済み `boss_cell` を
+  RTAチャートの `boss_open` として扱う。これによりボス出現後に側面城を奪われても
+  `10-boss` / `10-relay` / `boss_only` が外れず、通常城奪還へ波を割り戻さない。
+- 同じ証拠を `observe` で `rta_boss_open` にも反映し、roster read・補充判定など
+  `rta_boss_open` を直接見る既存経路と説明表示の対象をそろえる。第10-12話以外では
+  従来どおり全体マップのドクロ実測だけを使い、通常城ledgerだけでは開けない。
+- 回帰テストでは、第10話で側面城を1城失った状態でも `boss_spawned` または測定済み
+  `boss_cell` があれば `10-boss` / `10-boss-wait` が残り、`10-retake` へ戻らず、
+  `observe` が `rta_boss_open` を立てることを確認する。実戦での効果は未測定であり、
+  次の半熟ランではボス1件目から2件目以降の出撃間隔、`rta_chart` のrule遷移、ボス撃破時刻を確認する。

@@ -151,6 +151,16 @@ def rules(chapter):
     return RULES.get(chapter, ()) if enabled() else ()
 
 
+def _late_boss_spawned(mem, chapter) -> bool:
+    if chapter not in (10, 11, 12):
+        return False
+    latched = mem.get('boss_spawned')
+    skull = mem.get('boss_cell') or {}
+    return (latched is True or latched == chapter
+            or (isinstance(skull, dict) and skull.get('chapter') == chapter
+                and isinstance(skull.get('cell'), (list, tuple)) and len(skull['cell']) == 2))
+
+
 def situation(mem) -> dict:
     chapter = mem.get('chapter') or 0
     normal = {c for c in chart.castles(chapter) if not chart.is_boss_castle(c)}
@@ -163,10 +173,11 @@ def situation(mem) -> dict:
     guarded = {castle for castle, names in garrison.items()
                if isinstance(names, (list, tuple))
                and any(isinstance(n, str) and n not in trio for n in names)}
+    spawned = _late_boss_spawned(mem, chapter)
     return {'captured': captured, 'lost': set(mem.get('lost') or ()),
             'all_normal': bool(normal) and normal <= captured | {chart.home_castle(chapter)}
             and not mem.get('home_lost'),
-            'boss_open': mem.get('rta_boss_open') == chapter,
+            'boss_open': mem.get('rta_boss_open') == chapter or spawned,
             'stock': _stock(mem), 'shopped': mem.get('rta_shopped') == chapter,
             'castles_left': len(normal - captured - {chart.home_castle(chapter)}),
             'marching': len(marches(mem)),
@@ -254,11 +265,13 @@ def _note_boss_appeared(mem):
     castles for a moment with none on the map, and eleven armies camped there.
     """
     chapter = mem.get('chapter')
+    skull_seen = mem.get('boss_skull_seen') == chapter
     if (chapter in BOSS_APPEARS and rules(chapter) and mem.get('rta_boss_open') != chapter
-            and mem.get('boss_skull_seen') == chapter):
+            and (skull_seen or _late_boss_spawned(mem, chapter))):
         mem['rta_boss_open'] = chapter
         _record(mem, 'rta_boss_appeared', observed_metric={'captured': len(mem.get('captured') or ())},
-                reason='全体マップでボス城のドクロを見たので、城を奪われてもボス攻撃を続ける')
+                reason='全体マップでボス城のドクロを見たので、城を奪われてもボス攻撃を続ける' if skull_seen
+                else 'ボス城の出現が章内ラッチまたは測定セルで確かなので、城を奪われてもボス攻撃を続ける')
 
 
 def note_shopped(mem):
