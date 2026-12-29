@@ -2331,12 +2331,26 @@ def _king_on_stage(screen, mem):
 
     g1874 2026-12-26 16:44 ピオーネ: the entry message was not read, so no record
     held back the A sent at every dark frame, and it picked こうげき.
+
+    docich#8825 (g1954 2026-12-29): the chapter-ending cinema that follows the
+    last king names him again (「しきおう フォーリシアを たおした!」 and the
+    narration after it). With the battle record already closed, every such page
+    re-latched mem['summon_scene'] through this probe, and because a cinema is
+    all text/unknown frames the latch never cleared: the whole event ran under
+    summon dialogue doctrine (sparse A holds) instead of the normal text
+    advance, and the corner died screen_stalled on an unadvanceable page.
+    Defeat narration is not a pre-fight stage: skip pages that report the kill,
+    and skip kings already proven defeated.
     """
     from docich.hanjuku_speedrun.hanjuku_map_sources import SEASON_KINGS
     from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
     text = str(screen.text or '').replace(' ', '')
+    if 'たおし' in text:
+        return False
+    victories = mem.get('boss_victories')
+    defeated = victories if isinstance(victories, dict) else {}
     return (rta_chart.enabled() and mem.get('chapter') == 4 and not mem.get('battle')
-            and any(king in text for king in SEASON_KINGS))
+            and any(king in text and king not in defeated for king in SEASON_KINGS))
 
 
 def summon_dialogue_pace(screen, mem, phase, kind, actions, digest):
