@@ -9,7 +9,7 @@ from docich.hanjuku_speedrun import hanjuku_chart as chart
 from docich.hanjuku_speedrun.hanjuku_egg_stock import observed_uses
 from docich.hanjuku_speedrun.hanjuku_reference import GENERAL_STATS
 from docich.hanjuku_speedrun.hanjuku.state import egg_memory
-from docich.hanjuku_speedrun.hanjuku.state.recall_phases import CampRecheckStage, RecallStage, RECALL_MOVE_MODE_STAGES, coerce_camp_recheck_stage, coerce_recall_stage, RecallVerificationStatus
+from docich.hanjuku_speedrun.hanjuku.state.recall_phases import CampRecheckStage, RecallStage, RECALL_MOVE_MODE_STAGES, coerce_camp_recheck_stage, coerce_recall_stage, RecallVerificationStatus, recall_owner_state
 from docich.hanjuku_speedrun.hanjuku.state.regions import flow as _flow, journal as _journal, plan as _plan_region, owned_value, sorties as _sorties
 from docich.hanjuku_speedrun.hanjuku.os_layer.screen import BATTLE_FOREGROUND_KINDS
 
@@ -29,7 +29,8 @@ def camp_state(mem):
     state = store.get('camp_recheck')
     if isinstance(state, dict):
         stage = state.get('stage')
-        if isinstance(stage, str) and stage in {RecallStage.MENU, RecallStage.DEST, RecallStage.AWAIT_DISPATCH, RecallStage.AWAIT_DISPATCH_STALE}:
+        if (isinstance(stage, str) and not isinstance(stage, CampRecheckStage)
+                and stage in {RecallStage.MENU, RecallStage.DEST, RecallStage.AWAIT_DISPATCH, RecallStage.AWAIT_DISPATCH_STALE}):
             store['recall'] = state
             store.pop('camp_recheck', None)
             return None
@@ -348,7 +349,7 @@ def _invalidate(mem, reason, actor=None, *, new_game=False):
     drop_ui = (bool(raw_state) and (new_game or not isinstance(raw_state, dict)
                                   or state.get('retreat_recheck') or state.get('anonymous_recheck'))
                and (actor is None or state.get('general') in (None, actor)))
-    recall = _flow(mem).get('recall')
+    recall = recall_owner_state(_flow(mem))
     relay_aimed = isinstance(recall, dict) and recall.get('relay')
     if drop_ui and not relay_aimed:
         # A camp recall that already re-aimed itself at the back-half relay
@@ -465,7 +466,7 @@ def observe_camp_status(screen, mem):
             or not _clean_name(info['general'])):
         return
     actor = info['general']
-    owner = _flow(mem).get('recall') or _flow(mem).get('house') or {}
+    owner = recall_owner_state(_flow(mem)) or _flow(mem).get('house') or {}
     if isinstance(owner, dict) and owner.get('general') not in (None, actor):
         return  # another actor's requested status cannot adopt this page
     house.observe_hero_repair_status(info, mem)
@@ -609,7 +610,7 @@ def _defer(mem, state, reason, *, status=RecallVerificationStatus.NEEDS_OBSERVAT
             row.update(status=RecallVerificationStatus.ARRIVAL_UNCONFIRMED, retry_after=mem['tick'] + ARRIVAL_RETRY_TICKS)
         if _valid_camp(mem, state):
             row['camp_observation'] = state['camp_observation']
-    recall = _flow(mem).get('recall')
+    recall = recall_owner_state(_flow(mem))
     battle = mem.get('battle') if isinstance(mem.get('battle'), dict) else {}
     from docich.hanjuku_speedrun.hanjuku.os_layer.world import NAME
     ally = battle.get('ally')
@@ -631,7 +632,7 @@ def _defer(mem, state, reason, *, status=RecallVerificationStatus.NEEDS_OBSERVAT
                        and not own_battle)
     discarded = False
     if preserve_recall:
-        if _flow(mem).get('camp_recheck') is state:
+        if _flow(mem).get('camp_recheck') is state and state is not recall:
             _flow(mem).pop('camp_recheck', None)
         recall['battle_return'] = True
     else:
@@ -639,7 +640,10 @@ def _defer(mem, state, reason, *, status=RecallVerificationStatus.NEEDS_OBSERVAT
             _pop_owner_state(mem, state)
             discarded = True
         elif not (isinstance(recall, dict) and recall.get('relay')):
-            _flow(mem).pop('recall', None)
+            if isinstance(recall, dict):
+                _pop_owner_state(mem, recall)
+            else:
+                _flow(mem).pop('recall', None)
             discarded = True
         if discarded and (mem.get('y_jump') or {}).get('step') == 'RECALL':
             mem.pop('y_jump', None)  # orphaned recall jumps must not keep a dead owner
@@ -1127,7 +1131,7 @@ def recall_ready(mem, frame):
     """Would the recall act on this idle map frame? Never changes its budgets."""
     from docich.hanjuku_speedrun.hanjuku.flows.recall import _filter_recall_skip
     from docich.hanjuku_speedrun.hanjuku.os_layer.readers import own_camps
-    if frame is None or _flow(mem).get('recall'):
+    if frame is None or recall_owner_state(_flow(mem)):
         return False
     queue = _scope(mem)
     # The same condition that starts a named search in ``_step_flow``: a row it
@@ -1207,7 +1211,7 @@ def step(screen, mem, frame, existing):
     if interrupt(screen, mem):
         return [] if mem.get('battle') and screen.kind == 'map' else None
     if (screen.kind != 'world_map'
-            and _battle_covers_picker(screen, mem, _flow(mem).get('recall'))):
+            and _battle_covers_picker(screen, mem, recall_owner_state(_flow(mem)))):
         # Combat owns its screens. The record outlives the fight by one frame:
         # hold that frame, or the sortie code cancels the restored picker.
         return [] if screen.kind in ('map', 'map_target') else None
@@ -1418,7 +1422,7 @@ def _step_flow(screen, mem, frame, existing):
                              if tuple(camp.get('target') or ()) in straggler_targets]
         actions = (world_map_step(screen, mem, frame) if screen.kind == 'world_map'
                    else existing(screen, mem, frame, observed_camps=visible_camps))
-        current = _flow(mem).get('recall') or {}
+        current = recall_owner_state(_flow(mem)) or {}
         if straggler_targets and tuple(current.get('target') or ()) in straggler_targets:
             current['cliff_straggler_recall'] = True
         if queue and current.get('stage') == RecallStage.MENU and screen.kind == 'map' and actions == [pad('a')]:
@@ -1456,9 +1460,9 @@ def _step_flow(screen, mem, frame, existing):
                else existing(screen, mem, frame))
     job = (_flow(mem).get('post_month_status') or {}).get('job') or {}
     if (job.get('from_recall') and job.get('name') == state.get('general')
-            and not _flow(mem).get('recall')):
+            and not recall_owner_state(_flow(mem))):
         return actions  # the monthly task reads the castle this recall opened
-    if not _flow(mem).get('recall'):
+    if not recall_owner_state(_flow(mem)):
         # Preserve only a pre-existing anonymous cooldown; this named failure
         # must never put all other camps on a new 400-observation hold.
         if skip_before is None:
@@ -1530,7 +1534,7 @@ def camp_hp_probe_step(screen, mem, frame):
         return None
     probe = mem.get('camp_hp_probe')
     if probe is None:
-        if (_flow(mem).get('recall') or screen.kind != 'map' or frame is None
+        if (recall_owner_state(_flow(mem)) or screen.kind != 'map' or frame is None
             or _plan_region(mem).get('attack')
             or any(owned_value(mem, k) for k in PROBE_BUSY_KEYS) or any(_flow(mem).get(k) for k in PROBE_FLOW_KEYS)):
             return None
@@ -1550,8 +1554,10 @@ def camp_hp_probe_step(screen, mem, frame):
         mem['camp_hp_probe_counts'] = {**counts, key: counts.get(key, 0) + 1}
         mem['camp_hp_probe'] = {'stage': CampRecheckStage.PROBE_MENU, 'general': actor, 'key': key, 'steps': 0}
         return [pad('a')]
+    if probe.get('stage') == 'menu':
+        probe['stage'] = CampRecheckStage.PROBE_MENU
     # Yield mid-probe as well: a recall or a due retreat recheck that appears now takes the frame.
-    if (_flow(mem).get('recall') or _recheck_due(mem) or _plan_region(mem).get('attack')
+    if (recall_owner_state(_flow(mem)) or _recheck_due(mem) or _plan_region(mem).get('attack')
             or any(owned_value(mem, k) for k in PROBE_BUSY_KEYS)
             or any(_flow(mem).get(k) for k in PROBE_FLOW_KEYS)):
         return _probe_abort(mem)

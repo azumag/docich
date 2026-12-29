@@ -2895,12 +2895,13 @@ def _aim_at_orbit(mem, state):
         return
     current = mem.get('recall_orbit_aim')
     receipt_cell = _navigation.y_jump_landing_cell(mem, 'RECALL')
+    receipt_unverified = bool((mem.get('y_jumped') or {}).get('RECALL')) and receipt_cell is None
     current_rejected = chart.ch9_shared_failed_orbit_aim(mem, current)
     receipt_rejected = chart.ch9_shared_failed_orbit_aim(mem, receipt_cell)
     if current_rejected:
         mem.pop('recall_orbit_aim', None)
         current = None
-    if current_rejected or receipt_rejected:
+    if current_rejected or receipt_rejected or receipt_unverified:
         # A jump receipt earned for this now-rejected frozen aim must not
         # confirm a reselected open orbit through the stale target placement.
         # The exact cell is receipt metadata because a thin track can freeze

@@ -98,10 +98,24 @@ def test_map_y_route_does_not_resend_y_on_already_open_world_map(monkeypatch):
     assert mem['y_jump']['moves'] == 1
 
 
-def test_deferring_y_route_owner_drops_orphaned_recall_jump():
+def test_deferring_a_live_y_route_owner_preserves_the_battle_interrupted_jump():
     mem = memory('anonymous')
     state = _flow(mem)['camp_recheck']
     state['stage'] = RecallStage.Y_ROUTE
+    mem['y_jump'] = {'step': 'RECALL', 'goal': 'アルマムーン', 'mode': 'target', 'moves': 0, 'wait': 0}
+
+    camp_recheck._defer(mem, state, 'test cleanup')
+
+    assert _flow(mem)['camp_recheck'] is state
+    assert state['battle_return'] is True
+    assert 'y_jump' in mem
+
+
+def test_deferring_an_invalid_y_route_owner_drops_orphaned_recall_jump():
+    mem = memory('anonymous')
+    state = _flow(mem)['camp_recheck']
+    state['stage'] = RecallStage.Y_ROUTE
+    state['anonymous_chapter'] = 2  # a foreign serialized owner is not safe resume context
     mem['y_jump'] = {'step': 'RECALL', 'goal': 'アルマムーン', 'mode': 'target', 'moves': 0, 'wait': 0}
 
     camp_recheck._defer(mem, state, 'test cleanup')

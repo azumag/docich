@@ -73,7 +73,7 @@ def _departure_after_recall(mem):
     recall hid each departure, so its order stayed pending and undeliverable
     while the map only waited.
     """
-    request, recall = _flow(mem).get('departure_request'), _flow(mem).get('recall')
+    request, recall = _flow(mem).get('departure_request'), recall_owner_state(_flow(mem))
     attempt = _flow(mem).get('sortie_attempt')
     if not all(isinstance(row, dict) for row in (request, recall, attempt)):
         return False
@@ -93,7 +93,7 @@ def observe_sortie_transition(screen, mem, previous_kind=None):
     _sortie_resume_reconcile(mem)
     # A recall destination picker belongs to the recall, not to an active
     # chart sortie's interrupted target selection.
-    if ((_flow(mem).get('recall') or {}).get('stage') == RecallStage.DEST
+    if ((recall_owner_state(_flow(mem)) or {}).get('stage') == RecallStage.DEST
             or (is_awaiting_dispatch(mem) and not _departure_after_recall(mem))):
         return
     order = _order(mem)
@@ -398,7 +398,7 @@ def boss_stall_escape_step(mem, kind, phase):
     """
     parked = parked_boss_steps(mem)
     if (not parked or _plan_region(mem).get('active') or mem.get('battle') or _plan_region(mem).get('attack')
-            or _flow(mem).get('recall')):
+            or _recall_owner_state(mem)):
         return None
     if kind == 'text':
         if phase not in ('shop', 'month'):
@@ -434,7 +434,7 @@ def boss_sortie_menu_escape_step(mem, kind, actions):
     """
     active = _plan_region(mem).get('active')
     if (not active or kind not in BOSS_SORTIE_MENU_KINDS or actions != []
-            or mem.get('battle') or _plan_region(mem).get('attack') or _flow(mem).get('recall')):
+            or mem.get('battle') or _plan_region(mem).get('attack') or _recall_owner_state(mem)):
         mem.pop('boss_sortie_menu_hold', None)
         return None
     order = _order_for_step(mem, active)
@@ -2969,7 +2969,7 @@ def boss_door_candidate(mem):
     if (not rta_chart.enabled() or boss is None or chapter == chart.MOVING_BOSS_CHAPTER
             or not chart.castles(chapter).get(boss)
             or isinstance(mem.get('general_jump'), dict) or mem.get('y_jump')
-            or mem.get('castle_jump') or _flow(mem).get('recall')
+            or mem.get('castle_jump') or _recall_owner_state(mem)
             or _plan_region(mem).get('active') is not None
             or recall._month_end_soon(mem)):
         return None
@@ -5154,10 +5154,10 @@ def _target_roof_under_marker(screen, mem, frame, order) -> bool:
     """
     if (chart.is_boss_castle(order['target'])
             and (mem.get('y_jumped') or {}).get(order['step']) == order['target']
-            and (mem.get('chapter') or 0) == 9 and order.get('step') == 'RECALL'
-            and chart.ch9_shared_failed_orbit_aim(
-                mem, y_jump_landing_cell(mem, 'RECALL'))):
-        return False
+            and (mem.get('chapter') or 0) == 9 and order.get('step') == 'RECALL'):
+        receipt_cell = y_jump_landing_cell(mem, 'RECALL')
+        if receipt_cell is None or chart.ch9_shared_failed_orbit_aim(mem, receipt_cell):
+            return False
     s = _cursor(screen)
     if not s or frame is None:
         return True

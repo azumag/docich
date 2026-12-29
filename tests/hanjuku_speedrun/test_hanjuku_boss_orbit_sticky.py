@@ -452,6 +452,32 @@ def test_a_pre_metadata_recall_receipt_uses_the_completion_cursor_as_landing_cel
     assert mem['recall_orbit_aim'] == aim(A)
 
 
+def test_an_unverifiable_pre_metadata_recall_receipt_is_dropped_before_confirmation():
+    state = {'stage': 'dest', 'steps': 0, 'boss': True, 'goal': BOSS,
+             'target': [60, 60], 'camp_world': list(chart.CH9_BOSS_WAYPOINT)}
+    mem = _recall_mem(recall=state)
+    mem['y_jumped'] = {'RECALL': BOSS}
+    screen = Screen(lines=[], hand=None, text='', kind='map_target', cursor=(70, 70))
+    screen.marker = (70, 70)
+
+    assert recall._boss_redirect_dest_step(screen, mem, FRAME, state, (70, 70)) == [pad('y')]
+    assert mem['recall_orbit_aim'] == aim(A)
+    assert 'RECALL' not in (mem.get('y_jumped') or {})
+    assert mem['y_jump']['step'] == 'RECALL'
+    assert 'camp_recall_requested' not in decisions(mem)
+
+
+def test_an_unverifiable_pre_metadata_recall_cell_does_not_use_the_roof_shortcut():
+    from docich.hanjuku_speedrun.hanjuku.flows import map as map_flow
+    mem = _recall_mem()
+    mem['y_jumped'] = {'RECALL': BOSS}
+    screen = Screen(lines=[], hand=None, text='', kind='map_target', cursor=None)
+    screen.marker = (70, 70)
+    order = {'step': 'RECALL', 'target': BOSS}
+
+    assert not map_flow._target_roof_under_marker(screen, mem, None, order)
+
+
 def test_a_blacklisted_exact_recall_cell_does_not_use_the_roof_shortcut():
     from docich.hanjuku_speedrun.hanjuku.flows import map as map_flow
     mem = _recall_mem()

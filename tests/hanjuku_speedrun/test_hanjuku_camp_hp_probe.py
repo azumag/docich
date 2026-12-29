@@ -7,6 +7,7 @@ from docich.hanjuku_speedrun.hanjuku.flows import camp_recheck
 from docich.hanjuku_speedrun.hanjuku_screen import Screen, parse
 from .test_hanjuku_chart_bot import _camp_frame, camp_menu
 from .test_hanjuku_house import status
+from docich.hanjuku_speedrun.hanjuku.state.recall_phases import RecallStage
 from docich.hanjuku_speedrun.hanjuku.state.regions import flow as _flow, journal as _journal
 
 ID = {'game': 'hanjuku-speedrun', 'runtime_id': 'probe-test', 'generation': 1, 'lease_id': 'lease-test'}
@@ -48,7 +49,7 @@ def test_flag_off_never_acts(monkeypatch):
 def test_idle_camp_starts_and_reads_hp(probe_on):
     mem = memory()
     assert camp_recheck.camp_hp_probe_step(MAP, mem, FRAME) == [p.pad('a')]
-    assert mem['camp_hp_probe']['stage'] == 'menu'
+    assert mem['camp_hp_probe']['stage'] == 'probe_menu'
     assert camp_recheck.camp_hp_probe_step(camp_menu(1), mem, FRAME) == [p.pad('a')]
     assert camp_recheck.camp_hp_probe_step(status_screen(hp=40), mem, FRAME) == [p.pad('b')]
     records = [r for r in mem['_records'] if r['decision'] == 'camp_hp_observation']
@@ -135,3 +136,32 @@ def test_consumed_empty_flow_frame_is_never_probed(probe_on, monkeypatch):
     assert camp_recheck.step(MAP, mem, FRAME, None) == []
     assert 'camp_hp_probe' not in mem
     assert not mem.get('camp_hp_probe_counts')
+
+
+def test_an_owner_key_recall_blocks_probe_start(probe_on):
+    mem = memory()
+    _flow(mem)['camp_recheck'] = {'stage': RecallStage.Y_ROUTE, 'target': [134, 120]}
+
+    assert camp_recheck.camp_hp_probe_step(MAP, mem, FRAME) is None
+    assert 'camp_hp_probe' not in mem
+
+
+def test_an_owner_key_recall_aborts_an_open_probe(probe_on):
+    mem = memory()
+    assert camp_recheck.camp_hp_probe_step(MAP, mem, FRAME) == [p.pad('a')]
+    key = mem['camp_hp_probe']['key']
+    _flow(mem)['camp_recheck'] = {'stage': RecallStage.Y_ROUTE, 'target': [134, 120]}
+
+    assert camp_recheck.camp_hp_probe_step(MAP, mem, FRAME) is None
+    assert 'camp_hp_probe' not in mem
+    assert mem['camp_hp_probe_counts'][key] == camp_recheck.CAMP_HP_PROBE_LIMIT
+
+
+def test_legacy_serialized_probe_menu_stage_continues_after_upgrade(probe_on):
+    mem = memory()
+    key = 'ゼウス:90'
+    mem['camp_hp_probe'] = {'stage': 'menu', 'general': 'ゼウス', 'key': key, 'steps': 0}
+    mem['camp_hp_probe_counts'] = {key: 1}
+
+    assert camp_recheck.camp_hp_probe_step(camp_menu(1), mem, FRAME) == [p.pad('a')]
+    assert mem['camp_hp_probe']['stage'] == 'read'

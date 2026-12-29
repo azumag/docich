@@ -754,7 +754,7 @@ def _note_recall_y_goal_failure(mem, goal, why):
     A was dispatched. A residual close happens before that A, but it is still
     measured evidence that this camp could not be sent to this castle by Y.
     """
-    recall = _flow(mem).get('recall')
+    recall = recall_owner_state(_flow(mem))
     if not isinstance(recall, dict):
         return None
     if (recall.get('hero') or recall.get('fort') or recall.get('boss')
@@ -781,7 +781,7 @@ def _note_recall_y_goal_failure(mem, goal, why):
 
 def _ensure_recall_y_goal_failure(mem, goal, why):
     """Add one ledger entry for failure evidence produced outside this run."""
-    recall = _flow(mem).get('recall')
+    recall = recall_owner_state(_flow(mem))
     camp = recall.get('target') if isinstance(recall, dict) else None
     if isinstance(camp, (list, tuple)) and len(camp) == 2 and isinstance(goal, str):
         pair = ((_flow(mem).get('recall_goal_failures') or {})
@@ -1076,19 +1076,19 @@ def _y_jump_step(mem, frame):
                 # (the south road starts at oy >= 444, between a camp at
                 # 440 and a stale stop at 446), so even 4px of drift would
                 # send the leg straight to the south gate through the wall.
-                recall_state = _flow(mem).get('recall')
+                recall_state = recall_owner_state(_flow(mem))
                 recall_state = (recall_state if isinstance(recall_state, dict)
                                 else {})
                 camp = recall_state.get('camp_world')
                 unit = origin
                 if _cell_pair(camp):
                     unit = (camp[0], camp[1])
-                elif isinstance(_flow(mem).get('recall'), dict):
+                elif isinstance(recall_state, dict) and recall_state:
                     # No measured camp cell (roofless terrain): keep this
                     # first opening cursor, which sits on the camp itself,
                     # so a later jump that opens at a stale stop still
                     # relays from the camp's own cell (chapter 9 shape).
-                    _flow(mem)['recall']['camp_world'] = [origin[0], origin[1]]
+                    recall_state['camp_world'] = [origin[0], origin[1]]
                 boss_cell = (gx, gy)
                 leg = chart.ch10_whitehouse_boss_leg(unit, boss_cell)
                 if leg is not None and tuple(leg) != boss_cell:

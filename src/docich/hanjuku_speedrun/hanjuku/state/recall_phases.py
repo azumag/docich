@@ -32,10 +32,10 @@ class CampRecheckStage(str, Enum):
     RECHECK_STATUS = 'recheck_status'
     RECHECK_READ = 'recheck_read'
     RECHECK_CLOSE = 'recheck_close'
-    # Bounded camp-HP probe stages owned by camp_recheck.py. ``PROBE_MENU``
-    # shares the recall handoff's serialized menu value for the same camp UI,
-    # so enum identity is what distinguishes the probe from an operational recall.
-    PROBE_MENU = 'menu'
+    # Bounded camp-HP probe stages owned by camp_recheck.py. Keep the probe's
+    # serialized vocabulary distinct from the recall handoff's menu stage so a
+    # JSON round-trip cannot turn one owner into the other.
+    PROBE_MENU = 'probe_menu'
     # Bounded camp-HP probe stages owned by camp_recheck.py.  They are part of
     # the same module vocabulary even though they live on camp_hp_probe.
     READ = 'read'

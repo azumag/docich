@@ -7,7 +7,7 @@ when the battle ends.
 """
 from __future__ import annotations
 from docich.hanjuku_speedrun.hanjuku.state import egg_memory
-from docich.hanjuku_speedrun.hanjuku.state.recall_phases import RecallStage
+from docich.hanjuku_speedrun.hanjuku.state.recall_phases import RecallStage, recall_owner_state
 from docich.hanjuku_speedrun.hanjuku.state.regions import world as _world, flow as _flow, journal as _journal, sorties as _sorties, plan as _plan_region
 
 import re
@@ -4854,7 +4854,7 @@ def _maybe_recall_weak_hero(mem, cur, outcome, ally_hp):
     SELECT + A opens is the camp menu (g436 22:04), so the camp recall's
     きかん path is reused.
     """
-    if cur.get('ally') != NAME or outcome != 'win' or type(ally_hp) is not int or _flow(mem).get('recall'):
+    if cur.get('ally') != NAME or outcome != 'win' or type(ally_hp) is not int or recall_owner_state(_flow(mem)):
         return
     full = int(mem.get('hero_max_hp') or 0)
     limit = max(HERO_RECALL_MIN_HP, full * HERO_RECALL_RATIO_TENTHS // 10)
