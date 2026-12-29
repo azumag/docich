@@ -368,6 +368,75 @@ def test_stage2_toilet_probe_reads_internal_x(tmp_path):
     assert features["stage2_toilet_x"] == pytest.approx(190.0, abs=2.0)
 
 
+def draw_stage2_actor(path, *, player_x=10.0, player_y=149.0, man=None, car=None):
+    pytest.importorskip("PIL.Image")
+    from PIL import Image, ImageDraw
+
+    image = Image.open(path).convert("RGB")
+    draw = ImageDraw.Draw(image)
+    canvas_left = 320
+    canvas_top = 30
+    skin_x = canvas_left + 2 * int(player_x + 10)
+    skin_y = canvas_top + 2 * int(player_y + 6)
+    draw.rectangle((skin_x, skin_y, skin_x + 3, skin_y + 4), fill=(255, 162, 117))
+    if man is not None:
+        x, y = man
+        left = canvas_left + 2 * int(x + 2)
+        top = canvas_top + 2 * int(y + 2)
+        draw.rectangle((left, top, left + 13, top + 89), fill=(20, 20, 20))
+    if car is not None:
+        x, y = car
+        left = canvas_left + 2 * int(x + 3)
+        top = canvas_top + 2 * int(y)
+        draw.rectangle((left, top, left + 7, top + 49), fill=(15, 15, 15))
+    image.save(path)
+    return path
+
+
+def test_stage2_enemy_probes_read_bottom_lane_sprite_positions(tmp_path):
+    module = load_brain_module()
+    shot = stage2_image(tmp_path / "stage2-enemies.png")
+    draw_stage2_actor(shot, man=(50.0, 140.0), car=(80.0, 145.0))
+    features = module.screenshot_features(str(shot), None)
+    assert features["stage2_man_x"] == pytest.approx(50.0, abs=1.0)
+    assert features["stage2_man_y"] == pytest.approx(140.0, abs=1.0)
+    assert features["stage2_car_x"] == pytest.approx(80.0, abs=1.0)
+    assert features["stage2_car_y"] == pytest.approx(145.0, abs=1.0)
+
+
+def test_stage2_bottom_lane_enemy_crosses_right_while_airborne(tmp_path):
+    module = load_brain_module()
+    shot = stage2_image(tmp_path / "stage2-enemy-cross.png")
+    draw_stage2_actor(shot, man=(50.0, 140.0))
+    actions = run_brain({"ts": 1000.0, "screenshot": str(shot)}, tmp_path / "state.json")
+    assert any(action.get("keys") == list(module.RIGHT_KEYS) for action in actions)
+    assert not any(action.get("keys") == list(module.LEFT_KEYS) for action in actions)
+
+
+def test_stage2_high_lane_enemy_does_not_change_horizontal_target(tmp_path):
+    module = load_brain_module()
+    shot = stage2_image(tmp_path / "stage2-high-enemy.png")
+    draw_stage2_actor(shot, man=(50.0, 100.0))
+    actions = run_brain({"ts": 1000.0, "screenshot": str(shot)}, tmp_path / "state.json")
+    assert not any(action.get("keys") == list(module.RIGHT_KEYS) for action in actions)
+    assert not any(action.get("keys") == list(module.LEFT_KEYS) for action in actions)
+
+
+def test_stage2_avoidance_target_waits_until_enemy_is_close():
+    module = load_brain_module()
+    probes = {"stage2_man_x": 131.0, "stage2_man_y": 140.0,
+              "stage2_car_x": 231.0, "stage2_car_y": 145.0}
+    assert module.stage2_avoidance_target(probes, 10.0) is None
+    probes["stage2_man_x"] = 100.0
+    assert module.stage2_avoidance_target(probes, 10.0) == pytest.approx(145.0)
+    probes["stage2_man_x"] = 131.0
+    probes["stage2_car_x"] = 180.0
+    assert module.stage2_avoidance_target(probes, 10.0) == pytest.approx(225.0)
+    probes["stage2_man_y"] = 100.0
+    probes["stage2_car_y"] = 100.0
+    assert module.stage2_avoidance_target(probes, 10.0) is None
+
+
 def stage2_finish_features(module, toilet_x):
     return {
         "stage2_cyan": module.STAGE2_CYAN_MIN,
