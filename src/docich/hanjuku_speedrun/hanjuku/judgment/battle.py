@@ -3082,6 +3082,7 @@ def _front_shift(cur):
 # The hit is an estimate: ゼウス was expected at 25 behind the wall, stood at 24
 # and used his egg (g1841 2026-12-24 20:51:24, 34 -> 24).
 CLASH_HIT_ERROR = 1
+CLASH_ZONE_PREEMPT_HOLDS = 2   # persistent passive contact risk in a defence
 
 
 def _egg_push_risk(mem, cur, triggers):
@@ -3134,7 +3135,7 @@ def _wall_egg_due(mem, cur):
     stopped at 16, which changes nothing: with the soldiers gone every exchange
     reaches the wall. The menu takes 2-3 s to open, an exchange about one.
     """
-    if (cur.get('side') != 'defense' or cur.get('event_duel') or cur.get('enemy_soldiers') != 0
+    if (cur.get('side') != 'defense' or cur.get('event_duel')
             or cur.get('card_hp_unread') or cur.get('card_context_unclassified')
             or cur.get('egg_battle') or cur.get('card_summon_observed') or _summon_class_enemy(cur)
             or cur.get('enemy_panel_egg_seen') is not True
@@ -3142,7 +3143,17 @@ def _wall_egg_due(mem, cur):
         return False
     triggers = enemy_egg_triggers(cur.get('enemy'), player_castle_defense=True)
     push = _egg_push_risk(mem, cur, triggers)
-    if push is None or triggers.wall_critical is not True or push['thrown_to'] > CLASH_LEFT_WALL:
+    if push is None:
+        return False
+    # g1990 06:41: passive soldier/general exchanges kept アルファルファ at the
+    # contact check after mashing stopped; the first hold was not proof, but a
+    # persistent one was already the race the menu lost. Soldiers do not make
+    # this safe: they are exactly what keeps the collision loop moving.
+    if (triggers.clash_position is True and push['risk'] == 'clash'
+            and int(cur.get('egg_zone_holds') or 0) >= CLASH_ZONE_PREEMPT_HOLDS):
+        return True
+    if (cur.get('enemy_soldiers') != 0 or triggers.wall_critical is not True
+            or push['thrown_to'] > CLASH_LEFT_WALL):
         return False
     after = push['hp_after_wall']
     exchange = cur['enemy_hp'] - after

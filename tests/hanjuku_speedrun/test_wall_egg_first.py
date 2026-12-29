@@ -44,6 +44,39 @@ def test_without_our_egg_there_is_nothing_to_open():
     assert not battle._wall_egg_due(_mem(egg_uses={'ヴィーナス': 0}), _fight())
 
 
+def _alfalfa_clash(**now):
+    """g1990 06:41:54-57: passive exchanges kept the clash risk alive."""
+    base = {'ally_soldiers': None, 'enemy_soldiers': None,
+            'card_soldiers_current': False, 'melee_fronts': (30, 110)}
+    base.update(now)
+    return _fight(ally='ビシソワーズ', enemy='アルファルファ', castle='アルカ',
+                  start_ally_hp=27, start_enemy_hp=38, ally_hp=27, enemy_hp=30,
+                  **base)
+
+
+@pytest.mark.parametrize('holds, due', [(0, False), (1, False), (2, True), (3, True)])
+def test_a_persistent_clash_zone_is_preempted_even_with_unread_soldiers(holds, due):
+    mem = _mem(egg_uses={'ビシソワーズ': 1})
+    assert battle._wall_egg_due(mem, _alfalfa_clash(egg_zone_holds=holds)) is due
+
+
+def test_measured_enemy_soldiers_do_not_cancel_the_persistent_clash_preempt():
+    mem = _mem(egg_uses={'ビシソワーズ': 1})
+    cur = _alfalfa_clash(egg_zone_holds=2, ally_soldiers=6, enemy_soldiers=6,
+                         card_soldiers_current=True)
+    assert battle._wall_egg_due(mem, cur)
+
+
+def test_the_live_clash_zone_opens_the_menu_in_time():
+    mem = _mem(egg_uses={'ビシソワーズ': 1},
+               battle=_alfalfa_clash(egg_zone_holds=2),
+               plan={'attack': {'side': 'defense', 'castle': 'アルカ'}})
+    screen = Screen([], None, '', kind='battle', melee_fronts=(30, 110), field_soldiers=(None, None),
+                    battle=Battle('アルファルファ', 30, 'ビシソワーズ', 27, enemy_egg=True, ally_egg=True))
+    actions = flow.battle_step(screen, mem)
+    assert 'b' in str([a.get('button') or a.get('buttons') for a in actions]), actions
+
+
 def test_the_menu_is_opened_and_our_egg_chosen():
     cur = _fight()
     assert not battle._survival_needed(dict(cur))
