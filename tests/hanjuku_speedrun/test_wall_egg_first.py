@@ -54,27 +54,78 @@ def _alfalfa_clash(**now):
                   **base)
 
 
+def _alfalfa_screen(fronts=(30, 110)):
+    return Screen([], None, '', kind='battle', melee_fronts=fronts, field_soldiers=(None, None),
+                  battle=Battle('アルファルファ', 30, 'ビシソワーズ', 27, enemy_egg=True, ally_egg=True))
+
+
+def _live_alfalfa_mem():
+    return _mem(egg_uses={'ビシソワーズ': 1}, battle=_alfalfa_clash(),
+                plan={'attack': {'side': 'defense', 'castle': 'アルカ'}})
+
+
+def _pressed_b(actions):
+    return 'b' in str([a.get('button') or a.get('buttons') for a in actions])
+
+
 @pytest.mark.parametrize('holds, due', [(0, False), (1, False), (2, True), (3, True)])
 def test_a_persistent_clash_zone_is_preempted_even_with_unread_soldiers(holds, due):
     mem = _mem(egg_uses={'ビシソワーズ': 1})
-    assert battle._wall_egg_due(mem, _alfalfa_clash(egg_zone_holds=holds)) is due
+    assert battle._wall_egg_due(mem, _alfalfa_clash(clash_zone_holds=holds)) is due
+
+
+def test_total_zone_holds_alone_do_not_preempt_a_single_clash():
+    mem = _mem(egg_uses={'ビシソワーズ': 1})
+    cur = _alfalfa_clash(egg_zone_holds=3, clash_zone_holds=0)
+    assert not battle._wall_egg_due(mem, cur)
 
 
 def test_measured_enemy_soldiers_do_not_cancel_the_persistent_clash_preempt():
     mem = _mem(egg_uses={'ビシソワーズ': 1})
-    cur = _alfalfa_clash(egg_zone_holds=2, ally_soldiers=6, enemy_soldiers=6,
+    cur = _alfalfa_clash(clash_zone_holds=2, ally_soldiers=6, enemy_soldiers=6,
                          card_soldiers_current=True)
     assert battle._wall_egg_due(mem, cur)
 
 
 def test_the_live_clash_zone_opens_the_menu_in_time():
     mem = _mem(egg_uses={'ビシソワーズ': 1},
-               battle=_alfalfa_clash(egg_zone_holds=2),
+               battle=_alfalfa_clash(clash_zone_holds=2),
                plan={'attack': {'side': 'defense', 'castle': 'アルカ'}})
     screen = Screen([], None, '', kind='battle', melee_fronts=(30, 110), field_soldiers=(None, None),
                     battle=Battle('アルファルファ', 30, 'ビシソワーズ', 27, enemy_egg=True, ally_egg=True))
     actions = flow.battle_step(screen, mem)
     assert 'b' in str([a.get('button') or a.get('buttons') for a in actions]), actions
+
+
+def test_the_live_clash_zone_counts_two_holds_before_opening():
+    mem = _live_alfalfa_mem()
+    cur = mem['battle']
+    first = flow.battle_step(_alfalfa_screen(), mem)
+    assert not _pressed_b(first), first
+    assert cur.get('clash_zone_holds') == 1
+    second = flow.battle_step(_alfalfa_screen(), mem)
+    assert not _pressed_b(second), second
+    assert cur.get('clash_zone_holds') == 2
+    third = flow.battle_step(_alfalfa_screen(), mem)
+    assert _pressed_b(third), third
+    assert cur.get('wall_egg_due') is True
+
+
+def test_a_safe_frame_restarts_the_live_clash_zone_count():
+    mem = _live_alfalfa_mem()
+    cur = mem['battle']
+    flow.battle_step(_alfalfa_screen(), mem)
+    assert cur.get('clash_zone_holds') == 1
+    flow.battle_step(_alfalfa_screen((100, 220)), mem)
+    assert cur.get('clash_zone_holds') == 0
+    first = flow.battle_step(_alfalfa_screen(), mem)
+    assert not _pressed_b(first), first
+    assert cur.get('clash_zone_holds') == 1
+    second = flow.battle_step(_alfalfa_screen(), mem)
+    assert not _pressed_b(second), second
+    assert cur.get('clash_zone_holds') == 2
+    third = flow.battle_step(_alfalfa_screen(), mem)
+    assert _pressed_b(third), third
 
 
 def test_the_menu_is_opened_and_our_egg_chosen():
