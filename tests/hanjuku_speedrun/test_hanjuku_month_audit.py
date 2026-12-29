@@ -1335,6 +1335,8 @@ def test_a_ledger_egg_count_counts_only_when_no_egg_battle_was_entered():
     # owner 2026-11-26 (option B): 台帳は実残数ではないが、その戦闘で卵戦に
     # 入っていないなら「使わなかった」証拠にはなる。判別用に egg_ledger_only を
     # 立てて起票する（旧: 台帳だけでは起票しない）。
+    # owner 2026-12-29 (docich#8223): 残り1回の温存は意図どおりなので起票は
+    # 台帳値が2回以上の場合だけ。台帳値は残数の最良推定として使う。
     ledger_only = audit._battle_resource_event(_battle_record(
         'battle_result', outcome='loss',
         metric={'egg_uses': 4, 'egg_uses_source': 'ledger',
@@ -5431,15 +5433,21 @@ def test_an_unexplained_empty_kit_is_still_reported(runtime_dir):
     assert [r['kind'] for r in audit.load_incidents(runtime_dir)] == ['sortie_without_cards']
 
 def test_a_measured_unused_egg_is_evidence_even_with_a_ledger_source():
-    # owner 2026-11-26: 台帳値を無効にした結果「卵を使わずに負けた」まで
-    # 消えていた。実測フラグが立っていれば卵の機会損失として扱う。
+    # owner 2026-12-29 (docich#8223): 残り1回の温存は意図どおり。白行の実測は
+    # 残数1と区別できないため、実測で2回以上と分かる場合だけ起票する。
     measured = audit._battle_resource_event(_battle_record(
         'battle_result', outcome='loss',
         metric={'egg_uses': 1, 'egg_uses_source': 'ledger',
                 'egg_available_unused': True, 'ally_hp': 0, 'enemy_hp': 40},
         general='バゲット'))
-    assert measured['kind'] == 'battle_loss_with_resources'
-    assert measured['resources'] == ['egg']
+    assert measured is None
+    # 実測で2回残っているなら温存の正当化は効かず、機会損失として起票する。
+    proven = audit._battle_resource_event(_battle_record(
+        'battle_result', outcome='loss',
+        metric={'egg_uses': 2, 'ally_hp': 0, 'enemy_hp': 40},
+        general='バゲット'))
+    assert proven['kind'] == 'battle_loss_with_resources'
+    assert proven['resources'] == ['egg']
 
 
 def test_a_ledger_value_counts_only_without_an_egg_battle():
@@ -5483,12 +5491,12 @@ def test_a_filer_spawn_failure_is_reported(monkeypatch):
     assert notes == ['spawn_failed']
 
 def test_a_measured_unused_egg_loss_is_sealed_and_autofiled(runtime_dir):
-    # owner 2026-11-26: 台帳ソースでも実測フラグがあれば封緘・自動起票される。
+    # owner 2026-12-29 (docich#8223): 封緘・自動起票は実測で2回以上残った卵。
     value = state(10, '1-1', 0)
     seen = []
     audit.observe(runtime_dir, audit.capture(value), value,
                   [_battle_record('battle_result', outcome='loss',
-                                  metric={'egg_uses': 1, 'egg_uses_source': 'ledger',
+                                  metric={'egg_uses': 2, 'egg_uses_source': 'ledger',
                                           'egg_available_unused': True,
                                           'ally_hp': 0, 'enemy_hp': 40},
                                   general='セミヨン')],
@@ -5506,7 +5514,7 @@ def test_a_proven_unused_egg_is_filed_despite_unconfirmed_card_signature(runtime
     value = state(8, '19-3', 0)
     audit.observe(runtime_dir, audit.capture(value), value,
                   [_battle_record('battle_result', outcome='loss',
-                                  metric={'egg_uses': 1, 'egg_uses_source': 'ledger',
+                                  metric={'egg_uses': 2,
                                           'egg_available_unused': True,
                                           'cards_selected': ['ミックミー', 'ミックミー'],
                                           'cards_used': [],
