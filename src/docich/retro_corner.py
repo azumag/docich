@@ -362,6 +362,36 @@ def corner_intro(g: GlobalConfig, game_name: str) -> str:
     return f"{game.title}をお送りします。"
 
 
+def corner_heading(g: GlobalConfig, game_name: str) -> str:
+    """開始時投稿のコーナー種別。browser gameをtext gameと誤記しない。"""
+    if is_hanjuku(game_name):
+        return "半熟英雄コーナーです。"
+    try:
+        game = load_game(g, game_name)
+    except Exception:
+        return "ゲームコーナーです。"
+    if game.adapter == "browser":
+        return "ブラウザゲームコーナーです。"
+    return "テキストベースゲームコーナーです。"
+
+
+def corner_public_url(g: GlobalConfig, game_name: str) -> str | None:
+    """公開browser gameのURL。視聴者が同じ画面へ行ける場合だけ返す。"""
+    try:
+        game = load_game(g, game_name)
+    except Exception:
+        return None
+    if game.adapter != "browser":
+        return None
+    raw = game.raw.get("browser", {}) if isinstance(game.raw, dict) else {}
+    if not isinstance(raw, dict):
+        return None
+    url = raw.get("url")
+    if isinstance(url, str) and url.startswith(("https://", "http://")):
+        return url
+    return None
+
+
 def describe_strategy_change(state_dir, game_name: str) -> str:
     """ゲーム固有の前回履歴を今回の開始案内向けに短く説明する。"""
     if is_hanjuku(game_name):
@@ -654,12 +684,15 @@ class RetroCornerManager:
         if not isinstance(game, str) or not game:
             return
         lead = "今回は" if getattr(self.config, "mode", "daily") == "lottery" else "本日は"
-        heading = "半熟英雄コーナーです。" if is_hanjuku(game) else "テキストベースゲームコーナーです。"
+        heading = corner_heading(self.g, game)
         text = (
             heading + lead
             + corner_intro(self.g, game)
             + describe_strategy_change(self.g.state_dir, game)
         )
+        public_url = corner_public_url(self.g, game)
+        if public_url is not None:
+            text += f" ゲームURL: {public_url}"
         try:
             self._chat(text)
         except Exception as exc:

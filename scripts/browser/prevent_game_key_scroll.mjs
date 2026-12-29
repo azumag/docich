@@ -5,13 +5,15 @@
 // this boundary.  The helper is intentionally small because browser-game
 // control itself remains on the normal X11 input path.
 
-const [portText, expectedUrl] = process.argv.slice(2);
+const [portText, expectedUrl, fitGameCanvasText] = process.argv.slice(2);
+const fitGameCanvas = fitGameCanvasText === "1";
 const port = Number(portText);
 if (!Number.isInteger(port) || port < 1 || port > 65535 || !expectedUrl) {
   process.exit(2);
 }
 
 const expression = `(() => {
+  const FIT_GAME_CANVAS = ${fitGameCanvas ? "true" : "false"};
   const gameControlCodes = new Set([
     "Space",
     "ArrowUp",
@@ -36,6 +38,45 @@ const expression = `(() => {
   }
   window.addEventListener("load", () => window.scrollTo(0, 0), { once: true });
   window.scrollTo(0, 0);
+  if (FIT_GAME_CANVAS) {
+    if (!document.getElementById("docich-game-canvas-fit")) {
+      const style = document.createElement("style");
+      style.id = "docich-game-canvas-fit";
+      style.textContent = [
+        "body { margin: 0 !important; overflow: hidden !important; }",
+        "body > *:not(.emscripten_border) { display: none !important; }",
+        ".emscripten_border { border: 0 !important; margin: 0 !important; overflow: hidden !important; }",
+        "canvas.emscripten { transform-origin: top center !important; }",
+      ].join("\\n");
+      document.documentElement.appendChild(style);
+    }
+    const fitCanvas = () => {
+      const canvas = document.getElementById("canvas");
+      if (!(canvas instanceof HTMLCanvasElement)) return;
+      const baseWidth = canvas.offsetWidth;
+      const baseHeight = canvas.offsetHeight;
+      if (!(baseWidth > 0) || !(baseHeight > 0)) return;
+      const scale = Math.min(window.innerWidth / baseWidth, window.innerHeight / baseHeight);
+      canvas.style.transform = scale > 0 ? "scale(" + scale + ")" : "";
+    };
+    if (!window.__docichGameCanvasFit) {
+      window.addEventListener("resize", fitCanvas);
+      if ("ResizeObserver" in window) {
+        const observer = new ResizeObserver(fitCanvas);
+        const attachObserver = () => {
+          const canvas = document.getElementById("canvas");
+          if (canvas) observer.observe(canvas);
+        };
+        attachObserver();
+        window.addEventListener("load", attachObserver, { once: true });
+      }
+      for (const delay of [100, 500, 1500, 4000]) {
+        window.setTimeout(fitCanvas, delay);
+      }
+      window.__docichGameCanvasFit = true;
+    }
+    fitCanvas();
+  }
   return true;
 })()`;
 

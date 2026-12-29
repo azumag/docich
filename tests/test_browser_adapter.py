@@ -158,6 +158,28 @@ class TestCommandBuild(BrowserAdapterTestBase):
         with self.assertRaises(base.AdapterError):
             browser.BrowserAdapter(ctx).command()
 
+    def test_fit_game_canvas_preflight_must_be_boolean(self):
+        ctx = self._make_ctx(browser_raw={
+            "url": "https://example.invalid/game",
+            "binary": "/usr/bin/chromium",
+            "fit_game_canvas": "yes",
+        })
+        with self.assertRaises(base.AdapterError):
+            browser.validate_browser_preflight(ctx.game)
+
+    def test_fit_game_canvas_helper_script_preserves_injected_expression(self):
+        script = (
+            Path(__file__).resolve().parents[1]
+            / "scripts" / "browser" / "prevent_game_key_scroll.mjs"
+        )
+        text = script.read_text(encoding="utf-8")
+        self.assertIn("body > *:not(.emscripten_border)", text)
+        self.assertIn("window.innerWidth / baseWidth", text)
+        # The outer Node template literal must preserve a literal backslash-n in
+        # the injected page expression; one backslash is expanded before CDP
+        # evaluation and makes the expression a syntax error.
+        self.assertIn('].join("\\\\n");', text)
+
     def test_kiosk_false_omits_flag(self):
         ctx = self._make_ctx(
             browser_raw={"url": "https://example.invalid/game", "binary": "/usr/bin/chromium", "kiosk": False}
