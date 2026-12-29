@@ -17,7 +17,7 @@ from docich.hanjuku_speedrun.hanjuku.os_layer import navigation as nav
 from docich.hanjuku_speedrun.hanjuku.os_layer import world
 from docich.hanjuku_speedrun.hanjuku.os_layer.commands import pad
 from docich.hanjuku_speedrun.hanjuku.os_layer.screen import Frame, Screen
-from docich.hanjuku_speedrun.hanjuku.state.recall_phases import RecallVerificationStatus
+from docich.hanjuku_speedrun.hanjuku.state.recall_phases import CampRecheckStage, RecallStage, RecallVerificationStatus, recall_owner_state
 from docich.hanjuku_speedrun.hanjuku.state.regions import flow as _flow, world as _world
 from docich.hanjuku_speedrun.hanjuku.strategy import orders, replan
 
@@ -393,6 +393,7 @@ def test_a_blacklisted_orbit_invalidates_the_stale_recall_jump_receipt():
     mem[bp.SHARED_FAILED_AIMS] = {'chapter': 9, 'cells': [aim(A)]}
     mem['y_jumped'] = {'RECALL': BOSS}
     mem['y_jumped_res'] = {'RECALL': [0.0, 0.0]}
+    mem['y_jumped_cells'] = {'RECALL': aim(A)}
     mem['y_jump_target_confirmed'] = {'step': 'RECALL', 'tick': 99}
     mem['near_goal'] = {'step': 'RECALL', 'goal': BOSS, 'mode': 'target'}
     screen = Screen(lines=[], hand=None, text='', kind='map_target', cursor=(70, 70))
@@ -402,9 +403,101 @@ def test_a_blacklisted_orbit_invalidates_the_stale_recall_jump_receipt():
     assert mem['recall_orbit_aim'] == aim(B)
     assert 'RECALL' not in (mem.get('y_jumped') or {})
     assert 'RECALL' not in (mem.get('y_jumped_res') or {})
+    assert 'RECALL' not in (mem.get('y_jumped_cells') or {})
     assert 'y_jump_target_confirmed' not in mem
     assert 'near_goal' not in mem
     assert 'camp_recall_requested' not in decisions(mem)
+
+
+def test_a_blacklisted_fallback_invalidates_the_stale_recall_jump_receipt(monkeypatch):
+    state = {'stage': 'dest', 'steps': 0, 'boss': True, 'goal': BOSS,
+             'target': [60, 60], 'camp_world': list(chart.CH9_BOSS_WAYPOINT)}
+    mem = _recall_mem(recall=state)
+    fallback = aim(C)
+    mem['y_jump'] = {'goal': BOSS, 'mode': 'target', 'step': 'RECALL',
+                     'moves': 0, 'wait': 0, 'goal_cell': list(fallback)}
+    ox, oy = nav.Y_JUMP_OFFSET[9]
+    monkeypatch.setattr(nav, 'world_cursor', lambda f, ch=None: (fallback[0] / 8 + ox,
+                                                                  fallback[1] / 8 + oy))
+    monkeypatch.setattr(nav, 'world_flags', lambda *a, **k: {})
+    nav._y_jump_step(mem, object())
+    assert mem['y_jumped']['RECALL'] == BOSS
+    assert mem['y_jumped_cells']['RECALL'] == fallback
+
+    mem[bp.SHARED_FAILED_AIMS] = {'chapter': 9, 'cells': [fallback]}
+    screen = Screen(lines=[], hand=None, text='', kind='map_target', cursor=(70, 70))
+    screen.marker = (70, 70)
+    assert recall._boss_redirect_dest_step(screen, mem, FRAME, state, (70, 70)) == [pad('y')]
+    assert mem['recall_orbit_aim'] == aim(A)
+    assert 'RECALL' not in (mem.get('y_jumped') or {})
+    assert 'RECALL' not in (mem.get('y_jumped_res') or {})
+    assert 'RECALL' not in (mem.get('y_jumped_cells') or {})
+    assert 'y_jump_target_confirmed' not in mem
+    assert 'near_goal' not in mem
+    assert 'camp_recall_requested' not in decisions(mem)
+
+
+def test_a_pre_metadata_recall_receipt_uses_the_completion_cursor_as_landing_cell():
+    state = {'stage': 'dest', 'steps': 0, 'boss': True, 'goal': BOSS,
+             'target': [60, 60], 'camp_world': list(chart.CH9_BOSS_WAYPOINT)}
+    mem = _recall_mem(recall=state)
+    fallback = aim(C)
+    mem['y_jumped'] = {'RECALL': BOSS}
+    mem['cursor'] = list(fallback)
+    mem[bp.SHARED_FAILED_AIMS] = {'chapter': 9, 'cells': [fallback]}
+
+    recall._aim_at_orbit(mem, state)
+
+    assert 'RECALL' not in (mem.get('y_jumped') or {})
+    assert mem['recall_orbit_aim'] == aim(A)
+
+
+def test_a_blacklisted_exact_recall_cell_does_not_use_the_roof_shortcut():
+    from docich.hanjuku_speedrun.hanjuku.flows import map as map_flow
+    mem = _recall_mem()
+    fallback = aim(C)
+    mem['y_jumped'] = {'RECALL': BOSS}
+    mem['y_jumped_cells'] = {'RECALL': list(fallback)}
+    mem[bp.SHARED_FAILED_AIMS] = {'chapter': 9, 'cells': [fallback]}
+    screen = Screen(lines=[], hand=None, text='', kind='map_target', cursor=None)
+    screen.marker = (70, 70)
+    order = {'step': 'RECALL', 'target': BOSS}
+
+    assert not map_flow._target_roof_under_marker(screen, mem, None, order)
+
+
+def test_a_camp_hp_probe_stage_is_not_a_recall_owner_state():
+    probe = {'stage': CampRecheckStage.PROBE_MENU, 'general': 'どうし', 'key': 'どうし:90'}
+    store = {'camp_recheck': probe}
+
+    assert recall_owner_state(store) is None
+
+
+def test_a_recheck_owned_y_route_remains_visible_to_the_recall_entrypoint():
+    state = {'stage': RecallStage.Y_ROUTE, 'steps': 0, 'boss': True,
+             'goal': BOSS, 'target': [60, 60]}
+    mem = _recall_mem(recall_orbit_aim=aim(A))
+    _flow(mem)['camp_recheck'] = state
+    screen = Screen(lines=[], hand=None, text='', kind='map_target', cursor=(70, 70))
+    screen.marker = (70, 70)
+
+    assert recall.camp_recall_step(screen, mem, FRAME) == []
+    assert _flow(mem).get('camp_recheck') is state
+    assert mem['recall_orbit_aim'] == aim(A)
+
+
+def test_a_recheck_owned_y_route_abort_removes_the_owner_state():
+    state = {'stage': RecallStage.Y_ROUTE, 'steps': recall.RECALL_LIMIT + 1,
+             'boss': True, 'goal': BOSS, 'target': [60, 60]}
+    mem = _recall_mem()
+    _flow(mem).pop('recall', None)
+    _flow(mem)['camp_recheck'] = state
+    screen = Screen(lines=[], hand=None, text='', kind='map_target', cursor=(70, 70))
+    screen.marker = (70, 70)
+
+    assert recall.camp_recall_step(screen, mem, FRAME) == [pad('b')]
+    assert 'camp_recheck' not in _flow(mem)
+    assert 'recall' not in _flow(mem)
 
 
 def test_a_thin_track_redirects_at_the_current_boss_cell(monkeypatch):

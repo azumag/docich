@@ -3902,6 +3902,7 @@ def _build_recall_kikan_incident(runtime, state, after, event, now):
             'boss': recall.get('boss') is True,
             'y_jumps': copy.deepcopy(mem.get('y_jumps') or {}),
             'y_jumped': copy.deepcopy(mem.get('y_jumped') or {}),
+            'y_jumped_cells': copy.deepcopy(mem.get('y_jumped_cells') or {}),
         },
         'sorties': {
             'confirmed': confirmed,

@@ -2547,8 +2547,13 @@ v2480 は未観測購入の記録をボス札に限定していたため、チ�
   選び直すか、全滅時は `orbit_exhausted` で野営を待機させる。camp-recheck が所有キーを
   `camp_recheck` へ移している最中の operational recall でも同じ state を見て判定し、
   中止時は所有側の key ごと閉じる。
-- Yジャンプ完了後に選んでいた周回点が共有失敗点へ入った場合、その古い着地 receipt では
-  A確定しない。receiptを捨て、選び直した開いている周回点へ新しく全体マップを開く。
+- Yジャンプ完了後に、選んでいた周回点または freeze した現在ボス fallback の絶対着地セルが
+  共有失敗点へ入った場合、その古い着地 receipt ではA確定しない。`y_jumped` はボス城名だけを
+  覚えるため、target jump では freeze した絶対セルを `y_jumped_cells` に残し、そのセルで
+  receipt を再検証する。metadata導入前の完了 receipt では、同じ完了時に書かれた cursor セルを
+  互換 fallback として使う。receiptを捨て、選び直した開いている周回点へ新しく全体マップを開く。
+  `camp_recheck` key に残る Y_ROUTE 状態も operational recall として recall 本体へ見せ、
+  camp-HP probe の `PROBE_MENU` enum とは混同しない。
 - これは地形そのものを直接読む仕組みではない。同じ狙いへの直進が別の将軍でも同じ障害へ当たるという、
   観測ベースの避け方である。失敗は出発地点や経路にも依存しうるため、章内で候補を減らしすぎる
   悪化余地は残る。効果・悪化は次の実戦で `boss_pursuit_no_move` の再発率、
@@ -2561,5 +2566,7 @@ v2480 は未観測購入の記録をボス札に限定していたため、チ�
   全体マップ開幕中のボス再計測で lead が共有失敗点へ再計算されないこと、
   recall で周回点を選べず fallback が共有失敗点なら freeze せず閉じること、
   `camp_recheck` key が所有する boss redirect でも同じ判定と中止掃除が効くこと、
-  blacklist入りした古いY receiptでA確定しないこと、
+  blacklist入りした古いY receiptでA確定しないこと、thin trackでfreezeした現在ボスfallbackの
+  絶対着地セルでも同じ receipt 無効化が効くこと、`camp_recheck` keyのY_ROUTEがrecall本体から
+  見えること、camp-HP probeのmenu enumをoperational recallと混同しないこと、
   到着済みの将軍が共有失敗だけで持ち場を外されないことを確認する。
