@@ -13932,6 +13932,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2505-speedrun-tamagocarry-positive-hp-floor",
             "hanjuku-chart-v2506-speedrun-final-form-seed-chain",
             "hanjuku-chart-v2507-speedrun-battle-evidence-scope",
+            "hanjuku-chart-v2508-speedrun-boss-menu-away-reset",
             "hanjuku-chart-v2476-speedrun-align-keeps-visual-proof",
             "hanjuku-chart-v2477-speedrun-critical-tier-unify",
             "hanjuku-chart-v2478-speedrun-egg-empty-visibility",
