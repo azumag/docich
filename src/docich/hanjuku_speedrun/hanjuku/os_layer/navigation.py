@@ -1083,7 +1083,7 @@ def _y_jump_step(mem, frame):
                 unit = origin
                 if _cell_pair(camp):
                     unit = (camp[0], camp[1])
-                elif isinstance(recall_state, dict) and recall_state:
+                elif isinstance(recall_state, dict):
                     # No measured camp cell (roofless terrain): keep this
                     # first opening cursor, which sits on the camp itself,
                     # so a later jump that opens at a stale stop still

@@ -91,11 +91,12 @@ def recall_owner_state(store):
     """
     state = store.get('camp_recheck') if isinstance(store, dict) else None
     stage = state.get('stage') if isinstance(state, dict) else None
-    if (isinstance(state, dict) and not isinstance(stage, CampRecheckStage)
+    if (isinstance(state, dict) and isinstance(stage, str)
+            and not isinstance(stage, CampRecheckStage)
             and stage in RECALL_OPERATIONAL_STAGES):
         return state
     state = store.get('recall') if isinstance(store, dict) else None
-    return state if isinstance(state, dict) and state else None
+    return state if isinstance(state, dict) else None
 
 
 def coerce_recall_stage(value) -> RecallStage:

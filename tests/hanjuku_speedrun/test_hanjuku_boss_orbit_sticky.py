@@ -552,6 +552,7 @@ def test_the_orbit_aim_never_outlives_the_redirect(monkeypatch, end):
         import docich.hanjuku_speedrun.hanjuku.flows.map as m
         monkeypatch.setattr(m, '_target_roof_under_marker', lambda *a, **k: True)
         mem['y_jumped'] = {'RECALL': BOSS}
+        mem['y_jumped_cells'] = {'RECALL': aim(A)}
         screen = Screen(lines=[], hand=None, text='', kind='map_target', cursor=(70, 70))
         screen.marker = (70, 70)
         assert recall._boss_redirect_dest_step(screen, mem, FRAME, state, (70, 70)) == [pad('a')]
