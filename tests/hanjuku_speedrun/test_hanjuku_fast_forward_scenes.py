@@ -172,3 +172,30 @@ def test_the_summon_fast_forward_records_its_owner():
 def test_summon_fast_forward_decision_is_in_the_blind_a_reviewed_list():
     from docich.hanjuku_speedrun.hanjuku.month_audit import BLIND_A_REVIEWED_DECISIONS
     assert 'summon_dialogue_fast_forward' in BLIND_A_REVIEWED_DECISIONS
+
+
+def _king_screen(text):
+    return Screen([], None, text, kind='text')
+
+
+def test_king_on_stage_latches_before_an_undefeated_kings_fight(monkeypatch):
+    monkeypatch.setenv('DOCICH_HANJUKU_RTA_CHART', '1')
+    mem = {'chapter': 4}
+    assert battle_menus._king_on_stage(_king_screen('スプリミョーネ'), mem)
+
+
+def test_king_on_stage_ignores_defeat_narration(monkeypatch):
+    # docich#8825: the chapter-ending cinema names the dead king again, and every
+    # such page re-latched mem['summon_scene']; the whole event then ran under
+    # summon dialogue doctrine and the corner died screen_stalled.
+    monkeypatch.setenv('DOCICH_HANJUKU_RTA_CHART', '1')
+    mem = {'chapter': 4}
+    assert not battle_menus._king_on_stage(
+        _king_screen('しきおう フォーリシアを たおした!'), mem)
+
+
+def test_king_on_stage_ignores_an_already_defeated_king(monkeypatch):
+    monkeypatch.setenv('DOCICH_HANJUKU_RTA_CHART', '1')
+    mem = {'chapter': 4, 'boss_victories': {'フォーリシア': {'enemy': 'フォーリシア'}}}
+    assert not battle_menus._king_on_stage(_king_screen('フォーリシア'), mem)
+    assert battle_menus._king_on_stage(_king_screen('サマカンテ'), mem)

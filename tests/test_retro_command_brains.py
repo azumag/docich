@@ -180,9 +180,23 @@ def _bastet_color_capture():
     return "\n".join(rows + ["Score: 0", "Lines: 0", "Level: 0"])
 
 
+def _moon_buggy_play():
+    lines = [""] * 24
+    baseline = [" "] * 80
+    baseline[68:75] = list("(|)-(|)")
+    ground = list("#" * 80)
+    ground[64] = " "
+    ground[65] = " "
+    lines[19] = "".join(baseline)
+    lines[20] = "".join(ground)
+    lines[21] = "#" * 80
+    lines[23] = "                                    level: 1    lives: 3     score: 0"
+    return "\n".join(lines)
+
+
 @pytest.mark.parametrize("game,text", [
     ("bastet", "Score: 0\nLines: 0\nLevel: 0"),
-    ("moon-buggy", "score: 0\nlevel: 1"),
+    ("moon-buggy", _moon_buggy_play()),
     ("pacman4console", "\n" + " C.\n" + "\n" * 28 + " C C C\nLevel: 1 Score: 0"),
     ("ninvaders", "  _O-_O-\n\n\n /-^-\\\n Level: 01 Score: 0000000 Lives: /-\\"),
 ])

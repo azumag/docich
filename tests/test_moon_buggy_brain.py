@@ -10,7 +10,28 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 BRAIN = ROOT / "brains/moon-buggy/brain.py"
-PLAY = "score: 0  level: 1\n    __\n __/  \\__\n O      O\n###########    ###########"
+
+
+def pane(*, score=0, level=1, crater_start=None, crater_width=2, meteor_x=None, airborne=False):
+    lines = [""] * 24
+    ground = ["#"] * 80
+    if crater_start is not None:
+        for x in range(crater_start, min(crater_start + crater_width, 80)):
+            ground[x] = " "
+    baseline = [" "] * 80
+    if meteor_x is not None:
+        baseline[meteor_x] = "O"
+    if not airborne:
+        baseline[68:75] = list("(|)-(|)")
+    lines[19] = "".join(baseline)
+    lines[20] = "".join(ground)
+    lines[21] = "#" * 80
+    lines[22] = "SPC,j:jump  a,l:fire  q,n:abort game  r,C-l:redraw"
+    lines[23] = f"                                    level: {level}    lives: 3     score: {score}"
+    return "\n".join(lines)
+
+
+PLAY = pane()
 
 
 def run(raw, weights, extra_env=None):
@@ -29,13 +50,26 @@ def decide(text, tmp_path):
     return out["actions"]
 
 
-def test_jumps_to_continue_running(tmp_path):
-    assert decide(PLAY, tmp_path) == [{"type": "key", "keys": ["Space"]}]
+def test_safe_ground_waits(tmp_path):
+    assert decide(PLAY, tmp_path) == []
     assert decide(PLAY, tmp_path) == decide(PLAY, tmp_path)
 
 
-def test_periodic_laser(tmp_path):
-    assert decide(PLAY.replace("score: 0", "score: 6"), tmp_path) == [{"type": "key", "keys": ["l"]}]
+def test_jumps_only_for_near_crater(tmp_path):
+    assert decide(pane(crater_start=64), tmp_path) == [{"type": "key", "keys": ["Space"]}]
+    assert decide(pane(crater_start=20), tmp_path) == []
+    assert decide(pane(crater_start=61, crater_width=1), tmp_path) == []
+    assert decide(pane(crater_start=63, crater_width=1), tmp_path) == [{"type": "key", "keys": ["Space"]}]
+    assert decide(pane(crater_start=62, crater_width=5), tmp_path) == [{"type": "key", "keys": ["Space"]}]
+
+
+def test_fires_only_at_meteor_in_range(tmp_path):
+    assert decide(pane(meteor_x=50), tmp_path) == [{"type": "key", "keys": ["l"]}]
+    assert decide(pane(meteor_x=20), tmp_path) == []
+
+
+def test_airborne_frames_do_not_fire_or_rejump(tmp_path):
+    assert decide(pane(crater_start=64, meteor_x=50, airborne=True), tmp_path) == []
 
 
 @pytest.mark.parametrize("text", [
@@ -54,25 +88,25 @@ def test_bad_input(raw, tmp_path):
 
 
 def test_weight_hot_swap(tmp_path):
-    pane = PLAY.replace("score: 0", "score: 6")
+    play = pane(meteor_x=38)
     weights = tmp_path / "weights.json"
-    weights.write_text('{"laser_period":8}')
-    assert decide(pane, tmp_path)[0]["keys"] == ["Space"]
     weights.write_text('{"laser_period":7}')
-    assert decide(pane, tmp_path)[0]["keys"] == ["l"]
+    assert decide(play, tmp_path) == []
+    weights.write_text('{"laser_period":40}')
+    assert decide(play, tmp_path) == [{"type": "key", "keys": ["l"]}]
 
 
 @pytest.mark.parametrize("raw", ['bad', '[]', '{"laser_period":"q"}', '{"laser_period":null}', '{"laser_period":true}', '{"laser_period":NaN}', '{"laser_period":Infinity}'])
 def test_invalid_weights_fall_back(raw, tmp_path):
     (tmp_path / "weights.json").write_text(raw)
-    assert decide(PLAY, tmp_path)[0]["keys"] == ["Space"]
+    assert decide(pane(meteor_x=50), tmp_path) == [{"type": "key", "keys": ["l"]}]
 
 
 def test_ab_arm_uses_its_pinned_snapshot_instead_of_live_weights(tmp_path):
     weights = tmp_path / "weights.json"
     weights.write_text('{"laser_period":7}')
     active = tmp_path / "active.json"
-    pinned = {"laser_period": 8}
+    pinned = {"laser_period": 40}
     digest = hashlib.sha256(
         json.dumps(pinned, sort_keys=True, separators=(",", ":")).encode()
     ).hexdigest()
@@ -93,12 +127,12 @@ def test_ab_arm_uses_its_pinned_snapshot_instead_of_live_weights(tmp_path):
     }
     proc = subprocess.run(
         [sys.executable, str(BRAIN)],
-        input=json.dumps({"game": "moon-buggy", "text": PLAY.replace("score: 0", "score: 6")}),
+        input=json.dumps({"game": "moon-buggy", "text": pane(meteor_x=38)}),
         capture_output=True, text=True, timeout=15,
         env={**os.environ, "DOCICH_BRAIN_WEIGHTS": str(weights), **env},
     )
     assert proc.returncode == 0 and proc.stderr == ""
-    assert json.loads(proc.stdout)["actions"] == [{"type": "key", "keys": ["Space"]}]
+    assert json.loads(proc.stdout)["actions"] == [{"type": "key", "keys": ["l"]}]
 
 
 def test_ab_arm_with_wrong_arm_fails_closed(tmp_path):

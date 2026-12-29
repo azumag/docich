@@ -2564,7 +2564,7 @@ v2480 は未観測購入の記録をボス札に限定していたため、チ�
   blacklist入りした古いY receiptでA確定しないこと、
   到着済みの将軍が共有失敗だけで持ち場を外されないことを確認する。
 
-## v2500: recallのYジャンプreceiptはfreezeした絶対セルで再検証する
+## v2501: recallのYジャンプreceiptはfreezeした絶対セルで再検証する
 
 v2499 のreviewで、選んでいた周回点ではなく thin track の現在ボス fallback を freeze した
 Yジャンプでは、`y_jumped['RECALL']` がボス城名だけしか残らず、完了後に共有失敗点へ入っても
@@ -2576,15 +2576,19 @@ Yジャンプでは、`y_jumped['RECALL']` がボス城名だけしか残らず�
   `y_jumped_res` / target confirmation / near_goal と一緒に破棄し、開いている周回点へ
   新しい全体マップを開く。thin track で `recall_orbit_aim` を持たない現在ボス fallback も同じ判定に入る。
 - metadata導入前に完了した receipt では、同じ完了時に書かれた cursor セルを互換 fallback に使う。
-  exact cell が分からない receipt を開いている照準として扱わない。
+  exact cell も cursor fallback も残らない receipt は照合不能なので、開いている照準として扱わず破棄して
+  新しい全体マップ計測へ戻る。roof shortcut でも確認済み扱いしない。
 - roof shortcut 側でも exact cell を再検証し、共有失敗点の receipt を確認済み扱いしない。
   `forget_target_placement`、戦闘中断、sortie/pursuit/recall の各 cleanup は cell metadata も一緒に落とし、
   月次 incident snapshot と state budget の counter trim にも含める。
-- `camp_recheck` key に残る Y_ROUTE / DEST / AWAIT 系の operational recall は recall 本体の入口と
-  observer からも同じ state として見せ、generic abort・house arrival・boss redirect abortでは
-  所有側の key ごと除去する。camp-HP probe の `PROBE_MENU` enum は serialized `'menu'` を共有するため、
-  enum identityで operational recall から除外する。
+- `camp_recheck` key に残る Y_ROUTE / DEST / AWAIT 系の operational recall は recall 本体の入口、
+  house arrival、battle interruption、scene resume/abort、Y失敗ledger、sortie transition、camp-HP probe、
+  arrival/status observer、月次incidentからも同じ state として見せ、generic abort・house arrival・
+  boss redirect abort・scene abandonmentでは所有側の key ごと除去する。camp-HP probe の `PROBE_MENU` は
+  serialized `'probe_menu'` へ分け、JSON round-trip後も operational recall の `'menu'` と混同しない。
+  旧来の probe state `'menu'` は probe側でだけ `probe_menu` へ正規化する。
 - 回帰テストでは、freeze した現在ボス fallback の exact cell が blacklist へ入った完了 receiptで
   A確定しないこと、metadata導入前の receipt が完了 cursor で同じ判定へ入ること、roof shortcutを
-  通さないこと、`camp_recheck` keyのY_ROUTEが入口から見えて abortでもowner keyごと消えること、
-  camp-HP probe enumを operational recallと混同しないことを確認する。
+  通さないこと、exact cell不明の receipt では確認せず再計測へ戻ること、`camp_recheck` keyのY_ROUTEが
+  入口・house arrival・battle deferral・failure ledger・sortie observerから見えて abortやscene cleanupでも
+  owner keyごと消えること、camp-HP probe enumを operational recallと混同しないことを確認する。
