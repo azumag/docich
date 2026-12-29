@@ -360,6 +360,68 @@ def test_stage2_normal_cycle_uses_continuous_bounded_inputs(tmp_path):
     assert any(action["keys"] == ["Shift_L"] for action in actions)
     assert not any(action["keys"] == list(module.UP_KEYS) for action in actions)
 
+def test_stage2_toilet_probe_reads_internal_x(tmp_path):
+    module = load_brain_module()
+    shot = stage2_image(tmp_path / "stage2-toilet.png", toilet=True)
+    features = module.screenshot_features(str(shot), None)
+    assert features["stage2_toilet"] >= module.STAGE2_TOILET_MIN
+    assert features["stage2_toilet_x"] == pytest.approx(190.0, abs=2.0)
+
+
+def stage2_finish_features(module, toilet_x):
+    return {
+        "stage2_cyan": module.STAGE2_CYAN_MIN,
+        "red_hud": module.RED_HUD_MIN,
+        "stage1_toilet": 0,
+        "stage2_toilet": module.STAGE2_TOILET_MIN,
+        "stage2_toilet_x": toilet_x,
+        "distance_finish_diff": 0,
+        "restart_digit_diff": 999,
+        "player_x": 10.0,
+        "player_y": 100.0,
+    }
+
+
+def test_stage2_finish_waits_for_close_toilet_before_cancel(tmp_path, monkeypatch):
+    module = load_brain_module()
+    reading = {"toilet_x": 260.0}
+    monkeypatch.setattr(
+        module,
+        "screenshot_features",
+        lambda *_args: stage2_finish_features(module, reading["toilet_x"]),
+    )
+    state_path = tmp_path / "state.json"
+    actions, state = module.decide({"ts": 1000.0, "screenshot": "unused.png"}, state_path=state_path)
+    assert state["stage2_finish"] is True
+    assert any("space" in action.get("keys", []) for action in actions)
+    assert any(action.get("keys") == ["Shift_L"] for action in actions)
+    assert not any(action.get("keys") == list(module.UP_KEYS) for action in actions)
+
+    reading["toilet_x"] = module.STAGE2_TOILET_CANCEL_X
+    actions, state = module.decide({"ts": 1000.3, "screenshot": "unused.png"}, state_path=state_path)
+    assert state["stage2_cancel_sent"] is True
+    assert any(action.get("keys") == list(module.UP_KEYS) for action in actions)
+    assert sum(action.get("keys") == ["Shift_L"] for action in actions) == 1
+    assert not any("space" in action.get("keys", []) for action in actions)
+    actions, state = module.decide({"ts": 1000.6, "screenshot": "unused.png"}, state_path=state_path)
+    assert any(action.get("keys") == ["Shift_L"] for action in actions)
+
+
+def test_stage2_finish_probe_loss_has_bounded_fallback(tmp_path, monkeypatch):
+    module = load_brain_module()
+    monkeypatch.setattr(
+        module,
+        "screenshot_features",
+        lambda *_args: stage2_finish_features(module, None),
+    )
+    state_path = tmp_path / "state.json"
+    actions, _state = module.decide({"ts": 1000.0, "screenshot": "unused.png"}, state_path=state_path)
+    assert any("space" in action.get("keys", []) for action in actions)
+    actions, state = module.decide({"ts": 1001.9, "screenshot": "unused.png"}, state_path=state_path)
+    assert state["stage2_cancel_sent"] is True
+    assert any(action.get("keys") == list(module.UP_KEYS) for action in actions)
+
+
 def test_stage2_latch_survives_cyan_loss_until_restart(tmp_path, monkeypatch):
     module = load_brain_module()
     reading = {"cyan": module.STAGE2_CYAN_MIN}
@@ -433,13 +495,21 @@ def test_stage2_red_warning_waits_for_distance_280_window(tmp_path):
     actions = run_brain({"ts": 1001.5, "screenshot": str(red)}, state)
     assert any("space" in action.get("keys", []) for action in actions)
     actions = run_brain({"ts": 1002.0, "screenshot": str(red2)}, state)
+    # The moving toilet is still far away in this fixture, so the protected
+    # jump chain remains active instead of starting a long grounded ceiling wait.
+    assert any("space" in action.get("keys", []) for action in actions)
+    assert any("Shift_L" in action.get("keys", []) for action in actions)
+    assert not any(action.get("keys") == list(module.UP_KEYS) for action in actions)
+    # If the sprite probe never becomes available, the short fallback still
+    # bounds the wait before the accelerated toilet can leave the screen.
+    actions = run_brain({"ts": 1003.9, "screenshot": str(red2)}, state)
     cancel = next(action for action in actions if action["type"] == "key")
     assert cancel["keys"] == ["Return"]
     up = next(action for action in actions if action["keys"] == list(module.UP_KEYS))
     assert up["background"] is True
     assert up["hold_ms"] == 8000
     assert not any("space" in action.get("keys", []) for action in actions)
-    assert not any("Shift_L" in action.get("keys", []) for action in actions)
+    assert any(action.get("keys") == ["Shift_L"] for action in actions)
     assert not any("Right" in action.get("keys", []) for action in actions)
 
 
