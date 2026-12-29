@@ -45,7 +45,7 @@ LAST_RESORT_KEYS = ('general_statuses',)
 HISTORY_KEYS = ('sortie_history',)
 # Counters and per-cell tallies: they only inform the plan, never the safety
 # rules, so a record that is still too wide may lose them entirely.
-COUNTER_KEYS = ('tally', 'y_jumps', 'y_jumped', 'y_jumps_total', 'house_eggs')
+COUNTER_KEYS = ('tally', 'y_jumps', 'y_jumped', 'y_jumped_cells', 'y_jumps_total', 'house_eggs')
 # Retirement bookkeeping; the live statuses are kept.
 RETIRED = ('failed', 'done')
 # Every place a step id is still referenced after the order map forgets it.

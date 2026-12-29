@@ -4864,6 +4864,7 @@ def _maybe_recall_weak_hero(mem, cur, outcome, ally_hp):
     _flow(mem)['recall'] = {'stage': RecallStage.HERO_FOCUS, 'hero': True, 'steps': 0, 'sorties': marching}
     (mem.get('y_jumps') or {}).pop('RECALL:target', None)
     (mem.get('y_jumped') or {}).pop('RECALL', None)
+    (mem.get('y_jumped_cells') or {}).pop('RECALL', None)
     _record(mem, 'hero_recall_start', observed_metric={'ally_hp': ally_hp, 'full_hp': full,
                                                         'sorties': marching},
             reason=f'主人公がHP{ally_hp}まで減って進軍中のため、次の戦闘で倒れる前に自軍城へ帰還させる')

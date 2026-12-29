@@ -1317,7 +1317,7 @@ def _step_flow(screen, mem, frame, existing):
         # re-detects the same tent and the deferral loops two observations at
         # a time (live g1288 2026-11-20 09:4x).
         _arm_recall_skip(mem, state)
-        _flow(mem).pop('recall', None)
+        _pop_owner_state(mem, state)
         _record(mem, 'camp_recall_deferred_for_boss',
                 observed_metric={'camp': state.get('target'), 'stage': state.get('stage')},
                 reason='ボス波が飛んでいるため野営帰還を保留し、フィールドをボス追撃へ明け渡す')

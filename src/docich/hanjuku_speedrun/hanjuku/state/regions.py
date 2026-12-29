@@ -653,6 +653,7 @@ KEY_OWNERSHIP = {
     'y_jump_target_confirmed': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 同上目標確認
     'y_jump_unreachable': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 同上到達不能管理
     'y_jumped': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 同上完了
+    'y_jumped_cells': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 同上でfreezeした絶対セル
     'sortie_target_rejump_counts': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # docich#7562: step ごとの戦闘割り込みYジャンプやり直し累計（観測用）
     'y_jumped_res': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 同上着地残差
     'y_jumps': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 同上回数

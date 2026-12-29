@@ -13,7 +13,7 @@ from docich.hanjuku_speedrun.hanjuku.os_layer import navigation as _navigation
 from docich.hanjuku_speedrun.hanjuku.os_layer.readers import _canonical_general, _current, _cursor, _options, fort_list_open, is_camp_menu, is_fort_menu
 from docich.hanjuku_speedrun.hanjuku.os_layer.world import NAME, _owned
 from docich.hanjuku_speedrun.hanjuku.strategy.orders import _fort_recall_goal, _recall_goal, _recall_owned, _recall_position, _whitehouse_open, active_sortie_launch_priority, order_dispatch_starved
-from docich.hanjuku_speedrun.hanjuku.state.recall_phases import RECALL_AWAIT_DISPATCH_STAGES, RECALL_MOVE_MODE_STAGES, RecallStage, RecallVerificationStatus, coerce_recall_stage, coerce_recall_verification_status
+from docich.hanjuku_speedrun.hanjuku.state.recall_phases import RECALL_AWAIT_DISPATCH_STAGES, RECALL_MOVE_MODE_STAGES, RecallStage, RecallVerificationStatus, coerce_recall_stage, coerce_recall_verification_status, recall_owner_state
 from docich.hanjuku_speedrun.hanjuku.state.regions import flow as _flow, journal as _journal, sorties as _sorties
 
 
@@ -84,8 +84,7 @@ def _set_stage(state, stage, **fields):
 
 
 def recall_state(mem):
-    state = _flow(mem).get('recall')
-    return state if isinstance(state, dict) else None
+    return recall_owner_state(_flow(mem))
 
 
 def _predicate_state(mem, state=None):
@@ -380,7 +379,7 @@ def _recall_hold_or_abort(mem, state, screen):
             observed_metric={'stage': state.get('stage'), 'steps': state.get('steps'),
                              'held_ticks': now - since, 'screen': screen.kind},
             reason='操作できない画面が上限を超えて続くため帰還を断念し位置を再測定する')
-    _flow(mem).pop('recall', None)
+    _pop_owner_recall_state(mem, state)
     mem['uncertain'] = True
     _arm_recall_skip(mem, state)
     # Mirrors the step-limit abort: only menus and pickers get a closing B; a
@@ -465,7 +464,7 @@ def _mark_recall_interrupted(mem):
     scene_covered so a later field map is not mistaken for picker closure and
     the destination is not penalized for a scene-owned frame.
     """
-    state = _flow(mem).get('recall')
+    state = recall_state(mem)
     if (not isinstance(state, dict)
             or state.get('stage') not in ('await_dispatch', 'await_dispatch_stale')):
         return
@@ -492,7 +491,9 @@ def yield_to_house_arrival(mem):
     unsent one is an ordinary interruption with a free retry.
     """
     _mark_recall_interrupted(mem)
-    state = _flow(mem).pop('recall', None) or {}
+    state = recall_state(mem) or {}
+    if state:
+        _pop_owner_recall_state(mem, state)
     tick = int(mem.get('tick') or 0)
     if not state.get('input_sent'):
         _flow(mem)['recall_interrupted'] = tick
@@ -518,7 +519,7 @@ def note_battle_interruption(screen, mem):
     # カーソルが動かなかったのか迷走したのかを帳簿だけでは判別できない。全フレームに
     # 呼ばれるこの observer でマーカー位置を標本化し、abort 時の metric に載せる。
     # 観測のみで入力計画には使わない。
-    state = _flow(mem).get('recall')
+    state = recall_state(mem)
     if isinstance(state, dict) and state.get('stage') == 'dest':
         pos = list(screen.marker) if screen.marker else None
         track = state.get('dest_track')
@@ -552,7 +553,7 @@ def _mark_recall_battle(mem):
     first 'map' after it must not be resumed as the いどう field cursor
     (see ``_recall_move_mode_lost``).
     """
-    state = _flow(mem).get('recall')
+    state = recall_state(mem)
     if isinstance(state, dict) and state.get('stage') in (
             'to_camp', 'menu') + MOVE_MODE_STAGES:
         state['battle_return'] = True
@@ -700,7 +701,7 @@ def _visible_own_candidates(mem, frame):
         # table won: g1841 2026-12-25 15:52 named クラボニア's roof アルマムーン
         # and marched a camp across the cliffs. Only the camp's own measured
         # world cell can tell the roofs apart then.
-        state = _flow(mem).get('recall') or {}
+        state = recall_state(mem) or {}
         world, target = state.get('camp_world'), state.get('target')
         if not (isinstance(world, (list, tuple)) and len(world) == 2 and _camp_target(target)):
             return []
@@ -978,7 +979,7 @@ def _visible_move_dest_step(screen, mem, frame, state):
                     observed_metric={'cell': list(cell), 'hub': relay.get('hub'),
                                      'cursor': list(here), 'steps': steps},
                     reason='後半中央までいどうで移動して到達したため、次回のきかんでハブへ帰還させる')
-            _flow(mem).pop('recall', None)
+            _pop_owner_recall_state(mem, state)
             mem['uncertain'] = True
             return [pad('a')]
         state['goal'] = goal
@@ -1039,7 +1040,7 @@ def _pop_owner_recall_state(mem, state):
 
 
 def _visible_move_abort(mem, state, goal, steps, why):
-    _flow(mem).pop('recall', None)
+    _pop_owner_recall_state(mem, state)
     mem['uncertain'] = True
     _arm_recall_skip(mem, state)
     _record(mem, 'camp_recall_visible_move_aborted',
@@ -1370,7 +1371,7 @@ def rebind_recall_goal_from_view(mem, frame):
         return None
     if chart.is_boss_castle(jump.get('goal') or '') or jump.get('goal_cell') is not None:
         return None          # a boss redirect or a route's planned aim cell
-    state = _flow(mem).get('recall')
+    state = recall_state(mem)
     if not isinstance(state, dict) or any(state.get(key) for key in VIEW_CAMP_EXCLUDED):
         return None
     if (mem.get('y_jumps') or {}).get('RECALL:target') != 1:
@@ -1650,7 +1651,7 @@ def _camp_recall_step(screen: Screen, mem, frame, *, observed_camps=None):
     ``None`` means "no recall in flight": the caller keeps its ordinary map
     steering.
     """
-    state = _flow(mem).get('recall')
+    state = recall_owner_state(_flow(mem))
     if not (isinstance(state, dict) and state.get('boss')):
         # Recalls end on many paths; an orbit aim without its boss redirect
         # must never steer a later one.
@@ -1849,7 +1850,7 @@ def _camp_recall_step(screen: Screen, mem, frame, *, observed_camps=None):
                         # Hold it (or the next map frame re-detects the tent)
                         # and hand the field back without any recall.
                         _arm_recall_skip(mem, state)
-                        _flow(mem).pop('recall', None)
+                        _pop_owner_recall_state(mem, state)
                         _record(mem, 'camp_on_orbit_kept',
                                 observed_metric={'camp': list(camp['target']),
                                                  'camp_world': list(cw)},
@@ -1899,7 +1900,7 @@ def _camp_recall_step(screen: Screen, mem, frame, *, observed_camps=None):
                     kept_world = estimated
             if kept_world is not None:
                 _arm_recall_skip(mem, state)
-                _flow(mem).pop('recall', None)
+                _pop_owner_recall_state(mem, state)
                 _record(mem, 'camp_whitehouse_kept',
                         observed_metric={'camp': list(camp['target']),
                                          'camp_world': list(kept_world),
@@ -2125,7 +2126,7 @@ def _camp_recall_step(screen: Screen, mem, frame, *, observed_camps=None):
         return [pad('a')]
     if stage == 'to_camp':
         if screen.kind != 'map':
-            _flow(mem).pop('recall', None)
+            _pop_owner_recall_state(mem, state)
             mem['uncertain'] = True
             return [pad('b')] if screen.kind in ('world_map', 'map_target') else []
         # Re-detect every step: a tent clipped by the top edge is targeted
@@ -2202,7 +2203,7 @@ def _camp_recall_step(screen: Screen, mem, frame, *, observed_camps=None):
                         reason='現在の画面に自軍tentを確認できず、保存した画面座標では決定しない')
             if missing >= 3:
                 _flow(mem)['recall_verification'] = {**state, 'status': coerce_recall_verification_status(RecallVerificationStatus.CAMP_UNOBSERVED)}
-                _flow(mem).pop('recall', None)
+                _pop_owner_recall_state(mem, state)
                 mem['uncertain'] = True
                 # g1075 2026-10-29 23:55-00:03: a tent at the top edge beside
                 # the order's source castle was found and lost 8 times in 8
@@ -2315,7 +2316,7 @@ def _camp_recall_step(screen: Screen, mem, frame, *, observed_camps=None):
                                   or (screen.kind == 'map' and state['steps'] > 4)):
             # SELECT put the cursor on a castle (the hero is inside one) or on
             # nothing: he is not marching, so there is nothing to call off.
-            _flow(mem).pop('recall', None)
+            _pop_owner_recall_state(mem, state)
             _record(mem, 'hero_recall_skipped', observed_metric={'screen': screen.kind},
                     reason='主人公の部隊メニューが開かない（城内など）ため帰還指示を取り消す')
             return [pad('b')] if screen.kind != 'map' else []
@@ -2325,7 +2326,7 @@ def _camp_recall_step(screen: Screen, mem, frame, *, observed_camps=None):
             others = state['menu_other'] = int(state.get('menu_other') or 0) + 1
             if others < DOME_SCREEN_WAIT:
                 return []
-            _flow(mem).pop('recall', None)
+            _pop_owner_recall_state(mem, state)
             mem['uncertain'] = True
             _arm_recall_skip(mem, state)
             _record(mem, 'camp_group_screen', resulting_event='unclassified_screen_closed',
@@ -2368,7 +2369,7 @@ def _camp_recall_step(screen: Screen, mem, frame, *, observed_camps=None):
                 body_retry = True
             state.pop('menu_map_waits', None)
             if reopens > MENU_REOPEN_LIMIT:
-                _flow(mem).pop('recall', None)
+                _pop_owner_recall_state(mem, state)
                 mem['uncertain'] = True
                 _arm_recall_skip(mem, state)
                 _record(mem, 'camp_recall_aborted', resulting_event='wrong_menu_opened',
@@ -2405,7 +2406,7 @@ def _camp_recall_step(screen: Screen, mem, frame, *, observed_camps=None):
                                 reason='野営の旗セルで2回メニューが開かないため、テント本体の中心セルへ合わせ直す')
                     state.pop('menu_map_waits', None)
                     if reopens > MENU_REOPEN_LIMIT:
-                        _flow(mem).pop('recall', None)
+                        _pop_owner_recall_state(mem, state)
                         mem['uncertain'] = True
                         _arm_recall_skip(mem, state)
                         _record(mem, 'camp_recall_aborted', resulting_event='camp_menu_not_opened',
@@ -2495,7 +2496,7 @@ def _camp_recall_step(screen: Screen, mem, frame, *, observed_camps=None):
                 _record(mem, 'camp_menu_unread', chart_step=None, resulting_event='cursor_unconfirmed',
                         reason='野営メニューの実カーソルを読めないため帰還の確定を保留')
             if misses >= 3:
-                _flow(mem).pop('recall', None)
+                _pop_owner_recall_state(mem, state)
                 mem['uncertain'] = True
                 _arm_recall_skip(mem, state)
                 _record(mem, 'camp_recall_aborted', resulting_event='cursor_unconfirmed',
@@ -2517,6 +2518,7 @@ def _camp_recall_step(screen: Screen, mem, frame, *, observed_camps=None):
         (mem.get('y_jumps') or {}).pop('RECALL:target', None)
         (mem.get('y_jumped') or {}).pop('RECALL', None)
         (mem.get('y_jumped_res') or {}).pop('RECALL', None)
+        (mem.get('y_jumped_cells') or {}).pop('RECALL', None)
         state.pop('picker_confirmed', None)
         state['picker_from_menu'] = True
         return actions
@@ -2526,7 +2528,7 @@ def _camp_recall_step(screen: Screen, mem, frame, *, observed_camps=None):
         # is not involved in this leg.
         if screen.kind in ('map', 'map_target'):
             return _visible_move_dest_step(screen, mem, frame, state)
-        _flow(mem).pop('recall', None)
+        _pop_owner_recall_state(mem, state)
         mem['uncertain'] = True
         return [pad('b')] if screen.kind == 'world_map' else []
     if stage == RecallStage.DEST:
@@ -2541,7 +2543,7 @@ def _camp_recall_step(screen: Screen, mem, frame, *, observed_camps=None):
             if screen.kind == 'map':
                 if (state.get('boss') or state.get('boss_move') or state.get('fort')
                         or state.get('relay')):
-                    _flow(mem).pop('recall', None)
+                    _pop_owner_recall_state(mem, state)
                     mem['uncertain'] = True
                     _hold_after_picker(mem, state)
                     return []
@@ -2601,7 +2603,7 @@ def _camp_recall_step(screen: Screen, mem, frame, *, observed_camps=None):
             # Never send the recall A here — there is no destination to confirm
             # — and leave the input to the ordinary field policy (no blind B on
             # a screen whose kind came only from this badge).
-            _flow(mem).pop('recall', None)
+            _pop_owner_recall_state(mem, state)
             mem['uncertain'] = True
             _record(mem, 'camp_recall_picker_not_open', chart_step=None,
                     observed_metric={'marker': list(screen.marker), 'stage': 'dest'},
@@ -2657,7 +2659,7 @@ def _camp_recall_step(screen: Screen, mem, frame, *, observed_camps=None):
             return _request_recall(mem, state, state.get('goal'), [pad('a')],
                                    target_cell=list(marker))
         if not marker or not roofs:
-            _flow(mem).pop('recall', None)
+            _pop_owner_recall_state(mem, state)
             mem['uncertain'] = True
             _hold_after_picker(mem, state)
             _record(mem, 'camp_recall_skipped',
@@ -2867,6 +2869,20 @@ def _boss_move_dest_step(screen, mem, frame, state, marker):
                                 screen=screen, marker=marker)
 
 
+def _drop_recall_target_receipt(mem):
+    """Forget the target placement a RECALL Y jump receipt stands for."""
+    for key in ('y_jumped', 'y_jumped_res', 'y_jumped_cells'):
+        bucket = mem.get(key)
+        if isinstance(bucket, dict):
+            bucket.pop('RECALL', None)
+    confirmed = mem.get('y_jump_target_confirmed')
+    if isinstance(confirmed, dict) and confirmed.get('step') == 'RECALL':
+        mem.pop('y_jump_target_confirmed', None)
+    near = mem.get('near_goal')
+    if isinstance(near, dict) and near.get('step') == 'RECALL':
+        mem.pop('near_goal', None)
+
+
 def _aim_at_orbit(mem, state):
     """Point a chapter-9 boss redirect at an unrejected orbit cell near its camp.
 
@@ -2878,19 +2894,18 @@ def _aim_at_orbit(mem, state):
     if mem.get('chapter') != 9:
         return
     current = mem.get('recall_orbit_aim')
-    if chart.ch9_shared_failed_orbit_aim(mem, current):
+    receipt_cell = _navigation.y_jump_landing_cell(mem, 'RECALL')
+    current_rejected = chart.ch9_shared_failed_orbit_aim(mem, current)
+    receipt_rejected = chart.ch9_shared_failed_orbit_aim(mem, receipt_cell)
+    if current_rejected:
         mem.pop('recall_orbit_aim', None)
         current = None
-        # A jump receipt earned for this now-rejected aim must not confirm a
-        # reselected open orbit through the stale target placement.
-        (mem.get('y_jumped') or {}).pop('RECALL', None)
-        (mem.get('y_jumped_res') or {}).pop('RECALL', None)
-        confirmed = mem.get('y_jump_target_confirmed')
-        if isinstance(confirmed, dict) and confirmed.get('step') == 'RECALL':
-            mem.pop('y_jump_target_confirmed', None)
-        near = mem.get('near_goal')
-        if isinstance(near, dict) and near.get('step') == 'RECALL':
-            mem.pop('near_goal', None)
+    if current_rejected or receipt_rejected:
+        # A jump receipt earned for this now-rejected frozen aim must not
+        # confirm a reselected open orbit through the stale target placement.
+        # The exact cell is receipt metadata because a thin track can freeze
+        # the current-boss fallback without ever setting recall_orbit_aim.
+        _drop_recall_target_receipt(mem)
     if current is None:
         from docich.hanjuku_speedrun.hanjuku.flows.boss_pursuit import nearest_orbit_cell
         aim = nearest_orbit_cell(mem, state.get('camp_world'))
@@ -2910,6 +2925,7 @@ def _reset_boss_jump(mem):
     """
     (mem.get('y_jumps') or {}).pop('RECALL:target', None)
     (mem.get('y_jumped') or {}).pop('RECALL', None)
+    (mem.get('y_jumped_cells') or {}).pop('RECALL', None)
     mem.pop('recall_orbit_aim', None)
 
 
@@ -3072,7 +3088,7 @@ def _abort_camp_recall(mem, state, screen, reason):
             'escape_move': state.get('escape_move') is True,
         })
     _record(mem, 'camp_recall_aborted', observed_metric=metric, reason=reason)
-    _flow(mem).pop('recall', None)
+    _pop_owner_recall_state(mem, state)
     mem['uncertain'] = True
     _arm_recall_skip(mem, state)
     if (is_camp_menu(screen) or is_fort_menu(screen)
@@ -3094,6 +3110,7 @@ def enter_fort(mem, state):
     state.pop('fort_picker_requested_tick', None)
     (mem.get('y_jumps') or {}).pop('RECALL:target', None)
     (mem.get('y_jumped') or {}).pop('RECALL', None)
+    (mem.get('y_jumped_cells') or {}).pop('RECALL', None)
 
 
 def _hold_after_picker(mem, state):
@@ -3108,7 +3125,7 @@ def _hold_after_picker(mem, state):
 
 
 def _leave_fort(mem, state, reason, actions, *, month_end_deferred=False):
-    _flow(mem).pop('recall', None)
+    _pop_owner_recall_state(mem, state)
     mem['uncertain'] = True
     _arm_recall_skip(mem, state, FORT_RETRY_TICKS)
     if month_end_deferred:
@@ -3287,7 +3304,7 @@ def bind_camp_from_castle(screen, mem, castle):
     The しろ list named the castle and SELECT put the cursor on it, so its chart
     cell is this frame's anchor even when too few roofs are in view.
     """
-    state = _flow(mem).get('recall')
+    state = recall_state(mem)
     cell = chart.castles(mem.get('chapter') or 0).get(castle)
     if not isinstance(state, dict) or state.get('camp_world') or not cell:
         return
@@ -3686,7 +3703,7 @@ def _recall_dispatch_step(screen, mem, state):
             }
         else:
             _flow(mem)['recall_verification'] = verification
-        _flow(mem).pop('recall', None)
+        _pop_owner_recall_state(mem, state)
         if preempted:
             # Same marker a scene cut leaves (orchestrator._mark_recall_
             # interrupted): the camp still waits, so the next request retries

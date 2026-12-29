@@ -411,6 +411,23 @@ def _close_target_jump(mem, jump):
 
 
 
+def y_jump_landing_cell(mem, step):
+    """The absolute landing cell a target-mode Y jump receipt represents.
+
+    Current records keep the frozen cell in ``y_jumped_cells``. A receipt
+    written just before that metadata existed can still be bounded by the
+    cursor cell the same completion wrote; using it only as this compatibility
+    fallback is safer than treating an unknown chapter-9 boss landing as open.
+    """
+    cell = (mem.get('y_jumped_cells') or {}).get(step)
+    if _cell_pair(cell):
+        return (cell[0], cell[1])
+    if (mem.get('y_jumped') or {}).get(step) and _cell_pair(mem.get('cursor')):
+        cursor = mem['cursor']
+        return (cursor[0], cursor[1])
+    return None
+
+
 def forget_target_placement(mem, step=None):
     """Drop a target-marker placement that an interruption made stale.
 
@@ -439,10 +456,11 @@ def forget_target_placement(mem, step=None):
     if step is None:
         mem.pop('y_jumped', None)
         mem.pop('y_jumped_res', None)
+        mem.pop('y_jumped_cells', None)
         mem.pop('y_jump_target_confirmed', None)
         mem.pop('y_jump_target_closed', None)
     else:
-        for key in ('y_jumped', 'y_jumped_res'):
+        for key in ('y_jumped', 'y_jumped_res', 'y_jumped_cells'):
             bucket = mem.get(key)
             if isinstance(bucket, dict):
                 bucket.pop(step, None)
@@ -1225,6 +1243,7 @@ def _y_jump_step(mem, frame):
         mem['y_jump_return'] = jump['mode']
         if jump['mode'] == 'target':
             mem.setdefault('y_jumped', {})[jump['step']] = jump['goal']
+            mem.setdefault('y_jumped_cells', {})[jump['step']] = [gx, gy]
             # The landing residual decides how far the field marker can sit
             # from the measured cell: TOL landings are trusted outright.
             mem.setdefault('y_jumped_res', {})[jump['step']] = [round(dx, 1), round(dy, 1)]

@@ -195,6 +195,7 @@ def _drop_probe(mem):
     if PURSUIT_STEP in (mem.get('y_jumped') or {}):
         mem['y_jumped'].pop(PURSUIT_STEP, None)
         (mem.get('y_jumped_res') or {}).pop(PURSUIT_STEP, None)
+        (mem.get('y_jumped_cells') or {}).pop(PURSUIT_STEP, None)
         mem.pop('y_jump_return', None)
 
 
@@ -1194,6 +1195,7 @@ def step(screen, mem, frame):
             mem['uncertain'] = True
             (mem.get('y_jumped') or {}).pop(PURSUIT_STEP, None)
             (mem.get('y_jumped_res') or {}).pop(PURSUIT_STEP, None)
+            (mem.get('y_jumped_cells') or {}).pop(PURSUIT_STEP, None)
             mem.pop('y_jump_return', None)
             probe['phase'] = BossPursuitPhase.FIELD_OPEN
             return [pad('select')]

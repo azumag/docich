@@ -2563,3 +2563,28 @@ v2480 は未観測購入の記録をボス札に限定していたため、チ�
   `camp_recheck` key が所有する boss redirect でも同じ判定と中止掃除が効くこと、
   blacklist入りした古いY receiptでA確定しないこと、
   到着済みの将軍が共有失敗だけで持ち場を外されないことを確認する。
+
+## v2500: recallのYジャンプreceiptはfreezeした絶対セルで再検証する
+
+v2499 のreviewで、選んでいた周回点ではなく thin track の現在ボス fallback を freeze した
+Yジャンプでは、`y_jumped['RECALL']` がボス城名だけしか残らず、完了後に共有失敗点へ入っても
+古い receipt でA確定できる穴が残った。`camp_recheck` key に残る Y_ROUTE も recall 本体の
+入口から見えず、enum値の衝突で camp-HP probe を operational recall と取り違える余地があった。
+
+- target jump の完了時に、freeze した絶対着地セルを `y_jumped_cells[step]` へ残す。
+  recall の chapter-9 boss redirect では、そのセルが共有失敗点なら `y_jumped` /
+  `y_jumped_res` / target confirmation / near_goal と一緒に破棄し、開いている周回点へ
+  新しい全体マップを開く。thin track で `recall_orbit_aim` を持たない現在ボス fallback も同じ判定に入る。
+- metadata導入前に完了した receipt では、同じ完了時に書かれた cursor セルを互換 fallback に使う。
+  exact cell が分からない receipt を開いている照準として扱わない。
+- roof shortcut 側でも exact cell を再検証し、共有失敗点の receipt を確認済み扱いしない。
+  `forget_target_placement`、戦闘中断、sortie/pursuit/recall の各 cleanup は cell metadata も一緒に落とし、
+  月次 incident snapshot と state budget の counter trim にも含める。
+- `camp_recheck` key に残る Y_ROUTE / DEST / AWAIT 系の operational recall は recall 本体の入口と
+  observer からも同じ state として見せ、generic abort・house arrival・boss redirect abortでは
+  所有側の key ごと除去する。camp-HP probe の `PROBE_MENU` enum は serialized `'menu'` を共有するため、
+  enum identityで operational recall から除外する。
+- 回帰テストでは、freeze した現在ボス fallback の exact cell が blacklist へ入った完了 receiptで
+  A確定しないこと、metadata導入前の receipt が完了 cursor で同じ判定へ入ること、roof shortcutを
+  通さないこと、`camp_recheck` keyのY_ROUTEが入口から見えて abortでもowner keyごと消えること、
+  camp-HP probe enumを operational recallと混同しないことを確認する。
