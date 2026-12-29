@@ -49,6 +49,23 @@ def test_recheck_owned_recall_dest_picker_is_not_a_sortie_interruption():
     assert _flow(mem)['sortie_attempt'] == {'step': 'K', 'target_seen': True}
 
 
+@pytest.mark.parametrize('owner_key', ['recall', 'camp_recheck'])
+def test_recall_y_route_picker_is_not_a_sortie_interruption(owner_key):
+    mem = {'chapter': 2, 'month': '1-7', 'active': 'K', 'orders': {'K': 'pending'},
+           'garrison': {'フーリック': ['ココット']}, 'captured': ['フーリック'],
+           'order_context': {'K': {'actual_general': 'ココット'}},
+           'sortie_attempt': {'step': 'K', 'target_seen': True}}
+    _plan_region(mem)['chart_plan'] = {'source': 'mechanical', 'orders': [
+        _order('K', 'ココット', 'フーリック', 'ドミノーラ')]}
+    _flow(mem)[owner_key] = {'stage': RecallStage.Y_ROUTE}
+
+    p.observe_sortie_transition(Screen(kind='field_encounter_started', text='', lines=[], hand=None),
+                                mem, 'map_target')
+
+    assert _plan_region(mem)['orders']['K'] == 'pending'
+    assert _flow(mem)['sortie_attempt'] == {'step': 'K', 'target_seen': True}
+
+
 def test_another_order_does_not_take_the_restored_picker():
     mem = _interrupted()
     _plan_region(mem)['active'] = 'H'           # plan_map_activate, 12:58:32

@@ -91,9 +91,9 @@ def observe_sortie_transition(screen, mem, previous_kind=None):
     from docich.hanjuku_speedrun.hanjuku.flows.camp_recheck import observe_departure_return
     observe_departure_return(screen, mem)
     _sortie_resume_reconcile(mem)
-    # A recall destination picker belongs to the recall, not to an active
+    # A recall move-mode picker belongs to the recall, not to an active
     # chart sortie's interrupted target selection.
-    if ((recall_owner_state(_flow(mem)) or {}).get('stage') == RecallStage.DEST
+    if ((recall_owner_state(_flow(mem)) or {}).get('stage') in MOVE_MODE_STAGES
             or (is_awaiting_dispatch(mem) and not _departure_after_recall(mem))):
         return
     order = _order(mem)
