@@ -327,7 +327,7 @@ def _safe_id(value):
     return value if isinstance(value, str) and _SAFE_ID.fullmatch(value) else None
 
 
-def _rotation_excluded_summary(value):
+def _rotation_excluded_summary(value, omitted=0):
     if not isinstance(value, dict) or not value:
         return "none"
     rows = []
@@ -342,8 +342,9 @@ def _rotation_excluded_summary(value):
     if not rows:
         return "none"
     summary = ",".join(rows[:8])
-    if len(rows) > 8:
-        summary += f",+{len(rows) - 8}"
+    total = len(rows) + (omitted if type(omitted) is int and omitted > 0 else 0)
+    if total > 8:
+        summary += f",+{total - 8}"
     return summary
 
 
@@ -1141,7 +1142,8 @@ def _snapshot(corners, rotation, audio_priority=None, now=None,
             and rotation.get("status") in ROTATION_STATUSES else "unknown"
         ),
         "rotation_reason": _optional_fixed(rotation.get("reason"), ROTATION_WAIT_REASONS),
-        "rotation_excluded": _rotation_excluded_summary(rotation.get("excluded")),
+        "rotation_excluded": _rotation_excluded_summary(
+            rotation.get("excluded"), rotation.get("excluded_omitted")),
         "rotation_toire_go_eligible": _yes_no(rotation.get("toire_go_eligible")),
         "busy_states": _busy_corner_summary(corner_states, now) or "none",
         "queued_manual": "present" if rotation.get("queued_manual") is True else "absent",
