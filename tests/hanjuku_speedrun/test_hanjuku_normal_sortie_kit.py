@@ -175,6 +175,17 @@ def test_the_known_defender_fallback_respects_the_damage_less_stock(monkeypatch)
     assert kit.select_normal_sortie_cards(mem, order) == []
 
 
+def test_the_known_defender_fallback_maximizes_total_damage_inside_the_id_budget(monkeypatch):
+    # グリンボー32+ゼンマイン32+リューキーシ24 は1枚ずつの見た目は強いが ID 45 で
+    # 合計80。軽いブラッキー22へ替えると ID 22 で合計86になる。
+    mem = _mem({'グリンボー': 1, 'ゼンマイン': 1,
+                'リューキーシ': 1, 'ブラッキー': 3}, chapter=6)
+    order = _candy_retake(mem, monkeypatch)
+    chosen = kit.select_normal_sortie_cards(mem, order)
+    assert chosen == ['グリンボー', 'ゼンマイン', 'ブラッキー']
+    assert sum(kit.CARD_IDS[card] for card in chosen) == 22
+
+
 def test_the_known_defender_fallback_still_stops_at_an_owned_or_eggless_target(monkeypatch):
     stock = {'ブラッキー': 2, 'リューキーシ': 1}
     mem = _mem(stock, chapter=6, captured=['ダーラント'])
