@@ -375,7 +375,7 @@ def test_every_registered_model_passes_the_shape_gate_and_table_is_read_only():
     assert "meta/muse-ember-1.1" in direct_http.DIRECT_CHAT_MODELS["cloudflare"]
     assert direct_http.DIRECT_CHAT_MODELS["opencode-go"] == {
         "deepseek-v4.1-flash", "deepseek-v4-flash",
-        "muse-ember-1.1",
+        "muse-ember-1.1", "beam-contributor",
         "muse-spark-1.3-contributor", "muse-spark-1.2-contributor", "mimo-v2.6-flash"}
 
 
