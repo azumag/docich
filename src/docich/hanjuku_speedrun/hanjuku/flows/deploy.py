@@ -3236,6 +3236,7 @@ def _hold_guarded_sortie(mem, order, decision, reason, observed):
     forget_picked(mem)
     _plan_region(mem).setdefault('sortie_general', {}).pop(order['step'], None)
     _plan_region(mem).setdefault('order_context', {}).pop(order['step'], None)
+    _clear_sortie_attempt(mem, order['step'])
     # A step retired here ('failed') loses the rest of its plan context too;
     # a step put back to 'pending' is live and keeps it (docich#4054).
     drop_retired_step_context(mem)
@@ -4338,6 +4339,7 @@ def deploy_step(screen: Screen, mem, *, frame=None):
         _plan_region(mem)['active'] = None
         forget_picked(mem)
         _plan_region(mem).setdefault('order_context', {}).pop(order['step'], None)
+        _clear_sortie_attempt(mem, order['step'])
         _record(mem, 'boss_sortie_cancelled_for_egg', chart_step=order['step'],
                 observed_metric={'general': NAME, 'egg_uses': egg_memory.current_uses(mem, NAME),
                                  'screen': kind}, expected_metric={'egg_uses': 4},

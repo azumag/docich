@@ -18,6 +18,7 @@ from docich.hanjuku_speedrun.hanjuku.os_layer.font import UNKNOWN
 from docich.hanjuku_speedrun.hanjuku.os_layer.pixels import read_png
 from docich.hanjuku_speedrun.hanjuku.os_layer.screen import parse
 from docich.hanjuku_speedrun.hanjuku.state.regions import flow as _flow, plan as _plan_region
+from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
 from docich.hanjuku_speedrun.hanjuku.strategy.execution import execution_order, verified_bound_fields
 from .test_hanjuku_sortie_evidence import actor_panel, menu, _c2_memory, empty_order_memory, foot_order_memory, measured_loaded_sortie, replace_cell
 
@@ -168,6 +169,24 @@ def test_a_repeated_unreadable_confirmation_cancels_and_clears_the_blind_attempt
         assert policy.deploy_step(screen, mem) == []
     assert policy.deploy_step(screen, mem) == [policy.pad('b'), policy.pad('b')]
     assert _plan_region(mem)['orders'][step] == 'failed'
+    assert not (_flow(mem).get('sortie_attempt') or {})
+
+
+def test_a_guard_cancel_after_blind_approval_clears_the_attempt(monkeypatch):
+    mem = _c2_memory()
+    step = mem['active']
+    mem['tick'] = 10
+    mem['_run_identity'] = {'game': 'hanjuku-speedrun', 'runtime_id': 'g1990-test',
+                            'generation': 1990, 'lease_id': 'lease-test'}
+    mem['sortie_general'] = {step: 'ココット'}
+    screen = actor_panel(menu('sortie_confirm', ['うむッ!'], hand=False), 'ココット')
+    assert _unreadable_round(mem, screen) == [policy.pad('a'), {'type': 'wait', 'ms': 150}, policy.pad('a')]
+    assert (_flow(mem).get('sortie_attempt') or {}).get('step') == step
+    monkeypatch.setattr(rta_chart, 'kept', lambda _general: True)
+    monkeypatch.setattr(rta_chart, 'kept_hub_transfer', lambda *args, **kwargs: False)
+    assert policy.deploy_step(screen, mem) == [policy.pad('b'), policy.pad('b')]
+    assert mem['_records'][-1]['decision'] == 'kept_egg_general_hold'
+    assert step not in _plan_region(mem).get('order_context', {})
     assert not (_flow(mem).get('sortie_attempt') or {})
 
 

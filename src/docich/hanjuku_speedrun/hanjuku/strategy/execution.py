@@ -64,6 +64,7 @@ def _valid_departure(order, mem):
             or not isinstance(order.get('step'), str) or not order['step']
             or type(binding.get('confirm_tick')) is not int or binding['confirm_tick'] < 0
             or type(mem.get('tick')) is not int or binding['confirm_tick'] > mem['tick']
+            or not isinstance(binding.get('evidence', 'panel_read'), str)
             or binding.get('evidence', 'panel_read') not in {'panel_read', 'blind_plan'}):
         return False
     actor, source, cards = binding.get('general'), binding.get('source'), binding.get('cards')
@@ -142,6 +143,12 @@ def bound_fields(order, mem):
 def departure_binding_verified(binding):
     """Whether a binding's rows came from the measured confirmation panel."""
     return isinstance(binding, dict) and binding.get('evidence', 'panel_read') == 'panel_read'
+
+
+def departure_binding_unverified(order):
+    """Explicit departure evidence measured-kit readers must reject."""
+    return (isinstance(order, dict) and 'departure_binding' in order
+            and not departure_binding_verified(order.get('departure_binding')))
 
 
 def verified_bound_fields(order, mem):
