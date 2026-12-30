@@ -39,8 +39,12 @@ OWNED_KEYS = (
 # the comma and allows a length cap for a different purpose).
 _SH_SAFE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/\-,]*$")
 
+# The free Go model sits right behind amd (owner request 2026-12-30). Zen's
+# opencode:*-free models are not used in that slot: once their usage limit is
+# reached the CLI keeps retrying the 429 until the caller's timeout.
 _AI_COMMON_AGENTS = (
     "amd:DeepSeek-V4.1-Flash",
+    "opencode-go:beam-contributor",
     "opencode-go:muse-ember-1.1",
     "opencode-go:muse-spark-1.3-contributor",
     "opencode-go:muse-spark-1.2-contributor",
@@ -55,6 +59,7 @@ _MODEL_IMPROVE_LIST = (
 
 _PEAK_HOURS_AGENT_PREFERENCE = (
     "amd:DeepSeek-V4.1-Flash",
+    "opencode-go:beam-contributor",
     "opencode-go:muse-ember-1.1",
     "opencode-go:muse-spark-1.3-contributor",
     "opencode-go:muse-spark-1.2-contributor",

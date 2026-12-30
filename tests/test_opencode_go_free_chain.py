@@ -5,6 +5,8 @@
 WebUI の表示用既定 (`defaults.json`) は `config.sh` の既定に合わせ、mimo-v2.6 の 2 種と
 あわせて含めない。
 
+無料モデルのうち `beam-contributor` だけは amd の直後に置く（オーナー指示 2026-12-30）。
+
 組み込みの 1 日 backoff は、生成物の `config/games/hanjuku-speedrun.toml` がこの 2 種を
 持っている間だけ残す。
 """
@@ -109,6 +111,16 @@ def test_dotenv_values_override_webui_defaults():
     ) == 300
 
 
+def test_free_go_model_follows_amd_in_direct_default():
+    for rel in ("config/docich.toml", "config/docich.soren-live.toml"):
+        chain = _load_toml(rel)["llm"]["chains"]["direct_default"]
+        assert [spec.raw for spec in parse_agents(chain)][:3] == [
+            "amd-api:DeepSeek-V4.1-Flash",
+            "opencode-go-api:beam-contributor",
+            "opencode-go-api:muse-ember-1.1",
+        ], rel
+
+
 def test_live_profile_chains_exclude_free_go_models():
     profile = _load_toml("config/docich.soren-live.toml")
     assert profile["retro_corner"]["improve_agents"] == ""
@@ -163,8 +175,9 @@ def test_webui_chain_defaults_exclude_vercel_temporarily():
     for chain in ("AI_COMMON_AGENTS", "PEAK_HOURS_AGENT_PREFERENCE"):
         raws = _raws(chain)
         assert all(not raw.startswith("vercel:") for raw in raws), chain
-        assert raws[:2] == [
+        assert raws[:3] == [
             "amd:DeepSeek-V4.1-Flash",
+            "opencode-go:beam-contributor",
             "opencode-go:muse-ember-1.1",
         ], chain
     assert webui.DEFAULTS["PEAK_HOURS_PRIORITY_AGENT"] == "amd:DeepSeek-V4.1-Flash"

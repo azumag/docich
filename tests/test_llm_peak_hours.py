@@ -1,4 +1,4 @@
-"""Peak-hour ordering for Direct HTTP chains: ember first during DeepSeek peak."""
+"""Peak-hour ordering for Direct HTTP chains: free, then ember, first during DeepSeek peak."""
 
 from __future__ import annotations
 
@@ -18,12 +18,14 @@ from docich.llm.policy import parse_agents  # noqa: E402
 
 CHAIN = (
     "amd-api:DeepSeek-V4.1-Flash,"
+    "opencode-go-api:beam-contributor,"
     "opencode-go-api:muse-ember-1.1,"
     "cloudflare-api:meta/muse-ember-1.1,"
     "opencode-go-api:deepseek-v4.1-flash"
 )
 NORMAL = CHAIN.split(",")
 PEAK = [
+    "opencode-go-api:beam-contributor",
     "opencode-go-api:muse-ember-1.1",
     "cloudflare-api:meta/muse-ember-1.1",
     "amd-api:DeepSeek-V4.1-Flash",
@@ -76,7 +78,7 @@ def test_peak_windows_parse_and_respect_swap_switch():
     assert is_peak_hours({**overnight, "PEAK_HOURS_TEST_NOW": "0200"}) is False
 
 
-def test_peak_priority_moves_ember_first_without_dropping_candidates():
+def test_peak_priority_moves_free_then_ember_first_without_dropping_candidates():
     env = _env(Path("/tmp"))
     specs = parse_agents(CHAIN, env)
     assert [s.raw for s in peak_priority_agents(specs, {**env, "PEAK_HOURS_TEST_NOW": "1200"})] == PEAK
@@ -90,6 +92,15 @@ def test_peak_priority_moves_ember_first_without_dropping_candidates():
 ])
 def test_dispatcher_reorders_direct_chain_during_peak(tmp_path, extra, expected):
     assert _dispatch_order(tmp_path, **extra) == expected
+
+
+def test_peak_priority_keeps_chains_without_the_free_model_unchanged_in_rule():
+    env = {**_env(Path("/tmp")), "PEAK_HOURS_TEST_NOW": "1200"}
+    without = [raw for raw in NORMAL if "beam" not in raw]
+    assert [s.raw for s in peak_priority_agents(parse_agents(",".join(without), env), env)] == [
+        raw for raw in PEAK if "beam" not in raw]
+    amd_only = parse_agents("amd-api:DeepSeek-V4.1-Flash", env)
+    assert peak_priority_agents(amd_only, env) == amd_only
 
 
 def test_dispatcher_does_not_reorder_non_direct_cli_chain(tmp_path):

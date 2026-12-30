@@ -80,7 +80,7 @@ def test_packaged_extraction_preserves_defaults_and_html(resources):
     assert "vercel:" not in snap.defaults["AI_COMMON_AGENTS"]
     assert snap.defaults["AI_COMMON_AGENTS"].split(",")[:2] == [
         "amd:DeepSeek-V4.1-Flash",
-        "opencode-go:muse-ember-1.1",
+        "opencode-go:beam-contributor",
     ]
     for model in (
         "opencode-go:longcat-2.5-preview-free",
@@ -519,9 +519,9 @@ def test_canonical_chain_defaults_are_valid_and_match_packaged_defaults():
         assert len(raws) == len(set(raws)), key
         assert ",".join(raws) == value, key
     assert counts == {
-        "AI_COMMON_AGENTS": 6,
+        "AI_COMMON_AGENTS": 7,
         "MODEL_IMPROVE_LIST": 2,
-        "PEAK_HOURS_AGENT_PREFERENCE": 4,
+        "PEAK_HOURS_AGENT_PREFERENCE": 5,
     }
     with pytest.raises(TypeError):
         CHAIN_DEFAULTS["AI_COMMON_AGENTS"] = "opencode:x"

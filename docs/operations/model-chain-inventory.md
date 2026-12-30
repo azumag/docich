@@ -253,3 +253,13 @@ longcat / space-bunny は、シェル系の共通チェーンに加えて TOML �
     `PEAK_HOURS_AGENT_SWAP_ENABLED`）は、Direct HTTP チェーンの `muse-ember-1.1` 候補を
     削除せず先頭へ安定並べ替えする。Cloudflare の第三者モデルを使うには Cloudflare AI Gateway
     ダッシュボードでクレジットを追加する必要がある。
+12. （2026-12-30）無料モデルを amd の直後に置く。使うのは OpenCode Go に含まれる `beam-contributor`
+    （料金 0。入出力が学習に使われる条件、保持 30 日）で、CLI 系は `opencode-go:beam-contributor`、
+    Direct HTTP は `opencode-go-api:beam-contributor`。ピーク帯の並べ替えも無料候補を ember より前に出す。
+    Zen の無料モデル（`opencode:*-free`）はどの位置にも使わない（オーナー指示 2026-12-30）。同日の本番実測:
+    - 直接 API では 429 `FreeUsageLimitError`。Zen の文書も、無料枠のチャットモデルは OpenCode 専用としている。
+    - CLI では、利用上限に達すると OpenCode が 429 を内部で再試行し続け、呼び出し側の時間切れ
+      （COMMENT 90 秒 / RADIO 240 秒）まで戻らない。時間切れは backoff の対象外なので毎回待つ。
+    `iceman-contributor-free` も Go で使えるが、短い依頼に 31〜43 秒かかり、COMMENT の Direct HTTP 予算
+    （45 秒）に収まらないため入れない。改善ループ（`MODEL_IMPROVE_LIST`）は amd を含まず、DSH 側の
+    モデル登録が別に要るため対象外。

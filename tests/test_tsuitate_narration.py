@@ -351,14 +351,15 @@ def test_review_label_is_a_dispatch_legal_identifier():
     assert tn.REVIEW_LABEL.startswith("CORNER")
 
 
-# --- 本番の感想戦チェーン: Direct HTTP 4 段と fail-closed（ADR 0008）-------------
+# --- 本番の感想戦チェーン: Direct HTTP 5 段と fail-closed（ADR 0008）-------------
 
 LIVE_CONFIG = Path(__file__).resolve().parents[1] / "config" / "docich.soren-live.toml"
 LIVE_CHAIN = ("amd-api:DeepSeek-V4.1-Flash,"
+              "opencode-go-api:beam-contributor,"
               "opencode-go-api:muse-ember-1.1,"
               "cloudflare-api:meta/muse-ember-1.1,"
               "opencode-go-api:deepseek-v4.1-flash")
-# 4 段すべての設定値。プロセス環境から外し、補完ファイル（#7235）も存在しない
+# 5 段すべての設定値。プロセス環境から外し、補完ファイル（#7235）も存在しない
 # 一時パスへ向けるので、テスト機の実ファイルは読まれない。
 _DIRECT_ENV = ("AMD_API_KEY", "AMD_API_KEY_FILE", "DOCICH_CHAT_AMD_UPSTREAM",
                "DOCICH_CHAT_CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN", "CLOUDFLARE_API_TOKEN_FILE",
@@ -367,7 +368,7 @@ _OWNER_FILE_ENV = ("DOCICH_AMD_ENV_FILE", "DOCICH_DIRECT_CHAT_ENV_FILE", "DOCICH
 GOOD_REVIEW = "AIは反則を重ねてしまいましたが、持ち時間の使い方は落ち着いていました。次は反則を減らして勝ちを狙います。"
 
 
-def test_live_review_chain_is_the_four_stage_direct_chain():
+def test_live_review_chain_is_the_five_stage_direct_chain():
     from docich.llm.direct_http import DIRECT_CHAT_MODELS
     from docich.llm.policy import DIRECT_CHAT_PROVIDERS, direct_chain, direct_label_allowed, parse_agents
 
@@ -382,6 +383,7 @@ def test_live_review_chain_is_the_four_stage_direct_chain():
     specs = parse_agents(agents, {})
     assert [(spec.provider, spec.model) for spec in specs] == [
         ("amd-api", "DeepSeek-V4.1-Flash"),
+        ("opencode-go-api", "beam-contributor"),
         ("opencode-go-api", "muse-ember-1.1"),
         ("cloudflare-api", "meta/muse-ember-1.1"),
         ("opencode-go-api", "deepseek-v4.1-flash"),
@@ -389,9 +391,10 @@ def test_live_review_chain_is_the_four_stage_direct_chain():
     assert all(spec.provider in DIRECT_CHAT_PROVIDERS for spec in specs)
     assert specs[0].model in DIRECT_CHAT_MODELS["amd"]
     assert specs[1].model in DIRECT_CHAT_MODELS["opencode-go"]
+    assert specs[2].model in DIRECT_CHAT_MODELS["opencode-go"]
     # Cloudflare は cf/... を "@cf/..." へ投影し、REST API の第三者モデルはそのまま照合する。
-    assert specs[2].model in DIRECT_CHAT_MODELS["cloudflare"]
-    assert specs[3].model in DIRECT_CHAT_MODELS["opencode-go"]
+    assert specs[3].model in DIRECT_CHAT_MODELS["cloudflare"]
+    assert specs[4].model in DIRECT_CHAT_MODELS["opencode-go"]
     # 感想戦と区間解説は同じラベルで、どちらも direct API を使える。
     assert tn.CHUNK_LABEL == tn.REVIEW_LABEL
     assert direct_label_allowed(tn.REVIEW_LABEL)
@@ -472,7 +475,7 @@ def test_live_review_falls_back_through_all_stages_in_order(live_dispatch):
     _configure_all_stages(live_dispatch.monkeypatch)
 
     def reply(settings):
-        if settings.provider in {"amd", "cloudflare"} or settings.model == "muse-ember-1.1":
+        if settings.provider in {"amd", "cloudflare"} or settings.model in {"beam-contributor", "muse-ember-1.1"}:
             raise direct_http.DirectChatError("synthetic outage")
         return GOOD_REVIEW
 
@@ -485,6 +488,7 @@ def test_live_review_falls_back_through_all_stages_in_order(live_dispatch):
     assert outcome.generation_model == "opencode-go-api:deepseek-v4.1-flash"
     assert [call[:2] for call in live_dispatch.calls] == [
         ("amd", "DeepSeek-V4.1-Flash"),
+        ("opencode-go", "beam-contributor"),
         ("opencode-go", "muse-ember-1.1"),
         ("cloudflare", "meta/muse-ember-1.1"),
         ("opencode-go", "deepseek-v4.1-flash"),

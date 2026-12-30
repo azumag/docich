@@ -94,18 +94,23 @@ def _is_ember(spec) -> bool:
     return "muse-ember-1.1" in str(getattr(spec, "model", "") or "").lower()
 
 
-def peak_priority_agents(agents, env, *, now=None):
-    """Put muse-ember-1.1 candidates first during DeepSeek peak hours.
+def _is_free_go(spec) -> bool:
+    return (getattr(spec, "provider", "") == "opencode-go-api"
+            and getattr(spec, "model", "") == "beam-contributor")
 
-    The reorder is stable and never drops or adds a candidate: ember specs keep
-    their relative order, and all other specs keep theirs.
+
+def peak_priority_agents(agents, env, *, now=None):
+    """Put non-DeepSeek candidates first during DeepSeek peak hours.
+
+    The free Go model leads, then muse-ember-1.1, so the swap never spends a
+    paid call before the free one. The reorder is stable and never drops or
+    adds a candidate; all other specs keep their relative order.
     """
 
     agents = tuple(agents)
     if not is_peak_hours(env, now=now):
         return agents
+    free = tuple(spec for spec in agents if _is_free_go(spec))
     ember = tuple(spec for spec in agents if _is_ember(spec))
-    if not ember or len(ember) == len(agents):
-        return agents
-    rest = tuple(spec for spec in agents if not _is_ember(spec))
-    return ember + rest
+    rest = tuple(spec for spec in agents if not (_is_free_go(spec) or _is_ember(spec)))
+    return free + ember + rest

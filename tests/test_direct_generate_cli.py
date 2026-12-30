@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 LIVE_CONFIG = ROOT / "config" / "docich.soren-live.toml"
 DIRECT_DEFAULT = (
     "amd-api:DeepSeek-V4.1-Flash,"
+    "opencode-go-api:beam-contributor,"
     "opencode-go-api:muse-ember-1.1,"
     "cloudflare-api:meta/muse-ember-1.1,"
     "opencode-go-api:deepseek-v4.1-flash"
