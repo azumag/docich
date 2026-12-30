@@ -247,6 +247,14 @@ STAGE2_PRECLIMB_RED_CROSS_DISTANCE = STAGE2_CAR_CROSS_DISTANCE
 # that time with the arrow+WASD chord, leaving input latency margin instead of recreating
 # the validated right-edge toilet overshoot.
 STAGE2_PRECLIMB_MAX_X = 125.0
+# Correct-font production digits separate 3 from 5 by much more than the
+# accepted hamming distance.  Live captures match 4, then 3, then 2 exactly
+# about one second apart, so a recognized digit 3 is the normal cutoff.  If
+# the digit cell is temporarily unreadable, keep a much longer fallback than
+# the original two misses: those misses can be ordinary one-frame probe loss
+# while the runner is still in the 4xx range.  Twelve quarter-second misses
+# are a conservative corruption fallback, not the normal countdown mechanism.
+STAGE2_PRECLIMB_DIGIT4_MISSING_LOCK_TICKS = 12
 STAGE2_MAN_MIN = 800
 STAGE2_CAR_MIN = 300
 RED_HUD_MIN = 8
@@ -943,6 +951,19 @@ def screenshot_features(path: str | None, meta: dict | None = None) -> dict:
             "distance_approach_digit": None, "stage2_red_enemy_x": None,
             "restart_digit_diff": 999, "player_x": None, "player_y": None}
 
+def clear_attempt_state(state: dict) -> None:
+    """Clear per-attempt movement state once the current attempt is over."""
+    for key in (
+        "stage1_finish", "stage1_cancel_sent", "stage1_red_last_seen",
+        "stage1_finish_since", "stage2_finish", "stage2_cancel_sent",
+        "stage2_finish_since", "stage2_red_last_seen", "stage1_finish_up_fired", "stage1_x_missing_ticks",
+        "stage2_latched", "stage2_preclimb", "stage2_preclimb_hits",
+        "stage2_preclimb_digit4_seen", "stage2_preclimb_digit4_missing",
+        "stage2_player_y_prev", "stage2_jump_descending",
+    ):
+        state.pop(key, None)
+
+
 def begin_lane_init(state: dict, now: float) -> None:
     """Start the controlled initial descent and clear any fixed-UI state."""
     state["lane_init_active"] = True
@@ -962,15 +983,7 @@ def begin_lane_init(state: dict, now: float) -> None:
     # digit never left 6xxx on the failed attempt.  Otherwise a death during
     # the toilet approach would make the next 7000cm run resume the grounded
     # finish script instead of the normal jump chain.
-    for key in (
-        "stage1_finish", "stage1_cancel_sent", "stage1_red_last_seen",
-        "stage1_finish_since", "stage2_finish", "stage2_cancel_sent",
-        "stage2_finish_since", "stage2_red_last_seen", "stage1_finish_up_fired", "stage1_x_missing_ticks",
-        "stage2_latched", "stage2_preclimb", "stage2_preclimb_hits",
-        "stage2_preclimb_digit4_seen", "stage2_preclimb_digit4_missing",
-        "stage2_player_y_prev", "stage2_jump_descending",
-    ):
-        state.pop(key, None)
+    clear_attempt_state(state)
 
 
 def enter_action(state: dict, now: float) -> dict | None:
@@ -994,17 +1007,24 @@ def stage2_avoidance_target(
     probes: dict,
     player_x: float | None,
     *,
-    include_red: bool = False,
+    preclimb_window: bool = False,
 ) -> float | None:
-    """Return a temporary right-side target for bottom-lane stage-2 enemies.
+    """Return a temporary right-side target for dangerous stage-2 enemies.
 
     Waiting at x=10 makes every dangerous enemy eventually overlap the runner;
     survival then depends on whether that overlap happens to be airborne.
     Crossing the enemy instead uses the same collision skip positively: the
     runner passes through the x danger zone while jump!=0, and once the enemy
     is behind, its own leftward motion increases separation.  Enemy sprites
-    are probe-only evidence here.  High-lane enemies and enemies still far to
-    the right do not alter the normal x=10 target.
+    are probe-only evidence here.  During the long bottom-lane run, high-lane
+    enemies and enemies still far to the right do not alter the normal x=10
+    target.  The short pre-climb is different: the runner is intentionally
+    leaving that bottom lane, so the fixed bottom-lane filter is stale exactly
+    when typed walkers/cars at higher lanes become relevant.  The pre-climb
+    caller therefore passes ``preclimb_window`` and opts into the lane-independent
+    typed-enemy path as well as the typeless red sprite probe.  This remains
+    bounded by the same type-specific x distances and by the caller's x=125
+    pre-climb cap; it is not a finish-phase horizontal avoidance revival.
     """
     if type(player_x) not in (int, float):
         return None
@@ -1020,7 +1040,7 @@ def stage2_avoidance_target(
             continue
         ex = float(enemy_x)
         ey = float(enemy_y)
-        if ey < STAGE2_ENEMY_DANGER_Y:
+        if ey < STAGE2_ENEMY_DANGER_Y and not preclimb_window:
             continue
         # Ignore a sprite that has already left the collision scene.  Until
         # then the target remains enemy+45 even after the runner is ahead:
@@ -1029,7 +1049,7 @@ def stage2_avoidance_target(
         if ex < -20.0 or ex > px + cross_distance:
             continue
         candidates.append(ex + STAGE2_ENEMY_CLEAR_MARGIN)
-    if include_red:
+    if preclimb_window:
         enemy_x = probes.get("stage2_red_enemy_x")
         if type(enemy_x) in (int, float):
             ex = float(enemy_x)
@@ -1281,6 +1301,16 @@ def decide(obs: dict, *, state_path: Path | None = None) -> tuple[list[dict], di
         # arcs, so the pose alone must never re-enter lane initialization.
         state["restart_armed"] = True
         state["restart_armed_since"] = now
+        # A persistent fixed pose is already unambiguous end-of-attempt
+        # evidence: it is the game-over/title screen or the stage-2 intro.
+        # Do not wait for the first x=10,y=60 gameplay frame to discard the
+        # old stage-2 latch.  That frame lasts only a small fraction of the
+        # quarter-second brain period and is easy to miss, after which the
+        # next stage-1 run is misclassified as the previous stage 2.  The
+        # cyan-loss latch still covers the few transition frames before this
+        # confirmed fixed UI appears; once the UI is stable the attempt is
+        # definitively over, so the protection has no remaining purpose.
+        clear_attempt_state(state)
         state.pop("opening_candidate", None)
         state.pop("opening_candidate_until", None)
         state.pop("lane_init_active", None)
@@ -1452,27 +1482,37 @@ def decide(obs: dict, *, state_path: Path | None = None) -> tuple[list[dict], di
         # toilet arrive earlier in x before the climb is ready; local
         # validation of that alternative reproduced the toilet-overshoot
         # soft-lock.  The 500-399cm portion still has enough time for a
-        # collision-skipping crossing and return.  Digit 3 is too close to
-        # digit 5 in the font to trust as a direct cutoff, so the cutoff is a
-        # monotonic countdown state instead: once digit 4 has been seen, two
-        # consecutive non-4 probes mean the count has passed 399 and the
-        # runner must return to x=10.  An apparent later 5 is then digit-3
-        # noise and does not reopen rightward crossing.
+        # collision-skipping crossing and return.  Correct-font production
+        # digits now separate 3 from 5 with margin, so a recognized digit 3
+        # is the normal cutoff.  Missing probes are not countdown evidence:
+        # one-frame digit loss is common during sprite overlap, and treating
+        # two misses as 399 disabled avoidance while the runner was still in
+        # the dangerous 4xx range.  The twelve-miss fallback only bounds a
+        # persistently corrupt digit cell.  The combined finish bitmap is not
+        # a position cutoff: even the 4xx/blank cells keep a small digit-1
+        # fragment inside the legacy hamming threshold.
         approach_digit = probes.get("distance_approach_digit")
         if preclimb and approach_digit == 4:
             state["stage2_preclimb_digit4_seen"] = True
             state["stage2_preclimb_digit4_missing"] = 0
         elif preclimb and state.get("stage2_preclimb_digit4_seen") is True:
-            missing = min(int(state.get("stage2_preclimb_digit4_missing") or 0) + 1, 2)
+            missing = min(
+                int(state.get("stage2_preclimb_digit4_missing") or 0) + 1,
+                STAGE2_PRECLIMB_DIGIT4_MISSING_LOCK_TICKS,
+            )
             state["stage2_preclimb_digit4_missing"] = missing
         digit4_seen = state.get("stage2_preclimb_digit4_seen") is True
         digit4_missing = int(state.get("stage2_preclimb_digit4_missing") or 0)
         preclimb_position_locked = preclimb and (
-            digit4_missing >= 2 if digit4_seen else approach_digit != 4
+            (
+                approach_digit == 3
+                or digit4_missing >= STAGE2_PRECLIMB_DIGIT4_MISSING_LOCK_TICKS
+            )
+            if digit4_seen else approach_digit != 4
         )
         if not preclimb_position_locked:
             avoidance_target = stage2_avoidance_target(
-                probes, player_x, include_red=preclimb)
+                probes, player_x, preclimb_window=preclimb)
             if avoidance_target is not None:
                 if preclimb:
                     avoidance_target = min(avoidance_target, STAGE2_PRECLIMB_MAX_X)
