@@ -414,6 +414,38 @@ def _prepare_fixed_list(value, allowed):
     return result[:3]
 
 
+def _kenbun_pause_summary(value):
+    """Compact fixed pause state for nested kenbun topics.
+
+    The collector already binds the topic names to the reviewed production
+    catalog row.  Re-validate the shape here because this line is public
+    operational evidence; filesystem names or free text must never pass
+    through even if diagnostics are corrupt.
+    """
+    if not isinstance(value, dict):
+        return None
+    configured = value.get("configured")
+    paused_count = value.get("paused_count")
+    paused = value.get("paused")
+    if (type(configured) is not int or not 0 <= configured <= 32
+            or type(paused_count) is not int or not 0 <= paused_count <= configured
+            or not isinstance(paused, list) or len(paused) != paused_count):
+        return "unknown"
+    names = []
+    for item in paused:
+        name = _safe_id(item)
+        if name is None or name in names:
+            return "unknown"
+        names.append(name)
+    suffix = ""
+    if names:
+        shown = names[:6]
+        suffix = ":" + ",".join(shown)
+        if len(names) > len(shown):
+            suffix += f",+{len(names) - len(shown)}more"
+    return f"{paused_count}/{configured}{suffix}"
+
+
 def _prepare_detail_row(item):
     age = _age(item.get("age_sec"))
     if age is not None and age > 30 * 86400:
@@ -1199,6 +1231,9 @@ def _snapshot(corners, rotation, audio_priority=None, now=None,
             next_age if type(next_age) is int and 0 <= next_age <= 86400 else -1
         ),
     }
+    kenbun_paused = _kenbun_pause_summary(rotation.get("kenbun_paused_topics"))
+    if kenbun_paused is not None:
+        result["kenbun_paused"] = kenbun_paused
     if isinstance(soren_game, dict):
         result["soren_state"] = _fixed(soren_game.get("state"), SOREN_GAME_STATES)
         result["soren_age_sec"] = _bounded_int(soren_game.get("age_sec"), 7 * 86400)
@@ -2064,6 +2099,8 @@ def run(
             f"next_due_in_sec={snapshot['next_corner_due_in_sec']} "
             f"next_notice_age_sec={snapshot['next_corner_updated_age_sec']}"
         )
+        if "kenbun_paused" in snapshot:
+            line += f" kenbun_paused={snapshot['kenbun_paused']}"
         if "soren_state" in snapshot:
             line += (
                 f" soren={snapshot['soren_state']}/{snapshot['soren_age_sec']}s"
