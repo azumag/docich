@@ -3787,6 +3787,35 @@ def _empty_card_select_step(screen, mem, order):
     return [pad('b')]
 
 
+def _bind_departure_confirmation(mem, order, context, source, cards, *, expected_cards=None, observed_cards=None):
+    """Freeze the confirmation this approval is about to send.
+
+    Returns ``(departure, invalid)``.  Without a run identity the synthetic
+    legacy tests still keep the unbound context; with one, an invalid binding
+    means the approval must not be sent.
+    """
+    from docich.hanjuku_speedrun.hanjuku.strategy.execution import confirm_departure_order
+    from docich.hanjuku_speedrun.hanjuku.os_layer.roster import run_identity
+    expected_cards = list(cards) if expected_cards is None else list(expected_cards)
+    observed_cards = sorted(cards) if observed_cards is None else observed_cards
+    departure = confirm_departure_order(order, mem, context['general'], source, cards)
+    invalid = run_identity(mem.get('_run_identity')) is not None and departure is None
+    if invalid:
+        return None, True
+    _plan_region(mem).setdefault('order_context', {})[order['step']] = {
+        'strategy_variant': context['strategy_variant'],
+        'deviation_reason': context['deviation_reason'],
+        'actual_general': context['general'], 'planned_general': order['general'],
+        'expected_metric': (context['expected_metric'] if (mem.get('retry_context') or {}).get(order['step'])
+                            else {'general': order['general'], 'cards': expected_cards}),
+        'observed_metric': {'general': context['general'], 'cards': observed_cards},
+        **({'departure_order': departure} if departure is not None else {})}
+    _flow(mem)['sortie_attempt'] = {'step': order['step'], 'target_seen': False,
+        **({'confirmation_tick': departure['departure_binding']['confirm_tick']}
+           if departure is not None else {})}
+    return departure, False
+
+
 def _replan_with_roster(mem, castle):
     """The list just read shows who can leave: write the waiting orders anew.
 
@@ -4609,8 +4638,17 @@ def deploy_step(screen: Screen, mem, *, frame=None):
                     if ordinary and not (mem.get('sortie_confirm_blind') or {}).get(order['step']):
                         mem.setdefault('sortie_confirm_blind', {})[order['step']] = True
                         misses.pop(order['step'], None)
+                        binding_cards = list(_deploy_cards(order, mem))
+                        context = _deploy_context(order, mem, expected_metric=sorted(binding_cards))
+                        source = _source(order, mem)
+                        departure, invalid = _bind_departure_confirmation(
+                            mem, order, context, source, binding_cards)
+                        if invalid:
+                            return _hold_guarded_sortie(mem, order, 'sortie_actor_unconfirmed',
+                                '確認した将軍・出撃元・持ち札が一致しないため出撃を取り消す',
+                                {'general': context['general'], 'source': source})
                         _record(mem, 'sortie_confirm_blind_approve',
-                                **_deploy_context(order, mem, expected_metric=sorted(_deploy_cards(order, mem))),
+                                **context,
                                 observed_metric={'carried': None, 'screen': screen.kind},
                                 reason='出撃確認の携行札を読めないため既定（はい）で出撃を承認する')
                         # Two presses: the confirmation panel takes the
@@ -4690,22 +4728,13 @@ def deploy_step(screen: Screen, mem, *, frame=None):
             return _hold_deploy(screen, mem, order, '出撃確認カーソルまたは承認項目を読めないため保留', carried=carried)
         if move == 'here' or confirm_batch is not None:
             context = _deploy_context(order, mem, expected_metric=want)
-            from docich.hanjuku_speedrun.hanjuku.strategy.execution import confirm_departure_order
-            from docich.hanjuku_speedrun.hanjuku.os_layer.roster import run_identity
             source = _source(order, mem)
-            departure = confirm_departure_order(order, mem, context['general'], source, carried)
-            if run_identity(mem.get('_run_identity')) is not None and departure is None:
+            departure, invalid = _bind_departure_confirmation(
+                mem, order, context, source, carried, expected_cards=want, observed_cards=got)
+            if invalid:
                 return _hold_guarded_sortie(mem, order, 'sortie_actor_unconfirmed',
                     '確認した将軍・出撃元・持ち札が一致しないため出撃を取り消す',
                     {'general': context['general'], 'source': source})
-            _plan_region(mem).setdefault('order_context', {})[order['step']] = {
-                'strategy_variant': context['strategy_variant'],
-                'deviation_reason': context['deviation_reason'],
-                'actual_general': context['general'], 'planned_general': order['general'],
-                'expected_metric': (context['expected_metric'] if (mem.get('retry_context') or {}).get(order['step'])
-                                    else {'general': order['general'], 'cards': want}),
-                'observed_metric': {'general': context['general'], 'cards': got},
-                **({'departure_order': departure} if departure is not None else {})}
             if corridor_approved:
                 _record(mem, 'sortie_kit_corridor_approve',
                         **context,
@@ -4716,9 +4745,6 @@ def deploy_step(screen: Screen, mem, *, frame=None):
                     inventory_evidence=inventory_evidence,
                     observed_metric=got,
                     reason='出撃確認で読み取った切り札が計画と一致したため承認を予定')
-            _flow(mem)['sortie_attempt'] = {'step': order['step'], 'target_seen': False,
-                **({'confirmation_tick': departure['departure_binding']['confirm_tick']}
-                   if departure is not None else {})}
             cell = chart.castles(mem['chapter']).get(source)
             if cell is None:
                 # Unreachable while the entrance precondition holds; kept so a

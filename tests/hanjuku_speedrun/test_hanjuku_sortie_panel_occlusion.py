@@ -17,8 +17,9 @@ from docich.hanjuku_speedrun.hanjuku.os_layer import readers
 from docich.hanjuku_speedrun.hanjuku.os_layer.font import UNKNOWN
 from docich.hanjuku_speedrun.hanjuku.os_layer.pixels import read_png
 from docich.hanjuku_speedrun.hanjuku.os_layer.screen import parse
-from docich.hanjuku_speedrun.hanjuku.state.regions import plan as _plan_region
-from .test_hanjuku_sortie_evidence import menu, _c2_memory, empty_order_memory, foot_order_memory, measured_loaded_sortie, replace_cell
+from docich.hanjuku_speedrun.hanjuku.state.regions import flow as _flow, plan as _plan_region
+from docich.hanjuku_speedrun.hanjuku.strategy.execution import execution_order
+from .test_hanjuku_sortie_evidence import actor_panel, menu, _c2_memory, empty_order_memory, foot_order_memory, measured_loaded_sortie, replace_cell
 
 ROOT = Path(__file__).parent.parent / 'fixtures/hanjuku'
 SPRITE = ROOT / 'g1163-repair-confirm-castle-sprite-over-panel.png'
@@ -105,6 +106,36 @@ def test_leaving_the_confirmation_rearms_one_blind_approval():
     # Without another departure the second round still cancels.
     assert _unreadable_round(mem, screen) == [policy.pad('b'), policy.pad('b')]
     assert _plan_region(mem)['orders']['1-C2'] == 'failed'
+
+
+def test_a_blind_approval_binds_the_planned_departure():
+    """g1990 ch8 13:28: the blind approval must own the picker it restores.
+
+    The unreadable panel does not prove the carried rows, but the card picker
+    has already chosen this attempt's kit.  Freezing that kit keeps the later
+    target picker attached to this order instead of letting a replacement
+    order adopt it (the same contract the corridor approval already has).
+    """
+    mem = _c2_memory()
+    step = mem['active']
+    mem['tick'] = 10
+    mem['_run_identity'] = {'game': 'hanjuku-speedrun', 'runtime_id': 'g1990-test',
+                            'generation': 1990, 'lease_id': 'lease-test'}
+    mem['sortie_general'] = {step: 'ココット'}
+    screen = actor_panel(menu('sortie_confirm', ['うむッ!'], hand=False), 'ココット')
+    blind = _unreadable_round(mem, screen)
+    assert blind == [policy.pad('a'), {'type': 'wait', 'ms': 150}, policy.pad('a')]
+    context = _plan_region(mem)['order_context'][step]
+    assert context['actual_general'] == 'ココット'
+    assert context['observed_metric']['cards'] == sorted(['ダイチスイム', 'ダイチスイム', 'ブラッキー'])
+    departure = context['departure_order']
+    assert departure['general'] == 'ココット' and departure['source'] == 'ジョンリギ'
+    assert departure['cards'] == ['ダイチスイム', 'ダイチスイム', 'ブラッキー']
+    assert departure['departure_binding']['confirm_tick'] == 10
+    attempt = _flow(mem).get('sortie_attempt') or mem.get('sortie_attempt') or {}
+    assert attempt['step'] == step and attempt['confirmation_tick'] == 10
+    assert execution_order(mem, step)['general'] == 'ココット'
+    assert mem['_records'][-1]['decision'] == 'sortie_confirm_blind_approve'
 
 
 def test_an_unconfirmed_launch_keeps_its_blind_flag_on_other_screens():
