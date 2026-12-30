@@ -1526,6 +1526,100 @@ def test_stage1_finish_up_waits_only_for_horizontal_alignment(tmp_path, monkeypa
     up = next(action for action in actions if action.get("keys") == list(module.UP_KEYS))
     assert up["hold_ms"] == module.FINISH_UP_HOLD_MS
 
+
+def _minimal_screen_probe(player_x=None, player_y=None):
+    return {
+        "stage2_cyan": 0,
+        "red_hud": 0,
+        "stage1_toilet": 0,
+        "distance_finish_diff": 999,
+        "distance_finish_digit2_diff": 999,
+        "distance_approach_diff": 999,
+        "distance_approach_digit": None,
+        "restart_digit_diff": 999,
+        "player_x": player_x,
+        "player_y": player_y,
+    }
+
+
+def test_prestart_timeout_clears_cancel_timestamp(tmp_path, monkeypatch):
+    module = load_brain_module()
+    monkeypatch.setattr(
+        module, "screenshot_features",
+        lambda *_args: _minimal_screen_probe(player_x=61.0, player_y=69.5),
+    )
+    state_path = tmp_path / "state.json"
+    state_path.write_text(json.dumps({
+        "schema": module.STATE_SCHEMA,
+        "last_seen": 1020.5,
+        "prestart": True,
+        "prestart_since": 1000.0,
+        "prestart_cancel_sent": True,
+        "prestart_last_cancel": 1020.0,
+    }))
+
+    _actions, state = module.decide(
+        {"ts": 1021.0, "screenshot": "unused.png"}, state_path=state_path,
+    )
+
+    assert state["prestart_released"] is True
+    assert "prestart_last_cancel" not in state
+
+
+def test_stage2_red_probe_loss_clears_all_attempt_latches(tmp_path, monkeypatch):
+    module = load_brain_module()
+    monkeypatch.setattr(
+        module, "screenshot_features",
+        lambda *_args: _minimal_screen_probe(player_x=10.0, player_y=148.0),
+    )
+    state_path = tmp_path / "state.json"
+    state_path.write_text(json.dumps({
+        "schema": module.STATE_SCHEMA,
+        "last_seen": 1010.0,
+        "stage2_latched": True,
+        "stage2_finish": True,
+        "stage2_cancel_sent": True,
+        "stage2_finish_since": 1000.0,
+        "stage2_red_last_seen": 1005.0,
+        "stage2_preclimb": True,
+        "stage2_preclimb_hits": 2,
+        "stage2_preclimb_digit4_seen": True,
+        "stage2_preclimb_digit4_missing": 1,
+        "stage2_preclimb_position_locked": True,
+        "stage2_player_y_prev": 90.0,
+        "stage2_jump_descending": True,
+    }))
+
+    _actions, state = module.decide(
+        {"ts": 1010.0, "screenshot": "unused.png"}, state_path=state_path,
+    )
+
+    for key in module.STAGE2_ATTEMPT_STATE_KEYS:
+        assert key not in state
+
+
+def test_stage1_normal_play_clears_finish_auxiliary_latches(tmp_path, monkeypatch):
+    module = load_brain_module()
+    monkeypatch.setattr(
+        module, "screenshot_features",
+        lambda *_args: _minimal_screen_probe(player_x=10.0, player_y=148.0),
+    )
+    state_path = tmp_path / "state.json"
+    state_path.write_text(json.dumps({
+        "schema": module.STATE_SCHEMA,
+        "last_seen": 1009.75,
+        "stage1_finish_up_fired": True,
+        "stage1_x_missing_ticks": 2,
+        "stage1_enemy_clear_ticks": 3,
+    }))
+
+    _actions, state = module.decide(
+        {"ts": 1010.0, "screenshot": "unused.png"}, state_path=state_path,
+    )
+
+    for key in module.STAGE1_ATTEMPT_STATE_KEYS:
+        assert key not in state
+
 def _lane_probe(player_x=None, player_y=None, restart_digit_diff=999):
     return {
         "stage2_cyan": 0,
