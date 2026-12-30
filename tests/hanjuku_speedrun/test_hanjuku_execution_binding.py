@@ -13,7 +13,7 @@ from docich.hanjuku_speedrun.hanjuku.os_layer.screen import Screen
 from docich.hanjuku_speedrun.hanjuku.flows.battle import _launched_kit_cards, _leftover_cards, _planned_battle_cards, _retry_override_tactics
 from docich.hanjuku_speedrun.hanjuku.judgment import battle as battle_rules
 from docich.hanjuku_speedrun.hanjuku.judgment.battle import _carried_kit, _confirmed_carried_kit
-from docich.hanjuku_speedrun.hanjuku.strategy.execution import confirm_departure_order, execution_claimed
+from docich.hanjuku_speedrun.hanjuku.strategy.execution import confirm_departure_order, execution_cards_unverified, execution_claimed
 from .test_hanjuku_sortie_evidence import actor_panel, measured_loaded_sortie
 from docich.hanjuku_speedrun.hanjuku.state.regions import flow as _flow, journal as _journal
 from docich.hanjuku_speedrun.hanjuku.state.regions import world as _world, sorties as _sorties, plan as _plan_region
@@ -237,6 +237,58 @@ def test_a_blind_context_without_the_picker_attempt_adds_no_strong_card_tactics(
     cur = {'step': '1-A3', 'ally': 'ゼウス'}
     assert battle_rules._strong_cards_carried(mem, cur) == []
     assert battle_rules._carried_kit(mem, cur) is None
+
+
+@pytest.mark.parametrize('mode', ['none', 'empty', 'missing_binding', 'foreign', 'blind'])
+def test_an_invalid_or_unmeasured_confirmation_order_blocks_card_rows(mode):
+    mem = memory(); confirm(mem)
+    context = _plan_region(mem)['order_context']['1-A3']
+    if mode == 'none':
+        context['departure_order'] = None
+    elif mode == 'empty':
+        context['departure_order'] = {}
+    elif mode == 'missing_binding':
+        context['departure_order'].pop('departure_binding')
+    elif mode == 'foreign':
+        context['departure_order']['departure_binding']['chapter'] = 2
+    else:
+        context['departure_order']['departure_binding']['evidence'] = 'blind_plan'
+    _plan_region(mem)['card_override'] = {'1-A3': ['イッテツーン']}
+    cur = {'step': '1-A3', 'ally': 'ゼウス', 'planned_cards': ['イッテツーン']}
+    assert execution_cards_unverified(mem, '1-A3')
+    assert not p._tactics(mem, '1-A3')
+    assert _planned_battle_cards(mem, cur, 'キッシュ') == []
+    assert _retry_override_tactics(mem, cur, 'キッシュ') == []
+    assert _leftover_cards(mem, cur) == []
+
+
+def test_a_bound_boss_sortie_fallback_rejects_corrupt_or_blind_binding():
+    mem = memory()
+    order = {'step': '1-B1', 'general': 'ゼウス', 'source': 'カストーラ',
+             'target': 'けっかい', 'cards': ['クースカン'], 'after': None,
+             'purpose': 'attack'}
+    frozen = confirm_departure_order(order, mem, 'ゼウス', 'カストーラ', ['クースカン'])
+    assert frozen is not None
+    row = {key: value for key, value in frozen.items() if key not in ('cards', 'after')}
+    row.update(status='en_route',
+               evidence={'actual_general': 'ゼウス',
+                         'observed_metric': {'cards': ['クースカン']}})
+    _world(mem)['sorties'] = {'1-B1': deepcopy(row)}
+    assert p._measured_boss_kit(mem, 'ゼウス', 'けっかい') == ('1-B1', ['クースカン'])
+    for corrupt in ('blind', 'oracle', 'missing_identity', 'wrong_actor', 'wrong_cards'):
+        bad = deepcopy(row)
+        if corrupt == 'blind':
+            bad['departure_binding']['evidence'] = 'blind_plan'
+        elif corrupt == 'oracle':
+            bad['departure_binding']['evidence'] = 'oracle'
+        elif corrupt == 'missing_identity':
+            bad['departure_binding'].pop('identity')
+        elif corrupt == 'wrong_actor':
+            bad['general'] = 'ヘラ'
+        else:
+            bad['evidence']['observed_metric']['cards'] = ['イッテツーン']
+        _world(mem)['sorties'] = {'1-B1': bad}
+        assert p._measured_boss_kit(mem, 'ゼウス', 'けっかい') == (None, None)
 
 
 def test_blind_marker_return_keeps_ownership_without_measuring_the_kit():
