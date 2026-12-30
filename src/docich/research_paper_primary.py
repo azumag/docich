@@ -53,6 +53,21 @@ class PrimaryPaperResult:
         return self.status == "ok" and self.metadata is not None and self.bundle is not None
 
 
+def supported_arxiv_url(value: object) -> str | None:
+    """Canonical modern arXiv abstract URL accepted by the primary verifier."""
+    url = canonical_url(value)
+    if url is None or url != value:
+        return None
+    parsed = urlsplit(url)
+    host = (parsed.hostname or "").lower()
+    if host.startswith("www."):
+        host = host[4:]
+    if (host != "arxiv.org" or parsed.query or parsed.fragment
+            or not _ARXIV_PATH_RE.fullmatch(parsed.path)):
+        return None
+    return url
+
+
 def _clean(value: str, *, maximum: int) -> str:
     text = " ".join(value.split())
     if (not 1 <= len(text) <= maximum
@@ -94,15 +109,8 @@ def _queries_used(values: Sequence[str]) -> tuple[str, ...]:
 def _candidate(value: object, queries: tuple[str, ...]) -> PaperCandidate:
     if not isinstance(value, PaperCandidate):
         raise ValueError("invalid_input")
-    url = canonical_url(value.url)
-    if url is None or url != value.url or value.source_kind != "preprint":
-        raise ValueError("unsupported_source")
-    parsed = urlsplit(url)
-    host = (parsed.hostname or "").lower()
-    if host.startswith("www."):
-        host = host[4:]
-    if (host != "arxiv.org" or parsed.query or parsed.fragment
-            or not _ARXIV_PATH_RE.fullmatch(parsed.path)):
+    url = supported_arxiv_url(value.url)
+    if url is None or value.source_kind != "preprint":
         raise ValueError("unsupported_source")
     if (type(value.rank) is not int or value.rank < 1
             or not value.query_indexes

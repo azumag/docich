@@ -33,6 +33,11 @@ from typing import Callable
 from .ai_generate import run_prompt
 from .llm.contracts import DispatchResult, LlmError
 from .llm.policy import direct_chain
+from .new_corner_material_cache import (
+    MATERIAL_CACHE_CORNERS,
+    store_live_material,
+    take_cached_material,
+)
 from .new_corner_runtime import (
     CornerRuntimeError,
     build_draft,
@@ -165,6 +170,12 @@ class ProductionResult:
     search_backends: tuple[str, ...] = ()
     search_fallback_reasons: tuple[str, ...] = ()
     search_attempted_backends: tuple[str, ...] = ()
+    # Bounded material-cache provenance.  ``hit`` means live search failed
+    # transiently and a previously verified static-theme entry supplied the
+    # material instead; the original fixed failure reason remains visible.
+    material_cache: str = ""
+    material_cache_reason: str = ""
+    material_cache_fallback_count: int = 0
 
     @property
     def ok(self) -> bool:
@@ -906,6 +917,7 @@ def produce_record(
     generator: Callable[..., DispatchResult] | None = None,
     timeout_sec: float = 60.0,
     clock: Callable[[], float] = time.monotonic,
+    wall_clock: Callable[[], float] = time.time,
     state_dir=None,
 ) -> ProductionResult:
     """Produce one validated corner record through verified material only."""
@@ -957,14 +969,54 @@ def produce_record(
             "material_unavailable", phase="material",
             reason=_collector_failure_reason(exc),
         )
+    material_cache = ""
+    material_cache_reason = ""
+    material_cache_fallback_count = 0
     if not isinstance(bundle, VerifiedWebBundle) or not bundle.ok:
         reason = bundle.failure_reason if isinstance(bundle, VerifiedWebBundle) else ""
-        return ProductionResult(
-            "material_unavailable", phase="material", reason=reason,
-            search_backends=getattr(bundle, "search_backends", ()),
-            search_fallback_reasons=getattr(bundle, "search_fallback_reasons", ()),
-            search_attempted_backends=getattr(bundle, "search_attempted_backends", ()),
-        )
+        live_backends = getattr(bundle, "search_backends", ())
+        live_fallback_reasons = getattr(bundle, "search_fallback_reasons", ())
+        live_attempted_backends = getattr(bundle, "search_attempted_backends", ())
+        cached = None
+        # Rate limiting/provider transport loss is transient and can outlast a
+        # rotation window.  Static educational themes may reuse only the exact
+        # previously verified material for a bounded number of consecutive
+        # attempts; empty/rejected search results still fail closed because a
+        # cache must not mask a quality-contract problem.
+        if (corner_id in MATERIAL_CACHE_CORNERS
+                and reason in {"search_rate_limited", "search_transport_failure"}):
+            cached = take_cached_material(
+                state_dir,
+                corner_id=corner_id,
+                theme_id=str(theme["id"]),
+                queries=queries,
+                now=wall_clock(),
+            )
+        if cached is None:
+            return ProductionResult(
+                "material_unavailable", phase="material", reason=reason,
+                search_backends=live_backends,
+                search_fallback_reasons=live_fallback_reasons,
+                search_attempted_backends=live_attempted_backends,
+            )
+        cached_status, cached_items, material_cache_fallback_count, _metadata = cached
+        bundle = VerifiedWebBundle(cached_status, cached_items, queries)
+        material_cache = "hit"
+        material_cache_reason = reason
+    else:
+        if corner_id in MATERIAL_CACHE_CORNERS:
+            store_live_material(
+                state_dir,
+                corner_id=corner_id,
+                theme_id=str(theme["id"]),
+                queries=queries,
+                items=bundle.items,
+                fetched_at=wall_clock(),
+                status=bundle.status,
+            )
+        live_backends = bundle.search_backends
+        live_fallback_reasons = bundle.search_fallback_reasons
+        live_attempted_backends = bundle.search_attempted_backends
 
     try:
         prompt = _prompt(corner_id, theme, bundle)
@@ -1072,7 +1124,10 @@ def produce_record(
         return ProductionResult("invalid_record", phase="record")
     return ProductionResult(
         "ok", record,
-        search_backends=bundle.search_backends,
-        search_fallback_reasons=bundle.search_fallback_reasons,
-        search_attempted_backends=bundle.search_attempted_backends,
+        search_backends=live_backends,
+        search_fallback_reasons=live_fallback_reasons,
+        search_attempted_backends=live_attempted_backends,
+        material_cache=material_cache,
+        material_cache_reason=material_cache_reason,
+        material_cache_fallback_count=material_cache_fallback_count,
     )
