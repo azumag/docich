@@ -273,15 +273,34 @@ def _bot_presets() -> dict:
             "accept_maxed": True,
             "run_kwargs": {
                 "boot_sleep_s": 2.0,
-                "start_keys": ["Enter"],
+                # Production enters Game Settings before every run and selects
+                # Starting Speed 3 (games/cli-wrappers/nsnake_docich.sh).  The
+                # raw binary otherwise boots at Speed 1, which would tune the
+                # brain for a slower reaction-time regime than the live corner.
+                # This fixed key path mirrors the wrapper's verified menu flow:
+                # settings -> speed field -> 3 -> back -> Arcade Mode.
+                "start_keys": [
+                    "Home", "Down", "Down", "Enter",
+                    "Home", "Down", "3", "Home", "Enter",
+                    "Home", "Enter",
+                ],
                 "retry_keys": ["Enter"],
                 "game_over_res": [r"Game Over"],
-                "score_res": [r"Score\s+([0-9]+)"],
+                # The status line contains both Hi-Score and Score.  Exclude
+                # the persistent high-score prefix so a previous match cannot
+                # become a floor that hides the current match's real score.
+                "score_res": [r"(?<!Hi-)Score\s+([0-9]+)"],
                 # Snake is intentionally evaluated as a bounded survival
                 # episode: a safe brain can outlive the corner window and
                 # therefore never display Game Over.
-                "interval_s": 0.2,
-                "max_turns": 1500,
+                # Speed 3 advances the snake every 500ms, which is also the
+                # live [agent] interval.  Keep the same cadence here: faster
+                # polling would queue multiple direction updates inside one
+                # movement tick and tune a control regime production cannot use.
+                # 600 turns at 500ms preserves the old five-minute evaluation
+                # window from 1500 turns at 200ms.
+                "interval_s": 0.5,
+                "max_turns": 600,
             },
         },
         "ninvaders": {
