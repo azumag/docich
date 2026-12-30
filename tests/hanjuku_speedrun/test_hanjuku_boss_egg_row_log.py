@@ -841,6 +841,42 @@ def test_a_replan_open_budget_is_recorded_when_selection_does_not_happen(monkeyp
     assert rows[0]['card'] == 'バグストーム'
 
 
+def test_a_replan_without_a_source_count_does_not_record_target_exhaustion(monkeypatch):
+    # Defensive hardening: if hot-loaded or repaired state has lost the source
+    # card's active count, the replan did not move an open.  A target already at
+    # the bounded-open limit must not gain a fresh exhaustion record from that
+    # no-op move.
+    rows = [TextLine(176, ((176, 'もうこうげき'),)),
+            TextLine(208, ((176, 'きりふだ'),))]
+    sc = Screen(rows, None, 'もうこうげききりふだ', kind='egg_battle_menu',
+                menu_rows=rows, menu_cursor=208,
+                egg_rows=[EggRow('ユイートル', 57, 'ally', 80),
+                          EggRow('ハードロボ', 1670, 'enemy', 80)])
+    mem = memory(general='ユイートル')
+    battle = mem['battle']
+    battle.update(side='attack', ally_hp=57, enemy_hp=1670,
+                  planned_cards=['リューキーシ', 'リューキーシ', 'バグストーム'],
+                  enemy_summon_observed=True, egg_battle=True,
+                  summon_egg_unavailable=True,
+                  summon_card_open_counts={'バグストーム': B.SUMMON_CARD_OPEN_LIMIT})
+    monkeypatch.setattr(B, '_battle_menu_to', lambda *a, **k: 'here')
+    monkeypatch.setattr(B, '_menu_move_batch', lambda *a, **k: 'here')
+
+    assert B.egg_battle_step(sc, mem) == [B.pad('a')]
+    assert battle['summon_card_open_counts']['リューキーシ'] == 1
+    battle['summon_card_open_counts'].pop('リューキーシ')
+
+    monkeypatch.setattr(B, '_card_gate_choice',
+                        lambda mem_, cur, candidates, names: 'バグストーム')
+    monkeypatch.setattr(B, '_menu_move_batch', lambda *a, **k: B.pad('down'))
+    listed = menu(('リューキーシ', 'リューキーシ', 'バグストーム'), selected=0, kind='text')
+    listed.frame_sha256 = 'replan-no-source-count-list'
+    assert B.card_list_step(listed, mem) == [B.pad('down')]
+    assert battle['card_flow']['card'] == 'バグストーム'
+    assert battle['summon_card_open_counts'] == {'バグストーム': B.SUMMON_CARD_OPEN_LIMIT}
+    assert not any(r['decision'] == 'summon_card_open_exhausted' for r in mem['_records'])
+
+
 def test_parallel_attack_context_does_not_hide_the_boss_battle_grey_row():
     # docich#6703: ch12's parallel boss entries left ``attack`` pointing at a
     # non-boss/another wave while the visible battle itself was a boss entry.

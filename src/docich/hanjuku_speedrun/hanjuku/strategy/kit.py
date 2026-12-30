@@ -666,7 +666,7 @@ def select_normal_sortie_cards(mem, order, *, limit=CARRY_SLOTS, fixed=(),
         # docich#7366: 出撃時に空・監査時に非空という発散の切り分けには、
         # 評価時点の敵・卵否定・予約・利用可能在庫が要る。selector は純粋関数を
         # 保ち、渡された時だけ入力の写しを残す（監査では渡さない）。
-        enemy_name = None
+        enemy_name = enemy if isinstance(enemy, str) else None
         if isinstance(enemy, dict):
             enemy_name = enemy.get('name') or enemy.get('general')
         trace.update({

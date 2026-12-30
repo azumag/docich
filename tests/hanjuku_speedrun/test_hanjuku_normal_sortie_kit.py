@@ -156,7 +156,9 @@ def _candy_retake(mem, monkeypatch, **extra):
     monkeypatch.setenv(rta_chart.ENV, '1')
     monkeypatch.setattr(kit, '_sortie_defender', lambda mem_, order_: 'キャンディー')
     monkeypatch.setattr(kit, '_defender_has_egg', lambda mem_, order_, enemy: True)
-    return _order(general='ガスパチョ', target='ダーラント', purpose='retake', **extra)
+    values = {'general': 'ガスパチョ', 'target': 'ダーラント', 'purpose': 'retake'}
+    values.update(extra)
+    return _order(**values)
 
 
 def test_ineffective_egg_drop_cards_still_fight_a_known_defender(monkeypatch):
@@ -166,9 +168,11 @@ def test_ineffective_egg_drop_cards_still_fight_a_known_defender(monkeypatch):
     mem = _mem({'ころぼぐんだん': 5, 'バグストーム': 2,
                 'ブラッキー': 2, 'リューキーシ': 1}, chapter=6)
     order = _candy_retake(mem, monkeypatch)
-    chosen = kit.select_normal_sortie_cards(mem, order)
+    trace = {}
+    chosen = kit.select_normal_sortie_cards(mem, order, trace=trace)
     assert chosen == ['リューキーシ', 'ブラッキー', 'ブラッキー']
     assert sum(kit.CARD_IDS[card] for card in chosen) == 29
+    assert trace['enemy'] == 'キャンディー'
 
 
 def test_the_known_defender_fallback_respects_the_damage_less_stock(monkeypatch):
@@ -187,9 +191,28 @@ def test_the_known_defender_fallback_maximizes_total_damage_inside_the_id_budget
     assert sum(kit.CARD_IDS[card] for card in chosen) == 45
 
 
+def test_the_known_defender_fallback_keeps_fixed_cards_and_reserves(monkeypatch):
+    # The fallback trigger is the empty policy-candidate set (``kinds``), not an
+    # empty final list: fixed cards stay first and planned reservations still
+    # subtract stock before the fallback fills the remaining legal slots.
+    mem = _mem({'ブラッキー': 2}, chapter=6)
+    order = _candy_retake(mem, monkeypatch)
+    chosen = kit.select_normal_sortie_cards(
+        mem, order, fixed=('ノリウツール',), planned_reserve=Counter({'ブラッキー': 1}))
+    assert chosen == ['ノリウツール', 'ブラッキー']
+
+
+def test_the_known_defender_fallback_never_turns_a_move_into_an_attack(monkeypatch):
+    mem = _mem({'ブラッキー': 2, 'リューキーシ': 1}, chapter=6)
+    order = _candy_retake(mem, monkeypatch, purpose='move')
+    assert kit.select_normal_sortie_cards(mem, order) == []
+
+
 def test_the_known_defender_fallback_still_stops_at_an_owned_or_eggless_target(monkeypatch):
     stock = {'ブラッキー': 2, 'リューキーシ': 1}
     mem = _mem(stock, chapter=6, captured=['ダーラント'])
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    monkeypatch.setenv(rta_chart.ENV, '1')
     attack = _order(general='ガスパチョ', target='ダーラント')
     monkeypatch.setattr(kit, '_sortie_defender', lambda mem_, order_: 'キャンディー')
     assert kit.select_normal_sortie_cards(mem, attack) == []

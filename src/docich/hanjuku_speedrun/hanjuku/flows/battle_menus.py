@@ -2939,21 +2939,23 @@ def _move_summon_card_open_count(cur, source, target):
     physical list: the source card must not keep an unresolved count for an
     open that did reach a selection, while the target inherits that same open.
     Older unresolved counts of the source stay behind, so move only one count.
+    Returns whether one active count was actually moved.
     """
     if (not isinstance(cur, dict) or not isinstance(source, str) or not source
             or not isinstance(target, str) or not target or source == target):
-        return
+        return False
     counts = cur.get('summon_card_open_counts')
     if not isinstance(counts, dict):
-        return
+        return False
     source_count = int(counts.get(source) or 0)
     if source_count <= 0:
-        return
+        return False
     if source_count == 1:
         counts.pop(source, None)
     else:
         counts[source] = source_count - 1
     counts[target] = int(counts.get(target) or 0) + 1
+    return True
 
 
 def _boss_finishing_cards(mem, cur):
@@ -4611,8 +4613,8 @@ def card_list_step(screen: Screen, mem):
                 and cap != flow['card']):
             replaced = flow['card']
             if flow.get('summon_open_counted'):
-                _move_summon_card_open_count(cur, replaced, cap)
-                moved_summon_open_card = cap
+                if _move_summon_card_open_count(cur, replaced, cap):
+                    moved_summon_open_card = cap
             flow.update(card=cap, egg_capture=True, egg_capture_replanned=True,
                         egg_drop_only=False,
                         note=f'卵を落とさせず拾うため{cap}へ変更')
@@ -4722,8 +4724,8 @@ def card_list_step(screen: Screen, mem):
         alternate = choice if choice is not None and choice != rejected else None
         if alternate is not None:
             if flow.get('summon_open_counted'):
-                _move_summon_card_open_count(cur, rejected, alternate)
-                moved_summon_open_card = alternate
+                if _move_summon_card_open_count(cur, rejected, alternate):
+                    moved_summon_open_card = alternate
             flow.update(card=alternate,
                         note='予定札より優先度の高い実一覧の札へ変更')
             gate = _card_damage_gate(mem, cur, alternate, listed_cards=names)
