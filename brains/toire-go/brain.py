@@ -189,17 +189,19 @@ STAGE2_CYAN_MIN = 1500
 # more than this exact-color floor in the doubled canvas.
 STAGE2_TOILET_MIN = 1000
 # At the normal finish the brain keeps the protected jump chain alive until
-# the moving toilet is close.  With the half-duty Shift stream the toilet
-# moves about two internal pixels per game frame.  The worst post-cancel delay
-# is the rest of one 74-frame jump arc plus roughly 35 frames of grounded
-# climbing from the bottom lane, or about 218 toilet pixels.  x=250 keeps a
+# the moving toilet is close.  The finish controller now removes Shift for
+# survival margin, so the toilet moves at one internal pixel per game frame;
+# the older half-duty estimate was about two.  Even under that faster
+# conservative estimate the worst post-cancel delay is the rest of one
+# 74-frame jump arc plus roughly 35 frames of grounded climbing from the
+# bottom lane, or about 218 toilet pixels.  x=250 keeps a
 # small margin for the quarter-second observation grid and the collision
 # radius instead of relying on a perfectly timed final arc.  Favorable cancel
-# timing still leaves only a short accelerated ceiling wait.  A bounded time
-# fallback remains for screenshots where the sprite probe is unavailable.
-# It deliberately matches the measured close-trigger timescale instead of the
-# old immediate cancel: a long fallback would let the Shift-accelerated toilet
-# leave the screen before cancellation.
+# timing still leaves only a short ceiling wait.  A bounded time fallback
+# remains for screenshots where the sprite probe is unavailable.  Because the
+# finish now runs without Shift, the fallback below is twice the old
+# accelerated timescale: it protects the jump chain for roughly the same
+# toilet travel distance instead of landing almost immediately after activation.
 STAGE2_TOILET_CANCEL_X = 250.0
 # x=250 is deliberately early: when an enemy is still ahead of the runner,
 # the protective jump chain can wait while the finite pre-activation enemy
@@ -212,7 +214,7 @@ STAGE2_TOILET_ENEMY_ASCEND_WAIT_X = 220.0
 STAGE2_JUMP_DESCENT_MIN_DELTA = 2.0
 STAGE2_RED_ENEMY_COMPONENT_MIN = 16
 STAGE2_RED_ENEMY_MASK_MAX = 4000
-STAGE2_FINISH_FALLBACK_S = 1.8
+STAGE2_FINISH_FALLBACK_S = 3.6
 # Stage-2 walkers use exact RGB(20,20,20) and cars exact RGB(15,15,15).
 # Those fills are not unique over the whole stage-2 screen because the upper
 # window strip also uses dark pixels, so enemy probes deliberately scan only
@@ -1002,6 +1004,8 @@ def continuous_run_actions(
     player_x: float | None,
     target_x: float = STAGE1_NORMAL_X,
     vertical_keys: tuple[str, ...] = DOWN_KEYS,
+    *,
+    shift_enabled: bool = True,
 ) -> list[dict]:
     """Keep the runner airborne with a dense bounded input grid.
 
@@ -1016,6 +1020,13 @@ def continuous_run_actions(
     the frame interval.  The stream is finite so a crashed agent cannot hold
     the keyboard forever, but long enough that adapter-side replacement seams
     are rare.
+    Shift is normally included because the long 7000cm run must finish before
+    ``morePower`` is consumed.  The short stage-2 pre-climb can deliberately
+    disable it: that spends a bounded amount of extra power, but distance,
+    residual enemies and the moving toilet all advance at base speed while
+    the runner's horizontal/vertical input speed is unchanged.  The slower
+    final approach therefore gives the quarter-second brain loop more real
+    decision opportunities without changing any game-state variable.
     The vertical direction is held in its own stream: vertical input is
     ignored while airborne, but each imperfect landing frame moves the lane.
     Down is intentionally used during the long run because random obstacle y
@@ -1039,14 +1050,6 @@ def continuous_run_actions(
         },
         {
             "type": "tap_seq",
-            "keys": [SHIFT],
-            "hold_ms": SHIFT_HOLD_MS,
-            "gap_ms": SHIFT_GAP_MS,
-            "count": SHIFT_PULSES,
-            "background": True,
-        },
-        {
-            "type": "tap_seq",
             "keys": list(vertical_keys),
             "hold_ms": VERTICAL_HOLD_MS,
             "gap_ms": 0,
@@ -1054,6 +1057,15 @@ def continuous_run_actions(
             "background": True,
         },
     ]
+    if shift_enabled:
+        actions.insert(1, {
+            "type": "tap_seq",
+            "keys": [SHIFT],
+            "hold_ms": SHIFT_HOLD_MS,
+            "gap_ms": SHIFT_GAP_MS,
+            "count": SHIFT_PULSES,
+            "background": True,
+        })
     if type(player_x) in (int, float):
         if player_x < target_x - 6:
             horizontal = RIGHT_KEYS
@@ -1457,33 +1469,24 @@ def decide(obs: dict, *, state_path: Path | None = None) -> tuple[list[dict], di
             )
             if not toilet_close and finish_elapsed < STAGE2_FINISH_FALLBACK_S:
                 # Keep the collision-skipping jump chain alive while the
-                # toilet crosses most of the screen.  This also keeps the
-                # half-duty Shift stream active, shortening both the toilet's
-                # approach and the time residual enemies remain on screen.
+                # toilet crosses most of the screen.  Once pre-climb has
+                # started, Shift is deliberately absent: enemies and the toilet
+                # slow down together, while the runner's input speed does not.
                 if preclimb_started:
                     gameplay_actions.append(cancel_streams_action())
                 gameplay_actions.extend(continuous_run_actions(
-                    player_x, target_x=stage2_target_x, vertical_keys=vertical_keys))
+                    player_x, target_x=stage2_target_x, vertical_keys=vertical_keys,
+                    shift_enabled=not preclimb))
             else:
                 if state.get("stage2_cancel_sent") is not True:
                     gameplay_actions.append(cancel_streams_action())
                     state["stage2_cancel_sent"] = True
-                # Keep half-duty Shift active while climbing.  The moving
-                # toilet and residual enemies all use the same ``1 + kasoku``
-                # frame movement, so releasing Shift here measurably stretches
-                # the grounded ceiling wait even when the visual trigger already
-                # brought the toilet close.  The adapter de-duplicates this exact
-                # bounded spec while it is running and restarts it if a periodic
-                # Enter cancelled it; the 50% duty cycle is stamina-neutral in
-                # the source rules (average cost one point per frame, regen one).
-                gameplay_actions.append({
-                    "type": "tap_seq",
-                    "keys": [SHIFT],
-                    "hold_ms": SHIFT_HOLD_MS,
-                    "gap_ms": SHIFT_GAP_MS,
-                    "count": SHIFT_PULSES,
-                    "background": True,
-                })
+                # Do not restart Shift after the finish cancel.  Acceleration
+                # saves a little morePower, but the final few hundred centimeters
+                # are exactly where a slower toilet/enemy clock buys additional
+                # brain observations and horizontal-crossing margin.  That power
+                # cost is bounded by the short finish window, while a collision
+                # loses the whole run.
                 # The stage-2 toilet collision band is high (y=24, with upward
                 # movement clamped at y=20).  Keep Up held in an independent
                 # bounded stream; it is inert while the final jump arc finishes
@@ -1503,7 +1506,8 @@ def decide(obs: dict, *, state_path: Path | None = None) -> tuple[list[dict], di
             if preclimb_started:
                 gameplay_actions.append(cancel_streams_action())
             gameplay_actions.extend(continuous_run_actions(
-                player_x, target_x=stage2_target_x, vertical_keys=vertical_keys))
+                player_x, target_x=stage2_target_x, vertical_keys=vertical_keys,
+                shift_enabled=not preclimb))
     else:
         for key in (
             "stage2_finish", "stage2_cancel_sent", "stage2_finish_since", "stage2_red_last_seen",
