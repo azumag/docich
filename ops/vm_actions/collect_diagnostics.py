@@ -18673,6 +18673,41 @@ def _nonnegative_int(value):
     return isinstance(value, int) and not isinstance(value, bool) and value >= 0
 
 
+# NEWS:spam_check is an auxiliary fail-open filter: when its bounded queue
+# wait expires, the news corner intentionally proceeds without the filter.  A
+# single skip is therefore not user-visible damage.  Treat repeated skips as
+# queue congestion, while any non-news component keeps the historical
+# fail-closed WARN because it can affect the main broadcast/generation path.
+NEWS_SPAM_QUEUE_GIVEUP_WARN_THRESHOLD = 3
+
+
+def _ai_queue_giveups_actionable(ai):
+    """Whether 15-minute queue giveups are actionable runtime damage.
+
+    Component attribution is generated with the aggregate in the same collector
+    pass.  If that fixed map is absent, malformed, or inconsistent, preserve
+    the old fail-closed behaviour rather than hiding a main-line outage behind
+    the auxiliary-news exemption.
+    """
+    total = ai.get("queue_giveups") if isinstance(ai, dict) else None
+    if not _positive_count(total):
+        return False
+    components = ai.get("queue_giveup_components")
+    if not isinstance(components, dict) or set(components) != set(AI_COMPONENTS):
+        return True
+    counts = {}
+    for component in AI_COMPONENTS:
+        value = components.get(component)
+        if not _nonnegative_int(value):
+            return True
+        counts[component] = value
+    if sum(counts.values()) != total:
+        return True
+    news_skips = counts["news_spam_check"]
+    non_news = total - news_skips
+    return non_news > 0 or news_skips >= NEWS_SPAM_QUEUE_GIVEUP_WARN_THRESHOLD
+
+
 def _opencode_retention_health_triggers(opencode_retention):
     triggers = {
         "opencode_retention_attempt_unreadable": False,
@@ -18840,7 +18875,7 @@ def _severity_report(workers, queues, ai, improvement, corners=None, hanjuku_res
         else 0
     )
     triggers["ai_all_failed"] = actionable_all_failed > 0
-    triggers["ai_queue_giveups"] = _positive_count(ai.get("queue_giveups"))
+    triggers["ai_queue_giveups"] = _ai_queue_giveups_actionable(ai)
     triggers["improvement_stale"] = bool(improvement.get("stale"))
     triggers["improvement_retry_pending"] = _improvement_retry_pending_actionable(
         improvement

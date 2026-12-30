@@ -108,6 +108,49 @@ class SeverityTriggerTests(unittest.TestCase):
         self.assertEqual(report["status"], "warn")
         self.assertTrue(report["triggers"]["stale_locks"])
 
+    def queue_ai(self, total, **components):
+        values = {component: 0 for component in self.collector.AI_COMPONENTS}
+        values.update(components)
+        return {
+            "all_failed": 0,
+            "queue_giveups": total,
+            "queue_giveup_components": values,
+        }
+
+    def test_single_auxiliary_news_queue_giveup_is_not_warn(self):
+        report = self.report(ai=self.queue_ai(1, news_spam_check=1))
+        self.assertEqual(report["status"], "ok")
+        self.assertFalse(report["triggers"]["ai_queue_giveups"])
+
+    def test_repeated_auxiliary_news_queue_giveups_warn_at_threshold(self):
+        report = self.report(ai=self.queue_ai(2, news_spam_check=2))
+        self.assertFalse(report["triggers"]["ai_queue_giveups"])
+        report = self.report(ai=self.queue_ai(3, news_spam_check=3))
+        self.assertEqual(report["status"], "warn")
+        self.assertTrue(report["triggers"]["ai_queue_giveups"])
+
+    def test_main_line_queue_giveup_still_warns_with_auxiliary_news(self):
+        report = self.report(ai=self.queue_ai(2, news_spam_check=1, radio_main=1))
+        self.assertEqual(report["status"], "warn")
+        self.assertTrue(report["triggers"]["ai_queue_giveups"])
+
+    def test_non_news_auxiliary_component_keeps_existing_warn_semantics(self):
+        report = self.report(ai=self.queue_ai(1, radio_prepass=1))
+        self.assertEqual(report["status"], "warn")
+        self.assertTrue(report["triggers"]["ai_queue_giveups"])
+
+    def test_queue_giveup_without_consistent_components_fails_closed_to_warn(self):
+        for ai in (
+            {"all_failed": 0, "queue_giveups": 1},
+            self.queue_ai(1, news_spam_check=1) | {"queue_giveup_components": {"news_spam_check": "1"}},
+            self.queue_ai(1, news_spam_check=1) | {"queue_giveup_components": {"news_spam_check": 1}},
+            self.queue_ai(2, news_spam_check=1),
+        ):
+            with self.subTest(ai=ai):
+                report = self.report(ai=ai)
+                self.assertEqual(report["status"], "warn")
+                self.assertTrue(report["triggers"]["ai_queue_giveups"])
+
     def test_corner_rotation_warn_names_trigger(self):
         report = self.report(corners={"corner_rotation": {"status": "recovery_required"}})
         self.assertEqual(report["status"], "warn")
