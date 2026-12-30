@@ -2,6 +2,7 @@
 import itertools
 import json
 import os
+import random
 from pathlib import Path
 import subprocess
 import sys
@@ -10,6 +11,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "games" / "text-games"))
+import connect4  # noqa: E402
 from minesweeper import (  # noqa: E402
     MINES,
     SIZE,
@@ -108,6 +110,30 @@ def test_minesweeper_component_enumeration_is_bounded():
     cells = [(0, col) for col in range(8)]
     constraints = [(frozenset(cells), 4)]
     assert _enumerate_component(cells, constraints, node_limit=1) is None
+
+
+def test_connect4_choose_immediate_win_and_block():
+    board = [[0] * connect4.COLS for _ in range(connect4.ROWS)]
+    for col in (0, 1, 2):
+        connect4.drop(board, col, 1)
+    assert connect4.choose_column(board, 1, random.Random(0)) == 3
+    assert connect4.choose_column(board, 2, random.Random(0)) == 3
+
+
+def test_connect4_transposition_cache_preserves_depth4_line():
+    board = [[0] * connect4.COLS for _ in range(connect4.ROWS)]
+    rng = random.Random(0)
+    cache = {}
+    columns = []
+    for move in range(12):
+        player = 1 if move % 2 == 0 else 2
+        col = connect4.choose_column(board, player, rng, depth=4, cache=cache)
+        connect4.drop(board, col, player)
+        columns.append(col)
+    # This fixed opening line is the pre-cache depth-4 behaviour.  It is a
+    # regression oracle for the exact/bound transposition-table logic: a bound
+    # reused as an exact value changes even these early moves.
+    assert columns == [3, 5, 2, 1, 2, 3, 2, 2, 3, 3, 3, 2]
 
 
 @pytest.mark.parametrize("game", GAMES)

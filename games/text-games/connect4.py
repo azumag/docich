@@ -9,6 +9,32 @@ from _common import parse_args, pause, record_score, render
 ROWS = 6
 COLS = 7
 ORDER = [3, 2, 4, 1, 5, 0, 6]
+WINDOW_WEIGHTS = (0, 1, 10, 100)
+# Alpha-beta transposition entries are a cache, never part of the game state.
+# A depth-5 game normally uses only tens of thousands of entries; the hard cap
+# prevents a pathological tree from growing memory without changing any value.
+MAX_TRANSPOSITION_ENTRIES = 100_000
+TT_EXACT = 0
+TT_LOWER = 1
+TT_UPPER = 2
+
+
+def _window_coordinates() -> list[tuple[tuple[int, int], ...]]:
+    windows = []
+    for row in range(ROWS):
+        for col in range(COLS - 3):
+            windows.append(tuple((row, col + i) for i in range(4)))
+    for col in range(COLS):
+        for row in range(ROWS - 3):
+            windows.append(tuple((row + i, col) for i in range(4)))
+    for row in range(ROWS - 3):
+        for col in range(COLS - 3):
+            windows.append(tuple((row + i, col + i) for i in range(4)))
+            windows.append(tuple((row + 3 - i, col + i) for i in range(4)))
+    return windows
+
+
+WINDOW_COORDS = _window_coordinates()
 
 
 def legal_moves(board: list[list[int]]) -> list[int]:
@@ -39,36 +65,62 @@ def wins(board: list[list[int]], row: int, col: int, player: int) -> bool:
 
 def evaluate(board: list[list[int]]) -> int:
     score = 0
-    weights = {0: 0, 1: 1, 2: 10, 3: 100}
-    windows = []
-    for row in range(ROWS):
-        for col in range(COLS - 3):
-            windows.append([board[row][col + i] for i in range(4)])
-    for col in range(COLS):
-        for row in range(ROWS - 3):
-            windows.append([board[row + i][col] for i in range(4)])
-    for row in range(ROWS - 3):
-        for col in range(COLS - 3):
-            windows.append([board[row + i][col + i] for i in range(4)])
-            windows.append([board[row + 3 - i][col + i] for i in range(4)])
-    for window in windows:
-        if window.count(1) and window.count(2):
+    # WINDOW_COORDS is built once because minimax evaluates many leaves.  The
+    # scoring rule itself intentionally remains the simple industry-standard
+    # four-cell-window heuristic: count open windows for each side, ignore
+    # windows already blocked by the opponent, and add a small center bias.
+    for coords in WINDOW_COORDS:
+        player1 = 0
+        player2 = 0
+        for row, col in coords:
+            piece = board[row][col]
+            if piece == 1:
+                player1 += 1
+            elif piece == 2:
+                player2 += 1
+        if player1 and player2:
             continue
-        if window.count(1):
-            score += weights[window.count(1)]
-        elif window.count(2):
-            score -= weights[window.count(2)]
+        if player1:
+            score += WINDOW_WEIGHTS[player1]
+        elif player2:
+            score -= WINDOW_WEIGHTS[player2]
     center = [board[row][3] for row in range(ROWS)]
     score += center.count(1) * 3 - center.count(2) * 3
     return score
 
 
-def minimax(board, depth, alpha, beta, maximizing):
+def _board_key(board: list[list[int]]) -> bytes:
+    """Compact immutable key for the transposition table."""
+    return bytes(cell for row in board for cell in row)
+
+
+def minimax(board, depth, alpha, beta, maximizing, cache):
     moves = [col for col in ORDER if board[ROWS - 1][col] == 0]
     if not moves:
         return 0
     if depth <= 0:
         return evaluate(board)
+
+    original_alpha = alpha
+    original_beta = beta
+    key = (_board_key(board), depth, maximizing)
+    cached = cache.get(key)
+    if cached is not None:
+        cached_value, cached_flag = cached
+        # Alpha-beta stores bounds as well as exact values.  Reusing a cutoff
+        # value as exact corrupts move ordering, so each entry keeps whether it
+        # is exact, a lower bound, or an upper bound.  Depth is part of the key,
+        # so a hit always belongs to the same horizon instead of mixing values
+        # backed up from different depths.
+        if cached_flag == TT_EXACT:
+            return cached_value
+        if cached_flag == TT_LOWER:
+            alpha = max(alpha, cached_value)
+        else:
+            beta = min(beta, cached_value)
+        if alpha >= beta:
+            return cached_value
+
     if maximizing:
         best = -10**9
         for col in moves:
@@ -76,29 +128,49 @@ def minimax(board, depth, alpha, beta, maximizing):
             if wins(board, row, col, 1):
                 value = 1_000_000 + depth
             else:
-                value = minimax(board, depth - 1, alpha, beta, False)
+                value = minimax(board, depth - 1, alpha, beta, False, cache)
             board[row][col] = 0
             best = max(best, value)
             alpha = max(alpha, best)
             if alpha >= beta:
                 break
-        return best
-    best = 10**9
-    for col in moves:
-        row = drop(board, col, 2)
-        if wins(board, row, col, 2):
-            value = -(1_000_000 + depth)
-        else:
-            value = minimax(board, depth - 1, alpha, beta, True)
-        board[row][col] = 0
-        best = min(best, value)
-        beta = min(beta, best)
-        if alpha >= beta:
-            break
+    else:
+        best = 10**9
+        for col in moves:
+            row = drop(board, col, 2)
+            if wins(board, row, col, 2):
+                value = -(1_000_000 + depth)
+            else:
+                value = minimax(board, depth - 1, alpha, beta, True, cache)
+            board[row][col] = 0
+            best = min(best, value)
+            beta = min(beta, best)
+            if alpha >= beta:
+                break
+
+    if best <= original_alpha:
+        flag = TT_UPPER
+    elif best >= original_beta:
+        flag = TT_LOWER
+    else:
+        flag = TT_EXACT
+    if len(cache) >= MAX_TRANSPOSITION_ENTRIES:
+        # Correctness never depends on cached entries.  Dropping the whole
+        # table is simpler and safer than an eviction policy whose ordering
+        # bugs could hide performance regressions in a self-contained game.
+        cache.clear()
+    cache[key] = (best, flag)
     return best
 
 
-def choose_column(board, player, rng, depth=4):
+def choose_column(board, player, rng, depth=5, cache=None):
+    # Depth 5 is the measured sweet spot for this simple heuristic: fixed-seed
+    # self-play improves substantially over depth 4, while depth 6 costs several
+    # seconds per game and does not improve the production score metric.  The
+    # table is owned by the match loop so entries can be reused across moves but
+    # never leak into another process or match.
+    if cache is None:
+        cache = {}
     moves = [col for col in ORDER if board[ROWS - 1][col] == 0]
     scored = []
     for col in moves:
@@ -106,7 +178,7 @@ def choose_column(board, player, rng, depth=4):
         if wins(board, row, col, player):
             value = 1_000_000
         else:
-            value = minimax(board, depth - 1, -10**9, 10**9, player == 2)
+            value = minimax(board, depth - 1, -10**9, 10**9, player == 2, cache)
             if player == 2:
                 value = -value
         board[row][col] = 0
@@ -133,12 +205,13 @@ def main() -> int:
     render(frame(board, 0, "start"))
     move = 0
     winner = 0
+    search_cache = {}
     while True:
         moves = legal_moves(board)
         if not moves:
             break
         player = 1 if move % 2 == 0 else 2
-        col = choose_column(board, player, rng)
+        col = choose_column(board, player, rng, cache=search_cache)
         row = drop(board, col, player)
         move += 1
         if wins(board, row, col, player):
