@@ -10,6 +10,48 @@ SIZE = 9
 MINES = 10
 
 
+def certain_move_from_constraints(
+    constraints: list[tuple[frozenset[tuple[int, int]], int]],
+) -> tuple[str, tuple[int, int]] | None:
+    """Return a logically certain move, including simple subset inference.
+
+    Single-clue rules only compare one clue with its own hidden cells.  They
+    miss the common Minesweeper pattern where one constraint is a subset of
+    another: when both need the same number of remaining mines, every extra
+    cell in the larger constraint is certainly safe; when the difference in
+    remaining mines equals the number of extra cells, every extra cell is
+    certainly a mine.  Exact single-clue moves still run first so this remains
+    a conservative extension of the previous policy.
+    """
+    for hidden, remaining in constraints:
+        if remaining == 0:
+            return ("reveal", sorted(hidden)[0])
+        if remaining == len(hidden):
+            return ("flag", sorted(hidden)[0])
+    for index, (first, first_remaining) in enumerate(constraints):
+        for second, second_remaining in constraints[index + 1:]:
+            if first == second:
+                continue
+            if first < second:
+                extra = second - first
+                difference = second_remaining - first_remaining
+            elif second < first:
+                extra = first - second
+                difference = first_remaining - second_remaining
+            else:
+                continue
+            # A consistent clue pair can never have a negative mine-count
+            # difference here.  Ignore such corrupt states instead of using
+            # them as evidence for a destructive flag or unsafe reveal.
+            if difference < 0:
+                continue
+            if difference == 0:
+                return ("reveal", sorted(extra)[0])
+            if difference == len(extra):
+                return ("flag", sorted(extra)[0])
+    return None
+
+
 class Board:
     def __init__(self, seed: int) -> None:
         self.rng = random.Random(seed)
@@ -53,21 +95,28 @@ class Board:
     def won(self) -> bool:
         return len(self.revealed) == SIZE * SIZE - MINES
 
-    def step(self) -> tuple[str, tuple[int, int]] | None:
-        # Single-point deductions first.
+    def constraints(self) -> list[tuple[frozenset[tuple[int, int]], int]]:
+        """Hidden-neighbour set and remaining mine count for each revealed clue."""
+        constraints = []
         for cell in sorted(self.revealed):
             count = self.adjacent_mines(cell)
-            hidden = [
+            hidden = frozenset(
                 n for n in self.neighbors(cell)
                 if n not in self.revealed and n not in self.flagged
-            ]
-            flagged = [n for n in self.neighbors(cell) if n in self.flagged]
+            )
             if not hidden:
                 continue
-            if count == len(flagged):
-                return ("reveal", hidden[0])
-            if count - len(flagged) == len(hidden):
-                return ("flag", hidden[0])
+            flagged = sum(1 for n in self.neighbors(cell) if n in self.flagged)
+            constraints.append((hidden, count - flagged))
+        return constraints
+
+    def deductive_step(self) -> tuple[str, tuple[int, int]] | None:
+        return certain_move_from_constraints(self.constraints())
+
+    def step(self) -> tuple[str, tuple[int, int]] | None:
+        certain = self.deductive_step()
+        if certain is not None:
+            return certain
         hidden_all = [
             (r, c)
             for r in range(SIZE)
@@ -76,11 +125,19 @@ class Board:
         ]
         if not hidden_all:
             return None
-        # No certain move: reveal the frontier cell with the lowest estimated risk.
+        # No certain move: compare the rough frontier risk with the background
+        # risk of an unconstrained cell.  The old policy considered only
+        # revealed-neighbour constraints, so even a very dangerous frontier was
+        # preferred over a far cell that statistically had only the global mine
+        # density.  This is not an exact conditional probability solver: local
+        # ratios remain a heuristic, while the global ratio is used only for
+        # cells or ties without better local evidence.
+        global_risk = max(0, MINES - len(self.flagged)) / len(hidden_all)
         best_cell = None
-        best_risk = 2.0
+        best_key = None
         for cell in hidden_all:
-            risk = 1.0
+            risk = global_risk
+            constrained = False
             for neighbor in self.neighbors(cell):
                 if neighbor not in self.revealed:
                     continue
@@ -94,8 +151,13 @@ class Board:
                 flagged = [n for n in self.neighbors(neighbor) if n in self.flagged]
                 remaining = max(0, count - len(flagged))
                 risk = min(risk, remaining / len(hidden))
-            if risk < best_risk:
-                best_risk = risk
+                constrained = True
+            # At equal estimated risk prefer a constrained cell: its local clue
+            # is more specific than the global average.  The final coordinate
+            # keeps repeated runs deterministic instead of depending on scan state.
+            key = (risk, not constrained, cell)
+            if best_key is None or key < best_key:
+                best_key = key
                 best_cell = cell
         if best_cell is None:
             best_cell = self.rng.choice(hidden_all)
