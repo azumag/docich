@@ -121,6 +121,14 @@ SOREN_RESIDUAL_STATUSES = frozenset({
 })
 ENCODER_STATUSES = frozenset({"running", "stopped", "failed", "unknown"})
 RELAY_EGRESS_STATUSES = frozenset({"ok", "user_missing", "proc_unavailable"})
+STREAM_NOON_AUDIT_DECISIONS = frozenset({
+    "skipped_bad_owner", "skipped_paused", "skipped_not_running",
+    "skipped_bad_status", "no_action", "restart_required",
+})
+STREAM_NOON_AUDIT_OUTCOMES = frozenset({
+    "restarted", "restart_failed", "restart_session_merged",
+})
+STREAM_NOON_AUDIT_PHASE_SOURCES = frozenset({"twitch", "local"})
 HOST_METRICS_STATUSES = frozenset({"absent", "unreadable", "invalid", "stale", "ok"})
 HOST_METRICS_UNIT_STATES = frozenset({
     "active", "inactive", "failed", "activating", "deactivating", "reloading", "unknown",
@@ -1093,7 +1101,7 @@ def _soren_residual_fields(value):
 def _snapshot(corners, rotation, audio_priority=None, now=None,
               encoder=None, relay_egress=None, soren_game=None, soren_bridge_log=None,
               host_metrics=None, soren_deadline_audit=None,
-              soren_landing_residuals=None):
+              soren_landing_residuals=None, stream_noon_audit=None):
     """Small positive observability line using only safe ids/fixed-ish states."""
     switch = corners.get("game_switch")
     if not isinstance(switch, dict):
@@ -1211,6 +1219,24 @@ def _snapshot(corners, rotation, audio_priority=None, now=None,
             if type(speed) in (int, float) and math.isfinite(speed) and 0 <= speed <= 1000
             else -1
         )
+    if isinstance(stream_noon_audit, dict):
+        result["stream_noon_audit_present"] = _yes_no(stream_noon_audit.get("present"))
+        result["stream_noon_audit_decision"] = _fixed(
+            stream_noon_audit.get("decision"), STREAM_NOON_AUDIT_DECISIONS)
+        result["stream_noon_audit_outcome"] = _optional_fixed(
+            stream_noon_audit.get("outcome"), STREAM_NOON_AUDIT_OUTCOMES)
+        result["stream_noon_audit_phase_source"] = _fixed(
+            stream_noon_audit.get("phase_source"), STREAM_NOON_AUDIT_PHASE_SOURCES)
+        offset = stream_noon_audit.get("offset_diff_sec")
+        result["stream_noon_audit_offset_diff_sec"] = (
+            offset if type(offset) is int and -43200 <= offset <= 43200 else -99999
+        )
+        result["stream_noon_audit_age_sec"] = _bounded_int(
+            stream_noon_audit.get("age_sec"), 86400)
+        tolerance = stream_noon_audit.get("tolerance_sec")
+        result["stream_noon_audit_tolerance_sec"] = (
+            tolerance if type(tolerance) is int and 1 <= tolerance <= 86400 else -1
+        )
     if isinstance(relay_egress, dict):
         result["relay_egress_status"] = _fixed(relay_egress.get("status"), RELAY_EGRESS_STATUSES)
         result["relay_egress_connections"] = _bounded_int(relay_egress.get("connections"), 4096)
@@ -1314,6 +1340,7 @@ def assess(document, *, now=None):
             host_metrics=diagnostics.get("host_metrics"),
             soren_deadline_audit=diagnostics.get("soren_deadline_audit"),
             soren_landing_residuals=diagnostics.get("soren_landing_residuals"),
+            stream_noon_audit=diagnostics.get("stream_noon_audit"),
         ),
         "now": now,
     }
@@ -2059,6 +2086,14 @@ def run(
                 f" est={snapshot['relay_egress_established']}"
                 f" txq={snapshot['relay_egress_tx_queue_bytes_total']}/{snapshot['relay_egress_tx_queue_bytes_max']}"
                 f" retr={snapshot['relay_egress_retransmissions_total']}/{snapshot['relay_egress_retransmissions_max']}"
+            )
+        if "stream_noon_audit_decision" in snapshot:
+            line += (
+                f" noon_audit={snapshot['stream_noon_audit_decision']}"
+                f"/{snapshot['stream_noon_audit_outcome']}"
+                f"/{snapshot['stream_noon_audit_phase_source']}"
+                f"/off{snapshot['stream_noon_audit_offset_diff_sec']}s"
+                f"/age{snapshot['stream_noon_audit_age_sec']}s"
             )
         if "soren_bridge_anomaly" in snapshot:
             line += f" bridge_anomaly={snapshot['soren_bridge_anomaly']}"
