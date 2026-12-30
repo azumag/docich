@@ -3163,7 +3163,7 @@ def interim_candidates(mem, allow_sole=False) -> dict:
                     and isinstance(stock_now, dict) and stock_now):
                 from docich.hanjuku_speedrun.hanjuku.strategy.kit import NORMAL_SORTIE_KIT_POLICY, select_normal_sortie_cards
                 cards = select_normal_sortie_cards(
-                    mem, {'general': general, 'target': target, 'source': source},
+                    mem, {'general': general, 'target': target, 'source': source, 'purpose': purpose},
                     planned_reserve=planned_reserve + boss_card_reserve)
                 planned_reserve.update(cards)
                 marker = {'kit_policy': NORMAL_SORTIE_KIT_POLICY}
@@ -3734,7 +3734,7 @@ def interim_candidates(mem, allow_sole=False) -> dict:
                 # 通常出撃キット選択 (main v1967) を波状攻撃でも共有する。
                 from docich.hanjuku_speedrun.hanjuku.strategy.kit import NORMAL_SORTIE_KIT_POLICY, select_normal_sortie_cards
                 cards = select_normal_sortie_cards(
-                    mem, {'general': general2, 'target': target, 'source': source2},
+                    mem, {'general': general2, 'target': target, 'source': source2, 'purpose': purpose},
                     planned_reserve=planned_reserve + boss_card_reserve)
                 planned_reserve.update(cards)
                 marker = {'kit_policy': NORMAL_SORTIE_KIT_POLICY}

@@ -516,6 +516,15 @@ def _egg_unknown_attack(mem, order) -> bool:
             and capped_ids(order, mem))
 
 
+def _egg_damage_fallback_attack(mem, order) -> bool:
+    """A known-defender attack where an empty policy kit must not launch empty."""
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    if not rta_chart.enabled() or order.get('purpose') == 'move' or not capped_ids(order, mem):
+        return False
+    return (order.get('purpose') == 'retake'
+            or order.get('target') not in (mem.get('captured') or ()))
+
+
 def select_normal_sortie_cards(mem, order, *, limit=CARRY_SLOTS, fixed=(),
                                max_id_sum=ENEMY_EGG_CARD_ID_SUM,
                                planned_reserve=None, excluded=(), trace=None):
@@ -681,6 +690,22 @@ def select_normal_sortie_cards(mem, order, *, limit=CARRY_SLOTS, fixed=(),
         # In this order, not by carry priority: the cheap, likeliest card goes first.
         from docich.hanjuku_speedrun.hanjuku.strategy.rta_chart import DROP_CARDS
         for name in DROP_CARDS:
+            for _ in range(avail.get(name, 0)):
+                if (len(chosen_final) < limit
+                        and sum(CARD_IDS[card] for card in chosen_final) + CARD_IDS[name] < max_id_sum):
+                    chosen_final.append(name)
+    elif not kinds and enemy is not None and _egg_damage_fallback_attack(mem, order):
+        # The known HP sum can make every egg drop impossible. Those cards are
+        # not egg-droppers here, but their general damage is still better than
+        # a cardless attack: g1990 chapter 6 left リューキーシ/ブラッキー at
+        # home against キャンディー (26 HP) because neither could drop her egg.
+        def damage_key(name):
+            row = reference.CARDS.get(name) or {}
+            return (-int(row.get('general_damage') or 0), CARD_IDS[name], name)
+        candidates = sorted((name for name in avail
+                             if int((reference.CARDS.get(name) or {}).get('general_damage') or 0) > 0),
+                            key=damage_key)
+        for name in candidates:
             for _ in range(avail.get(name, 0)):
                 if (len(chosen_final) < limit
                         and sum(CARD_IDS[card] for card in chosen_final) + CARD_IDS[name] < max_id_sum):

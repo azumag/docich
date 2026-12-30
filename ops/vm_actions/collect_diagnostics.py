@@ -13936,6 +13936,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2508-speedrun-boss-menu-away-reset",
             "hanjuku-chart-v2509-speedrun-ch4-season-march-rate",
             "hanjuku-chart-v2510-speedrun-defense-clash-egg-preempt",
+            "hanjuku-chart-v2512-speedrun-normal-kit-damage-fallback",
             "hanjuku-chart-v2476-speedrun-align-keeps-visual-proof",
             "hanjuku-chart-v2477-speedrun-critical-tier-unify",
             "hanjuku-chart-v2478-speedrun-egg-empty-visibility",

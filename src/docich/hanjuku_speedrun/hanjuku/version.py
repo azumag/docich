@@ -4,4 +4,4 @@ Bump it with every behaviour change so production logs show which policy
 produced a decision (the bot is hot-loaded per observation).
 """
 
-BOT_VERSION = 'hanjuku-chart-v2510-speedrun-defense-clash-egg-preempt'
+BOT_VERSION = 'hanjuku-chart-v2512-speedrun-normal-kit-damage-fallback'
