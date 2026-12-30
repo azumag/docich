@@ -362,11 +362,14 @@ def test_every_castle_leads_to_a_gate():
 def test_generals_walk_to_the_gates_while_the_last_castles_fall():
     home = chart.home_castle(8)
     held = [c for c in chart.castles(8) if not chart.is_boss_castle(c) and c != home]
-    def moves(chapter, captured, garrison, **extra):
+    def orders_for(chapter, captured, garrison, candidates=None, **extra):
         mem = memory(chapter=chapter, captured=captured, country_general_count={'count': 14}, **extra)
         owned = [chart.home_castle(chapter), *captured]
-        orders = rta_chart.arrange(mem, {}, request(garrison, chapter=chapter, owned=owned)).values()
-        return {(o['source'], o['target']) for o in orders if o['purpose'] == 'move'}
+        return list(rta_chart.arrange(mem, candidates or {}, request(garrison, chapter=chapter, owned=owned)).values())
+
+    def moves(chapter, captured, garrison, candidates=None, **extra):
+        return {(o['source'], o['target']) for o in orders_for(chapter, captured, garrison, candidates, **extra)
+                if o['purpose'] == 'move'}
     spare = {'しらかわ': ['シェーブル', 'クレソン'], 'おだわら': ['ヘルメス']}
     assert ('しらかわ', 'おだわら') in moves(8, [c for c in held if c not in ('いちじょうだに', 'ながはま')], spare)
     assert not moves(8, [c for c in held if c not in ('いちじょうだに', 'ながはま', 'しまばら')], spare)
@@ -377,6 +380,11 @@ def test_generals_walk_to_the_gates_while_the_last_castles_fall():
     assert ('ナッテ', 'シマウ') in staged
     assert all(target == chart.home_castle(9) or target in captured for _source, target in staged)
     assert not moves(9, [c for c in held if c not in ('カラ', 'イソ', 'イデ！')], spare)
+
+    probe_move = {'general': '—', 'source': 'ナッテ', 'target': 'シマウ', 'cards': [], 'after': None,
+                  'purpose': 'move', 'corridor': True}
+    planned = orders_for(9, captured, spare, {'corridor_move': probe_move})
+    assert not [o for o in planned if o.get('corridor') is True and o.get('purpose') == 'move']
 
     guard = {'ナッテ': ['タピオカ', 'マーマレード'], 'シマウ': []}
     assert not moves(9, captured, guard, tick=100,

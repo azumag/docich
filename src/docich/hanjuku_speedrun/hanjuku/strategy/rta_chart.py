@@ -1822,6 +1822,8 @@ def arrange(mem, candidates, request) -> dict:
         # left リグア alone and it fell four minutes later (g1874 2026-12-26 14:43).
         candidates = {key: o for key, o in candidates.items() if not (
             _walks_up(o) and spare(o.get('source')) < 1)}
+    stage_move_pairs = {(o.get('source'), o.get('target')) for o in sends
+                        if str(o.get('note') or '').startswith('チャート9-stage')}
     # A roster probe only reads the list and backs out; it sends nobody.
     candidates = {key: o for key, o in candidates.items()
                   if o.get('roster_probe') is True or not strands(o.get('source'))
@@ -1829,7 +1831,9 @@ def arrange(mem, candidates, request) -> dict:
     candidates = _stand_ins(candidates, garrison, stay, used, away | set(marches(mem)), leaving)
     _note_walked_back(mem, candidates.values())
     rest = [o for o in candidates.values()
-            if o.get('general') not in used
+            if not (o.get('corridor') is True and o.get('purpose') == 'move'
+                    and (o.get('source'), o.get('target')) in stage_move_pairs)
+            and o.get('general') not in used
             and (not kept(o.get('general')) or kept_hub_transfer(mem, o))
             # The first chapter's chart is measured as a whole; elsewhere the
             # generals it leaves over follow to the same castle.
