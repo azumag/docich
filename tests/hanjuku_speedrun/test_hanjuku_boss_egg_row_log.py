@@ -703,6 +703,46 @@ def test_a_selection_clears_the_unresolved_open_count():
     assert 'summon_card_open_counts' not in battle
 
 
+def test_a_preselection_replan_moves_the_open_count_to_the_chosen_card(monkeypatch):
+    # g1990 ch6 09:34-09:35: ユイートル vs ハードロボで一覧をリューキーシの
+    # ために開き、選択前のダメージ順再評価でバグストームへ替わった。同じ物理
+    # 一覧は選択へ届いたのにリューキーシへ未解決カウントが残り、次の開封で
+    # 2回目扱いになって summon_card_open_exhausted が出た。
+    rows = [TextLine(176, ((176, 'もうこうげき'),)),
+            TextLine(208, ((176, 'きりふだ'),))]
+    sc = Screen(rows, None, 'もうこうげききりふだ', kind='egg_battle_menu',
+                menu_rows=rows, menu_cursor=208,
+                egg_rows=[EggRow('ユイートル', 57, 'ally', 80),
+                          EggRow('ハードロボ', 1670, 'enemy', 80)])
+    mem = memory(general='ユイートル')
+    battle = mem['battle']
+    battle.update(side='attack', ally_hp=57, enemy_hp=1670,
+                  planned_cards=['リューキーシ', 'リューキーシ', 'バグストーム'],
+                  enemy_summon_observed=True, egg_battle=True,
+                  summon_egg_unavailable=True)
+    monkeypatch.setattr(B, '_battle_menu_to', lambda *a, **k: 'here')
+    monkeypatch.setattr(B, '_menu_move_batch', lambda *a, **k: 'here')
+
+    assert B.egg_battle_step(sc, mem) == [B.pad('a')]
+    assert battle['card_flow']['card'] == 'リューキーシ'
+    assert battle['summon_card_open_counts'] == {'リューキーシ': 1}
+
+    monkeypatch.setattr(B, '_card_gate_choice',
+                        lambda mem_, cur, candidates, names: 'バグストーム')
+    listed = menu(('リューキーシ', 'リューキーシ', 'バグストーム'), selected=0, kind='text')
+    listed.frame_sha256 = 'g1990-reopened-list'
+    assert B.card_list_step(listed, mem) == [B.pad('a')]
+    assert battle['card_flow']['card'] == 'バグストーム'
+    assert 'summon_card_open_counts' not in battle
+
+    battle['card_flow'] = None
+    battle['cards_used'] = ['バグストーム']
+    assert B.egg_battle_step(sc, mem) == [B.pad('a')]
+    assert battle['card_flow']['card'] == 'リューキーシ'
+    assert battle['summon_card_open_counts'] == {'リューキーシ': 1}
+    assert not any(r['decision'] == 'summon_card_open_exhausted' for r in mem['_records'])
+
+
 def test_parallel_attack_context_does_not_hide_the_boss_battle_grey_row():
     # docich#6703: ch12's parallel boss entries left ``attack`` pointing at a
     # non-boss/another wave while the visible battle itself was a boss entry.

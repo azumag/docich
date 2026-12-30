@@ -2931,6 +2931,31 @@ def _clear_summon_card_open_count(cur, card):
         cur.pop('summon_card_open_counts', None)
 
 
+def _move_summon_card_open_count(cur, source, target):
+    """Move the active open's pending count when the same list changes cards.
+
+    The count is per card only because the flow normally keeps one card from
+    open to selection.  A pre-selection replan does not close or reopen the
+    physical list: the source card must not keep an unresolved count for an
+    open that did reach a selection, while the target inherits that same open.
+    Older unresolved counts of the source stay behind, so move only one count.
+    """
+    if (not isinstance(cur, dict) or not isinstance(source, str) or not source
+            or not isinstance(target, str) or not target or source == target):
+        return
+    counts = cur.get('summon_card_open_counts')
+    if not isinstance(counts, dict):
+        return
+    source_count = int(counts.get(source) or 0)
+    if source_count <= 0:
+        return
+    if source_count == 1:
+        counts.pop(source, None)
+    else:
+        counts[source] = source_count - 1
+    counts[target] = int(counts.get(target) or 0) + 1
+
+
 def _boss_finishing_cards(mem, cur):
     """Carried cards that each take at least the boss's last displayed HP (speedrun).
 
@@ -4583,6 +4608,8 @@ def card_list_step(screen: Screen, mem):
                 and (cap := _egg_capture_card(mem, cur, listed=names))
                 and cap != flow['card']):
             replaced = flow['card']
+            _move_summon_card_open_count(cur, replaced, cap)
+            _note_summon_card_open_exhausted(mem, cur, cap)
             flow.update(card=cap, egg_capture=True, egg_capture_replanned=True,
                         egg_drop_only=False,
                         note=f'卵を落とさせず拾うため{cap}へ変更')
@@ -4691,6 +4718,8 @@ def card_list_step(screen: Screen, mem):
         choice = rejected if selection_locked else _card_gate_choice(mem, cur, [*planned_pool, *alternatives], names)
         alternate = choice if choice is not None and choice != rejected else None
         if alternate is not None:
+            _move_summon_card_open_count(cur, rejected, alternate)
+            _note_summon_card_open_exhausted(mem, cur, alternate)
             flow.update(card=alternate,
                         note='予定札より優先度の高い実一覧の札へ変更')
             gate = _card_damage_gate(mem, cur, alternate, listed_cards=names)
