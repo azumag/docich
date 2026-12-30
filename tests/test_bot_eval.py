@@ -60,6 +60,15 @@ def test_nsnake_still_ends_on_its_game_over_dialog():
     assert _over("nsnake", NSNAKE_GAME_OVER)
 
 
+def test_nsnake_evaluation_selects_the_live_starting_speed():
+    keys = bot_eval._bot_presets()["nsnake"]["run_kwargs"]["start_keys"]
+    assert keys == [
+        "Home", "Down", "Down", "Enter",
+        "Home", "Down", "3", "Home", "Enter",
+        "Home", "Enter",
+    ]
+
+
 def test_ninvaders_evaluation_cadence_is_close_to_the_live_brain():
     kw = bot_eval._bot_presets()["ninvaders"]["run_kwargs"]
     # live: [agent] interval_ms = 250; the evaluator adds the brain's own runtime.

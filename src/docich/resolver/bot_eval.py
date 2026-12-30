@@ -273,7 +273,17 @@ def _bot_presets() -> dict:
             "accept_maxed": True,
             "run_kwargs": {
                 "boot_sleep_s": 2.0,
-                "start_keys": ["Enter"],
+                # Production enters Game Settings before every run and selects
+                # Starting Speed 3 (games/cli-wrappers/nsnake_docich.sh).  The
+                # raw binary otherwise boots at Speed 1, which would tune the
+                # brain for a slower reaction-time regime than the live corner.
+                # This fixed key path mirrors the wrapper's verified menu flow:
+                # settings -> speed field -> 3 -> back -> Arcade Mode.
+                "start_keys": [
+                    "Home", "Down", "Down", "Enter",
+                    "Home", "Down", "3", "Home", "Enter",
+                    "Home", "Enter",
+                ],
                 "retry_keys": ["Enter"],
                 "game_over_res": [r"Game Over"],
                 "score_res": [r"Score\s+([0-9]+)"],
