@@ -1,7 +1,7 @@
 /** Site-independent, visible-information-only Tsuitate move selection. */
 // Keep src/docich/tsuitate_brain_changelog.json contiguous: the broadcast
 // corner speaks only complete reviewed version-to-version strategy summaries.
-export const BRAIN_VERSION = "tsuitate-brain-v50";
+export const BRAIN_VERSION = "tsuitate-brain-v51";
 const ROLES = new Set(["P", "L", "N", "S", "G", "B", "R", "K", "+P", "+L", "+N", "+S", "+B", "+R"]);
 const HAND_ROLES = ["P", "L", "N", "S", "G", "B", "R"];
 const HAND_LIMITS = { P: 18, L: 4, N: 4, S: 4, G: 4, B: 2, R: 2 };
@@ -1166,6 +1166,26 @@ export function chooseMove(rawObservation, { profile = LINEAR_PROFILE, seed = ""
         }
       } else if (!keepOriginalResponse) {
         selected = selectFrom(fallbackPool);
+      }
+    }
+  }
+  if (!legacy && observation.inCheck === true && observation.attemptBudget === 1
+      && foulMoves.length === 0 && selected.role !== "K" && selected.usi[1] !== "*" && checkContext) {
+    const destination = selected.usi.slice(2, 4);
+    const evidenceAge = recaptureAge.get(destination);
+    if (evidenceAge !== undefined && evidenceAge > ESCAPE_EVIDENCE_AGE_LIMIT) {
+      const originWeights = new Map();
+      for (const checker of activeCheckHypotheses) {
+        const weight = hypWeight(checker, checkContext.king, checkContext, true);
+        originWeights.set(checker.square, (originWeights.get(checker.square) ?? 0) + weight);
+      }
+      const destinationWeight = originWeights.get(destination) ?? 0;
+      const maximumWeight = Math.max(0, ...originWeights.values());
+      const topOriginCount = [...originWeights.values()].filter((weight) => weight === maximumWeight).length;
+      if (destinationWeight > 0 && destinationWeight === maximumWeight && topOriginCount === 1) {
+        const kingAlternative = scored.find((candidate) => candidate.role === "K"
+          && candidate.usi.slice(2, 4) === destination);
+        if (kingAlternative) selected = kingAlternative;
       }
     }
   }

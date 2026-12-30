@@ -65,7 +65,7 @@ const optionsFor = (foulMoves) => ({
 });
 
 test("v50 prefers the lone knight-origin capture over a final blocking drop", () => {
-  assert.equal(BRAIN_VERSION, "tsuitate-brain-v50");
+  assert.equal(BRAIN_VERSION, "tsuitate-brain-v51");
   const penultimate = chooseMove({ ...terminalState, attemptBudget: 2 }, optionsFor(firstFouls));
   assert.equal(penultimate.usi, "4a3b");
   const finalDecision = chooseMove(terminalState, optionsFor(finalFouls));

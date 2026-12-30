@@ -132,7 +132,7 @@ const options = {
 };
 
 test("v47 uses a weak distant check hypothesis only while recovery budget remains", () => {
-  assert.equal(BRAIN_VERSION, "tsuitate-brain-v50");
+  assert.equal(BRAIN_VERSION, "tsuitate-brain-v51");
   const early = chooseMove({ ...state, attemptBudget: 3 }, options);
   assert.equal(early.usi, "8c8d");
   assert.equal(early.features.kingMove, 0);
