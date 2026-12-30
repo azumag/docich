@@ -13941,6 +13941,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2513-speedrun-paid-refill-bargain-budget",
             "hanjuku-chart-v2514-speedrun-summon-open-replan-count",
             "hanjuku-chart-v2515-speedrun-open-count-noop-guard",
+            "hanjuku-chart-v2516-speedrun-kit-review-followups",
             "hanjuku-chart-v2476-speedrun-align-keeps-visual-proof",
             "hanjuku-chart-v2477-speedrun-critical-tier-unify",
             "hanjuku-chart-v2478-speedrun-egg-empty-visibility",

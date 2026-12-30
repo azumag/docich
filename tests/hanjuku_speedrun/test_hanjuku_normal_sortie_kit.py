@@ -181,6 +181,19 @@ def test_the_known_defender_fallback_respects_the_damage_less_stock(monkeypatch)
     assert kit.select_normal_sortie_cards(mem, order) == []
 
 
+def test_a_blank_defender_read_is_unknown_not_a_known_defender(monkeypatch):
+    # 守備将軍名が空文字なら判明扱いしない。判明扱いだと DROP_CARDS 外の
+    # ダンスラインまで known-defender fallback で載るが、未知なら載せない。
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    monkeypatch.setenv(rta_chart.ENV, '1')
+    monkeypatch.setattr(kit, '_sortie_defender', lambda mem_, order_: '')
+    mem = _mem({'ダンスライン': 1}, chapter=6)
+    order = _order(general='ガスパチョ', target='ダーラント', purpose='retake')
+    trace = {}
+    assert kit.select_normal_sortie_cards(mem, order, trace=trace) == []
+    assert trace['enemy'] is None
+
+
 def test_the_known_defender_fallback_maximizes_total_damage_inside_the_id_budget(monkeypatch):
     # マグネガキン48+ゼンマイン32 は1枚ずつの見た目は強いが、2枚目のゼンマインは
     # ID 27+15+15=57 で入らず合計80に止まる。ゼンマイン3枚なら ID 45 で合計96になる。
@@ -220,7 +233,6 @@ def test_the_known_defender_fallback_still_stops_at_an_owned_or_eggless_target(m
     retake = _candy_retake(mem, monkeypatch)
     assert kit.select_normal_sortie_cards(mem, retake) == ['リューキーシ', 'ブラッキー', 'ブラッキー']
 
-    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
     monkeypatch.setattr(rta_chart, 'eggless_castle', lambda mem_, target: True)
     enemy_mem = _mem(stock, chapter=6)
     assert kit.select_normal_sortie_cards(enemy_mem, retake) == []
