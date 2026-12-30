@@ -10,9 +10,8 @@
 オーナー指示により将軍単体以外で即死行へ逃げない。
 
 合成メニュー駆動。シナリオDは閉じたターンの実駆動 (drive_to_send)
-で確認した期待値を固定する (Neon必須M1): HP不変では skill1 が2回送信され、
-停滞/no_damage の再決定で skill2 が1回だけ届き (そのA送信でラッチ)、
-以後 skill1 に戻る。
+で確認した期待値を固定する (Neon必須M1): HP不変では攻撃性能なしメニューの
+1ターン切替で skill2 が1回だけ届き (そのA送信でラッチ)、以後 skill1 に戻る。
 """
 import json
 from types import SimpleNamespace
@@ -181,8 +180,9 @@ def test_total_choice_cap_bounds_scenario_c_with_a_retreat():
 def test_scenario_d_monster_both_hp_fixed_status_sent_exactly_once_then_instant(
         with_battle):
     # D: 対モンスター・両HP固定・閉じたターン (drive_to_send でA送信まで)。
-    # 実駆動の期待値: skill1, skill1, skill2 (2ターンの停滞/no_damage 再決定で
-    # 切替が1回だけ届き、そのA送信で status_tried ラッチ), 以後 skill1。
+    # 実駆動の期待値: skill1, skill2 (両技とも対モンスター攻撃性能なしなので
+    # MONSTER_ATTACKLESS_TURNS=1 で切替が届き、そのA送信で status_tried ラッチ),
+    # 以後 skill1。
     # ラッチ保存先は mem に battle があるかどうかで切り替わる:
     #   battle なし -> mem['monster_status_tried_menu'] (battle キー自体なし)
     #   battle あり -> mem['battle']['monster_status_tried'] (menu キーなし)
@@ -195,7 +195,7 @@ def test_scenario_d_monster_both_hp_fixed_status_sent_exactly_once_then_instant(
     for _ in range(6):
         drive_to_send(sc, mem)
         outcomes.append(mem['monster_menu_choice'])
-    assert outcomes == ['skill1', 'skill1', 'skill2',
+    assert outcomes == ['skill1', 'skill2', 'skill1',
                         'skill1', 'skill1', 'skill1']
     assert outcomes.count('skill2') == 1
     if with_battle:
@@ -502,7 +502,8 @@ def test_excalibur_no_damage_still_keeps_masamune_on_a_monster():
                              ('エクスカリバる', 'マサムネる'),
                              ally_hp=60, enemy_hp=100, soldiers=0)
     mem = {'chapter': 3, 'tick': 1,
-           'monster_no_damage': {'skill2': 2}}
+           'monster_no_damage': {'skill2': 2},
+           'monster_no_damage_scope': ['エクスカリバー', 'コマイヌ', None]}
     for _ in range(MONSTER_STALL_TURNS + 1):
         choice, evidence, _record = step_once(sc, mem)
         assert choice == 'skill2'
