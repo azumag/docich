@@ -2929,3 +2929,29 @@ bindingを直接見ずに `_deploy_cards`・`card_override`・発進snapshotへ�
 - 回帰テストでは、ブラインド承認がカード戦術と override 計画を作らないこと、
   blind launch snapshot が残り札監査・携行キットに漏れないこと、guard cancel後に
   sortie attempt が残らないことを確認する。v2523本番での効果は未確認。
+
+## v2524: blind execution の override・携行残り判定を消費経路でも fail-closed にする
+
+v2523 は `_tactics` と `_planned_battle_cards` の主経路を外したが、戦闘ループの
+retry/override extra は `card_override` を直接読み、`_launched_kit_cards` は blindな
+発進snapshotから sortie 側の札一覧へ fall through できた。さらに `_leftover_cards` は
+実行bindingの確認前に `planned_cards` を使い、live picker attempt を失った blind
+confirmation context では launch前の生計画を残り札へ使いうる欠陥が残っていた。
+
+- `execution_cards_unverified` を追加し、resolved execution だけでなく launch前の
+  confirmation context も検査する。blind/corruptな `departure_order`、corrupt execution
+  claim、明示的な `departure_binding: None` を持つ実行では、計画札を実測携行や
+  開幕戦術の根拠にしない。corruptな context/snapshot/record は fail-closed に扱い、
+  型崩れを生計画への fall through として扱わない。
+- `_tactics`・`_planned_battle_cards`・戦闘ループの retry/override extra・
+  `_resolve_opening_kit`・`_leftover_cards`・`_carried_kit`・`_strong_cards_carried`
+  を同じ判定へ揃える。`_launched_kit_cards` は blind/corrupt snapshot が残るとき
+  sortie のレガシー/破損した札一覧へ fall through しない。
+- `_resolve_opening_kit` と `_measured_boss_kit` は明示的な `departure_binding: None`
+  を実測キットの証拠にしない。`_leftover_cards` は汚染済みの `planned_cards` や
+  blind confirmation context のある launch前の生計画を使わない。
+- 回帰テストでは、ブラインド承認が retry override extra・カード戦術・override計画を
+  作らないこと、panel_read では従来どおり override を使えること、corrupt execution
+  claim/contextが汚染済み leftover を遮断すること、blind/corrupt launch snapshot が
+  sortie fallbackへ漏れないこと、launch前contextの生計画と強い札戦術を使わないことを
+  確認する。v2524本番での効果は未確認。
