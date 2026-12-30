@@ -2546,3 +2546,120 @@ def test_static_material_cache_preserves_partial_status_and_rejects_oversized_ca
         state_dir=tmp_path,
     )
     assert oversized.status == "material_unavailable"
+
+
+def _geography_theme(index):
+    return _theme_payload(
+        id=f"cached-map-theme-{index}",
+        title=f" cached-title-{index} ".strip(),
+        domain=f"map-domain-{index}",
+        description=f"地図テーマ{index}の構造を見る。",
+        searchQueries=[f"map theme {index} public evidence"],
+    )
+
+
+def _live_geography_theme(tmp_path, index, at):
+    theme = _geography_theme(index)
+    material = _cacheable_material(
+        url=f"https://geography.example/verified/{index}",
+        excerpt=f"Verified geography excerpt {index}.",
+    )
+    result = produce_record(
+        CORNER_ID, env=_env(), agents=AGENTS,
+        collector=_collector(_bundle(items=[material])),
+        generator=_generator(theme_output=theme),
+        wall_clock=lambda: at,
+        state_dir=tmp_path,
+    )
+    assert result.ok
+    return theme, material
+
+
+def test_geography_cache_fallback_reuses_one_integrated_package(tmp_path):
+    themes = []
+    materials = []
+    for index, at in enumerate((1000.0, 1001.0, 1002.0)):
+        theme, material = _live_geography_theme(tmp_path, index, at)
+        themes.append(theme)
+        materials.append(material)
+
+    discarded = _theme_payload(
+        id="discarded-rate-limit-candidate",
+        title="捨てる新規テーマ",
+        searchQueries=["discarded new geography search"],
+    )
+    fallback = produce_record(
+        CORNER_ID, env=_env(), agents=AGENTS,
+        collector=_collector(_rate_limited_bundle()),
+        generator=_generator(theme_output=discarded),
+        wall_clock=lambda: 1003.0,
+        state_dir=tmp_path,
+    )
+
+    assert fallback.ok
+    assert fallback.material_cache == "hit"
+    assert fallback.material_cache_reason == "search_rate_limited"
+    assert fallback.material_cache_fallback_count == 1
+    assert fallback.record["production"]["themeId"] == themes[0]["id"]
+    assert fallback.record["topic"]["title"] == themes[0]["title"]
+    assert fallback.record["verifiedWebMaterial"]["queries_used"] == themes[0]["searchQueries"]
+    assert fallback.record["verifiedWebMaterial"]["items"][0]["excerpt"] == materials[0].excerpt
+
+    history = json.loads((tmp_path / "geography_world_theme_history.json").read_text())
+    ids = [row["id"] for row in history]
+    assert discarded["id"] not in ids
+    assert ids[-1] == themes[0]["id"]
+    assert ids[-3:] == [themes[1]["id"], themes[2]["id"], themes[0]["id"]]
+
+
+def test_geography_cache_fallback_rejects_when_only_recent_packages_exist(tmp_path):
+    themes = []
+    for index, at in enumerate((1000.0, 1001.0)):
+        theme, _material = _live_geography_theme(tmp_path, index, at)
+        themes.append(theme)
+
+    discarded = _theme_payload(
+        id="uncached-rate-limit-candidate",
+        title="履歴へ残さない新規テーマ",
+    )
+    result = produce_record(
+        CORNER_ID, env=_env(), agents=AGENTS,
+        collector=_collector(_rate_limited_bundle()),
+        generator=_generator(theme_output=discarded),
+        wall_clock=lambda: 1002.0,
+        state_dir=tmp_path,
+    )
+
+    assert result.status == "material_unavailable"
+    assert result.reason == "search_rate_limited"
+    assert result.material_cache == ""
+    history = json.loads((tmp_path / "geography_world_theme_history.json").read_text())
+    assert [row["id"] for row in history] == [theme["id"] for theme in themes]
+    data = json.loads((tmp_path / "new_corner_material_cache.json").read_text())
+    assert [entry["fallback_count"] for entry in data["entries"]] == [0, 0]
+
+
+def test_geography_material_cache_keeps_at_most_five_packages(tmp_path):
+    from docich.new_corner_material_cache import CACHE_FILENAME, store_live_material
+
+    for index in range(6):
+        theme = _geography_theme(index)
+        store_live_material(
+            tmp_path,
+            corner_id=CORNER_ID,
+            theme_id=theme["id"],
+            queries=theme["searchQueries"],
+            items=[_cacheable_material(
+                url=f"https://geography.example/verified/{index}",
+                excerpt=f"Verified geography excerpt {index}.",
+            )],
+            fetched_at=1000.0 + index,
+            theme={key: theme[key] for key in ("id", "title", "domain", "description")},
+        )
+
+    data = json.loads((tmp_path / CACHE_FILENAME).read_text())
+    entries = [entry for entry in data["entries"] if entry["corner"] == CORNER_ID]
+    assert len(entries) == 5
+    ids = [entry["theme_id"] for entry in entries]
+    assert "cached-map-theme-0" not in ids
+    assert ids[0] == "cached-map-theme-5"

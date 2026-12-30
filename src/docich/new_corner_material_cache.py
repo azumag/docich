@@ -6,7 +6,10 @@ previously verified material for a static educational theme is still useful.
 It is not a freshness proof and never substitutes for search-quality failure:
 entries are written only after the normal collector succeeds, are keyed by the
 exact corner/theme/query triple, expire after 24 hours, and may be used only
-when discovery failed transiently (rate-limit or transport failure).
+when discovery failed transiently (rate-limit or transport failure).  Fixed
+themes use only that exact triple; geography-world may instead reuse one whole
+validated theme+queries+material package because its theme is generated fresh
+before search.
 
 Only excerpts are persisted.  The excerpt hash is re-checked before use as a
 state-integrity guard.  That hash does not prove freshness or re-verify the
@@ -31,15 +34,20 @@ CACHE_FILENAME = "new_corner_material_cache.json"
 CACHE_SCHEMA_VERSION = 1
 CACHE_TTL_SEC = 24 * 60 * 60
 CACHE_MAX_ENTRIES = 32
+GEOGRAPHY_CACHE_MAX_PACKAGES = 5
 CACHE_MAX_BYTES = 1024 * 1024
 CACHE_MAX_CONSECUTIVE_FALLBACKS = 2
 CACHE_STATUSES = frozenset({"ok", "partial"})
 MAX_QUERIES = 3
 MAX_QUERY_CHARS = 256
 MAX_THEME_ID_CHARS = 80
+MAX_THEME_TITLE_CHARS = 120
+MAX_THEME_DOMAIN_CHARS = 60
+MAX_THEME_DESCRIPTION_CHARS = 260
 MAX_CACHE_METADATA_BYTES = 8192
 _HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 _SAFE_ID_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
+_SLUG_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 
 # Muse/owner-approved static educational corners.  Current-affairs corners and
 # every unlisted new corner intentionally remain live-only even when their
@@ -85,6 +93,40 @@ def _theme_id(value: object) -> str | None:
     if any(ord(ch) < 32 or ord(ch) == 127 for ch in value):
         return None
     return value
+
+
+def _cache_text(value: object, *, maximum: int) -> str | None:
+    if not isinstance(value, str) or not 1 <= len(value) <= maximum:
+        return None
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in value):
+        return None
+    lowered = value.lower()
+    if "https://" in lowered or "http://" in lowered:
+        return None
+    return value
+
+
+def _theme(value: object, theme_id: str) -> dict[str, str] | None:
+    """Validated reusable geography theme metadata.
+
+    Exact-match fallback needs only ``theme_id``.  Package fallback must also
+    reconstruct the same title/domain/description the draft prompt originally
+    used, so those fields are part of the bounded cache package rather than
+    being regenerated or mixed across packages.
+    """
+    required = {"id", "title", "domain", "description"}
+    if not isinstance(value, dict) or set(value) != required:
+        return None
+    clean = {
+        "id": _theme_id(value.get("id")),
+        "title": _cache_text(value.get("title"), maximum=MAX_THEME_TITLE_CHARS),
+        "domain": _cache_text(value.get("domain"), maximum=MAX_THEME_DOMAIN_CHARS),
+        "description": _cache_text(value.get("description"), maximum=MAX_THEME_DESCRIPTION_CHARS),
+    }
+    if (any(item is None for item in clean.values()) or clean["id"] != theme_id
+            or not _SLUG_RE.fullmatch(clean["id"]) or not _SLUG_RE.fullmatch(clean["domain"])):
+        return None
+    return clean
 
 
 def _clean_excerpt(value: object) -> str | None:
@@ -204,7 +246,7 @@ def _metadata(value: object) -> dict[str, object] | None:
 def _entry(value: object, *, now: float) -> dict[str, object] | None:
     required = {"corner", "theme_id", "queries", "fetched_at", "fallback_count", "status", "items"}
     if (not isinstance(value, dict) or not required.issubset(value)
-            or set(value) - (required | {"metadata"})):
+            or set(value) - (required | {"metadata", "theme"})):
         return None
     corner = value.get("corner")
     theme_id = _theme_id(value.get("theme_id"))
@@ -246,6 +288,12 @@ def _entry(value: object, *, now: float) -> dict[str, object] | None:
         "status": status,
         "items": wires,
     }
+    theme = value.get("theme")
+    if theme is not None:
+        clean_theme = _theme(theme, theme_id)
+        if clean_theme is None:
+            return None
+        row["theme"] = clean_theme
     metadata = value.get("metadata")
     if metadata is not None:
         clean_metadata = _metadata(metadata)
@@ -315,6 +363,7 @@ def _write_live_entry(
     fetched_at: float,
     status: str = "ok",
     metadata: Mapping[str, object] | None = None,
+    theme: Mapping[str, object] | None = None,
 ) -> bool:
     path = cache_path(state_dir)
     if path is None or corner_id not in MATERIAL_CACHE_CORNERS:
@@ -346,6 +395,11 @@ def _write_live_entry(
         "status": status,
         "items": wires,
     }
+    if theme is not None:
+        clean_theme_metadata = _theme(theme, clean_theme)
+        if clean_theme_metadata is None:
+            return False
+        row["theme"] = clean_theme_metadata
     if metadata is not None:
         clean_metadata = _metadata(metadata)
         if clean_metadata is None:
@@ -355,6 +409,16 @@ def _write_live_entry(
                if not (value["corner"] == corner_id and value["theme_id"] == clean_theme
                        and tuple(value["queries"]) == clean_queries)]
     entries.insert(0, row)
+    if corner_id == "geography-world":
+        kept = []
+        geography_count = 0
+        for entry in entries:
+            if entry["corner"] == "geography-world":
+                geography_count += 1
+                if geography_count > GEOGRAPHY_CACHE_MAX_PACKAGES:
+                    continue
+            kept.append(entry)
+        entries = kept
     return _write_entries(path, entries)
 
 
@@ -368,12 +432,14 @@ def store_live_material(
     fetched_at: float,
     status: str = "ok",
     metadata: Mapping[str, object] | None = None,
+    theme: Mapping[str, object] | None = None,
 ) -> None:
     """Best-effort live-success write; cache I/O never changes production."""
     try:
         _write_live_entry(
             state_dir, corner_id=corner_id, theme_id=theme_id, queries=queries,
             items=items, fetched_at=fetched_at, status=status, metadata=metadata,
+            theme=theme,
         )
     except Exception:
         pass
@@ -422,5 +488,64 @@ def take_cached_material(
             tuple(updated["_items"]),
             fallback_count + 1,
             dict(metadata) if isinstance(metadata, dict) else None,
+        )
+    return None
+
+def take_cached_package(
+    state_dir,
+    *,
+    corner_id: str,
+    excluded_themes: Sequence[Mapping[str, str]] = (),
+    now: float,
+) -> tuple[str, tuple[VerifiedWebMaterial, ...], int, dict[str, object] | None,
+           dict[str, str], tuple[str, ...]] | None:
+    """Consume one reusable verified theme+queries+material package.
+
+    This is intentionally narrower than a general cache lookup: only entries
+    with validated theme metadata qualify, TTL/hash/count rejection is the
+    same as exact fallback, and callers provide recent broadcast themes to
+    avoid an immediate repeat.  Entries are newest-first, so the first valid
+    candidate is the freshest verified package.
+    """
+    path = cache_path(state_dir)
+    current = _finite_time(now)
+    if path is None or corner_id not in MATERIAL_CACHE_CORNERS or current is None:
+        return None
+    excluded_ids = set()
+    excluded_titles = set()
+    for row in excluded_themes:
+        if not isinstance(row, Mapping):
+            return None
+        theme_id = _theme_id(row.get("id"))
+        title = _cache_text(row.get("title"), maximum=MAX_THEME_TITLE_CHARS)
+        if theme_id is None or title is None:
+            return None
+        excluded_ids.add(theme_id)
+        excluded_titles.add(title)
+    entries = _load_entries(path, now=current)
+    for index, entry in enumerate(entries):
+        if entry["corner"] != corner_id or not isinstance(entry.get("theme"), dict):
+            continue
+        theme = entry["theme"]
+        if theme["id"] in excluded_ids or theme["title"] in excluded_titles:
+            continue
+        if current - float(entry["fetched_at"]) >= CACHE_TTL_SEC:
+            continue
+        fallback_count = int(entry["fallback_count"])
+        if fallback_count >= CACHE_MAX_CONSECUTIVE_FALLBACKS:
+            continue
+        updated = dict(entry)
+        updated["fallback_count"] = fallback_count + 1
+        entries[index] = updated
+        if not _write_entries(path, entries):
+            return None
+        metadata = updated.get("metadata")
+        return (
+            str(updated["status"]),
+            tuple(updated["_items"]),
+            fallback_count + 1,
+            dict(metadata) if isinstance(metadata, dict) else None,
+            dict(theme),
+            tuple(str(query) for query in updated["queries"]),
         )
     return None
