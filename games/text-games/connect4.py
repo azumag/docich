@@ -188,6 +188,21 @@ def choose_column(board, player, rng, depth=5, cache=None):
     return rng.choice(tied)
 
 
+def choose_search_depth(board: list[list[int]]) -> int:
+    """Use deeper search only when the endgame makes it affordable and exact."""
+    empty = sum(1 for row in board for cell in row if cell == 0)
+    # Early depth-6 search is both expensive and horizon-sensitive with this
+    # simple window evaluation.  Late in the game the branching factor and
+    # remaining plies shrink, so deeper search becomes cheap and increasingly
+    # tactical instead of relying on distant heuristic leaves.  The thresholds
+    # are discrete because transposition keys include depth and can coexist.
+    if empty <= 10:
+        return 8
+    if empty <= 20:
+        return 6
+    return 5
+
+
 def frame(board, move, status):
     lines = ["Connect Four | auto-play X vs O", f"Move {move} | {status}"]
     for row in range(ROWS - 1, -1, -1):
@@ -211,7 +226,9 @@ def main() -> int:
         if not moves:
             break
         player = 1 if move % 2 == 0 else 2
-        col = choose_column(board, player, rng, cache=search_cache)
+        col = choose_column(
+            board, player, rng, depth=choose_search_depth(board), cache=search_cache
+        )
         row = drop(board, col, player)
         move += 1
         if wins(board, row, col, player):
