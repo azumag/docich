@@ -71,6 +71,40 @@ def test_weight_hot_swap_ghost_avoidance(tmp_path):
     assert decide(text, tmp_path)[0]["keys"] == ["Up"]
 
 
+def test_vulnerable_digit_ghost_is_chased_not_avoided(tmp_path):
+    # Upstream renders blue ghosts as the remaining-countdown digit.  The
+    # adjacent pellet on the right is worth 1, while the vulnerable ghost two
+    # cells below is worth at least 20, so pursuit must win over food.
+    text = pane(["", "  C.", "   ", "  2"])
+    write_map(tmp_path, {(2, 1), (3, 1), (2, 2), (2, 3)})
+    assert decide(text, tmp_path)[0]["keys"] == ["Down"]
+
+
+def test_unreachable_vulnerable_ghost_does_not_suppress_food(tmp_path):
+    # The digit ghost is isolated from Pacman's corridor (as a ghost-house
+    # interior can be).  Pellet collection must continue instead of waiting
+    # for an unreachable target until the power-up expires.
+    text = pane(["", "  C.", "", "  2"])
+    write_map(tmp_path, {(2, 1), (3, 1), (2, 3)})
+    assert decide(text, tmp_path)[0]["keys"] == ["Right"]
+
+
+def test_far_vulnerable_ghost_does_not_suppress_food(tmp_path):
+    # The digit is the seconds remaining.  At the conservative default of two
+    # cells per second, a five-cell pursuit cannot finish with only two
+    # seconds left, so the adjacent pellet remains the better target.
+    text = pane(["", "  C.", "   ", "   ", "   ", "   ", "  2"])
+    write_map(tmp_path, {(2, 1), (3, 1), (2, 2), (2, 3), (2, 4), (2, 5), (2, 6)})
+    assert decide(text, tmp_path)[0]["keys"] == ["Right"]
+
+
+def test_vulnerable_pursuit_weight_can_disable_chasing(tmp_path):
+    text = pane(["", "  C.", "   ", "  2"])
+    write_map(tmp_path, {(2, 1), (3, 1), (2, 2), (2, 3)})
+    (tmp_path / "weights.json").write_text('{"vulnerable_pursuit_speed":0}')
+    assert decide(text, tmp_path)[0]["keys"] == ["Right"]
+
+
 def test_no_food_still_moves(tmp_path):
     write_map(tmp_path, {(1, 1), (2, 1)})
     assert decide(pane(["", " C"]), tmp_path)[0]["keys"] == ["Right"]
