@@ -2306,8 +2306,8 @@ def _corridor_roster_recheck(screen, mem, order):
     it as the whole roster cancelled the sortie before departure (g1502 ch9:
     カラ listed どうし/ミュスカデ/ヴィーナス/コンポート plus a scroll arrow,
     while ゼウス and other residents were below the window). Walk the list
-    before deciding. When the complete list still shows fewer than
-    ``_keep + 2`` non-hero residents and the wait itself has not run out,
+    before deciding. When the complete list still shows fewer non-hero
+    residents than the pair-wait need and the wait itself has not run out,
     the read is the answer the plan asked for: record it, close the menu,
     and let the refill moves run. The bounds mirror the planner's, so a
     nearly dead defender or an expired wait still marches the lone general.
@@ -2332,9 +2332,9 @@ def _corridor_roster_recheck(screen, mem, order):
     keep = 2 if ((corridor._flip_prone(mem, target)
                   or corridor._defended_recently(mem, source))
                  and order.get('purpose') != 'retake') else 1
-    mass = keep + 2
+    visible_mass = corridor._front_mass_need(present, keep)
     visible_count = len([g for g in present if g != NAME])
-    if visible_count >= mass and not same_scan:
+    if visible_count >= visible_mass and not same_scan:
         return None                         # even the untouched lower bound already allows the pair
 
     if len(present) >= GENERAL_LIST_FULL or (same_scan and not scan.get('end')):
@@ -2364,6 +2364,7 @@ def _corridor_roster_recheck(screen, mem, order):
         roster = None
 
     count = len([g for g in roster if g != NAME]) if roster is not None else None
+    mass = corridor._front_mass_need(roster, keep) if roster is not None else visible_mass
     wait_applies = (count is not None and 0 < count < mass
                     and corridor._repelled_alone(mem, target))
     released = False

@@ -82,6 +82,20 @@ def test_the_hero_fills_one_defensive_slot_for_the_pair_wait():
     assert records and records[-1]['observed_metric']['need'] == 3
 
 
+def test_the_hero_defensive_slot_drives_front_refill_thinness():
+    mem = memory([chart.HERO, 'ローズマリー', 'ベーグル', 'キャロット'])
+    mem['defense_seen'] = {C: mem['tick'] - 10}
+    assert corridor._front_thin(mem, C, target=D) is False
+
+    short = memory([chart.HERO, 'ローズマリー', 'ベーグル'])
+    short['defense_seen'] = {C: short['tick'] - 10}
+    assert corridor._front_thin(short, C, target=D) is True
+
+    no_hero = memory(['ローズマリー', 'ベーグル', 'キャロット'])
+    no_hero['defense_seen'] = {C: no_hero['tick'] - 10}
+    assert corridor._front_thin(no_hero, C, target=D) is True
+
+
 def test_the_pair_wait_is_bounded():
     mem = memory(['ローズマリー', 'ベーグル'])
     assert attacks(mem) == []

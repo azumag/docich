@@ -487,7 +487,7 @@ def orders(mem) -> list[dict]:
             _roster_recheck_needed = (
                 _repelled_alone(mem, target)
                 and isinstance(_front_names_now, list)
-                and _front_count is not None and 0 < _front_count < _keep + 2
+                and _front_count is not None and 0 < _front_count < _front_mass_need(_front_names_now, _keep)
                 and ((not _front_roster_is_exact)
                      or _front_roster_stale(mem, source)))
             if (isinstance(_front_names_now, list)
