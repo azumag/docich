@@ -290,8 +290,14 @@ def _bot_presets() -> dict:
                 # Snake is intentionally evaluated as a bounded survival
                 # episode: a safe brain can outlive the corner window and
                 # therefore never display Game Over.
-                "interval_s": 0.2,
-                "max_turns": 1500,
+                # Speed 3 advances the snake every 500ms, which is also the
+                # live [agent] interval.  Keep the same cadence here: faster
+                # polling would queue multiple direction updates inside one
+                # movement tick and tune a control regime production cannot use.
+                # 600 turns at 500ms preserves the old five-minute evaluation
+                # window from 1500 turns at 200ms.
+                "interval_s": 0.5,
+                "max_turns": 600,
             },
         },
         "ninvaders": {

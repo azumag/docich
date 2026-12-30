@@ -69,6 +69,13 @@ def test_nsnake_evaluation_selects_the_live_starting_speed():
     ]
 
 
+def test_nsnake_evaluation_cadence_matches_the_live_brain():
+    kw = bot_eval._bot_presets()["nsnake"]["run_kwargs"]
+    # live speed 3 moves every 500ms and [agent] interval_ms is 500.
+    assert kw["interval_s"] == 0.5
+    assert kw["interval_s"] * kw["max_turns"] == 300
+
+
 def test_ninvaders_evaluation_cadence_is_close_to_the_live_brain():
     kw = bot_eval._bot_presets()["ninvaders"]["run_kwargs"]
     # live: [agent] interval_ms = 250; the evaluator adds the brain's own runtime.
@@ -98,7 +105,7 @@ def test_cli_passes_the_game_name_and_uses_the_preset_cadence(monkeypatch, tmp_p
     seen.clear()
     monkeypatch.setenv("DOCICH_BOTEVAL_NSNAKE_BIN", "/fake/nsnake")
     assert bot_eval.main(["nsnake", "--config", cfg]) == 0
-    assert seen["interval_s"] == 0.2 and seen["max_turns"] == 1500
+    assert seen["interval_s"] == 0.5 and seen["max_turns"] == 600
     params = inspect.signature(real_run).parameters
     assert params["interval_s"].default == 0.7 and params["max_turns"].default == 3000
 
