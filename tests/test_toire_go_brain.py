@@ -874,6 +874,42 @@ def test_stage2_finish_descending_jump_can_wait_longer_for_enemy(tmp_path, monke
     assert not any("space" in action.get("keys", []) for action in actions)
 
 
+def test_stage2_finish_cancel_never_restarts_jump_chain_when_threshold_recloses(tmp_path, monkeypatch):
+    module = load_brain_module()
+    reading = {"toilet_x": 249.0, "player_y": 100.0}
+
+    def features():
+        value = stage2_finish_features(module, reading["toilet_x"])
+        value["stage2_red_enemy_x"] = 40.0
+        value["player_y"] = reading["player_y"]
+        return value
+
+    monkeypatch.setattr(module, "screenshot_features", lambda *_args: features())
+    state_path = tmp_path / "state.json"
+    module.decide({"ts": 1000.0, "screenshot": "unused.png"}, state_path=state_path)
+
+    reading["toilet_x"] = module.STAGE2_TOILET_ENEMY_ASCEND_WAIT_X
+    actions, state = module.decide({"ts": 1000.3, "screenshot": "unused.png"}, state_path=state_path)
+    assert state["stage2_cancel_sent"] is True
+    assert not any("space" in action.get("keys", []) for action in actions)
+
+    # This reproduces the congested-finish harness failure: one tick after the
+    # cancel, the still-ahead enemy and descending-jump threshold make
+    # toilet_close false again.  The cancellation itself must remain latched;
+    # otherwise a fresh jump arc ignores the high-lane climb input.
+    reading["toilet_x"] = module.STAGE2_TOILET_ENEMY_DESCEND_WAIT_X + 7.0
+    reading["player_y"] = 108.0
+    actions, state = module.decide({"ts": 1000.6, "screenshot": "unused.png"}, state_path=state_path)
+    assert state["stage2_cancel_sent"] is True
+    assert any(action.get("keys") == list(module.UP_KEYS) for action in actions)
+    assert not any("space" in action.get("keys", []) for action in actions)
+
+    reading["toilet_x"] = None
+    actions, state = module.decide({"ts": 1000.9, "screenshot": "unused.png"}, state_path=state_path)
+    assert state["stage2_cancel_sent"] is True
+    assert not any("space" in action.get("keys", []) for action in actions)
+
+
 def test_stage2_finish_enemy_already_behind_does_not_delay_cancel(tmp_path, monkeypatch):
     module = load_brain_module()
 

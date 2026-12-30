@@ -1602,7 +1602,13 @@ def decide(obs: dict, *, state_path: Path | None = None) -> tuple[list[dict], di
                 and float(toilet_x) <= STAGE2_TOILET_CANCEL_X
                 and (not enemy_blocked or float(toilet_x) <= enemy_wait_x)
             )
-            if not toilet_close and finish_elapsed < STAGE2_FINISH_FALLBACK_S:
+            finish_cancelled = state.get("stage2_cancel_sent") is True
+            finish_cancel_ready = (
+                finish_cancelled
+                or toilet_close
+                or finish_elapsed >= STAGE2_FINISH_FALLBACK_S
+            )
+            if not finish_cancel_ready:
                 # Keep the collision-skipping jump chain alive while the
                 # toilet crosses most of the screen.  Once pre-climb has
                 # started, Shift is deliberately absent: enemies and the toilet
@@ -1613,9 +1619,20 @@ def decide(obs: dict, *, state_path: Path | None = None) -> tuple[list[dict], di
                     player_x, target_x=stage2_target_x, vertical_keys=vertical_keys,
                     shift_enabled=not preclimb))
             else:
-                if state.get("stage2_cancel_sent") is not True:
+                if not finish_cancelled:
                     gameplay_actions.append(cancel_streams_action())
                     state["stage2_cancel_sent"] = True
+                # Cancellation is a one-way transition within the attempt.  The
+                # enemy/threshold probes continue to move after the first
+                # cancel, and the live harness showed toilet_close becoming
+                # false again one tick later when a congested enemy kept the
+                # wait threshold active.  Re-entering the branch above then
+                # emitted a fresh Space stream after cancellation; because
+                # vertical input is ignored while that jump arc is active, the
+                # runner oscillated in y and the moving toilet passed underneath.
+                # Never revive the protective jump chain after cancellation:
+                # the toilet already traverses every x position by itself, so
+                # the only remaining required input is the high-lane Up climb.
                 # Do not restart Shift after the finish cancel.  Acceleration
                 # saves a little morePower, but the final few hundred centimeters
                 # are exactly where a slower toilet/enemy clock buys additional
