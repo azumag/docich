@@ -56,7 +56,7 @@ SHIFT_HOLD_MS = 100
 SHIFT_GAP_MS = 100
 SHIFT_PULSES = 35
 HORIZONTAL_HOLD_MS = 200
-DOWN_HOLD_MS = 8000
+VERTICAL_HOLD_MS = 8000
 # A jump arc is 74 game frames.  Under the software renderer observed in
 # production-like Xvfb this can take close to four wall-clock seconds, and the
 # bottom-to-stage1-toilet climb then needs about two more seconds at 2 internal
@@ -112,6 +112,11 @@ STAGE2_NORMAL_X = 10
 # migration right starts only after the bottom lane and jump chain are ready.
 LANE_INIT_X = 10
 DISTANCE_FINISH_HAMMING_MAX = 72
+# One red digit can be a transient partial-font misread.  Two consecutive
+# 250ms observations still leave most of the short 500cm warning window for
+# pre-climb while preventing a single noisy frame from switching the held
+# vertical stream irreversibly for the attempt.
+STAGE2_PRECLIMB_CONFIRM_TICKS = 2
 ENTER_PERIOD_S = 2.5
 STALE_AFTER_S = 15.0
 # A fresh attempt starts at x=10,y=60, but vertical input is ignored for the
@@ -256,6 +261,27 @@ DIGIT2_ROWS = (
     0x003c, 0x0030, 0x0030, 0x00f0, 0x00f0, 0x00c0, 0x00c0, 0x0f00,
     0x0f00, 0x3c00, 0x3c00, 0xf000, 0xf000, 0xfffc, 0xfffc,
 )
+# Red approach digits use the same fixed HUD cell.  Digit 5/4/3 is the
+# bounded early-warning window: the distance turns red at 500cm, while the
+# moving stage-2 toilet activates only at 280cm.  The exact bitmaps were
+# measured from live fitted-canvas captures and intentionally keep the cell's
+# whitespace so the same hamming window as digits 1/2 can be used.
+DIGIT5_ROWS = (
+    0x3ffc, 0x3ff0, 0x3ff0, 0x3000, 0x3000, 0x3000, 0x3000, 0x3000,
+    0x3ff0, 0x3ff0, 0x003c, 0x003c, 0x000c, 0x000c, 0x000f, 0x000f,
+    0xc00c, 0xc00c, 0xc03c, 0xc03c, 0xfff0, 0xfff0, 0x0000,
+)
+DIGIT4_ROWS = (
+    0x0030, 0x00f0, 0x00f0, 0x00f0, 0x00f0, 0x0330, 0x0c30, 0x0c30,
+    0x0c30, 0x0c30, 0x3030, 0x3030, 0xc030, 0xc030, 0xffff, 0xffff,
+    0xffff, 0xffff, 0x0030, 0x0030, 0x0030, 0x0030, 0x0000,
+)
+DIGIT3_ROWS = (
+    0x3ff0, 0xc03c, 0xc03c, 0x003c, 0x003c, 0x003c, 0x003c, 0x003c,
+    0x03f0, 0x03f0, 0x00f0, 0x00f0, 0x000c, 0x000c, 0x000f, 0x000f,
+    0xc00c, 0xc00c, 0xc03c, 0xc03c, 0xfff0, 0xfff0, 0x0000,
+)
+
 # Black exact core bitmap of digit "6".  A leading black 6 means a fresh
 # sub-7000cm attempt (the exact 7000 initial value lasts only one decrement)
 # and is used only to clear a stale finish latch after death.
@@ -595,8 +621,8 @@ def screenshot_features(path: str | None, meta: dict | None = None) -> dict:
             "stage2_toilet": 0, "stage2_toilet_x": None,
             "stage2_man_x": None, "stage2_man_y": None,
             "stage2_car_x": None, "stage2_car_y": None,
-            "distance_finish_diff": 999, "restart_digit_diff": 999,
-            "player_x": None, "player_y": None}
+            "distance_finish_diff": 999, "distance_approach_diff": 999,
+            "restart_digit_diff": 999, "player_x": None, "player_y": None}
     try:
         crop_scale = _fitted_canvas_crop(meta)
         width, height, data = _read_rgb_image(path, crop_scale)
@@ -701,6 +727,22 @@ def screenshot_features(path: str | None, meta: dict | None = None) -> dict:
             for dy in ((-1, 0, 1) if crop_scale is not None else (0,))
         )
         distance_finish_diff = min(digit1_diff, digit2_diff)
+        approach_diffs = []
+        for rows in (DIGIT5_ROWS, DIGIT4_ROWS, DIGIT3_ROWS):
+            approach_diffs.append(min(
+                _red_digit_hamming(
+                    data, width, height,
+                    canvas_left + 78 + digit_x_shift + dx, canvas_top + 384 + dy, rows,
+                )
+                for dx in (-1, 0, 1)
+                for dy in ((-1, 0, 1) if crop_scale is not None else (0,))
+            ))
+        # Digits 1/2 are deliberately excluded here: starting the vertical
+        # stream transition that late would spend a foreground cancel in the
+        # short moving-toilet window for almost no pre-climb benefit.  They
+        # remain represented by distance_finish_diff, which drives the older
+        # exact finish latch below.
+        distance_approach_diff = min(approach_diffs)
         restart_digit_diff = min(
             _black_digit_hamming(
                 data, width, height,
@@ -725,6 +767,7 @@ def screenshot_features(path: str | None, meta: dict | None = None) -> dict:
             "stage2_car_x": stage2_car_x,
             "stage2_car_y": stage2_car_y,
             "distance_finish_diff": distance_finish_diff,
+            "distance_approach_diff": distance_approach_diff,
             "restart_digit_diff": restart_digit_diff,
             "player_x": player[0] if player is not None else None,
             "player_y": player[1] if player is not None else None,
@@ -734,8 +777,8 @@ def screenshot_features(path: str | None, meta: dict | None = None) -> dict:
             "stage2_toilet": 0, "stage2_toilet_x": None,
             "stage2_man_x": None, "stage2_man_y": None,
             "stage2_car_x": None, "stage2_car_y": None,
-            "distance_finish_diff": 999, "restart_digit_diff": 999,
-            "player_x": None, "player_y": None}
+            "distance_finish_diff": 999, "distance_approach_diff": 999,
+            "restart_digit_diff": 999, "player_x": None, "player_y": None}
 
 def begin_lane_init(state: dict, now: float) -> None:
     """Start the controlled initial descent and clear any fixed-UI state."""
@@ -760,7 +803,7 @@ def begin_lane_init(state: dict, now: float) -> None:
         "stage1_finish", "stage1_cancel_sent", "stage1_red_last_seen",
         "stage1_finish_since", "stage2_finish", "stage2_cancel_sent",
         "stage2_finish_since", "stage2_red_last_seen", "stage1_finish_up_fired", "stage1_x_missing_ticks",
-        "stage2_latched",
+        "stage2_latched", "stage2_preclimb", "stage2_preclimb_hits",
     ):
         state.pop(key, None)
 
@@ -823,7 +866,11 @@ def stage2_avoidance_target(probes: dict, player_x: float | None) -> float | Non
     return min(280.0, max(candidates))
 
 
-def continuous_run_actions(player_x: float | None, target_x: float = STAGE1_NORMAL_X) -> list[dict]:
+def continuous_run_actions(
+    player_x: float | None,
+    target_x: float = STAGE1_NORMAL_X,
+    vertical_keys: tuple[str, ...] = DOWN_KEYS,
+) -> list[dict]:
     """Keep the runner airborne with a dense bounded input grid.
 
     Live browser measurement is decisive for the input shape here: one long
@@ -837,14 +884,17 @@ def continuous_run_actions(player_x: float | None, target_x: float = STAGE1_NORM
     the frame interval.  The stream is finite so a crashed agent cannot hold
     the keyboard forever, but long enough that adapter-side replacement seams
     are rare.
-    Down is held in its own stream: vertical input is ignored while
-    airborne, but each landing frame moves the lane downward.  The bottom lane
-    is intentionally used during the long run because random obstacle y
-    positions are least dense around its collision point.  Right/Left are
-    separate small streams because horizontal position does not affect forward
-    progress.  Stage-specific targets choose the migration direction; the
-    movement itself is safe precisely because it happens during the
-    collision-skipping jump chain.
+    The vertical direction is held in its own stream: vertical input is
+    ignored while airborne, but each imperfect landing frame moves the lane.
+    Down is intentionally used during the long run because random obstacle y
+    positions are least dense around the bottom collision point.  Stage 2's
+    finish approach deliberately switches the same stream to Up after a
+    one-shot foreground cancel, using those same unavoidable landing frames to
+    pre-climb before the moving toilet arrives.  Right/Left are separate small
+    streams because horizontal position does not affect forward progress.
+    Stage-specific targets choose the migration direction; the movement itself
+    is safe precisely because it happens during the collision-skipping jump
+    chain.
     """
     actions = [
         {
@@ -865,8 +915,8 @@ def continuous_run_actions(player_x: float | None, target_x: float = STAGE1_NORM
         },
         {
             "type": "tap_seq",
-            "keys": list(DOWN_KEYS),
-            "hold_ms": DOWN_HOLD_MS,
+            "keys": list(vertical_keys),
+            "hold_ms": VERTICAL_HOLD_MS,
             "gap_ms": 0,
             "count": 1,
             "background": True,
@@ -1138,7 +1188,7 @@ def decide(obs: dict, *, state_path: Path | None = None) -> tuple[list[dict], di
         gameplay_actions.append({
             "type": "tap_seq",
             "keys": list(DOWN_KEYS),
-            "hold_ms": DOWN_HOLD_MS,
+            "hold_ms": VERTICAL_HOLD_MS,
             "gap_ms": 0,
             "count": 1,
             "background": True,
@@ -1166,9 +1216,32 @@ def decide(obs: dict, *, state_path: Path | None = None) -> tuple[list[dict], di
         state.pop("stage1_finish_up_fired", None)
         state.pop("stage1_x_missing_ticks", None)
         stage2_target_x = STAGE2_NORMAL_X
-        avoidance_target = stage2_avoidance_target(probes, player_x)
-        if avoidance_target is not None:
-            stage2_target_x = max(stage2_target_x, avoidance_target)
+        approach_detected = (
+            type(probes.get("distance_approach_diff")) in (int, float)
+            and probes["distance_approach_diff"] <= DISTANCE_FINISH_HAMMING_MAX
+        )
+        approach_hits = int(state.get("stage2_preclimb_hits") or 0)
+        approach_hits = approach_hits + 1 if approach_detected else 0
+        state["stage2_preclimb_hits"] = approach_hits
+        preclimb_started = False
+        if (state.get("stage2_preclimb") is not True
+                and approach_hits >= STAGE2_PRECLIMB_CONFIRM_TICKS):
+            state["stage2_preclimb"] = True
+            preclimb_started = True
+        preclimb = state.get("stage2_preclimb") is True
+        # Once the vertical stream has switched from Down to Up it must not
+        # oscillate back: the adapter intentionally treats disjoint key sets as
+        # independent streams, so a reverse transition would leave both held.
+        # The latch therefore persists until death/stage transition clears it.
+        # While it is active, enemy-crossing targets are also disabled and the
+        # runner returns to x=10.  Moving far right makes the moving toilet
+        # arrive earlier in x before the climb is ready; local validation of
+        # that alternative reproduced the toilet-overshoot soft-lock.
+        if not preclimb:
+            avoidance_target = stage2_avoidance_target(probes, player_x)
+            if avoidance_target is not None:
+                stage2_target_x = max(stage2_target_x, avoidance_target)
+        vertical_keys = UP_KEYS if preclimb else DOWN_KEYS
         if red_hud:
             state["stage2_red_last_seen"] = now
             # The leading 2 first appears at 299cm and the moving toilet
@@ -1206,7 +1279,10 @@ def decide(obs: dict, *, state_path: Path | None = None) -> tuple[list[dict], di
                 # toilet crosses most of the screen.  This also keeps the
                 # half-duty Shift stream active, shortening both the toilet's
                 # approach and the time residual enemies remain on screen.
-                gameplay_actions.extend(continuous_run_actions(player_x, target_x=stage2_target_x))
+                if preclimb_started:
+                    gameplay_actions.append(cancel_streams_action())
+                gameplay_actions.extend(continuous_run_actions(
+                    player_x, target_x=stage2_target_x, vertical_keys=vertical_keys))
             else:
                 if state.get("stage2_cancel_sent") is not True:
                     gameplay_actions.append(cancel_streams_action())
@@ -1243,9 +1319,15 @@ def decide(obs: dict, *, state_path: Path | None = None) -> tuple[list[dict], di
                 })
         else:
             state.pop("stage2_finish_since", None)
-            gameplay_actions.extend(continuous_run_actions(player_x, target_x=stage2_target_x))
+            if preclimb_started:
+                gameplay_actions.append(cancel_streams_action())
+            gameplay_actions.extend(continuous_run_actions(
+                player_x, target_x=stage2_target_x, vertical_keys=vertical_keys))
     else:
-        for key in ("stage2_finish", "stage2_cancel_sent", "stage2_finish_since", "stage2_red_last_seen"):
+        for key in (
+            "stage2_finish", "stage2_cancel_sent", "stage2_finish_since", "stage2_red_last_seen",
+            "stage2_preclimb", "stage2_preclimb_hits",
+        ):
             state.pop(key, None)
         # In stage 1 the distance is clamped at 500cm and the toilet is fixed
         # at x=260,y=90.  The red HUD itself is therefore a stable finish
