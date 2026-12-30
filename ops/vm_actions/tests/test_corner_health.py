@@ -2169,6 +2169,18 @@ class RunTests(unittest.TestCase):
             snapshot,
         )
 
+    def test_snapshot_log_reads_compacted_empty_kenbun_pause_shape(self):
+        path = self._write(base_document(rotation={
+            "kenbun_paused_topics": {"configured": 10, "paused_count": 0},
+        }))
+        logs = []
+        self.assertEqual(
+            health.run(FakeGh(), repo="azumag/docich", diagnostics_path=path, log=logs.append),
+            health.EXIT_OK,
+        )
+        snapshot = next(line for line in logs if line.startswith("corner health snapshot: "))
+        self.assertIn("kenbun_paused=0/10", snapshot)
+
     def test_snapshot_log_bounds_corrupt_kenbun_pause_shape(self):
         path = self._write(base_document(rotation={
             "kenbun_paused_topics": {

@@ -425,8 +425,12 @@ def _kenbun_pause_summary(value):
     if not isinstance(value, dict):
         return None
     configured = value.get("configured")
+    # The collector's ordinary headroom compaction sheds the schema-default
+    # empty topic array but keeps the explicit zero count.  Absence therefore
+    # means no paused topics here, while a present malformed value remains
+    # corruption evidence.
     paused_count = value.get("paused_count")
-    paused = value.get("paused")
+    paused = value.get("paused", [])
     if (type(configured) is not int or not 0 <= configured <= 32
             or type(paused_count) is not int or not 0 <= paused_count <= configured
             or not isinstance(paused, list) or len(paused) != paused_count):
