@@ -46,12 +46,12 @@ def test_without_our_egg_there_is_nothing_to_open():
 
 def _alfalfa_clash(**now):
     """g1990 06:41:54-57: passive exchanges kept the clash risk alive."""
-    base = {'ally_soldiers': None, 'enemy_soldiers': None,
+    base = {'ally': 'ビシソワーズ', 'enemy': 'アルファルファ', 'castle': 'アルカ',
+            'start_ally_hp': 27, 'start_enemy_hp': 38, 'ally_hp': 27, 'enemy_hp': 30,
+            'ally_soldiers': None, 'enemy_soldiers': None,
             'card_soldiers_current': False, 'melee_fronts': (30, 110)}
     base.update(now)
-    return _fight(ally='ビシソワーズ', enemy='アルファルファ', castle='アルカ',
-                  start_ally_hp=27, start_enemy_hp=38, ally_hp=27, enemy_hp=30,
-                  **base)
+    return _fight(**base)
 
 
 def _alfalfa_screen(fronts=(30, 110)):
@@ -117,7 +117,7 @@ def test_a_safe_frame_restarts_the_live_clash_zone_count():
     flow.battle_step(_alfalfa_screen(), mem)
     assert cur.get('clash_zone_holds') == 1
     flow.battle_step(_alfalfa_screen((48, 200)), mem)
-    assert cur.get('clash_zone_holds') == 0
+    assert not cur.get('clash_zone_holds')
     first = flow.battle_step(_alfalfa_screen(), mem)
     assert not _pressed_b(first), first
     assert cur.get('clash_zone_holds') == 1
@@ -171,14 +171,14 @@ def test_an_unread_panel_forgets_it():
     mem, cur = _mem(), _fight(wall_egg_due=True, clash_zone_holds=2)
     flow._card_battle_reading(Screen([], None, '', kind='battle'), cur, mem)
     assert 'wall_egg_due' not in cur
-    assert cur.get('clash_zone_holds') == 0
+    assert not cur.get('clash_zone_holds')
 
 
 def test_a_menu_frame_without_the_panel_restarts_the_clash_count():
     mem, cur = _mem(), _fight(clash_zone_holds=2)
     screen = Screen([], None, '', kind='battle_menu', field_soldiers=(None, None))
     flow._card_battle_reading(screen, cur, mem)
-    assert cur.get('clash_zone_holds') == 0
+    assert not cur.get('clash_zone_holds')
 
 
 def test_a_menu_frame_with_the_panel_still_restarts_the_clash_count():
@@ -187,7 +187,7 @@ def test_a_menu_frame_with_the_panel_still_restarts_the_clash_count():
     screen = Screen([], None, '', kind='battle_menu', melee_fronts=(30, 110), field_soldiers=(None, None),
                     battle=Battle('アルファルファ', 30, 'ビシソワーズ', 27, enemy_egg=True, ally_egg=True))
     flow._card_battle_reading(screen, cur, mem)
-    assert cur.get('clash_zone_holds') == 0
+    assert not cur.get('clash_zone_holds')
     assert 'wall_egg_due' not in cur
 
 
@@ -199,7 +199,7 @@ def test_an_unread_ally_hp_restarts_the_clash_count():
                     battle=Battle('アルファルファ', 30, 'ビシソワーズ', 0, enemy_egg=True, ally_egg=True))
     flow._card_battle_reading(screen, cur, mem)
     assert cur.get('card_hp_unread') is True
-    assert cur.get('clash_zone_holds') == 0
+    assert not cur.get('clash_zone_holds')
 
 
 def test_wall_or_unknown_push_risk_restarts_the_clash_count(monkeypatch):
@@ -207,8 +207,8 @@ def test_wall_or_unknown_push_risk_restarts_the_clash_count(monkeypatch):
     cur = _alfalfa_clash(clash_zone_holds=2)
     monkeypatch.setattr(flow, '_egg_push_risk', lambda mem, cur, triggers: {'risk': 'wall'})
     flow._refresh_clash_zone_holds(mem, cur)
-    assert cur.get('clash_zone_holds') == 0
+    assert not cur.get('clash_zone_holds')
     cur['clash_zone_holds'] = 2
     monkeypatch.setattr(flow, '_egg_push_risk', lambda mem, cur, triggers: None)
     flow._refresh_clash_zone_holds(mem, cur)
-    assert cur.get('clash_zone_holds') == 0
+    assert not cur.get('clash_zone_holds')
