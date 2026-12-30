@@ -13969,6 +13969,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2529-speedrun-boss-camp-broken-home",
             "hanjuku-chart-v2530-speedrun-ch5-stage-gates",
             "hanjuku-chart-v2531-speedrun-stage-after-follow",
+            "hanjuku-chart-v2532-speedrun-ch9-hero-mass-keeper",
             "hanjuku-chart-v2476-speedrun-align-keeps-visual-proof",
             "hanjuku-chart-v2477-speedrun-critical-tier-unify",
             "hanjuku-chart-v2478-speedrun-egg-empty-visibility",

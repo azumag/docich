@@ -64,6 +64,24 @@ def test_the_hero_is_not_counted_as_a_front_attacker_for_the_pair_wait():
     assert mem['front_mass_count'][C] == 2
 
 
+def test_the_hero_fills_one_defensive_slot_for_the_pair_wait():
+    """Hero + three generals can send two and still leave hero + one.
+
+    g1990 ch9: a counter-attacked front needed two defenders (``keep == 2``),
+    so hero + three generals waited for a fourth movable general even though
+    two could march and leave the hero with one companion.
+    """
+    mem = memory([chart.HERO, 'ローズマリー', 'ベーグル', 'キャロット'])
+    mem['defense_seen'] = {C: mem['tick'] - 10}
+    assert attacks(mem), 'two generals can march while hero + one defender stay'
+
+    short = memory([chart.HERO, 'ローズマリー', 'ベーグル'])
+    short['defense_seen'] = {C: short['tick'] - 10}
+    assert attacks(short) == [], 'two generals may not both leave the hero alone'
+    records = decided(short, 'front_wait_mass')
+    assert records and records[-1]['observed_metric']['need'] == 3
+
+
 def test_the_pair_wait_is_bounded():
     mem = memory(['ローズマリー', 'ベーグル'])
     assert attacks(mem) == []
@@ -275,16 +293,16 @@ def test_an_attack_on_a_fresh_reading_carries_no_recheck_flag():
 
 
 def test_a_full_page_lower_bound_does_not_count_as_a_thin_front():
-    """g1502 ch9: カラ's first page was どうし+3 with a scroll arrow.
+    """A scrollable page proves only the visible names, not the whole roster.
 
-    The hero took one visible row, so the page showed only three attackers;
-    treating that lower bound as the whole roster made need=4 impossible to
+    g1502 ch9: カラ's first page ended with a scroll arrow; treating that
+    lower bound as the whole roster made the pair-wait need impossible to
     evaluate and the in-flight attack was retracted before departure. A full
     page must instead open a roster-recheck sortie and scan the hidden rows.
     """
     mem = memory(['ローズマリー', 'ベーグル'])
     mem['defense_seen'] = {C: mem['tick'] - 10}       # keep two home: mass is four
-    mem['world']['garrison_partial'] = {C: [chart.HERO, 'ローズマリー', 'ベーグル', 'キャロット']}
+    mem['world']['garrison_partial'] = {C: ['ローズマリー', 'ベーグル', 'キャロット']}
     mem['world']['garrison_tick'] = {C: mem['tick'] - 20}
     mem['world']['garrison_partial_tick'] = {C: mem['tick'] - 1}
     found = attacks(mem)
