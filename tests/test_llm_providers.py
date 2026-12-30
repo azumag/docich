@@ -454,6 +454,22 @@ def test_direct_chat_requests_generation_limits_for_every_lane_and_cc_translatio
         assert answer.call_args.args[1] == [{"role": "user", "content": long_prompt}]
 
 
+def test_direct_chat_forwards_an_explicit_output_token_cap():
+    spec = parse_agents("sarashina-api:sarashina3-nano")[0]
+    request = DispatchRequest(label="CORNER:test", prompt="safe prompt", agents=(spec,), max_tokens=123)
+    with mock.patch(TRANSPORT, return_value="ok") as answer:
+        result = call_agent(spec, request, timeout=5, env=_sarashina_env())
+    assert result.returncode == 0
+    assert answer.call_args.kwargs["max_tokens"] == 123
+    assert answer.call_args.kwargs["limits"] == "generation"
+
+
+def test_direct_output_token_contract_matches_the_generation_ceiling():
+    from docich.llm.contracts import MAX_DIRECT_OUTPUT_TOKENS
+    from docich.llm.direct_http import GENERATION_LIMITS
+    assert MAX_DIRECT_OUTPUT_TOKENS == GENERATION_LIMITS.max_tokens
+
+
 def test_direct_chat_clamps_its_timeout_to_the_generation_ceiling():
     from docich.llm.direct_http import GENERATION_LIMITS
     spec = parse_agents("sarashina-api:sarashina3-nano")[0]

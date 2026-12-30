@@ -379,6 +379,8 @@ def _direct_chat(spec: AgentSpec, request: DispatchRequest, timeout: float,
         # other lanes keep their models' defaults.
         extra = ({"low_reasoning": True}
                  if request.label in _LOW_REASONING_LABELS or spec.model == "beam-contributor" else {})
+        if request.max_tokens is not None:
+            extra["max_tokens"] = request.max_tokens
         output = _direct_http.complete_chat_once(
             settings, [{"role": "user", "content": content}],
             min(float(timeout), _direct_http.GENERATION_LIMITS.max_timeout_sec), raw_reply=True,
