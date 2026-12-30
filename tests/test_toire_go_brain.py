@@ -600,6 +600,95 @@ def test_stage2_preclimb_preserves_close_toilet_cancel_contract(tmp_path, monkey
     assert not any("space" in action.get("keys", []) for action in actions)
 
 
+def test_red_enemy_probe_uses_rightmost_sprite_component_and_ignores_player_emblem(tmp_path):
+    pytest.importorskip("PIL.Image")
+    from PIL import Image, ImageDraw
+
+    module = load_brain_module()
+    shot = blank_image(tmp_path / "red-enemies.png")
+    image = Image.open(shot).convert("RGB")
+    draw = ImageDraw.Draw(image)
+    # Tiny separated red fragments match the runner's chest emblem scale and
+    # must remain below the enemy component threshold.
+    draw.rectangle((350, 200, 351, 201), fill=(255, 0, 0))
+    draw.rectangle((354, 202, 355, 203), fill=(255, 0, 0))
+    # Walker-sized and car-sized red regions are both enemy evidence.  The
+    # probe intentionally keeps the rightmost one so a farther enemy is not
+    # hidden by fragments of a nearer enemy.
+    draw.rectangle((500, 210, 503, 214), fill=(255, 0, 0))
+    draw.rectangle((700, 230, 709, 241), fill=(255, 0, 0))
+    image.save(shot)
+
+    probes = module.screenshot_features(str(shot))
+    assert probes["stage2_red_enemy_x"] == pytest.approx(186.0)
+
+
+def test_stage2_finish_waits_for_ahead_enemy_then_uses_bounded_fallback(tmp_path, monkeypatch):
+    module = load_brain_module()
+    reading = {"toilet_x": 249.0, "enemy_x": 40.0}
+
+    def features():
+        value = stage2_finish_features(module, reading["toilet_x"])
+        value["stage2_red_enemy_x"] = reading["enemy_x"]
+        return value
+
+    monkeypatch.setattr(module, "screenshot_features", lambda *_args: features())
+    state_path = tmp_path / "state.json"
+    actions, state = module.decide({"ts": 1000.0, "screenshot": "unused.png"}, state_path=state_path)
+    assert state["stage2_finish"] is True
+    assert state.get("stage2_cancel_sent") is not True
+    assert any("space" in action.get("keys", []) for action in actions)
+    assert not any(action.get("type") == "key" and action.get("keys") == ["Return"] for action in actions)
+
+    reading["toilet_x"] = module.STAGE2_TOILET_ENEMY_ASCEND_WAIT_X
+    actions, state = module.decide({"ts": 1000.3, "screenshot": "unused.png"}, state_path=state_path)
+    assert state["stage2_cancel_sent"] is True
+    assert not any("space" in action.get("keys", []) for action in actions)
+
+
+def test_stage2_finish_descending_jump_can_wait_longer_for_enemy(tmp_path, monkeypatch):
+    module = load_brain_module()
+    reading = {"toilet_x": 249.0, "player_y": 100.0}
+
+    def features():
+        value = stage2_finish_features(module, reading["toilet_x"])
+        value["stage2_red_enemy_x"] = 40.0
+        value["player_y"] = reading["player_y"]
+        value["distance_approach_diff"] = 0
+        return value
+
+    monkeypatch.setattr(module, "screenshot_features", lambda *_args: features())
+    state_path = tmp_path / "state.json"
+    module.decide({"ts": 1000.0, "screenshot": "unused.png"}, state_path=state_path)
+
+    reading["toilet_x"] = module.STAGE2_TOILET_ENEMY_ASCEND_WAIT_X - 1.0
+    reading["player_y"] = 104.0
+    actions, state = module.decide({"ts": 1000.3, "screenshot": "unused.png"}, state_path=state_path)
+    assert state["stage2_jump_descending"] is True
+    assert state.get("stage2_cancel_sent") is not True
+    assert any("space" in action.get("keys", []) for action in actions)
+
+    reading["toilet_x"] = module.STAGE2_TOILET_ENEMY_DESCEND_WAIT_X
+    reading["player_y"] = 108.0
+    actions, state = module.decide({"ts": 1000.6, "screenshot": "unused.png"}, state_path=state_path)
+    assert state["stage2_cancel_sent"] is True
+    assert not any("space" in action.get("keys", []) for action in actions)
+
+
+def test_stage2_finish_enemy_already_behind_does_not_delay_cancel(tmp_path, monkeypatch):
+    module = load_brain_module()
+
+    def features():
+        value = stage2_finish_features(module, 249.0)
+        value["stage2_red_enemy_x"] = -40.0
+        return value
+
+    monkeypatch.setattr(module, "screenshot_features", lambda *_args: features())
+    actions, state = module.decide({"ts": 1000.0, "screenshot": "unused.png"}, state_path=tmp_path / "state.json")
+    assert state["stage2_cancel_sent"] is True
+    assert not any("space" in action.get("keys", []) for action in actions)
+
+
 def test_stage2_finish_probe_loss_has_bounded_fallback(tmp_path, monkeypatch):
     module = load_brain_module()
     monkeypatch.setattr(
