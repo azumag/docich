@@ -506,16 +506,46 @@ def test_stage1_enemy_probes_read_stage1_sprite_positions(tmp_path):
     man_x, man_y = 50.0, 40.0
     left = canvas_left + 2 * int(man_x + 2)
     top = canvas_top + 2 * int(man_y + 5)
-    draw.rectangle((left, top, left + 9, top + 9), fill=(255, 190, 125))
+    draw.rectangle((left, top, left + 73, top + 9), fill=(255, 190, 125))
     car_x, car_y = 80.0, 70.0
     left = canvas_left + 2 * int(car_x)
     top = canvas_top + 2 * int(car_y + 7)
-    draw.rectangle((left, top, left + 9, top + 9), fill=(0, 64, 64))
+    draw.rectangle((left, top, left + 79, top + 9), fill=(0, 64, 64))
     image.save(shot)
 
     features = module.screenshot_features(str(shot), None)
     assert features["stage1_man_x"] == pytest.approx(man_x, abs=1.0)
     assert features["stage1_car_x"] == pytest.approx(car_x, abs=1.0)
+
+
+def test_stage1_enemy_probes_keep_foremost_enemy_when_rear_enemy_remains(tmp_path):
+    module = load_brain_module()
+    shot = stage2_image(tmp_path / "stage1-front-rear-enemies.png")
+    pytest.importorskip("PIL.Image")
+    from PIL import Image, ImageDraw
+
+    image = Image.open(shot).convert("RGB")
+    draw = ImageDraw.Draw(image)
+    canvas_left = 320
+    canvas_top = 30
+
+    # Rear and front sprites of the same type share one exact-color mask.
+    # The finish gate must keep the foremost sprite instead of collapsing the
+    # mask to the passed rear sprite's left edge.  Rectangles cover the same
+    # internal x span as the source sprite fill (man: x=2..38, car: x=0..39).
+    for man_x in (50.0, 255.0):
+        left = canvas_left + 2 * int(man_x + 2)
+        top = canvas_top + 2 * int(40.0 + 5)
+        draw.rectangle((left, top, left + 73, top + 9), fill=(255, 190, 125))
+    for car_x in (40.0, 245.0):
+        left = canvas_left + 2 * int(car_x)
+        top = canvas_top + 2 * int(70.0 + 7)
+        draw.rectangle((left, top, left + 79, top + 9), fill=(0, 64, 64))
+    image.save(shot)
+
+    features = module.screenshot_features(str(shot), None)
+    assert features["stage1_man_x"] == pytest.approx(255.0, abs=1.0)
+    assert features["stage1_car_x"] == pytest.approx(245.0, abs=1.0)
 
 
 def test_stage2_enemy_probes_read_bottom_lane_sprite_positions(tmp_path):

@@ -910,15 +910,23 @@ def screenshot_features(path: str | None, meta: dict | None = None) -> dict:
         )
         stage1_man_x = None
         if stage1_man_count >= STAGE1_MAN_MIN and stage1_man_bounds is not None:
-            # man1/2 skin starts one or two internal pixels right of the
-            # sprite origin.  The small conservative inset is enough for the
-            # finish gate; exact lane control is not needed here.
-            stage1_man_x = (stage1_man_bounds[0] - canvas_left) / 2.0 - probe_x_shift - 2.0
+            # The finish gate needs the foremost residual enemy, while stage-1
+            # sprites walk right-to-left.  A whole-color left edge therefore
+            # belongs to a passed rear enemy whenever two instances are on
+            # screen and can falsely prove the playfield clear.  Use the
+            # rightmost exact-color evidence instead.  In the source sprites
+            # the skin fill reaches internal x=38 (man1; man2 ends at x=37),
+            # so convert that edge back to the sprite origin.  Overlapping
+            # enemies remain conservative because the foremost exact pixel is
+            # still part of the leading cluster.
+            stage1_man_x = (stage1_man_bounds[2] - canvas_left) / 2.0 - probe_x_shift - 38.0
         stage1_car_x = None
         if stage1_car_count >= STAGE1_CAR_MIN and stage1_car_bounds is not None:
-            # car.png's dark-cyan fill reaches its left edge, so the leftmost
-            # exact pixel maps directly back to the sprite x coordinate.
-            stage1_car_x = (stage1_car_bounds[0] - canvas_left) / 2.0 - probe_x_shift
+            # car.png's dark-cyan fill reaches internal x=39.  As above, the
+            # right edge is the foremost-enemy evidence required by the finish
+            # gate; using the left edge lets a passed rear car hide an enemy
+            # still ahead of the runner.
+            stage1_car_x = (stage1_car_bounds[2] - canvas_left) / 2.0 - probe_x_shift - 39.0
         red_enemy_components = _red_sprite_components(
             data, width, height, wide_enemy_box,
         )
