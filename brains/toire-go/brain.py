@@ -120,6 +120,13 @@ STAGE2_NORMAL_X = 10
 # migration right starts only after the bottom lane and jump chain are ready.
 LANE_INIT_X = 10
 DISTANCE_FINISH_HAMMING_MAX = 72
+# Legacy bitmap digits 3 and 5 are exactly 72 pixels apart.  A threshold-only
+# winner can therefore flip to the wrong countdown digit after even one noisy
+# red/background pixel.  Requiring a winner margin keeps exact digits usable
+# while treating near-ties as unknown digits; an unknown digit is safer because
+# the bounded probe-loss fallback only preserves prior movement, whereas a
+# false digit 3 irreversibly closes the enemy-crossing window for the attempt.
+STAGE2_APPROACH_DIGIT_MIN_MARGIN = 16
 # One red digit can be a transient partial-font misread.  Two consecutive
 # 250ms observations still leave most of the short 500cm warning window for
 # pre-climb while preventing a single noisy frame from switching the held
@@ -724,6 +731,16 @@ def _black_digit_hamming(data: bytes, width: int, height: int, left: int, top: i
     return diff
 
 
+def _select_approach_digit(approach_diffs) -> tuple[int | None, int]:
+    """Return the winning countdown digit only when the bitmap vote is clear."""
+    ranked = sorted(approach_diffs, key=lambda item: item[1])
+    digit, best = ranked[0]
+    runner_up = ranked[1][1]
+    if best > DISTANCE_FINISH_HAMMING_MAX or runner_up - best < STAGE2_APPROACH_DIGIT_MIN_MARGIN:
+        return None, best
+    return digit, best
+
+
 def _digit_hamming_at_hud_positions(
     data: bytes,
     width: int,
@@ -1126,9 +1143,7 @@ def screenshot_features(path: str | None, meta: dict | None = None) -> dict:
         # exact finish latch below.  The winning 5/4/3 digit is still exposed:
         # 5/4 are early enough for bounded enemy-crossing movement, while 3 is
         # already the return-to-x10 window before moving-toilet activation.
-        approach_digit, distance_approach_diff = min(approach_diffs, key=lambda item: item[1])
-        if distance_approach_diff > DISTANCE_FINISH_HAMMING_MAX:
-            approach_digit = None
+        approach_digit, distance_approach_diff = _select_approach_digit(approach_diffs)
         restart_digit_diff = _digit_hamming_at_hud_positions(
             data, width, height, canvas_left, canvas_top, digit_x_shift,
             DIGIT6_ROWS, CJK_DIGIT6_ROWS, _black_digit_hamming,

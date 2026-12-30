@@ -880,6 +880,21 @@ def test_stage2_single_approach_digit_flash_does_not_switch_vertical_stream(tmp_
     assert not any(action.get("keys") == list(module.UP_KEYS) for action in actions)
 
 
+
+def test_stage2_approach_digit_requires_margin_over_runner_up():
+    module = load_brain_module()
+    assert module._select_approach_digit([
+        (5, 60), (4, 200), (3, 75)
+    ]) == (None, 60)
+    assert module._select_approach_digit([
+        (5, 60), (4, 200), (3, 76)
+    ]) == (5, 60)
+    legacy_3_vs_5 = sum(
+        bin(left ^ right).count("1")
+        for left, right in zip(module.DIGIT3_ROWS, module.DIGIT5_ROWS)
+    )
+    assert legacy_3_vs_5 == module.DISTANCE_FINISH_HAMMING_MAX
+
 def test_red_approach_digit_bitmaps_are_separated_from_finish_digits(tmp_path):
     pytest.importorskip("PIL.Image")
     from PIL import Image
