@@ -2796,3 +2796,16 @@ v2510 のreviewで、実装が `wall` / `clash` を区別しない通算の `egg
   リューキーシへ未解決カウントが残らず、次の開封が1回目として扱われること、通常メニュー由来の
   replan が召喚履歴を動かさないこと、選択成功と exhaustion 記録が同じ観測で矛盾しないことを確認する。
 - v2514 本番で同じreplan経路の後に `summon_card_open_exhausted` が出ないことは未確認。
+
+## v2515: 開封カウントが無いreplanでは exhaustion を起票しない
+
+v2514 のレビュー follow-up。実際の開封カウントを1件も移せなかった replan（例: hot-loadや状態修復で
+差替元の active count が欠けている）では、差替先が既に上限でも新しい `summon_card_open_exhausted` を
+起票しない。移動があった場合だけ、選択へ進めない観測で従来どおり上限診断を記録する。
+
+- `_move_summon_card_open_count` は1件移せたかを返し、replan 側は移せた時だけ exhaustion 候補を保持する。
+- 通常キット selector の診断 trace は、判明守備将軍が文字列で返る通常経路でも `enemy` へ名前を残す。
+- 回帰テストでは、source count を欠いた replan が target 側へ重複 exhaustion を起票しないこと、
+  known-defender fallback が chart mode の attack/captured guard・move guard・fixed/reserve を守ること、
+  selector trace へ敵名が残ることを確認する。
+- v2515 本番での挙動は未確認。通常経路では source count の欠落自体が起きない想定で、防御的ガードである。
