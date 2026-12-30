@@ -92,14 +92,22 @@ def parse(text: str) -> dict | None:
         return None
     bombs: list[tuple[int, int]] = []
     invader_cols: set[int] = set()
+    bunker_cols: set[int] = set()
     # 自機より上だけを見る (自機行・ステータス行の `:` や `/-\` は対象外)。
     for y, line in enumerate(lines[: player[1]]):
         for x, ch in enumerate(line):
             if ch == BOMB:
                 bombs.append((x, y))
+            elif ch == "#":
+                bunker_cols.add(x)
             elif ch in INVADER_CHARS:
                 invader_cols.add(x)
-    return {"player": player, "bombs": bombs, "invader_cols": invader_cols}
+    return {
+        "player": player,
+        "bombs": bombs,
+        "invader_cols": invader_cols,
+        "bunker_cols": bunker_cols,
+    }
 
 
 def decide(text: str, weights: dict) -> list[str]:
@@ -126,10 +134,16 @@ def decide(text: str, weights: dict) -> list[str]:
         right = sum(1 for bx, _ in threats if bx > px)
         move = "Right" if left >= right else "Left"
     else:
-        # 寄せ: 最も近い invader 列へ。
+        # 寄せ: 最も近い invader 列へ。ただし自機弾は1発ずつで、バリアの `#`
+        # に当たると敵へ届く前に消える。画面上の発射レートが制限されている
+        # ため、残っているバリアを撃ち抜くより、既に開いている射線を優先する。
+        # 全列が塞がれている場合だけ従来どおり最近接列を選び、バリア削りを
+        # 兼ねて射撃を継続する。
         cols = parsed["invader_cols"]
         if cols:
-            target = min(cols, key=lambda c: (abs(c - px), c))
+            open_cols = cols - parsed["bunker_cols"]
+            pool = open_cols or cols
+            target = min(pool, key=lambda c: (abs(c - px), c))
             if target < px - 1:
                 move = "Left"
             elif target > px + 1:
