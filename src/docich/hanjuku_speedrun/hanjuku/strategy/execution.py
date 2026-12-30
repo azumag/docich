@@ -113,8 +113,10 @@ def confirm_departure_order(order, mem, general, source, cards, *, evidence='pan
 
 def execution_order(mem, step):
     """Resolve an in-flight attempt first, then its independently saved sortie."""
-    context = (_plan_region(mem).get('order_context') or {}).get(step) or {}
-    attempt = _flow(mem).get('sortie_attempt') or {}
+    context_row = (_plan_region(mem).get('order_context') or {}).get(step)
+    context = context_row if isinstance(context_row, dict) else {}
+    attempt_row = _flow(mem).get('sortie_attempt')
+    attempt = attempt_row if isinstance(attempt_row, dict) else {}
     confirmed = context.get('departure_order')
     if (attempt.get('step') == step and not attempt.get('interrupted')
             and _valid_departure(confirmed, mem)
@@ -122,7 +124,8 @@ def execution_order(mem, step):
             and attempt.get('confirmation_tick') == confirmed['departure_binding']['confirm_tick']):
         return {**deepcopy(confirmed), '_execution_bound': True}
     snapshot = (_world(mem).get('launched_orders') or {}).get(step)
-    sortie = _sorties(mem).get(step) or {}
+    sortie_row = _sorties(mem).get(step)
+    sortie = sortie_row if isinstance(sortie_row, dict) else {}
     if ((_plan_region(mem).get('orders') or {}).get(step) in ('launched', 'launched_unconfirmed')
             and _valid_departure(snapshot, mem)
             and type(sortie.get('confirmation_tick')) is int
@@ -149,6 +152,33 @@ def departure_binding_unverified(order):
     """Explicit departure evidence measured-kit readers must reject."""
     return (isinstance(order, dict) and 'departure_binding' in order
             and not departure_binding_verified(order.get('departure_binding')))
+
+
+_UNRESOLVED_EXECUTION_ORDER = object()
+
+
+def execution_cards_unverified(mem, step, order=_UNRESOLVED_EXECUTION_ORDER):
+    """Whether this execution's planned card rows must stay unusable.
+
+    The pre-launch confirmation context is checked directly as well as the
+    resolved execution: a restored/interrupted state can lose the live picker
+    attempt while its blind ``departure_order`` is still the only evidence that
+    this step is already owned.
+    """
+    if not step:
+        return False
+    context_row = (_plan_region(mem).get('order_context') or {}).get(step)
+    if context_row is not None and not isinstance(context_row, dict):
+        return True
+    context = context_row or {}
+    confirmed = context.get('departure_order')
+    if confirmed is not None:
+        if not isinstance(confirmed, dict) or departure_binding_unverified(confirmed):
+            return True
+    if order is _UNRESOLVED_EXECUTION_ORDER:
+        order = execution_order(mem, step)
+    return (departure_binding_unverified(order)
+            or (order is None and execution_claimed(mem, step)))
 
 
 def verified_bound_fields(order, mem):
@@ -191,15 +221,18 @@ def execution_claimed(mem, step):
     ``_sortie_in_flight``'s, which already stops treating the same record as a
     live launch.
     """
-    attempt = _flow(mem).get('sortie_attempt') or {}
-    snapshot = (_world(mem).get('launched_orders') or {}).get(step) or {}
+    attempt_row = _flow(mem).get('sortie_attempt')
+    attempt = attempt_row if isinstance(attempt_row, dict) else {}
+    snapshot_row = (_world(mem).get('launched_orders') or {}).get(step)
+    snapshot = snapshot_row if isinstance(snapshot_row, dict) else {}
+    snapshot_corrupt = snapshot_row is not None and not isinstance(snapshot_row, dict)
     confirm = attempt.get('confirmation_tick')
     fresh = (type(confirm) is not int
              or 0 <= int(mem.get('tick') or 0) - confirm <= _attempt_claim_ttl())
     return ((attempt.get('step') == step and 'confirmation_tick' in attempt
              and not attempt.get('interrupted') and fresh)
             or ((_plan_region(mem).get('orders') or {}).get(step) in ('launched', 'launched_unconfirmed')
-                and 'departure_binding' in snapshot))
+                and (snapshot_corrupt or 'departure_binding' in snapshot)))
 
 
 def _attempt_claim_ttl() -> int:

@@ -35,7 +35,7 @@ from docich.hanjuku_speedrun.hanjuku.strategy.campaign import _castle_label, obs
 from docich.hanjuku_speedrun.hanjuku.strategy import final_boss as final_boss_forms
 from docich.hanjuku_speedrun.hanjuku.strategy.kit import _is_boss_order
 from docich.hanjuku_speedrun.hanjuku.strategy.bargains import held, note_cards_returned
-from docich.hanjuku_speedrun.hanjuku.strategy.execution import bound_fields, departure_binding_unverified, departure_binding_verified
+from docich.hanjuku_speedrun.hanjuku.strategy.execution import bound_fields, departure_binding_unverified, departure_binding_verified, execution_cards_unverified as _execution_cards_unverified
 from docich.hanjuku_speedrun.hanjuku.strategy.orders import LONG_MARCH_TICKS, SITE_LATE_ENTRY_TICKS, _bind_sortie, clear_sortie_launch_priority, drop_retired_step_context, _garrison_move, _match_sortie, _match_sortie_record, _order_for_step, _tactics
 
 
@@ -43,6 +43,24 @@ def _verified_panel_bound_fields(order, mem):
     """Measured binding rows, keeping this module's monkeypatchable binding seam."""
     bound = bound_fields(order, mem)
     return bound if departure_binding_verified(bound) else None
+
+
+def _card_override_for_execution(mem, step, order):
+    """The live override rows only while no blind/corrupt execution owns them."""
+    if _execution_cards_unverified(mem, step, order):
+        return []
+    return list((_plan_region(mem).get('card_override') or {}).get(step) or ())
+
+
+def _retry_override_tactics(mem, cur, enemy):
+    """Opening tactics owned by a verified retry override, never by a blind plan."""
+    step = cur.get('step')
+    if (mem.get('rare_card_kit') or {}).get(step) is not None:
+        return []
+    order = _order_for_step(mem, step)
+    return [{'enemy': enemy, 'card': card, 'open': True, 'step': step,
+             'note': '再攻撃の開幕切り札(チャート逸脱)'}
+            for card in _card_override_for_execution(mem, step, order)]
 
 
 def _remember_boss_entry(mem, general, castle, step):
@@ -1394,6 +1412,8 @@ def _resolve_opening_kit(mem, cur):
     step = cur.get('step')
     ledger_step = step
     order = _order_for_step(mem, step)
+    if _execution_cards_unverified(mem, step, order):
+        return None
     bound = _verified_panel_bound_fields(order, mem)
     if not bound or bound['general'] != cur.get('ally'):
         # A chapter-9 cursor-picked sortie names nobody in the plan ("—"), and
@@ -1404,8 +1424,7 @@ def _resolve_opening_kit(mem, cur):
         # never used cards or eggs).
         snapshot = order if isinstance(order, dict) else {}
         if (snapshot.get('corridor') is True and snapshot.get('general') == cur.get('ally')
-                and (snapshot.get('departure_binding') is None
-                     or departure_binding_verified(snapshot.get('departure_binding')))
+                and not departure_binding_unverified(snapshot)
                 and isinstance(snapshot.get('cards'), list) and snapshot['cards']):
             # The launched snapshot carries the measured actor and carried kit.
             bound = {'general': snapshot['general'], 'cards': list(snapshot['cards'])}
@@ -1415,6 +1434,7 @@ def _resolve_opening_kit(mem, cur):
             observed = context.get('observed_metric')
             cards = observed.get('cards') if isinstance(observed, dict) else None
             if (snapshot.get('corridor') is True and isinstance(cards, list) and cards
+                    and not departure_binding_unverified(snapshot)
                     and context.get('actual_general') == cur.get('ally')):
                 bound = {'general': context['actual_general'], 'cards': list(cards)}
                 ledger_step = snapshot.get('step') or ledger_step
@@ -1434,8 +1454,7 @@ def _resolve_opening_kit(mem, cur):
                 snapshot_step, chosen = _launched_carried_snapshot(mem, ally)
                 if (isinstance(chosen, dict) and isinstance(chosen.get('cards'), list)
                         and chosen['cards']
-                        and (chosen.get('departure_binding') is None
-                             or departure_binding_verified(chosen.get('departure_binding')))):
+                        and not departure_binding_unverified(chosen)):
                     ledger_step = snapshot_step or ledger_step
                     bound = {'general': ally, 'cards': list(chosen['cards'])}
     if not bound:
@@ -1599,8 +1618,7 @@ def _planned_battle_cards(mem, cur, enemy):
                and not (t.get('boss_only')
                         and not _boss_tactics_allowed(mem, cur))]
     order = _order_for_step(mem, cur.get('step'))
-    if not departure_binding_unverified(order):
-        planned += list((_plan_region(mem).get('card_override') or {}).get(cur.get('step')) or ())
+    planned += _card_override_for_execution(mem, cur.get('step'), order)
     bound = _verified_panel_bound_fields(order, mem)
     if (isinstance(bound, dict) and isinstance(bound.get('cards'), list)
             and bound.get('general') in (None, cur.get('ally'))):
@@ -2878,10 +2896,7 @@ def battle_step(screen: Screen, mem):
                                  'effect_confirmation': 'unclassified'},
                 reason='クースカン選択後の敵HP低下と健全な白兵優位を実測したため、保持予算内でA連打して追撃')
         return _power_mash(mem, cur)
-    extra = [{'enemy': b.enemy, 'card': card, 'open': True, 'step': cur.get('step'),
-              'note': '再攻撃の開幕切り札(チャート逸脱)'}
-             for card in ([] if (mem.get('rare_card_kit') or {}).get(cur.get('step')) is not None
-                          else _plan_region(mem).get('card_override', {}).get(cur.get('step')) or [])]
+    extra = _retry_override_tactics(mem, cur, b.enemy)
     # 元の並びはtactic ID用に保ち、実行順は成立する開幕卵落→
     # 再攻撃extra→チャート/強敵札（2026-11-06オーナー指定）。
     egg_plan = _egg_plan(mem, cur)
@@ -3815,9 +3830,15 @@ def _launched_kit_cards(mem, step):
     if not step:
         return None
     snapshot = (_world(mem).get('launched_orders') or {}).get(step)
-    if (isinstance(snapshot, dict) and isinstance(snapshot.get('cards'), list)
-            and not departure_binding_unverified(snapshot)):
-        return snapshot['cards']
+    if snapshot is not None and not isinstance(snapshot, dict):
+        return None
+    if isinstance(snapshot, dict):
+        if departure_binding_unverified(snapshot):
+            return None
+        if isinstance(snapshot.get('cards'), list):
+            return snapshot['cards']
+        if 'cards' in snapshot:
+            return None
     sortie = _sorties(mem).get(step)
     if not isinstance(sortie, dict) or departure_binding_unverified(sortie):
         return None
@@ -3969,6 +3990,10 @@ def _leftover_cards(mem, cur):
     """
     if not isinstance(cur, dict) or cur.get('cards_used') or cur.get('cards_empty_observed'):
         return []
+    step = cur.get('step')
+    order = _order_for_step(mem, step)
+    if _execution_cards_unverified(mem, step, order):
+        return []
     from docich.hanjuku_speedrun.hanjuku.flows.battle_menus import _remaining_carried_cards
     left = list(dict.fromkeys(_remaining_carried_cards(mem, cur)))[:6]
     if left:
@@ -3976,21 +4001,14 @@ def _leftover_cards(mem, cur):
     launched = _launched_leftover_cards(mem, cur)
     if launched is not None:
         return launched[:6]
-    # owner 2026-11-26 (クランベリー): 出撃確定の binding が読めない戦闘は
-    # 確定キットが無いため上の経路が空になる。計画札（_deploy_cards）を
-    # 代替の実測元として使い、未選択・未使用の札だけを残す。
-    order = _plan_region(mem).get('active')
-    order = order if isinstance(order, dict) else None
-    if order is None:
-        chart_plan = _plan_region(mem).get('chart_plan') or {}
-        for row in chart_plan.get('orders') or ():
-            if isinstance(row, dict) and row.get('step') == cur.get('step'):
-                order = row
-                break
+    # owner 2026-11-26 (クランベリー): 未バインドのレガシー発進では、
+    # 計画札（_deploy_cards）だけが残り札の手がかりになる。実行claimのある
+    # blind/corrupt 注文は上で fail-closed にし、ここでは検証済みか
+    # バインドを持たない注文だけを見る。
     if not isinstance(order, dict):
         return []
-    launch = (_world(mem).get('launched_orders') or {}).get(cur.get('step'))
-    sortie = _sorties(mem).get(cur.get('step'))
+    launch = (_world(mem).get('launched_orders') or {}).get(step)
+    sortie = _sorties(mem).get(step)
     if (departure_binding_unverified(order) or departure_binding_unverified(launch)
             or departure_binding_unverified(sortie)):
         return []
