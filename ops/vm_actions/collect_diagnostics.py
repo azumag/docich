@@ -49,6 +49,10 @@ Observed sources (all read-only):
     non-loopback sockets under /proc/net/tcp*: connection state counts,
     tx/rx queue bytes and retransmission totals/maxima only. Addresses,
     ports, inodes, PIDs, stream keys and channel names are never emitted.
+  - the daily stream noon-audit marker, projected to fixed decision/outcome/
+    phase-source enums plus bounded phase-error, tolerance and age numbers
+    only. The worker's detail sentence, Twitch session identifiers and local
+    stream start epochs are never emitted.
   - docich program/corner state under the production state_dir
     (game_switch.json, game-switch/requests/*.json, weather_corner.json, tsuitate_corner.json,
     yoso_corner.json, doushi_corner.json, lawsim_corner.json, retro_corner.json,
@@ -289,6 +293,9 @@ _HARD_DROP_ORDER = ("corners", "ai", "workers", "nethack_history",
 # ``retro_scores`` / ``rotation_evidence`` are likewise compact fixed-game
 # command-brain improvement evidence; the full copies inside ``corners`` can be
 # stubbed exactly when the daily strategy-improvement rotation needs them.
+# ``stream_noon_audit`` is the tiny fixed enum/numeric proof of the daily
+# stream phase decision; dropping it would make the next noon unverifiable
+# exactly when other evidence is shed.
 _HARD_KEEP = ("meta", "prediction", "lawsim", "severity_triggers",
               "worker_severity_summary", "ab_rejection_streak", "improvement",
               "ab_experiment", "soren_deadline_audit", "soren_landing_residuals",
@@ -296,7 +303,7 @@ _HARD_KEEP = ("meta", "prediction", "lawsim", "severity_triggers",
               "twitch_oauth", "kick_oauth", "tracked_drift",
               "direct_overlay_implementation",
               "direct_overlay_runtime_implementation", "stream_title_day",
-              "retro_scores", "rotation_evidence")
+              "retro_scores", "rotation_evidence", "stream_noon_audit")
 # Fixed tokens that let a reduced ``hanjuku_tactical`` section still say why
 # its detail is missing (live status otherwise collapses every cause into
 # ``output_omitted``: g1163 2026-11-14 13:38 could not tell a stopped game
@@ -16040,6 +16047,106 @@ def _normalize_encoder(kind, data):
     return normalized
 
 
+
+STREAM_NOON_AUDIT_DECISIONS = frozenset({
+    "skipped_bad_owner", "skipped_paused", "skipped_not_running",
+    "skipped_bad_status", "no_action", "restart_required",
+})
+STREAM_NOON_AUDIT_OUTCOMES = frozenset({
+    "restarted", "restart_failed", "restart_session_merged",
+})
+STREAM_NOON_AUDIT_PHASE_SOURCES = frozenset({"twitch", "local"})
+
+
+def _stream_noon_audit_number(value, minimum, maximum):
+    """Accept the worker's numeric JSON or decimal-string form within bounds."""
+    if isinstance(value, bool):
+        return None
+    if type(value) is int:
+        number = value
+    elif isinstance(value, str) and re.fullmatch(r"-?[0-9]{1,10}", value):
+        number = int(value)
+    else:
+        return None
+    return number if minimum <= number <= maximum else None
+
+
+def _collect_stream_noon_audit(soren, now):
+    """Project the daily noon-audit marker without exposing stream identifiers.
+
+    The private marker contains Twitch session ids and local start epochs so
+    the worker can prove rotation.  Diagnostics keeps only the decision and
+    outcome enums, the phase source enum, numeric phase error/tolerance, and
+    marker age.  ``detail`` and every session/start field are deliberately not
+    read out.
+    """
+    result = {
+        "schema_version": 1,
+        "present": False,
+        "readable": False,
+        "decision": "unknown",
+        "outcome": None,
+        "phase_source": "unknown",
+        "decided_at": None,
+        "age_sec": None,
+        "decided_at_future": None,
+        "offset_diff_sec": None,
+        "tolerance_sec": None,
+    }
+    jst_day = (int(now) + 32400) // 86400
+    path = Path(soren) / "tmp" / "state" / "stream_noon_audit" / f"{jst_day}.json"
+    present, readable, data = _load_state_file(path, limit=4096)
+    result["present"] = present
+    result["readable"] = readable
+    if not readable:
+        return result
+
+    decision = data.get("decision")
+    if decision in STREAM_NOON_AUDIT_DECISIONS:
+        result["decision"] = decision
+    outcome = data.get("outcome")
+    if outcome in STREAM_NOON_AUDIT_OUTCOMES:
+        result["outcome"] = outcome
+    elif outcome is not None:
+        result["outcome"] = "unknown"
+    phase_source = data.get("phase_source")
+    if phase_source in STREAM_NOON_AUDIT_PHASE_SOURCES:
+        result["phase_source"] = phase_source
+
+    decided_at = _stream_noon_audit_number(data.get("decided_at"), 1, 2 ** 40)
+    if decided_at is not None:
+        result["decided_at"] = decided_at
+        result["decided_at_future"] = decided_at > now
+        if decided_at <= now:
+            result["age_sec"] = min(int(now - decided_at), 2 ** 31 - 1)
+    result["offset_diff_sec"] = _stream_noon_audit_number(
+        data.get("offset_diff"), -43200, 43200)
+    result["tolerance_sec"] = _stream_noon_audit_number(
+        data.get("tolerance_sec"), 1, 86400)
+    if result["offset_diff_sec"] is None or result["tolerance_sec"] is None:
+        # Markers written by the already-deployed worker carry the same two
+        # numbers only inside its fixed detail sentence.  Parse just those
+        # numeric fields; the sentence itself and every session/start field
+        # still never enter diagnostics.  This avoids restarting unrelated
+        # resident poll workers merely to add structured keys.
+        detail = data.get("detail")
+        if isinstance(detail, str) and len(detail) <= 200:
+            match = re.match(
+                r"phase=(?:twitch|local) offset_diff=(-?[0-9]{1,5})s "
+                r"(?:(?:tolerance=([0-9]{1,5})s\s)|(?:> tolerance=([0-9]{1,5})s))",
+                detail,
+            )
+            if match is not None:
+                tolerance_text = match.group(2) or match.group(3)
+                if result["offset_diff_sec"] is None:
+                    result["offset_diff_sec"] = _stream_noon_audit_number(
+                        match.group(1), -43200, 43200)
+                if result["tolerance_sec"] is None:
+                    result["tolerance_sec"] = _stream_noon_audit_number(
+                        tolerance_text, 1, 86400)
+    return result
+
+
 def _collect_encoder(state_dir, soren, now):
     """Read-only encoder heartbeat from the two existing producer paths.
 
@@ -26411,6 +26518,7 @@ def main(argv):
         "pulse_sink_inputs": _collect_pulse_sink_inputs(),
         "pulse_source_outputs": _collect_pulse_source_outputs(),
         "encoder": _collect_encoder(_program_state_dir(), soren, now),
+        "stream_noon_audit": _collect_stream_noon_audit(soren, now),
         "relay_egress": _collect_relay_egress(),
         "corner_bgm": corner_bgm,
         "resolver_daemon": _collect_resolver_daemon(),

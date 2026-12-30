@@ -193,6 +193,12 @@ class AssessTests(unittest.TestCase):
                          frozenset(collector.HOST_METRICS_RESULT_ENUMS) | {"unknown"})
         self.assertEqual(health.HOST_METRICS_JOURNAL_SIGNATURES,
                          frozenset(collector.HOST_METRICS_JOURNAL_SIGNATURES))
+        self.assertEqual(health.STREAM_NOON_AUDIT_DECISIONS,
+                         collector.STREAM_NOON_AUDIT_DECISIONS)
+        self.assertEqual(health.STREAM_NOON_AUDIT_OUTCOMES,
+                         collector.STREAM_NOON_AUDIT_OUTCOMES)
+        self.assertEqual(health.STREAM_NOON_AUDIT_PHASE_SOURCES,
+                         collector.STREAM_NOON_AUDIT_PHASE_SOURCES)
 
     def test_healthy_snapshot_has_no_alerts(self):
         assessment = health.assess(base_document())
@@ -380,6 +386,40 @@ class AssessTests(unittest.TestCase):
         self.assertNotIn("deadline_incident", snapshot)
         self.assertIn("render=invalid_or_oversize", snapshot["deadline_audit_status"])
         self.assertNotIn("SECRET text", json.dumps(snapshot))
+
+    def test_snapshot_projects_stream_noon_audit_without_private_detail(self):
+        document = base_document()
+        document["diagnostics"]["stream_noon_audit"] = {
+            "present": True,
+            "decision": "no_action",
+            "outcome": None,
+            "phase_source": "twitch",
+            "offset_diff_sec": -42,
+            "age_sec": 300,
+            "tolerance_sec": 600,
+            "detail": "PRIVATE detail",
+            "session_before": "PRIVATE-SESSION",
+        }
+        snapshot = health.assess(document)["snapshot"]
+        self.assertEqual(snapshot["stream_noon_audit_present"], "yes")
+        self.assertEqual(snapshot["stream_noon_audit_decision"], "no_action")
+        self.assertEqual(snapshot["stream_noon_audit_outcome"], "none")
+        self.assertEqual(snapshot["stream_noon_audit_phase_source"], "twitch")
+        self.assertEqual(snapshot["stream_noon_audit_offset_diff_sec"], -42)
+        self.assertEqual(snapshot["stream_noon_audit_age_sec"], 300)
+        self.assertEqual(snapshot["stream_noon_audit_tolerance_sec"], 600)
+        self.assertNotIn("PRIVATE", json.dumps(snapshot))
+
+        document["diagnostics"]["stream_noon_audit"].update(
+            decision="PRIVATE", outcome="PRIVATE", phase_source="PRIVATE",
+            offset_diff_sec=-99999, age_sec=999999, tolerance_sec=0)
+        snapshot = health.assess(document)["snapshot"]
+        self.assertEqual(snapshot["stream_noon_audit_decision"], "unknown")
+        self.assertEqual(snapshot["stream_noon_audit_outcome"], "unknown")
+        self.assertEqual(snapshot["stream_noon_audit_phase_source"], "unknown")
+        self.assertEqual(snapshot["stream_noon_audit_offset_diff_sec"], -99999)
+        self.assertEqual(snapshot["stream_noon_audit_age_sec"], -1)
+        self.assertEqual(snapshot["stream_noon_audit_tolerance_sec"], -1)
 
     def test_snapshot_projects_soren_and_encoder_health_without_private_detail(self):
         document = base_document(states={
