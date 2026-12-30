@@ -2292,11 +2292,22 @@ def test_issue8927_corner_rotation_pressure_compaction_preserves_monitor_rows():
 
     assert corners == original
     assert list(rotation['excluded']) == [f'corner-{index:02d}' for index in range(8)]
-    assert rotation['excluded_omitted'] == 4
+    assert rotation['excluded_omitted'] == 5
     assert rotation['timetable_skips'] == skips[-4:]
     assert rotation['timetable_skips_omitted'] == 3
     assert module._compact_corner_rotation_pressure({'corner_rotation': rotation}) == {
         'corner_rotation': rotation}
+
+
+def test_rotation_pressure_compacts_invalid_only_excluded_ids():
+    module = load_collector()
+    excluded = {f'0-INVALID-{index}': 'manual-only' for index in range(9)}
+    corners = {'corner_rotation': {'present': True, 'excluded': excluded, 'status': 'waiting'}}
+
+    rotation = module._compact_corner_rotation_pressure(corners)['corner_rotation']
+
+    assert rotation['excluded'] == {}
+    assert rotation['excluded_omitted'] == 9
 
 
 def test_issue8927_severe_deadline_compaction_sheds_only_older_boards():
