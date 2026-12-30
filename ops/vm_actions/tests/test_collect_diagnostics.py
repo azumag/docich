@@ -356,6 +356,18 @@ def test_kenbun_eligibility_projection_reports_flag_and_pause_markers(tmp_path):
     assert output["corner_rotation"]["kenbun_production_flag"] is False
 
 
+def test_headroom_compaction_uses_zero_empty_defaults_in_kenbun_pause_shape():
+    module = load_collector()
+    compacted = module._compact_null_empty({
+        "kenbun_paused_topics": {
+            "configured": 10,
+            "paused_count": 0,
+            "paused": [],
+        },
+    })
+    assert compacted == {"kenbun_paused_topics": {"configured": 10, "paused_count": 0}}
+
+
 def test_rotation_last_result_projection_is_fixed_and_bounded(tmp_path):
     module = load_collector()
     (tmp_path / "corner_rotation.json").write_text(json.dumps({
