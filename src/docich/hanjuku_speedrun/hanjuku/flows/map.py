@@ -107,7 +107,8 @@ def observe_sortie_transition(screen, mem, previous_kind=None):
             # an attempt from stale order_context would re-enter normal cancel
             # suppression before the remaining resume slot can run.
             return
-        context = (_plan_region(mem).get('order_context') or {}).get(order['step']) or {}
+        raw_context = (_plan_region(mem).get('order_context') or {}).get(order['step'])
+        context = raw_context if isinstance(raw_context, dict) else {}
         if context.get('actual_general'):
             attempt = {'step': order['step'], 'target_seen': True}
             _flow(mem)['sortie_attempt'] = attempt
@@ -231,7 +232,8 @@ def observe_sortie_transition(screen, mem, previous_kind=None):
         # The picker closed without a recorded send, or into a screen that
         # is not the field: fall through to the unconfirmed-departure
         # record. The observed garrison fact stays.
-    context = (_plan_region(mem).get('order_context') or {}).get(step) or {}
+    raw_context = (_plan_region(mem).get('order_context') or {}).get(step)
+    context = raw_context if isinstance(raw_context, dict) else {}
     general = context.get('actual_general')
     if not general:
         return
@@ -4464,21 +4466,22 @@ def _commit_departure(mem, order, context, snapshot):
     (_flow(mem).get('launch_probe') or {}).pop(order['step'], None)
     chapter = mem.get('chapter') or 0
     castles = chart.castles(chapter)
+    raw_context = (_plan_region(mem).get('order_context') or {}).get(order['step'])
+    context = raw_context if isinstance(raw_context, dict) else {}
     _world(mem).setdefault('sorties', {})[order['step']] = {
         'general': general, 'source': snapshot['source'],
         'target': order['target'], 'status': SortieStatus.EN_ROUTE,
         'purpose': snapshot.get('purpose'),
         'aimed_cell': (list(castles[order['target']]) if order['target'] in castles else None),
         **_aimed_probe(mem, order['target'], order['step'], snapshot.get('aimed_probe_cell')),
-        'evidence': deepcopy({k: v for k, v in
-            ((_plan_region(mem).get('order_context') or {}).get(order['step']) or {}).items()
-            if k != 'departure_order'}),
+        'evidence': deepcopy({k: v for k, v in context.items()
+                              if k != 'departure_order'}),
         'tick': int(mem.get('tick') or 0),
         **({'departure_binding': deepcopy(snapshot['departure_binding'])}
            if 'departure_binding' in snapshot else {}),
         **({'confirmation_tick': snapshot['departure_binding']['confirm_tick']}
            if 'departure_binding' in snapshot else {})}
-    ((_plan_region(mem).get('order_context') or {}).get(order['step']) or {}).pop('departure_order', None)
+    context.pop('departure_order', None)
     if (WORLD_MAP_OFFSET.get(chapter) and order['target'] in castles
             and snapshot['source'] in castles):
         # A sent A plus a closed picker is still not proof the unit left.

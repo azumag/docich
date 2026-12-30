@@ -309,6 +309,8 @@ def _measured_boss_kit(mem, general, castle=None):
             binding = snap.get('departure_binding')
             tick = None
             if 'departure_binding' in snap:
+                if snap.get('step') != step:
+                    continue
                 if not _valid_departure(snap, mem):
                     continue  # fail-closed: バインド付き候補は検証を通るものだけ
                 if not departure_binding_verified(binding):
@@ -380,37 +382,62 @@ def _measured_boss_kit(mem, general, castle=None):
         binding = row.get('departure_binding')
         if not isinstance(binding, dict):
             return False
+        if 'step' in row and row.get('step') != step:
+            return False
+        if (type(row.get('confirmation_tick')) is not int
+                or row.get('confirmation_tick') != binding.get('confirm_tick')):
+            return False
+        if ('confirm_tick' in row
+                and (type(row.get('confirm_tick')) is not int
+                     or row.get('confirm_tick') != binding.get('confirm_tick'))):
+            return False
         candidate = dict(row)
         candidate.update(step=step, general=binding.get('general'),
                          source=binding.get('source'), cards=binding.get('cards'))
         return (_valid_departure(candidate, mem)
+                and row.get('general') == general
                 and row.get('general') == binding.get('general')
                 and row.get('source') == binding.get('source')
-                and ('cards' not in row or row.get('cards') == binding.get('cards')))
+                and ('cards' not in row
+                     or (isinstance(row.get('cards'), (list, tuple))
+                         and all(isinstance(card, str) for card in row['cards'])
+                         and sorted(row['cards']) == sorted(binding.get('cards') or []))))
 
     for step, row in pools:
         if not isinstance(row, dict) or not isinstance(step, str) or not step:
             continue
+        binding = row.get('departure_binding')
         binding_cards = None
         if 'departure_binding' in row:
             if not valid_bound_row(row, step):
                 continue  # fail-closed: corrupt bound rows are not measured kits
-            if not departure_binding_verified(row.get('departure_binding')):
+            if not departure_binding_verified(binding):
                 continue  # a blind approval is ownership evidence, not a measured kit
-            binding_cards = list(row['departure_binding'].get('cards') or [])
+            binding_cards = list(binding.get('cards') or [])
         evidence = row.get('evidence') if isinstance(row.get('evidence'), dict) else {}
         if evidence.get('actual_general') != general:
             continue
-        cards = None
-        for source in (row.get('cards'), evidence.get('cards'),
-                       (evidence.get('observed_metric') or {}).get('cards')
-                       if isinstance(evidence.get('observed_metric'), dict) else None):
-            if isinstance(source, (list, tuple)):
-                cards = source
+        metric = evidence.get('observed_metric') if isinstance(evidence.get('observed_metric'), dict) else {}
+        card_rows = []
+        invalid_cards = False
+        for present, source in (('cards' in row, row.get('cards')),
+                                ('cards' in evidence, evidence.get('cards')),
+                                ('cards' in metric, metric.get('cards'))):
+            if not present:
+                continue
+            if not isinstance(source, (list, tuple)):
+                invalid_cards = True
                 break
-        if cards is None:
+            card_rows.append(list(source))
+        if invalid_cards or not card_rows:
             continue
-        if binding_cards is not None and list(cards) != binding_cards:
+        if any(not all(isinstance(card, str) for card in cards) for cards in card_rows):
+            continue
+        cards = card_rows[0]
+        card_set = sorted(cards)
+        if any(sorted(row_cards) != card_set for row_cards in card_rows[1:]):
+            continue
+        if binding_cards is not None and card_set != sorted(binding_cards):
             continue
         target = row.get('target') or row.get('planned_target')
         # Fail-closed: a fallback sortie row counts only when its target is
@@ -419,7 +446,8 @@ def _measured_boss_kit(mem, general, castle=None):
             continue
         tick = None
         for value in (row.get('tick'), row.get('confirmation_tick'),
-                      row.get('confirm_tick')):
+                      row.get('confirm_tick'),
+                      (binding.get('confirm_tick') if isinstance(binding, dict) else None)):
             if type(value) is int:
                 tick = value
                 break
@@ -446,7 +474,7 @@ def _measured_boss_kit(mem, general, castle=None):
             return None, None
     unique = {}
     for row in rows:
-        key = (row['step'], tuple(c for c in row['cards'] if isinstance(c, str)))
+        key = (row['step'], tuple(sorted(row['cards'])))
         unique.setdefault(key, row)
     if len(unique) != 1:
         return None, None

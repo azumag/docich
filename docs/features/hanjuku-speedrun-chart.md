@@ -2977,3 +2977,31 @@ state に限られるが、docs の fail-closed 契約とずれていた。
   カード戦術・override・汚染済みleftoverを作らないこと、binding付きboss sortie
   fallbackが有効行を残しつつ blind/oracle/identity欠落/将軍不一致/札不一致を
   捨てることを確認する。v2525本番での効果は未確認。
+
+## v2526: confirmation scopeとboss sortie札順の evidence 境界を修正
+
+v2525の strict review で、contextキーとは別のstepとして内部整合した
+confirmationが `execution_cards_unverified` / `execution_order` を通る形と、
+confirmation panelのスロット順とcontextへ記録されるsorted multisetの順序差だけで
+有効な複数札boss sortie fallbackを落とす形が確認された。v2525はすでに本番へ
+出ているため、この修正は別版として扱う。
+
+- `execution_cards_unverified` は `departure_order` キーがあるcontextについて、
+  値が `None`・非dict・contextのstepと違う・`_valid_departure` を通らない・
+  `blind_plan` など未検証なら常に fail-closed とする。`execution_order` は
+  contextと `launched_orders` の両方でstep一致を要求し、launch snapshot は
+  明示的な `departure_order: None` や非dict contextからuntagged snapshotへ
+  fall throughしない。map側のconfirmation参照も非dict contextを空証拠として扱い、
+  例外で止めない。
+- `_measured_boss_kit` の sortie fallback は、confirmation panelのスロット順と
+  sorted multisetの差を corruption とみなさず、札の一致を順序正規化したmultisetで
+  比べる。複数のevidence札一覧同士やbindingとmultisetが食い違う行、stepや
+  confirm tickが整合しない行、明示された札一覧がlist/tupleでない行は採用しない。
+  bound rowではbindingと一致する `confirmation_tick` を必須とし、binding confirm tickは
+  行tickを欠く場合の時間窓fallbackにも使う。
+- 回帰テストでは、別step/non-dictのconfirmation orderがexecutionと札戦術を
+  作らないこと、複数札でpanel順とsorted順が違う有効行を `sorties` と
+  `retired_sorties` の両方から採用できること、wrong source/step/confirmation tickや
+  multiset不一致の行を捨てること、foreign stepのlaunched snapshotや本人でない
+  bindingをmeasured kitにしないこと、corrupt contextがdeparture snapshotを書かない
+  ことを確認する。v2526本番での効果は未確認。
