@@ -1700,7 +1700,8 @@ def _survival_menu(screen, mem, cur):
                       and _post_egg_card_priority_pending(mem, cur))
     egg_drop_cards = ('きりふだ' in labels
                       and _egg_drop_card_priority_pending(mem, cur))
-    egg_first = ((critical or _dying_with_egg(mem, cur) or rescue.get('egg_priority'))
+    egg_first = ((critical or _dying_with_egg(mem, cur) or rescue.get('egg_priority')
+                  or cur.get('wall_egg_due') is True)
                  and egg_ready and not copycat and not safe_card and not post_egg_cards and not egg_drop_cards
                  and not ('きりふだ' in labels and _unhurt_with_cards(mem, cur)))
     lethal_look = 'きりふだ' in labels and _lethal_card_look_due(mem, cur, rescue)
