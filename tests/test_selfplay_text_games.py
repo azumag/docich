@@ -112,6 +112,22 @@ def test_minesweeper_component_enumeration_is_bounded():
     assert _enumerate_component(cells, constraints, node_limit=1) is None
 
 
+def test_minesweeper_exact_solver_defers_unneeded_flags():
+    mine = (0, 0)
+    board, _hidden = _hidden_minesweeper_board([(frozenset({mine}), 1)])
+    action = board.step()
+    assert action is not None
+    assert action[0] == "reveal"
+    assert action[1] != mine
+
+
+def test_minesweeper_exact_failure_restores_certain_flag_bookkeeping():
+    mine = (0, 0)
+    constraints = [(frozenset({mine}), 1), (frozenset({mine}), 0)]
+    board, _hidden = _hidden_minesweeper_board(constraints)
+    assert board.step() == ("flag", mine)
+
+
 def test_connect4_choose_immediate_win_and_block():
     board = [[0] * connect4.COLS for _ in range(connect4.ROWS)]
     for col in (0, 1, 2):

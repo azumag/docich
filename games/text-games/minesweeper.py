@@ -421,7 +421,7 @@ class Board:
 
     def step(self) -> tuple[str, tuple[int, int]] | None:
         certain = self.deductive_step()
-        if certain is not None:
+        if certain is not None and certain[0] == "reveal":
             return certain
         hidden_all = [
             (r, c)
@@ -434,27 +434,40 @@ class Board:
         probabilities = exact_probabilities(self)
         if probabilities is not None:
             # Exact inference can prove certainties that the cheaper subset
-            # deduction cannot.  Preserve the certainty-before-guessing policy:
-            # reveal proved-safe cells first, then flag proved mines, and only
-            # guess when every hidden cell is uncertain.  Coordinates are the
-            # deterministic tie-break; benchmarked frontier/background tie
-            # preferences did not beat this simple ordering.
+            # deduction cannot.  Proved-safe cells are still revealed first.
+            # Proved mines are not flagged while any uncertain cell remains:
+            # flags are only bookkeeping for the solver, the exact marginals
+            # already account for those mines in every consistent assignment,
+            # and each flag costs two points without revealing a safe cell.
+            # If exact inference is unavailable, any cheap certain flag is
+            # still used before heuristic guessing.  We intentionally do not
+            # maintain a shadow mine set for the rare fallback path: that would
+            # duplicate flag state and make the visible board diverge from the
+            # solver's internal memory.
             zero_cells = sorted(
                 cell for cell, probability in probabilities.items()
                 if probability <= 1e-12
             )
             if zero_cells:
                 return ("reveal", zero_cells[0])
+            uncertain = [
+                (probability, cell)
+                for cell, probability in probabilities.items()
+                if probability < 1.0 - 1e-12
+            ]
+            if uncertain:
+                _probability, best_cell = min(
+                    uncertain, key=lambda item: (item[0], item[1])
+                )
+                return ("reveal", best_cell)
             one_cells = sorted(
                 cell for cell, probability in probabilities.items()
                 if probability >= 1.0 - 1e-12
             )
             if one_cells:
                 return ("flag", one_cells[0])
-            best_cell, _probability = min(
-                probabilities.items(), key=lambda item: (item[1], item[0])
-            )
-            return ("reveal", best_cell)
+        if certain is not None:
+            return certain
         return ("reveal", self._heuristic_guess(hidden_all))
 
 
