@@ -848,6 +848,8 @@ def _observe_soldier_receipt(screen, mem, directly_seen=None):
         if receipt['menu_wait'] < MONTH_SUB_MENU_WAIT:
             return
     receipt['status'] = 'paid' if paid else 'unverified'
+    if paid:
+        shop['soldiers_before_recruit_done'] = True
     if paid and directly_seen is None and type(receipt.get('direct_total_after_payment')) is int:
         directly_seen = receipt['direct_total_after_payment']
         mem['soldiers_seen'] = directly_seen

@@ -436,6 +436,27 @@ def test_saved_before_recruit_soldier_budget_is_retained(ready):
     assert b.bargain_spendable(ready, ready['shop'], listing(106).header) == 56
 
 
+def test_a_paid_before_recruit_soldier_refill_is_not_reserved_twice(ready):
+    # g1990 ch6 4-5: 77人の補充を77Gで支払った後も
+    # soldiers_before_recruit_done=False が残り、残り77Gをすべて使えず
+    # 半額行商人で nothing_planned になった。支払い済み receipt は
+    # recruit 前予算の完了証拠なので、同じ77Gを二度引かない。
+    ready['shop'].update(soldiers=0, soldiers_done=True,
+                        soldiers_before_recruit=77,
+                        soldiers_before_recruit_done=False,
+                        soldier_receipt={'status': 'paid'})
+    assert b.bargain_spendable(ready, ready['shop'], listing(77).header) == 77
+
+
+@pytest.mark.parametrize('status', ['pending', 'unverified'])
+def test_an_unpaid_before_recruit_soldier_refill_stays_reserved(ready, status):
+    ready['shop'].update(soldiers=0, soldiers_done=True,
+                        soldiers_before_recruit=77,
+                        soldiers_before_recruit_done=False,
+                        soldier_receipt={'status': status})
+    assert b.bargain_spendable(ready, ready['shop'], listing(77).header) == 0
+
+
 def test_spent_optional_gold_is_not_reissued_on_another_card(ready):
     ready['shop'].update(bargain_cards=['ノリウツール', 'クースカン'],
                         bought=[['ノリウツール', 3, 18]], items=[['クースカン', 3]])

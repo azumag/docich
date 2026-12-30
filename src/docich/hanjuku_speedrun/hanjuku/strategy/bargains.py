@@ -366,7 +366,8 @@ def bargain_spendable(mem, shop, header, *, rich=False, uncapped=False):
     if cash is None:
         return None
     soldiers = 0 if shop.get('soldiers_done') is True else shop.get('soldiers', 0)
-    before_recruit = (0 if shop.get('soldiers_before_recruit_done') is True
+    refill_paid = (shop.get('soldier_receipt') or {}).get('status') == 'paid'
+    before_recruit = (0 if shop.get('soldiers_before_recruit_done') is True or refill_paid
                       else shop.get('soldiers_before_recruit', soldiers))
     if before_recruit is None:
         before_recruit = soldiers

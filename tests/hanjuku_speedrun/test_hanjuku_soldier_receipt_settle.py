@@ -22,7 +22,8 @@ class _Screen:
 
 def test_a_paid_refill_settles_when_the_menu_never_becomes_ready(monkeypatch):
     monkeypatch.setattr(shop, 'month_menu_ready', lambda screen: False)
-    mem = {'month': '1-7', 'shop': {'soldier_receipt': _receipt()},
+    mem = {'month': '1-7', 'shop': {'soldier_receipt': _receipt(),
+                                    'soldiers_before_recruit_done': False},
            'chapter': 1, 'tick': 5}
     # gold_before - gold == qty -> paid, but the menu is never ready.
     screen = _Screen({'gold': 97, 'year': 1, 'month': 7})
@@ -33,6 +34,7 @@ def test_a_paid_refill_settles_when_the_menu_never_becomes_ready(monkeypatch):
 
     shop._observe_soldier_receipt(screen, mem)
     assert mem['shop']['soldier_receipt']['status'] == 'paid'
+    assert mem['shop']['soldiers_before_recruit_done'] is True
 
 
 def test_an_unpaid_refill_still_settles_as_unverified(monkeypatch):
@@ -44,3 +46,4 @@ def test_an_unpaid_refill_still_settles_as_unverified(monkeypatch):
     for _ in range(economy.SOLDIER_RECEIPT_PENDING_LIMIT):
         shop._observe_soldier_receipt(screen, mem)
     assert mem['shop']['soldier_receipt']['status'] == 'unverified'
+    assert mem['shop'].get('soldiers_before_recruit_done') is not True
