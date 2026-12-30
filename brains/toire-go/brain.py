@@ -242,13 +242,19 @@ STAGE2_ENEMY_DANGER_Y = 132.0
 STAGE2_MAN_CROSS_DISTANCE = 120.0
 STAGE2_CAR_CROSS_DISTANCE = 220.0
 STAGE2_ENEMY_CLEAR_MARGIN = 45.0
-# The red enemy probe intentionally has no reliable type split: small walker
-# fragments and large car fragments are both only "something dangerous".
-# Pre-climb therefore uses the faster car trigger distance for every red
-# enemy.  That can start a slow-walker crossing earlier than necessary, but
-# it never waits too long for a fast high-lane car; the crossing target is
-# still capped inside the validated return window below.
-STAGE2_PRECLIMB_RED_CROSS_DISTANCE = STAGE2_CAR_CROSS_DISTANCE
+# Exact-red sprite regions have a wide type separation in the upstream
+# sprites at the rendered scale: the walker's two feet total only a few dozen
+# red pixels, while the red-suited fast enemy totals well over one thousand
+# even when dark rows split the body into separate components.  The trigger
+# zone is entered only after the sprite is fully on screen, so a 100-pixel
+# sprite-local red total is enough to treat the fast enemy as a car without
+# making the slow walker start its crossing as early as the fast enemy.
+STAGE2_RED_CAR_TOTAL_MIN = 100
+# Rendered enemy sprites are 90px wide; the extra 20px covers the transparent
+# inset between their left edge and the first exact-red fragment.
+STAGE2_RED_SPRITE_GROUP_RADIUS_PX = 110
+STAGE2_PRECLIMB_RED_WALKER_CROSS_DISTANCE = STAGE2_MAN_CROSS_DISTANCE
+STAGE2_PRECLIMB_RED_CAR_CROSS_DISTANCE = STAGE2_CAR_CROSS_DISTANCE
 # Pre-climb crossings use a smaller right cap than normal avoidance.  At the
 # end of the digit-4 window there are at most about 60 source frames before
 # the moving toilet activates; x=125 can return to x=10 in roughly half
@@ -802,6 +808,7 @@ def screenshot_features(path: str | None, meta: dict | None = None) -> dict:
             "distance_finish_diff": 999, "distance_finish_digit2_diff": 999,
             "distance_approach_diff": 999,
             "distance_approach_digit": None, "stage2_red_enemy_x": None,
+            "stage2_red_walker_x": None, "stage2_red_car_x": None,
             "restart_digit_diff": 999, "player_x": None, "player_y": None}
     try:
         crop_scale = _fitted_canvas_crop(meta)
@@ -916,16 +923,40 @@ def screenshot_features(path: str | None, meta: dict | None = None) -> dict:
             data, width, height, wide_enemy_box,
         )
         red_enemy_candidates = []
-        for count, min_x in red_enemy_components:
-            if count < STAGE2_RED_ENEMY_COMPONENT_MIN:
-                continue
+        red_walker_candidates = []
+        red_car_candidates = []
+        significant_red_components = [
+            (count, min_x) for count, min_x in red_enemy_components
+            if count >= STAGE2_RED_ENEMY_COMPONENT_MIN
+        ]
+        for _count, min_x in significant_red_components:
+            # Dark rows split the red-suited fast enemy into several connected
+            # fragments.  Classify each fragment by the red total inside one
+            # rendered sprite-width window rather than by its own connectivity
+            # component; otherwise the small isolated foot/body fragments of a
+            # fast enemy would be mislabeled as a walker in every other animation
+            # frame.  Two distinct enemies close enough to share this window
+            # already overlap the same x danger zone, so the conservative fast
+            # classification is appropriate there as well.
+            sprite_red_total = sum(
+                other_count
+                for other_count, other_min_x in significant_red_components
+                if abs(other_min_x - min_x) <= STAGE2_RED_SPRITE_GROUP_RADIUS_PX
+            )
             # Both walker's feet and the car driver's red body start a few
             # pixels inside their sprites.  The exact inset is less important
             # than a stable monotonic x; taking the rightmost candidate keeps
             # a far enemy visible even when red fragments of a nearer enemy
             # are also present.
-            red_enemy_candidates.append((min_x - canvas_left) / 2.0 - probe_x_shift - 4.0)
+            enemy_x = (min_x - canvas_left) / 2.0 - probe_x_shift - 4.0
+            red_enemy_candidates.append(enemy_x)
+            if sprite_red_total >= STAGE2_RED_CAR_TOTAL_MIN:
+                red_car_candidates.append(enemy_x)
+            else:
+                red_walker_candidates.append(enemy_x)
         stage2_red_enemy_x = max(red_enemy_candidates, default=None)
+        stage2_red_walker_x = max(red_walker_candidates, default=None)
+        stage2_red_car_x = max(red_car_candidates, default=None)
         digit_x_shift = FITTED_DIGIT_X_SHIFT if crop_scale is not None else 0
         digit1_diff = _digit_hamming_at_hud_positions(
             data, width, height, canvas_left, canvas_top, digit_x_shift,
@@ -982,6 +1013,8 @@ def screenshot_features(path: str | None, meta: dict | None = None) -> dict:
             "distance_approach_diff": distance_approach_diff,
             "distance_approach_digit": approach_digit,
             "stage2_red_enemy_x": stage2_red_enemy_x,
+            "stage2_red_walker_x": stage2_red_walker_x,
+            "stage2_red_car_x": stage2_red_car_x,
             "restart_digit_diff": restart_digit_diff,
             "player_x": player[0] if player is not None else None,
             "player_y": player[1] if player is not None else None,
@@ -995,6 +1028,7 @@ def screenshot_features(path: str | None, meta: dict | None = None) -> dict:
             "distance_finish_diff": 999, "distance_finish_digit2_diff": 999,
             "distance_approach_diff": 999,
             "distance_approach_digit": None, "stage2_red_enemy_x": None,
+            "stage2_red_walker_x": None, "stage2_red_car_x": None,
             "restart_digit_diff": 999, "player_x": None, "player_y": None}
 
 def clear_attempt_state(state: dict) -> None:
@@ -1096,11 +1130,15 @@ def stage2_avoidance_target(
             continue
         candidates.append(ex + STAGE2_ENEMY_CLEAR_MARGIN)
     if preclimb_window:
-        enemy_x = probes.get("stage2_red_enemy_x")
-        if type(enemy_x) in (int, float):
-            ex = float(enemy_x)
-            if -20.0 <= ex <= px + STAGE2_PRECLIMB_RED_CROSS_DISTANCE:
-                candidates.append(ex + STAGE2_ENEMY_CLEAR_MARGIN)
+        for x_key, cross_distance in (
+            ("stage2_red_walker_x", STAGE2_PRECLIMB_RED_WALKER_CROSS_DISTANCE),
+            ("stage2_red_car_x", STAGE2_PRECLIMB_RED_CAR_CROSS_DISTANCE),
+        ):
+            enemy_x = probes.get(x_key)
+            if type(enemy_x) in (int, float):
+                ex = float(enemy_x)
+                if -20.0 <= ex <= px + cross_distance:
+                    candidates.append(ex + STAGE2_ENEMY_CLEAR_MARGIN)
     if not candidates:
         return None
     # The game clamps rightward movement at x=280.  If several dangerous
