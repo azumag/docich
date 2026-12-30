@@ -689,12 +689,24 @@ def test_stage2_preclimb_missing_digits_close_window_only_after_sustained_loss(t
 
 def test_stage2_preclimb_red_enemy_joins_crossing_only_inside_window():
     module = load_brain_module()
-    probes = {"stage2_red_enemy_x": 100.0}
+    probes = {"stage2_red_walker_x": 100.0}
     assert module.stage2_avoidance_target(probes, 10.0) is None
     assert module.stage2_avoidance_target(
         probes, 10.0, preclimb_window=True) == pytest.approx(145.0)
-    probes["stage2_red_enemy_x"] = 240.0
+    probes["stage2_red_walker_x"] = 240.0
     assert module.stage2_avoidance_target(probes, 10.0, preclimb_window=True) is None
+
+
+def test_stage2_preclimb_red_type_split_uses_walker_and_car_distances():
+    module = load_brain_module()
+    probes = {"stage2_red_walker_x": 200.0}
+    assert module.stage2_avoidance_target(probes, 10.0, preclimb_window=True) is None
+    probes = {"stage2_red_car_x": 200.0}
+    assert module.stage2_avoidance_target(
+        probes, 10.0, preclimb_window=True) == pytest.approx(245.0)
+    probes = {"stage2_red_walker_x": 100.0, "stage2_red_car_x": 240.0}
+    assert module.stage2_avoidance_target(
+        probes, 10.0, preclimb_window=True) == pytest.approx(145.0)
 
 
 def test_stage2_preclimb_crosses_typed_high_lane_enemies_only_when_enabled():
@@ -721,7 +733,7 @@ def test_stage2_preclimb_crosses_typeless_red_high_lane_enemy(tmp_path, monkeypa
         value["player_x"] = 10.0
         value["stage2_man_x"] = None
         value["stage2_man_y"] = None
-        value["stage2_red_enemy_x"] = 100.0
+        value["stage2_red_walker_x"] = 100.0
         return value
 
     monkeypatch.setattr(module, "screenshot_features", lambda *_args: features())
@@ -945,6 +957,29 @@ def test_red_enemy_probe_uses_rightmost_sprite_component_and_ignores_player_embl
 
     probes = module.screenshot_features(str(shot))
     assert probes["stage2_red_enemy_x"] == pytest.approx(186.0)
+    assert probes["stage2_red_walker_x"] == pytest.approx(86.0)
+    assert probes["stage2_red_car_x"] == pytest.approx(186.0)
+
+
+def test_red_enemy_type_split_groups_disconnected_car_body_fragments(tmp_path):
+    pytest.importorskip("PIL.Image")
+    from PIL import Image, ImageDraw
+
+    module = load_brain_module()
+    shot = blank_image(tmp_path / "red-split-car.png")
+    image = Image.open(shot).convert("RGB")
+    draw = ImageDraw.Draw(image)
+    # Individually both fragments are below the car threshold.  In the real
+    # sprite they are dark-row-separated parts of one red-suited fast enemy,
+    # so the type probe must classify their sprite-width total instead of each
+    # connectivity component in isolation.
+    draw.rectangle((700, 210, 739, 211), fill=(255, 0, 0))
+    draw.rectangle((710, 230, 719, 232), fill=(255, 0, 0))
+    image.save(shot)
+
+    probes = module.screenshot_features(str(shot))
+    assert probes["stage2_red_car_x"] is not None
+    assert probes["stage2_red_walker_x"] is None
 
 
 def test_stage2_finish_waits_for_ahead_enemy_then_uses_bounded_fallback(tmp_path, monkeypatch):
