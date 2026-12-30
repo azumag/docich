@@ -472,6 +472,13 @@ def draw_stage2_actor(path, *, player_x=10.0, player_y=149.0, man=None, car=None
     pytest.importorskip("PIL.Image")
     from PIL import Image, ImageDraw
 
+    def actor_positions(spec):
+        if spec is None:
+            return ()
+        if len(spec) == 2 and all(type(value) in (int, float) for value in spec):
+            return (spec,)
+        return tuple(spec)
+
     image = Image.open(path).convert("RGB")
     draw = ImageDraw.Draw(image)
     canvas_left = 320
@@ -479,16 +486,26 @@ def draw_stage2_actor(path, *, player_x=10.0, player_y=149.0, man=None, car=None
     skin_x = canvas_left + 2 * int(player_x + 10)
     skin_y = canvas_top + 2 * int(player_y + 6)
     draw.rectangle((skin_x, skin_y, skin_x + 3, skin_y + 4), fill=(255, 162, 117))
-    if man is not None:
-        x, y = man
+    for x, y in actor_positions(man):
         left = canvas_left + 2 * int(x + 2)
         top = canvas_top + 2 * int(y + 2)
-        draw.rectangle((left, top, left + 13, top + 89), fill=(20, 20, 20))
-    if car is not None:
-        x, y = car
+        # The source exact-fill evidence spans gakusei x=2..39 and y=2..52.
+        # Using the real span matters because production probes derive sprite
+        # x from the component's left edge and sprite y from its top edge.
+        draw.rectangle((left, top, left + 75, top + 101), fill=(20, 20, 20))
+        # The upstream sprite is not one solid rectangle: its head/torso
+        # boundary touches only diagonally in exact-fill pixels.  Reproduce
+        # that shape so the component probe must use 8-connectivity to recover
+        # the sprite top instead of mistaking the torso for the whole enemy.
+        draw.rectangle((left, top, left + 15, top + 29), fill=(255, 255, 255))
+        draw.rectangle((left + 56, top, left + 75, top + 29), fill=(255, 255, 255))
+        draw.rectangle((left + 16, top + 30, left + 55, top + 31), fill=(255, 255, 255))
+    for x, y in actor_positions(car):
         left = canvas_left + 2 * int(x + 3)
         top = canvas_top + 2 * int(y)
-        draw.rectangle((left, top, left + 7, top + 49), fill=(15, 15, 15))
+        # waru's exact fill spans x=3..41 and y=0..52 at the same two-times
+        # browser scale.
+        draw.rectangle((left, top, left + 77, top + 105), fill=(15, 15, 15))
     image.save(path)
     return path
 
@@ -551,12 +568,41 @@ def test_stage1_enemy_probes_keep_foremost_enemy_when_rear_enemy_remains(tmp_pat
 def test_stage2_enemy_probes_read_bottom_lane_sprite_positions(tmp_path):
     module = load_brain_module()
     shot = stage2_image(tmp_path / "stage2-enemies.png")
-    draw_stage2_actor(shot, man=(50.0, 140.0), car=(80.0, 145.0))
+    draw_stage2_actor(shot, man=(50.0, 140.0), car=(110.0, 145.0))
     features = module.screenshot_features(str(shot), None)
     assert features["stage2_man_x"] == pytest.approx(50.0, abs=1.0)
     assert features["stage2_man_y"] == pytest.approx(140.0, abs=1.0)
-    assert features["stage2_car_x"] == pytest.approx(80.0, abs=1.0)
+    assert features["stage2_car_x"] == pytest.approx(110.0, abs=1.0)
     assert features["stage2_car_y"] == pytest.approx(145.0, abs=1.0)
+
+
+def test_stage2_enemy_components_keep_same_type_lanes_separate(tmp_path):
+    module = load_brain_module()
+    shot = stage2_image(tmp_path / "stage2-same-type-enemies.png")
+    # A whole-mask bounding box mixes the front high-lane sprite's x with the
+    # rear bottom-lane sprite's y.  Component evidence must keep both sprites
+    # separate so the ordinary bottom-lane policy still sees the rear enemy.
+    draw_stage2_actor(shot, man=((100.0, 100.0), (60.0, 140.0)))
+    features = module.screenshot_features(str(shot), None)
+
+    components = features["stage2_man_components"]
+    assert len(components) == 2
+    assert components[0][0] == pytest.approx(100.0, abs=1.0)
+    assert components[0][1] == pytest.approx(100.0, abs=1.0)
+    assert components[1][0] == pytest.approx(60.0, abs=1.0)
+    assert components[1][1] == pytest.approx(140.0, abs=1.0)
+    assert module.stage2_avoidance_target(features, 10.0) == pytest.approx(105.0, abs=1.0)
+    assert module.stage2_avoidance_target(
+        features, 10.0, preclimb_window=True,
+    ) == pytest.approx(145.0, abs=1.0)
+
+
+def test_stage2_finish_enemy_blocked_uses_all_typed_components():
+    module = load_brain_module()
+    probes = {"stage2_man_components": [(0.0, 140.0), (100.0, 140.0)]}
+    assert module.stage2_finish_enemy_blocked(probes, 80.0) is True
+    probes["stage2_man_components"] = [(0.0, 140.0)]
+    assert module.stage2_finish_enemy_blocked(probes, 80.0) is False
 
 
 def test_stage2_bottom_lane_enemy_crosses_right_while_airborne(tmp_path):
