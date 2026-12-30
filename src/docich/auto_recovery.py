@@ -485,11 +485,26 @@ class AutoRecovery:
         active = plane.get("active")
         if not isinstance(active, dict):
             return False
+        game = owner.get("game")
+        if not isinstance(game, str) or active.get("game") != game:
+            return False
+        # ``previous``/``starting``/``restored`` are lifecycle snapshots of a
+        # runtime that is deliberately not the current execute owner.  They use
+        # the same four-field proof shape precisely so rollback can restore
+        # them, so accepting every ``*_runtime_identity`` key makes an old
+        # runtime prove that the overdue current runtime is still active.
+        # Only corner-owned current identities may participate in this proof.
+        lifecycle_snapshots = {
+            "previous_runtime_identity",
+            "starting_runtime_identity",
+            "restored_runtime_identity",
+        }
         for key, value in owner.items():
-            if key.endswith("_runtime_identity") and self._runtime_identity_matches(value, active):
+            if (key.endswith("_runtime_identity")
+                    and key not in lifecycle_snapshots
+                    and self._runtime_identity_matches(value, active)):
                 return True
         runtime_id = owner.get("rotation_runtime_id")
-        game = owner.get("game")
         return (isinstance(runtime_id, str) and runtime_id
                 and active.get("runtime_id") == runtime_id
                 and isinstance(game, str) and active.get("game") == game)
