@@ -497,9 +497,13 @@ def _resolve_bastet_binary(game) -> list[str]:
     if stat.st_mode & 0o077:
         home.chmod(0o700)
     config = home / ".bastetrc"
-    temporary = home / f".bastetrc.{os.getpid()}.tmp"
-    temporary.write_text("Drop = 13\n", encoding="utf-8")
-    os.replace(temporary, config)
+    fd, temporary_name = tempfile.mkstemp(dir=home, prefix=".bastetrc.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            stream.write("Drop = 13\n")
+        os.replace(temporary_name, config)
+    finally:
+        Path(temporary_name).unlink(missing_ok=True)
     return ["/usr/bin/env", f"HOME={home}", *command]
 
 
