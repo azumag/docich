@@ -13938,6 +13938,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2510-speedrun-defense-clash-egg-preempt",
             "hanjuku-chart-v2511-speedrun-defense-clash-egg-consecutive",
             "hanjuku-chart-v2512-speedrun-normal-kit-damage-fallback",
+            "hanjuku-chart-v2513-speedrun-paid-refill-bargain-budget",
             "hanjuku-chart-v2476-speedrun-align-keeps-visual-proof",
             "hanjuku-chart-v2477-speedrun-critical-tier-unify",
             "hanjuku-chart-v2478-speedrun-egg-empty-visibility",
