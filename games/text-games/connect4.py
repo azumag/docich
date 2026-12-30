@@ -176,11 +176,15 @@ def choose_column(board, player, rng, depth=5, cache=None):
     for col in moves:
         row = drop(board, col, player)
         if wins(board, row, col, player):
-            value = 1_000_000
-        else:
-            value = minimax(board, depth - 1, -10**9, 10**9, player == 2, cache)
-            if player == 2:
-                value = -value
+            board[row][col] = 0
+            # An immediate win ends the game now, so it outranks every forced
+            # win found deeper in the tree.  The search scores terminal wins
+            # higher when they are closer to the root; comparing numeric values
+            # here can therefore hide a one-ply win behind a three-ply win.
+            return col
+        value = minimax(board, depth - 1, -10**9, 10**9, player == 2, cache)
+        if player == 2:
+            value = -value
         board[row][col] = 0
         scored.append((value, col))
     best = max(value for value, _ in scored)

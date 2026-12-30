@@ -136,6 +136,17 @@ def test_connect4_choose_immediate_win_and_block():
     assert connect4.choose_column(board, 2, random.Random(0)) == 3
 
 
+def test_connect4_immediate_win_outranks_deeper_forced_win(monkeypatch):
+    board = [[0] * connect4.COLS for _ in range(connect4.ROWS)]
+    for col in (0, 1, 2):
+        connect4.drop(board, col, 1)
+    # A forced win deeper in the tree is scored above the old fixed immediate-
+    # win value at endgame depths.  The exact number is not important: the
+    # contract is that ending the game now always outranks a later forced win.
+    monkeypatch.setattr(connect4, "minimax", lambda *args: 1_000_006)
+    assert connect4.choose_column(board, 1, random.Random(0), depth=6) == 3
+
+
 def test_connect4_transposition_cache_preserves_depth4_line():
     board = [[0] * connect4.COLS for _ in range(connect4.ROWS)]
     rng = random.Random(0)
