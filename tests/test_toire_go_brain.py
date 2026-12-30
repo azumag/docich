@@ -1265,6 +1265,31 @@ def test_start_pose_does_not_reenter_lane_init_during_ordinary_jump_arc(tmp_path
     assert not any(action["type"] == "key" and action["keys"] == ["Return"] for action in actions)
 
 
+def test_long_fixed_ui_keeps_restart_arm_until_gameplay(tmp_path, monkeypatch):
+    module = load_brain_module()
+    reading = {"x": 61.0, "y": 69.5}
+    monkeypatch.setattr(
+        module,
+        "screenshot_features",
+        lambda *_args: _lane_probe(reading["x"], reading["y"], 999),
+    )
+    state_path = tmp_path / "state.json"
+    # Keep the fixed UI visible beyond the twenty-second prestart fallback.
+    # Each sighting refreshes the restart arm, so the slow transition still
+    # receives lane-init when the first live x=10,y=60 frame finally appears.
+    for tick in range(24):
+        module.decide({"ts": 975.0 + tick, "screenshot": "unused.png"}, state_path=state_path)
+    saved = json.loads(state_path.read_text())
+    saved["stage2_latched"] = True
+    state_path.write_text(json.dumps(saved))
+    reading.update({"x": 10.0, "y": 60.0})
+    actions, state = module.decide({"ts": 1000.0, "screenshot": "unused.png"}, state_path=state_path)
+    assert state.get("lane_init_active") is True
+    assert state.get("stage2_latched") is not True
+    assert any(action.get("keys") == list(module.DOWN_KEYS) for action in actions)
+    assert not any("space" in action.get("keys", []) for action in actions)
+
+
 def test_expired_restart_arm_does_not_reenter_lane_init(tmp_path, monkeypatch):
     module = load_brain_module()
     monkeypatch.setattr(
