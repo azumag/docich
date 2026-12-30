@@ -491,7 +491,7 @@ def test_stage2_preclimb_requires_two_digit_hits_then_latches_up(tmp_path, monke
     assert not any(action.get("keys") == list(module.DOWN_KEYS) for action in actions)
 
 
-def test_stage2_preclimb_digit4_window_closes_after_monotonic_countdown(tmp_path, monkeypatch):
+def test_stage2_preclimb_digit4_window_closes_on_recognized_digit3(tmp_path, monkeypatch):
     module = load_brain_module()
     reading = {"digit": 4}
     monkeypatch.setattr(
@@ -506,13 +506,32 @@ def test_stage2_preclimb_digit4_window_closes_after_monotonic_countdown(tmp_path
     assert state["stage2_preclimb_digit4_seen"] is True
     assert any(action.get("keys") == list(module.RIGHT_KEYS) for action in actions)
 
-    # A later apparent 5 cannot be a real countdown reversal after digit 4;
-    # it is the known 3/5 font ambiguity.  One missed probe is tolerated, but
-    # the second consecutive non-4 probe closes the right-crossing window.
-    reading["digit"] = 5
+    # Correct-font production captures match digit 3 exactly after digit 4;
+    # unlike the legacy missing-glyph font, that recognition is reliable and
+    # is the normal 399cm cutoff.
+    reading["digit"] = 3
     actions, state = module.decide({"ts": 1000.6, "screenshot": "unused.png"}, state_path=state_path)
-    assert any(action.get("keys") == list(module.RIGHT_KEYS) for action in actions)
-    actions, state = module.decide({"ts": 1000.9, "screenshot": "unused.png"}, state_path=state_path)
+    assert any(action.get("keys") == list(module.LEFT_KEYS) for action in actions)
+    assert not any(action.get("keys") == list(module.RIGHT_KEYS) for action in actions)
+
+
+def test_stage2_preclimb_missing_digits_close_window_only_after_sustained_loss(tmp_path, monkeypatch):
+    module = load_brain_module()
+    reading = {"digit": 4}
+    monkeypatch.setattr(
+        module,
+        "screenshot_features",
+        lambda *_args: stage2_approach_features(module, 0, reading["digit"]),
+    )
+    state_path = tmp_path / "state.json"
+    module.decide({"ts": 1000.0, "screenshot": "unused.png"}, state_path=state_path)
+    module.decide({"ts": 1000.3, "screenshot": "unused.png"}, state_path=state_path)
+    reading["digit"] = None
+    for tick in range(1, module.STAGE2_PRECLIMB_DIGIT4_MISSING_LOCK_TICKS):
+        actions, state = module.decide(
+            {"ts": 1000.3 + tick * 0.3, "screenshot": "unused.png"}, state_path=state_path)
+        assert any(action.get("keys") == list(module.RIGHT_KEYS) for action in actions)
+    actions, state = module.decide({"ts": 1004.0, "screenshot": "unused.png"}, state_path=state_path)
     assert any(action.get("keys") == list(module.LEFT_KEYS) for action in actions)
     assert not any(action.get("keys") == list(module.RIGHT_KEYS) for action in actions)
 
@@ -522,9 +541,25 @@ def test_stage2_preclimb_red_enemy_joins_crossing_only_inside_window():
     probes = {"stage2_red_enemy_x": 100.0}
     assert module.stage2_avoidance_target(probes, 10.0) is None
     assert module.stage2_avoidance_target(
-        probes, 10.0, include_red=True) == pytest.approx(145.0)
+        probes, 10.0, preclimb_window=True) == pytest.approx(145.0)
     probes["stage2_red_enemy_x"] = 240.0
-    assert module.stage2_avoidance_target(probes, 10.0, include_red=True) is None
+    assert module.stage2_avoidance_target(probes, 10.0, preclimb_window=True) is None
+
+
+def test_stage2_preclimb_crosses_typed_high_lane_enemies_only_when_enabled():
+    module = load_brain_module()
+    probes = {
+        "stage2_man_x": 100.0,
+        "stage2_man_y": 95.0,
+        "stage2_car_x": 180.0,
+        "stage2_car_y": 93.0,
+    }
+    assert module.stage2_avoidance_target(probes, 10.0) is None
+    assert module.stage2_avoidance_target(
+        probes, 10.0, preclimb_window=True) == pytest.approx(225.0)
+    probes["stage2_man_x"] = 150.0
+    probes["stage2_car_x"] = 240.0
+    assert module.stage2_avoidance_target(probes, 10.0, preclimb_window=True) is None
 
 
 def test_stage2_preclimb_crosses_typeless_red_high_lane_enemy(tmp_path, monkeypatch):
@@ -866,6 +901,31 @@ def test_stage2_latch_survives_cyan_loss_until_restart(tmp_path, monkeypatch):
     assert state.get("stage2_latched") is True
     assert any(action.get("keys") == list(module.LEFT_KEYS) for action in actions)
     assert not any(action.get("keys") == list(module.RIGHT_KEYS) for action in actions)
+
+
+def test_confirmed_fixed_ui_clears_stage2_attempt_latch_without_start_pose(tmp_path, monkeypatch):
+    module = load_brain_module()
+    monkeypatch.setattr(
+        module,
+        "screenshot_features",
+        lambda *_args: _lane_probe(61.0, 69.5, 999),
+    )
+    state_path = tmp_path / "state.json"
+    module.decide({"ts": 1000.0, "screenshot": "unused.png"}, state_path=state_path)
+    saved = json.loads(state_path.read_text())
+    saved.update({
+        "stage2_latched": True,
+        "stage2_preclimb": True,
+        "stage2_preclimb_hits": 4,
+        "stage2_finish": True,
+    })
+    state_path.write_text(json.dumps(saved))
+    _actions, state = module.decide({"ts": 1000.3, "screenshot": "unused.png"}, state_path=state_path)
+    assert state.get("prestart") is True
+    assert state.get("stage2_latched") is not True
+    assert state.get("stage2_preclimb") is not True
+    assert state.get("stage2_preclimb_hits") is None
+    assert state.get("stage2_finish") is not True
 
 
 def test_digit2_bitmap_matches_viewport_coordinates(tmp_path):
