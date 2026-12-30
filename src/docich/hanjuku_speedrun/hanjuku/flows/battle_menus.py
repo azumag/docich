@@ -2931,6 +2931,31 @@ def _clear_summon_card_open_count(cur, card):
         cur.pop('summon_card_open_counts', None)
 
 
+def _move_summon_card_open_count(cur, source, target):
+    """Move the active open's pending count when the same list changes cards.
+
+    The count is per card only because the flow normally keeps one card from
+    open to selection.  A pre-selection replan does not close or reopen the
+    physical list: the source card must not keep an unresolved count for an
+    open that did reach a selection, while the target inherits that same open.
+    Older unresolved counts of the source stay behind, so move only one count.
+    """
+    if (not isinstance(cur, dict) or not isinstance(source, str) or not source
+            or not isinstance(target, str) or not target or source == target):
+        return
+    counts = cur.get('summon_card_open_counts')
+    if not isinstance(counts, dict):
+        return
+    source_count = int(counts.get(source) or 0)
+    if source_count <= 0:
+        return
+    if source_count == 1:
+        counts.pop(source, None)
+    else:
+        counts[source] = source_count - 1
+    counts[target] = int(counts.get(target) or 0) + 1
+
+
 def _boss_finishing_cards(mem, cur):
     """Carried cards that each take at least the boss's last displayed HP (speedrun).
 
@@ -4528,7 +4553,8 @@ def _next_card_on_open_list(mem, cur, names) -> bool:
         return False
     _begin_card_flow(mem, cur, {'card': card, 'stage': 'list',
                                 'note': '前の札の消費を確かめた一覧で、続けて次の札を使う',
-                                'enemy_hp_at_open': cur.get('enemy_hp')}, source='summon_menu')
+                                'enemy_hp_at_open': cur.get('enemy_hp'),
+                                'summon_open_counted': True}, source='summon_menu')
     cur['summon_card_opens'] = int(cur.get('summon_card_opens') or 0) + 1
     _note_summon_card_open(cur, card)
     _note_summon_card_open_exhausted(mem, cur, card)
@@ -4574,6 +4600,7 @@ def card_list_step(screen: Screen, mem):
     if flow['stage'] == 'list' and flow.get('survival'):
         return _survival_card_list(screen, mem, cur, flow, names)
     if flow['stage'] == 'list':
+        moved_summon_open_card = None
         # 別の札のフローが開いた後で卵奪取が成立した場合は、予定札の不在処理より
         # 先に、選択前に限り実一覧のファバードへ差し替える (1フロー1回)。
         if (not flow.get('egg_capture_replanned')
@@ -4583,6 +4610,9 @@ def card_list_step(screen: Screen, mem):
                 and (cap := _egg_capture_card(mem, cur, listed=names))
                 and cap != flow['card']):
             replaced = flow['card']
+            if flow.get('summon_open_counted'):
+                _move_summon_card_open_count(cur, replaced, cap)
+                moved_summon_open_card = cap
             flow.update(card=cap, egg_capture=True, egg_capture_replanned=True,
                         egg_drop_only=False,
                         note=f'卵を落とさせず拾うため{cap}へ変更')
@@ -4691,6 +4721,9 @@ def card_list_step(screen: Screen, mem):
         choice = rejected if selection_locked else _card_gate_choice(mem, cur, [*planned_pool, *alternatives], names)
         alternate = choice if choice is not None and choice != rejected else None
         if alternate is not None:
+            if flow.get('summon_open_counted'):
+                _move_summon_card_open_count(cur, rejected, alternate)
+                moved_summon_open_card = alternate
             flow.update(card=alternate,
                         note='予定札より優先度の高い実一覧の札へ変更')
             gate = _card_damage_gate(mem, cur, alternate, listed_cards=names)
@@ -4732,6 +4765,8 @@ def card_list_step(screen: Screen, mem):
         move = _menu_move_batch(screen, flow['card'], _battle_menu_to(screen, flow['card']))
         flow['cursor_ticks'] = int(flow.get('cursor_ticks', 0)) + 1
         if move != 'here':
+            if moved_summon_open_card:
+                _note_summon_card_open_exhausted(mem, cur, moved_summon_open_card)
             if flow['cursor_ticks'] > CARD_LIST_CURSOR_LIMIT:
                 _card_use_unclassified(mem, cur, '切り札のカーソルを確認できるまでの上限に達したため一覧を閉じる')
                 return [pad('b')]
@@ -6061,6 +6096,7 @@ def _open_summon_card_list(mem, battle, cards_left, resume):
                                    'note': ('召喚会話で中断された携行切り札を再開'
                                             if resume else '敵召喚獣戦の携行切り札を開幕使用'),
                                    'enemy_hp_at_open': battle.get('enemy_hp'),
+                                   'summon_open_counted': True,
                                    **reconcile_flow},
                      source='summon_menu')
     # A later card in the same fight needs its own bounded look at
