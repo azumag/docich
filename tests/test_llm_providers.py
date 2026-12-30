@@ -3,6 +3,8 @@ import stat
 import sys
 from unittest import mock
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from docich.llm.contracts import DispatchRequest  # noqa: E402
@@ -846,3 +848,29 @@ def test_direct_chat_keeps_rate_limit_and_truncated_compatibility():
         result = call_agent(spec, _request(spec), timeout=5, env=env)
     assert (result.returncode, result.failure_kind, result.detail) == (
         1, "provider_failed", "direct_chat_failed")
+
+
+@pytest.mark.parametrize("tail", [
+    "\n</rfl:parameter>",
+    "\n</rfl:parameter><|start|>assistant<|channel|>analysis<|message|>Need check.",
+    "<|channel|>analysis<|message|>internal",
+])
+def test_clean_model_output_drops_leaked_chat_template_tail(tail):
+    from docich.llm.providers import _clean_model_output
+
+    assert _clean_model_output("本文です。" + tail) == "本文です。"
+    assert _clean_model_output("a <| b |> c < d") == "a <| b |> c < d"
+
+
+def test_shell_cleaner_drops_the_same_leaked_tail():
+    import subprocess
+    from pathlib import Path
+
+    source = (Path(__file__).resolve().parents[1] / "lib/ai_generate.sh").read_text(encoding="utf-8")
+    start = source.index("_ai_strip_reasoning_blocks() {")
+    function = source[start:source.index("\n}\n", start) + 3]
+    done = subprocess.run(
+        ["bash", "-c", function + "_ai_strip_reasoning_blocks"],
+        input="本文です。\n</rfl:parameter><|start|>assistant<|channel|>analysis<|message|>x",
+        capture_output=True, text=True, timeout=20, check=True)
+    assert done.stdout == "本文です。"

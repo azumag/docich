@@ -924,5 +924,6 @@ def test_low_reasoning_options_only_cover_measured_thinking_models():
     assert direct_http.low_reasoning_options("opencode-go", "deepseek-v4.1-flash") == {
         "thinking": {"type": "disabled"}}
     assert direct_http.low_reasoning_options("amd", "DeepSeek-V4.1-Flash") == {}
-    # beam-contributor は thinking を 400 で拒否し、既定のままで完結する（2026-12-30 実測）。
-    assert direct_http.low_reasoning_options("opencode-go", "beam-contributor") == {}
+    # beam-contributor は既定だと長い依頼で思考だけに上限を使い切る（2026-12-30 実測）。
+    assert direct_http.low_reasoning_options("opencode-go", "beam-contributor") == {
+        "reasoning_effort": "low"}

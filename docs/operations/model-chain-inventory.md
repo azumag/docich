@@ -263,3 +263,7 @@ longcat / space-bunny は、シェル系の共通チェーンに加えて TOML �
     `iceman-contributor-free` も Go で使えるが、短い依頼に 31〜43 秒かかり、COMMENT の Direct HTTP 予算
     （45 秒）に収まらないため入れない。改善ループ（`MODEL_IMPROVE_LIST`）は amd を含まず、DSH 側の
     モデル登録が別に要るため対象外。
+13. （2026-12-30）`beam-contributor` の品質実測（本番の実プロンプト、設定違いを含め 30 回）: 空応答 2 回
+    （既定の思考量のみ）、本文の後ろへのチャット内部表現の漏れ 6 回、本文への英単語の混入 9 回。同時に測った
+    `muse-ember-1.1` / `deepseek-v4.1-flash` は各 6 回で 0 件。対策として思考量を `low` に固定し
+    （Direct HTTP は `reasoning_effort`、CLI は `--variant low`）、漏れた表現以降を捨てる。英単語の混入は残る。
