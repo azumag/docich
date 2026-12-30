@@ -27,7 +27,9 @@ from docich.hanjuku_speedrun.hanjuku.os_layer.pixels import read_png
 from docich.hanjuku_speedrun.hanjuku.os_layer.readers import fort_list_open, is_camp_menu, is_fort_menu
 from docich.hanjuku_speedrun.hanjuku.os_layer.screen import own_camps, parse
 from docich.hanjuku_speedrun.hanjuku_screen import Screen
+from docich.hanjuku_speedrun.hanjuku.state import egg_memory
 from docich.hanjuku_speedrun.hanjuku.state.regions import flow as _flow, journal as _journal
+from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
 
 FIXTURES = Path(__file__).resolve().parents[2] / 'tests' / 'fixtures' / 'hanjuku'
 IDENTITY = {'game': 'hanjuku-speedrun', 'generation': 1097, 'runtime_id': 'g1097-4ddae5c8',
@@ -278,6 +280,39 @@ def test_a_non_task_recall_does_not_use_general_as_the_fort_selection_fallback()
     assert p.camp_recall_step(screen('g1097-probe-fort-list.png'), mem, object()) == [p.pad('a')]
     state = _recall_owner(mem)
     assert state['stage'] == 'fort_status' and state['general'] == 'ヴィーナス'
+
+
+def test_a_boss_move_fort_list_skips_a_beaten_egg_holder(monkeypatch):
+    monkeypatch.setenv('DOCICH_HANJUKU_RTA_CHART', '1')
+    mem = memory(recall=fort_recall(stage='fort_list', boss_move=True, goal='ボス'))
+    egg_memory.note_beaten(mem, 'ヴィーナス')
+
+    assert p.camp_recall_step(screen('g1097-probe-fort-list.png'), mem, object()) == [p.pad('down')]
+
+    state = _recall_owner(mem)
+    assert state['boss_move'] is True and state['stage'] == 'fort_list'
+    assert not decisions(mem, 'camp_boss_redirect_recalled_home')
+
+
+def test_a_boss_move_fort_of_only_beaten_egg_holders_recalls_home(monkeypatch):
+    monkeypatch.setenv('DOCICH_HANJUKU_RTA_CHART', '1')
+    monkeypatch.setattr(rta_chart, 'kept_from_boss', lambda _mem, name: name in {'ヴィーナス', 'エピィ'})
+    mem = memory(recall=fort_recall(stage='fort_list', boss_move=True, goal='ボス',
+                                    picker_goal='ボス', destination_selected=True),
+                 recall_orbit_aim=[1, 2], y_jumps={'RECALL:target': 1},
+                 y_jumped={'RECALL': 'ボス'}, y_jumped_cells={'RECALL': [498, 253]})
+
+    assert p.camp_recall_step(screen('g1097-probe-fort-list.png'), mem, object()) == [p.pad('a')]
+
+    state = _recall_owner(mem)
+    assert state['stage'] == 'fort_status' and state['general'] == 'ヴィーナス'
+    assert not state.get('boss_move') and not state.get('boss')
+    assert 'goal' not in state and 'picker_goal' not in state
+    assert 'recall_orbit_aim' not in mem
+    assert mem['y_jumps'] == {} and mem['y_jumped'] == {} and mem['y_jumped_cells'] == {}
+    record = decisions(mem, 'camp_boss_redirect_recalled_home')[0]
+    assert record['observed_metric']['blocked'] == ['エピィ', 'ヴィーナス']
+    assert record['castle'] != 'ボス'
 
 
 def test_dome_menu_text_still_belongs_to_the_dome_screen_wait():

@@ -3214,7 +3214,28 @@ def _fort_step(screen, mem, state):
         if (not isinstance(wanted, str) or not wanted) and state.get('task_recall') is True:
             wanted = state.get('general')
         from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
-        if state.get('boss_move') and rta_chart.enabled() and wanted not in members:
+        boss_bound = bool(state.get('boss') or state.get('boss_move'))
+        blocked = ({name for name in members if rta_chart.kept_from_boss(mem, name)}
+                   if boss_bound and rta_chart.enabled() else set())
+        if blocked:
+            available = [name for name in members if name not in blocked]
+            if not available:
+                state['fort_members'] = list(members)
+                goal = _fort_recall_goal(mem, state)
+                for key in ('boss', 'boss_move', 'goal', 'picker_goal',
+                            'destination_selected', 'orbit_exhausted', 'boss_lost'):
+                    state.pop(key, None)
+                mem.pop('recall_orbit_aim', None)
+                _reset_boss_jump(mem)
+                _record(mem, 'camp_boss_redirect_recalled_home', castle=goal,
+                        observed_metric={'camp': state.get('target'), 'members': members,
+                                         'blocked': sorted(blocked), 'goal': goal},
+                        reason='砦の中に卵が敗れたままの将軍しかいないため、ボス再移動をやめて自城へ帰す')
+            elif not isinstance(wanted, str) or wanted not in available:
+                from docich.hanjuku_speedrun.hanjuku.state import egg_memory
+                wanted = next((name for name in available if egg_memory.holds_egg(mem, name)),
+                              available[0])
+        elif state.get('boss_move') and rta_chart.enabled() and wanted not in members:
             # He has left; the list opens on whoever stands first. One with an
             # egg fights the boss with it (g1841 2026-12-24 23:19: ラビオリ,
             # who has none, went before two holders in the same fort).
