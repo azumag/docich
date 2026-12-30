@@ -319,6 +319,106 @@ def test_stage1_toilet_sprite_is_a_finish_fallback(tmp_path):
     assert any(action["keys"] == list(module.UP_KEYS) for action in actions)
     assert not any("space" in action.get("keys", []) for action in actions)
 
+def stage1_finish_probe(player_x, enemy_x=None):
+    return {
+        "stage2_cyan": 0,
+        "red_hud": 8,
+        "stage1_toilet": 0,
+        "distance_finish_diff": 999,
+        "restart_digit_diff": 999,
+        "player_x": player_x,
+        "player_y": 100.0,
+        "stage2_man_x": 250.25,
+        "stage2_man_y": 95.0,
+        "stage2_car_x": 250.25,
+        "stage2_car_y": 95.0,
+        # The fixed toilet itself produces these stage-2 dark-probe values.
+        # They must not count as stage-1 enemy evidence; the stage-1-specific
+        # sprite-color probes below are authoritative for this decision.
+        "stage2_red_enemy_x": None,
+        "stage1_man_x": enemy_x,
+        "stage1_car_x": None,
+    }
+
+
+def test_stage1_finish_cancels_before_fixed_grace_after_sustained_enemy_clear(tmp_path, monkeypatch):
+    module = load_brain_module()
+    monkeypatch.setattr(
+        module,
+        "screenshot_features",
+        lambda *_args: stage1_finish_probe(module.STAGE1_FINISH_BOSS_SAFE_X),
+    )
+    state_path = tmp_path / "state.json"
+    actions, state = module.decide({"ts": 1000.0, "screenshot": "unused.png"}, state_path=state_path)
+    assert state["stage1_enemy_clear_ticks"] == 1
+    assert any("space" in action.get("keys", []) for action in actions)
+    actions, state = module.decide({"ts": 1000.3, "screenshot": "unused.png"}, state_path=state_path)
+    assert state["stage1_enemy_clear_ticks"] == 2
+    assert any("space" in action.get("keys", []) for action in actions)
+    actions, state = module.decide({"ts": 1000.6, "screenshot": "unused.png"}, state_path=state_path)
+    assert state["stage1_enemy_clear_ticks"] == 3
+    assert state["stage1_cancel_sent"] is True
+    assert any(action["type"] == "key" and action["keys"] == ["Return"] for action in actions)
+    assert not any("space" in action.get("keys", []) for action in actions)
+
+
+def test_stage1_finish_ahead_enemy_preserves_fixed_grace(tmp_path, monkeypatch):
+    module = load_brain_module()
+    reading = {"enemy_x": 250.0}
+    monkeypatch.setattr(
+        module,
+        "screenshot_features",
+        lambda *_args: stage1_finish_probe(module.STAGE1_FINISH_BOSS_SAFE_X, reading["enemy_x"]),
+    )
+    state_path = tmp_path / "state.json"
+    for tick in range(4):
+        actions, state = module.decide(
+            {"ts": 1000.0 + tick * 0.3, "screenshot": "unused.png"}, state_path=state_path,
+        )
+        assert state["stage1_enemy_clear_ticks"] == 0
+        assert any("space" in action.get("keys", []) for action in actions)
+        assert state.get("stage1_cancel_sent") is not True
+
+    actions, state = module.decide({"ts": 1009.9, "screenshot": "unused.png"}, state_path=state_path)
+    assert any("space" in action.get("keys", []) for action in actions)
+    assert state.get("stage1_cancel_sent") is not True
+    actions, state = module.decide({"ts": 1010.1, "screenshot": "unused.png"}, state_path=state_path)
+    assert state["stage1_cancel_sent"] is True
+    assert not any("space" in action.get("keys", []) for action in actions)
+
+
+def test_stage1_finish_enemy_behind_does_not_block_early_cancel(tmp_path, monkeypatch):
+    module = load_brain_module()
+    monkeypatch.setattr(
+        module,
+        "screenshot_features",
+        lambda *_args: stage1_finish_probe(module.STAGE1_FINISH_BOSS_SAFE_X, 180.0),
+    )
+    state_path = tmp_path / "state.json"
+    module.decide({"ts": 1000.0, "screenshot": "unused.png"}, state_path=state_path)
+    module.decide({"ts": 1000.3, "screenshot": "unused.png"}, state_path=state_path)
+    actions, state = module.decide({"ts": 1000.6, "screenshot": "unused.png"}, state_path=state_path)
+    assert state["stage1_cancel_sent"] is True
+    assert not any("space" in action.get("keys", []) for action in actions)
+
+
+def test_stage1_finish_missing_player_does_not_count_enemy_clear_evidence(tmp_path, monkeypatch):
+    module = load_brain_module()
+    monkeypatch.setattr(
+        module,
+        "screenshot_features",
+        lambda *_args: stage1_finish_probe(None),
+    )
+    state_path = tmp_path / "state.json"
+    for tick in range(4):
+        actions, state = module.decide(
+            {"ts": 1000.0 + tick * 0.3, "screenshot": "unused.png"}, state_path=state_path,
+        )
+    assert state["stage1_enemy_clear_ticks"] == 0
+    assert any("space" in action.get("keys", []) for action in actions)
+    assert state.get("stage1_cancel_sent") is not True
+
+
 def test_stage1_finish_moves_right_while_jump_locked_until_boss_is_clear(tmp_path, monkeypatch):
     module = load_brain_module()
     reading = {"player_x": 100.0}
@@ -391,6 +491,31 @@ def draw_stage2_actor(path, *, player_x=10.0, player_y=149.0, man=None, car=None
         draw.rectangle((left, top, left + 7, top + 49), fill=(15, 15, 15))
     image.save(path)
     return path
+
+
+def test_stage1_enemy_probes_read_stage1_sprite_positions(tmp_path):
+    module = load_brain_module()
+    shot = stage2_image(tmp_path / "stage1-enemies.png")
+    pytest.importorskip("PIL.Image")
+    from PIL import Image, ImageDraw
+
+    image = Image.open(shot).convert("RGB")
+    draw = ImageDraw.Draw(image)
+    canvas_left = 320
+    canvas_top = 30
+    man_x, man_y = 50.0, 40.0
+    left = canvas_left + 2 * int(man_x + 2)
+    top = canvas_top + 2 * int(man_y + 5)
+    draw.rectangle((left, top, left + 9, top + 9), fill=(255, 190, 125))
+    car_x, car_y = 80.0, 70.0
+    left = canvas_left + 2 * int(car_x)
+    top = canvas_top + 2 * int(car_y + 7)
+    draw.rectangle((left, top, left + 9, top + 9), fill=(0, 64, 64))
+    image.save(shot)
+
+    features = module.screenshot_features(str(shot), None)
+    assert features["stage1_man_x"] == pytest.approx(man_x, abs=1.0)
+    assert features["stage1_car_x"] == pytest.approx(car_x, abs=1.0)
 
 
 def test_stage2_enemy_probes_read_bottom_lane_sprite_positions(tmp_path):

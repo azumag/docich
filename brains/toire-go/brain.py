@@ -86,6 +86,14 @@ STAGE1_FINISH_BOSS_SAFE_X = 230.0
 # obstacle grace: at the slow rate observed in the local end-to-end run,
 # x=40 -> x=230 takes roughly twenty-four seconds.
 STAGE1_FINISH_MAX_AIRBORNE_S = 35.0
+# Enemy probes are exact-fill and cover the whole playfield, but a component
+# can be hidden for one frame by sprite overlap or a capture glitch.  Require
+# three consecutive player-visible clear readings before shortening the old
+# ten-second residual-obstacle grace.  This is intentionally tick-based rather
+# than wall-clock based: the software renderer slows wall time much more than
+# the brain observation cadence, while three readings still give independent
+# captures of the whole playfield.
+STAGE1_FINISH_ENEMY_CLEAR_TICKS = 3
 # Post-grace horizontal correction happens only after residual obstacles are
 # expected to be gone.  A half-second pulse is intentionally longer than the
 # normal targeting nudge: software rendering otherwise turns a 100ms key hold
@@ -257,6 +265,15 @@ STAGE2_PRECLIMB_MAX_X = 125.0
 STAGE2_PRECLIMB_DIGIT4_MISSING_LOCK_TICKS = 12
 STAGE2_MAN_MIN = 800
 STAGE2_CAR_MIN = 300
+# Stage-1 enemies use different sprites from stage 2: the walker is the
+# yellow-shirt man1/man2 pair and the vehicle is car.png.  Their exact skin
+# RGB(255,190,125) and dark-cyan RGB(0,64,64) fills are unique in the stage-1
+# playfield: the runner skin is RGB(255,162,117), and neither color occurs in
+# the fixed toilet.  Keep the thresholds low because a partly visible residual
+# enemy is still useful evidence; the colors themselves, not the count, supply
+# the discrimination.
+STAGE1_MAN_MIN = 40
+STAGE1_CAR_MIN = 40
 RED_HUD_MIN = 8
 STAGE1_TOILET_MIN = 80
 STATE_SCHEMA = 6
@@ -781,6 +798,7 @@ def screenshot_features(path: str | None, meta: dict | None = None) -> dict:
             "stage2_toilet": 0, "stage2_toilet_x": None,
             "stage2_man_x": None, "stage2_man_y": None,
             "stage2_car_x": None, "stage2_car_y": None,
+            "stage1_man_x": None, "stage1_car_x": None,
             "distance_finish_diff": 999, "distance_finish_digit2_diff": 999,
             "distance_approach_diff": 999,
             "distance_approach_digit": None, "stage2_red_enemy_x": None,
@@ -871,9 +889,31 @@ def screenshot_features(path: str | None, meta: dict | None = None) -> dict:
             # dark fill but reaches y=0 of the sprite.
             stage2_car_x = (car_bounds[0] - canvas_left) / 2.0 - probe_x_shift - 3.0
             stage2_car_y = (car_bounds[1] - canvas_top) / 2.0
+        wide_enemy_box = (
+            canvas_left,
+            canvas_top + 35,
+            canvas_right,
+            min(canvas_bottom, canvas_top + 350),
+        )
+        stage1_man_count, stage1_man_bounds = _exact_color_count_and_bounds(
+            data, width, height, wide_enemy_box, (255, 190, 125),
+        )
+        stage1_car_count, stage1_car_bounds = _exact_color_count_and_bounds(
+            data, width, height, wide_enemy_box, (0, 64, 64),
+        )
+        stage1_man_x = None
+        if stage1_man_count >= STAGE1_MAN_MIN and stage1_man_bounds is not None:
+            # man1/2 skin starts one or two internal pixels right of the
+            # sprite origin.  The small conservative inset is enough for the
+            # finish gate; exact lane control is not needed here.
+            stage1_man_x = (stage1_man_bounds[0] - canvas_left) / 2.0 - probe_x_shift - 2.0
+        stage1_car_x = None
+        if stage1_car_count >= STAGE1_CAR_MIN and stage1_car_bounds is not None:
+            # car.png's dark-cyan fill reaches its left edge, so the leftmost
+            # exact pixel maps directly back to the sprite x coordinate.
+            stage1_car_x = (stage1_car_bounds[0] - canvas_left) / 2.0 - probe_x_shift
         red_enemy_components = _red_sprite_components(
-            data, width, height,
-            (canvas_left, canvas_top + 35, canvas_right, min(canvas_bottom, canvas_top + 350)),
+            data, width, height, wide_enemy_box,
         )
         red_enemy_candidates = []
         for count, min_x in red_enemy_components:
@@ -935,6 +975,8 @@ def screenshot_features(path: str | None, meta: dict | None = None) -> dict:
             "stage2_man_y": stage2_man_y,
             "stage2_car_x": stage2_car_x,
             "stage2_car_y": stage2_car_y,
+            "stage1_man_x": stage1_man_x,
+            "stage1_car_x": stage1_car_x,
             "distance_finish_diff": distance_finish_diff,
             "distance_finish_digit2_diff": digit2_diff,
             "distance_approach_diff": distance_approach_diff,
@@ -949,6 +991,7 @@ def screenshot_features(path: str | None, meta: dict | None = None) -> dict:
             "stage2_toilet": 0, "stage2_toilet_x": None,
             "stage2_man_x": None, "stage2_man_y": None,
             "stage2_car_x": None, "stage2_car_y": None,
+            "stage1_man_x": None, "stage1_car_x": None,
             "distance_finish_diff": 999, "distance_finish_digit2_diff": 999,
             "distance_approach_diff": 999,
             "distance_approach_digit": None, "stage2_red_enemy_x": None,
@@ -958,7 +1001,7 @@ def clear_attempt_state(state: dict) -> None:
     """Clear per-attempt movement state once the current attempt is over."""
     for key in (
         "stage1_finish", "stage1_cancel_sent", "stage1_red_last_seen",
-        "stage1_finish_since", "stage2_finish", "stage2_cancel_sent",
+        "stage1_finish_since", "stage1_enemy_clear_ticks", "stage2_finish", "stage2_cancel_sent",
         "stage2_finish_since", "stage2_red_last_seen", "stage1_finish_up_fired", "stage1_x_missing_ticks",
         "stage2_latched", "stage2_preclimb", "stage2_preclimb_hits",
         "stage2_preclimb_digit4_seen", "stage2_preclimb_digit4_missing",
@@ -1208,6 +1251,26 @@ def finish_approach_actions(player_x: float | None, player_y: float | None) -> l
             "background": True,
         })
     return actions
+
+def stage1_finish_enemy_blocked(probes: dict, player_x: float | None) -> bool:
+    """Return whether stage-1 enemy evidence is still ahead of the fixed toilet.
+
+    The fixed stage-1 toilet itself contains enough exact RGB(15,15,15) to
+    satisfy the stage-2 dark-car probe at a constant x~250,y~95.  Using that
+    probe for the finish therefore makes the playfield look permanently
+    occupied even after every real enemy has left.  Stage-1 enemies instead
+    use distinct exact skin/dark-cyan fills that neither the runner nor the
+    fixed toilet contains.  Precise lane/type separation is unnecessary here:
+    enemy respawning has already stopped in boss mode, so any residual enemy
+    still ahead in x can intersect the vertical climb.
+    """
+    px = float(player_x) if type(player_x) in (int, float) else STAGE2_NORMAL_X
+    for key in ("stage1_man_x", "stage1_car_x"):
+        enemy_x = probes.get(key)
+        if type(enemy_x) in (int, float) and float(enemy_x) > px - 30.0:
+            return True
+    return False
+
 
 def cancel_streams_action() -> dict:
     # Enter is inert during active gameplay but is a normal foreground action,
@@ -1462,6 +1525,7 @@ def decide(obs: dict, *, state_path: Path | None = None) -> tuple[list[dict], di
         state.pop("stage1_finish_since", None)
         state.pop("stage1_finish_up_fired", None)
         state.pop("stage1_x_missing_ticks", None)
+        state.pop("stage1_enemy_clear_ticks", None)
         stage2_target_x = STAGE2_NORMAL_X
         approach_detected = (
             type(probes.get("distance_approach_diff")) in (int, float)
@@ -1684,6 +1748,7 @@ def decide(obs: dict, *, state_path: Path | None = None) -> tuple[list[dict], di
             state.pop("stage1_finish_since", None)
             state.pop("stage1_finish_up_fired", None)
             state.pop("stage1_x_missing_ticks", None)
+            state.pop("stage1_enemy_clear_ticks", None)
 
         if state.get("stage1_finish") is True:
             finish_since = state.get("stage1_finish_since")
@@ -1703,8 +1768,22 @@ def decide(obs: dict, *, state_path: Path | None = None) -> tuple[list[dict], di
             boss_clear = (
                 detected_x and float(player_x) >= STAGE1_FINISH_BOSS_SAFE_X
             ) or finish_elapsed >= STAGE1_FINISH_MAX_AIRBORNE_S
+            if detected_x and not stage1_finish_enemy_blocked(probes, player_x):
+                enemy_clear_ticks = min(
+                    int(state.get("stage1_enemy_clear_ticks") or 0) + 1,
+                    STAGE1_FINISH_ENEMY_CLEAR_TICKS,
+                )
+            else:
+                # Missing player evidence is not treated as a clear playfield:
+                # the same capture problem often means enemy evidence is
+                # incomplete too, so the fixed ten-second grace remains the
+                # fail-closed behaviour.
+                enemy_clear_ticks = 0
+            state["stage1_enemy_clear_ticks"] = enemy_clear_ticks
+            enemies_proven_clear = enemy_clear_ticks >= STAGE1_FINISH_ENEMY_CLEAR_TICKS
             if (state.get("stage1_cancel_sent") is not True
-                    and (finish_elapsed < STAGE1_FINISH_JUMP_CLEAR_S or not boss_clear)):
+                    and ((finish_elapsed < STAGE1_FINISH_JUMP_CLEAR_S and not enemies_proven_clear)
+                         or not boss_clear)):
                 gameplay_actions.extend(
                     finish_approach_actions(player_x, player_y)
                 )
