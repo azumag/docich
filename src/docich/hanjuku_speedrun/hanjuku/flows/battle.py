@@ -1014,6 +1014,33 @@ def _remember_general_for_summon(mem, cur, name, hp):
         'hp': hp, 'max_hp': full}
 
 
+def _refresh_clash_zone_holds(mem, cur, screen_kind='battle'):
+    """Count consecutive readable defence frames whose passive risk is clash.
+
+    The streak is evidence of the current melee position, so any unread panel,
+    non-clash frame, wall-only risk, or frame after the hold budget starts over.
+    """
+    if mem is None:
+        return
+    if (screen_kind != 'battle' or cur.get('card_hp_unread') or cur.get('card_context_unclassified')
+            or cur.get('side') != 'defense' or cur.get('event_duel')
+            or cur.get('enemy_panel_egg_seen') is not True
+            or not _own_egg_positive(mem, cur) or _own_egg_empty(mem, cur)):
+        cur.pop('clash_zone_holds', None)
+        return
+    triggers = enemy_egg_triggers(cur.get('enemy'), player_castle_defense=True)
+    push = _egg_push_risk(mem, cur, triggers)
+    start_hp, hp = cur.get('start_ally_hp'), cur.get('ally_hp')
+    held = (push is not None and push.get('risk') == 'clash'
+            and triggers.clash_position is True
+            and int(cur.get('egg_zone_holds') or 0) < EGG_ZONE_HOLD_LIMIT
+            and not (type(start_hp) is int and type(hp) is int and hp * 2 <= start_hp))
+    if held:
+        cur['clash_zone_holds'] = int(cur.get('clash_zone_holds') or 0) + 1
+    else:
+        cur.pop('clash_zone_holds', None)
+
+
 def _card_battle_reading(screen, cur, mem=None):
     """Refresh the inputs used by damage prediction, never soldier HP guesses.
 
@@ -1043,6 +1070,7 @@ def _card_battle_reading(screen, cur, mem=None):
             # ありと誤認して崩れる (g482 の回帰で検出)。
             if measured:
                 cur['card_soldiers_current'] = True
+        cur.pop('clash_zone_holds', None)
         return
     if (b is None or b.enemy != cur.get('enemy') or b.ally != cur.get('ally')
             or any(type(hp) is not int or hp < 0 for hp in (b.enemy_hp, b.ally_hp))):
@@ -1052,6 +1080,7 @@ def _card_battle_reading(screen, cur, mem=None):
                                                              or b.ally != cur.get('ally')))
         cur['card_soldiers_current'] = False
         cur.pop('wall_egg_due', None)
+        cur.pop('clash_zone_holds', None)
         if mem is not None:
             egg_bait.cancel(mem, cur, '本人HPまたは戦闘パネルが未確認になったため召喚待ちを終了')
         return
@@ -1171,7 +1200,14 @@ def _card_battle_reading(screen, cur, mem=None):
         enemy_count = 0
     cur['ally_soldiers'], cur['enemy_soldiers'] = ally_count, enemy_count
     cur['card_soldiers_current'] = True
-    due = mem is not None and _wall_egg_due(mem, cur)
+    screen_kind = getattr(screen, 'kind', None)
+    armed = cur.get('wall_egg_due') is True
+    if screen_kind != 'battle' or cur.get('card_hp_unread') or cur.get('card_context_unclassified'):
+        cur.pop('clash_zone_holds', None)
+    if screen_kind != 'battle':
+        due = armed
+    else:
+        due = mem is not None and _wall_egg_due(mem, cur)
     if due and not cur.get('wall_egg_due'):
         _record(mem, 'battle_wall_egg_first', **_battle_labels(cur), enemy=cur.get('enemy'),
                 enemy_hp=cur.get('enemy_hp'), ally_hp=cur.get('ally_hp'),
@@ -1179,6 +1215,7 @@ def _card_battle_reading(screen, cur, mem=None):
     cur.pop('wall_egg_due', None)
     if due:
         cur['wall_egg_due'] = True
+    _refresh_clash_zone_holds(mem, cur, screen_kind)
 
 
 def _card_gate_close(mem, cur, names):
@@ -3229,6 +3266,8 @@ def _melee_step(mem, cur):
         cur['egg_zone_holds'] = zone_holds + 1 if held else zone_holds
         safe, forced = not held, bool(cur.get('melee_forced'))
         holds = 0
+    else:
+        cur.pop('clash_zone_holds', None)
     cur['melee_forced'] = forced
     # A probe is in `safe`, so melee_holds stays zero.  Only probe_ticks is
     # incremented below; inventory rechecks are not copied into either count.
