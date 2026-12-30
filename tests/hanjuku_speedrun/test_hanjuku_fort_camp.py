@@ -282,7 +282,8 @@ def test_a_non_task_recall_does_not_use_general_as_the_fort_selection_fallback()
     assert state['stage'] == 'fort_status' and state['general'] == 'ヴィーナス'
 
 
-def test_a_boss_move_fort_list_skips_a_beaten_egg_holder():
+def test_a_boss_move_fort_list_skips_a_beaten_egg_holder(monkeypatch):
+    monkeypatch.setenv('DOCICH_HANJUKU_RTA_CHART', '1')
     mem = memory(recall=fort_recall(stage='fort_list', boss_move=True, goal='ボス'))
     egg_memory.note_beaten(mem, 'ヴィーナス')
 
@@ -294,6 +295,7 @@ def test_a_boss_move_fort_list_skips_a_beaten_egg_holder():
 
 
 def test_a_boss_move_fort_of_only_beaten_egg_holders_recalls_home(monkeypatch):
+    monkeypatch.setenv('DOCICH_HANJUKU_RTA_CHART', '1')
     monkeypatch.setattr(rta_chart, 'kept_from_boss', lambda _mem, name: name in {'ヴィーナス', 'エピィ'})
     mem = memory(recall=fort_recall(stage='fort_list', boss_move=True, goal='ボス',
                                     picker_goal='ボス', destination_selected=True),
