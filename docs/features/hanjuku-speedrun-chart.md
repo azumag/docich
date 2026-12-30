@@ -2966,14 +2966,20 @@ v2524の strict review で、launch前contextに `departure_order` キーだけ�
 state に限られるが、docs の fail-closed 契約とずれていた。
 
 - `execution_cards_unverified` は `departure_order` キーがあるcontextについて、
-  値が `None`・非dict・`_valid_departure` を通らない・`blind_plan` など未検証なら
-  常に fail-closed とする。キーが無いlegacy contextや、panel_readで有効な確認は
-  従来どおり扱う。
+  値が `None`・非dict・contextのstepと違う・`_valid_departure` を通らない・
+  `blind_plan` など未検証なら常に fail-closed とする。キーが無いlegacy contextや、
+  panel_readで有効な確認は従来どおり扱う。`execution_order` と launch snapshot の
+  引き継ぎもcontextキーと違うstepのconfirmationを受け取らない。
 - `_measured_boss_kit` の sortie fallback は、`departure_binding` を持つ行について
   run identity・章・step・confirm tick・将軍/出撃元・携行札のbinding整合を検査し、
-  `panel_read` の行だけを採用する。sortie evidence の札一覧がbindingと食い違う行は
-  採用しない。bindingを持たないlegacy evidence行は従来どおり一意性と時間窓で扱う。
-- 回帰テストでは、`None`/空dict/binding欠落/別章/blindな confirmation order が
-  カード戦術・override・汚染済みleftoverを作らないこと、binding付きboss sortie
-  fallbackが有効行を残しつつ blind/oracle/identity欠落/将軍不一致/札不一致を
-  捨てることを確認する。v2525本番での効果は未確認。
+  `panel_read` の行だけを採用する。confirmation panelのスロット順と、contextへ
+  記録されるsorted multisetの差は corruption ではないため、札の一致は順序を
+  正規化して比べる。sortie evidence内の複数の札一覧やbindingとmultisetが
+  食い違う行は採用しない。bindingを持たないlegacy evidence行は従来どおり
+  一意性と時間窓で扱う。
+- 回帰テストでは、`None`/非dict/空dict/binding欠落/別章/別step/blindな
+  confirmation orderがカード戦術・override・汚染済みleftoverを作らないこと、
+  binding付きboss sortie fallbackが有効行を残しつつ blind/oracle/identity欠落/
+  将軍・出撃元・step・confirm tick・札不一致を捨てること、複数札でpanel順と
+  sorted順が違っても有効行を採用できること、retired_sortiesでも同じ判定になる
+  ことを確認する。v2525本番での効果は未確認。
