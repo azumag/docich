@@ -152,6 +152,21 @@ def test_connect4_transposition_cache_preserves_depth4_line():
     assert columns == [3, 5, 2, 1, 2, 3, 2, 2, 3, 3, 3, 2]
 
 
+def test_connect4_endgame_depth_thresholds():
+    def board_with_empty(count):
+        cells = [1] * (connect4.ROWS * connect4.COLS)
+        for index in range(count):
+            cells[index] = 0
+        return [
+            cells[row * connect4.COLS:(row + 1) * connect4.COLS]
+            for row in range(connect4.ROWS)
+        ]
+    assert connect4.choose_search_depth(board_with_empty(21)) == 5
+    assert connect4.choose_search_depth(board_with_empty(20)) == 6
+    assert connect4.choose_search_depth(board_with_empty(11)) == 6
+    assert connect4.choose_search_depth(board_with_empty(10)) == 8
+
+
 @pytest.mark.parametrize("game", GAMES)
 def test_game_script_plays_one_match_and_records_score(tmp_path, game):
     scorelog = tmp_path / "scores" / f"{game}.jsonl"
