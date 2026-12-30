@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import random
+from fractions import Fraction
 from functools import lru_cache
 
 from _common import parse_args, pause, record_score, render
@@ -230,7 +231,7 @@ def _background_arrangements(background_count: int, mines: int) -> int:
     return math.comb(background_count, mines) if 0 <= mines <= background_count else 0
 
 
-def exact_probabilities(board: "Board") -> dict[tuple[int, int], float] | None:
+def exact_probabilities(board: "Board") -> dict[tuple[int, int], Fraction] | None:
     """Return exact conditional mine probabilities for every hidden cell.
 
     Every frontier assignment consistent with the clues is weighted by the
@@ -240,6 +241,12 @@ def exact_probabilities(board: "Board") -> dict[tuple[int, int], float] | None:
     as likely as one using fewer mines.  Components are independent only
     conditional on their mine-count totals, so their distributions are
     convolved before either frontier or background marginals are computed.
+
+    The marginals are ``Fraction`` values rather than floats.  Certainty is a
+    discrete exact-inference result, and small nonzero probabilities can be
+    below any fixed floating-point epsilon (for example one arrangement out of
+    ``comb(80, 10)``), so the policy must compare them with exact zero/one
+    instead of an approximate threshold.
 
     If the bounded CSP search cannot complete, the result is ``None`` and the
     caller falls back to the older local heuristic.
@@ -254,7 +261,7 @@ def exact_probabilities(board: "Board") -> dict[tuple[int, int], float] | None:
     if not hidden_all:
         return {}
     if not constraints:
-        probability = max(0, MINES - len(board.flagged)) / len(hidden_all)
+        probability = Fraction(max(0, MINES - len(board.flagged)), len(hidden_all))
         return {cell: probability for cell in hidden_all}
 
     component_data = []
@@ -303,7 +310,7 @@ def exact_probabilities(board: "Board") -> dict[tuple[int, int], float] | None:
                     background_mines = remaining_mines - mine_count - other_mines
                     weight = _background_arrangements(background_count, background_mines)
                     numerator += assignments * other_count * weight
-            probabilities[cell] = numerator / denominator
+            probabilities[cell] = Fraction(numerator, denominator)
 
     if background:
         background_numerator = 0
@@ -313,7 +320,7 @@ def exact_probabilities(board: "Board") -> dict[tuple[int, int], float] | None:
                 background_numerator += (
                     background_mines * count * background_weights[frontier_mines]
                 )
-        background_probability = background_numerator / denominator / background_count
+        background_probability = Fraction(background_numerator, denominator * background_count)
         for cell in background:
             probabilities[cell] = background_probability
     return probabilities
@@ -446,14 +453,14 @@ class Board:
             # solver's internal memory.
             zero_cells = sorted(
                 cell for cell, probability in probabilities.items()
-                if probability <= 1e-12
+                if probability == 0
             )
             if zero_cells:
                 return ("reveal", zero_cells[0])
             uncertain = [
                 (probability, cell)
                 for cell, probability in probabilities.items()
-                if probability < 1.0 - 1e-12
+                if probability < 1
             ]
             if uncertain:
                 _probability, best_cell = min(
@@ -462,7 +469,7 @@ class Board:
                 return ("reveal", best_cell)
             one_cells = sorted(
                 cell for cell, probability in probabilities.items()
-                if probability >= 1.0 - 1e-12
+                if probability == 1
             )
             if one_cells:
                 return ("flag", one_cells[0])
