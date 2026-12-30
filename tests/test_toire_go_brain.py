@@ -585,11 +585,12 @@ def stage2_approach_features(module, approach_diff, approach_digit=None):
 def test_stage2_preclimb_requires_two_digit_hits_then_latches_up(tmp_path, monkeypatch):
     module = load_brain_module()
     reading = {"diff": 0}
-    monkeypatch.setattr(
-        module,
-        "screenshot_features",
-        lambda *_args: stage2_approach_features(module, reading["diff"]),
-    )
+    def features_without_enemy(*_args):
+        probes = stage2_approach_features(module, reading["diff"])
+        probes["stage2_man_x"] = None
+        return probes
+
+    monkeypatch.setattr(module, "screenshot_features", features_without_enemy)
     state_path = tmp_path / "state.json"
     actions, state = module.decide({"ts": 1000.0, "screenshot": "unused.png"}, state_path=state_path)
     assert state.get("stage2_preclimb") is not True
@@ -614,6 +615,28 @@ def test_stage2_preclimb_requires_two_digit_hits_then_latches_up(tmp_path, monke
     assert actions[0]["type"] == "tap_seq"
     assert any(action.get("keys") == list(module.UP_KEYS) for action in actions)
     assert not any(action.get("keys") == list(module.DOWN_KEYS) for action in actions)
+
+
+@pytest.mark.parametrize("initial_digit", [5, None])
+def test_stage2_preclimb_initial_digit5_or_probe_loss_does_not_lock(tmp_path, monkeypatch, initial_digit):
+    module = load_brain_module()
+    reading = {"digit": initial_digit}
+    monkeypatch.setattr(
+        module,
+        "screenshot_features",
+        lambda *_args: stage2_approach_features(module, 0, reading["digit"]),
+    )
+    state_path = tmp_path / "state.json"
+    module.decide({"ts": 1000.0, "screenshot": "unused.png"}, state_path=state_path)
+    actions, state = module.decide({"ts": 1000.3, "screenshot": "unused.png"}, state_path=state_path)
+    assert state["stage2_preclimb"] is True
+    assert state.get("stage2_preclimb_position_locked") is not True
+    assert any(action.get("keys") == list(module.RIGHT_KEYS) for action in actions)
+
+    reading["digit"] = 3
+    actions, state = module.decide({"ts": 1000.6, "screenshot": "unused.png"}, state_path=state_path)
+    assert state["stage2_preclimb_position_locked"] is True
+    assert any(action.get("keys") == list(module.LEFT_KEYS) for action in actions)
 
 
 def test_stage2_preclimb_digit4_window_closes_on_recognized_digit3(tmp_path, monkeypatch):
