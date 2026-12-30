@@ -1184,7 +1184,6 @@ def _snapshot(corners, rotation, audio_priority=None, now=None,
         "rotation_excluded": _rotation_excluded_summary(
             rotation.get("excluded"), rotation.get("excluded_omitted")),
         "rotation_toire_go_eligible": _yes_no(rotation.get("toire_go_eligible")),
-        "kenbun_paused": _kenbun_pause_summary(rotation.get("kenbun_paused_topics")),
         "busy_states": _busy_corner_summary(corner_states, now) or "none",
         "queued_manual": "present" if rotation.get("queued_manual") is True else "absent",
         "manual_pending": "present" if rotation.get("manual_pending") is True else "absent",
@@ -1232,6 +1231,9 @@ def _snapshot(corners, rotation, audio_priority=None, now=None,
             next_age if type(next_age) is int and 0 <= next_age <= 86400 else -1
         ),
     }
+    kenbun_paused = _kenbun_pause_summary(rotation.get("kenbun_paused_topics"))
+    if kenbun_paused is not None:
+        result["kenbun_paused"] = kenbun_paused
     if isinstance(soren_game, dict):
         result["soren_state"] = _fixed(soren_game.get("state"), SOREN_GAME_STATES)
         result["soren_age_sec"] = _bounded_int(soren_game.get("age_sec"), 7 * 86400)
@@ -2075,7 +2077,6 @@ def run(
             f"rotation_reason={snapshot['rotation_reason']} "
             f"rotation_excluded={snapshot['rotation_excluded']} "
             f"toire_go_eligible={snapshot['rotation_toire_go_eligible']} "
-            f"kenbun_paused={snapshot['kenbun_paused'] or 'unknown'} "
             f"busy_states={snapshot['busy_states']} "
             f"queued_manual={snapshot['queued_manual']} "
             f"manual_pending={snapshot['manual_pending']} "
@@ -2098,6 +2099,8 @@ def run(
             f"next_due_in_sec={snapshot['next_corner_due_in_sec']} "
             f"next_notice_age_sec={snapshot['next_corner_updated_age_sec']}"
         )
+        if "kenbun_paused" in snapshot:
+            line += f" kenbun_paused={snapshot['kenbun_paused']}"
         if "soren_state" in snapshot:
             line += (
                 f" soren={snapshot['soren_state']}/{snapshot['soren_age_sec']}s"
