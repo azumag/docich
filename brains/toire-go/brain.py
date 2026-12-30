@@ -781,7 +781,8 @@ def screenshot_features(path: str | None, meta: dict | None = None) -> dict:
             "stage2_toilet": 0, "stage2_toilet_x": None,
             "stage2_man_x": None, "stage2_man_y": None,
             "stage2_car_x": None, "stage2_car_y": None,
-            "distance_finish_diff": 999, "distance_approach_diff": 999,
+            "distance_finish_diff": 999, "distance_finish_digit2_diff": 999,
+            "distance_approach_diff": 999,
             "distance_approach_digit": None, "stage2_red_enemy_x": None,
             "restart_digit_diff": 999, "player_x": None, "player_y": None}
     try:
@@ -935,6 +936,7 @@ def screenshot_features(path: str | None, meta: dict | None = None) -> dict:
             "stage2_car_x": stage2_car_x,
             "stage2_car_y": stage2_car_y,
             "distance_finish_diff": distance_finish_diff,
+            "distance_finish_digit2_diff": digit2_diff,
             "distance_approach_diff": distance_approach_diff,
             "distance_approach_digit": approach_digit,
             "stage2_red_enemy_x": stage2_red_enemy_x,
@@ -947,7 +949,8 @@ def screenshot_features(path: str | None, meta: dict | None = None) -> dict:
             "stage2_toilet": 0, "stage2_toilet_x": None,
             "stage2_man_x": None, "stage2_man_y": None,
             "stage2_car_x": None, "stage2_car_y": None,
-            "distance_finish_diff": 999, "distance_approach_diff": 999,
+            "distance_finish_diff": 999, "distance_finish_digit2_diff": 999,
+            "distance_approach_diff": 999,
             "distance_approach_digit": None, "stage2_red_enemy_x": None,
             "restart_digit_diff": 999, "player_x": None, "player_y": None}
 
@@ -959,7 +962,7 @@ def clear_attempt_state(state: dict) -> None:
         "stage2_finish_since", "stage2_red_last_seen", "stage1_finish_up_fired", "stage1_x_missing_ticks",
         "stage2_latched", "stage2_preclimb", "stage2_preclimb_hits",
         "stage2_preclimb_digit4_seen", "stage2_preclimb_digit4_missing",
-        "stage2_player_y_prev", "stage2_jump_descending",
+        "stage2_preclimb_position_locked", "stage2_player_y_prev", "stage2_jump_descending",
     ):
         state.pop(key, None)
 
@@ -1503,13 +1506,27 @@ def decide(obs: dict, *, state_path: Path | None = None) -> tuple[list[dict], di
             state["stage2_preclimb_digit4_missing"] = missing
         digit4_seen = state.get("stage2_preclimb_digit4_seen") is True
         digit4_missing = int(state.get("stage2_preclimb_digit4_missing") or 0)
-        preclimb_position_locked = preclimb and (
-            (
-                approach_digit == 3
-                or digit4_missing >= STAGE2_PRECLIMB_DIGIT4_MISSING_LOCK_TICKS
-            )
-            if digit4_seen else approach_digit != 4
-        )
+        position_locked = state.get("stage2_preclimb_position_locked") is True
+        if preclimb and not position_locked:
+            # The cutoff is a one-way state transition, not a property of the
+            # current frame.  Correct-font digit 3 is reliable, but the small
+            # red cell often becomes unreadable again in the 2xx range while
+            # sprites overlap it.  Recomputing the cutoff from those missing
+            # frames re-enabled enemy crossing for up to twelve ticks and was
+            # observed carrying the runner back to x~185 immediately before
+            # the moving-toilet cancel.  Once digit 3 (or the bounded corrupt-
+            # digit fallback) closes the crossing window, it therefore stays
+            # closed until the per-attempt state is cleared.
+            if digit4_seen:
+                position_locked = (
+                    approach_digit == 3
+                    or digit4_missing >= STAGE2_PRECLIMB_DIGIT4_MISSING_LOCK_TICKS
+                )
+            else:
+                position_locked = approach_digit != 4
+            if position_locked:
+                state["stage2_preclimb_position_locked"] = True
+        preclimb_position_locked = preclimb and position_locked
         if not preclimb_position_locked:
             avoidance_target = stage2_avoidance_target(
                 probes, player_x, preclimb_window=preclimb)
@@ -1543,7 +1560,15 @@ def decide(obs: dict, *, state_path: Path | None = None) -> tuple[list[dict], di
             # decides when the protected jump chain is cancelled below: the
             # fixed frame count otherwise depends too strongly on software
             # rendering speed and on where the current jump arc happens to be.
-            if probes["distance_finish_diff"] <= DISTANCE_FINISH_HAMMING_MAX:
+            # The combined finish bitmap cannot be used here: even 4xx/blank
+            # cells retain a small digit-1 fragment inside the legacy hamming
+            # threshold, so it latches at the 500cm warning and starts the
+            # probe-loss fallback several seconds before the moving toilet
+            # exists.  Digit 2 is distinct in correct-font production captures;
+            # the large exact-fill toilet sprite is an independent unambiguous
+            # activation signal when it is visible.
+            if (probes.get("distance_finish_digit2_diff", 999) <= DISTANCE_FINISH_HAMMING_MAX
+                    or probes["stage2_toilet"] >= STAGE2_TOILET_MIN):
                 state["stage2_finish"] = True
                 if type(state.get("stage2_finish_since")) not in (int, float):
                     state["stage2_finish_since"] = now
@@ -1623,6 +1648,7 @@ def decide(obs: dict, *, state_path: Path | None = None) -> tuple[list[dict], di
             "stage2_finish", "stage2_cancel_sent", "stage2_finish_since", "stage2_red_last_seen",
             "stage2_preclimb", "stage2_preclimb_hits", "stage2_player_y_prev", "stage2_jump_descending",
             "stage2_preclimb_digit4_seen", "stage2_preclimb_digit4_missing",
+            "stage2_preclimb_position_locked",
         ):
             state.pop(key, None)
         # In stage 1 the distance is clamped at 500cm and the toilet is fixed

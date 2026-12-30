@@ -515,6 +515,32 @@ def test_stage2_preclimb_digit4_window_closes_on_recognized_digit3(tmp_path, mon
     assert not any(action.get("keys") == list(module.RIGHT_KEYS) for action in actions)
 
 
+def test_stage2_preclimb_digit3_cutoff_stays_latched_through_probe_loss(tmp_path, monkeypatch):
+    module = load_brain_module()
+    reading = {"digit": 4}
+    monkeypatch.setattr(
+        module,
+        "screenshot_features",
+        lambda *_args: stage2_approach_features(module, 0, reading["digit"]),
+    )
+    state_path = tmp_path / "state.json"
+    module.decide({"ts": 1000.0, "screenshot": "unused.png"}, state_path=state_path)
+    module.decide({"ts": 1000.3, "screenshot": "unused.png"}, state_path=state_path)
+    reading["digit"] = 3
+    actions, state = module.decide({"ts": 1000.6, "screenshot": "unused.png"}, state_path=state_path)
+    assert state["stage2_preclimb_position_locked"] is True
+    assert any(action.get("keys") == list(module.LEFT_KEYS) for action in actions)
+
+    # Live captures repeatedly lose the small red digit cell in the 2xx range.
+    # That corruption must not reopen the rightward enemy-crossing window after
+    # the reliable digit-3 cutoff has already closed it.
+    reading["digit"] = None
+    actions, state = module.decide({"ts": 1000.9, "screenshot": "unused.png"}, state_path=state_path)
+    assert state["stage2_preclimb_position_locked"] is True
+    assert any(action.get("keys") == list(module.LEFT_KEYS) for action in actions)
+    assert not any(action.get("keys") == list(module.RIGHT_KEYS) for action in actions)
+
+
 def test_stage2_preclimb_missing_digits_close_window_only_after_sustained_loss(tmp_path, monkeypatch):
     module = load_brain_module()
     reading = {"digit": 4}
@@ -711,6 +737,7 @@ def stage2_finish_features(module, toilet_x):
         "stage2_toilet": module.STAGE2_TOILET_MIN,
         "stage2_toilet_x": toilet_x,
         "distance_finish_diff": 0,
+        "distance_finish_digit2_diff": 999,
         "distance_approach_diff": 999,
         "restart_digit_diff": 999,
         "player_x": 10.0,
@@ -859,6 +886,39 @@ def test_stage2_finish_enemy_already_behind_does_not_delay_cancel(tmp_path, monk
     actions, state = module.decide({"ts": 1000.0, "screenshot": "unused.png"}, state_path=tmp_path / "state.json")
     assert state["stage2_cancel_sent"] is True
     assert not any("space" in action.get("keys", []) for action in actions)
+
+
+def test_stage2_finish_combined_bitmap_fragment_does_not_latch_at_500cm(tmp_path, monkeypatch):
+    module = load_brain_module()
+
+    def features():
+        value = stage2_finish_features(module, None)
+        # 4xx/blank red cells keep a digit-1 fragment inside the legacy finish
+        # threshold, while digit 2 and the moving-toilet sprite are absent.
+        value["distance_finish_diff"] = 32
+        value["distance_finish_digit2_diff"] = 999
+        value["stage2_toilet"] = 0
+        return value
+
+    monkeypatch.setattr(module, "screenshot_features", lambda *_args: features())
+    actions, state = module.decide({"ts": 1000.0, "screenshot": "unused.png"}, state_path=tmp_path / "state.json")
+    assert state.get("stage2_finish") is not True
+    assert any("space" in action.get("keys", []) for action in actions)
+
+
+def test_stage2_finish_digit2_latches_without_toilet_sprite(tmp_path, monkeypatch):
+    module = load_brain_module()
+
+    def features():
+        value = stage2_finish_features(module, None)
+        value["distance_finish_digit2_diff"] = 0
+        value["stage2_toilet"] = 0
+        return value
+
+    monkeypatch.setattr(module, "screenshot_features", lambda *_args: features())
+    actions, state = module.decide({"ts": 1000.0, "screenshot": "unused.png"}, state_path=tmp_path / "state.json")
+    assert state["stage2_finish"] is True
+    assert any("space" in action.get("keys", []) for action in actions)
 
 
 def test_stage2_finish_probe_loss_has_bounded_fallback(tmp_path, monkeypatch):
