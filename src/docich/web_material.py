@@ -29,7 +29,19 @@ MAX_SOURCES = 4
 MAX_QUERY_CHARS = 256
 MAX_EXCERPT_BYTES = 8192
 MAX_ALLOWED_HOSTS = 16
+# The receipt verifier accepts only text/plain or text/html.  A candidate whose
+# public path is explicitly a PDF can therefore never become evidence; spending one
+# of the four bounded body fetches on it only starves later fetchable sources.
+_UNSUPPORTED_EVIDENCE_SUFFIXES = frozenset({".pdf"})
 _HOST_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+
+
+def _supported_evidence_url(url: str) -> bool:
+    try:
+        path = urlsplit(url).path.lower()
+    except ValueError:
+        return False
+    return not any(path.endswith(suffix) for suffix in _UNSUPPORTED_EVIDENCE_SUFFIXES)
 
 
 @dataclass(frozen=True)
@@ -290,7 +302,8 @@ def collect_verified_web_material(
                 saw_raw_result = True
             for value in found[:8]:
                 url = canonical_url(value)
-                if not url or not _host_allowed(url, hosts):
+                if (not url or not _host_allowed(url, hosts)
+                        or not _supported_evidence_url(url)):
                     continue
                 if url not in candidate_queries and len(candidates) < 16:
                     candidates.append(url)

@@ -35,6 +35,11 @@ import xml.etree.ElementTree as ElementTree
 
 MAX_BODY = 131072
 MAX_TEXT = 16384
+# 8 KiB is the conventional bounded HTTP header-line size used by mainstream
+# reverse proxies.  Modern public sites legitimately carry Content-Security-Policy
+# lines over the older 4 KiB cap, while the isolated child still bounds worst-case
+# header memory to 32 lines * 8 KiB before any body bytes are accepted.
+MAX_HEADER_LINE_BYTES = 8192
 MAX_REPLY = 65536
 MAX_FETCHES = 4
 FETCH_TIMEOUT = 8.0
@@ -242,7 +247,7 @@ def fetch_worker(url: str, timeout: float) -> dict:
     context.check_hostname = True
     context.verify_mode = ssl.CERT_REQUIRED
     # This process owns these stdlib limits; nothing changes in the host process.
-    http.client._MAXLINE = 4096
+    http.client._MAXLINE = MAX_HEADER_LINE_BYTES
     http.client._MAXHEADERS = 32
     with _connect_validated(answers, deadline) as raw:
         with context.wrap_socket(raw, server_hostname=p.hostname) as conn:
@@ -311,7 +316,7 @@ def search_worker(query: str, timeout: float, api_key: str = "") -> dict:
     context.check_hostname = True
     context.verify_mode = ssl.CERT_REQUIRED
     # This process owns these stdlib limits; nothing changes in the host process.
-    http.client._MAXLINE = 4096
+    http.client._MAXLINE = MAX_HEADER_LINE_BYTES
     http.client._MAXHEADERS = 32
     with _connect_validated(answers, deadline) as raw:
         with context.wrap_socket(raw, server_hostname=p.hostname) as conn:
@@ -422,7 +427,7 @@ def cloudflare_search_worker(
     context = ssl.create_default_context()
     context.check_hostname = True
     context.verify_mode = ssl.CERT_REQUIRED
-    http.client._MAXLINE = 4096
+    http.client._MAXLINE = MAX_HEADER_LINE_BYTES
     http.client._MAXHEADERS = 32
     body = {
         "query": query,
@@ -561,7 +566,7 @@ def arxiv_search_worker(query: str, timeout: float) -> dict:
     context = ssl.create_default_context()
     context.check_hostname = True
     context.verify_mode = ssl.CERT_REQUIRED
-    http.client._MAXLINE = 4096
+    http.client._MAXLINE = MAX_HEADER_LINE_BYTES
     http.client._MAXHEADERS = 32
     with _connect_validated(answers, deadline) as raw:
         with context.wrap_socket(raw, server_hostname=host) as conn:
@@ -694,7 +699,7 @@ def wikipedia_search_worker(query: str, timeout: float) -> dict:
     context = ssl.create_default_context()
     context.check_hostname = True
     context.verify_mode = ssl.CERT_REQUIRED
-    http.client._MAXLINE = 4096
+    http.client._MAXLINE = MAX_HEADER_LINE_BYTES
     http.client._MAXHEADERS = 32
     with _connect_validated(answers, deadline) as raw:
         with context.wrap_socket(raw, server_hostname=host) as conn:
