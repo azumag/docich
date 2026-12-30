@@ -8,9 +8,28 @@ import sys
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "games" / "text-games"))
+from minesweeper import certain_move_from_constraints  # noqa: E402
+
 GAMES = ("twenty48", "minesweeper", "sokoban", "connect4")
 SCRIPTS = {}
 WRAPPER = ROOT / "games" / "cli-wrappers" / "selfplay_docich.sh"
+
+
+def test_minesweeper_subset_inference_reveals_zero_difference_extra_cell():
+    constraints = [
+        (frozenset({(0, 0), (0, 1)}), 1),
+        (frozenset({(0, 0), (0, 1), (0, 2)}), 1),
+    ]
+    assert certain_move_from_constraints(constraints) == ("reveal", (0, 2))
+
+
+def test_minesweeper_subset_inference_flags_full_difference_extra_cell():
+    constraints = [
+        (frozenset({(0, 0), (0, 1)}), 1),
+        (frozenset({(0, 0), (0, 1), (0, 2)}), 2),
+    ]
+    assert certain_move_from_constraints(constraints) == ("flag", (0, 2))
 
 
 @pytest.mark.parametrize("game", GAMES)
