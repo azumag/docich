@@ -89,6 +89,15 @@ def test_unreachable_vulnerable_ghost_does_not_suppress_food(tmp_path):
     assert decide(text, tmp_path)[0]["keys"] == ["Right"]
 
 
+def test_far_vulnerable_ghost_does_not_suppress_food(tmp_path):
+    # The digit is the seconds remaining.  At the conservative default of two
+    # cells per second, a five-cell pursuit cannot finish with only two
+    # seconds left, so the adjacent pellet remains the better target.
+    text = pane(["", "  C.", "   ", "   ", "   ", "   ", "  2"])
+    write_map(tmp_path, {(2, 1), (3, 1), (2, 2), (2, 3), (2, 4), (2, 5), (2, 6)})
+    assert decide(text, tmp_path)[0]["keys"] == ["Right"]
+
+
 def test_no_food_still_moves(tmp_path):
     write_map(tmp_path, {(1, 1), (2, 1)})
     assert decide(pane(["", " C"]), tmp_path)[0]["keys"] == ["Right"]

@@ -27,7 +27,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 WEIGHTS_PATH = Path(os.environ.get(
     "DOCICH_BRAIN_WEIGHTS", str(REPO_ROOT / "run/brain/pacman4console/weights.json"),
 ))
-DEFAULT_WEIGHTS = {"ghost_radius": 1.0}
+DEFAULT_WEIGHTS = {"ghost_radius": 1.0, "vulnerable_pursuit_speed": 2.0}
 LEVELS_DIR = Path(os.environ.get("DOCICH_PACMAN_LEVELS_DIR", "/usr/share/pacman4console/Levels"))
 WIDTH, HEIGHT = 28, 29
 DIRS = (("Up", 0, -1), ("Left", -1, 0), ("Down", 0, 1), ("Right", 1, 0))
@@ -85,7 +85,7 @@ def decide(text: str, weights: dict) -> str | None:
         return None
     rows = [row[1:WIDTH + 1].ljust(WIDTH) for row in lines[1:HEIGHT + 1]]
     heads, food = [], set()
-    ghosts, vulnerable_ghosts = set(), set()
+    ghosts, vulnerable_ghosts = set(), {}
     for y, row in enumerate(rows):
         for x, ch in enumerate(row):
             if ch == "C":
@@ -100,11 +100,11 @@ def decide(text: str, weights: dict) -> str | None:
                 # remaining seconds digit (tleft + '0').  Those digits are the
                 # actual blue ghosts, not wall or HUD noise: they move at half
                 # speed and are worth far more than a one-point pellet.
-                vulnerable_ghosts.add((x, y))
+                vulnerable_ghosts[(x, y)] = int(ch)
     if len(heads) != 1:
         return None
     head = heads[0]
-    visible = food | ghosts | vulnerable_ghosts | {head}
+    visible = food | ghosts | set(vulnerable_ghosts) | {head}
     walkable = load_map(int(level[1]))
     if walkable is None or not visible <= walkable:
         # Missing/mismatched map: do not infer corridors through invisible walls.
@@ -118,34 +118,53 @@ def decide(text: str, weights: dict) -> str | None:
 
     def route(blocked, targets):
         seen = {head}
-        queue = deque([(head, None)])
+        queue = deque([(head, None, 0)])
         while queue:
-            cell, first = queue.popleft()
-            if cell in targets:
-                return first
+            cell, first, distance = queue.popleft()
+            if cell in targets and first is not None:
+                return first, distance
             for key, nxt in neighbours(cell):
                 if nxt in walkable and nxt not in blocked and nxt not in seen:
                     seen.add(nxt)
-                    queue.append((nxt, first or key))
+                    queue.append((nxt, first or key, distance + 1))
+        return None
+
+    def route_key(blocked, targets):
+        found = route(blocked, targets)
+        return found[0] if found is not None else None
+
+    pursuit_speed = float(max(0, min(4, weights["vulnerable_pursuit_speed"])))
+
+    def vulnerable_route(blocked):
+        if not vulnerable_ghosts:
+            return None
+        found = route(blocked, set(vulnerable_ghosts))
+        if found is None:
+            return None
+        first, distance = found
+        remaining = max(vulnerable_ghosts.values())
+        # pacman.h sets SpeedOfGame to 175ms, so Pacman traverses about 5.7
+        # cells/s.  Vulnerable ghosts move at half speed; a directly fleeing
+        # ghost can therefore be caught at a theoretical closing rate of about
+        # 2.9 cells/s.  The default 2 cells/s is deliberately conservative
+        # because turns, tunnels, and the ghost's random choices make the real
+        # rate lower.  It prevents cross-maze pursuits that cannot finish
+        # before the countdown digit expires.
+        if distance <= remaining * pursuit_speed:
+            return first
         return None
 
     # A vulnerable ghost is worth 20 points before the chain multiplier, while
     # a pellet is worth 1.  It also moves at half speed until its countdown
-    # expires, so the standard power-up play is to chase it rather than keep
-    # avoiding it as if it were still dangerous.  The brain is stateless and
-    # cannot predict the ghost's next random turn, so shortest-path pursuit of
-    # its current cell is a bounded greedy approximation rather than a plan.
-    targets = vulnerable_ghosts or food
-    key = route(danger, targets)
-    if key is None and vulnerable_ghosts:
-        # A ghost can be vulnerable while still inside the ghost house, whose
-        # door is impassable to Pacman.  An unreachable blue ghost must not
-        # suppress all pellet collection for the rest of the power-up.
-        key = route(danger, food)
+    # expires, so the standard power-up play is to chase a reachable one rather
+    # than keep avoiding it as if it were still dangerous.  Food remains the
+    # target when the blue ghost is too far away or unreachable (for example
+    # inside the ghost house, whose door is impassable to Pacman).
+    key = vulnerable_route(danger) or route_key(danger, food)
     if key is None:
         # Emergency movement preserves the previous fail-open behavior when
         # every safe route is blocked by ordinary ghosts.
-        key = route(ghosts, targets) or route(ghosts, food)
+        key = vulnerable_route(ghosts) or route_key(ghosts, food)
     if key:
         return key
     # Still supply a movement key between levels / when food is unreachable;
