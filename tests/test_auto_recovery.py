@@ -528,6 +528,54 @@ def test_overdue_rotation_uses_explicit_hard_end_for_write_ahead_view_owner(h):
     assert h.tick()["last_result"] == "stop:0"
 
 
+@pytest.mark.parametrize("snapshot_key", [
+    "previous_runtime_identity",
+    "starting_runtime_identity",
+    "restored_runtime_identity",
+])
+def test_overdue_rotation_ignores_lifecycle_runtime_snapshots(h, snapshot_key):
+    h.overdue_meriken_rotation()
+    owner = json.loads((h.state_dir / "soren91_corner.json").read_text())
+    owner.pop("rotation_runtime_id")
+    owner.pop("ends_at")
+    owner["hard_ends_at"] = h.now - 1
+    active_proof = {
+        "game": "soren91", "runtime_id": "g1-abcdef",
+        "generation": 1, "lease_id": None,
+    }
+    owner[snapshot_key] = dict(active_proof)
+    owner["weather_runtime_identity"] = {
+        "game": "soren91", "runtime_id": "g2-current",
+        "generation": 2, "lease_id": None,
+    }
+    (h.state_dir / "soren91_corner.json").write_text(json.dumps(owner))
+    h.tick()
+    h.rotation_heartbeat()
+    assert h.tick(10000)["status"] == "healthy"
+    assert h.stopped_units == []
+
+
+def test_overdue_rotation_requires_active_game_to_match_owner_game(h):
+    h.overdue_meriken_rotation()
+    owner = json.loads((h.state_dir / "soren91_corner.json").read_text())
+    owner.pop("rotation_runtime_id")
+    owner.pop("ends_at")
+    owner["hard_ends_at"] = h.now - 1
+    owner["weather_runtime_identity"] = {
+        "game": "robots", "runtime_id": "g1-abcdef",
+        "generation": 1, "lease_id": None,
+    }
+    (h.state_dir / "soren91_corner.json").write_text(json.dumps(owner))
+    h.plane["active"]["game"] = "robots"
+    canonical, _ = h.store.canonical.load()
+    canonical["active"]["game"] = "robots"
+    h.store.canonical.save(canonical)
+    h.tick()
+    h.rotation_heartbeat()
+    assert h.tick(10000)["status"] == "healthy"
+    assert h.stopped_units == []
+
+
 def test_overdue_rotation_ignores_soft_ends_without_retro_runtime_binding(h):
     h.overdue_meriken_rotation()
     owner = json.loads((h.state_dir / "soren91_corner.json").read_text())
