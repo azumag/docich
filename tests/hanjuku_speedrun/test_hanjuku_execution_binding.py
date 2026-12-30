@@ -10,6 +10,7 @@ import pytest
 
 from docich.hanjuku_speedrun import hanjuku_chart as chart, hanjuku_policy as p
 from docich.hanjuku_speedrun.hanjuku.os_layer.screen import Screen
+from docich.hanjuku_speedrun.hanjuku.judgment.battle import _carried_kit, _confirmed_carried_kit
 from docich.hanjuku_speedrun.hanjuku.strategy.execution import confirm_departure_order, execution_claimed
 from .test_hanjuku_sortie_evidence import actor_panel, measured_loaded_sortie
 from docich.hanjuku_speedrun.hanjuku.state.regions import flow as _flow, journal as _journal
@@ -25,13 +26,17 @@ def memory():
         'order_context': {}, 'garrison': {'カストーラ': ['ゼウス', 'ヴィーナス']}}
 
 
-def confirm(mem, order=None):
+def confirm(mem, order=None, *, evidence='panel_read'):
     if order is None:
         order = next(o for o in chart.orders(1) if o['step'] == '1-A3')
-    frozen = confirm_departure_order(order, mem, 'ゼウス', 'カストーラ', ['クースカン'])
+    frozen = confirm_departure_order(order, mem, 'ゼウス', 'カストーラ', ['クースカン'],
+                                     evidence=evidence)
     assert frozen is not None
+    observed = {'general': 'ゼウス'}
+    if evidence == 'panel_read':
+        observed['cards'] = ['クースカン']
     _plan_region(mem)['order_context']['1-A3'] = {'actual_general': 'ゼウス', 'departure_order': frozen,
-                                  'observed_metric': {'general': 'ゼウス', 'cards': ['クースカン']}}
+                                  'observed_metric': observed}
     _flow(mem)['sortie_attempt'] = {'step': '1-A3', 'target_seen': True, 'confirmation_tick': 20}
     return order
 
@@ -124,6 +129,24 @@ def test_marker_return_is_same_execution_but_new_retry_requires_fresh_confirmati
     _flow(mem).pop('sortie_attempt'); _world(mem)['sorties'] = {}
     assert p._order_for_step(mem, '1-A3')['target'] == 'けっかい'
     assert p._sortie_general(p._order_for_step(mem, '1-A3'), mem) == 'ヴィーナス'
+
+
+def test_blind_marker_return_keeps_ownership_without_measuring_the_kit():
+    """g1990 ch8 13:28's interruption path with an unreadable confirmation.
+
+    The blind binding must own the restored picker even after a replacement
+    plan appears, but its ``blind_plan`` evidence keeps the planned rows out of
+    the measured-kit readers.
+    """
+    mem = memory(); confirm(mem, evidence='blind_plan'); interrupt(mem); mutate_plan(mem)
+    p.observe_sortie_transition(Screen([], None, '', kind='map_target'), mem, 'unknown')
+    assert _plan_region(mem)['orders']['1-A3'] == 'pending'
+    order = assert_frozen(mem)
+    assert order['departure_binding']['evidence'] == 'blind_plan'
+    assert 'cards' not in _plan_region(mem)['order_context']['1-A3']['observed_metric']
+    cur = {'step': '1-A3', 'ally': 'ゼウス'}
+    assert _confirmed_carried_kit(mem, cur) is None
+    assert _carried_kit(mem, cur) is None
 
 
 @pytest.mark.parametrize('change', ['runtime_id', 'generation', 'lease_id', 'chapter',

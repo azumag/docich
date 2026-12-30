@@ -152,13 +152,19 @@ def _restock_empty_kit(order, mem, cards, *, rare_kit=None):
 
 
 def _deploy_cards(order, mem):
+    """The departure-time kit rows usable for planning and ownership.
+
+    A panel-read binding is measured evidence. A blind binding is only the kit
+    frozen when that approval was sent; exact "proved carried" readers must use
+    ``verified_bound_fields`` instead of this list.
+    """
     from docich.hanjuku_speedrun.hanjuku.strategy.execution import bound_fields
     boss = _is_boss_order(order, mem)
     bound = bound_fields(order, mem)
     if order.get('_execution_bound') is True and bound is None:
         return []
     if bound is not None:
-        cards = list(bound['cards'])  # actual carried copies, never a later kit
+        cards = list(bound['cards'])  # departure-time rows, never a later kit
         for card in (mem.get('kit_spent') or {}).get(order['step']) or ():
             if card in cards:
                 cards.remove(card)

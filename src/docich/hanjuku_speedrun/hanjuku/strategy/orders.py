@@ -20,7 +20,7 @@ from docich.hanjuku_speedrun.hanjuku.strategy import edition
 from docich.hanjuku_speedrun.hanjuku.strategy import final_boss
 from docich.hanjuku_speedrun.hanjuku.strategy import routes
 from docich.hanjuku_speedrun.hanjuku.strategy import unreadable_card_block
-from docich.hanjuku_speedrun.hanjuku.strategy.execution import bound_fields, execution_claimed, execution_order
+from docich.hanjuku_speedrun.hanjuku.strategy.execution import bound_fields, execution_claimed, execution_order, verified_bound_fields
 from docich.hanjuku_speedrun.hanjuku.state import egg_memory
 from docich.hanjuku_speedrun.hanjuku.state.lifecycle import LIVE_ORDER_STATES, RETIRED_ORDER_STATES, SortieStatus, transition_sortie_status
 from docich.hanjuku_speedrun.hanjuku.state.regions import world as _world, flow as _flow, journal as _journal, sorties as _sorties, plan as _plan_region
@@ -3919,7 +3919,7 @@ def _tactics(mem, step):
     order = _order_for_step(mem, step)
     if order is None and execution_claimed(mem, step):
         return ()
-    bound = bound_fields(order, mem)
+    bound = verified_bound_fields(order, mem)
     roles = bound['roles'] if bound is not None else None
     rare_kit = roles['rare'] if roles is not None else (mem.get('rare_card_kit') or {}).get(step)
     strong_kit = strong_card_kit_cards(roles['strong'] if roles is not None else
@@ -3927,7 +3927,7 @@ def _tactics(mem, step):
     rare = ()
     carried = None
     if rare_kit is not None and order:
-        carried = (list(order['cards']) if bound_fields(order, mem) is not None else
+        carried = (list(order['cards']) if bound is not None else
                    list(((_plan_region(mem).get('order_context') or {}).get(step) or {}).get('observed_metric', {}).get('cards') or []))
         for card in (mem.get('kit_spent') or {}).get(step) or ():
             if card in carried:

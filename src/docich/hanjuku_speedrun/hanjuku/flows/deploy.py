@@ -3787,7 +3787,11 @@ def _empty_card_select_step(screen, mem, order):
     return [pad('b')]
 
 
-def _bind_departure_confirmation(mem, order, context, source, cards, *, expected_cards=None, observed_cards=None):
+_OBSERVED_CARDS_UNSET = object()
+
+
+def _bind_departure_confirmation(mem, order, context, source, cards, *, expected_cards=None,
+                                 observed_cards=_OBSERVED_CARDS_UNSET, evidence='panel_read'):
     """Freeze the confirmation this approval is about to send.
 
     Returns ``(departure, invalid)``.  Without a run identity the synthetic
@@ -3796,19 +3800,24 @@ def _bind_departure_confirmation(mem, order, context, source, cards, *, expected
     """
     from docich.hanjuku_speedrun.hanjuku.strategy.execution import confirm_departure_order
     from docich.hanjuku_speedrun.hanjuku.os_layer.roster import run_identity
-    expected_cards = list(cards) if expected_cards is None else list(expected_cards)
-    observed_cards = sorted(cards) if observed_cards is None else observed_cards
-    departure = confirm_departure_order(order, mem, context['general'], source, cards)
+    expected_cards = sorted(cards) if expected_cards is None else sorted(expected_cards)
+    if observed_cards is _OBSERVED_CARDS_UNSET:
+        observed_cards = sorted(cards)
+    departure = confirm_departure_order(order, mem, context['general'], source, cards,
+                                        evidence=evidence)
     invalid = run_identity(mem.get('_run_identity')) is not None and departure is None
     if invalid:
         return None, True
+    observed_metric = {'general': context['general']}
+    if observed_cards is not None:
+        observed_metric['cards'] = observed_cards
     _plan_region(mem).setdefault('order_context', {})[order['step']] = {
         'strategy_variant': context['strategy_variant'],
         'deviation_reason': context['deviation_reason'],
         'actual_general': context['general'], 'planned_general': order['general'],
         'expected_metric': (context['expected_metric'] if (mem.get('retry_context') or {}).get(order['step'])
                             else {'general': order['general'], 'cards': expected_cards}),
-        'observed_metric': {'general': context['general'], 'cards': observed_cards},
+        'observed_metric': observed_metric,
         **({'departure_order': departure} if departure is not None else {})}
     _flow(mem)['sortie_attempt'] = {'step': order['step'], 'target_seen': False,
         **({'confirmation_tick': departure['departure_binding']['confirm_tick']}
@@ -3835,6 +3844,27 @@ def _replan_with_roster(mem, castle):
     mem.pop('chart_plan_tick', None)
     _record(mem, 'roster_replan', castle=castle, observed_metric={'orders': waiting[:8]},
             reason='一覧で確認できた将軍を出撃に加えるため、残りの計画を組み直す')
+
+
+def _sortie_confirm_context_live(mem, step):
+    """Whether the confirmation context belongs to this open attempt."""
+    context = (_plan_region(mem).get('order_context') or {}).get(step) or {}
+    departure = context.get('departure_order') or {}
+    binding = departure.get('departure_binding') or {}
+    attempt = _flow(mem).get('sortie_attempt') or {}
+    return (attempt.get('step') == step and not attempt.get('interrupted')
+            and type(attempt.get('confirmation_tick')) is int
+            and attempt.get('confirmation_tick') == binding.get('confirm_tick'))
+
+
+def _clear_stale_sortie_confirm_context(mem, step):
+    if not _sortie_confirm_context_live(mem, step):
+        _plan_region(mem).setdefault('order_context', {}).pop(step, None)
+
+
+def _clear_sortie_attempt(mem, step):
+    if (_flow(mem).get('sortie_attempt') or {}).get('step') == step:
+        _flow(mem).pop('sortie_attempt', None)
 
 
 def deploy_step(screen: Screen, mem, *, frame=None):
@@ -4590,7 +4620,7 @@ def deploy_step(screen: Screen, mem, *, frame=None):
         note_order_dispatch_activity(mem, order.get('step'))
         return [move] * max(1, min(3, abs(row['y'] - inventory['selected_y']) // 16))
     if kind == 'sortie_confirm':
-        _plan_region(mem).setdefault('order_context', {}).pop(order['step'], None)
+        _clear_stale_sortie_confirm_context(mem, order['step'])
         from docich.hanjuku_speedrun.hanjuku.flows.house import SORTIE_PANEL_OCCLUDED
         # docich#5146: the same castle-sprite occlusion the repair dispatch
         # already tolerates (house.py SORTIE_PANEL_OCCLUDED, #3920/v655) hid
@@ -4636,17 +4666,18 @@ def deploy_step(screen: Screen, mem, *, frame=None):
                     # unreadable round means the blind A did nothing, so the
                     # existing cancel path takes over.
                     if ordinary and not (mem.get('sortie_confirm_blind') or {}).get(order['step']):
-                        mem.setdefault('sortie_confirm_blind', {})[order['step']] = True
                         misses.pop(order['step'], None)
-                        binding_cards = list(_deploy_cards(order, mem))
+                        binding_cards = list(want)
                         context = _deploy_context(order, mem, expected_metric=sorted(binding_cards))
                         source = _source(order, mem)
                         departure, invalid = _bind_departure_confirmation(
-                            mem, order, context, source, binding_cards)
+                            mem, order, context, source, binding_cards,
+                            observed_cards=None, evidence='blind_plan')
                         if invalid:
                             return _hold_guarded_sortie(mem, order, 'sortie_actor_unconfirmed',
                                 '確認した将軍・出撃元・持ち札が一致しないため出撃を取り消す',
                                 {'general': context['general'], 'source': source})
+                        mem.setdefault('sortie_confirm_blind', {})[order['step']] = True
                         _record(mem, 'sortie_confirm_blind_approve',
                                 **context,
                                 observed_metric={'carried': None, 'screen': screen.kind},
@@ -4657,6 +4688,7 @@ def deploy_step(screen: Screen, mem, *, frame=None):
                         note_order_dispatch_activity(mem, order.get('step'))
                         return [pad('a'), {'type': 'wait', 'ms': 150}, pad('a')]
                     misses.pop(order['step'], None)
+                    _clear_sortie_attempt(mem, order['step'])
                     _finish_order(mem, 'failed', deviation_reason='出撃確認の携行札を読めない',
                                   observed_metric={'carried': None, 'blind_approved': bool(
                                       (mem.get('sortie_confirm_blind') or {}).get(order['step']))},
@@ -4692,6 +4724,7 @@ def deploy_step(screen: Screen, mem, *, frame=None):
                                 observed_metric={'carried': carried, 'planned': want,
                                                  'unreadable_attempt': unreadable_attempt},
                                 reason='計画の切り札が携行されていないため出撃を取り消し、在庫読み直し後の再出撃に持ち越す')
+                        _clear_sortie_attempt(mem, order['step'])
                         _finish_order(mem, 'failed', deviation_reason='carried_kit_empty',
                                       observed_metric={'carried': [], 'planned': want},
                                       reason='携行札なしの出撃を避けるため取り消して次の指示へ進む')

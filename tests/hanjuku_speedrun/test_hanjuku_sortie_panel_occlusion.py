@@ -18,7 +18,7 @@ from docich.hanjuku_speedrun.hanjuku.os_layer.font import UNKNOWN
 from docich.hanjuku_speedrun.hanjuku.os_layer.pixels import read_png
 from docich.hanjuku_speedrun.hanjuku.os_layer.screen import parse
 from docich.hanjuku_speedrun.hanjuku.state.regions import flow as _flow, plan as _plan_region
-from docich.hanjuku_speedrun.hanjuku.strategy.execution import execution_order
+from docich.hanjuku_speedrun.hanjuku.strategy.execution import execution_order, verified_bound_fields
 from .test_hanjuku_sortie_evidence import actor_panel, menu, _c2_memory, empty_order_memory, foot_order_memory, measured_loaded_sortie, replace_cell
 
 ROOT = Path(__file__).parent.parent / 'fixtures/hanjuku'
@@ -127,15 +127,48 @@ def test_a_blind_approval_binds_the_planned_departure():
     assert blind == [policy.pad('a'), {'type': 'wait', 'ms': 150}, policy.pad('a')]
     context = _plan_region(mem)['order_context'][step]
     assert context['actual_general'] == 'ココット'
-    assert context['observed_metric']['cards'] == sorted(['ダイチスイム', 'ダイチスイム', 'ブラッキー'])
+    assert 'cards' not in context['observed_metric']
+    assert context['expected_metric']['cards'] == sorted(['ダイチスイム', 'ダイチスイム', 'ブラッキー'])
     departure = context['departure_order']
     assert departure['general'] == 'ココット' and departure['source'] == 'ジョンリギ'
-    assert departure['cards'] == ['ダイチスイム', 'ダイチスイム', 'ブラッキー']
+    assert departure['cards'] == sorted(['ダイチスイム', 'ダイチスイム', 'ブラッキー'])
     assert departure['departure_binding']['confirm_tick'] == 10
+    assert departure['departure_binding']['evidence'] == 'blind_plan'
     attempt = _flow(mem).get('sortie_attempt') or mem.get('sortie_attempt') or {}
     assert attempt['step'] == step and attempt['confirmation_tick'] == 10
-    assert execution_order(mem, step)['general'] == 'ココット'
+    frozen = execution_order(mem, step)
+    assert frozen['general'] == 'ココット'
+    assert verified_bound_fields(frozen, mem) is None
     assert mem['_records'][-1]['decision'] == 'sortie_confirm_blind_approve'
+
+
+def test_a_repeated_unreadable_confirmation_cancels_and_clears_the_blind_attempt():
+    """The second unreadable round must reach its cancel path.
+
+    The first blind approval owns the still-open confirmation.  Clearing the
+    context there would leave only the fresh ``sortie_attempt`` claim and make
+    the active order unresolvable, so the flow used to back out with one silent
+    B before it could count the second round.  Once the cancel is reached, the
+    failed order must not keep that launch claim either.
+    """
+    mem = _c2_memory()
+    step = mem['active']
+    mem['tick'] = 10
+    mem['_run_identity'] = {'game': 'hanjuku-speedrun', 'runtime_id': 'g1990-test',
+                            'generation': 1990, 'lease_id': 'lease-test'}
+    mem['sortie_general'] = {step: 'ココット'}
+    screen = actor_panel(menu('sortie_confirm', ['うむッ!'], hand=False), 'ココット')
+    assert _unreadable_round(mem, screen) == [policy.pad('a'), {'type': 'wait', 'ms': 150}, policy.pad('a')]
+    assert (_flow(mem).get('sortie_attempt') or {}).get('step') == step
+    # The first observation of the second round is a hold, not the order-less
+    # single-B fallback.  The context is still this attempt's binding.
+    assert policy.deploy_step(screen, mem) == []
+    assert step in _plan_region(mem).get('order_context', {})
+    for _ in range(policy.SORTIE_CONFIRM_UNREADABLE_LIMIT - 2):
+        assert policy.deploy_step(screen, mem) == []
+    assert policy.deploy_step(screen, mem) == [policy.pad('b'), policy.pad('b')]
+    assert _plan_region(mem)['orders'][step] == 'failed'
+    assert not (_flow(mem).get('sortie_attempt') or {})
 
 
 def test_an_unconfirmed_launch_keeps_its_blind_flag_on_other_screens():
