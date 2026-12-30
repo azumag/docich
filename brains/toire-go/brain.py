@@ -201,6 +201,17 @@ STAGE2_TOILET_MIN = 1000
 # old immediate cancel: a long fallback would let the Shift-accelerated toilet
 # leave the screen before cancellation.
 STAGE2_TOILET_CANCEL_X = 250.0
+# x=250 is deliberately early: when an enemy is still ahead of the runner,
+# the protective jump chain can wait while the finite pre-activation enemy
+# population passes left.  Cancellation timing depends on the observed jump
+# phase: a descending jump has at most half the 74-frame arc remaining, so it
+# can wait until x=180; an ascending/unknown phase can still need almost the
+# whole arc and uses the more conservative x=220 boundary.
+STAGE2_TOILET_ENEMY_DESCEND_WAIT_X = 180.0
+STAGE2_TOILET_ENEMY_ASCEND_WAIT_X = 220.0
+STAGE2_JUMP_DESCENT_MIN_DELTA = 2.0
+STAGE2_RED_ENEMY_COMPONENT_MIN = 16
+STAGE2_RED_ENEMY_MASK_MAX = 4000
 STAGE2_FINISH_FALLBACK_S = 1.8
 # Stage-2 walkers use exact RGB(20,20,20) and cars exact RGB(15,15,15).
 # Those fills are not unique over the whole stage-2 screen because the upper
@@ -419,6 +430,60 @@ def _exact_color_count_and_min_x(data: bytes, width: int, height: int, box, targ
     return count, (bounds[0] if bounds is not None else None)
 
 
+def _red_sprite_components(data: bytes, width: int, height: int, box) -> list[tuple[int, int]]:
+    """Return connected exact-red sprite components as (pixel count, min x).
+
+    The stage-2 enemy sprites contain exact RGB(255,0,0): the walker has two
+    small red foot regions and the red-suited car driver has large red body
+    regions.  Unlike the dark clothing colors, this red is absent from the
+    cyan/window background, so it remains visible in high lanes where the
+    older dark-color scan cannot separate sprites from static window frames.
+    Red HUD digits are outside the caller's gameplay box.  The runner's small
+    red chest emblem fragments are below the walker component threshold used
+    by the caller, so no player-specific mask is needed here.
+    """
+    left = max(0, min(width, int(box[0])))
+    top = max(0, min(height, int(box[1])))
+    right = max(left, min(width, int(box[2])))
+    bottom = max(top, min(height, int(box[3])))
+    if right <= left or bottom <= top:
+        return []
+    needle = b"\xff\x00\x00"
+    points = set()
+    row_len = (right - left) * 3
+    for y in range(top, bottom):
+        start = (y * width + left) * 3
+        end = start + row_len
+        pos = start
+        while True:
+            pos = data.find(needle, pos, end)
+            if pos < 0:
+                break
+            if (pos - start) % 3 == 0:
+                points.add((left + (pos - start) // 3, y))
+            pos += 1
+    # Legitimate stage-2 sprites are bounded well below this size.  A larger
+    # red mask belongs to a transition/game-over screen, where enemy evidence
+    # is irrelevant; dropping it keeps component labeling bounded on those
+    # transient frames.
+    if len(points) > STAGE2_RED_ENEMY_MASK_MAX:
+        return []
+    components = []
+    while points:
+        seed = points.pop()
+        stack = [seed]
+        xs = []
+        while stack:
+            x, y = stack.pop()
+            xs.append(x)
+            for neighbor in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
+                if neighbor in points:
+                    points.remove(neighbor)
+                    stack.append(neighbor)
+        components.append((len(xs), min(xs)))
+    return components
+
+
 def _red_digit_hamming(data: bytes, width: int, height: int, left: int, top: int, rows: tuple[int, ...]) -> int:
     """Compare the first bottom-HUD digit cell with a fixed red digit bitmap."""
     if left < 0 or top < 0 or left + 16 > width or top + len(rows) > height:
@@ -622,6 +687,7 @@ def screenshot_features(path: str | None, meta: dict | None = None) -> dict:
             "stage2_man_x": None, "stage2_man_y": None,
             "stage2_car_x": None, "stage2_car_y": None,
             "distance_finish_diff": 999, "distance_approach_diff": 999,
+            "stage2_red_enemy_x": None,
             "restart_digit_diff": 999, "player_x": None, "player_y": None}
     try:
         crop_scale = _fitted_canvas_crop(meta)
@@ -709,6 +775,21 @@ def screenshot_features(path: str | None, meta: dict | None = None) -> dict:
             # dark fill but reaches y=0 of the sprite.
             stage2_car_x = (car_bounds[0] - canvas_left) / 2.0 - probe_x_shift - 3.0
             stage2_car_y = (car_bounds[1] - canvas_top) / 2.0
+        red_enemy_components = _red_sprite_components(
+            data, width, height,
+            (canvas_left, canvas_top + 35, canvas_right, min(canvas_bottom, canvas_top + 350)),
+        )
+        red_enemy_candidates = []
+        for count, min_x in red_enemy_components:
+            if count < STAGE2_RED_ENEMY_COMPONENT_MIN:
+                continue
+            # Both walker's feet and the car driver's red body start a few
+            # pixels inside their sprites.  The exact inset is less important
+            # than a stable monotonic x; taking the rightmost candidate keeps
+            # a far enemy visible even when red fragments of a nearer enemy
+            # are also present.
+            red_enemy_candidates.append((min_x - canvas_left) / 2.0 - probe_x_shift - 4.0)
+        stage2_red_enemy_x = max(red_enemy_candidates, default=None)
         digit_x_shift = FITTED_DIGIT_X_SHIFT if crop_scale is not None else 0
         digit1_diff = min(
             _red_digit_hamming(
@@ -768,6 +849,7 @@ def screenshot_features(path: str | None, meta: dict | None = None) -> dict:
             "stage2_car_y": stage2_car_y,
             "distance_finish_diff": distance_finish_diff,
             "distance_approach_diff": distance_approach_diff,
+            "stage2_red_enemy_x": stage2_red_enemy_x,
             "restart_digit_diff": restart_digit_diff,
             "player_x": player[0] if player is not None else None,
             "player_y": player[1] if player is not None else None,
@@ -778,6 +860,7 @@ def screenshot_features(path: str | None, meta: dict | None = None) -> dict:
             "stage2_man_x": None, "stage2_man_y": None,
             "stage2_car_x": None, "stage2_car_y": None,
             "distance_finish_diff": 999, "distance_approach_diff": 999,
+            "stage2_red_enemy_x": None,
             "restart_digit_diff": 999, "player_x": None, "player_y": None}
 
 def begin_lane_init(state: dict, now: float) -> None:
@@ -804,6 +887,7 @@ def begin_lane_init(state: dict, now: float) -> None:
         "stage1_finish_since", "stage2_finish", "stage2_cancel_sent",
         "stage2_finish_since", "stage2_red_last_seen", "stage1_finish_up_fired", "stage1_x_missing_ticks",
         "stage2_latched", "stage2_preclimb", "stage2_preclimb_hits",
+        "stage2_player_y_prev", "stage2_jump_descending",
     ):
         state.pop(key, None)
 
@@ -864,6 +948,24 @@ def stage2_avoidance_target(probes: dict, player_x: float | None) -> float | Non
     # The game clamps rightward movement at x=280.  If several dangerous
     # enemies are close, the rightmost clear point also clears the others.
     return min(280.0, max(candidates))
+
+
+def stage2_finish_enemy_blocked(probes: dict, player_x: float | None) -> bool:
+    """Return whether any stage-2 enemy is still ahead of the finish climb.
+
+    Enemy respawning stops when the moving toilet activates, so the dangerous
+    population is finite.  While jump!=0 collision checks are skipped entirely;
+    keeping the jump chain therefore dominates canceling it into a lane that an
+    enemy has not passed yet.  An enemy already more than the collision radius
+    behind the runner cannot catch up again because the enemy keeps moving
+    left while the finish climb gives the runner no rightward input.
+    """
+    px = float(player_x) if type(player_x) in (int, float) else STAGE2_NORMAL_X
+    for key in ("stage2_man_x", "stage2_car_x", "stage2_red_enemy_x"):
+        enemy_x = probes.get(key)
+        if type(enemy_x) in (int, float) and float(enemy_x) > px - 30.0:
+            return True
+    return False
 
 
 def continuous_run_actions(
@@ -1242,6 +1344,24 @@ def decide(obs: dict, *, state_path: Path | None = None) -> tuple[list[dict], di
             if avoidance_target is not None:
                 stage2_target_x = max(stage2_target_x, avoidance_target)
         vertical_keys = UP_KEYS if preclimb else DOWN_KEYS
+        # The finish cancel must account for the residual jump arc.  Vertical
+        # input is inert while airborne, so a positive y delta is direct
+        # evidence that the sprite is in the descending half of the arc.  It is
+        # accepted only after the pre-climb latch: before that point a grounded
+        # Down stream can produce the same positive delta without proving the
+        # jump phase.  The delta is large relative to half-pixel probe
+        # quantization but small relative to the ten or more pixels crossed in a
+        # 250ms brain tick at software-rendered speed.
+        previous_player_y = state.get("stage2_player_y_prev")
+        jump_descending = (
+            preclimb
+            and type(player_y) in (int, float)
+            and type(previous_player_y) in (int, float)
+            and float(player_y) > float(previous_player_y) + STAGE2_JUMP_DESCENT_MIN_DELTA
+        )
+        state["stage2_jump_descending"] = jump_descending
+        if type(player_y) in (int, float):
+            state["stage2_player_y_prev"] = float(player_y)
         if red_hud:
             state["stage2_red_last_seen"] = now
             # The leading 2 first appears at 299cm and the moving toilet
@@ -1262,6 +1382,8 @@ def decide(obs: dict, *, state_path: Path | None = None) -> tuple[list[dict], di
             state.pop("stage2_cancel_sent", None)
             state.pop("stage2_finish_since", None)
             state.pop("stage2_red_last_seen", None)
+            state.pop("stage2_player_y_prev", None)
+            state.pop("stage2_jump_descending", None)
 
         if state.get("stage2_finish") is True:
             finish_since = state.get("stage2_finish_since")
@@ -1270,9 +1392,16 @@ def decide(obs: dict, *, state_path: Path | None = None) -> tuple[list[dict], di
                 state["stage2_finish_since"] = now
             finish_elapsed = now - float(finish_since)
             toilet_x = probes.get("stage2_toilet_x")
+            enemy_blocked = stage2_finish_enemy_blocked(probes, player_x)
+            enemy_wait_x = (
+                STAGE2_TOILET_ENEMY_DESCEND_WAIT_X
+                if state.get("stage2_jump_descending") is True
+                else STAGE2_TOILET_ENEMY_ASCEND_WAIT_X
+            )
             toilet_close = (
                 type(toilet_x) in (int, float)
                 and float(toilet_x) <= STAGE2_TOILET_CANCEL_X
+                and (not enemy_blocked or float(toilet_x) <= enemy_wait_x)
             )
             if not toilet_close and finish_elapsed < STAGE2_FINISH_FALLBACK_S:
                 # Keep the collision-skipping jump chain alive while the
@@ -1326,7 +1455,7 @@ def decide(obs: dict, *, state_path: Path | None = None) -> tuple[list[dict], di
     else:
         for key in (
             "stage2_finish", "stage2_cancel_sent", "stage2_finish_since", "stage2_red_last_seen",
-            "stage2_preclimb", "stage2_preclimb_hits",
+            "stage2_preclimb", "stage2_preclimb_hits", "stage2_player_y_prev", "stage2_jump_descending",
         ):
             state.pop(key, None)
         # In stage 1 the distance is clamped at 500cm and the toilet is fixed
