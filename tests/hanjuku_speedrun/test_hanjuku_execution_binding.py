@@ -13,7 +13,7 @@ from docich.hanjuku_speedrun.hanjuku.os_layer.screen import Screen
 from docich.hanjuku_speedrun.hanjuku.flows.battle import _launched_kit_cards, _leftover_cards, _planned_battle_cards, _retry_override_tactics
 from docich.hanjuku_speedrun.hanjuku.judgment import battle as battle_rules
 from docich.hanjuku_speedrun.hanjuku.judgment.battle import _carried_kit, _confirmed_carried_kit
-from docich.hanjuku_speedrun.hanjuku.strategy.execution import confirm_departure_order, execution_cards_unverified, execution_claimed, execution_order
+from docich.hanjuku_speedrun.hanjuku.strategy.execution import confirm_departure_order, departure_snapshot, execution_cards_unverified, execution_claimed, execution_order
 from .test_hanjuku_sortie_evidence import actor_panel, measured_loaded_sortie
 from docich.hanjuku_speedrun.hanjuku.state.regions import flow as _flow, journal as _journal
 from docich.hanjuku_speedrun.hanjuku.state.regions import world as _world, sorties as _sorties, plan as _plan_region
@@ -276,6 +276,32 @@ def test_a_confirmation_for_another_step_is_not_the_context_execution():
     assert execution_cards_unverified(mem, '1-A3')
 
 
+@pytest.mark.parametrize('mode', ['none', 'non_dict_context', 'non_dict_order', 'wrong_step'])
+def test_corrupt_confirmation_context_cannot_write_a_departure_snapshot(mode):
+    mem = memory(); order = confirm(mem)
+    context = _plan_region(mem)['order_context']['1-A3']
+    assert departure_snapshot(order, mem, 'ゼウス', 'カストーラ')['step'] == '1-A3'
+    if mode == 'none':
+        context['departure_order'] = None
+    elif mode == 'non_dict_context':
+        _plan_region(mem)['order_context']['1-A3'] = 'corrupt'
+    elif mode == 'non_dict_order':
+        context['departure_order'] = 'corrupt'
+    else:
+        context['departure_order']['step'] = '1-A2'
+        context['departure_order']['departure_binding']['step'] = '1-A2'
+    assert departure_snapshot(order, mem, 'ゼウス', 'カストーラ') is None
+
+
+def test_a_foreign_step_launched_order_is_not_the_sortie_execution():
+    mem = memory(); confirm(mem); interrupt(mem); _flow(mem).pop('sortie_attempt', None)
+    launched = _world(mem)['launched_orders']['1-A3']
+    launched['step'] = '1-A2'
+    launched['departure_binding']['step'] = '1-A2'
+    assert execution_order(mem, '1-A3') is None
+    assert execution_cards_unverified(mem, '1-A3')
+
+
 def test_a_bound_boss_sortie_fallback_rejects_corrupt_or_blind_binding():
     mem = memory()
     order = {'step': '1-B1', 'general': 'ゼウス', 'source': 'カストーラ',
@@ -285,13 +311,15 @@ def test_a_bound_boss_sortie_fallback_rejects_corrupt_or_blind_binding():
     assert frozen is not None
     row = {key: value for key, value in frozen.items() if key not in ('step', 'cards', 'after')}
     row.update(status='en_route', tick=mem['tick'],
+               confirmation_tick=frozen['departure_binding']['confirm_tick'],
                evidence={'actual_general': 'ゼウス',
                          'observed_metric': {'cards': ['クースカン']}})
     _world(mem)['sorties'] = {'1-B1': deepcopy(row)}
     assert p._measured_boss_kit(mem, 'ゼウス', 'けっかい') == ('1-B1', ['クースカン'])
     for corrupt in ('blind', 'oracle', 'missing_identity', 'wrong_actor', 'wrong_cards',
-                    'null_binding', 'wrong_source', 'wrong_row_step', 'wrong_confirmation_tick',
-                    'bool_confirmation_tick'):
+                    'null_binding', 'wrong_source', 'wrong_row_step', 'missing_confirmation_tick',
+                    'wrong_confirmation_tick', 'bool_confirmation_tick', 'none_metric_cards',
+                    'string_metric_cards', 'inconsistent_card_rows'):
         bad = deepcopy(row)
         if corrupt == 'blind':
             bad['departure_binding']['evidence'] = 'blind_plan'
@@ -309,11 +337,19 @@ def test_a_bound_boss_sortie_fallback_rejects_corrupt_or_blind_binding():
             bad['source'] = 'ゴーメン'
         elif corrupt == 'wrong_row_step':
             bad['step'] = '1-B2'
+        elif corrupt == 'missing_confirmation_tick':
+            bad.pop('confirmation_tick')
         elif corrupt == 'wrong_confirmation_tick':
             bad['confirmation_tick'] = bad['departure_binding']['confirm_tick'] + 1
-        else:
+        elif corrupt == 'bool_confirmation_tick':
             bad['departure_binding']['confirm_tick'] = 1
             bad['confirmation_tick'] = True
+        elif corrupt == 'none_metric_cards':
+            bad['evidence']['observed_metric']['cards'] = None
+        elif corrupt == 'string_metric_cards':
+            bad['evidence']['observed_metric']['cards'] = 'corrupt'
+        else:
+            bad['evidence']['cards'] = ['クースカン', 'イッテツーン']
         _world(mem)['sorties'] = {'1-B1': bad}
         assert p._measured_boss_kit(mem, 'ゼウス', 'けっかい') == (None, None)
 
@@ -330,6 +366,7 @@ def test_an_unsorted_multi_card_panel_order_is_a_valid_bound_boss_sortie():
     assert frozen is not None
     row = {key: value for key, value in frozen.items() if key not in ('step', 'cards', 'after')}
     row.update(status='en_route', tick=mem['tick'],
+               confirmation_tick=frozen['departure_binding']['confirm_tick'],
                evidence={'actual_general': 'ゼウス',
                          'observed_metric': {'cards': observed_cards}})
     _world(mem)['sorties'] = {'1-B1': deepcopy(row)}

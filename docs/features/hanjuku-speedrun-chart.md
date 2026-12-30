@@ -2988,14 +2988,18 @@ confirmation panelのスロット順とcontextへ記録されるsorted multiset�
 
 - `execution_cards_unverified` は `departure_order` キーがあるcontextについて、
   値が `None`・非dict・contextのstepと違う・`_valid_departure` を通らない・
-  `blind_plan` など未検証なら常に fail-closed とする。`execution_order` と
-  launch snapshot の引き継ぎもcontextキーと違うstepのconfirmationを受け取らない。
+  `blind_plan` など未検証なら常に fail-closed とする。`execution_order` は
+  contextと `launched_orders` の両方でstep一致を要求し、launch snapshot は
+  明示的な `departure_order: None` や非dict contextからuntagged snapshotへ
+  fall throughしない。
 - `_measured_boss_kit` の sortie fallback は、confirmation panelのスロット順と
   sorted multisetの差を corruption とみなさず、札の一致を順序正規化したmultisetで
   比べる。複数のevidence札一覧同士やbindingとmultisetが食い違う行、stepや
-  confirm tickが整合しない行は採用しない。binding confirm tickは行tickを欠く
-  bound rowの時間窓fallbackにも使う。
+  confirm tickが整合しない行、明示された札一覧がlist/tupleでない行は採用しない。
+  bound rowではbindingと一致する `confirmation_tick` を必須とし、binding confirm tickは
+  行tickを欠く場合の時間窓fallbackにも使う。
 - 回帰テストでは、別step/non-dictのconfirmation orderがexecutionと札戦術を
   作らないこと、複数札でpanel順とsorted順が違う有効行を `sorties` と
   `retired_sorties` の両方から採用できること、wrong source/step/confirmation tickや
-  multiset不一致の行を捨てることを確認する。v2526本番での効果は未確認。
+  multiset不一致の行を捨てること、corrupt contextがdeparture snapshotを書かない
+  ことを確認する。v2526本番での効果は未確認。

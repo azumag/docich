@@ -128,6 +128,7 @@ def execution_order(mem, step):
     sortie_row = _sorties(mem).get(step)
     sortie = sortie_row if isinstance(sortie_row, dict) else {}
     if ((_plan_region(mem).get('orders') or {}).get(step) in ('launched', 'launched_unconfirmed')
+            and isinstance(snapshot, dict) and snapshot.get('step') == step
             and _valid_departure(snapshot, mem)
             and type(sortie.get('confirmation_tick')) is int
             and sortie.get('confirmation_tick') == snapshot['departure_binding']['confirm_tick']
@@ -192,8 +193,12 @@ def verified_bound_fields(order, mem):
 
 def departure_snapshot(order, mem, general, source):
     """Save actual metadata; untagged legacy context acquires no new authority."""
-    confirmed = ((_plan_region(mem).get('order_context') or {}).get(order['step']) or {}).get('departure_order')
-    if confirmed is not None:
+    context_row = (_plan_region(mem).get('order_context') or {}).get(order['step'])
+    if context_row is not None and not isinstance(context_row, dict):
+        return None
+    context = context_row or {}
+    if 'departure_order' in context:
+        confirmed = context.get('departure_order')
         if (not isinstance(confirmed, dict) or confirmed.get('step') != order['step']
                 or not _valid_departure(confirmed, mem)):
             return None

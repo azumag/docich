@@ -382,9 +382,8 @@ def _measured_boss_kit(mem, general, castle=None):
             return False
         if 'step' in row and row.get('step') != step:
             return False
-        if ('confirmation_tick' in row
-                and (type(row.get('confirmation_tick')) is not int
-                     or row.get('confirmation_tick') != binding.get('confirm_tick'))):
+        if (type(row.get('confirmation_tick')) is not int
+                or row.get('confirmation_tick') != binding.get('confirm_tick')):
             return False
         if ('confirm_tick' in row
                 and (type(row.get('confirm_tick')) is not int
@@ -396,7 +395,10 @@ def _measured_boss_kit(mem, general, castle=None):
         return (_valid_departure(candidate, mem)
                 and row.get('general') == binding.get('general')
                 and row.get('source') == binding.get('source')
-                and ('cards' not in row or row.get('cards') == binding.get('cards')))
+                and ('cards' not in row
+                     or (isinstance(row.get('cards'), (list, tuple))
+                         and all(isinstance(card, str) for card in row['cards'])
+                         and sorted(row['cards']) == sorted(binding.get('cards') or []))))
 
     for step, row in pools:
         if not isinstance(row, dict) or not isinstance(step, str) or not step:
@@ -412,13 +414,19 @@ def _measured_boss_kit(mem, general, castle=None):
         evidence = row.get('evidence') if isinstance(row.get('evidence'), dict) else {}
         if evidence.get('actual_general') != general:
             continue
+        metric = evidence.get('observed_metric') if isinstance(evidence.get('observed_metric'), dict) else {}
         card_rows = []
-        for source in (row.get('cards'), evidence.get('cards'),
-                       (evidence.get('observed_metric') or {}).get('cards')
-                       if isinstance(evidence.get('observed_metric'), dict) else None):
-            if isinstance(source, (list, tuple)):
-                card_rows.append(list(source))
-        if not card_rows:
+        invalid_cards = False
+        for present, source in (('cards' in row, row.get('cards')),
+                                ('cards' in evidence, evidence.get('cards')),
+                                ('cards' in metric, metric.get('cards'))):
+            if not present:
+                continue
+            if not isinstance(source, (list, tuple)):
+                invalid_cards = True
+                break
+            card_rows.append(list(source))
+        if invalid_cards or not card_rows:
             continue
         if any(not all(isinstance(card, str) for card in cards) for cards in card_rows):
             continue
@@ -463,7 +471,7 @@ def _measured_boss_kit(mem, general, castle=None):
             return None, None
     unique = {}
     for row in rows:
-        key = (row['step'], tuple(c for c in row['cards'] if isinstance(c, str)))
+        key = (row['step'], tuple(sorted(row['cards'])))
         unique.setdefault(key, row)
     if len(unique) != 1:
         return None, None
