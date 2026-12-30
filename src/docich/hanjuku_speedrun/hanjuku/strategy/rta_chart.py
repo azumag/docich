@@ -1614,7 +1614,8 @@ def arrange(mem, candidates, request) -> dict:
     boss_limit, boss_only = param(mem, 'boss_marches'), param(mem, 'boss_only', False)
     # Whether a boss march arrives depends on the castle it leaves from; with
     # every gate lost the others try as before.
-    gates = set(param(mem, 'boss_gates', ())) & listed
+    configured_gates = set(param(mem, 'boss_gates', ()))
+    gates = configured_gates & listed
     wave = boss_limit is not None and known_generals(mem) >= WAVE_ARMY
     if wave:
         boss_limit = None
@@ -1708,7 +1709,7 @@ def arrange(mem, candidates, request) -> dict:
         if purpose != 'move' and (target in owned or target in later):
             continue
         if wish.get('relay') is True:
-            if not gates or target not in listed:
+            if not configured_gates or target not in listed:
                 continue
         elif not room(target):
             continue
