@@ -7798,7 +7798,7 @@ def monster_menu_step(screen: Screen, mem):
     # only fired when the panel HP changed, and it never did. Track the turns a
     # chosen skill left the enemy HP untouched and drop it after two of them,
     # so the other slot gets the turn while the reference table still gates it.
-    # v2518: measure that across the closed turn, not against the same-menu
+    # v2520: measure that across the closed turn, not against the same-menu
     # choice cache. chain_confirm intentionally evaluates the menu twice in one
     # observation, and the cache is cleared when the turn hold ends; comparing
     # the cache to itself counted redraws instead of the skill's outcome. The
@@ -8110,7 +8110,7 @@ def monster_menu_step(screen: Screen, mem):
                                            blocked_variant=stall_blocked_variant,
                                            blocked_reason=stall_blocked_reason)
         stall_action = action
-        # docich#4716 completed in v2518: two measured no-effect turns are not
+        # docich#4716 completed in v2520: two measured no-effect turns are not
         # only a cache invalidation. The reference-table policy otherwise
         # re-picks the same positive-scored skill forever (g1990 はんぎょじん's
         # あしひれアタック against シュゼット). Give the other row the trial

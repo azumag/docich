@@ -1,4 +1,4 @@
-"""Measured no-effect summon skills switch to their other row (v2518)."""
+"""Measured no-effect summon skills switch to their other row (v2520)."""
 from types import SimpleNamespace
 
 from docich.hanjuku_speedrun.hanjuku.flows import battle_menus as menus

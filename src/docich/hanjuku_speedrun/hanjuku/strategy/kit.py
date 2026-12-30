@@ -519,7 +519,7 @@ def _egg_unknown_attack(mem, order) -> bool:
 def _egg_damage_fallback_attack(mem, order) -> bool:
     """A known-defender attack where an empty policy kit must not launch empty."""
     from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
-    if not rta_chart.enabled() or order.get('purpose') == 'move' or not capped_ids(order, mem):
+    if not rta_chart.enabled() or order.get('purpose') == 'move':
         return False
     return (order.get('purpose') == 'retake'
             or order.get('target') not in (mem.get('captured') or ()))
