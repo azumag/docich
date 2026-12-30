@@ -308,7 +308,7 @@ def _measured_boss_kit(mem, general, castle=None):
                 continue
             binding = snap.get('departure_binding')
             tick = None
-            if binding is not None:
+            if 'departure_binding' in snap:
                 if not _valid_departure(snap, mem):
                     continue  # fail-closed: バインド付き候補は検証を通るものだけ
                 if not departure_binding_verified(binding):
@@ -1078,9 +1078,11 @@ def _strong_cards_carried(mem, cur):
     この出撃で消費済みのコピーを差し引いてから戦術にする。
     """
     step = cur.get('step')
-    from docich.hanjuku_speedrun.hanjuku.strategy.execution import execution_claimed, verified_bound_fields
+    from docich.hanjuku_speedrun.hanjuku.strategy.execution import execution_cards_unverified, execution_claimed, verified_bound_fields
     from docich.hanjuku_speedrun.hanjuku.strategy.orders import _order_for_step
     order = _order_for_step(mem, step)
+    if execution_cards_unverified(mem, step, order):
+        return []
     bound = verified_bound_fields(order, mem)
     if bound is not None:
         if cur.get('ally') != bound['general']:
@@ -2227,9 +2229,9 @@ def _egg_threat(triggers):
 
 def _carried_kit(mem, cur):
     """この戦闘で実際に携行している切り札。出撃注文が特定できない戦闘は None。"""
-    from docich.hanjuku_speedrun.hanjuku.strategy.execution import bound_fields, departure_binding_unverified, departure_binding_verified
+    from docich.hanjuku_speedrun.hanjuku.strategy.execution import bound_fields, departure_binding_verified, execution_cards_unverified
     order = _order_for_step(mem, cur.get('step'))
-    if order is None or departure_binding_unverified(order):
+    if order is None or execution_cards_unverified(mem, cur.get('step'), order):
         return None
     bound = bound_fields(order, mem)
     if bound is not None and not departure_binding_verified(bound):

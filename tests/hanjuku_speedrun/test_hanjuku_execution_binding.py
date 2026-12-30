@@ -10,7 +10,7 @@ import pytest
 
 from docich.hanjuku_speedrun import hanjuku_chart as chart, hanjuku_policy as p
 from docich.hanjuku_speedrun.hanjuku.os_layer.screen import Screen
-from docich.hanjuku_speedrun.hanjuku.flows.battle import _launched_kit_cards, _leftover_cards, _planned_battle_cards
+from docich.hanjuku_speedrun.hanjuku.flows.battle import _launched_kit_cards, _leftover_cards, _planned_battle_cards, _retry_override_tactics
 from docich.hanjuku_speedrun.hanjuku.judgment import battle as battle_rules
 from docich.hanjuku_speedrun.hanjuku.judgment.battle import _carried_kit, _confirmed_carried_kit
 from docich.hanjuku_speedrun.hanjuku.strategy.execution import confirm_departure_order, execution_claimed
@@ -139,6 +139,9 @@ def test_a_blind_departure_creates_no_card_tactics_or_override_plan():
     assert not p._tactics(mem, '1-A3')
     cur = {'step': '1-A3', 'ally': 'ゼウス'}
     assert _planned_battle_cards(mem, cur, 'キッシュ') == []
+    _flow(mem).pop('sortie_attempt', None)
+    assert not p._tactics(mem, '1-A3')
+    assert _planned_battle_cards(mem, cur, 'キッシュ') == []
 
 
 def test_a_blind_launch_snapshot_is_not_a_measured_leftover_kit():
@@ -154,6 +157,86 @@ def test_an_unbound_blind_launch_snapshot_is_not_a_carried_kit(monkeypatch):
     snapshot.pop('_execution_bound', None)
     monkeypatch.setattr(battle_rules, '_order_for_step', lambda _mem, _step: snapshot)
     assert battle_rules._carried_kit(mem, {'step': '1-A3', 'ally': 'ゼウス'}) is None
+
+
+def test_a_blind_departure_adds_no_retry_override_extra():
+    mem = memory(); confirm(mem, evidence='blind_plan')
+    _plan_region(mem)['card_override'] = {'1-A3': ['クースカン']}
+    cur = {'step': '1-A3', 'ally': 'ゼウス'}
+    assert _retry_override_tactics(mem, cur, 'キッシュ') == []
+
+
+def test_a_panel_read_departure_keeps_the_retry_override_extra():
+    mem = memory(); confirm(mem)
+    _plan_region(mem)['card_override'] = {'1-A3': ['クースカン']}
+    cur = {'step': '1-A3', 'ally': 'ゼウス'}
+    assert [tactic['card'] for tactic in _retry_override_tactics(mem, cur, 'キッシュ')] == ['クースカン']
+
+
+def test_a_corrupt_claimed_execution_blocks_override_and_polluted_leftovers():
+    mem = memory(); confirm(mem); interrupt(mem)
+    _plan_region(mem)['card_override'] = {'1-A3': ['イッテツーン']}
+    _world(mem)['launched_orders']['1-A3']['departure_binding']['evidence'] = 'oracle'
+    assert p._order_for_step(mem, '1-A3') is None
+    assert execution_claimed(mem, '1-A3')
+    cur = {'step': '1-A3', 'ally': 'ゼウス'}
+    assert _retry_override_tactics(mem, cur, 'キッシュ') == []
+    assert _planned_battle_cards(mem, cur, 'キッシュ') == []
+    cur['planned_cards'] = ['イッテツーン']
+    assert _leftover_cards(mem, cur) == []
+
+
+@pytest.mark.parametrize('corrupt_context', ['corrupt', [], 0])
+def test_a_corrupt_confirmation_context_blocks_planned_card_rows(corrupt_context):
+    mem = memory()
+    _plan_region(mem)['order_context']['1-A3'] = corrupt_context
+    _plan_region(mem)['card_override'] = {'1-A3': ['イッテツーン']}
+    cur = {'step': '1-A3', 'ally': 'ゼウス', 'planned_cards': ['イッテツーン']}
+    assert not p._tactics(mem, '1-A3')
+    assert _planned_battle_cards(mem, cur, 'キッシュ') == []
+    assert _leftover_cards(mem, cur) == []
+
+
+def test_a_blind_launch_snapshot_does_not_fall_through_to_sortie_cards():
+    mem = memory(); confirm(mem, evidence='blind_plan'); interrupt(mem)
+    sortie = _sorties(mem)['1-A3']
+    sortie.pop('departure_binding', None)
+    sortie['cards'] = ['クースカン']
+    assert _launched_kit_cards(mem, '1-A3') is None
+
+
+@pytest.mark.parametrize('snapshot', [
+    'corrupt',
+    {'step': '1-A3', 'cards': 'corrupt'},
+    {'step': '1-A3', 'cards': ['クースカン'], 'departure_binding': None},
+])
+def test_a_corrupt_or_unbound_launch_snapshot_does_not_fall_through_to_sortie_cards(snapshot):
+    mem = memory(); confirm(mem); interrupt(mem)
+    _world(mem)['launched_orders']['1-A3'] = snapshot
+    sortie = _sorties(mem)['1-A3']
+    sortie.pop('departure_binding', None)
+    sortie['cards'] = ['クースカン']
+    assert _launched_kit_cards(mem, '1-A3') is None
+
+
+def test_a_blind_prelaunch_context_does_not_use_the_live_plan_as_leftovers():
+    mem = memory(); confirm(mem, evidence='blind_plan')
+    _flow(mem).pop('sortie_attempt', None)
+    old = next(o for o in chart.orders(1) if o['step'] == '1-A3')
+    _plan_region(mem)['chart_plan'] = {'orders': [old]}
+    _plan_region(mem)['card_override'] = {'1-A3': ['クースカン']}
+    cur = {'step': '1-A3', 'ally': 'ゼウス'}
+    assert _leftover_cards(mem, cur) == []
+
+
+def test_a_blind_context_without_the_picker_attempt_adds_no_strong_card_tactics():
+    mem = memory(); confirm(mem, evidence='blind_plan')
+    _flow(mem).pop('sortie_attempt', None)
+    mem['strong_card_kit'] = {'1-A3': ['ゼンマイン']}
+    _plan_region(mem)['order_context']['1-A3']['observed_metric']['cards'] = ['ゼンマイン']
+    cur = {'step': '1-A3', 'ally': 'ゼウス'}
+    assert battle_rules._strong_cards_carried(mem, cur) == []
+    assert battle_rules._carried_kit(mem, cur) is None
 
 
 def test_blind_marker_return_keeps_ownership_without_measuring_the_kit():
