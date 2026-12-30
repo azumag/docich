@@ -152,6 +152,8 @@ def test_remainder_fifteen_has_no_dropper():
 
 
 def _candy_retake(mem, monkeypatch, **extra):
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    monkeypatch.setenv(rta_chart.ENV, '1')
     monkeypatch.setattr(kit, '_sortie_defender', lambda mem_, order_: 'キャンディー')
     monkeypatch.setattr(kit, '_defender_has_egg', lambda mem_, order_, enemy: True)
     return _order(general='ガスパチョ', target='ダーラント', purpose='retake', **extra)
