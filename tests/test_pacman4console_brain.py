@@ -98,6 +98,12 @@ def test_far_vulnerable_ghost_does_not_suppress_food(tmp_path):
     assert decide(text, tmp_path)[0]["keys"] == ["Right"]
 
 
+def test_non_ascii_digits_are_not_vulnerable_ghosts(tmp_path):
+    text = pane(["", "  C.", "   ", "  ٢"])
+    write_map(tmp_path, {(2, 1), (3, 1), (2, 2), (2, 3)})
+    assert decide(text, tmp_path)[0]["keys"] == ["Right"]
+
+
 def test_vulnerable_pursuit_weight_can_disable_chasing(tmp_path):
     text = pane(["", "  C.", "   ", "  2"])
     write_map(tmp_path, {(2, 1), (3, 1), (2, 2), (2, 3)})
