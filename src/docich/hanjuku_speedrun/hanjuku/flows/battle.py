@@ -35,8 +35,14 @@ from docich.hanjuku_speedrun.hanjuku.strategy.campaign import _castle_label, obs
 from docich.hanjuku_speedrun.hanjuku.strategy import final_boss as final_boss_forms
 from docich.hanjuku_speedrun.hanjuku.strategy.kit import _is_boss_order
 from docich.hanjuku_speedrun.hanjuku.strategy.bargains import held, note_cards_returned
-from docich.hanjuku_speedrun.hanjuku.strategy.execution import departure_binding_verified, verified_bound_fields
+from docich.hanjuku_speedrun.hanjuku.strategy.execution import bound_fields, departure_binding_verified
 from docich.hanjuku_speedrun.hanjuku.strategy.orders import LONG_MARCH_TICKS, SITE_LATE_ENTRY_TICKS, _bind_sortie, clear_sortie_launch_priority, drop_retired_step_context, _garrison_move, _match_sortie, _match_sortie_record, _order_for_step, _tactics
+
+
+def _verified_panel_bound_fields(order, mem):
+    """Measured binding rows, keeping this module's monkeypatchable binding seam."""
+    bound = bound_fields(order, mem)
+    return bound if departure_binding_verified(bound) else None
 
 
 def _remember_boss_entry(mem, general, castle, step):
@@ -1388,7 +1394,7 @@ def _resolve_opening_kit(mem, cur):
     step = cur.get('step')
     ledger_step = step
     order = _order_for_step(mem, step)
-    bound = verified_bound_fields(order, mem)
+    bound = _verified_panel_bound_fields(order, mem)
     if not bound or bound['general'] != cur.get('ally'):
         # A chapter-9 cursor-picked sortie names nobody in the plan ("—"), and
         # its departure binding can be absent/unread even though the launch
@@ -1593,7 +1599,7 @@ def _planned_battle_cards(mem, cur, enemy):
                and not (t.get('boss_only')
                         and not _boss_tactics_allowed(mem, cur))]
     planned += list((_plan_region(mem).get('card_override') or {}).get(cur.get('step')) or ())
-    bound = verified_bound_fields(_order_for_step(mem, cur.get('step')), mem)
+    bound = _verified_panel_bound_fields(_order_for_step(mem, cur.get('step')), mem)
     if (isinstance(bound, dict) and isinstance(bound.get('cards'), list)
             and bound.get('general') in (None, cur.get('ally'))):
         planned = [card for card in planned if card in bound['cards']]
