@@ -379,7 +379,10 @@ def test_generals_walk_to_the_gates_while_the_last_castles_fall():
         garrison5 = {c: [] for c in (home5, *captured5)}
         # バスカビルへの先発攻撃が1人出たあとも、チャートの2人留守番を保つ。
         garrison5['オトラント'] = ['リースリング', 'デュオニソス', 'クミン']
-        return moves(5, captured5, garrison5)
+        mem = memory(chapter=5, captured=captured5, country_general_count={'count': 14})
+        orders = rta_chart.arrange(mem, {}, request(garrison5, chapter=5)).values()
+        return {(o['source'], o['target']) for o in orders
+                if o['purpose'] == 'move' and str(o.get('note') or '').startswith('チャート5-stage:')}
     assert ('オトラント', 'カルーン') in chapter_five_moves({'バスカビル', 'プトレマイス'})
     assert ('オトラント', 'カルーン') not in chapter_five_moves({'ジュメルズ', 'バスカビル', 'プトレマイス'})
 
