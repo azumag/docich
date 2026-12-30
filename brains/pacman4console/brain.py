@@ -94,16 +94,28 @@ def decide(text: str, weights: dict) -> str | None:
                 food.add((x, y))
             elif ch == "&":
                 ghosts.add((x, y))
-            elif ch.isdigit():
+            elif ch in "0123456789":
                 # pacman.c DrawWindow renders ordinary ghosts as '&', but while
                 # a power-up is active it renders every vulnerable ghost as the
                 # remaining seconds digit (tleft + '0').  Those digits are the
-                # actual blue ghosts, not wall or HUD noise: they move at half
-                # speed and are worth far more than a one-point pellet.
-                vulnerable_ghosts[(x, y)] = int(ch)
+                # actual blue ghosts, not wall or HUD noise.  The zero digit is
+                # already at the end of that invincible window, so it stays on
+                # the ordinary-danger side instead of becoming a safe target.
+                if ch == "0":
+                    ghosts.add((x, y))
+                else:
+                    vulnerable_ghosts[(x, y)] = int(ch)
     if len(heads) != 1:
         return None
     head = heads[0]
+    pursuit_speed = float(max(0, min(4, weights["vulnerable_pursuit_speed"])))
+    if pursuit_speed == 0.0:
+        # A zero pursuit weight is an explicit policy decision not to hunt blue
+        # ghosts.  Those ghosts must not become ordinary walkable cells merely
+        # because they are rendered as digits: leave them in the ordinary
+        # danger set so food routing keeps the pre-pursuit avoidance contract.
+        ghosts.update(vulnerable_ghosts)
+        vulnerable_ghosts = {}
     visible = food | ghosts | set(vulnerable_ghosts) | {head}
     walkable = load_map(int(level[1]))
     if walkable is None or not visible <= walkable:
@@ -132,8 +144,6 @@ def decide(text: str, weights: dict) -> str | None:
     def route_key(blocked, targets):
         found = route(blocked, targets)
         return found[0] if found is not None else None
-
-    pursuit_speed = float(max(0, min(4, weights["vulnerable_pursuit_speed"])))
 
     def vulnerable_route(blocked):
         if not vulnerable_ghosts:

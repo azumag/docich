@@ -105,6 +105,26 @@ def test_vulnerable_pursuit_weight_can_disable_chasing(tmp_path):
     assert decide(text, tmp_path)[0]["keys"] == ["Right"]
 
 
+def test_zero_digit_ghost_remains_dangerous(tmp_path):
+    # Zero is the final displayed second of the vulnerable window, not a safe
+    # corridor cell.  With no radius expansion the direct pellet route would
+    # enter that ghost unless it stays in the ordinary danger set.
+    text = pane(["", "  C0.", "  ", "  ", "  ."])
+    write_map(tmp_path, {(2, 1), (3, 1), (4, 1), (2, 2), (2, 3), (2, 4)})
+    (tmp_path / "weights.json").write_text('{"ghost_radius":0}')
+    assert decide(text, tmp_path)[0]["keys"] == ["Down"]
+
+
+def test_disabled_vulnerable_pursuit_keeps_digit_cells_dangerous(tmp_path):
+    # With pursuit disabled and no radius expansion, the only direct food
+    # corridor is occupied by the digit ghost.  It must remain blocked rather
+    # than becoming walkable merely because no one is chasing it.
+    text = pane(["", "  C2.", "  ", "  ", "  ."])
+    write_map(tmp_path, {(2, 1), (3, 1), (4, 1), (2, 2), (2, 3), (2, 4)})
+    (tmp_path / "weights.json").write_text('{"vulnerable_pursuit_speed":0,"ghost_radius":0}')
+    assert decide(text, tmp_path)[0]["keys"] == ["Down"]
+
+
 def test_no_food_still_moves(tmp_path):
     write_map(tmp_path, {(1, 1), (2, 1)})
     assert decide(pane(["", " C"]), tmp_path)[0]["keys"] == ["Right"]
