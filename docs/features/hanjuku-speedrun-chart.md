@@ -2904,3 +2904,28 @@ fallback から外していたため、`chosen=[]` のまま承認された。
   解決しないこと、2回目の不可読ラウンドが取消しへ進み `sortie_attempt` を外すこと、
   戦闘割り込み後に復帰した対象ピッカーが置き換え計画へ乗り換えないことを確認する。
 - v2522 本番で同じ割り込み経路の `castle_jump_failed order_changed` が消えることは未確認。
+
+## v2523: ブラインド出撃の計画札を戦術・残り札監査から fail-closed に外す
+
+v2522 は `blind_plan` の出撃bindingを実測パネルと区別したが、一部の消費経路は
+bindingを直接見ずに `_deploy_cards`・`card_override`・発進snapshotへ落ちていた。
+そのため、通常のブラインド承認では `_tactics` が計画札の開幕戦術を作り、
+`_leftover_cards` / `_carried_kit` が未実測の札を携行済みとして監査しうる欠陥が
+残っていた。また、守備・特殊エッグ等の guard cancel が `order_context` を外しても
+同じstepの `sortie_attempt` を残し、失敗したブラインドAが出撃メニューを閉じさせる
+経路が残っていた。
+
+- `departure_binding_unverified` を追加し、明示的に `blind_plan` または不正な
+  departure evidence を持つ注文を、実測携行が必要な戦術・開幕キット・残り札監査・
+  携行キット判定から外す。`_deploy_cards` は従来どおり所有権・発射前計画の凍結予定を
+  返せるが、戦闘中の実測携行としては使わない。
+- `_tactics` は unverified departure binding を持つ注文では空を返し、
+  `_planned_battle_cards` はその注文の mutable `card_override` を載せない。
+  `_launched_kit_cards` / `_leftover_cards` / `_carried_kit` も blind/unverified の
+  発進snapshotを実測携行にしない。
+- `_hold_guarded_sortie` と `boss_sortie_cancelled_for_egg` は confirmation context を
+  外すとき同じstepの `sortie_attempt` も外す。corridor/snapshot fallback は dict でない
+  corrupt bindingを受け付けず、evidence が文字列でない保存状態は validation で拒否する。
+- 回帰テストでは、ブラインド承認がカード戦術と override 計画を作らないこと、
+  blind launch snapshot が残り札監査・携行キットに漏れないこと、guard cancel後に
+  sortie attempt が残らないことを確認する。v2523本番での効果は未確認。
