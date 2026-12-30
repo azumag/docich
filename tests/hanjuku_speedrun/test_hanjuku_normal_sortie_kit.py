@@ -221,7 +221,7 @@ def test_the_known_defender_fallback_never_turns_a_move_into_an_attack(monkeypat
     assert kit.select_normal_sortie_cards(mem, order) == []
 
 
-def test_the_known_defender_fallback_still_stops_at_an_owned_or_eggless_target(monkeypatch):
+def test_the_known_defender_fallback_still_stops_at_an_owned_target(monkeypatch):
     stock = {'ブラッキー': 2, 'リューキーシ': 1}
     mem = _mem(stock, chapter=6, captured=['ダーラント'])
     from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
@@ -233,9 +233,20 @@ def test_the_known_defender_fallback_still_stops_at_an_owned_or_eggless_target(m
     retake = _candy_retake(mem, monkeypatch)
     assert kit.select_normal_sortie_cards(mem, retake) == ['リューキーシ', 'ブラッキー', 'ブラッキー']
 
+
+def test_the_known_defender_fallback_carries_damage_to_an_eggless_target(monkeypatch):
+    # g1990 chapter 8, 2026-12-30 12:56: えどの守備はバタール(HP99)だけで卵なしと
+    # 読めていた。ブラッキー5/フットバース20/ころぼぐんだん2があっても卵なし城を
+    # fallback対象から外したため、弱いカシューが札なしで攻撃へ出た。卵なしなら
+    # ID48の敵卵トリガはなく、強弱の判断は戦闘層の温存へ委ねられる。
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    monkeypatch.setenv(rta_chart.ENV, '1')
     monkeypatch.setattr(rta_chart, 'eggless_castle', lambda mem_, target: True)
-    enemy_mem = _mem(stock, chapter=6)
-    assert kit.select_normal_sortie_cards(enemy_mem, retake) == []
+    monkeypatch.setattr(kit, '_sortie_defender', lambda mem_, order_: 'バタール')
+    mem = _mem({'ブラッキー': 5, 'フットバース': 20, 'ころぼぐんだん': 2,
+                'バグストーム': 6, 'ハリケーン': 7}, chapter=8)
+    order = _order(general='カシュー', target='えど', purpose='attack')
+    assert kit.select_normal_sortie_cards(mem, order) == ['ブラッキー', 'ブラッキー', 'ブラッキー']
 
 
 def test_hero_name_resolves_to_its_max_hp_and_egg():
