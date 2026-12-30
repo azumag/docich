@@ -40,8 +40,6 @@ _run_opencode_radio_unqueued() {
 	opencode-go:*)
 		model="opencode-go/${agent#opencode-go:}"
 		model_args=(--model "$model")
-		# 既定の思考量だと長い依頼で本文を返さないことがある (lib/ai_generate.sh と同じ)。
-		[ "$model" = "opencode-go/beam-contributor" ] && model_args+=(--variant low)
 		;;
 	opencode-go/* | opencode/* | */*)
 		model_args=(--model "$model")
@@ -54,6 +52,11 @@ _run_opencode_radio_unqueued() {
 		model_args=(--agent "$agent")
 		;;
 	esac
+	# 既定の思考量だと長い依頼で本文を返さないことがある (lib/ai_generate.sh と同じ)。
+	# beam-contributor には colon 指定を正規化した場合と slash 直指定の両方で
+	# 同じ low reasoning を使う。片方だけ高思考量になると fallback chain の
+	# 成否が指定形式に依存し、本文なし失敗が再発する。
+	[ "$model" = "opencode-go/beam-contributor" ] && model_args+=(--variant low)
 	if _radio_opencode_should_defer_for_improve; then
 		log "[RADIO] opencode deferred during rate_limit_backoff (agent=$agent)" >&2
 		return 1

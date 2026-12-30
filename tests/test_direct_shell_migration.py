@@ -208,6 +208,34 @@ printf '%s:%s\n' "$?" "$out"
     assert set(Path("/tmp").glob("docich_direct_validator_*")) == wrappers_before
 
 
+def test_radio_beam_contributor_low_variant_independent_of_model_spelling(tmp_path: Path) -> None:
+    prompt = tmp_path / "prompt.txt"
+    prompt.write_text("prompt", encoding="utf-8")
+    body = f"""
+source {shlex.quote(str(ROOT / "scripts/radio/radio_engine.sh"))}
+log() {{ :; }}
+RADIO_OPENCODE_PERMISSION=test
+RADIO_OPENCODE_TIMEOUT=30
+_radio_opencode_should_defer_for_improve() {{ return 1; }}
+_opencode_xdg_state_home() {{ printf '%s' {_q(tmp_path / "state")}; }}
+_opencode_xdg_data_home() {{ printf '%s' {_q(tmp_path / "data")}; }}
+_opencode_sync_auth_to_xdg() {{ :; }}
+_notify_webfetch_failure() {{ :; }}
+_ai_guard_model_output() {{ cat; }}
+_ai_strip_reasoning_blocks() {{ cat; }}
+_contains_provider_error_text() {{ return 1; }}
+_opencode_rotation_gate_run() {{
+  printf '%s ' "$@"
+  printf '\n'
+}}
+printf 'colon=%s\n' "$(_run_opencode_radio_unqueued opencode-go:beam-contributor {_q(prompt)} | grep -c -- '--variant low')"
+printf 'slash=%s\n' "$(_run_opencode_radio_unqueued opencode-go/beam-contributor {_q(prompt)} | grep -c -- '--variant low')"
+"""
+    result = _run_case(tmp_path, "beam_low_variant", body)
+    _assert_ok(result)
+    assert result.stdout.splitlines() == ["colon=1", "slash=1"]
+
+
 def test_radio_validator_wrapper_exports_engine_root(tmp_path: Path) -> None:
     valid = tmp_path / "valid-radio.txt"
     valid.write_text(
