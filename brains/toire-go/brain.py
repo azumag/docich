@@ -198,10 +198,10 @@ STAGE2_TOILET_MIN = 1000
 # small margin for the quarter-second observation grid and the collision
 # radius instead of relying on a perfectly timed final arc.  Favorable cancel
 # timing still leaves only a short ceiling wait.  A bounded time fallback
-# remains for screenshots where the sprite probe is unavailable.  It
-# deliberately matches the measured close-trigger timescale instead of the
-# old immediate cancel: even though Shift is now absent after cancellation,
-# a long fallback would waste the limited finish window before activation.
+# remains for screenshots where the sprite probe is unavailable.  Because the
+# finish now runs without Shift, the fallback below is twice the old
+# accelerated timescale: it protects the jump chain for roughly the same
+# toilet travel distance instead of landing almost immediately after activation.
 STAGE2_TOILET_CANCEL_X = 250.0
 # x=250 is deliberately early: when an enemy is still ahead of the runner,
 # the protective jump chain can wait while the finite pre-activation enemy
@@ -214,7 +214,7 @@ STAGE2_TOILET_ENEMY_ASCEND_WAIT_X = 220.0
 STAGE2_JUMP_DESCENT_MIN_DELTA = 2.0
 STAGE2_RED_ENEMY_COMPONENT_MIN = 16
 STAGE2_RED_ENEMY_MASK_MAX = 4000
-STAGE2_FINISH_FALLBACK_S = 1.8
+STAGE2_FINISH_FALLBACK_S = 3.6
 # Stage-2 walkers use exact RGB(20,20,20) and cars exact RGB(15,15,15).
 # Those fills are not unique over the whole stage-2 screen because the upper
 # window strip also uses dark pixels, so enemy probes deliberately scan only

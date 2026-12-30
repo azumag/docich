@@ -779,6 +779,8 @@ def test_stage2_finish_probe_loss_has_bounded_fallback(tmp_path, monkeypatch):
     actions, _state = module.decide({"ts": 1000.0, "screenshot": "unused.png"}, state_path=state_path)
     assert any("space" in action.get("keys", []) for action in actions)
     actions, state = module.decide({"ts": 1001.9, "screenshot": "unused.png"}, state_path=state_path)
+    assert state.get("stage2_cancel_sent") is not True
+    actions, state = module.decide({"ts": 1003.7, "screenshot": "unused.png"}, state_path=state_path)
     assert state["stage2_cancel_sent"] is True
     assert any(action.get("keys") == list(module.UP_KEYS) for action in actions)
 
@@ -862,8 +864,8 @@ def test_stage2_red_warning_waits_for_distance_280_window(tmp_path):
     assert any("Shift_L" in action.get("keys", []) for action in actions)
     assert not any(action.get("keys") == list(module.UP_KEYS) for action in actions)
     # If the sprite probe never becomes available, the short fallback still
-    # bounds the wait before the accelerated toilet can leave the screen.
-    actions = run_brain({"ts": 1003.9, "screenshot": str(red2)}, state)
+    # bounds the wait before the moving toilet can leave the screen.
+    actions = run_brain({"ts": 1005.7, "screenshot": str(red2)}, state)
     cancel = next(action for action in actions if action["type"] == "key")
     assert cancel["keys"] == ["Return"]
     up = next(action for action in actions if action["keys"] == list(module.UP_KEYS))
