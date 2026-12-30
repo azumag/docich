@@ -324,7 +324,7 @@ def test_a_bound_boss_sortie_fallback_rejects_corrupt_or_blind_binding():
     _world(mem)['sorties'] = {'1-B1': deepcopy(row)}
     assert p._measured_boss_kit(mem, 'ゼウス', 'けっかい') == ('1-B1', ['クースカン'])
     for corrupt in ('blind', 'oracle', 'missing_identity', 'wrong_actor', 'wrong_cards',
-                    'null_binding', 'wrong_source', 'wrong_row_step', 'missing_confirmation_tick',
+                    'null_binding', 'wrong_source', 'wrong_row_step', 'foreign_actor_binding', 'missing_confirmation_tick',
                     'wrong_confirmation_tick', 'bool_confirmation_tick', 'none_metric_cards',
                     'string_metric_cards', 'inconsistent_card_rows'):
         bad = deepcopy(row)
@@ -344,6 +344,9 @@ def test_a_bound_boss_sortie_fallback_rejects_corrupt_or_blind_binding():
             bad['source'] = 'ゴーメン'
         elif corrupt == 'wrong_row_step':
             bad['step'] = '1-B2'
+        elif corrupt == 'foreign_actor_binding':
+            bad['general'] = 'ヘラ'
+            bad['departure_binding']['general'] = 'ヘラ'
         elif corrupt == 'missing_confirmation_tick':
             bad.pop('confirmation_tick')
         elif corrupt == 'wrong_confirmation_tick':
@@ -359,6 +362,18 @@ def test_a_bound_boss_sortie_fallback_rejects_corrupt_or_blind_binding():
             bad['evidence']['cards'] = ['クースカン', 'イッテツーン']
         _world(mem)['sorties'] = {'1-B1': bad}
         assert p._measured_boss_kit(mem, 'ゼウス', 'けっかい') == (None, None)
+
+
+def test_a_foreign_step_launched_order_is_not_a_measured_boss_kit():
+    mem = memory()
+    order = {'step': '1-B1', 'general': 'ゼウス', 'source': 'カストーラ',
+             'target': 'けっかい', 'cards': ['クースカン'], 'after': None,
+             'purpose': 'attack'}
+    frozen = confirm_departure_order(order, mem, 'ゼウス', 'カストーラ', ['クースカン'])
+    frozen['step'] = '1-B2'
+    frozen['departure_binding']['step'] = '1-B2'
+    _world(mem)['launched_orders'] = {'1-B1': frozen}
+    assert p._measured_boss_kit(mem, 'ゼウス', 'けっかい') == (None, None)
 
 
 def test_an_unsorted_multi_card_panel_order_is_a_valid_bound_boss_sortie():

@@ -3002,5 +3002,6 @@ confirmation panelのスロット順とcontextへ記録されるsorted multiset�
 - 回帰テストでは、別step/non-dictのconfirmation orderがexecutionと札戦術を
   作らないこと、複数札でpanel順とsorted順が違う有効行を `sorties` と
   `retired_sorties` の両方から採用できること、wrong source/step/confirmation tickや
-  multiset不一致の行を捨てること、corrupt contextがdeparture snapshotを書かない
+  multiset不一致の行を捨てること、foreign stepのlaunched snapshotや本人でない
+  bindingをmeasured kitにしないこと、corrupt contextがdeparture snapshotを書かない
   ことを確認する。v2526本番での効果は未確認。

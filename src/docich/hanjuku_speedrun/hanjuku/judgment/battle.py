@@ -309,6 +309,8 @@ def _measured_boss_kit(mem, general, castle=None):
             binding = snap.get('departure_binding')
             tick = None
             if 'departure_binding' in snap:
+                if snap.get('step') != step:
+                    continue
                 if not _valid_departure(snap, mem):
                     continue  # fail-closed: バインド付き候補は検証を通るものだけ
                 if not departure_binding_verified(binding):
@@ -393,6 +395,7 @@ def _measured_boss_kit(mem, general, castle=None):
         candidate.update(step=step, general=binding.get('general'),
                          source=binding.get('source'), cards=binding.get('cards'))
         return (_valid_departure(candidate, mem)
+                and row.get('general') == general
                 and row.get('general') == binding.get('general')
                 and row.get('source') == binding.get('source')
                 and ('cards' not in row
