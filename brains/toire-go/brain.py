@@ -1175,6 +1175,16 @@ def decide(obs: dict, *, state_path: Path | None = None) -> tuple[list[dict], di
     )
     if opening_pose:
         opening_ticks = int(state.get("opening_pose_ticks") or 0) + 1
+        if state.get("restart_armed") is True:
+            # Treat the arm as twelve seconds after the last fixed-UI sighting,
+            # not after the first one.  Slow browser startup or unanswered Enter
+            # can otherwise consume the whole arm while the game is still on the
+            # fixed screen, including the twenty-second prestart fallback, and
+            # the first live x=10,y=60 frame would no longer start lane-init.
+            # Once gameplay begins the fixed pose disappears immediately, so
+            # the post-UI window stays short instead of widening the ordinary
+            # jump-pose false-positive window.
+            state["restart_armed_since"] = now
     else:
         opening_ticks = 0
         candidate_until = state.get("opening_candidate_until")
