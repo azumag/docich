@@ -151,6 +151,58 @@ def test_remainder_fifteen_has_no_dropper():
     assert 'ファバード' in chosen
 
 
+def _candy_retake(mem, monkeypatch, **extra):
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    monkeypatch.setenv(rta_chart.ENV, '1')
+    monkeypatch.setattr(kit, '_sortie_defender', lambda mem_, order_: 'キャンディー')
+    monkeypatch.setattr(kit, '_defender_has_egg', lambda mem_, order_, enemy: True)
+    return _order(general='ガスパチョ', target='ダーラント', purpose='retake', **extra)
+
+
+def test_ineffective_egg_drop_cards_still_fight_a_known_defender(monkeypatch):
+    # g1990 chapter 6: キャンディー(26)+ガスパチョ(37)=63、卵落閾値は16。
+    # ころぼぐんだん12/リューキーシ4/ブラッキー3は卵を落とせないが、リューキーシ24と
+    # ブラッキー22x2の将軍ダメージを置いて空で奪還へ出るのは厳密に不利だった。
+    mem = _mem({'ころぼぐんだん': 5, 'バグストーム': 2,
+                'ブラッキー': 2, 'リューキーシ': 1}, chapter=6)
+    order = _candy_retake(mem, monkeypatch)
+    chosen = kit.select_normal_sortie_cards(mem, order)
+    assert chosen == ['リューキーシ', 'ブラッキー', 'ブラッキー']
+    assert sum(kit.CARD_IDS[card] for card in chosen) == 29
+
+
+def test_the_known_defender_fallback_respects_the_damage_less_stock(monkeypatch):
+    mem = _mem({'バグストーム': 2}, chapter=6)
+    order = _candy_retake(mem, monkeypatch)
+    assert kit.select_normal_sortie_cards(mem, order) == []
+
+
+def test_the_known_defender_fallback_maximizes_total_damage_inside_the_id_budget(monkeypatch):
+    # マグネガキン48+ゼンマイン32 は1枚ずつの見た目は強いが、2枚目のゼンマインは
+    # ID 27+15+15=57 で入らず合計80に止まる。ゼンマイン3枚なら ID 45 で合計96になる。
+    mem = _mem({'マグネガキン': 1, 'ゼンマイン': 3}, chapter=6)
+    order = _candy_retake(mem, monkeypatch)
+    chosen = kit.select_normal_sortie_cards(mem, order)
+    assert chosen == ['ゼンマイン', 'ゼンマイン', 'ゼンマイン']
+    assert sum(kit.CARD_IDS[card] for card in chosen) == 45
+
+
+def test_the_known_defender_fallback_still_stops_at_an_owned_or_eggless_target(monkeypatch):
+    stock = {'ブラッキー': 2, 'リューキーシ': 1}
+    mem = _mem(stock, chapter=6, captured=['ダーラント'])
+    attack = _order(general='ガスパチョ', target='ダーラント')
+    monkeypatch.setattr(kit, '_sortie_defender', lambda mem_, order_: 'キャンディー')
+    assert kit.select_normal_sortie_cards(mem, attack) == []
+
+    retake = _candy_retake(mem, monkeypatch)
+    assert kit.select_normal_sortie_cards(mem, retake) == ['リューキーシ', 'ブラッキー', 'ブラッキー']
+
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    monkeypatch.setattr(rta_chart, 'eggless_castle', lambda mem_, target: True)
+    enemy_mem = _mem(stock, chapter=6)
+    assert kit.select_normal_sortie_cards(enemy_mem, retake) == []
+
+
 def test_hero_name_resolves_to_its_max_hp_and_egg():
     # どうし=しゅじんこう(90)。ガルバンゾー30+90=120 -> 余り8、閾値9。
     # イッテツーン(卵落8)は成立せず、バグストームは卵持ち主人公に携行不可。

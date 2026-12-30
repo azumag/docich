@@ -516,6 +516,15 @@ def _egg_unknown_attack(mem, order) -> bool:
             and capped_ids(order, mem))
 
 
+def _egg_damage_fallback_attack(mem, order) -> bool:
+    """A known-defender attack where an empty policy kit must not launch empty."""
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    if not rta_chart.enabled() or order.get('purpose') == 'move' or not capped_ids(order, mem):
+        return False
+    return (order.get('purpose') == 'retake'
+            or order.get('target') not in (mem.get('captured') or ()))
+
+
 def select_normal_sortie_cards(mem, order, *, limit=CARRY_SLOTS, fixed=(),
                                max_id_sum=ENEMY_EGG_CARD_ID_SUM,
                                planned_reserve=None, excluded=(), trace=None):
@@ -685,6 +694,54 @@ def select_normal_sortie_cards(mem, order, *, limit=CARRY_SLOTS, fixed=(),
                 if (len(chosen_final) < limit
                         and sum(CARD_IDS[card] for card in chosen_final) + CARD_IDS[name] < max_id_sum):
                     chosen_final.append(name)
+    elif not kinds and enemy is not None and _egg_damage_fallback_attack(mem, order):
+        # The known HP sum can make every egg drop impossible. Those cards are
+        # not egg-droppers here, but their general damage is still better than
+        # a cardless attack: g1990 chapter 6 left リューキーシ/ブラッキー at
+        # home against キャンディー (26 HP) because neither could drop her egg.
+        def damage_key(name):
+            row = reference.CARDS.get(name) or {}
+            return (-int(row.get('general_damage') or 0), CARD_IDS[name], name)
+        candidates = sorted((name for name in avail
+                             if int((reference.CARDS.get(name) or {}).get('general_damage') or 0) > 0),
+                            key=damage_key)
+        damage = {name: int((reference.CARDS.get(name) or {}).get('general_damage') or 0)
+                  for name in candidates}
+        base = list(chosen_final)
+        base_id = sum(CARD_IDS[card] for card in base)
+
+        def fallback_score(kit):
+            width = max(limit, len(kit))
+            ranks = tuple(sorted(_NORMAL_PRIORITY_INDEX.get(c, _NON_PRIORITY_RANK)
+                                 for c in kit)
+                          + [_EMPTY_SLOT_RANK] * (width - len(kit)))
+            canonical = tuple(sorted(kit, key=_normal_sortie_return_key))
+            return (-sum(damage.get(c, int((reference.CARDS.get(c) or {}).get('general_damage') or 0))
+                         for c in kit),
+                    ranks, -len(kit), sum(CARD_IDS[c] for c in kit), canonical)
+
+        best_fallback = list(base)
+        best_fallback_key = fallback_score(base)
+
+        def fill(index, chosen, id_sum):
+            nonlocal best_fallback, best_fallback_key
+            if index >= len(candidates) or len(base) + len(chosen) >= limit:
+                candidate = base + chosen
+                key = fallback_score(candidate)
+                if key < best_fallback_key:
+                    best_fallback, best_fallback_key = list(candidate), key
+                return
+            name = candidates[index]
+            cid = CARD_IDS[name]
+            max_copies = min(avail[name], limit - len(base) - len(chosen))
+            for copies in range(1, max_copies + 1):
+                if base_id + id_sum + cid * copies >= max_id_sum:
+                    break
+                fill(index + 1, chosen + [name] * copies, id_sum + cid * copies)
+            fill(index + 1, chosen, id_sum)
+
+        fill(0, [], 0)
+        chosen_final = best_fallback
     if isinstance(trace, dict):
         trace['chosen'] = list(chosen_final)
     return chosen_final
