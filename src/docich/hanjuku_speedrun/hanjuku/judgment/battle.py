@@ -2227,9 +2227,9 @@ def _egg_threat(triggers):
 
 def _carried_kit(mem, cur):
     """この戦闘で実際に携行している切り札。出撃注文が特定できない戦闘は None。"""
-    from docich.hanjuku_speedrun.hanjuku.strategy.execution import bound_fields, departure_binding_verified
+    from docich.hanjuku_speedrun.hanjuku.strategy.execution import bound_fields, departure_binding_unverified, departure_binding_verified
     order = _order_for_step(mem, cur.get('step'))
-    if order is None:
+    if order is None or departure_binding_unverified(order):
         return None
     bound = bound_fields(order, mem)
     if bound is not None and not departure_binding_verified(bound):

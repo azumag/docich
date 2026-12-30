@@ -10,6 +10,8 @@ import pytest
 
 from docich.hanjuku_speedrun import hanjuku_chart as chart, hanjuku_policy as p
 from docich.hanjuku_speedrun.hanjuku.os_layer.screen import Screen
+from docich.hanjuku_speedrun.hanjuku.flows.battle import _launched_kit_cards, _leftover_cards, _planned_battle_cards
+from docich.hanjuku_speedrun.hanjuku.judgment import battle as battle_rules
 from docich.hanjuku_speedrun.hanjuku.judgment.battle import _carried_kit, _confirmed_carried_kit
 from docich.hanjuku_speedrun.hanjuku.strategy.execution import confirm_departure_order, execution_claimed
 from .test_hanjuku_sortie_evidence import actor_panel, measured_loaded_sortie
@@ -129,6 +131,29 @@ def test_marker_return_is_same_execution_but_new_retry_requires_fresh_confirmati
     _flow(mem).pop('sortie_attempt'); _world(mem)['sorties'] = {}
     assert p._order_for_step(mem, '1-A3')['target'] == 'けっかい'
     assert p._sortie_general(p._order_for_step(mem, '1-A3'), mem) == 'ヴィーナス'
+
+
+def test_a_blind_departure_creates_no_card_tactics_or_override_plan():
+    mem = memory(); confirm(mem, evidence='blind_plan')
+    _plan_region(mem)['card_override'] = {'1-A3': ['イッテツーン']}
+    assert not p._tactics(mem, '1-A3')
+    cur = {'step': '1-A3', 'ally': 'ゼウス'}
+    assert _planned_battle_cards(mem, cur, 'キッシュ') == []
+
+
+def test_a_blind_launch_snapshot_is_not_a_measured_leftover_kit():
+    mem = memory(); confirm(mem, evidence='blind_plan'); interrupt(mem); mutate_plan(mem)
+    assert _launched_kit_cards(mem, '1-A3') is None
+    cur = {'step': '1-A3', 'ally': 'ゼウス'}
+    assert _leftover_cards(mem, cur) == []
+
+
+def test_an_unbound_blind_launch_snapshot_is_not_a_carried_kit(monkeypatch):
+    mem = memory(); confirm(mem, evidence='blind_plan'); interrupt(mem)
+    snapshot = deepcopy(_world(mem)['launched_orders']['1-A3'])
+    snapshot.pop('_execution_bound', None)
+    monkeypatch.setattr(battle_rules, '_order_for_step', lambda _mem, _step: snapshot)
+    assert battle_rules._carried_kit(mem, {'step': '1-A3', 'ally': 'ゼウス'}) is None
 
 
 def test_blind_marker_return_keeps_ownership_without_measuring_the_kit():
