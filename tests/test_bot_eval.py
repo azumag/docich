@@ -69,6 +69,12 @@ def test_nsnake_evaluation_selects_the_live_starting_speed():
     ]
 
 
+def test_nsnake_score_pattern_ignores_the_persistent_high_score():
+    pattern = bot_eval._bot_presets()["nsnake"]["run_kwargs"]["score_res"][0]
+    assert re.findall(pattern, "Hi-Score 300 Score 6 Speed 3") == ["6"]
+    assert re.findall(pattern, "Hi-Score 0                Score 42                  Speed 3") == ["42"]
+
+
 def test_nsnake_evaluation_cadence_matches_the_live_brain():
     kw = bot_eval._bot_presets()["nsnake"]["run_kwargs"]
     # live speed 3 moves every 500ms and [agent] interval_ms is 500.

@@ -286,7 +286,10 @@ def _bot_presets() -> dict:
                 ],
                 "retry_keys": ["Enter"],
                 "game_over_res": [r"Game Over"],
-                "score_res": [r"Score\s+([0-9]+)"],
+                # The status line contains both Hi-Score and Score.  Exclude
+                # the persistent high-score prefix so a previous match cannot
+                # become a floor that hides the current match's real score.
+                "score_res": [r"(?<!Hi-)Score\s+([0-9]+)"],
                 # Snake is intentionally evaluated as a bounded survival
                 # episode: a safe brain can outlive the corner window and
                 # therefore never display Game Over.
