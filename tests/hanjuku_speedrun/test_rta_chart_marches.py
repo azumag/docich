@@ -175,7 +175,6 @@ def test_a_chapter_nine_final_castle_arrival_probe_is_a_prioritized_receipt():
     road = chart.corridor(9)
     step = 'I:c9:イソ>イデ！:12'
     garrison = {castle: [] for castle in road}
-    garrison['イデ！'] = ['カシス']
     garrison['イソ'] = ['アポロン', 'ブラマンジェ', 'リーキ']
     move = {'general': 'エストラゴン', 'source': 'イソ', 'target': 'イデ！',
             'purpose': 'move', 'status': 'en_route', 'tick': 4500}
