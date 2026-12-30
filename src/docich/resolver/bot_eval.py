@@ -14,6 +14,7 @@ import re
 import shlex
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -344,7 +345,7 @@ def _bot_presets() -> dict:
             },
         },
         "bastet": {
-            "command": lambda game: _resolve_binary(game),
+            "command": lambda game: _resolve_bastet_binary(game),
             "bot_cmd": [exe, "brains/bastet/brain.py"],
             "accept_maxed": True,
             "run_kwargs": {
@@ -353,12 +354,23 @@ def _bot_presets() -> dict:
                 "retry_keys": ["Enter", "Enter", "Enter"],
                 "game_over_res": [
                     r"Try again!", r"high score", r"High score",
+                    # A fresh high-score table can be reached before the poller
+                    # sees the modal because the brain's final hard-drop Enter is
+                    # already in flight.  The table itself is therefore an end
+                    # frame too; waiting for a literal "high score" caption that
+                    # the real 0.43 pane does not render strands the evaluation.
+                    r"\*\*Normal difficulty\*\*",
                     r"Play! \(normal version\)", r"enter your name",
                 ],
                 "score_res": [r"Score:\s*([0-9]+)"],
                 "interval_s": 0.3,
                 "max_turns": 1200,
                 "color_meta_key": "bastet_color_text",
+                # Every placement ends with Enter.  When the final drop also
+                # acknowledges the game-over flow, the next match can begin before
+                # the poller observes any end frame.  Bastet scores are monotonic
+                # inside one match, so the reset is the first reliable proof.
+                "score_reset_ends_match": True,
             },
         },
         "moon-buggy": {
@@ -453,6 +465,42 @@ def _resolve_binary(game) -> list[str]:
     if raw:
         return shlex.split(raw)
     return shlex.split(defaults.get(game, "")) if defaults.get(game) else []
+
+
+def _resolve_bastet_binary(game) -> list[str]:
+    """Bastet binary with the same ordinary-Enter drop binding as production.
+
+    Bastet 0.43 treats curses KEY_ENTER and the character code sent by tmux's
+    ordinary Enter differently.  The production wrapper writes ``Drop = 13``
+    into an isolated HOME before starting the raw binary; without that binding
+    the menus advance while hard-drop inputs never reach gameplay, so weight
+    evaluation silently measures a different control regime.  Keep the same
+    binding in a small evaluation HOME rather than mutating the operator's
+    real ``~/.bastetrc``.  A shared per-user path is deliberate: parallel
+    evaluators may share the throwaway high-score file, but every read/write
+    remains outside the operator's home and concurrent writes cannot affect
+    piece generation.  The directory is owner-only because predictable /tmp
+    paths must not become a cross-user symlink target, and the tiny config is
+    replaced atomically so concurrent evaluators never read a partial bind.
+    """
+    command = _resolve_binary(game)
+    if not command:
+        return command
+    default_home = Path(tempfile.gettempdir()) / f"docich-bastet-eval-home-{os.getuid()}"
+    home = Path(os.environ.get("DOCICH_BOTEVAL_BASTET_HOME", str(default_home)))
+    if home.exists() and (home.is_symlink() or not home.is_dir()):
+        raise RuntimeError(f"unsafe bastet evaluation home: {home}")
+    home.mkdir(mode=0o700, parents=True, exist_ok=True)
+    stat = home.stat()
+    if stat.st_uid != os.getuid():
+        raise RuntimeError(f"unsafe bastet evaluation home: {home}")
+    if stat.st_mode & 0o077:
+        home.chmod(0o700)
+    config = home / ".bastetrc"
+    temporary = home / f".bastetrc.{os.getpid()}.tmp"
+    temporary.write_text("Drop = 13\n", encoding="utf-8")
+    os.replace(temporary, config)
+    return ["/usr/bin/env", f"HOME={home}", *command]
 
 
 def bot_default_weights(game: str) -> dict:
