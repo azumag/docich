@@ -547,6 +547,8 @@ KEY_OWNERSHIP = {
     'monster_menu_choice_hp': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # モンスターメニュー選択HP記録
     'monster_menu_choice_enemy_soldiers': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # モンスターメニュー選択時の敵兵士数
     'monster_no_damage': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 実効なしの技カウント
+    'monster_no_damage_pending': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 技送信時の敵HP/兵士基準
+    'monster_no_damage_scope': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 実効なしカウントの戦闘スコープ
     'monster_menu_choice_key': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 同上キー
     'monster_menu_choice_policy_epoch': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 同上ポリシーepoch
     'monster_menu_choice_scope': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 同上スコープ

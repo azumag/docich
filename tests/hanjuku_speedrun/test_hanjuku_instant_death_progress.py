@@ -9,10 +9,10 @@
 従来どおり正ダメージ技が先で、即死行は停滞切替で届く。エクスカリバーだけは
 オーナー指示により将軍単体以外で即死行へ逃げない。
 
-合成メニュー駆動。シナリオDはキャッシュ維持の実駆動 (drive_to_send)
-で確認した期待値を固定する (Neon必須M1): HP不変ではキャッシュが
-効くため skill1 が2回送信され、no_damage の再決定で skill2 が
-1回だけ届き (そのA送信でラッチ)、以後 skill1 に戻る。
+合成メニュー駆動。シナリオDは閉じたターンの実駆動 (drive_to_send)
+で確認した期待値を固定する (Neon必須M1): HP不変では skill1 が2回送信され、
+停滞/no_damage の再決定で skill2 が1回だけ届き (そのA送信でラッチ)、
+以後 skill1 に戻る。
 """
 import json
 from types import SimpleNamespace
@@ -81,7 +81,13 @@ def step_once(sc, mem):
 
 
 def drive_to_send(sc, mem):
-    """同ターン観測を繰り返し、選択行へカーソルを移して送信まで進める。"""
+    """閉じたターンの次の箱へ進み、同ターン観測で選択行を送信まで進める。"""
+    # Each invocation is the next closed box/turn. decide() clears the menu
+    # cache after summon_turn_hold; the loop below still preserves the cache
+    # between same-turn redraws inside this invocation.
+    for key in ('monster_menu_key', 'monster_menu_cursor', 'monster_menu_hold',
+                'monster_menu_choice', 'monster_menu_choice_key', 'monster_panel'):
+        mem.pop(key, None)
     mem['tick'] = int(mem.get('tick') or 0) + 20
     mem['_records'] = []
     for _ in range(10):
@@ -174,9 +180,9 @@ def test_total_choice_cap_bounds_scenario_c_with_a_retreat():
 @pytest.mark.parametrize('with_battle', [False, True])
 def test_scenario_d_monster_both_hp_fixed_status_sent_exactly_once_then_instant(
         with_battle):
-    # D: 対モンスター・両HP固定・キャッシュ維持 (drive_to_send でA送信まで)。
-    # 実駆動の期待値: skill1, skill1 (キャッシュ), skill2 (no_damage 再決定で
-    # 停滞切替が1回だけ届き、そのA送信で status_tried ラッチ), 以後 skill1。
+    # D: 対モンスター・両HP固定・閉じたターン (drive_to_send でA送信まで)。
+    # 実駆動の期待値: skill1, skill1, skill2 (2ターンの停滞/no_damage 再決定で
+    # 切替が1回だけ届き、そのA送信で status_tried ラッチ), 以後 skill1。
     # ラッチ保存先は mem に battle があるかどうかで切り替わる:
     #   battle なし -> mem['monster_status_tried_menu'] (battle キー自体なし)
     #   battle あり -> mem['battle']['monster_status_tried'] (menu キーなし)
@@ -283,7 +289,7 @@ def test_kumon_against_general_driven_never_sends_status_and_locks_experience():
 
 
 def test_kumon_against_monster_driven_status_sent_once_then_instant_restored():
-    # 対モンスター・両HP固定キャッシュ維持 (drive_to_send): skill2 (即死) が
+    # 対モンスター・両HP固定の閉じたターン (drive_to_send): skill2 (即死) が
     # 既定で、skill1 (ちょうみりょう) は厳密に1回だけ送信され status_tried
     # に記録される。次ターン以降 skill2 へ復帰・維持する (実駆動の期待列)。
     sc, _ally, _enemy = view('クーモン', 'コマイヌ', KUMON,
