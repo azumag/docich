@@ -288,6 +288,23 @@ STAGE1_CAR_MIN = 40
 RED_HUD_MIN = 8
 STAGE1_TOILET_MIN = 80
 STATE_SCHEMA = 6
+# Finish and approach latches are per-attempt state.  Keep the complete key
+# sets in one place: the fixed-UI restart path, probe-loss cleanup, and normal
+# non-finish play all have to clear exactly the same latches, otherwise an old
+# cancel/Up/enemy-counter can leak into the next attempt or suppress its
+# replacement stream.
+STAGE1_ATTEMPT_STATE_KEYS = (
+    "stage1_finish", "stage1_cancel_sent", "stage1_red_last_seen",
+    "stage1_finish_since", "stage1_enemy_clear_ticks",
+    "stage1_finish_up_fired", "stage1_x_missing_ticks",
+)
+STAGE2_ATTEMPT_STATE_KEYS = (
+    "stage2_finish", "stage2_cancel_sent", "stage2_finish_since",
+    "stage2_red_last_seen", "stage2_preclimb", "stage2_preclimb_hits",
+    "stage2_preclimb_digit4_seen", "stage2_preclimb_digit4_missing",
+    "stage2_preclimb_position_locked", "stage2_player_y_prev",
+    "stage2_jump_descending",
+)
 # The stock Emscripten/HSP shell reserves a small fixed amount of vertical
 # space above the bordered canvas even after the loading spinner is hidden.
 # On the production 960px-wide app window the canvas content begins 30 CSS pixels
@@ -1161,14 +1178,7 @@ def screenshot_features(path: str | None, meta: dict | None = None) -> dict:
 
 def clear_attempt_state(state: dict) -> None:
     """Clear per-attempt movement state once the current attempt is over."""
-    for key in (
-        "stage1_finish", "stage1_cancel_sent", "stage1_red_last_seen",
-        "stage1_finish_since", "stage1_enemy_clear_ticks", "stage2_finish", "stage2_cancel_sent",
-        "stage2_finish_since", "stage2_red_last_seen", "stage1_finish_up_fired", "stage1_x_missing_ticks",
-        "stage2_latched", "stage2_preclimb", "stage2_preclimb_hits",
-        "stage2_preclimb_digit4_seen", "stage2_preclimb_digit4_missing",
-        "stage2_preclimb_position_locked", "stage2_player_y_prev", "stage2_jump_descending",
-    ):
+    for key in STAGE1_ATTEMPT_STATE_KEYS + STAGE2_ATTEMPT_STATE_KEYS + ("stage2_latched",):
         state.pop(key, None)
 
 
@@ -1182,6 +1192,7 @@ def begin_lane_init(state: dict, now: float) -> None:
     state["prestart"] = False
     state.pop("prestart_since", None)
     state.pop("prestart_cancel_sent", None)
+    state.pop("prestart_last_cancel", None)
     state.pop("prestart_released", None)
     state.pop("opening_candidate", None)
     state.pop("opening_candidate_until", None)
@@ -1649,6 +1660,7 @@ def decide(obs: dict, *, state_path: Path | None = None) -> tuple[list[dict], di
             state.pop("prestart", None)
             state.pop("prestart_since", None)
             state.pop("prestart_cancel_sent", None)
+            state.pop("prestart_last_cancel", None)
             # Do not immediately re-enter prestart while the same fixed pose
             # persists.  Otherwise the deadlock fallback itself deadlocks.
             # The release is cleared when the pose leaves, so a later genuine
@@ -1708,13 +1720,8 @@ def decide(obs: dict, *, state_path: Path | None = None) -> tuple[list[dict], di
                     "background": True,
                 })
     elif stage2:
-        state.pop("stage1_finish", None)
-        state.pop("stage1_cancel_sent", None)
-        state.pop("stage1_red_last_seen", None)
-        state.pop("stage1_finish_since", None)
-        state.pop("stage1_finish_up_fired", None)
-        state.pop("stage1_x_missing_ticks", None)
-        state.pop("stage1_enemy_clear_ticks", None)
+        for key in STAGE1_ATTEMPT_STATE_KEYS:
+            state.pop(key, None)
         stage2_target_x = STAGE2_NORMAL_X
         approach_detected = (
             type(probes.get("distance_approach_diff")) in (int, float)
@@ -1835,12 +1842,8 @@ def decide(obs: dict, *, state_path: Path | None = None) -> tuple[list[dict], di
             # Red distance text is persistent during this phase.  A long
             # absence means death/clear/transition rather than a one-frame
             # classification miss, so do not keep the next attempt grounded.
-            state.pop("stage2_finish", None)
-            state.pop("stage2_cancel_sent", None)
-            state.pop("stage2_finish_since", None)
-            state.pop("stage2_red_last_seen", None)
-            state.pop("stage2_player_y_prev", None)
-            state.pop("stage2_jump_descending", None)
+            for key in STAGE2_ATTEMPT_STATE_KEYS:
+                state.pop(key, None)
 
         if state.get("stage2_finish") is True:
             finish_since = state.get("stage2_finish_since")
@@ -1919,12 +1922,7 @@ def decide(obs: dict, *, state_path: Path | None = None) -> tuple[list[dict], di
                 player_x, target_x=stage2_target_x, vertical_keys=vertical_keys,
                 shift_enabled=not preclimb))
     else:
-        for key in (
-            "stage2_finish", "stage2_cancel_sent", "stage2_finish_since", "stage2_red_last_seen",
-            "stage2_preclimb", "stage2_preclimb_hits", "stage2_player_y_prev", "stage2_jump_descending",
-            "stage2_preclimb_digit4_seen", "stage2_preclimb_digit4_missing",
-            "stage2_preclimb_position_locked",
-        ):
+        for key in STAGE2_ATTEMPT_STATE_KEYS:
             state.pop(key, None)
         # In stage 1 the distance is clamped at 500cm and the toilet is fixed
         # at x=260,y=90.  The red HUD itself is therefore a stable finish
@@ -1936,13 +1934,8 @@ def decide(obs: dict, *, state_path: Path | None = None) -> tuple[list[dict], di
                 state["stage1_finish_since"] = now
         elif (type(state.get("stage1_red_last_seen")) in (int, float)
                 and now - float(state["stage1_red_last_seen"]) > 4.0):
-            state.pop("stage1_finish", None)
-            state.pop("stage1_cancel_sent", None)
-            state.pop("stage1_red_last_seen", None)
-            state.pop("stage1_finish_since", None)
-            state.pop("stage1_finish_up_fired", None)
-            state.pop("stage1_x_missing_ticks", None)
-            state.pop("stage1_enemy_clear_ticks", None)
+            for key in STAGE1_ATTEMPT_STATE_KEYS:
+                state.pop(key, None)
 
         if state.get("stage1_finish") is True:
             finish_since = state.get("stage1_finish_since")
@@ -2050,10 +2043,8 @@ def decide(obs: dict, *, state_path: Path | None = None) -> tuple[list[dict], di
             # action below; embedding it in the continuous movement stream
             # would press it dozens of times and skip whole screens.
             gameplay_actions.extend(continuous_run_actions(player_x))
-            state.pop("stage1_finish", None)
-            state.pop("stage1_cancel_sent", None)
-            state.pop("stage1_red_last_seen", None)
-            state.pop("stage1_finish_since", None)
+            for key in STAGE1_ATTEMPT_STATE_KEYS:
+                state.pop(key, None)
 
     enter = enter_action(state, now)
     actions = ([enter] if enter is not None else []) + list(gameplay_actions)
