@@ -248,7 +248,7 @@ class AssessTests(unittest.TestCase):
             "rotation_reason": "none",
             "rotation_excluded": "none",
             "rotation_toire_go_eligible": "yes",
-            "busy_states": "new_corner:active/-1s",
+            "busy_states": "new_corner(geography-world-view):active/-1s",
             "queued_manual": "absent",
             "manual_pending": "absent",
             "pending_corner": "geography-world",
@@ -1369,6 +1369,24 @@ class AssessTests(unittest.TestCase):
         body = health.render_rotation_body(assessment, repo="azumag/docich")
         self.assertIn("待機理由: `other-corner-needs-finish-or-recovery`", body)
         self.assertIn("busy状態: retro_corner:restoring/120s", body)
+
+        assessment = health.assess(base_document(rotation={
+            "status": "waiting",
+            "waiting_overdue": True,
+            "overdue_sec": 3600,
+            "reason_age_sec": 4000,
+            "reason": "other-corner-needs-finish-or-recovery",
+        }, states={
+            "retro_corner": {
+                "readable": True,
+                "status": "active",
+                "game": "hanjuku-speedrun",
+                "started_at": NOW - 120,
+            },
+        }))
+        row = next(row for row in assessment["rotation"] if row["code"] == "waiting_overdue")
+        self.assertEqual(row["busy_states"], "retro_corner(hanjuku-speedrun):active/120s")
+        self.assertEqual(assessment["snapshot"]["busy_states"], "retro_corner(hanjuku-speedrun):active/120s")
         self.assertNotIn("PRIVATE-GAME", body)
 
         assessment = health.assess(base_document(rotation={

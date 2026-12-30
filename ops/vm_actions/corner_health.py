@@ -1359,7 +1359,9 @@ def _busy_corner_summary(corner_states, now):
         basis = started if started is not None else requested
         age = int(now - basis) if basis is not None and 0 <= basis <= now else -1
         age = min(age, 30 * 86400) if age >= 0 else -1
-        parts.append(f"{name}:{status}/{age}s")
+        game = _safe_id(entry.get("game"))
+        label = f"{name}({game})" if game is not None else name
+        parts.append(f"{label}:{status}/{age}s")
     if omitted:
         parts.append(f"+{omitted}")
     return ",".join(parts)
