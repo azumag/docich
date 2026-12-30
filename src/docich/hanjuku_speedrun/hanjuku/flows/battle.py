@@ -4254,11 +4254,15 @@ def note_battle_text_stale(mem, kind, panel_present):
 def close_stale_text_battle(mem, screen_kind):
     """Close a battle record whose end detection starved on pure narration.
 
-    Unlike battle_end there is no outcome to settle: the fight is not
-    observable any more, so no win/loss is recorded and no general is marked
-    defeated. Card evidence migrates exactly as in battle_end so the monthly
-    audit still sees what was selected. The attack plan entry is dropped with
-    the record -- the sortie this battle belonged to is over either way.
+    If the last measured HP already decided the fight, hand the record to
+    battle_end instead of dropping it: the stale text is post-finish summoning
+    or clear narration, so the measured win/loss must still settle boss defeat,
+    capture, and card/egg effects. When no decisive HP was measured there is
+    no outcome to settle: the fight is not observable any more, so no win/loss
+    is recorded and no general is marked defeated. Card evidence migrates
+    exactly as in battle_end so the monthly audit still sees what was selected.
+    The attack plan entry is dropped with an undecided record -- the sortie it
+    belonged to is over either way.
     """
     cur = mem.get('battle')
     if not isinstance(cur, dict):
@@ -4269,9 +4273,26 @@ def close_stale_text_battle(mem, screen_kind):
             '戦闘前記録のまま戦闘証拠のない文体画面が上限まで続いたため、生存不能な記録として閉じる',
             force_entry_end=True)
         return True
-    _migrate_card_evidence(mem)
     labels = _battle_labels(cur)
     stale_n = int(cur.get('text_stale_n') or 0)
+    if battle_finished(cur):
+        _record(mem, 'battle_stale_text_finished', **labels,
+                ally=cur.get('ally'), enemy=cur.get('enemy'), castle=cur.get('castle'),
+                side=cur.get('side'), screen_kind=screen_kind,
+                observed_metric={'text_stale_observations': stale_n,
+                                 'limit': BATTLE_TEXT_STALE_MAX,
+                                 'summon_scene': bool(cur.get('summon_scene')),
+                                 'ally_hp': cur.get('ally_hp'),
+                                 'enemy_hp': cur.get('enemy_hp')},
+                reason='決着HPまで観測済みの戦闘が終了演出の文体画面で上限まで続いたため、勝敗なしで閉じず battle_end の決着処理へ渡す')
+        # The stale count itself proves the panel has been away far longer
+        # than the ordinary two-frame battle_end escape. Preserve that fact in
+        # the same field battle_end already uses, then let its one settlement
+        # path record the win/loss, boss defeat, capture, and egg/card effects.
+        cur['away'] = max(int(cur.get('away') or 0), 2)
+        battle_end(mem, screen_kind)
+        return True
+    _migrate_card_evidence(mem)
     mem['battle_seen'] = None
     mem.pop('melee_opening_candidate', None)
     mem.pop('boss_seed_handoff', None)

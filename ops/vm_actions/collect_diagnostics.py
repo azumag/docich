@@ -13959,6 +13959,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2525-speedrun-corrupt-execution-evidence",
             "hanjuku-chart-v2526-speedrun-execution-evidence-scope",
             "hanjuku-chart-v2527-speedrun-arrival-receipt-mark",
+            "hanjuku-chart-v2528-speedrun-stale-finished-result",
             "hanjuku-chart-v2476-speedrun-align-keeps-visual-proof",
             "hanjuku-chart-v2477-speedrun-critical-tier-unify",
             "hanjuku-chart-v2478-speedrun-egg-empty-visibility",
