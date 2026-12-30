@@ -189,17 +189,19 @@ STAGE2_CYAN_MIN = 1500
 # more than this exact-color floor in the doubled canvas.
 STAGE2_TOILET_MIN = 1000
 # At the normal finish the brain keeps the protected jump chain alive until
-# the moving toilet is close.  With the half-duty Shift stream the toilet
-# moves about two internal pixels per game frame.  The worst post-cancel delay
-# is the rest of one 74-frame jump arc plus roughly 35 frames of grounded
-# climbing from the bottom lane, or about 218 toilet pixels.  x=250 keeps a
+# the moving toilet is close.  The finish controller now removes Shift for
+# survival margin, so the toilet moves at one internal pixel per game frame;
+# the older half-duty estimate was about two.  Even under that faster
+# conservative estimate the worst post-cancel delay is the rest of one
+# 74-frame jump arc plus roughly 35 frames of grounded climbing from the
+# bottom lane, or about 218 toilet pixels.  x=250 keeps a
 # small margin for the quarter-second observation grid and the collision
 # radius instead of relying on a perfectly timed final arc.  Favorable cancel
-# timing still leaves only a short accelerated ceiling wait.  A bounded time
-# fallback remains for screenshots where the sprite probe is unavailable.
-# It deliberately matches the measured close-trigger timescale instead of the
-# old immediate cancel: a long fallback would let the Shift-accelerated toilet
-# leave the screen before cancellation.
+# timing still leaves only a short ceiling wait.  A bounded time fallback
+# remains for screenshots where the sprite probe is unavailable.  It
+# deliberately matches the measured close-trigger timescale instead of the
+# old immediate cancel: even though Shift is now absent after cancellation,
+# a long fallback would waste the limited finish window before activation.
 STAGE2_TOILET_CANCEL_X = 250.0
 # x=250 is deliberately early: when an enemy is still ahead of the runner,
 # the protective jump chain can wait while the finite pre-activation enemy
@@ -1467,9 +1469,9 @@ def decide(obs: dict, *, state_path: Path | None = None) -> tuple[list[dict], di
             )
             if not toilet_close and finish_elapsed < STAGE2_FINISH_FALLBACK_S:
                 # Keep the collision-skipping jump chain alive while the
-                # toilet crosses most of the screen.  This also keeps the
-                # half-duty Shift stream active, shortening both the toilet's
-                # approach and the time residual enemies remain on screen.
+                # toilet crosses most of the screen.  Once pre-climb has
+                # started, Shift is deliberately absent: enemies and the toilet
+                # slow down together, while the runner's input speed does not.
                 if preclimb_started:
                     gameplay_actions.append(cancel_streams_action())
                 gameplay_actions.extend(continuous_run_actions(

@@ -469,12 +469,14 @@ def test_stage2_preclimb_requires_two_digit_hits_then_latches_up(tmp_path, monke
     actions, state = module.decide({"ts": 1000.0, "screenshot": "unused.png"}, state_path=state_path)
     assert state.get("stage2_preclimb") is not True
     assert any(action.get("keys") == list(module.DOWN_KEYS) for action in actions)
+    assert any(action.get("keys") == ["Shift_L"] for action in actions)
     assert not any(action.get("keys") == list(module.UP_KEYS) for action in actions)
 
     actions, state = module.decide({"ts": 1000.3, "screenshot": "unused.png"}, state_path=state_path)
     assert state["stage2_preclimb"] is True
     assert actions[0]["type"] == "key" and actions[0]["keys"] == ["Return"]
     assert any(action.get("keys") == list(module.UP_KEYS) for action in actions)
+    assert not any(action.get("keys") == ["Shift_L"] for action in actions)
     assert not any(action.get("keys") == list(module.DOWN_KEYS) for action in actions)
     # Pre-climb must not keep crossing enemies toward the right edge.  Doing so
     # makes the moving toilet arrive before the vertical band is ready.
@@ -642,10 +644,10 @@ def test_stage2_finish_waits_for_close_toilet_before_cancel(tmp_path, monkeypatc
     actions, state = module.decide({"ts": 1000.3, "screenshot": "unused.png"}, state_path=state_path)
     assert state["stage2_cancel_sent"] is True
     assert any(action.get("keys") == list(module.UP_KEYS) for action in actions)
-    assert sum(action.get("keys") == ["Shift_L"] for action in actions) == 1
+    assert not any(action.get("keys") == ["Shift_L"] for action in actions)
     assert not any("space" in action.get("keys", []) for action in actions)
     actions, state = module.decide({"ts": 1000.6, "screenshot": "unused.png"}, state_path=state_path)
-    assert any(action.get("keys") == ["Shift_L"] for action in actions)
+    assert not any(action.get("keys") == ["Shift_L"] for action in actions)
 
 
 def test_stage2_preclimb_preserves_close_toilet_cancel_contract(tmp_path, monkeypatch):
@@ -868,7 +870,7 @@ def test_stage2_red_warning_waits_for_distance_280_window(tmp_path):
     assert up["background"] is True
     assert up["hold_ms"] == 8000
     assert not any("space" in action.get("keys", []) for action in actions)
-    assert any(action.get("keys") == ["Shift_L"] for action in actions)
+    assert not any(action.get("keys") == ["Shift_L"] for action in actions)
     assert not any("Right" in action.get("keys", []) for action in actions)
 
 
