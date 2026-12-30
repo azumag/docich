@@ -69,8 +69,22 @@ class NinvadersBrainTest(unittest.TestCase):
         return _keys(text, self.env)
 
     def test_fires_every_turn_and_sends_one_keypress_group(self):
-        self.assertEqual(self.keys(_pane(30)), ["Space"])  # under the formation
+        self.assertEqual(self.keys(_pane(34)), ["Space"])  # under the formation in an open lane
+        self.assertEqual(self.keys(_pane(30)), ["Right", "Space"])  # blocked lane: slides to a gap
         self.assertEqual(self.keys(_pane(12)), ["Right", "Space"])  # sweeps toward it
+
+    def test_blocked_alien_column_still_draws_fire_when_no_lane_is_open(self):
+        grid = [list("".ljust(80)) for _ in range(24)]
+        for i, ch in enumerate("-O-"):
+            grid[5][10 + i] = ch
+        for i, ch in enumerate("###"):
+            grid[16][10 + i] = ch
+        ship = list("/-^-\\")
+        for i, ch in enumerate(ship):
+            grid[PLAYER_ROW][20 - 2 + i] = ch
+        grid[23] = list("                 Level: 01 Score: 0000000 Lives: /-\\".ljust(80))
+        text = "\n".join("".join(row).rstrip() for row in grid)
+        self.assertEqual(self.keys(text), ["Left", "Space"])
 
     def test_own_missile_is_not_a_threat(self):
         # '!' directly above the ship is our own shot; dodging it wasted every move.
