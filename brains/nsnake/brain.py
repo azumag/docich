@@ -178,6 +178,15 @@ def decide(text: str, weights: dict) -> str | None:
     head, body, foods = found
     tail = find_tail(head, body)
     blocked = blocked_cells(rows, body, tail, bool(weights.get("tail_passable", True)))
+    # Flood-fill and path validation must evaluate the position after the next
+    # move.  When the snake advances, the current head cell becomes the new
+    # neck, so alternative directions cannot pass back through it.  Leaving it
+    # open makes every safe neighbour appear to belong to one equally large
+    # connected region and renders the min_free safety check ineffective.
+    # BFS still starts at ``head`` because ``prev`` is seeded before blocked
+    # cells are tested; this only prevents later path segments from re-entering
+    # the cell occupied by the new neck.
+    blocked.add(head)
     width = max(len(r) for r in rows)
     height = len(rows)
 
@@ -206,12 +215,18 @@ def decide(text: str, weights: dict) -> str | None:
 
     min_free = int(weights.get("min_free", DEFAULT_WEIGHTS["min_free"]))
     fallback = None
+    fallback_space = -1
     for name, cell in ordered:
         space = flood_free(rows, blocked, cell)
-        if fallback is None:
+        if space > fallback_space:
             fallback = name
+            fallback_space = space
         if space >= min_free:
             return name
+    # When every direction is below the safety threshold, survival depends on
+    # choosing the largest remaining pocket rather than blindly following the
+    # food path because it happened to be first in ``ordered``.  Strictly
+    # larger space wins; ties keep the original food-first ordering.
     return fallback
 
 

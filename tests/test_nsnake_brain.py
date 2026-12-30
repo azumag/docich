@@ -17,6 +17,16 @@ def _pane(rows: list[str], extra: str = "") -> str:
     return "\n".join(lines)
 
 
+def _walled_rows(open_cells: dict[int, dict[int, str]], height: int = 9) -> list[str]:
+    rows = []
+    for y in range(height):
+        chars = ["a"] * 76
+        for x, ch in open_cells.get(y, {}).items():
+            chars[x] = ch
+        rows.append("".join(chars))
+    return rows
+
+
 def _decide(text: str) -> tuple[int, list]:
     obs = {"game": "nsnake", "text": text}
     proc = subprocess.run(
@@ -44,6 +54,27 @@ class NsnakeBrainTest(unittest.TestCase):
         _, actions = _decide(_pane(rows))
         self.assertEqual(len(actions), 1)
         self.assertNotEqual(actions[0]["keys"], ["Left"])
+
+    def test_post_move_space_avoids_one_cell_food_trap(self):
+        rows = _walled_rows({
+            1: {1: "o", 2: "@", 3: "$"},
+            2: {1: " ", 2: " "},
+            3: {1: " ", 2: " "},
+            4: {1: " ", 2: " "},
+            5: {1: " ", 2: " "},
+            6: {1: " ", 2: " "},
+        })
+        _, actions = _decide(_pane(rows))
+        self.assertEqual(actions[0]["keys"], ["Down"])
+
+    def test_all_small_pockets_fall_back_to_the_largest_space(self):
+        rows = _walled_rows({
+            1: {1: "o", 2: "@", 3: "$"},
+            2: {1: " ", 2: " "},
+            3: {1: " ", 2: " "},
+        })
+        _, actions = _decide(_pane(rows))
+        self.assertEqual(actions[0]["keys"], ["Down"])
 
     def test_game_over_and_menu_are_silent(self):
         rows = ["", "  oo@  ", "                                   $"]
