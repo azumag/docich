@@ -591,6 +591,17 @@ def test_overdue_rotation_ignores_soft_ends_without_retro_runtime_binding(h):
     assert h.stopped_units == []
 
 
+def test_overdue_rotation_ignores_soft_ends_with_empty_retro_runtime_binding(h):
+    h.overdue_meriken_rotation()
+    owner = json.loads((h.state_dir / "soren91_corner.json").read_text())
+    owner["rotation_runtime_id"] = ""
+    (h.state_dir / "soren91_corner.json").write_text(json.dumps(owner))
+    h.tick()
+    h.rotation_heartbeat()
+    assert h.tick(10000)["status"] == "healthy"
+    assert h.stopped_units == []
+
+
 def test_overdue_rotation_requires_fresh_exact_heartbeat(h):
     h.overdue_meriken_rotation()
     h.rotation_heartbeat(at=h.now - 181)
