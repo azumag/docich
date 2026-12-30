@@ -222,6 +222,11 @@ STAGE2_TOILET_ENEMY_ASCEND_WAIT_X = 220.0
 STAGE2_JUMP_DESCENT_MIN_DELTA = 2.0
 STAGE2_RED_ENEMY_COMPONENT_MIN = 16
 STAGE2_RED_ENEMY_MASK_MAX = 4000
+# A rendered dark-enemy sprite contains at most a few thousand exact-fill
+# pixels.  The cap is several simultaneous sprites, not a transition-wide
+# mask; it keeps component labeling bounded without dropping ordinary enemy
+# evidence.
+STAGE2_TYPED_ENEMY_MASK_MAX = 40000
 STAGE2_FINISH_FALLBACK_S = 3.6
 # Stage-2 walkers use exact RGB(20,20,20) and cars exact RGB(15,15,15).
 # Those fills are not unique over the whole stage-2 screen because the upper
@@ -521,6 +526,133 @@ def _exact_color_count_and_min_x(data: bytes, width: int, height: int, box, targ
     return count, (bounds[0] if bounds is not None else None)
 
 
+def _exact_color_components(
+    data: bytes,
+    width: int,
+    height: int,
+    box,
+    target,
+    *,
+    max_points: int,
+    connectivity: int = 8,
+) -> list[tuple[int, int, int, int, int]]:
+    """Return components as ``(count, min_x, min_y, max_x, max_y)`` tuples.
+
+    The browser scales source sprites by two.  Even when parts of one source
+    sprite are diagonally or one-pixel separated in the PNG, their exact-color
+    scaled blocks therefore become one 8-connected component in the capture.
+    Component labels are a much better sprite contract than one whole-mask
+    bounding box: two enemies of the same type no longer collapse into a
+    phantom position whose x comes from one sprite and whose y comes from
+    another.  ``max_points`` keeps transition screens and corrupt captures
+    bounded; legitimate simultaneous enemy masks are far below it.
+    """
+    left = max(0, min(width, int(box[0])))
+    top = max(0, min(height, int(box[1])))
+    right = max(left, min(width, int(box[2])))
+    bottom = max(top, min(height, int(box[3])))
+    if right <= left or bottom <= top:
+        return []
+    needle = bytes((target[0], target[1], target[2]))
+    row_positions = {}
+    total_points = 0
+    row_len = (right - left) * 3
+    for y in range(top, bottom):
+        start = (y * width + left) * 3
+        end = start + row_len
+        pos = start
+        while True:
+            pos = data.find(needle, pos, end)
+            if pos < 0:
+                break
+            if (pos - start) % 3 == 0:
+                row_positions.setdefault(y, []).append(left + (pos - start) // 3)
+                total_points += 1
+            pos += 1
+    if total_points > max_points:
+        return []
+
+    # Run-length component labeling is the standard scanline form of
+    # 8-connected components.  It avoids a per-pixel neighbor flood fill,
+    # which matters because this brain samples every 250ms.  Horizontal runs
+    # are compressed first; runs on adjacent rows then belong to the same
+    # component when their x intervals overlap; 8-connectivity also accepts
+    # diagonal contact.  The dark source sprite fills are split by diagonal
+    # one-pixel corners, so strict 4-connectivity would leave the head,
+    # torso, and legs as separate partial components and corrupt the derived
+    # sprite origin.  The red probe keeps 4-connectivity to preserve its
+    # separately validated fragment sizes.
+    runs = []
+    row_run_indexes = []
+    for y in sorted(row_positions):
+        indexes = []
+        run_start = None
+        previous_x = None
+        for x in sorted(row_positions[y]):
+            if run_start is None:
+                run_start = previous_x = x
+                continue
+            if x == previous_x + 1:
+                previous_x = x
+                continue
+            indexes.append(len(runs))
+            runs.append((y, run_start, previous_x))
+            run_start = previous_x = x
+        if run_start is not None:
+            indexes.append(len(runs))
+            runs.append((y, run_start, previous_x))
+        row_run_indexes.append((y, indexes))
+
+    parent = list(range(len(runs)))
+
+    def find(index):
+        while parent[index] != index:
+            parent[index] = parent[parent[index]]
+            index = parent[index]
+        return index
+
+    def union(left_index, right_index):
+        left_root = find(left_index)
+        right_root = find(right_index)
+        if left_root != right_root:
+            parent[right_root] = left_root
+
+    previous_y = None
+    previous_indexes = []
+    diagonal = 1 if connectivity == 8 else 0
+    for y, indexes in row_run_indexes:
+        if previous_y == y - 1:
+            previous_pos = 0
+            for index in indexes:
+                _run_y, start_x, end_x = runs[index]
+                while (previous_pos < len(previous_indexes)
+                       and runs[previous_indexes[previous_pos]][2] + diagonal < start_x):
+                    previous_pos += 1
+                scan_pos = previous_pos
+                while scan_pos < len(previous_indexes):
+                    previous_index = previous_indexes[scan_pos]
+                    _prev_y, prev_start_x, prev_end_x = runs[previous_index]
+                    if prev_start_x > end_x + diagonal:
+                        break
+                    union(index, previous_index)
+                    scan_pos += 1
+        previous_y = y
+        previous_indexes = indexes
+
+    grouped = {}
+    for index, (y, start_x, end_x) in enumerate(runs):
+        root = find(index)
+        if root not in grouped:
+            grouped[root] = [0, start_x, y, end_x, y]
+        aggregate = grouped[root]
+        aggregate[0] += end_x - start_x + 1
+        aggregate[1] = min(aggregate[1], start_x)
+        aggregate[2] = min(aggregate[2], y)
+        aggregate[3] = max(aggregate[3], end_x)
+        aggregate[4] = max(aggregate[4], y)
+    return [tuple(aggregate) for aggregate in grouped.values()]
+
+
 def _red_sprite_components(data: bytes, width: int, height: int, box) -> list[tuple[int, int]]:
     """Return connected exact-red sprite components as (pixel count, min x).
 
@@ -533,46 +665,13 @@ def _red_sprite_components(data: bytes, width: int, height: int, box) -> list[tu
     red chest emblem fragments are below the walker component threshold used
     by the caller, so no player-specific mask is needed here.
     """
-    left = max(0, min(width, int(box[0])))
-    top = max(0, min(height, int(box[1])))
-    right = max(left, min(width, int(box[2])))
-    bottom = max(top, min(height, int(box[3])))
-    if right <= left or bottom <= top:
-        return []
-    needle = b"\xff\x00\x00"
-    points = set()
-    row_len = (right - left) * 3
-    for y in range(top, bottom):
-        start = (y * width + left) * 3
-        end = start + row_len
-        pos = start
-        while True:
-            pos = data.find(needle, pos, end)
-            if pos < 0:
-                break
-            if (pos - start) % 3 == 0:
-                points.add((left + (pos - start) // 3, y))
-            pos += 1
-    # Legitimate stage-2 sprites are bounded well below this size.  A larger
-    # red mask belongs to a transition/game-over screen, where enemy evidence
-    # is irrelevant; dropping it keeps component labeling bounded on those
-    # transient frames.
-    if len(points) > STAGE2_RED_ENEMY_MASK_MAX:
-        return []
-    components = []
-    while points:
-        seed = points.pop()
-        stack = [seed]
-        xs = []
-        while stack:
-            x, y = stack.pop()
-            xs.append(x)
-            for neighbor in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
-                if neighbor in points:
-                    points.remove(neighbor)
-                    stack.append(neighbor)
-        components.append((len(xs), min(xs)))
-    return components
+    return [
+        (count, min_x)
+        for count, min_x, _min_y, _max_x, _max_y in _exact_color_components(
+            data, width, height, box, (255, 0, 0), max_points=STAGE2_RED_ENEMY_MASK_MAX,
+            connectivity=4,
+        )
+    ]
 
 
 def _red_digit_hamming(data: bytes, width: int, height: int, left: int, top: int, rows: tuple[int, ...]) -> int:
@@ -804,6 +903,7 @@ def screenshot_features(path: str | None, meta: dict | None = None) -> dict:
             "stage2_toilet": 0, "stage2_toilet_x": None,
             "stage2_man_x": None, "stage2_man_y": None,
             "stage2_car_x": None, "stage2_car_y": None,
+            "stage2_man_components": [], "stage2_car_components": [],
             "stage1_man_x": None, "stage1_car_x": None,
             "distance_finish_diff": 999, "distance_finish_digit2_diff": 999,
             "distance_approach_diff": 999,
@@ -875,27 +975,44 @@ def screenshot_features(path: str | None, meta: dict | None = None) -> dict:
             canvas_right,
             min(canvas_bottom, canvas_top + 350),
         )
-        man_count, man_bounds = _exact_color_count_and_bounds(
+        man_components = _exact_color_components(
             data, width, height, enemy_box, (20, 20, 20),
+            max_points=STAGE2_TYPED_ENEMY_MASK_MAX,
         )
-        car_count, car_bounds = _exact_color_count_and_bounds(
+        car_components = _exact_color_components(
             data, width, height, enemy_box, (15, 15, 15),
+            max_points=STAGE2_TYPED_ENEMY_MASK_MAX,
         )
+
+        def typed_positions(components, minimum, min_fill_x, min_fill_y):
+            positions = []
+            for count, min_x, min_y, _max_x, _max_y in components:
+                if count < minimum:
+                    continue
+                # Component labeling keeps same-type enemies separate, so the
+                # component's left edge again belongs to one sprite rather than
+                # a passed rear enemy.  That edge is more reliable than the
+                # right edge here: waru's rightmost exact fill is in its lower
+                # legs and can be clipped by the gameplay scan box.  The
+                # upstream fill starts at min_fill_x, while its top is stable
+                # at min_fill_y, so both edges map back to the sprite top-left
+                # coordinate used by collision logic.
+                sprite_x = (min_x - canvas_left) / 2.0 - probe_x_shift - min_fill_x
+                sprite_y = (min_y - canvas_top) / 2.0 - min_fill_y
+                positions.append((sprite_x, sprite_y))
+            positions.sort(key=lambda position: position[0], reverse=True)
+            return positions[:8]
+
+        stage2_man_positions = typed_positions(man_components, STAGE2_MAN_MIN, 2.0, 2.0)
+        stage2_car_positions = typed_positions(car_components, STAGE2_CAR_MIN, 3.0, 0.0)
         stage2_man_x = None
         stage2_man_y = None
-        if man_count >= STAGE2_MAN_MIN and man_bounds is not None:
-            # The exact dark fill starts two pixels inside gakusei1/2.  The
-            # collision contract uses the sprite's top-left coordinate, not
-            # the fill edge, so subtract that small source-image inset.
-            stage2_man_x = (man_bounds[0] - canvas_left) / 2.0 - probe_x_shift - 2.0
-            stage2_man_y = (man_bounds[1] - canvas_top) / 2.0 - 2.0
+        if stage2_man_positions:
+            stage2_man_x, stage2_man_y = stage2_man_positions[0]
         stage2_car_x = None
         stage2_car_y = None
-        if car_count >= STAGE2_CAR_MIN and car_bounds is not None:
-            # waru1/2 has a three-pixel transparent/left edge before its exact
-            # dark fill but reaches y=0 of the sprite.
-            stage2_car_x = (car_bounds[0] - canvas_left) / 2.0 - probe_x_shift - 3.0
-            stage2_car_y = (car_bounds[1] - canvas_top) / 2.0
+        if stage2_car_positions:
+            stage2_car_x, stage2_car_y = stage2_car_positions[0]
         wide_enemy_box = (
             canvas_left,
             canvas_top + 35,
@@ -1014,6 +1131,8 @@ def screenshot_features(path: str | None, meta: dict | None = None) -> dict:
             "stage2_man_y": stage2_man_y,
             "stage2_car_x": stage2_car_x,
             "stage2_car_y": stage2_car_y,
+            "stage2_man_components": stage2_man_positions,
+            "stage2_car_components": stage2_car_positions,
             "stage1_man_x": stage1_man_x,
             "stage1_car_x": stage1_car_x,
             "distance_finish_diff": distance_finish_diff,
@@ -1032,6 +1151,7 @@ def screenshot_features(path: str | None, meta: dict | None = None) -> dict:
             "stage2_toilet": 0, "stage2_toilet_x": None,
             "stage2_man_x": None, "stage2_man_y": None,
             "stage2_car_x": None, "stage2_car_y": None,
+            "stage2_man_components": [], "stage2_car_components": [],
             "stage1_man_x": None, "stage1_car_x": None,
             "distance_finish_diff": 999, "distance_finish_digit2_diff": 999,
             "distance_approach_diff": 999,
@@ -1091,6 +1211,33 @@ def enter_action(state: dict, now: float) -> dict | None:
         }
     return None
 
+def _typed_stage2_enemy_positions(probes: dict, prefix: str) -> list[tuple[float, float]]:
+    """Return per-sprite positions for one typed stage-2 enemy probe.
+
+    ``screenshot_features`` exposes a bounded component list because two
+    same-type enemies can be active in different lanes at once.  Keep the
+    legacy scalar pair as a fallback for older tests and hand-built probes;
+    it is not enough for production sprites, but dropping it would silently
+    weaken existing callers.
+    """
+    positions = []
+    components = probes.get(f"{prefix}_components")
+    if isinstance(components, list):
+        for component in components:
+            if not (isinstance(component, (list, tuple)) and len(component) >= 2):
+                continue
+            enemy_x, enemy_y = component[0], component[1]
+            if type(enemy_x) in (int, float) and type(enemy_y) in (int, float):
+                positions.append((float(enemy_x), float(enemy_y)))
+    if positions:
+        return positions
+    enemy_x = probes.get(f"{prefix}_x")
+    enemy_y = probes.get(f"{prefix}_y")
+    if type(enemy_x) in (int, float) and type(enemy_y) in (int, float):
+        return [(float(enemy_x), float(enemy_y))]
+    return []
+
+
 def stage2_avoidance_target(
     probes: dict,
     player_x: float | None,
@@ -1118,25 +1265,20 @@ def stage2_avoidance_target(
         return None
     px = float(player_x)
     candidates = []
-    for x_key, y_key, cross_distance in (
-        ("stage2_man_x", "stage2_man_y", STAGE2_MAN_CROSS_DISTANCE),
-        ("stage2_car_x", "stage2_car_y", STAGE2_CAR_CROSS_DISTANCE),
+    for prefix, cross_distance in (
+        ("stage2_man", STAGE2_MAN_CROSS_DISTANCE),
+        ("stage2_car", STAGE2_CAR_CROSS_DISTANCE),
     ):
-        enemy_x = probes.get(x_key)
-        enemy_y = probes.get(y_key)
-        if type(enemy_x) not in (int, float) or type(enemy_y) not in (int, float):
-            continue
-        ex = float(enemy_x)
-        ey = float(enemy_y)
-        if ey < STAGE2_ENEMY_DANGER_Y and not preclimb_window:
-            continue
-        # Ignore a sprite that has already left the collision scene.  Until
-        # then the target remains enemy+45 even after the runner is ahead:
-        # immediately walking back left toward a slow walker could otherwise
-        # re-enter the same radius-25 danger zone.
-        if ex < -20.0 or ex > px + cross_distance:
-            continue
-        candidates.append(ex + STAGE2_ENEMY_CLEAR_MARGIN)
+        for ex, ey in _typed_stage2_enemy_positions(probes, prefix):
+            if ey < STAGE2_ENEMY_DANGER_Y and not preclimb_window:
+                continue
+            # Ignore a sprite that has already left the collision scene.  Until
+            # then the target remains enemy+45 even after the runner is ahead:
+            # immediately walking back left toward a slow walker could otherwise
+            # re-enter the same radius-25 danger zone.
+            if ex < -20.0 or ex > px + cross_distance:
+                continue
+            candidates.append(ex + STAGE2_ENEMY_CLEAR_MARGIN)
     if preclimb_window:
         for x_key, cross_distance in (
             ("stage2_red_walker_x", STAGE2_PRECLIMB_RED_WALKER_CROSS_DISTANCE),
@@ -1165,11 +1307,12 @@ def stage2_finish_enemy_blocked(probes: dict, player_x: float | None) -> bool:
     left while the finish climb gives the runner no rightward input.
     """
     px = float(player_x) if type(player_x) in (int, float) else STAGE2_NORMAL_X
-    for key in ("stage2_man_x", "stage2_car_x", "stage2_red_enemy_x"):
-        enemy_x = probes.get(key)
-        if type(enemy_x) in (int, float) and float(enemy_x) > px - 30.0:
-            return True
-    return False
+    for prefix in ("stage2_man", "stage2_car"):
+        for enemy_x, _enemy_y in _typed_stage2_enemy_positions(probes, prefix):
+            if enemy_x > px - 30.0:
+                return True
+    enemy_x = probes.get("stage2_red_enemy_x")
+    return type(enemy_x) in (int, float) and float(enemy_x) > px - 30.0
 
 
 def continuous_run_actions(
