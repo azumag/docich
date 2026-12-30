@@ -172,6 +172,8 @@ class NewCornerProgramViewAdapter(ProgramViewAdapter):
     def _write_prepare_evidence(
         self, status: str, stage: str, reason: str = "", *,
         search_backends=(), search_fallback_reasons=(), search_attempted_backends=(),
+        material_cache: str = "", material_cache_reason: str = "",
+        material_cache_fallback_count: int = 0,
     ) -> None:
         # Observability must never change the fail-closed production result.
         try:
@@ -203,6 +205,12 @@ class NewCornerProgramViewAdapter(ProgramViewAdapter):
             ]
             if fallback_reasons:
                 entry["search_fallback_reasons"] = list(dict.fromkeys(fallback_reasons))[:3]
+            if material_cache == "hit":
+                entry["material_cache"] = "hit"
+                if material_cache_reason in PREPARE_REASONS:
+                    entry["material_cache_reason"] = material_cache_reason
+                if type(material_cache_fallback_count) is int and 1 <= material_cache_fallback_count <= 2:
+                    entry["material_cache_fallback_count"] = material_cache_fallback_count
             # schema_version 2: entries keyed by game.  The file is shared by
             # every new-corner program adapter (ai-civilization-observer and
             # research-paper as of 2026-12-20), so a single-slot write let one
@@ -225,7 +233,8 @@ class NewCornerProgramViewAdapter(ProgramViewAdapter):
                 elif existing.get("schema_version") == 1 and isinstance(existing.get("game"), str):
                     migrated = {key: existing[key] for key in
                                 ("corner", "game", "generation", "status", "stage", "recorded_at", "reason",
-                                 "search_backends", "search_fallback_reasons", "search_attempted_backends")
+                                 "search_backends", "search_fallback_reasons", "search_attempted_backends",
+                                 "material_cache", "material_cache_reason", "material_cache_fallback_count")
                                 if key in existing}
                     entries[migrated["game"]] = migrated
             entries[self.spec.game] = entry
@@ -328,6 +337,9 @@ class NewCornerProgramViewAdapter(ProgramViewAdapter):
             search_backends=getattr(result, "search_backends", ()),
             search_fallback_reasons=getattr(result, "search_fallback_reasons", ()),
             search_attempted_backends=getattr(result, "search_attempted_backends", ()),
+            material_cache=getattr(result, "material_cache", ""),
+            material_cache_reason=getattr(result, "material_cache_reason", ""),
+            material_cache_fallback_count=getattr(result, "material_cache_fallback_count", 0),
         )
         return {"corner": self.corner_id, "record": record}
 

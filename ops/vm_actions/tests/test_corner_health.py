@@ -2124,6 +2124,32 @@ class RunTests(unittest.TestCase):
         )
 
 
+    def test_snapshot_log_includes_material_cache_fallback_provenance(self):
+        path = self._write(base_document(states={
+            "new_corner_prepare": {
+                "present": True,
+                "readable": True,
+                "status": "ok",
+                "stage": "production",
+                "game": "engineering-view",
+                "age_sec": 12,
+                "material_cache": "hit",
+                "material_cache_reason": "search_rate_limited",
+                "material_cache_fallback_count": 1,
+            },
+        }))
+        logs = []
+        self.assertEqual(
+            health.run(FakeGh(), repo="azumag/docich", diagnostics_path=path, log=logs.append),
+            health.EXIT_OK,
+        )
+        snapshot = next(line for line in logs if line.startswith("corner health snapshot: "))
+        self.assertIn(
+            "prepare=engineering-view:ok/production/-/12s/cache1:search_rate_limited",
+            snapshot,
+        )
+
+
     def test_snapshot_log_includes_kenbun_paused_topics(self):
         path = self._write(base_document(rotation={
             "kenbun_paused_topics": {

@@ -33,6 +33,12 @@ from typing import Callable
 from .ai_generate import run_prompt
 from .llm.contracts import DispatchResult, LlmError
 from .llm.policy import direct_chain
+from .new_corner_material_cache import (
+    MATERIAL_CACHE_CORNERS,
+    store_live_material,
+    take_cached_material,
+    take_cached_package,
+)
 from .new_corner_runtime import (
     CornerRuntimeError,
     build_draft,
@@ -57,6 +63,7 @@ REPAIR_LABEL = "CORNER:new-corner-draft-repair"
 THEME_LABEL = "CORNER:new-corner-theme"
 THEME_HISTORY_FILENAME = "geography_world_theme_history.json"
 MAX_THEME_HISTORY = 30
+PACKAGE_REUSE_EXCLUDED_THEME_COUNT = 2
 MAX_DIRECT_REQUEST_BYTES = 32768
 REQUEST_METADATA_RESERVE = 1024
 MAX_AGENTS = 8
@@ -165,6 +172,12 @@ class ProductionResult:
     search_backends: tuple[str, ...] = ()
     search_fallback_reasons: tuple[str, ...] = ()
     search_attempted_backends: tuple[str, ...] = ()
+    # Bounded material-cache provenance.  ``hit`` means live search failed
+    # transiently and a previously verified static-theme entry supplied the
+    # material instead; the original fixed failure reason remains visible.
+    material_cache: str = ""
+    material_cache_reason: str = ""
+    material_cache_fallback_count: int = 0
 
     @property
     def ok(self) -> bool:
@@ -258,6 +271,26 @@ def _slug(value: object, *, maximum: int) -> str:
     if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", text):
         raise ValueError("invalid_output")
     return text
+
+
+def _cache_theme_metadata(theme: Mapping[str, object]) -> dict[str, object]:
+    """Bounded reusable theme fields; never cache fixture ids or prompt extras."""
+    return {key: theme.get(key) for key in ("id", "title", "domain", "description")}
+
+
+def _mark_theme_used(state_dir, theme: Mapping[str, object]) -> None:
+    """Move one actually produced dynamic theme to the end of recent history.
+
+    Theme generation itself is only a candidate.  A candidate discarded because
+    search fell back to a verified package must remain reusable later, while a
+    reused package must become the most recent broadcast theme again even when
+    it already appeared in older history.
+    """
+    history = [
+        row for row in _load_theme_history(state_dir)
+        if row["id"] != theme["id"] and row["title"] != theme["title"]
+    ]
+    _append_theme_history(state_dir, history, theme)
 
 
 def _theme_history_path(state_dir) -> Path | None:
@@ -465,8 +498,9 @@ def _schema_validation(parser):
 
 
 def _generate_geography_theme(*, env, chain, generator, timeout_deadline: float,
-                              clock, state_dir) -> tuple[dict[str, object], tuple[str, ...]]:
-    history = _load_theme_history(state_dir)
+                              clock, state_dir, history=None) -> tuple[dict[str, object], tuple[str, ...]]:
+    if history is None:
+        history = _load_theme_history(state_dir)
     for _attempt in range(2):
         if timeout_deadline - clock() <= 0:
             raise _ThemeFailure("timeout")
@@ -499,7 +533,6 @@ def _generate_geography_theme(*, env, chain, generator, timeout_deadline: float,
         duplicate = any(theme["id"] == row["id"] or theme["title"] == row["title"]
                         for row in history)
         if not duplicate:
-            _append_theme_history(state_dir, history, theme)
             return theme, tuple(theme["searchQueries"])
     raise _ThemeFailure("invalid_output")
 
@@ -906,6 +939,7 @@ def produce_record(
     generator: Callable[..., DispatchResult] | None = None,
     timeout_sec: float = 60.0,
     clock: Callable[[], float] = time.monotonic,
+    wall_clock: Callable[[], float] = time.time,
     state_dir=None,
 ) -> ProductionResult:
     """Produce one validated corner record through verified material only."""
@@ -927,11 +961,15 @@ def produce_record(
         chain = direct_chain(agents, env, max_agents=MAX_AGENTS)
     except (LlmError, TypeError, UnicodeError, ValueError):
         return ProductionResult("invalid_config", phase="config")
+    dynamic_geography = theme_id is None and corner_id == "geography-world"
+    theme_history: list[dict[str, str]] = []
     try:
-        if theme_id is None and corner_id == "geography-world":
+        if dynamic_geography:
+            theme_history = _load_theme_history(state_dir)
             theme, queries = _generate_geography_theme(
                 env=env, chain=chain, generator=generator,
-                timeout_deadline=deadline, clock=clock, state_dir=state_dir)
+                timeout_deadline=deadline, clock=clock, state_dir=state_dir,
+                history=theme_history)
         else:
             if theme_id is None:
                 theme_id = pick_theme_id(corner_id, generation=generation, root=root)
@@ -957,14 +995,84 @@ def produce_record(
             "material_unavailable", phase="material",
             reason=_collector_failure_reason(exc),
         )
+    material_cache = ""
+    material_cache_reason = ""
+    material_cache_fallback_count = 0
     if not isinstance(bundle, VerifiedWebBundle) or not bundle.ok:
         reason = bundle.failure_reason if isinstance(bundle, VerifiedWebBundle) else ""
-        return ProductionResult(
-            "material_unavailable", phase="material", reason=reason,
-            search_backends=getattr(bundle, "search_backends", ()),
-            search_fallback_reasons=getattr(bundle, "search_fallback_reasons", ()),
-            search_attempted_backends=getattr(bundle, "search_attempted_backends", ()),
-        )
+        live_backends = getattr(bundle, "search_backends", ())
+        live_fallback_reasons = getattr(bundle, "search_fallback_reasons", ())
+        live_attempted_backends = getattr(bundle, "search_attempted_backends", ())
+        cached = None
+        # Rate limiting/provider transport loss is transient and can outlast a
+        # rotation window.  Static educational themes may reuse previously
+        # verified material for a bounded number of consecutive attempts:
+        # fixed themes exact-match their triple, while dynamic geography reuses
+        # one intact theme+queries+material package.  Empty/rejected search
+        # results still fail closed because a cache must not mask a
+        # quality-contract problem.
+        if (corner_id in MATERIAL_CACHE_CORNERS
+                and reason in {"search_rate_limited", "search_transport_failure"}):
+            if dynamic_geography:
+                # Geography generates a fresh candidate before search.  On a
+                # transient search outage that candidate is discarded rather
+                # than written to history, and one intact previously verified
+                # theme+queries+material package is reused instead.  Recent
+                # broadcast themes are excluded so fallback does not immediately
+                # repeat the same topic.
+                cached_package = take_cached_package(
+                    state_dir,
+                    corner_id=corner_id,
+                    excluded_themes=theme_history[-PACKAGE_REUSE_EXCLUDED_THEME_COUNT:],
+                    now=wall_clock(),
+                )
+                if cached_package is not None:
+                    (cached_status, cached_items, material_cache_fallback_count,
+                     _metadata, cached_theme, cached_queries) = cached_package
+                    theme = {**cached_theme, "searchQueries": list(cached_queries)}
+                    queries = cached_queries
+                    cached = (cached_status, cached_items, material_cache_fallback_count, _metadata)
+            else:
+                cached = take_cached_material(
+                    state_dir,
+                    corner_id=corner_id,
+                    theme_id=str(theme["id"]),
+                    queries=queries,
+                    now=wall_clock(),
+                )
+        if cached is None:
+            return ProductionResult(
+                "material_unavailable", phase="material", reason=reason,
+                search_backends=live_backends,
+                search_fallback_reasons=live_fallback_reasons,
+                search_attempted_backends=live_attempted_backends,
+            )
+        if not dynamic_geography:
+            cached_status, cached_items, material_cache_fallback_count, _metadata = cached
+        bundle = VerifiedWebBundle(cached_status, cached_items, queries)
+        material_cache = "hit"
+        material_cache_reason = reason
+    else:
+        if corner_id in MATERIAL_CACHE_CORNERS:
+            store_live_material(
+                state_dir,
+                corner_id=corner_id,
+                theme_id=str(theme["id"]),
+                queries=queries,
+                items=bundle.items,
+                fetched_at=wall_clock(),
+                status=bundle.status,
+                theme=_cache_theme_metadata(theme),
+            )
+        live_backends = bundle.search_backends
+        live_fallback_reasons = bundle.search_fallback_reasons
+        live_attempted_backends = bundle.search_attempted_backends
+
+    if dynamic_geography:
+        try:
+            _mark_theme_used(state_dir, theme)
+        except _ThemeFailure as exc:
+            return ProductionResult(exc.status, phase="theme")
 
     try:
         prompt = _prompt(corner_id, theme, bundle)
@@ -1072,7 +1180,10 @@ def produce_record(
         return ProductionResult("invalid_record", phase="record")
     return ProductionResult(
         "ok", record,
-        search_backends=bundle.search_backends,
-        search_fallback_reasons=bundle.search_fallback_reasons,
-        search_attempted_backends=bundle.search_attempted_backends,
+        search_backends=live_backends,
+        search_fallback_reasons=live_fallback_reasons,
+        search_attempted_backends=live_attempted_backends,
+        material_cache=material_cache,
+        material_cache_reason=material_cache_reason,
+        material_cache_fallback_count=material_cache_fallback_count,
     )

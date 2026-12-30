@@ -10284,6 +10284,14 @@ def _prepare_entry(data, now):
         data.get("search_attempted_backends"), NEW_CORNER_PREPARE_SEARCH_BACKENDS)
     if attempted:
         row["search_attempted_backends"] = attempted
+    if data.get("material_cache") == "hit":
+        row["material_cache"] = "hit"
+        cache_reason = data.get("material_cache_reason")
+        if cache_reason in NEW_CORNER_PREPARE_REASONS:
+            row["material_cache_reason"] = cache_reason
+        cache_count = data.get("material_cache_fallback_count")
+        if type(cache_count) is int and 1 <= cache_count <= 2:
+            row["material_cache_fallback_count"] = cache_count
     return row
 
 

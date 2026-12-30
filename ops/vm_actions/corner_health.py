@@ -463,6 +463,16 @@ def _prepare_detail_row(item):
             item.get("search_fallback_reasons"), NEW_CORNER_PREPARE_SEARCH_FALLBACK_REASONS),
         "prepare_search_attempted_backends": _prepare_fixed_list(
             item.get("search_attempted_backends"), NEW_CORNER_PREPARE_SEARCH_BACKENDS),
+        "prepare_material_cache": item.get("material_cache") if item.get("material_cache") == "hit" else None,
+        "prepare_material_cache_reason": (
+            item.get("material_cache_reason")
+            if item.get("material_cache_reason") in NEW_CORNER_PREPARE_REASONS else None
+        ),
+        "prepare_material_cache_fallback_count": (
+            item.get("material_cache_fallback_count")
+            if type(item.get("material_cache_fallback_count")) is int
+            and 1 <= item.get("material_cache_fallback_count") <= 2 else None
+        ),
     }
 
 
@@ -523,8 +533,13 @@ def _unavailable(reason):
 def _prepare_summary_part(game, detail):
     age = detail["prepare_age_sec"]
     age_text = f"{age}s" if age >= 0 else "-"
-    return (f"{game}:{detail['prepare_status']}/{detail['prepare_stage']}/"
+    part = (f"{game}:{detail['prepare_status']}/{detail['prepare_stage']}/"
             f"{detail['prepare_reason'] or '-'}/{age_text}")
+    if detail.get("prepare_material_cache") == "hit":
+        count = detail.get("prepare_material_cache_fallback_count")
+        reason = detail.get("prepare_material_cache_reason") or "-"
+        part += f"/cache{count if count is not None else '-'}:{reason}"
+    return part
 
 
 def _terminal_state_age(entry, now):

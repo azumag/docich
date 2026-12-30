@@ -797,3 +797,141 @@ def test_draft_failure_is_not_written_as_a_view_payload(tmp_path, monkeypatch):
     evidence = evidence["entries"][VIEW_NAME]
     assert evidence["status"] == "invalid_output" and evidence["stage"] == "draft"
     assert evidence["reason"] == "missing_keys"
+
+
+def _cache_test_inputs():
+    from docich.web_material import VerifiedWebBundle, VerifiedWebMaterial
+
+    fixture = _fixture_record()
+    paper = fixture["paper"]
+    metadata = {
+        key: paper[key]
+        for key in ("title", "authors", "affiliations", "field", "publishedAt", "reviewStatus", "url", "primarySources")
+    }
+    if "doi" in paper:
+        metadata["doi"] = paper["doi"]
+    arxiv_url = "https://arxiv.org/abs/2610.12345"
+    metadata["url"] = arxiv_url
+    metadata["primarySources"] = [arxiv_url]
+    item = fixture["verifiedWebMaterial"]["items"][0]
+    material = VerifiedWebMaterial(
+        url=arxiv_url,
+        body_sha256=item["body_sha256"],
+        text_sha256=item["text_sha256"],
+        excerpt_sha256=item["excerpt_sha256"],
+        excerpt=item["excerpt"],
+        query_indexes=tuple(item["query_indexes"]),
+    )
+    bundle = VerifiedWebBundle("ok", (material,), ("arxiv synthetic systems research",))
+    return metadata, bundle
+
+
+def test_research_paper_cache_is_written_then_used_for_rate_limited_discovery(tmp_path, monkeypatch):
+    import docich.adapters.research_paper_program as program
+
+    metadata, bundle = _cache_test_inputs()
+    candidate = SimpleNamespace(url="https://arxiv.org/abs/2610.12345")
+
+    def live_discovery(queries, *, env, timeout_sec):
+        return SimpleNamespace(
+            ok=True,
+            candidates=(candidate,),
+            queries_used=tuple(queries),
+            search_backends=("arxiv",),
+            search_fallback_reasons=(),
+            search_attempted_backends=("arxiv",),
+        )
+
+    def live_primary(value, *, queries_used, env, timeout_sec):
+        return SimpleNamespace(ok=True, status="ok", metadata=metadata, bundle=bundle)
+
+    def draft(metadata_value, bundle_value, *, agents, env, timeout_sec):
+        assert metadata_value["title"] == metadata["title"]
+        assert bundle_value.items[0].excerpt == bundle.items[0].excerpt
+        return SimpleNamespace(ok=True, record=_fixture_record())
+
+    monkeypatch.setattr(program, "discover_candidates", live_discovery)
+    monkeypatch.setattr(program, "fetch_primary_paper", live_primary)
+    monkeypatch.setattr(program, "generate_record", draft)
+    adapter = ResearchPaperProgramViewAdapter(_global(tmp_path), _spec(tmp_path, generation=7, runtime_id="g7-cache0001"))
+    assert adapter.build_session_payload()["corner"] == CORNER_ID
+    cache_file = tmp_path / "run" / "new_corner_material_cache.json"
+    assert cache_file.is_file()
+    cached = json.loads(cache_file.read_text(encoding="utf-8"))["entries"][0]
+    assert cached["corner"] == CORNER_ID
+    assert cached["metadata"]["title"] == metadata["title"]
+
+    calls = []
+
+    def rate_limited_discovery(queries, *, env, timeout_sec):
+        calls.append("discovery")
+        return SimpleNamespace(
+            ok=False,
+            status="rate_limited",
+            candidates=(),
+            queries_used=(),
+            search_backends=("arxiv",),
+            search_fallback_reasons=("search_rate_limited",),
+            search_attempted_backends=("exa", "arxiv"),
+        )
+
+    def forbidden_primary(*args, **kwargs):
+        raise AssertionError("primary fetch must not run after cached material is selected")
+
+    monkeypatch.setattr(program, "discover_candidates", rate_limited_discovery)
+    monkeypatch.setattr(program, "fetch_primary_paper", forbidden_primary)
+    fallback_adapter = ResearchPaperProgramViewAdapter(
+        _global(tmp_path), _spec(tmp_path, generation=8, runtime_id="g8-cache0002")
+    )
+    payload = fallback_adapter.build_session_payload()
+    assert payload["corner"] == CORNER_ID
+    assert payload["record"]["production"]["discoveryQueries"] == ["arxiv synthetic systems research"]
+    assert calls == ["discovery"]
+
+    evidence = json.loads(fallback_adapter.prepare_state_path.read_text(encoding="utf-8"))["entries"][VIEW_NAME]
+    assert evidence["status"] == "ok"
+    assert evidence["material_cache"] == "hit"
+    assert evidence["material_cache_reason"] == "search_rate_limited"
+    assert evidence["material_cache_fallback_count"] == 1
+    assert evidence["search_backends"] == ["arxiv"]
+    assert evidence["search_fallback_reasons"] == ["search_rate_limited"]
+    assert evidence["search_attempted_backends"] == ["exa", "arxiv"]
+
+
+def test_research_paper_cache_corruption_cannot_widen_the_arxiv_primary_contract(tmp_path, monkeypatch):
+    import docich.adapters.research_paper_program as program
+
+    metadata, bundle = _cache_test_inputs()
+    candidate = SimpleNamespace(url=metadata["url"])
+
+    monkeypatch.setattr(program, "discover_candidates", lambda queries, *, env, timeout_sec: SimpleNamespace(
+        ok=True,
+        candidates=(candidate,),
+        queries_used=tuple(queries),
+    ))
+    monkeypatch.setattr(program, "fetch_primary_paper", lambda *args, **kwargs: SimpleNamespace(
+        ok=True, status="ok", metadata=metadata, bundle=bundle,
+    ))
+    monkeypatch.setattr(program, "generate_record", lambda *args, **kwargs: SimpleNamespace(
+        ok=True, record=_fixture_record(),
+    ))
+    adapter = ResearchPaperProgramViewAdapter(_global(tmp_path), _spec(tmp_path, runtime_id="g4-corrupt01"))
+    assert adapter.build_session_payload()["corner"] == CORNER_ID
+
+    cache_file = tmp_path / "run" / "new_corner_material_cache.json"
+    cached = json.loads(cache_file.read_text(encoding="utf-8"))
+    cached["entries"][0]["metadata"]["url"] = "https://example.org/not-arxiv"
+    cached["entries"][0]["metadata"]["primarySources"] = ["https://example.org/not-arxiv"]
+    cache_file.write_text(json.dumps(cached), encoding="utf-8")
+
+    monkeypatch.setattr(program, "discover_candidates", lambda queries, *, env, timeout_sec: SimpleNamespace(
+        ok=False,
+        status="rate_limited",
+        candidates=(),
+        queries_used=(),
+    ))
+    fallback_adapter = ResearchPaperProgramViewAdapter(
+        _global(tmp_path), _spec(tmp_path, runtime_id="g4-corrupt02")
+    )
+    with pytest.raises(AdapterError, match="discovery unavailable"):
+        fallback_adapter.build_session_payload()

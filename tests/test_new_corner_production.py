@@ -2329,3 +2329,337 @@ def test_shared_state_file_blocks_a_second_newcorner_owner(tmp_path, monkeypatch
     with pytest.raises(NewCornerError, match="owns the state"):
         other.run_rotation(str(uuid.uuid4()))
     assert other.observations() == []
+
+
+# --- static educational material cache ---------------------------------------
+
+
+def _cacheable_material(
+    url="https://engineering.example/verified/train-nose",
+    excerpt="Verified excerpt about train nose air pressure.",
+):
+    import hashlib
+    return VerifiedWebMaterial(
+        url=url,
+        body_sha256="a" * 64,
+        text_sha256="b" * 64,
+        excerpt_sha256=hashlib.sha256(excerpt.encode("utf-8")).hexdigest(),
+        excerpt=excerpt,
+        query_indexes=(0,),
+    )
+
+
+def _rate_limited_bundle():
+    return VerifiedWebBundle(
+        "unavailable",
+        (),
+        ("synthetic query",),
+        "search_rate_limited",
+        search_backends=("wikipedia",),
+        search_fallback_reasons=("search_rate_limited",),
+        search_attempted_backends=("exa", "wikipedia"),
+    )
+
+
+def test_static_corner_material_cache_is_written_then_used_only_after_rate_limit(tmp_path):
+    theme_id = "train-nose-air-pressure"
+    material = _cacheable_material()
+    live = produce_record(
+        ENGINEERING_ID, env=_env(), agents=AGENTS, generation=1,
+        theme_id=theme_id, root=ROOT,
+        collector=_collector(_bundle(items=[material])), generator=_generator(output=_generation_payload(ENGINEERING_ID)),
+        wall_clock=lambda: 1000.0,
+        state_dir=tmp_path,
+    )
+    assert live.ok and live.material_cache == ""
+    assert (tmp_path / "new_corner_material_cache.json").is_file()
+
+    fallback = produce_record(
+        ENGINEERING_ID, env=_env(), agents=AGENTS, generation=1,
+        theme_id=theme_id, root=ROOT,
+        collector=_collector(_rate_limited_bundle()), generator=_generator(output=_generation_payload(ENGINEERING_ID)),
+        wall_clock=lambda: 1001.0,
+        state_dir=tmp_path,
+    )
+    assert fallback.ok
+    assert fallback.material_cache == "hit"
+    assert fallback.material_cache_reason == "search_rate_limited"
+    assert fallback.material_cache_fallback_count == 1
+    # The original live backend outage remains visible even though generation succeeded.
+    assert fallback.search_backends == ("wikipedia",)
+    assert fallback.search_fallback_reasons == ("search_rate_limited",)
+    assert fallback.search_attempted_backends == ("exa", "wikipedia")
+    assert fallback.record["verifiedWebMaterial"]["items"][0]["excerpt"] == material.excerpt
+
+
+def test_static_material_cache_stops_after_two_consecutive_fallbacks(tmp_path):
+    theme_id = "train-nose-air-pressure"
+    produce_record(
+        ENGINEERING_ID, env=_env(), agents=AGENTS, generation=1,
+        theme_id=theme_id, root=ROOT,
+        collector=_collector(_bundle(items=[_cacheable_material()])), generator=_generator(output=_generation_payload(ENGINEERING_ID)),
+        wall_clock=lambda: 1000.0,
+        state_dir=tmp_path,
+    )
+    results = []
+    for step in (1, 2, 3):
+        results.append(produce_record(
+            ENGINEERING_ID, env=_env(), agents=AGENTS, generation=1,
+            theme_id=theme_id, root=ROOT,
+            collector=_collector(_rate_limited_bundle()), generator=_generator(output=_generation_payload(ENGINEERING_ID)),
+            wall_clock=lambda: 1000.0 + step,
+            state_dir=tmp_path,
+        ))
+    assert [result.ok for result in results] == [True, True, False]
+    assert [result.material_cache_fallback_count for result in results[:2]] == [1, 2]
+    assert results[2].status == "material_unavailable"
+    assert results[2].reason == "search_rate_limited"
+
+
+def test_static_material_cache_expires_after_24_hours(tmp_path):
+    theme_id = "train-nose-air-pressure"
+    produce_record(
+        ENGINEERING_ID, env=_env(), agents=AGENTS, generation=1,
+        theme_id=theme_id, root=ROOT,
+        collector=_collector(_bundle(items=[_cacheable_material()])), generator=_generator(output=_generation_payload(ENGINEERING_ID)),
+        wall_clock=lambda: 1000.0,
+        state_dir=tmp_path,
+    )
+    result = produce_record(
+        ENGINEERING_ID, env=_env(), agents=AGENTS, generation=1,
+        theme_id=theme_id, root=ROOT,
+        collector=_collector(_rate_limited_bundle()), generator=_generator(output=_generation_payload(ENGINEERING_ID)),
+        wall_clock=lambda: 1000.0 + 24 * 60 * 60,
+        state_dir=tmp_path,
+    )
+    assert result.status == "material_unavailable"
+    assert result.material_cache == ""
+
+
+def test_static_material_cache_rejects_hash_mismatch_and_theme_mismatch(tmp_path):
+    candidates = list_theme_candidates(ENGINEERING_ID, root=ROOT)
+    first, second = candidates[0]["id"], candidates[1]["id"]
+    produce_record(
+        ENGINEERING_ID, env=_env(), agents=AGENTS, generation=1,
+        theme_id=first, root=ROOT,
+        collector=_collector(_bundle(items=[_cacheable_material()])), generator=_generator(output=_generation_payload(ENGINEERING_ID)),
+        wall_clock=lambda: 1000.0,
+        state_dir=tmp_path,
+    )
+    mismatch_theme = produce_record(
+        ENGINEERING_ID, env=_env(), agents=AGENTS, generation=2,
+        theme_id=second, root=ROOT,
+        collector=_collector(_rate_limited_bundle()), generator=_generator(output=_generation_payload(ENGINEERING_ID)),
+        wall_clock=lambda: 1001.0,
+        state_dir=tmp_path,
+    )
+    assert mismatch_theme.status == "material_unavailable"
+
+    cache_path = tmp_path / "new_corner_material_cache.json"
+    data = json.loads(cache_path.read_text(encoding="utf-8"))
+    data["entries"][0]["items"][0]["excerpt"] = "tampered excerpt"
+    cache_path.write_text(json.dumps(data), encoding="utf-8")
+    mismatch_hash = produce_record(
+        ENGINEERING_ID, env=_env(), agents=AGENTS, generation=1,
+        theme_id=first, root=ROOT,
+        collector=_collector(_rate_limited_bundle()), generator=_generator(output=_generation_payload(ENGINEERING_ID)),
+        wall_clock=lambda: 1002.0,
+        state_dir=tmp_path,
+    )
+    assert mismatch_hash.status == "material_unavailable"
+
+
+def test_material_cache_is_not_used_for_news_shape_or_search_quality_failure(tmp_path):
+    international_material = _cacheable_material(
+        url="https://example.org/international-politics/verified-material",
+        excerpt="Verified excerpt about maritime boundary negotiations.",
+    )
+    live = produce_record(
+        INTERNATIONAL_ID, env=_env(), agents=AGENTS, generation=1,
+        root=ROOT,
+        collector=_collector(_bundle(items=[international_material])),
+        generator=_generator(output=_generation_payload(INTERNATIONAL_ID)),
+        wall_clock=lambda: 1000.0,
+        state_dir=tmp_path,
+    )
+    assert live.ok
+    assert not (tmp_path / "new_corner_material_cache.json").exists()
+    news_result = produce_record(
+        INTERNATIONAL_ID, env=_env(), agents=AGENTS, generation=1,
+        root=ROOT,
+        collector=_collector(_rate_limited_bundle()),
+        generator=_generator(output=_generation_payload(INTERNATIONAL_ID)),
+        wall_clock=lambda: 1001.0,
+        state_dir=tmp_path,
+    )
+    assert news_result.status == "material_unavailable"
+
+    theme_id = "train-nose-air-pressure"
+    produce_record(
+        ENGINEERING_ID, env=_env(), agents=AGENTS, generation=1,
+        theme_id=theme_id, root=ROOT,
+        collector=_collector(_bundle(items=[_cacheable_material()])), generator=_generator(output=_generation_payload(ENGINEERING_ID)),
+        wall_clock=lambda: 1000.0,
+        state_dir=tmp_path,
+    )
+    empty = VerifiedWebBundle("unavailable", (), ("synthetic query",), "search_empty")
+    quality = produce_record(
+        ENGINEERING_ID, env=_env(), agents=AGENTS, generation=1,
+        theme_id=theme_id, root=ROOT,
+        collector=_collector(empty), generator=_generator(output=_generation_payload(ENGINEERING_ID)),
+        wall_clock=lambda: 1001.0,
+        state_dir=tmp_path,
+    )
+    assert quality.status == "material_unavailable"
+    assert quality.reason == "search_empty"
+
+
+def test_static_material_cache_preserves_partial_status_and_rejects_oversized_cache_file(tmp_path):
+    theme_id = "train-nose-air-pressure"
+    produce_record(
+        ENGINEERING_ID, env=_env(), agents=AGENTS, generation=1,
+        theme_id=theme_id, root=ROOT,
+        collector=_collector(_bundle("partial", items=[_cacheable_material()])),
+        generator=_generator(output=_generation_payload(ENGINEERING_ID)),
+        wall_clock=lambda: 1000.0,
+        state_dir=tmp_path,
+    )
+    fallback = produce_record(
+        ENGINEERING_ID, env=_env(), agents=AGENTS, generation=1,
+        theme_id=theme_id, root=ROOT,
+        collector=_collector(_rate_limited_bundle()),
+        generator=_generator(output=_generation_payload(ENGINEERING_ID)),
+        wall_clock=lambda: 1001.0,
+        state_dir=tmp_path,
+    )
+    assert fallback.ok
+    assert fallback.record["verifiedWebMaterial"]["status"] == "partial"
+
+    cache_path = tmp_path / "new_corner_material_cache.json"
+    cache_path.write_bytes(b" " * (1024 * 1024 + 1))
+    oversized = produce_record(
+        ENGINEERING_ID, env=_env(), agents=AGENTS, generation=1,
+        theme_id=theme_id, root=ROOT,
+        collector=_collector(_rate_limited_bundle()),
+        generator=_generator(output=_generation_payload(ENGINEERING_ID)),
+        wall_clock=lambda: 1002.0,
+        state_dir=tmp_path,
+    )
+    assert oversized.status == "material_unavailable"
+
+
+def _geography_theme(index):
+    return _theme_payload(
+        id=f"cached-map-theme-{index}",
+        title=f" cached-title-{index} ".strip(),
+        domain=f"map-domain-{index}",
+        description=f"地図テーマ{index}の構造を見る。",
+        searchQueries=[f"map theme {index} public evidence"],
+    )
+
+
+def _live_geography_theme(tmp_path, index, at):
+    theme = _geography_theme(index)
+    material = _cacheable_material(
+        url=f"https://geography.example/verified/{index}",
+        excerpt=f"Verified geography excerpt {index}.",
+    )
+    result = produce_record(
+        CORNER_ID, env=_env(), agents=AGENTS,
+        collector=_collector(_bundle(items=[material])),
+        generator=_generator(theme_output=theme),
+        wall_clock=lambda: at,
+        state_dir=tmp_path,
+    )
+    assert result.ok
+    return theme, material
+
+
+def test_geography_cache_fallback_reuses_one_integrated_package(tmp_path):
+    themes = []
+    materials = []
+    for index, at in enumerate((1000.0, 1001.0, 1002.0)):
+        theme, material = _live_geography_theme(tmp_path, index, at)
+        themes.append(theme)
+        materials.append(material)
+
+    discarded = _theme_payload(
+        id="discarded-rate-limit-candidate",
+        title="捨てる新規テーマ",
+        searchQueries=["discarded new geography search"],
+    )
+    fallback = produce_record(
+        CORNER_ID, env=_env(), agents=AGENTS,
+        collector=_collector(_rate_limited_bundle()),
+        generator=_generator(theme_output=discarded),
+        wall_clock=lambda: 1003.0,
+        state_dir=tmp_path,
+    )
+
+    assert fallback.ok
+    assert fallback.material_cache == "hit"
+    assert fallback.material_cache_reason == "search_rate_limited"
+    assert fallback.material_cache_fallback_count == 1
+    assert fallback.record["production"]["themeId"] == themes[0]["id"]
+    assert fallback.record["topic"]["title"] == themes[0]["title"]
+    assert fallback.record["verifiedWebMaterial"]["queries_used"] == themes[0]["searchQueries"]
+    assert fallback.record["verifiedWebMaterial"]["items"][0]["excerpt"] == materials[0].excerpt
+
+    history = json.loads((tmp_path / "geography_world_theme_history.json").read_text())
+    ids = [row["id"] for row in history]
+    assert discarded["id"] not in ids
+    assert ids[-1] == themes[0]["id"]
+    assert ids[-3:] == [themes[1]["id"], themes[2]["id"], themes[0]["id"]]
+
+
+def test_geography_cache_fallback_rejects_when_only_recent_packages_exist(tmp_path):
+    themes = []
+    for index, at in enumerate((1000.0, 1001.0)):
+        theme, _material = _live_geography_theme(tmp_path, index, at)
+        themes.append(theme)
+
+    discarded = _theme_payload(
+        id="uncached-rate-limit-candidate",
+        title="履歴へ残さない新規テーマ",
+    )
+    result = produce_record(
+        CORNER_ID, env=_env(), agents=AGENTS,
+        collector=_collector(_rate_limited_bundle()),
+        generator=_generator(theme_output=discarded),
+        wall_clock=lambda: 1002.0,
+        state_dir=tmp_path,
+    )
+
+    assert result.status == "material_unavailable"
+    assert result.reason == "search_rate_limited"
+    assert result.material_cache == ""
+    history = json.loads((tmp_path / "geography_world_theme_history.json").read_text())
+    assert [row["id"] for row in history] == [theme["id"] for theme in themes]
+    data = json.loads((tmp_path / "new_corner_material_cache.json").read_text())
+    assert [entry["fallback_count"] for entry in data["entries"]] == [0, 0]
+
+
+def test_geography_material_cache_keeps_at_most_five_packages(tmp_path):
+    from docich.new_corner_material_cache import CACHE_FILENAME, store_live_material
+
+    for index in range(6):
+        theme = _geography_theme(index)
+        store_live_material(
+            tmp_path,
+            corner_id=CORNER_ID,
+            theme_id=theme["id"],
+            queries=theme["searchQueries"],
+            items=[_cacheable_material(
+                url=f"https://geography.example/verified/{index}",
+                excerpt=f"Verified geography excerpt {index}.",
+            )],
+            fetched_at=1000.0 + index,
+            theme={key: theme[key] for key in ("id", "title", "domain", "description")},
+        )
+
+    data = json.loads((tmp_path / CACHE_FILENAME).read_text())
+    entries = [entry for entry in data["entries"] if entry["corner"] == CORNER_ID]
+    assert len(entries) == 5
+    ids = [entry["theme_id"] for entry in entries]
+    assert "cached-map-theme-0" not in ids
+    assert ids[0] == "cached-map-theme-5"

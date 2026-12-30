@@ -9924,3 +9924,27 @@ def test_retro_evidence_projection_is_fixed_compact_and_hard_kept():
     assert "DO-NOT-PUBLISH" not in json.dumps(output)
     assert "retro_scores" in module._HARD_KEEP
     assert "rotation_evidence" in module._HARD_KEEP
+
+
+def test_new_corner_prepare_projects_material_cache_provenance(tmp_path):
+    module=load_collector()
+    state_dir=tmp_path/'run'
+    state_dir.mkdir(parents=True)
+    now=int(time.time())
+    (state_dir/'new_corner_prepare.json').write_text(json.dumps({
+        'schema_version':1,
+        'corner':'engineering',
+        'game':'engineering-view',
+        'generation':7,
+        'status':'ok',
+        'stage':'production',
+        'recorded_at':now-30,
+        'material_cache':'hit',
+        'material_cache_reason':'search_rate_limited',
+        'material_cache_fallback_count':2,
+    }),encoding='utf-8')
+
+    entry=module._collect_new_corner_prepare(state_dir,now)
+    assert entry['material_cache']=='hit'
+    assert entry['material_cache_reason']=='search_rate_limited'
+    assert entry['material_cache_fallback_count']==2

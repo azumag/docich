@@ -11,8 +11,9 @@ environment, and every missing input fails the switch closed.
 from __future__ import annotations
 
 import os
-from time import monotonic, sleep
+from time import monotonic, sleep, time
 
+from ..new_corner_material_cache import store_live_material, take_cached_material
 from ..new_corner_production import validate_record
 from ..new_corner_runtime import CornerRuntimeError
 from ..research_paper_config import (
@@ -29,8 +30,11 @@ from ..research_paper_draft import (
 )
 from ..research_paper_primary import (
     ENABLE_ENV as PRIMARY_ENABLE_ENV,
+    PrimaryPaperResult,
     fetch_primary_paper,
+    supported_arxiv_url,
 )
+from ..web_material import VerifiedWebBundle
 from .base import AdapterError
 from .new_corner_program import NewCornerProgramViewAdapter, PREPARE_STATUSES
 
@@ -102,6 +106,29 @@ def _discovery_failure_reason(discovery) -> str:
     return "mixed_discovery_failure"
 
 
+def _cached_primary_metadata(value: object, items) -> dict | None:
+    """Reject cache corruption that would widen the arXiv-only primary contract.
+
+    The draft validator checks metadata shape, but it intentionally accepts any
+    canonical HTTPS primary-source URL because the draft module itself is not
+    the discovery/primary policy boundary.  A cache hit bypasses the live
+    primary fetcher, so this adapter must re-establish that boundary before
+    trusting state: the cached entry is valid only for exactly the one arXiv
+    abstract page the live primary verifier originally selected.
+    """
+    if not isinstance(value, dict):
+        return None
+    url = supported_arxiv_url(value.get("url"))
+    if url is None or value.get("url") != url:
+        return None
+    primary_sources = value.get("primarySources")
+    if primary_sources != [url]:
+        return None
+    if any(getattr(item, "url", None) != url for item in items):
+        return None
+    return dict(value)
+
+
 class ResearchPaperProgramViewAdapter(NewCornerProgramViewAdapter):
     """A generation-bound local server showing one verified paper record."""
 
@@ -123,6 +150,14 @@ class ResearchPaperProgramViewAdapter(NewCornerProgramViewAdapter):
         primary_status = "unavailable"
         fetch_attempts = 0
         rounds = 0
+        material_cache = ""
+        material_cache_reason = ""
+        material_cache_fallback_count = 0
+        # Cache keys use the normalized configured query set.  A rate-limited
+        # discovery can stop before ``queries_used`` contains every planned
+        # query; keying that partial attempt would make the exact static-topic
+        # cache unreachable precisely when fallback is needed.
+        cache_queries = tuple(" ".join(query.split()) for query in queries)
         for round_index in range(DISCOVERY_ROUNDS):
             if round_index:
                 sleep(DISCOVERY_RETRY_DELAY_S)
@@ -177,19 +212,53 @@ class ResearchPaperProgramViewAdapter(NewCornerProgramViewAdapter):
                 reason = ""
                 if discovery is not None and status not in {"disabled", "invalid_config", "invalid_input"}:
                     reason = _discovery_failure_reason(discovery)
-                self._write_prepare_evidence(
-                    evidence_status, "discovery", reason,
-                    search_backends=getattr(discovery, "search_backends", ()),
-                    search_fallback_reasons=getattr(discovery, "search_fallback_reasons", ()),
-                    search_attempted_backends=getattr(discovery, "search_attempted_backends", ()),
-                )
+                if reason in {"search_rate_limited", "search_transport_failure"}:
+                    cached = take_cached_material(
+                        self.g.state_dir,
+                        corner_id=CORNER_ID,
+                        theme_id="config",
+                        queries=cache_queries,
+                        now=time(),
+                    )
+                    if cached is not None:
+                        cached_status, cached_items, cached_count, cached_metadata = cached
+                        cached_metadata = _cached_primary_metadata(cached_metadata, cached_items)
+                        if cached_metadata is not None:
+                            primary = PrimaryPaperResult(
+                                "ok",
+                                cached_metadata,
+                                VerifiedWebBundle(cached_status, cached_items, cache_queries),
+                            )
+                            material_cache = "hit"
+                            material_cache_reason = reason
+                            material_cache_fallback_count = cached_count
+                if primary is None:
+                    self._write_prepare_evidence(
+                        evidence_status, "discovery", reason,
+                        search_backends=getattr(discovery, "search_backends", ()),
+                        search_fallback_reasons=getattr(discovery, "search_fallback_reasons", ()),
+                        search_attempted_backends=getattr(discovery, "search_attempted_backends", ()),
+                    )
+                    raise AdapterError(
+                        f"research-paper discovery unavailable ({status}; discovery_rounds={rounds})"
+                    )
+            if primary is None:
+                self._write_prepare_evidence("material_unavailable", "primary")
                 raise AdapterError(
-                    f"research-paper discovery unavailable ({status}; discovery_rounds={rounds})"
+                    f"research-paper primary source unavailable ({primary_status}; "
+                    f"discovery_rounds={rounds}; fetch_attempts={fetch_attempts})"
                 )
-            self._write_prepare_evidence("material_unavailable", "primary")
-            raise AdapterError(
-                f"research-paper primary source unavailable ({primary_status}; "
-                f"discovery_rounds={rounds}; fetch_attempts={fetch_attempts})"
+
+        if material_cache != "hit":
+            store_live_material(
+                self.g.state_dir,
+                corner_id=CORNER_ID,
+                theme_id="config",
+                queries=cache_queries,
+                items=getattr(primary.bundle, "items", ()),
+                fetched_at=time(),
+                status=getattr(primary.bundle, "status", "ok"),
+                metadata=primary.metadata,
             )
 
         draft = generate_record(
@@ -208,7 +277,7 @@ class ResearchPaperProgramViewAdapter(NewCornerProgramViewAdapter):
         record = dict(draft.record)
         record["production"] = {
             "adapter": "research_paper",
-            "discoveryQueries": list(discovery.queries_used),
+            "discoveryQueries": list(cache_queries if material_cache == "hit" else discovery.queries_used),
             "generation": self.spec.generation,
             "runtimeId": self.spec.runtime_id,
         }
@@ -222,6 +291,9 @@ class ResearchPaperProgramViewAdapter(NewCornerProgramViewAdapter):
             search_backends=getattr(discovery, "search_backends", ()),
             search_fallback_reasons=getattr(discovery, "search_fallback_reasons", ()),
             search_attempted_backends=getattr(discovery, "search_attempted_backends", ()),
+            material_cache=material_cache,
+            material_cache_reason=material_cache_reason,
+            material_cache_fallback_count=material_cache_fallback_count,
         )
         return {"corner": CORNER_ID, "record": record}
 
