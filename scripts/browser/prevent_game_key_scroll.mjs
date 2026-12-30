@@ -38,8 +38,10 @@ const expression = `(() => {
   if (PREVENT_GAME_KEY_SCROLL && "scrollRestoration" in history) {
     history.scrollRestoration = "manual";
   }
-  window.addEventListener("load", () => window.scrollTo(0, 0), { once: true });
-  window.scrollTo(0, 0);
+  if (PREVENT_GAME_KEY_SCROLL) {
+    window.addEventListener("load", () => window.scrollTo(0, 0), { once: true });
+    window.scrollTo(0, 0);
+  }
   if (FIT_GAME_CANVAS) {
     if (!document.getElementById("docich-game-canvas-fit")) {
       const style = document.createElement("style");

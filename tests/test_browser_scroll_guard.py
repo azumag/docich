@@ -34,3 +34,9 @@ def test_scroll_guard_script_syntax_and_usage_are_bounded():
     assert usage.returncode == 2
     assert usage.stdout == ""
     assert usage.stderr == ""
+
+
+def test_scroll_reset_follows_prevent_game_key_scroll_opt_in():
+    text = SCRIPT.read_text()
+    assert '  if (PREVENT_GAME_KEY_SCROLL) {\n    window.addEventListener("load", () => window.scrollTo(0, 0), { once: true });' in text
+    assert text.count('window.addEventListener("load", () => window.scrollTo(0, 0), { once: true });') == 1
