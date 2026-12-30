@@ -20,7 +20,7 @@ from docich.hanjuku_speedrun.hanjuku.strategy import edition
 from docich.hanjuku_speedrun.hanjuku.strategy import final_boss
 from docich.hanjuku_speedrun.hanjuku.strategy import routes
 from docich.hanjuku_speedrun.hanjuku.strategy import unreadable_card_block
-from docich.hanjuku_speedrun.hanjuku.strategy.execution import bound_fields, execution_claimed, execution_order, verified_bound_fields
+from docich.hanjuku_speedrun.hanjuku.strategy.execution import bound_fields, departure_binding_unverified, execution_claimed, execution_order, verified_bound_fields
 from docich.hanjuku_speedrun.hanjuku.state import egg_memory
 from docich.hanjuku_speedrun.hanjuku.state.lifecycle import LIVE_ORDER_STATES, RETIRED_ORDER_STATES, SortieStatus, transition_sortie_status
 from docich.hanjuku_speedrun.hanjuku.state.regions import world as _world, flow as _flow, journal as _journal, sorties as _sorties, plan as _plan_region
@@ -3918,6 +3918,8 @@ def _tactics(mem, step):
     base = chart.tactics(mem.get('chapter') or 0)
     order = _order_for_step(mem, step)
     if order is None and execution_claimed(mem, step):
+        return ()
+    if departure_binding_unverified(order):
         return ()
     bound = verified_bound_fields(order, mem)
     roles = bound['roles'] if bound is not None else None

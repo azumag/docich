@@ -35,7 +35,7 @@ from docich.hanjuku_speedrun.hanjuku.strategy.campaign import _castle_label, obs
 from docich.hanjuku_speedrun.hanjuku.strategy import final_boss as final_boss_forms
 from docich.hanjuku_speedrun.hanjuku.strategy.kit import _is_boss_order
 from docich.hanjuku_speedrun.hanjuku.strategy.bargains import held, note_cards_returned
-from docich.hanjuku_speedrun.hanjuku.strategy.execution import bound_fields, departure_binding_verified
+from docich.hanjuku_speedrun.hanjuku.strategy.execution import bound_fields, departure_binding_unverified, departure_binding_verified
 from docich.hanjuku_speedrun.hanjuku.strategy.orders import LONG_MARCH_TICKS, SITE_LATE_ENTRY_TICKS, _bind_sortie, clear_sortie_launch_priority, drop_retired_step_context, _garrison_move, _match_sortie, _match_sortie_record, _order_for_step, _tactics
 
 
@@ -1404,7 +1404,7 @@ def _resolve_opening_kit(mem, cur):
         # never used cards or eggs).
         snapshot = order if isinstance(order, dict) else {}
         if (snapshot.get('corridor') is True and snapshot.get('general') == cur.get('ally')
-                and (not isinstance(snapshot.get('departure_binding'), dict)
+                and (snapshot.get('departure_binding') is None
                      or departure_binding_verified(snapshot.get('departure_binding')))
                 and isinstance(snapshot.get('cards'), list) and snapshot['cards']):
             # The launched snapshot carries the measured actor and carried kit.
@@ -1434,7 +1434,7 @@ def _resolve_opening_kit(mem, cur):
                 snapshot_step, chosen = _launched_carried_snapshot(mem, ally)
                 if (isinstance(chosen, dict) and isinstance(chosen.get('cards'), list)
                         and chosen['cards']
-                        and (not isinstance(chosen.get('departure_binding'), dict)
+                        and (chosen.get('departure_binding') is None
                              or departure_binding_verified(chosen.get('departure_binding')))):
                     ledger_step = snapshot_step or ledger_step
                     bound = {'general': ally, 'cards': list(chosen['cards'])}
@@ -1598,8 +1598,10 @@ def _planned_battle_cards(mem, cur, enemy):
                if _tactic_enemy_ok(t, enemy, cur) and t.get('step') in (None, cur.get('step'))
                and not (t.get('boss_only')
                         and not _boss_tactics_allowed(mem, cur))]
-    planned += list((_plan_region(mem).get('card_override') or {}).get(cur.get('step')) or ())
-    bound = _verified_panel_bound_fields(_order_for_step(mem, cur.get('step')), mem)
+    order = _order_for_step(mem, cur.get('step'))
+    if not departure_binding_unverified(order):
+        planned += list((_plan_region(mem).get('card_override') or {}).get(cur.get('step')) or ())
+    bound = _verified_panel_bound_fields(order, mem)
     if (isinstance(bound, dict) and isinstance(bound.get('cards'), list)
             and bound.get('general') in (None, cur.get('ally'))):
         planned = [card for card in planned if card in bound['cards']]
@@ -3813,10 +3815,11 @@ def _launched_kit_cards(mem, step):
     if not step:
         return None
     snapshot = (_world(mem).get('launched_orders') or {}).get(step)
-    if isinstance(snapshot, dict) and isinstance(snapshot.get('cards'), list):
+    if (isinstance(snapshot, dict) and isinstance(snapshot.get('cards'), list)
+            and not departure_binding_unverified(snapshot)):
         return snapshot['cards']
     sortie = _sorties(mem).get(step)
-    if not isinstance(sortie, dict):
+    if not isinstance(sortie, dict) or departure_binding_unverified(sortie):
         return None
     evidence = sortie.get('evidence') if isinstance(sortie.get('evidence'), dict) else {}
     metric = evidence.get('observed_metric') if isinstance(evidence.get('observed_metric'), dict) else {}
@@ -3985,6 +3988,11 @@ def _leftover_cards(mem, cur):
                 order = row
                 break
     if not isinstance(order, dict):
+        return []
+    launch = (_world(mem).get('launched_orders') or {}).get(cur.get('step'))
+    sortie = _sorties(mem).get(cur.get('step'))
+    if (departure_binding_unverified(order) or departure_binding_unverified(launch)
+            or departure_binding_unverified(sortie)):
         return []
     from docich.hanjuku_speedrun.hanjuku.strategy.kit import _deploy_cards
     try:
