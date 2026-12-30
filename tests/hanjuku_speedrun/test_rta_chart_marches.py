@@ -164,6 +164,49 @@ def test_a_chapter_nine_arrival_receipt_precedes_relay_moves_in_the_boss_phase(r
     assert boss_at < receipt_at < relay_at
 
 
+def test_a_chapter_nine_final_castle_arrival_probe_is_a_prioritized_receipt():
+    """g1990 2026-12-30: エストラゴン's イソ→イデ！ move hit its limit unread.
+
+    The boss picker did mint an イデ！ probe, but as an unmarked source probe.
+    Chapter 9 relays and their launch-confirmation reads therefore kept starting
+    first. A probe whose purpose is an unread transfer receipt must carry the
+    read-only roster/arrival markers that put it before those relay moves.
+    """
+    road = chart.corridor(9)
+    step = 'I:c9:イソ>イデ！:12'
+    garrison = {castle: [] for castle in road}
+    garrison['イデ！'] = ['カシス']
+    garrison['イソ'] = ['アポロン', 'ブラマンジェ', 'リーキ']
+    move = {'general': 'エストラゴン', 'source': 'イソ', 'target': 'イデ！',
+            'purpose': 'move', 'status': 'en_route', 'tick': 4500}
+    mem = memory(chapter=9, tick=5000, month='7-6', rta_boss_open=9, rta_shopped=9,
+                 captured=list(road[1:]),
+                 world={'sorties': {step: move},
+                        'launched_orders': {step: {
+                            'general': 'エストラゴン', 'source': 'イソ', 'target': 'イデ！',
+                            'purpose': 'move'}},
+                        'garrison': garrison},
+                 plan={'orders': {step: 'launched'}})
+    assert routes.urgent_arrival_receipt(mem, 'イデ！', cooldown=True)
+    chart.set_boss_cell(9, (674, 285))
+    try:
+        with chart.map_context(mem):
+            out = list(replan.interim_candidates(mem).values())
+    finally:
+        chart.set_boss_cell(9, None)
+    receipt_at, receipt = next((n, o) for n, o in enumerate(out)
+                               if o.get('source') == 'イデ！'
+                               and chart.is_boss_castle(o.get('target')))
+    assert receipt.get('source_probe') is True
+    assert receipt.get('roster_probe') is True
+    assert receipt.get('arrival_receipt') is True
+    relay_at = next(n for n, o in enumerate(out)
+                    if o.get('purpose') == 'move' and o.get('source') == 'イソ'
+                    and o.get('target') == 'イデ！'
+                    and str(o.get('note') or '').startswith('チャート9-relay'))
+    assert receipt_at < relay_at
+
+
 def test_a_chapter_nine_arrival_receipt_is_not_reminted_inside_the_probe_cooldown():
     """A partial/interrupted read must not make every replan mint the same receipt."""
     road = chart.corridor(9)

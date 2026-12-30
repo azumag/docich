@@ -2978,6 +2978,20 @@ state に限られるが、docs の fail-closed 契約とずれていた。
   fallbackが有効行を残しつつ blind/oracle/identity欠落/将軍不一致/札不一致を
   捨てることを確認する。v2525本番での効果は未確認。
 
+## v2527: boss到着確認probeをread-only receiptとして優先する
+
+g1990 第9話 7-3（2026-12-30 16:54–17:09 JST）では、エストラゴンの
+イソ→イデ！移動が到着上限まで残り400ティックを切ったあとも、イデ！のboss probeが
+無印の `source_probe` としてしか計画されず、relay move と発射確認読みが先に立ち続けた。
+移動は `sortie_move_overdue_settled` になり、後の一覧では実際にはイデ！へ届いていた。
+
+- urgent / due な移動到着確認のために boss picker が返した probe は、`roster_probe` と
+  `arrival_receipt` を付けて read-only の証拠読みとして扱う。
+- 第9話では v2446 / v2420 の既存順序どおり、ボス攻撃のあと・relay move の前へ置く。
+  到着確認そのものの判定や、確認済みのboss waveの編成は変えない。
+- 回帰テスト: 最終回廊城への未読移動があるとき、boss probe が両マーカーを持ち、
+  relay move より先に並ぶことを確認する。v2527本番での効果は未確認。
+
 ## v2526: confirmation scopeとboss sortie札順の evidence 境界を修正
 
 v2525の strict review で、contextキーとは別のstepとして内部整合した

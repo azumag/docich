@@ -2821,6 +2821,12 @@ def interim_candidates(mem, allow_sole=False) -> dict:
                   if boss_open else [])
     planned_busy |= {o['general'] for o in thin_moves}
     planned_probe_sources = set()
+
+    def _arrival_receipt_probe(source):
+        """A read-only probe opened to reconcile an unread transfer into source."""
+        return (isinstance(source, str)
+                and routes.arrival_probe_due(mem, source, cooldown=True))
+
     # Sources the stale-roster reread below picked: their order is a
     # read-only roster probe, so the deploy flow reads the list and backs out
     # instead of sending whoever it lists (the planner's eggless/HP filter
@@ -3084,6 +3090,7 @@ def interim_candidates(mem, allow_sole=False) -> dict:
             continue
         source, general = picked
         roster_probe = False
+        arrival_receipt = False
         if general == MOVE_ANY_GENERAL:
             # An unread source is evidence gathering; one probe per source is enough.
             if source in planned_probe_sources:
@@ -3100,7 +3107,10 @@ def interim_candidates(mem, allow_sole=False) -> dict:
                                         for p in _probes.values()))
             except Exception:
                 roster_probe = False
-            if chart.is_boss_castle(target) and source in stale_reread_sources:
+            arrival_receipt = (chart.is_boss_castle(target)
+                               and general == MOVE_ANY_GENERAL
+                               and _arrival_receipt_probe(source))
+            if chart.is_boss_castle(target) and (source in stale_reread_sources or arrival_receipt):
                 roster_probe = True
             if roster_probe and roster_probe_blocked(mem, source):
                 continue            # same-month roster_probe failure limit reached
@@ -3176,7 +3186,8 @@ def interim_candidates(mem, allow_sole=False) -> dict:
             **({'source_probe': True} if general == MOVE_ANY_GENERAL else {}),
             **({'roster_probe': True} if roster_probe else {}),
             **({'arrival_receipt': True}
-               if roster_probe and source in (mem.get('roster_read_due') or {}) else {})})
+               if roster_probe and (source in (mem.get('roster_read_due') or {}) or arrival_receipt)
+               else {})})
     # Owner 2026-11-05: keep throwing the known spares at the boss inside one
     # plan, from as many castles as possible. Strength does not matter (a
     # half-ripe egg removes about the same HP whoever carries it), so this
@@ -3201,6 +3212,7 @@ def interim_candidates(mem, allow_sole=False) -> dict:
             source2, general2 = more
             probe = general2 == MOVE_ANY_GENERAL
             roster_probe = False
+            arrival_receipt2 = False
             if probe:
                 try:
                     from docich.hanjuku_speedrun.hanjuku.state.regions import flow as _flow
@@ -3210,7 +3222,9 @@ def interim_candidates(mem, allow_sole=False) -> dict:
                                             for p in _probes.values()))
                 except Exception:
                     roster_probe = False
-                roster_probe = roster_probe or source2 in stale_reread_sources
+                arrival_receipt2 = (general2 == MOVE_ANY_GENERAL
+                                    and _arrival_receipt_probe(source2))
+                roster_probe = roster_probe or source2 in stale_reread_sources or arrival_receipt2
             if probe and roster_probe and roster_probe_blocked(mem, source2):
                 used_sources.add(source2)
                 continue            # same-month roster_probe failure limit reached
@@ -3230,7 +3244,8 @@ def interim_candidates(mem, allow_sole=False) -> dict:
                 **({'source_probe': True} if probe else {}),
                 **({'roster_probe': True} if roster_probe else {}),
                 **({'arrival_receipt': True}
-                   if roster_probe and source2 in (mem.get('roster_read_due') or {}) else {})})
+                   if roster_probe and (source2 in (mem.get('roster_read_due') or {}) or arrival_receipt2)
+                   else {})})
             used_sources.add(source2)
             if not probe:
                 wave_busy = wave_busy | {general2}
