@@ -232,6 +232,13 @@ STAGE2_ENEMY_DANGER_Y = 132.0
 STAGE2_MAN_CROSS_DISTANCE = 120.0
 STAGE2_CAR_CROSS_DISTANCE = 220.0
 STAGE2_ENEMY_CLEAR_MARGIN = 45.0
+# The red enemy probe intentionally has no reliable type split: small walker
+# fragments and large car fragments are both only "something dangerous".
+# Pre-climb therefore uses the faster car trigger distance for every red
+# enemy.  That can start a slow-walker crossing earlier than necessary, but
+# it never waits too long for a fast high-lane car; the crossing target is
+# still capped inside the validated return window below.
+STAGE2_PRECLIMB_RED_CROSS_DISTANCE = STAGE2_CAR_CROSS_DISTANCE
 # Pre-climb crossings use a smaller right cap than normal avoidance.  At the
 # end of the digit-4 window there are at most about 60 source frames before
 # the moving toilet activates; x=125 can return to x=10 in roughly half
@@ -921,7 +928,12 @@ def enter_action(state: dict, now: float) -> dict | None:
         }
     return None
 
-def stage2_avoidance_target(probes: dict, player_x: float | None) -> float | None:
+def stage2_avoidance_target(
+    probes: dict,
+    player_x: float | None,
+    *,
+    include_red: bool = False,
+) -> float | None:
     """Return a temporary right-side target for bottom-lane stage-2 enemies.
 
     Waiting at x=10 makes every dangerous enemy eventually overlap the runner;
@@ -955,6 +967,12 @@ def stage2_avoidance_target(probes: dict, player_x: float | None) -> float | Non
         if ex < -20.0 or ex > px + cross_distance:
             continue
         candidates.append(ex + STAGE2_ENEMY_CLEAR_MARGIN)
+    if include_red:
+        enemy_x = probes.get("stage2_red_enemy_x")
+        if type(enemy_x) in (int, float):
+            ex = float(enemy_x)
+            if -20.0 <= ex <= px + STAGE2_PRECLIMB_RED_CROSS_DISTANCE:
+                candidates.append(ex + STAGE2_ENEMY_CLEAR_MARGIN)
     if not candidates:
         return None
     # The game clamps rightward movement at x=280.  If several dangerous
@@ -1371,7 +1389,8 @@ def decide(obs: dict, *, state_path: Path | None = None) -> tuple[list[dict], di
             digit4_missing >= 2 if digit4_seen else approach_digit != 4
         )
         if not preclimb_position_locked:
-            avoidance_target = stage2_avoidance_target(probes, player_x)
+            avoidance_target = stage2_avoidance_target(
+                probes, player_x, include_red=preclimb)
             if avoidance_target is not None:
                 if preclimb:
                     avoidance_target = min(avoidance_target, STAGE2_PRECLIMB_MAX_X)
