@@ -1690,16 +1690,27 @@ def arrange(mem, candidates, request) -> dict:
     follow = False
     armies = param(mem, 'armies', 2 if chapter >= FOLLOW_FROM else 1)
     passes = (False, *(True,) * (armies - 1))
-    for follow, wish, rule, source in ((f, w, r, s) for f in passes for r in found
-                                       for w in map(stand_in, r.get('send', ()))
-                                       # One name per pass: a relay moves everybody spare on,
-                                       # and a boss wave takes everybody who may leave. Seven
-                                       # stood idle at タタール, next to the boss, while the
-                                       # plan named one of them (g1841 2026-12-25 17:26).
-                                       for s in sources(w)
-                                       for _ in range(max(1, spare(s)) if w.get('relay') else
-                                                      max(1, waving(s)) if wave and not f
-                                                      and chart.is_boss_castle(w['target']) else 1)):
+    def chart_rows():
+        for stage_late in (False, True):
+            for f in passes:
+                if stage_late and f:
+                    continue
+                for r in found:
+                    if (r['id'].endswith('-stage')) != stage_late:
+                        continue
+                    for w in map(stand_in, r.get('send', ())):
+                        # One name per pass: a relay moves everybody spare on,
+                        # and a boss wave takes everybody who may leave. Seven
+                        # stood idle at タタール, next to the boss, while the
+                        # plan named one of them (g1841 2026-12-25 17:26).
+                        for s in sources(w):
+                            count = (max(1, spare(s)) if w.get('relay') else
+                                     max(1, waving(s)) if wave and not f
+                                     and chart.is_boss_castle(w['target']) else 1)
+                            for _ in range(count):
+                                yield f, w, r, s
+
+    for follow, wish, rule, source in chart_rows():
         target = wish['target']
         if follow and (chart.is_boss_castle(target) or wish.get('purpose') == 'move'
                        or spare(source) < FOLLOW_SPARE):
