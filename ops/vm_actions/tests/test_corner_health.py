@@ -323,6 +323,13 @@ class AssessTests(unittest.TestCase):
         self.assertEqual(snapshot["rotation_excluded"], "toire-go:adapter-unavailable,yosou-oh:unknown")
         self.assertNotIn("SECRET", json.dumps(snapshot))
 
+    def test_snapshot_rotation_excluded_counts_pressure_compacted_rows(self):
+        excluded = {f"corner-{index:02d}": "manual-only" for index in range(8)}
+        document = base_document(rotation={"excluded": excluded, "excluded_omitted": 4})
+        snapshot = health.assess(document)["snapshot"]
+        expected = ",".join(f"corner-{index:02d}:manual-only" for index in range(8))
+        self.assertEqual(snapshot["rotation_excluded"], expected + ",+4")
+
     def test_snapshot_projects_manual_queue_presence_without_identity(self):
         document = base_document(rotation={
             "queued_manual": True,

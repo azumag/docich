@@ -2165,6 +2165,31 @@ def test_storage_breakdown_hard_ceiling_compacts_instead_of_disappearing():
     assert _diagnostics_json_bytes(compacted) < before
 
 
+def test_issue8927_hard_storage_compaction_respects_nine_kib_section_budget():
+    module = load_collector()
+    storage = _headroom_storage_section()
+    storage['sys_tmp_top_level']['root_census'] = {
+        'scan_complete': True,
+        **{key: {'row%02d' % index: {'allocated_bytes': index, 'files': index,
+                                     'trees': 1, 'detail': 'd' * 800}
+                 for index in range(12)}
+           for key in ('other_dir_tree_crosstab', 'other_dir_tree_content_crosstab',
+                       'other_dir_root_json_name_crosstab', 'other_dir_tail_features',
+                       'other_dir_tail_references')}}
+
+    compacted = module._hard_compact_storage_breakdown(copy.deepcopy(storage))
+
+    assert _diagnostics_json_bytes(compacted) <= module.STORAGE_BREAKDOWN_HARD_BYTES
+    census = compacted['sys_tmp_top_level']['root_census']
+    assert census['scan_complete'] is True
+    for key in ('other_dir_tree_crosstab', 'other_dir_tree_content_crosstab',
+                'other_dir_root_json_name_crosstab', 'other_dir_tail_features',
+                'other_dir_tail_references'):
+        rows = census[key]
+        assert len(rows) == 1
+        assert list(rows) == ['row11']
+
+
 def _deadline_audit_section(recent=3, pieces=40):
     def incident(index):
         board = [[row, 1 + row % 15, 1.25, -3.75, 0.887] for row in range(pieces)]
@@ -2248,6 +2273,141 @@ def test_issue8446_heavy_details_yield_before_small_sections():
     assert {key: decoded[key] for key in small} == small
     assert decoded['storage_breakdown']['detail_omitted'] == 'hard_ceiling'
     assert len(decoded['soren_deadline_audit']['latest_incident']['prev_pieces']) == 40
+
+
+def test_issue8927_corner_rotation_pressure_compaction_preserves_monitor_rows():
+    module = load_collector()
+    excluded = {f'corner-{index:02d}': 'manual-only' for index in range(12)}
+    excluded['0-INVALID'] = 'manual-only'
+    skips = [
+        {'corner': f'corner-{index:02d}', 'reason': 'catalog-disabled', 'at': 1798300000 + index}
+        for index in range(7)
+    ]
+    corners = {'corner_rotation': {'present': True, 'excluded': excluded,
+                                   'timetable_skips': skips, 'status': 'waiting'}}
+    original = copy.deepcopy(corners)
+
+    compacted = module._compact_corner_rotation_pressure(corners)
+    rotation = compacted['corner_rotation']
+
+    assert corners == original
+    assert list(rotation['excluded']) == [f'corner-{index:02d}' for index in range(8)]
+    assert rotation['excluded_omitted'] == 4
+    assert rotation['timetable_skips'] == skips[-4:]
+    assert rotation['timetable_skips_omitted'] == 3
+    assert module._compact_corner_rotation_pressure({'corner_rotation': rotation}) == {
+        'corner_rotation': rotation}
+
+
+def test_issue8927_severe_deadline_compaction_sheds_only_older_boards():
+    module = load_collector()
+    section = _deadline_audit_section(recent=3, pieces=80)
+    original = copy.deepcopy(section)
+
+    compact = module._severe_compact_deadline_audit(section)
+
+    assert compact['latest_incident'] == original['latest_incident']
+    assert len(compact['recent_incidents']) == 3
+    for index, incident in enumerate(compact['recent_incidents']):
+        assert incident['prev_pieces'] == incident['curr_pieces'] == []
+        assert incident['pieces_truncated'] is True
+        assert incident['prev_piece_count'] == incident['curr_piece_count'] == 80
+        assert incident['turn'] == original['recent_incidents'][index]['turn']
+        assert incident['chosen_estimate'] == {'x': 1.9, 'landing_y': 3.3}
+    assert section == original
+
+
+def test_issue8927_auxiliary_sections_yield_before_deadline_boards():
+    module = load_collector()
+    payload = {
+        'status': 'ok', 'meta': {'generated_at': 1798300000},
+        'ai': {'recent_events': [], 'recent_events_omitted': False,
+               'anomalous_components': {}},
+        'workers': {'details': {}}, 'queues': {},
+        'nethack_history': {
+            'daily': {'records': [], 'omitted_records': 0, 'output_omitted': False},
+            'completed_runs': {'records': [], 'omitted_records': 0,
+                               'output_omitted': False}},
+        'nethack_xlog': {},
+        'soren91_drop_profile': {'profileStatus': 'unavailable', 'detail': 'p' * 1300},
+        'stream_title_attempts': {'rows': [{'x': 't' * 1800}]},
+        'opencode_session_attribution': {'rows': [{'x': 'a' * 1800}]},
+        'host_metrics': {}, 'hanjuku_tactical': {}, 'corners': {}, 'prediction': {},
+        'soren_deadline_audit': _deadline_audit_section(recent=3, pieces=80),
+        'unrelated_evidence': {'filler': 'x' * 45000},
+    }
+    assert _diagnostics_json_bytes(payload) > module.HARD_JSON_BYTES
+
+    decoded = json.loads(module._diagnostics_budget(payload))
+
+    for key in module.HEADROOM_AUX_SECTIONS:
+        assert decoded[key] == {'status': 'output_omitted',
+                                'reason': 'headroom_compact'}
+    # The auxiliaries freed enough room that the deadline section needed only
+    # its normal hourly rotation: one older board remains full rather than all
+    # three being shed by the severe rung.
+    assert [len(row['prev_pieces'])
+            for row in decoded['soren_deadline_audit']['recent_incidents']] == [80, 0, 0]
+    assert decoded['unrelated_evidence']['filler'] == 'x' * 45000
+
+
+def test_issue8927_hard_cascade_does_not_relabel_auxiliary_headroom_stubs():
+    module = load_collector()
+    payload = {
+        'status': 'ok', 'meta': {'generated_at': 1},
+        'ai': {'recent_events': [], 'recent_events_omitted': False,
+               'anomalous_components': {}},
+        'workers': {'details': {}}, 'queues': {},
+        'nethack_history': {
+            'daily': {'records': [], 'omitted_records': 0, 'output_omitted': False},
+            'completed_runs': {'records': [], 'omitted_records': 0,
+                               'output_omitted': False}},
+        'nethack_xlog': {},
+        'soren91_drop_profile': {'profileStatus': 'unavailable', 'detail': 'p' * 1300},
+        'stream_title_attempts': {'rows': [{'x': 't' * 1800}]},
+        'opencode_session_attribution': {'rows': [{'x': 'a' * 1800}]},
+        'opencode_retention': {'attempt': {'present': True, 'readable': True}},
+        'opencode_session_file': {'present': True, 'readable': True},
+        'storage_breakdown': {}, 'host_metrics': {}, 'hanjuku_tactical': {},
+        'corners': {'bulk': {'x': 'c' * 10000}},
+        'prediction': {}, 'lawsim': {'evidence': 'x' * 45000},
+        'unrelated_evidence': {'filler': 'u' * 15000},
+    }
+
+    decoded = json.loads(module._diagnostics_budget(payload))
+
+    for key in module.HEADROOM_AUX_SECTIONS:
+        assert decoded[key] == {'status': 'output_omitted',
+                                'reason': 'headroom_compact'}
+    assert decoded['corners']['status'] == 'output_omitted'
+    assert decoded['corners']['reason'] == 'hard_ceiling'
+
+
+def test_issue8927_severe_deadline_rung_avoids_unrelated_section_drop():
+    module = load_collector()
+    payload = {
+        'status': 'ok', 'meta': {'generated_at': 1798300000},
+        'ai': {'recent_events': [], 'recent_events_omitted': False,
+               'anomalous_components': {}},
+        'workers': {'details': {}}, 'queues': {},
+        'nethack_history': {
+            'daily': {'records': [], 'omitted_records': 0, 'output_omitted': False},
+            'completed_runs': {'records': [], 'omitted_records': 0,
+                               'output_omitted': False}},
+        'nethack_xlog': {}, 'soren91_drop_profile': {'profileStatus': 'unavailable'},
+        'host_metrics': {}, 'hanjuku_tactical': {}, 'corners': {}, 'prediction': {},
+        'soren_deadline_audit': _deadline_audit_section(recent=3, pieces=80),
+        'unrelated_evidence': {'filler': 'x' * 49000},
+    }
+    assert _diagnostics_json_bytes(payload) > module.HARD_JSON_BYTES
+
+    decoded = json.loads(module._diagnostics_budget(payload))
+
+    assert decoded['unrelated_evidence']['filler'] == 'x' * 49000
+    audit = decoded['soren_deadline_audit']
+    assert len(audit['latest_incident']['prev_pieces']) == 80
+    assert [len(row['prev_pieces']) for row in audit['recent_incidents']] == [0, 0, 0]
+    assert len(json.dumps(decoded, separators=(',', ':')).encode()) <= module.HARD_JSON_BYTES
 
 
 def test_issue8446_landing_residual_groups_keep_the_published_statistics():
@@ -8517,6 +8677,12 @@ def test_issue6269_hard_cascade_landing_in_headroom_band_gets_final_compact():
         'storage_breakdown': {}, 'host_metrics': {}, 'hanjuku_tactical': {},
         'corners': {'bulk': {'x': 'c' * 10000}},
         'prediction': {}, 'lawsim': {'evidence': 'x' * 45000},
+        # Keep this fixture in the hard-ceiling regime after #8927: the new
+        # ladder correctly stubs the auxiliary sections before touching corner
+        # detail, so the old payload no longer reaches the corner trim being
+        # tested here. The unrelated filler is the section that pressure-tests
+        # that ordering without becoming one of the auxiliaries itself.
+        'unrelated_evidence': {'filler': 'u' * 5000},
     }
     assert _diagnostics_json_bytes(payload) > module.HARD_JSON_BYTES
 

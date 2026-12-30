@@ -254,6 +254,12 @@ HARD_JSON_BYTES = 56 * 1024
 # text, so the drop cascade can stop with 52 KiB of compact JSON; with the ~600
 # bytes the gateway adds, that sits on the 80% (52,429 B) headroom alert.
 SHED_TARGET_JSON_BYTES = 50 * 1024
+# The section-budget design gives storage_breakdown a 9 KiB hard upper bound.
+# The fixed row counts below are the normal granularity; when a production
+# census still exceeds this bound, the hard compactor trims the same ranked
+# tails further instead of letting one detail-heavy section force dozens of
+# small sections into the hard-ceiling drop cascade.
+STORAGE_BREAKDOWN_HARD_BYTES = 9 * 1024
 # Heaviest-first drop order for the hard ceiling. ``corners`` is the largest
 # remaining block (measured 23,374 B of a 50,280 B production envelope, #2533),
 # so it goes first; the later entries only matter for a payload that is still
@@ -24816,6 +24822,21 @@ _AI_HARD_KEEP_COMPONENTS = (
 )
 
 
+def _json_utf8_bytes(value):
+    return len(json.dumps(value, sort_keys=True, ensure_ascii=False,
+                          separators=(",", ":")).encode("utf-8"))
+
+
+def _ranked_storage_census_rows(rows):
+    """Return fixed census rows in the same byte-first order used for shedding."""
+    return sorted(
+        ((name, row) for name, row in rows.items() if isinstance(row, dict)),
+        key=lambda item: (-int(item[1].get("allocated_bytes") or 0),
+                          -int(item[1].get("files") or 0),
+                          -int(item[1].get("trees") or item[1].get("count") or 0),
+                          item[0]))
+
+
 def _hard_compact_storage_breakdown(section):
     """Aggressively bound storage detail while keeping the schema readable.
 
@@ -24847,13 +24868,7 @@ def _hard_compact_storage_breakdown(section):
             limit = 4 if per_tail_prefix else 3
             if not isinstance(rows, dict) or len(rows) <= limit:
                 continue
-            ranked = sorted(
-                ((name, row) for name, row in rows.items()
-                 if isinstance(row, dict)),
-                key=lambda item: (-int(item[1].get("allocated_bytes") or 0),
-                                  -int(item[1].get("files") or 0),
-                                  -int(item[1].get("trees") or item[1].get("count") or 0),
-                                  item[0]))
+            ranked = _ranked_storage_census_rows(rows)
             if per_tail_prefix:
                 census[key] = _sys_tmp_root_prefix_keep_rows(
                     dict(ranked), SYS_TMP_ROOT_PREFIX_HARD_KEEP_PER_TAIL)
@@ -24877,6 +24892,28 @@ def _hard_compact_storage_breakdown(section):
                 for row in rows:
                     if row is not heaviest:
                         row.pop("age_buckets", None)
+    # Fixed row counts are only the first rung of the ladder. Production
+    # categories and scan flags are required by summarize_storage.py and must
+    # stay, so when they already consume most of the 9 KiB section budget the
+    # investigative /tmp tails yield further. The dicts above are already in
+    # byte-ranked order; cutting their tails never reverses that priority.
+    for row_limit in (2, 1):
+        if _json_utf8_bytes(compact) <= STORAGE_BREAKDOWN_HARD_BYTES:
+            break
+        if isinstance(census, dict):
+            for key in ("other_dir_tree_crosstab",
+                        "other_dir_tree_content_crosstab",
+                        "other_dir_root_json_name_crosstab",
+                        "other_dir_tail_features",
+                        "other_dir_tail_references",
+                        "other_dir_tree_signatures",
+                        "other_dir_opencode_session_diff"):
+                rows = census.get(key)
+                if isinstance(rows, dict) and len(rows) > row_limit:
+                    # Rows with three or fewer entries skipped the first
+                    # trimming pass and therefore may still be in arbitrary
+                    # insertion order. Rank again before choosing the survivor.
+                    census[key] = dict(_ranked_storage_census_rows(rows)[:row_limit])
     return compact
 
 
@@ -24917,18 +24954,44 @@ def _hard_compact_deadline_audit(section, now):
     keep = int(now // 3600) % len(recent) if type(now) is int else 0
     incidents = []
     for index, incident in enumerate(recent):
-        if index != keep and isinstance(incident, dict):
-            incident = {**incident, "prev_pieces": [], "curr_pieces": [],
-                        "pieces_truncated": True}
-            for name in ("chosen_estimate", "best_lower_alternative",
-                         "best_merge_alternative"):
-                estimate = incident.get(name)
-                if isinstance(estimate, dict):
-                    # These index into the board that was just shed.
-                    incident[name] = {key: value for key, value in estimate.items()
-                                      if key not in ("support_index", "target_index")}
+        if index != keep:
+            incident = _deadline_incident_without_boards(incident)
         incidents.append(incident)
     return {**section, "recent_incidents": incidents}
+
+
+def _deadline_incident_without_boards(incident):
+    """Return an incident copy whose scalar evidence survives board shedding."""
+    if not isinstance(incident, dict):
+        return incident
+    incident = {**incident, "prev_pieces": [], "curr_pieces": [],
+                "pieces_truncated": True}
+    for name in ("chosen_estimate", "best_lower_alternative",
+                 "best_merge_alternative"):
+        estimate = incident.get(name)
+        if isinstance(estimate, dict):
+            # These index into the board that was just shed.
+            incident[name] = {key: value for key, value in estimate.items()
+                              if key not in ("support_index", "target_index")}
+    return incident
+
+
+def _severe_compact_deadline_audit(section):
+    """Shed every older incident board when the normal rotation is not enough.
+
+    The first hard-compaction rung keeps one older board on an hourly rotation.
+    If the whole envelope is still over the hard ceiling, keeping that extra
+    copy costs several KiB and can force dozens of unrelated small sections
+    into omission stubs. The latest incident remains complete here; older
+    incidents keep every scalar, count and estimate field, with board indexes
+    removed because the boards themselves are no longer present.
+    """
+    recent = section.get("recent_incidents") if isinstance(section, dict) else None
+    if not isinstance(recent, list) or not recent:
+        return section
+    return {**section,
+            "recent_incidents": [_deadline_incident_without_boards(incident)
+                                 for incident in recent]}
 
 
 def _hard_radio_generation_correlation(value):
@@ -25224,6 +25287,42 @@ def _section_omission_stub(key, value):
     return stub
 
 
+def _compact_corner_rotation_pressure(corners):
+    """Trim rotation tails whose public monitor rendering is already bounded.
+
+    The monitor never prints more than the first eight sorted ``excluded``
+    rows plus their omitted count, and it never prints more than the last
+    four timetable skips. Keeping the older entries in every envelope costs
+    KiB during rotation churn without adding public evidence. The complete
+    ledger remains in the local state file; this diagnostics-only projection
+    keeps the same rendered rows and records the omitted count separately.
+    """
+    if not isinstance(corners, dict):
+        return corners
+    rotation = corners.get("corner_rotation")
+    if not isinstance(rotation, dict):
+        return corners
+    compacted = dict(rotation)
+    excluded = compacted.get("excluded")
+    if isinstance(excluded, dict) and len(excluded) > 8:
+        # Mirror the monitor's safe-id filter before taking the first eight:
+        # otherwise an invalid leading key could hide a valid row that the
+        # uncompacted projection would have rendered.
+        renderable = sorted(
+            (corner, reason) for corner, reason in excluded.items()
+            if _prepare_safe_id(corner) == corner)
+        if len(renderable) > 8:
+            compacted["excluded"] = dict(renderable[:8])
+            compacted["excluded_omitted"] = len(renderable) - 8
+    skips = compacted.get("timetable_skips")
+    if isinstance(skips, list) and len(skips) > 4:
+        compacted["timetable_skips"] = skips[-4:]
+        compacted["timetable_skips_omitted"] = len(skips) - 4
+    if compacted == rotation:
+        return corners
+    return {**corners, "corner_rotation": compacted}
+
+
 def _corner_stub(entry, corner_name=None):
     """Minimal lifecycle skeleton of one corners entry (#2884)."""
     keys = _CORNER_STUB_KEYS
@@ -25516,6 +25615,17 @@ def _compact_corners_headroom(section):
     return _compact_null_empty(section)
 
 
+def _stub_headroom_aux_sections(payload):
+    """Stub large auxiliary sections already ranked below incident evidence."""
+    for key in HEADROOM_AUX_SECTIONS:
+        value = payload.get(key)
+        if value is None:
+            continue
+        if _json_utf8_bytes(value) < 1024:
+            continue
+        payload[key] = {"status": "output_omitted", "reason": "headroom_compact"}
+
+
 def _headroom_compact_budget(payload, text, *, trim_arrays=True, preserve_host_floor=False):
     """Apply default/duplicate compaction in the collector-side headroom band."""
     def compact_size():
@@ -25545,21 +25655,14 @@ def _headroom_compact_budget(payload, text, *, trim_arrays=True, preserve_host_f
     # docich#5754: only after the fixed sections are compacted, and only
     # while the envelope is still in the band, stub the auxiliary
     # evidence. The key stays present so readers see why.
-    # docich#5754: only inside the headroom band. Above the hard ceiling the
-    # dedicated cascade decides what to drop (and it preserves retro_scores),
-    # so stubbing auxiliary sections there would change that contract.
+    # docich#5754: only inside the headroom band in this ordinary pass. When
+    # the later pre-drop ladder already faces the hard ceiling, the same
+    # auxiliary sections yield there before incident boards or whole sections.
     if HEADROOM_COMPACT_BYTES < compact_size() <= HARD_JSON_BYTES:
         # A tiny auxiliary section is not worth stubbing: the hard-ceiling
         # cascade already accounts for it, and changing which section it may
         # drop would alter that contract (docich#5754 regression).
-        for key in HEADROOM_AUX_SECTIONS:
-            value = payload.get(key)
-            if value is None:
-                continue
-            if len(json.dumps(value, sort_keys=True, ensure_ascii=False,
-                               separators=(",", ":"))) < 1024:
-                continue
-            payload[key] = {"status": "output_omitted", "reason": "headroom_compact"}
+        _stub_headroom_aux_sections(payload)
     if trim_arrays and compact_size() <= HARD_JSON_BYTES:
         host = payload.get("host_metrics")
         if isinstance(host, dict):
@@ -25835,6 +25938,21 @@ def _diagnostics_budget(payload):
     if len(text.encode("utf-8")) > HARD_JSON_BYTES:
         payload = _nethack_xlog_drop(payload)
     text = _nethack_history_budget(payload)
+    # Lossless-for-monitor rotation tail compaction is cheaper than shedding
+    # any incident board. It applies only once the envelope is already over
+    # the hard ceiling, so ordinary runs keep the complete fixed projection.
+    if len(text.encode("utf-8")) > HARD_JSON_BYTES:
+        corners = payload.get("corners")
+        if isinstance(corners, dict):
+            payload["corners"] = _compact_corner_rotation_pressure(corners)
+            text = _nethack_history_budget(payload)
+    # Auxiliary profile/title/attribution sections are already the designated
+    # headroom-band casualties. They therefore yield before deadline incident
+    # boards, even though the ordinary pass above deliberately leaves them
+    # untouched until the hard-ceiling ladder is actually necessary.
+    if len(text.encode("utf-8")) > HARD_JSON_BYTES:
+        _stub_headroom_aux_sections(payload)
+        text = _nethack_history_budget(payload)
     # #8446: shed the long tails of the heaviest sections before any whole
     # section goes. Left to the drop cascade, they stayed near 32 KiB together
     # while 40-odd small sections were dropped from every production run.
@@ -25868,6 +25986,16 @@ def _diagnostics_budget(payload):
     # largest entries to their present/readable/status skeletons before the
     # whole-section drop below can fire.
     text = _corners_hard_trim(payload, text)
+    # Progressive pre-drop ladder (#8927): the normal deadline rotation still
+    # keeps one older board, but if even the fixed hard compactions above leave
+    # the envelope over the ceiling, that extra copy is the least valuable
+    # several KiB left. Shed all older boards before any whole section drops;
+    # the latest incident and all older scalar evidence remain available.
+    if (len(text.encode("utf-8")) > HARD_JSON_BYTES
+            and "soren_deadline_audit" in payload):
+        payload["soren_deadline_audit"] = _severe_compact_deadline_audit(
+            payload["soren_deadline_audit"])
+        text = _nethack_history_budget(payload)
     # Hard ceiling guarantee (#2533). Every reduction above is reviewed and
     # preserves the evidence its own incident review depends on, but none of them
     # is unconditional: a payload that was still over the ceiling after them was
@@ -25881,9 +26009,10 @@ def _diagnostics_budget(payload):
     for key in _HARD_DROP_ORDER:
         if len(text.encode("utf-8")) <= HARD_JSON_BYTES:
             break
-        if not isinstance(payload.get(key), dict):
+        value = payload.get(key)
+        if not isinstance(value, dict) or value.get("status") == "output_omitted":
             continue
-        payload[key] = _section_omission_stub(key, payload[key])
+        payload[key] = _section_omission_stub(key, value)
         hard_section_dropped = True
         text = _nethack_history_budget(payload)
     # Pathological fallback: a payload whose surviving sections are individually
@@ -25895,7 +26024,8 @@ def _diagnostics_budget(payload):
         for key, value in sorted(
                 payload.items(),
                 key=lambda item: -len(json.dumps(item[1], sort_keys=True))):
-            if key in _HARD_KEEP or not isinstance(value, dict):
+            if (key in _HARD_KEEP or not isinstance(value, dict)
+                    or value.get("status") == "output_omitted"):
                 continue
             payload[key] = _section_omission_stub(key, value)
             hard_section_dropped = True
