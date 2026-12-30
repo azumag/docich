@@ -76,6 +76,25 @@ class QueueGiveupAttributionTests(unittest.TestCase):
         self.assertEqual(sum(counts.values()), 1)
         self.assertTrue(all(counts[name] == 0 for name in attribution.COMPONENTS))
 
+    def test_hard_kept_ai_scalar_restores_aggregate_when_queues_section_is_omitted(self):
+        components = {component: 0 for component in attribution.COMPONENTS}
+        components["comment"] = 2
+        counts, consistent, exact = attribution.attribute_queue_giveups(
+            {
+                "queues": {"status": "output_omitted"},
+                "ai": {
+                    "queue_giveups_15m": 2,
+                    "queue_giveup_components": components,
+                    "recent_events": [],
+                },
+            }
+        )
+        self.assertTrue(consistent)
+        self.assertTrue(exact)
+        self.assertEqual(counts["comment"], 2)
+        self.assertEqual(counts["unknown"], 0)
+        self.assertEqual(sum(counts.values()), 2)
+
     def test_render_preserves_base_severity_and_hides_dynamic_labels(self):
         severity, summary = attribution.render(
             {

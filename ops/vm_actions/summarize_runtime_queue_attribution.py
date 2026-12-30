@@ -27,7 +27,9 @@ blocker values are never printed.
 import json
 import sys
 
-from summarize_runtime import COMPONENTS, _component_bucket, _failure_cause, summarize
+from summarize_runtime import (
+    COMPONENTS, _component_bucket, _failure_cause, queue_giveups_15m, summarize,
+)
 from summarize_runtime_pressure import rate_limit_pressure
 
 
@@ -307,9 +309,8 @@ def attribute_queue_giveups(data):
     remainder was required. These are caller metrics only; holder metrics are
     projected independently by :func:`attribute_queue_giveup_holders`.
     """
-    queues = data.get("queues") if isinstance(data, dict) else None
     ai = data.get("ai") if isinstance(data, dict) else None
-    aggregate = _integer(queues or {}, "queue_giveups_15m")
+    aggregate = queue_giveups_15m(data)
     recent = (ai or {}).get("recent_events") if isinstance(ai, dict) else None
 
     aggregate_components = ai.get("queue_giveup_components") if isinstance(ai, dict) else None
@@ -357,10 +358,9 @@ def attribute_queue_giveup_holders(data):
     requires one valid detail record for every aggregate queue giveup and no
     malformed detail records in the window.
     """
-    queues = data.get("queues") if isinstance(data, dict) else None
     ai = data.get("ai") if isinstance(data, dict) else None
     ai = ai if isinstance(ai, dict) else {}
-    aggregate = _integer(queues or {}, "queue_giveups_15m")
+    aggregate = queue_giveups_15m(data)
     sampled = _integer(ai, "queue_giveup_detail_sampled")
     malformed = _integer(ai, "queue_giveup_detail_malformed")
     wait_max = min(_integer(ai, "queue_giveup_detail_wait_max_sec"), QUEUE_GIVEUP_WAIT_CAP_SEC)

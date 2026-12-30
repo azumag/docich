@@ -152,6 +152,35 @@ def _integer(mapping, name):
     return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else 0
 
 
+def queue_giveups_15m(data):
+    """15-minute queue-giveup count with the hard-kept AI fallback.
+
+    ``queues`` is the authoritative live-lock section when it is present.  At
+    the diagnostics hard ceiling that whole section can be omitted while the
+    AI stub retains the tiny fixed counter that explains
+    ``severity_trigger_ai_queue_giveups``; use that scalar only when the
+    authoritative key is absent or malformed.
+    """
+    def valid_count(mapping, name):
+        value = mapping.get(name) if isinstance(mapping, dict) else None
+        if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+            return value
+        return None
+
+    queues = data.get("queues") if isinstance(data, dict) else None
+    count = valid_count(queues, "queue_giveups_15m")
+    if count is not None:
+        return count
+    ai = data.get("ai") if isinstance(data, dict) else None
+    if not isinstance(ai, dict):
+        return 0
+    count = valid_count(ai, "queue_giveups_15m")
+    if count is not None:
+        return count
+    count = valid_count(ai, "queue_giveups")
+    return count if count is not None else 0
+
+
 def _capped_age(mapping, name):
     """Non-negative age seconds capped at one day, plus the capped flag."""
     value = mapping.get(name) if isinstance(mapping, dict) else None
@@ -638,7 +667,7 @@ def summarize(data):
     )
     parts.extend(
         [
-            f"queue_giveups_15m={_integer(queues, 'queue_giveups_15m')}",
+            f"queue_giveups_15m={queue_giveups_15m(data)}",
             f"ai_attempts_15m={_integer(ai, 'attempts_15m')}",
             f"ai_successes_15m={_integer(ai, 'successes')}",
             f"ai_failures_15m={_integer(ai, 'failures_15m')}",
