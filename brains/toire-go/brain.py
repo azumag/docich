@@ -232,6 +232,12 @@ STAGE2_ENEMY_DANGER_Y = 132.0
 STAGE2_MAN_CROSS_DISTANCE = 120.0
 STAGE2_CAR_CROSS_DISTANCE = 220.0
 STAGE2_ENEMY_CLEAR_MARGIN = 45.0
+# Pre-climb crossings use a smaller right cap than normal avoidance.  At the
+# end of the digit-4 window there are at most about 60 source frames before
+# the moving toilet activates; x=125 can return to x=10 in roughly half
+# that time with the arrow+WASD chord, leaving input latency margin instead of recreating
+# the validated right-edge toilet overshoot.
+STAGE2_PRECLIMB_MAX_X = 125.0
 STAGE2_MAN_MIN = 800
 STAGE2_CAR_MIN = 300
 RED_HUD_MIN = 8
@@ -687,7 +693,7 @@ def screenshot_features(path: str | None, meta: dict | None = None) -> dict:
             "stage2_man_x": None, "stage2_man_y": None,
             "stage2_car_x": None, "stage2_car_y": None,
             "distance_finish_diff": 999, "distance_approach_diff": 999,
-            "stage2_red_enemy_x": None,
+            "distance_approach_digit": None, "stage2_red_enemy_x": None,
             "restart_digit_diff": 999, "player_x": None, "player_y": None}
     try:
         crop_scale = _fitted_canvas_crop(meta)
@@ -809,21 +815,25 @@ def screenshot_features(path: str | None, meta: dict | None = None) -> dict:
         )
         distance_finish_diff = min(digit1_diff, digit2_diff)
         approach_diffs = []
-        for rows in (DIGIT5_ROWS, DIGIT4_ROWS, DIGIT3_ROWS):
-            approach_diffs.append(min(
+        for digit, rows in ((5, DIGIT5_ROWS), (4, DIGIT4_ROWS), (3, DIGIT3_ROWS)):
+            approach_diffs.append((digit, min(
                 _red_digit_hamming(
                     data, width, height,
                     canvas_left + 78 + digit_x_shift + dx, canvas_top + 384 + dy, rows,
                 )
                 for dx in (-1, 0, 1)
                 for dy in ((-1, 0, 1) if crop_scale is not None else (0,))
-            ))
+            )))
         # Digits 1/2 are deliberately excluded here: starting the vertical
         # stream transition that late would spend a foreground cancel in the
         # short moving-toilet window for almost no pre-climb benefit.  They
         # remain represented by distance_finish_diff, which drives the older
-        # exact finish latch below.
-        distance_approach_diff = min(approach_diffs)
+        # exact finish latch below.  The winning 5/4/3 digit is still exposed:
+        # 5/4 are early enough for bounded enemy-crossing movement, while 3 is
+        # already the return-to-x10 window before moving-toilet activation.
+        approach_digit, distance_approach_diff = min(approach_diffs, key=lambda item: item[1])
+        if distance_approach_diff > DISTANCE_FINISH_HAMMING_MAX:
+            approach_digit = None
         restart_digit_diff = min(
             _black_digit_hamming(
                 data, width, height,
@@ -849,6 +859,7 @@ def screenshot_features(path: str | None, meta: dict | None = None) -> dict:
             "stage2_car_y": stage2_car_y,
             "distance_finish_diff": distance_finish_diff,
             "distance_approach_diff": distance_approach_diff,
+            "distance_approach_digit": approach_digit,
             "stage2_red_enemy_x": stage2_red_enemy_x,
             "restart_digit_diff": restart_digit_diff,
             "player_x": player[0] if player is not None else None,
@@ -860,7 +871,7 @@ def screenshot_features(path: str | None, meta: dict | None = None) -> dict:
             "stage2_man_x": None, "stage2_man_y": None,
             "stage2_car_x": None, "stage2_car_y": None,
             "distance_finish_diff": 999, "distance_approach_diff": 999,
-            "stage2_red_enemy_x": None,
+            "distance_approach_digit": None, "stage2_red_enemy_x": None,
             "restart_digit_diff": 999, "player_x": None, "player_y": None}
 
 def begin_lane_init(state: dict, now: float) -> None:
@@ -887,6 +898,7 @@ def begin_lane_init(state: dict, now: float) -> None:
         "stage1_finish_since", "stage2_finish", "stage2_cancel_sent",
         "stage2_finish_since", "stage2_red_last_seen", "stage1_finish_up_fired", "stage1_x_missing_ticks",
         "stage2_latched", "stage2_preclimb", "stage2_preclimb_hits",
+        "stage2_preclimb_digit4_seen", "stage2_preclimb_digit4_missing",
         "stage2_player_y_prev", "stage2_jump_descending",
     ):
         state.pop(key, None)
@@ -1335,13 +1347,34 @@ def decide(obs: dict, *, state_path: Path | None = None) -> tuple[list[dict], di
         # oscillate back: the adapter intentionally treats disjoint key sets as
         # independent streams, so a reverse transition would leave both held.
         # The latch therefore persists until death/stage transition clears it.
-        # While it is active, enemy-crossing targets are also disabled and the
-        # runner returns to x=10.  Moving far right makes the moving toilet
-        # arrive earlier in x before the climb is ready; local validation of
-        # that alternative reproduced the toilet-overshoot soft-lock.
-        if not preclimb:
+        # While it is active, enemy-crossing targets are eventually disabled
+        # and the runner returns to x=10.  Moving far right makes the moving
+        # toilet arrive earlier in x before the climb is ready; local
+        # validation of that alternative reproduced the toilet-overshoot
+        # soft-lock.  The 500-399cm portion still has enough time for a
+        # collision-skipping crossing and return.  Digit 3 is too close to
+        # digit 5 in the font to trust as a direct cutoff, so the cutoff is a
+        # monotonic countdown state instead: once digit 4 has been seen, two
+        # consecutive non-4 probes mean the count has passed 399 and the
+        # runner must return to x=10.  An apparent later 5 is then digit-3
+        # noise and does not reopen rightward crossing.
+        approach_digit = probes.get("distance_approach_digit")
+        if preclimb and approach_digit == 4:
+            state["stage2_preclimb_digit4_seen"] = True
+            state["stage2_preclimb_digit4_missing"] = 0
+        elif preclimb and state.get("stage2_preclimb_digit4_seen") is True:
+            missing = min(int(state.get("stage2_preclimb_digit4_missing") or 0) + 1, 2)
+            state["stage2_preclimb_digit4_missing"] = missing
+        digit4_seen = state.get("stage2_preclimb_digit4_seen") is True
+        digit4_missing = int(state.get("stage2_preclimb_digit4_missing") or 0)
+        preclimb_position_locked = preclimb and (
+            digit4_missing >= 2 if digit4_seen else approach_digit != 4
+        )
+        if not preclimb_position_locked:
             avoidance_target = stage2_avoidance_target(probes, player_x)
             if avoidance_target is not None:
+                if preclimb:
+                    avoidance_target = min(avoidance_target, STAGE2_PRECLIMB_MAX_X)
                 stage2_target_x = max(stage2_target_x, avoidance_target)
         vertical_keys = UP_KEYS if preclimb else DOWN_KEYS
         # The finish cancel must account for the residual jump arc.  Vertical
@@ -1456,6 +1489,7 @@ def decide(obs: dict, *, state_path: Path | None = None) -> tuple[list[dict], di
         for key in (
             "stage2_finish", "stage2_cancel_sent", "stage2_finish_since", "stage2_red_last_seen",
             "stage2_preclimb", "stage2_preclimb_hits", "stage2_player_y_prev", "stage2_jump_descending",
+            "stage2_preclimb_digit4_seen", "stage2_preclimb_digit4_missing",
         ):
             state.pop(key, None)
         # In stage 1 the distance is clamped at 500cm and the toilet is fixed
