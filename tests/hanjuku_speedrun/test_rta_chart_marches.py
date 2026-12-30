@@ -377,8 +377,8 @@ def test_generals_walk_to_the_gates_while_the_last_castles_fall():
         normal5 = [c for c in chart.castles(5) if not chart.is_boss_castle(c) and c != home5]
         captured5 = [c for c in normal5 if c not in left]
         garrison5 = {c: [] for c in (home5, *captured5)}
-        # バスカビルへの先発攻撃が1人出たあとも、チャートの2人留守番を保つ。
-        garrison5['オトラント'] = ['リースリング', 'デュオニソス', 'クミン']
+        # 先発攻撃が2件出たあとも、5-stage があれば少なくとも1件は出せる人数にする。
+        garrison5['オトラント'] = ['リースリング', 'デュオニソス', 'クミン', 'カシス']
         mem = memory(chapter=5, captured=captured5, country_general_count={'count': 14})
         orders = rta_chart.arrange(mem, {}, request(garrison5, chapter=5)).values()
         return {(o['source'], o['target']) for o in orders
