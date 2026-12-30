@@ -2124,6 +2124,43 @@ class RunTests(unittest.TestCase):
         )
 
 
+    def test_snapshot_log_includes_kenbun_paused_topics(self):
+        path = self._write(base_document(rotation={
+            "kenbun_paused_topics": {
+                "configured": 10,
+                "paused_count": 2,
+                "paused": ["international-politics-view", "english-view"],
+            },
+        }))
+        logs = []
+        self.assertEqual(
+            health.run(FakeGh(), repo="azumag/docich", diagnostics_path=path, log=logs.append),
+            health.EXIT_OK,
+        )
+        snapshot = next(line for line in logs if line.startswith("corner health snapshot: "))
+        self.assertIn(
+            "kenbun_paused=2/10:international-politics-view,english-view",
+            snapshot,
+        )
+
+    def test_snapshot_log_bounds_corrupt_kenbun_pause_shape(self):
+        path = self._write(base_document(rotation={
+            "kenbun_paused_topics": {
+                "configured": 10,
+                "paused_count": 1,
+                "paused": ["../../DO-NOT-PUBLISH"],
+            },
+        }))
+        logs = []
+        self.assertEqual(
+            health.run(FakeGh(), repo="azumag/docich", diagnostics_path=path, log=logs.append),
+            health.EXIT_OK,
+        )
+        snapshot = next(line for line in logs if line.startswith("corner health snapshot: "))
+        self.assertIn("kenbun_paused=unknown", snapshot)
+        self.assertNotIn("DO-NOT-PUBLISH", snapshot)
+
+
 class WorkflowContractTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

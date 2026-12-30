@@ -414,6 +414,38 @@ def _prepare_fixed_list(value, allowed):
     return result[:3]
 
 
+def _kenbun_pause_summary(value):
+    """Compact fixed pause state for nested kenbun topics.
+
+    The collector already binds the topic names to the reviewed production
+    catalog row.  Re-validate the shape here because this line is public
+    operational evidence; filesystem names or free text must never pass
+    through even if diagnostics are corrupt.
+    """
+    if not isinstance(value, dict):
+        return None
+    configured = value.get("configured")
+    paused_count = value.get("paused_count")
+    paused = value.get("paused")
+    if (type(configured) is not int or not 0 <= configured <= 32
+            or type(paused_count) is not int or not 0 <= paused_count <= configured
+            or not isinstance(paused, list) or len(paused) != paused_count):
+        return "unknown"
+    names = []
+    for item in paused:
+        name = _safe_id(item)
+        if name is None or name in names:
+            return "unknown"
+        names.append(name)
+    suffix = ""
+    if names:
+        shown = names[:6]
+        suffix = ":" + ",".join(shown)
+        if len(names) > len(shown):
+            suffix += f",+{len(names) - len(shown)}more"
+    return f"{paused_count}/{configured}{suffix}"
+
+
 def _prepare_detail_row(item):
     age = _age(item.get("age_sec"))
     if age is not None and age > 30 * 86400:
@@ -1152,6 +1184,7 @@ def _snapshot(corners, rotation, audio_priority=None, now=None,
         "rotation_excluded": _rotation_excluded_summary(
             rotation.get("excluded"), rotation.get("excluded_omitted")),
         "rotation_toire_go_eligible": _yes_no(rotation.get("toire_go_eligible")),
+        "kenbun_paused": _kenbun_pause_summary(rotation.get("kenbun_paused_topics")),
         "busy_states": _busy_corner_summary(corner_states, now) or "none",
         "queued_manual": "present" if rotation.get("queued_manual") is True else "absent",
         "manual_pending": "present" if rotation.get("manual_pending") is True else "absent",
@@ -2042,6 +2075,7 @@ def run(
             f"rotation_reason={snapshot['rotation_reason']} "
             f"rotation_excluded={snapshot['rotation_excluded']} "
             f"toire_go_eligible={snapshot['rotation_toire_go_eligible']} "
+            f"kenbun_paused={snapshot['kenbun_paused'] or 'unknown'} "
             f"busy_states={snapshot['busy_states']} "
             f"queued_manual={snapshot['queued_manual']} "
             f"manual_pending={snapshot['manual_pending']} "
