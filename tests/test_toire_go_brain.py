@@ -610,6 +610,64 @@ def test_red_approach_digit_bitmaps_are_separated_from_finish_digits(tmp_path):
         assert probes["distance_approach_digit"] == expected_digit
 
 
+def test_cjk_approach_digit_bitmaps_match_production_font_cell(tmp_path):
+    pytest.importorskip("PIL.Image")
+    from PIL import Image
+
+    module = load_brain_module()
+    rows_by_digit = (
+        (5, module.CJK_DIGIT5_ROWS),
+        (4, module.CJK_DIGIT4_ROWS),
+        (3, module.CJK_DIGIT3_ROWS),
+    )
+    for expected_digit, rows in rows_by_digit:
+        shot = tmp_path / f"cjk-digit-{expected_digit}.png"
+        Image.new("RGB", (1280, 720), (0, 0, 0)).save(shot)
+        draw_digit_rows(shot, 350, 504, rows, (255, 0, 0))
+        probes = module.screenshot_features(str(shot), {
+            "browser_window": {"x": 0, "y": 90, "width": 960, "height": 440},
+        })
+        assert probes["distance_approach_diff"] == 0
+        assert probes["distance_approach_digit"] == expected_digit
+
+
+def test_cjk_digit2_bitmap_matches_production_font_cell(tmp_path):
+    pytest.importorskip("PIL.Image")
+    from PIL import Image
+
+    module = load_brain_module()
+    shot = tmp_path / "cjk-digit2.png"
+    Image.new("RGB", (1280, 720), (0, 0, 0)).save(shot)
+    draw_digit_rows(shot, 350, 504, module.CJK_DIGIT2_ROWS, (255, 0, 0))
+    probes = module.screenshot_features(str(shot), {
+        "browser_window": {"x": 0, "y": 90, "width": 960, "height": 440},
+    })
+    assert probes["distance_finish_diff"] == 0
+
+
+def test_cjk_digit6_bitmap_matches_fitted_production_font_cell(tmp_path):
+    pytest.importorskip("PIL.Image")
+    from PIL import Image
+
+    module = load_brain_module()
+    canvas = Image.new("RGB", (640, 410), (255, 255, 255))
+    for yy, row in enumerate(module.CJK_DIGIT6_ROWS):
+        for xx in range(16):
+            if row & (1 << (15 - xx)):
+                canvas.putpixel((197 + xx, 384 + yy), (0, 0, 0))
+    scale = min(960 / 640, 540 / 410)
+    scaled = canvas.resize((round(640 * scale), round(410 * scale)), Image.Resampling.NEAREST)
+    image = Image.new("RGB", (1280, 720), (255, 255, 255))
+    image.paste(scaled, (round((960 - 640 * scale) / 2), 90))
+    shot = tmp_path / "cjk-digit6-fitted.png"
+    image.save(shot)
+    probes = module.screenshot_features(str(shot), {
+        "browser_window": {"x": 0, "y": 90, "width": 960, "height": 540},
+        "browser_fit_game_canvas": True,
+    })
+    assert probes["restart_digit_diff"] <= 28
+
+
 def stage2_finish_features(module, toilet_x):
     return {
         "stage2_cyan": module.STAGE2_CYAN_MIN,

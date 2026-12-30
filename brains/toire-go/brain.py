@@ -270,6 +270,12 @@ GAME_CANVAS_HEIGHT = 410
 # the gameplay controller in its validated legacy coordinate frame.
 FITTED_PROBE_X_SHIFT = 3.75
 FITTED_DIGIT_X_SHIFT = 7
+# The production VM renders the Japanese HUD with the installed CJK font.
+# That font is much wider than the missing-glyph boxes used when the first
+# digit probes were calibrated, moving the first numeric HUD cell 112 logical
+# pixels right.  Keep the legacy cell as a fallback for old unrendered-font
+# captures, but probe the production CJK cell as a first-class location.
+CJK_DIGIT_X_SHIFT = 112
 
 # Exact red core bitmaps of HUD digits in the fixed HSP canvas font, packed
 # as 16 bits per row.  The game scales its internal 320x200 canvas by two, so
@@ -315,6 +321,45 @@ DIGIT6_ROWS = (
     0x00f0, 0x00f0, 0x0c0c, 0x0c0c, 0x3000, 0x3000, 0x3000, 0xf000,
     0xf000, 0xf0f0, 0xf0f0, 0xf00c, 0xf00c, 0xc00c, 0xc00c, 0xf00c,
     0xf00c, 0x300c, 0x300c, 0x300c, 0x300c, 0x0c30, 0x0c30,
+)
+
+# Correctly rendered CJK HUD digits measured from live production-font
+# captures.  Red anti-aliased text over the white HUD has the same core shape
+# as the black distance digits before the 500cm warning color, so 5/1 were
+# measured from black digit cells at the equivalent red threshold.
+# These bitmaps are deliberately separate from the legacy missing-glyph-font
+# bitmaps above: mixing the two families makes digit 3/5 separation marginal.
+CJK_DIGIT5_ROWS = (
+    0x7ff8, 0x7ff8, 0x7fe0, 0x7fe0, 0x6000, 0x6000, 0x6000, 0x6000,
+    0x6000, 0x7fe0, 0x7fe0, 0x0078, 0x0078, 0x001e, 0x001e, 0x001e,
+    0x001e, 0x001e, 0x001e, 0x0018, 0x0018, 0x7fe0, 0x7fe0,
+)
+CJK_DIGIT4_ROWS = (
+    0x0060, 0x0078, 0x0078, 0x01f8, 0x01f8, 0x0678, 0x0678, 0x0678,
+    0x1878, 0x1878, 0x6078, 0x6078, 0x8078, 0x8078, 0xfffe, 0xfffe,
+    0xfffe, 0xfffe, 0x0078, 0x0078, 0x0078, 0x0078, 0x0000,
+)
+CJK_DIGIT3_ROWS = (
+    0x7fe0, 0x6078, 0x6078, 0x0018, 0x0018, 0x0018, 0x0078, 0x0078,
+    0x07e0, 0x07e0, 0x01f8, 0x01f8, 0x0018, 0x0018, 0x001e, 0x001e,
+    0x001e, 0x001e, 0x8018, 0x8018, 0x7fe0, 0x7fe0, 0x0000,
+)
+CJK_DIGIT2_ROWS = (
+    0x7fe0, 0x7fe0, 0x6078, 0x6078, 0x0078, 0x0078, 0x0018, 0x0078,
+    0x0078, 0x0078, 0x0078, 0x0060, 0x0060, 0x0180, 0x0180, 0x0600,
+    0x0600, 0x1800, 0x1800, 0x6000, 0x6000, 0xfffe, 0xfffe,
+)
+CJK_DIGIT1_ROWS = (
+    0x0180, 0x0180, 0x0f80, 0x0f80, 0x0380, 0x0380, 0x0380, 0x0380,
+    0x0380, 0x0380, 0x0380, 0x0380, 0x0380, 0x0380, 0x0380, 0x0380,
+    0x0380, 0x0380, 0x0380, 0x0380, 0x0380, 0x3ff8, 0x3ff8,
+)
+# Restart digit 6 uses the strict black matcher, unlike the red digit rows
+# above.  This is the strict-core bitmap from the same production-font HUD.
+CJK_DIGIT6_ROWS = (
+    0x01e0, 0x01e0, 0x0c00, 0x0c00, 0x3000, 0x3000, 0x3000, 0x3000,
+    0x3000, 0x31e0, 0x31e0, 0x3018, 0x3018, 0x301e, 0x301e, 0x3006,
+    0x3006, 0x301e, 0x301e, 0x3c18, 0x3c18, 0x0060, 0x0060,
 )
 
 RIGHT = "Right"
@@ -530,6 +575,33 @@ def _black_digit_hamming(data: bytes, width: int, height: int, left: int, top: i
             if black != expected:
                 diff += 1
     return diff
+
+
+def _digit_hamming_at_hud_positions(
+    data: bytes,
+    width: int,
+    height: int,
+    canvas_left: int,
+    canvas_top: int,
+    digit_x_shift: int,
+    legacy_rows: tuple[int, ...],
+    cjk_rows: tuple[int, ...],
+    matcher,
+) -> int:
+    """Probe both the legacy missing-glyph and production CJK HUD digit cells."""
+    base_left = canvas_left + 78 + digit_x_shift
+    best = 999
+    for x_shift, rows in ((0, legacy_rows), (CJK_DIGIT_X_SHIFT, cjk_rows)):
+        for dx in (-1, 0, 1):
+            # CJK digits have a one-pixel font-ascent difference even without
+            # canvas scaling; keep the same bounded vertical tolerance in both
+            # layouts rather than encoding per-digit vertical origins.
+            for dy in (-1, 0, 1):
+                best = min(best, matcher(
+                    data, width, height,
+                    base_left + x_shift + dx, canvas_top + 384 + dy, rows,
+                ))
+    return best
 
 
 def _player_position(
@@ -806,32 +878,24 @@ def screenshot_features(path: str | None, meta: dict | None = None) -> dict:
             red_enemy_candidates.append((min_x - canvas_left) / 2.0 - probe_x_shift - 4.0)
         stage2_red_enemy_x = max(red_enemy_candidates, default=None)
         digit_x_shift = FITTED_DIGIT_X_SHIFT if crop_scale is not None else 0
-        digit1_diff = min(
-            _red_digit_hamming(
-                data, width, height,
-                canvas_left + 78 + digit_x_shift + dx, canvas_top + 384 + dy, DIGIT1_ROWS,
-            )
-            for dx in (-1, 0, 1)
-            for dy in ((-1, 0, 1) if crop_scale is not None else (0,))
+        digit1_diff = _digit_hamming_at_hud_positions(
+            data, width, height, canvas_left, canvas_top, digit_x_shift,
+            DIGIT1_ROWS, CJK_DIGIT1_ROWS, _red_digit_hamming,
         )
-        digit2_diff = min(
-            _red_digit_hamming(
-                data, width, height,
-                canvas_left + 78 + digit_x_shift + dx, canvas_top + 384 + dy, DIGIT2_ROWS,
-            )
-            for dx in (-1, 0, 1)
-            for dy in ((-1, 0, 1) if crop_scale is not None else (0,))
+        digit2_diff = _digit_hamming_at_hud_positions(
+            data, width, height, canvas_left, canvas_top, digit_x_shift,
+            DIGIT2_ROWS, CJK_DIGIT2_ROWS, _red_digit_hamming,
         )
         distance_finish_diff = min(digit1_diff, digit2_diff)
         approach_diffs = []
-        for digit, rows in ((5, DIGIT5_ROWS), (4, DIGIT4_ROWS), (3, DIGIT3_ROWS)):
-            approach_diffs.append((digit, min(
-                _red_digit_hamming(
-                    data, width, height,
-                    canvas_left + 78 + digit_x_shift + dx, canvas_top + 384 + dy, rows,
-                )
-                for dx in (-1, 0, 1)
-                for dy in ((-1, 0, 1) if crop_scale is not None else (0,))
+        for digit, legacy_rows, cjk_rows in (
+            (5, DIGIT5_ROWS, CJK_DIGIT5_ROWS),
+            (4, DIGIT4_ROWS, CJK_DIGIT4_ROWS),
+            (3, DIGIT3_ROWS, CJK_DIGIT3_ROWS),
+        ):
+            approach_diffs.append((digit, _digit_hamming_at_hud_positions(
+                data, width, height, canvas_left, canvas_top, digit_x_shift,
+                legacy_rows, cjk_rows, _red_digit_hamming,
             )))
         # Digits 1/2 are deliberately excluded here: starting the vertical
         # stream transition that late would spend a foreground cancel in the
@@ -843,13 +907,9 @@ def screenshot_features(path: str | None, meta: dict | None = None) -> dict:
         approach_digit, distance_approach_diff = min(approach_diffs, key=lambda item: item[1])
         if distance_approach_diff > DISTANCE_FINISH_HAMMING_MAX:
             approach_digit = None
-        restart_digit_diff = min(
-            _black_digit_hamming(
-                data, width, height,
-                canvas_left + 78 + digit_x_shift + dx, canvas_top + 384 + dy, DIGIT6_ROWS,
-            )
-            for dx in (-1, 0, 1)
-            for dy in ((-1, 0, 1) if crop_scale is not None else (0,))
+        restart_digit_diff = _digit_hamming_at_hud_positions(
+            data, width, height, canvas_left, canvas_top, digit_x_shift,
+            DIGIT6_ROWS, CJK_DIGIT6_ROWS, _black_digit_hamming,
         )
         player = _player_position(
             data, width, height, canvas_left, canvas_top, canvas_right, min(canvas_bottom, canvas_top + 370),
