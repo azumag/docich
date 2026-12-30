@@ -3,6 +3,9 @@
 
 The confirmation is not a departure or arrival receipt. Its binding survives
 only in the same run/chapter and the same target-selection attempt or sortie.
+A blind approval binds the planned departure so the picker keeps its owner,
+but marks that evidence as ``blind_plan``: actor/source may claim the attempt,
+while the kit must not be read as a measured carry list.
 """
 from __future__ import annotations
 
@@ -60,7 +63,8 @@ def _valid_departure(order, mem):
             or binding.get('step') != order.get('step')
             or not isinstance(order.get('step'), str) or not order['step']
             or type(binding.get('confirm_tick')) is not int or binding['confirm_tick'] < 0
-            or type(mem.get('tick')) is not int or binding['confirm_tick'] > mem['tick']):
+            or type(mem.get('tick')) is not int or binding['confirm_tick'] > mem['tick']
+            or binding.get('evidence', 'panel_read') not in {'panel_read', 'blind_plan'}):
         return False
     actor, source, cards = binding.get('general'), binding.get('source'), binding.get('cards')
     return (isinstance(actor, str)
@@ -73,9 +77,14 @@ def _valid_departure(order, mem):
             and order.get('cards') == cards)
 
 
-def confirm_departure_order(order, mem, general, source, cards):
-    """Called only after this confirmation's named actor/kit/cursor were read."""
-    if not isinstance(cards, (list, tuple)):
+def confirm_departure_order(order, mem, general, source, cards, *, evidence='panel_read'):
+    """Freeze the departure this approval sends.
+
+    ``panel_read`` is the measured confirmation panel. ``blind_plan`` means the
+    panel stayed unreadable and the rows are the planned departure, never a
+    measured kit.
+    """
+    if evidence not in {'panel_read', 'blind_plan'} or not isinstance(cards, (list, tuple)):
         return None
     snapshot = deepcopy(order)
     snapshot.pop('_execution_bound', None)
@@ -93,6 +102,7 @@ def confirm_departure_order(order, mem, general, source, cards):
         'identity': run_identity(mem.get('_run_identity')), 'chapter': mem.get('chapter'),
         'step': order['step'], 'confirm_tick': mem.get('tick'),
         'general': general, 'source': source, 'cards': list(cards),
+        'evidence': evidence,
         'roles': {'rare': rare, 'strong': strong,
                   'override': (_role_cards((_plan_region(mem).get('card_override') or {}).get(order['step'], []), list(cards))
                                if rare is None else [])},
@@ -127,6 +137,17 @@ def bound_fields(order, mem):
     if isinstance(order, dict) and order.get('_execution_bound') is True and _valid_departure(order, mem):
         return order['departure_binding']
     return None
+
+
+def departure_binding_verified(binding):
+    """Whether a binding's rows came from the measured confirmation panel."""
+    return isinstance(binding, dict) and binding.get('evidence', 'panel_read') == 'panel_read'
+
+
+def verified_bound_fields(order, mem):
+    """The measured panel binding, or None for a blind planned departure."""
+    bound = bound_fields(order, mem)
+    return bound if departure_binding_verified(bound) else None
 
 
 def departure_snapshot(order, mem, general, source):

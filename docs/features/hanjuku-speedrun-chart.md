@@ -2877,22 +2877,30 @@ fallback から外していたため、`chosen=[]` のまま承認された。
   敵HPが減った技を実効なしと数えないこと、カメレオンマンが対将0の `とけこむぞー` へ切り替わらないことを確認する。
 - v2520 本番での挙動は未確認。本番で同じ免疫・無効経路が観測されるまでは効果を断定しない。
 
-## v2521: 読めない出撃確認のブラインド承認も出撃bindingへ結ぶ
+## v2522: ブラインド出撃bindingを実測携行と分離し、2回目の不可読確認を解除する
 
 2026-12-30 の本番 `g1990-f847e54a`（第8話 13:28）で、いちじょうだにへのXジャンプが
-`order_changed` で中断した。直接の原因は、出撃確認パネルを読めない通常出撃が
-既定（はい）のブラインド承認へ進んだとき、通常承認が書く `order_context`・
-`departure_binding`・`sortie_attempt.confirmation_tick` を書かずにAを送っていたことにある。
-戦闘割り込みから戻った対象選択は、確認済み出撃の実行者として解決できず、
-後続の出撃指示のピッカーと区別できなかった。
+`order_changed` で中断した。v2521 は、読めない出撃確認へのブラインド承認にも
+`order_context`・`departure_binding`・`sortie_attempt.confirmation_tick` を残し、
+戦闘割り込みから戻った対象選択を確認済み出撃の実行者として解決できるようにした。
+ただし v2521 のbindingは計画札を実測携行と区別せず、ブラインド承認後に確認画面が
+残ったまま2回目の不可読ラウンドへ進むと `order_context` だけを外し、
+`sortie_attempt.confirmation_tick` が残って出撃メニューを閉じさせうる欠陥があった。
 
-- ブラインド承認でも、カード選択画面で実際に選んだ携行予定を `confirm_departure_order`
-  へ渡し、通常承認と同じ `order_context` / `sortie_attempt` を残す。携行一覧そのものは
-  読めていないため、このbindingは「パネルで携行を再確認した」証拠ではなく、
-  その出撃試行が選択した札の所有権を後続ピッカーへ引き継ぐための確認証拠である。
+- ブラインド承認では、その承認時点の携行予定を `confirm_departure_order` へ渡し、
+  将軍・出撃元と出撃試行の所有権だけを後続ピッカーへ引き継ぐ。bindingには
+  `evidence='blind_plan'` を付け、`order_context.observed_metric` には未確認の
+  `cards` を書かない。`verified_bound_fields`・実測ボス携行・開幕携行解決・
+  帰還札監査など「パネルで実測した携行札」を必要とする経路は、`blind_plan`
+  の札一覧を実測扱いしない。`_deploy_cards` は従来どおり出撃時点の凍結予定としては
+  参照できるが、実測携行の証拠にはしない。
 - 通常承認とcorridor承認の既存のbinding内容は変えない。run identity があるのに
   bindingを作れないときは、ブラインド承認でも通常承認と同じく出撃を承認せず保留する。
-- 回帰テストでは、読めない確認パネルへのブラインド承認が、計画札・将軍・出撃元・
-  confirmation tick を持つ `departure_order` を残し、`execution_order` が同じ出撃を
-  解決できることを確認する。
-- v2521 本番で同じ割り込み経路の `castle_jump_failed order_changed` が消えることは未確認。
+- 読めない確認がブラインド承認後も残ったときは、その確認ラウンドの `order_context`
+  を保持して2回目の不可読ラウンドを数え、取り消し時には同じstepの `sortie_attempt`
+  も外す。これにより、失敗したブラインドAが `execution_claimed` だけを残して
+  出撃メニューを120 tick閉じさせることを防ぐ。
+- 回帰テストでは、ブラインド承認のbindingが `blind_plan` とマークされ実測bindingとして
+  解決しないこと、2回目の不可読ラウンドが取消しへ進み `sortie_attempt` を外すこと、
+  戦闘割り込み後に復帰した対象ピッカーが置き換え計画へ乗り換えないことを確認する。
+- v2522 本番で同じ割り込み経路の `castle_jump_failed order_changed` が消えることは未確認。

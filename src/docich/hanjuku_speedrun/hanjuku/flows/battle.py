@@ -35,7 +35,7 @@ from docich.hanjuku_speedrun.hanjuku.strategy.campaign import _castle_label, obs
 from docich.hanjuku_speedrun.hanjuku.strategy import final_boss as final_boss_forms
 from docich.hanjuku_speedrun.hanjuku.strategy.kit import _is_boss_order
 from docich.hanjuku_speedrun.hanjuku.strategy.bargains import held, note_cards_returned
-from docich.hanjuku_speedrun.hanjuku.strategy.execution import bound_fields
+from docich.hanjuku_speedrun.hanjuku.strategy.execution import departure_binding_verified, verified_bound_fields
 from docich.hanjuku_speedrun.hanjuku.strategy.orders import LONG_MARCH_TICKS, SITE_LATE_ENTRY_TICKS, _bind_sortie, clear_sortie_launch_priority, drop_retired_step_context, _garrison_move, _match_sortie, _match_sortie_record, _order_for_step, _tactics
 
 
@@ -1388,7 +1388,7 @@ def _resolve_opening_kit(mem, cur):
     step = cur.get('step')
     ledger_step = step
     order = _order_for_step(mem, step)
-    bound = bound_fields(order, mem)
+    bound = verified_bound_fields(order, mem)
     if not bound or bound['general'] != cur.get('ally'):
         # A chapter-9 cursor-picked sortie names nobody in the plan ("—"), and
         # its departure binding can be absent/unread even though the launch
@@ -1398,6 +1398,8 @@ def _resolve_opening_kit(mem, cur):
         # never used cards or eggs).
         snapshot = order if isinstance(order, dict) else {}
         if (snapshot.get('corridor') is True and snapshot.get('general') == cur.get('ally')
+                and (not isinstance(snapshot.get('departure_binding'), dict)
+                     or departure_binding_verified(snapshot.get('departure_binding')))
                 and isinstance(snapshot.get('cards'), list) and snapshot['cards']):
             # The launched snapshot carries the measured actor and carried kit.
             bound = {'general': snapshot['general'], 'cards': list(snapshot['cards'])}
@@ -1425,7 +1427,9 @@ def _resolve_opening_kit(mem, cur):
                 ally = cur.get('ally')
                 snapshot_step, chosen = _launched_carried_snapshot(mem, ally)
                 if (isinstance(chosen, dict) and isinstance(chosen.get('cards'), list)
-                        and chosen['cards']):
+                        and chosen['cards']
+                        and (not isinstance(chosen.get('departure_binding'), dict)
+                             or departure_binding_verified(chosen.get('departure_binding')))):
                     ledger_step = snapshot_step or ledger_step
                     bound = {'general': ally, 'cards': list(chosen['cards'])}
     if not bound:
@@ -1589,7 +1593,7 @@ def _planned_battle_cards(mem, cur, enemy):
                and not (t.get('boss_only')
                         and not _boss_tactics_allowed(mem, cur))]
     planned += list((_plan_region(mem).get('card_override') or {}).get(cur.get('step')) or ())
-    bound = bound_fields(_order_for_step(mem, cur.get('step')), mem)
+    bound = verified_bound_fields(_order_for_step(mem, cur.get('step')), mem)
     if (isinstance(bound, dict) and isinstance(bound.get('cards'), list)
             and bound.get('general') in (None, cur.get('ally'))):
         planned = [card for card in planned if card in bound['cards']]
@@ -3885,7 +3889,7 @@ def _sortie_return_binding(mem, cur, step):
     if not isinstance(binding, dict):
         snapshot = (_world(mem).get('launched_orders') or {}).get(step)
         binding = snapshot.get('departure_binding') if isinstance(snapshot, dict) else None
-    if not isinstance(binding, dict):
+    if not isinstance(binding, dict) or not departure_binding_verified(binding):
         return None
     confirm = sortie.get('confirmation_tick')
     if (binding.get('step') != step or binding.get('general') != cur.get('ally')

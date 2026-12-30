@@ -39,6 +39,7 @@ from docich.corner_issue_setting import issue_title_for, runtime_issues_enabled
 from docich.hanjuku_speedrun.hanjuku.state import egg_memory
 from docich.hanjuku_speedrun.hanjuku.state.regions import flow as _flow, owned_value
 from docich.hanjuku_speedrun.hanjuku.state.recall_phases import recall_owner_state
+from docich.hanjuku_speedrun.hanjuku.strategy.execution import departure_binding_verified
 import os
 from pathlib import Path
 import re
@@ -2232,7 +2233,7 @@ def _boss_entry_confirmed_cards(mem, general, step):
     for snapshot in snapshots:
         binding = snapshot.get('departure_binding')
         binding = binding if isinstance(binding, dict) else {}
-        if binding.get('general') != general:
+        if binding.get('general') != general or not departure_binding_verified(binding):
             continue
         remaining = [card for card in (binding.get('cards') or [])
                      if isinstance(card, str) and card]
@@ -4482,7 +4483,7 @@ def _sortie_carried_cards(mem, step, record, records=None):
     binding = snapshot.get('departure_binding')
     binding = binding if isinstance(binding, dict) else {}
     binding_has_receipt = any(key in binding and binding[key] is not None for key in keys)
-    if binding_has_receipt:
+    if binding_has_receipt and departure_binding_verified(binding):
         add_receipt(binding)
         # Without a measured binding, snapshot.cards may just copy the plan.
         add_receipt(snapshot)
@@ -6223,6 +6224,7 @@ def _card_miss_confidence(card, battle):
     if not (carried_row and carried_row.get('provenance')):
         missing.append('carried_card_provenance')
     elif not any(source not in ('planned_cards', 'order_plan')
+                 and 'blind_plan' not in source
                  for source in carried_row.get('provenance')):
         missing.append('carried_card_actual_provenance')
     gate = battle.get('damage_gate') if isinstance(battle.get('damage_gate'), dict) else {}

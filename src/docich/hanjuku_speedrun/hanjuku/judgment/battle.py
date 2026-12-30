@@ -293,7 +293,7 @@ def _measured_boss_kit(mem, general, castle=None):
     """
     if not isinstance(mem, dict) or not isinstance(general, str) or not general:
         return None, None
-    from docich.hanjuku_speedrun.hanjuku.strategy.execution import _valid_departure
+    from docich.hanjuku_speedrun.hanjuku.strategy.execution import _valid_departure, departure_binding_verified
     now = mem.get('tick') if type(mem.get('tick')) is int else None
     launched = _world(mem).get('launched_orders')
     if isinstance(launched, dict) and launched:
@@ -311,6 +311,8 @@ def _measured_boss_kit(mem, general, castle=None):
             if binding is not None:
                 if not _valid_departure(snap, mem):
                     continue  # fail-closed: バインド付き候補は検証を通るものだけ
+                if not departure_binding_verified(binding):
+                    continue  # a blind approval is ownership evidence, not a measured kit
                 if isinstance(binding, dict) and type(binding.get('confirm_tick')) is int:
                     tick = binding['confirm_tick']
             if tick is None:
@@ -628,12 +630,15 @@ def _carried_card_provenance(mem, cur):
         add(order.get('cards'), 'order_plan')
         binding = order.get('departure_binding')
         if isinstance(binding, dict):
-            add(binding.get('cards'), 'departure_binding')
+            from docich.hanjuku_speedrun.hanjuku.strategy.execution import departure_binding_verified
+            measured = departure_binding_verified(binding)
+            add(binding.get('cards'), 'departure_binding' if measured else 'departure_blind_plan')
             roles = binding.get('roles') if isinstance(binding.get('roles'), dict) else {}
-            add(roles.get('rare'), 'departure_role:rare')
+            role_suffix = '' if measured else ':blind_plan'
+            add(roles.get('rare'), 'departure_role:rare' + role_suffix)
             strong = roles.get('strong')
-            add(strong_card_kit_cards(strong), 'departure_role:strong')
-            add(roles.get('override'), 'departure_role:override')
+            add(strong_card_kit_cards(strong), 'departure_role:strong' + role_suffix)
+            add(roles.get('override'), 'departure_role:override' + role_suffix)
     sortie = _sorties(mem).get(step) if step else None
     if isinstance(sortie, dict):
         add(sortie.get('cards'), 'sortie_record')
@@ -1073,10 +1078,10 @@ def _strong_cards_carried(mem, cur):
     この出撃で消費済みのコピーを差し引いてから戦術にする。
     """
     step = cur.get('step')
-    from docich.hanjuku_speedrun.hanjuku.strategy.execution import bound_fields, execution_claimed
+    from docich.hanjuku_speedrun.hanjuku.strategy.execution import execution_claimed, verified_bound_fields
     from docich.hanjuku_speedrun.hanjuku.strategy.orders import _order_for_step
     order = _order_for_step(mem, step)
-    bound = bound_fields(order, mem)
+    bound = verified_bound_fields(order, mem)
     if bound is not None:
         if cur.get('ally') != bound['general']:
             return []
@@ -2222,8 +2227,14 @@ def _egg_threat(triggers):
 
 def _carried_kit(mem, cur):
     """この戦闘で実際に携行している切り札。出撃注文が特定できない戦闘は None。"""
+    from docich.hanjuku_speedrun.hanjuku.strategy.execution import bound_fields, departure_binding_verified
     order = _order_for_step(mem, cur.get('step'))
-    return None if order is None else _deploy_cards(order, mem)
+    if order is None:
+        return None
+    bound = bound_fields(order, mem)
+    if bound is not None and not departure_binding_verified(bound):
+        return None
+    return _deploy_cards(order, mem)
 
 
 # #4456: a defense battle has no sortie order, so its kit is unknown until the
@@ -2277,9 +2288,9 @@ def _confirmed_carried_kit(mem, cur):
     が差し引くため、返る一覧は「確定携行 − 確定使用」の差分だけを残す。
     バインドが読めない・出撃が未確定の戦闘は、実メニューで確認するため None。
     """
-    from docich.hanjuku_speedrun.hanjuku.strategy.execution import bound_fields
+    from docich.hanjuku_speedrun.hanjuku.strategy.execution import verified_bound_fields
     order = _order_for_step(mem, cur.get('step'))
-    if order is None or bound_fields(order, mem) is None:
+    if order is None or verified_bound_fields(order, mem) is None:
         return None
     return _deploy_cards(order, mem)
 
