@@ -1619,13 +1619,18 @@ def decide(obs: dict, *, state_path: Path | None = None) -> tuple[list[dict], di
             # the moving-toilet cancel.  Once digit 3 (or the bounded corrupt-
             # digit fallback) closes the crossing window, it therefore stays
             # closed until the per-attempt state is cleared.
-            if digit4_seen:
-                position_locked = (
-                    approach_digit == 3
-                    or digit4_missing >= STAGE2_PRECLIMB_DIGIT4_MISSING_LOCK_TICKS
-                )
-            else:
-                position_locked = approach_digit != 4
+            # Digit 5 (and a transient missing probe) is still before the
+            # dangerous 4xx window, not evidence that it has already ended.
+            # Locking merely because the first sampled digit was not 4 disables
+            # the entire enemy-crossing behaviour in the common case where the
+            # two-tick preclimb latch starts at 5xx or during sprite overlap.
+            # Only the smaller digit 3 is a monotonic cutoff before digit 4 has
+            # been seen; the sustained-miss fallback remains bounded to the
+            # case where digit 4 was recognized at least once.
+            position_locked = (
+                approach_digit == 3
+                or (digit4_seen and digit4_missing >= STAGE2_PRECLIMB_DIGIT4_MISSING_LOCK_TICKS)
+            )
             if position_locked:
                 state["stage2_preclimb_position_locked"] = True
         preclimb_position_locked = preclimb and position_locked
