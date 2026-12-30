@@ -2991,7 +2991,8 @@ confirmation panelのスロット順とcontextへ記録されるsorted multiset�
   `blind_plan` など未検証なら常に fail-closed とする。`execution_order` は
   contextと `launched_orders` の両方でstep一致を要求し、launch snapshot は
   明示的な `departure_order: None` や非dict contextからuntagged snapshotへ
-  fall throughしない。
+  fall throughしない。map側のconfirmation参照も非dict contextを空証拠として扱い、
+  例外で止めない。
 - `_measured_boss_kit` の sortie fallback は、confirmation panelのスロット順と
   sorted multisetの差を corruption とみなさず、札の一致を順序正規化したmultisetで
   比べる。複数のevidence札一覧同士やbindingとmultisetが食い違う行、stepや

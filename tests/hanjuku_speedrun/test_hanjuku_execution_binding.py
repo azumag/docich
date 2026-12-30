@@ -302,6 +302,13 @@ def test_a_foreign_step_launched_order_is_not_the_sortie_execution():
     assert execution_cards_unverified(mem, '1-A3')
 
 
+def test_a_corrupt_confirmation_context_does_not_crash_the_interrupted_transition():
+    mem = memory(); confirm(mem)
+    _plan_region(mem)['order_context']['1-A3'] = 'corrupt'
+    p.observe_sortie_transition(Screen([], None, '', kind='defense_started'), mem, 'map_target')
+    assert '1-A3' not in _world(mem).get('launched_orders', {})
+
+
 def test_a_bound_boss_sortie_fallback_rejects_corrupt_or_blind_binding():
     mem = memory()
     order = {'step': '1-B1', 'general': 'ゼウス', 'source': 'カストーラ',
