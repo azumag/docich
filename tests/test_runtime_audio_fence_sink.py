@@ -225,13 +225,20 @@ class HanjukuAudioFenceTests(unittest.TestCase):
                                 cwd=self.root)
         try:
             deadline = time.monotonic() + 3
-            while not (self.root / 'owned_pid').exists() and time.monotonic() < deadline:
-                time.sleep(.02)
-            self.assertTrue((self.root / 'owned_pid').exists())
+            # Path.write_text is not atomic: wait for content, not just creation.
+            pid_text = ''
+            while not pid_text and time.monotonic() < deadline:
+                try:
+                    pid_text = (self.root / 'owned_pid').read_text().strip()
+                except FileNotFoundError:
+                    pass
+                if not pid_text:
+                    time.sleep(.02)
+            self.assertTrue(pid_text)
             proc.terminate()
             self.assertEqual(proc.wait(timeout=2), 75)
             with self.assertRaises(ProcessLookupError):
-                os.kill(int((self.root / 'owned_pid').read_text()), 0)
+                os.kill(int(pid_text), 0)
         finally:
             if proc.poll() is None:
                 proc.kill()
