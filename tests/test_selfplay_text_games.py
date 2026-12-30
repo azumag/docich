@@ -1,4 +1,5 @@
 """Self-contained auto-play text games and their shared match-loop wrapper."""
+import itertools
 import json
 import os
 from pathlib import Path
@@ -9,7 +10,14 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "games" / "text-games"))
-from minesweeper import certain_move_from_constraints  # noqa: E402
+from minesweeper import (  # noqa: E402
+    MINES,
+    SIZE,
+    Board,
+    _enumerate_component,
+    certain_move_from_constraints,
+    exact_probabilities,
+)
 
 GAMES = ("twenty48", "minesweeper", "sokoban", "connect4")
 SCRIPTS = {}
@@ -30,6 +38,76 @@ def test_minesweeper_subset_inference_flags_full_difference_extra_cell():
         (frozenset({(0, 0), (0, 1), (0, 2)}), 2),
     ]
     assert certain_move_from_constraints(constraints) == ("flag", (0, 2))
+
+
+def test_minesweeper_component_enumeration_groups_counts_by_total_mines():
+    cells = [(0, 0), (0, 1), (0, 2)]
+    constraints = [
+        (frozenset({(0, 0), (0, 1)}), 1),
+        (frozenset({(0, 1), (0, 2)}), 1),
+    ]
+    result = _enumerate_component(cells, constraints)
+    assert result is not None
+    totals, per_variable = result
+    # Solutions are [mine, safe, mine] (2 total) and
+    # [safe, mine, safe] (1 total).  Grouping by total preserves the weights
+    # needed for unconstrained background cells.
+    assert totals == (0, 1, 1, 0)
+    assert per_variable[0] == (0, 0, 1, 0)
+    assert per_variable[1] == (0, 1, 0, 0)
+    assert per_variable[2] == (0, 0, 1, 0)
+
+
+def _hidden_minesweeper_board(constraints):
+    hidden = {(0, col) for col in range(9)} | {(1, col) for col in range(3)}
+    board = Board(0)
+    board.revealed = {
+        (row, col)
+        for row in range(SIZE)
+        for col in range(SIZE)
+    } - hidden
+    board.flagged = set()
+    board.hit = False
+    board.constraints = lambda: constraints
+    return board, hidden
+
+
+def test_minesweeper_exact_probabilities_match_bruteforce_with_background_weights():
+    constraints = [
+        (frozenset({(0, 0), (0, 1)}), 1),
+        (frozenset({(0, 1), (0, 2)}), 1),
+        (frozenset({(0, 4), (0, 5), (0, 6)}), 2),
+    ]
+    board, hidden = _hidden_minesweeper_board(constraints)
+    probabilities = exact_probabilities(board)
+    assert probabilities is not None
+    counts = {cell: 0 for cell in hidden}
+    total = 0
+    for mine_cells in itertools.combinations(sorted(hidden), MINES):
+        mine_set = set(mine_cells)
+        if all(
+            sum(cell in mine_set for cell in cells) == needed
+            for cells, needed in constraints
+        ):
+            total += 1
+            for cell in mine_set:
+                counts[cell] += 1
+    assert total > 0
+    for cell in hidden:
+        assert probabilities[cell] == pytest.approx(counts[cell] / total)
+
+
+def test_minesweeper_exact_probability_rejects_inconsistent_constraints():
+    cell = (0, 0)
+    constraints = [(frozenset({cell}), 1), (frozenset({cell}), 0)]
+    board, _hidden = _hidden_minesweeper_board(constraints)
+    assert exact_probabilities(board) is None
+
+
+def test_minesweeper_component_enumeration_is_bounded():
+    cells = [(0, col) for col in range(8)]
+    constraints = [(frozenset(cells), 4)]
+    assert _enumerate_component(cells, constraints, node_limit=1) is None
 
 
 @pytest.mark.parametrize("game", GAMES)
