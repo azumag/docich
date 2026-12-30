@@ -369,6 +369,10 @@ def test_generals_walk_to_the_gates_while_the_last_castles_fall():
     spare = {'しらかわ': ['シェーブル', 'クレソン'], 'おだわら': ['ヘルメス']}
     assert ('しらかわ', 'おだわら') in moves(8, [c for c in held if c not in ('いちじょうだに', 'ながはま')], spare)
     assert not moves(8, [c for c in held if c not in ('いちじょうだに', 'ながはま', 'しまばら')], spare)
+    held = [c for c in chart.castles(9) if not chart.is_boss_castle(c) and c != chart.home_castle(9)]
+    spare = {'ナッテ': ['タピオカ', 'マーマレード', 'アンディーブ', 'シェーブル'], 'シマウ': []}
+    assert ('ナッテ', 'シマウ') in moves(9, [c for c in held if c not in ('イソ', 'イデ！')], spare)
+    assert not moves(9, [c for c in held if c not in ('カラ', 'イソ', 'イデ！')], spare)
     # Chapter 6 marches straight on its boss, so nobody walks ahead.
     held = [c for c in chart.castles(6) if not chart.is_boss_castle(c) and c != 'アルマムーン']
     assert not moves(6, [c for c in held if c not in ('トウトウ', 'アブダレ')],

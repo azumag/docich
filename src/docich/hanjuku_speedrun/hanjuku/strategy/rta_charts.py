@@ -675,7 +675,7 @@ BOSS_GATES = {
 }
 
 # The walk to the gates starts while the last castles fall.
-STAGE_LEFT = {8: 2}
+STAGE_LEFT = {8: 2, 9: 2}
 
 def _with_gates(number, gates, relays):
     rows = [{**rule, 'set': {**rule['set'], 'boss_gates': gates}} if rule['id'] == f'{number}-boss' else rule
