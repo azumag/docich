@@ -44,7 +44,18 @@ def test_chapter_4_uses_the_measured_season_king_rate():
     far = world.march_arrival_limit(
         {'chapter': 4}, {'source': 'ビクトリア', 'target': '四季王城(北東)'})
     assert near == world.BOSS_ARRIVAL_LIMIT
-    assert 959 < far < world.MARCH_ARRIVAL_CAP
+    # 837.3 cells * 2.1 = 1758 observations. Pin the scaled value itself;
+    # merely checking "above 959" would still pass if the rate drifted close
+    # to the chapter-6/default 3.2 and hit the 2400-observation cap.
+    assert far == 1758
+
+
+def test_the_chapter_4_rate_also_covers_ordinary_castle_marches():
+    """The measured rate is chapter-wide, not only for season-king targets."""
+    ordinary = world.march_arrival_limit(
+        {'chapter': 4}, {'source': 'マラコビア', 'target': 'ビクトリア'})
+    # 688 cells * 2.1 = 1445 observations, above the 800-tick floor.
+    assert ordinary == 1445
 
 
 def test_the_chapter_4_battle_interrupted_measurement_fits_the_rate():
