@@ -204,6 +204,30 @@ def test_run_bot_matches_finishes_a_ninvaders_match_when_the_title_returns(tmp_p
     assert keys.count(["-t", keys[0][1], "Space"]) == 2
 
 
+def test_monotonic_score_reset_finishes_the_prior_match_without_retry_input(tmp_path, monkeypatch):
+    frames = [
+        ninvaders_play(100),
+        ninvaders_play(200),
+        ninvaders_play(0),     # an in-flight key already restarted the match
+        ninvaders_play(50),
+        NINVADERS_TITLE,
+    ]
+    env, bot = _fake_tmux_env(tmp_path, frames)
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    kwargs = {**bot_eval._bot_presets()["ninvaders"]["run_kwargs"], "boot_sleep_s": 0,
+              "interval_s": 0, "max_turns": 30}
+    summary = bot_eval.run_bot_matches(
+        label="ninvaders", binary=["true"], bot_cmd=[sys.executable, str(bot)],
+        cwd=str(ROOT), cols=80, rows=24, matches=2, **kwargs,
+    )
+    assert [(m["score"], m["maxed"]) for m in summary["matches"]] == [(200, False), (50, False)]
+    keys = [json.loads(line) for line in (tmp_path / "keys").read_text().splitlines()]
+    # Only the initial start key is sent.  The reset means the second match is
+    # already live, so the usual retry key must not become an extra in-match input.
+    assert keys.count(["-t", keys[0][1], "Space"]) == 1
+
+
 @pytest.mark.parametrize("game_over_res", [["Game Over"]])
 def test_old_game_over_pattern_would_run_to_the_cap(tmp_path, monkeypatch, game_over_res):
     # Documents the failure this fixes: with "Game Over" the same frames never end

@@ -110,6 +110,7 @@ def run_bot_matches(
     bot_timeout_s: float = 10.0,
     env: dict | None = None,
     color_meta_key: str | None = None,
+    score_reset_ends_match: bool = False,
 ) -> dict:
     """Play ``matches`` matches with a command brain; report scores."""
     over = [re.compile(p) for p in game_over_res]
@@ -168,6 +169,7 @@ def run_bot_matches(
             turns = 0
             score = None
             last_score = None
+            reset_detected = False
             while turns < max_turns:
                 time.sleep(interval_s)
                 text, obs_meta = capture()
@@ -178,6 +180,16 @@ def run_bot_matches(
                     break
                 seen = parse_score(text)
                 if seen is not None:
+                    if score_reset_ends_match and last_score is not None and seen < last_score:
+                        # Some games accept any in-flight gameplay key on their end
+                        # screen and immediately begin the next match.  The poller
+                        # can then miss the end screen entirely.  Their match score
+                        # is monotonic, so a drop is the first observable proof that
+                        # the previous match ended; preserve its high-water mark
+                        # instead of attributing the new match's smaller score to it.
+                        score = last_score
+                        reset_detected = True
+                        break
                     last_score = seen
                 obs = {"game": label, "text": text}
                 if obs_meta:
@@ -197,6 +209,11 @@ def run_bot_matches(
             results.append({"score": score, "turns": turns, "maxed": turns >= max_turns})
             if _ >= matches - 1:
                 break
+            if reset_detected:
+                # The drop was observed only because the next match had already
+                # begun.  Sending the retry key now would inject an extra input
+                # into that live match rather than performing a transition.
+                continue
             for key in retry_keys or []:
                 send_key(key)
                 time.sleep(max(interval_s * 2, 0.5))
@@ -320,6 +337,10 @@ def _bot_presets() -> dict:
                 # different game from the one that is broadcast.
                 "interval_s": 0.2,
                 "max_turns": 1500,
+                # Space is both fire and the title-screen start key, so a key
+                # already in flight can skip the title and reset Score before
+                # the evaluator observes it.
+                "score_reset_ends_match": True,
             },
         },
         "bastet": {
@@ -366,6 +387,11 @@ def _bot_presets() -> dict:
                 "score_res": [r"Score:\s*([0-9]+)"],
                 "interval_s": 0.15,
                 "max_turns": 1800,
+                # pacman4console restarts on almost any key after Game Over.
+                # The movement brain can therefore skip the end dialog before
+                # the evaluator polls it, making the new match's reset Score
+                # the only visible end marker.
+                "score_reset_ends_match": True,
             },
         },
     }
