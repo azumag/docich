@@ -3019,3 +3019,23 @@ confirmation panelのスロット順とcontextへ記録されるsorted multiset�
   multiset不一致の行を捨てること、foreign stepのlaunched snapshotや本人でない
   bindingをmeasured kitにしないこと、corrupt contextがdeparture snapshotを書かない
   ことを確認する。v2526本番での効果は未確認。
+
+## v2528: 決着HP済みのstale戦闘を勝敗なしで閉じず battle_end へ渡す
+
+g1990 第9話（2026-12-30 17:32 JST）では、エストラゴン対せいめいたい戦で
+敵HP 0まで観測できたあと、召喚獣・クリア演出の文体画面が80観測まで続き、
+戦闘記録は `battle_stale_text_expired` で勝敗なしのまま閉じられた。章遷移から
+実効上の撃破は分かるが、`battle_result` がないため札・卵・撃破の監査証拠が
+欠ける。
+
+- `close_stale_text_battle` は、最後に観測したHPがどちらか0の決着済み戦闘を
+  勝敗なしで閉じず、診断 `battle_stale_text_finished` を残して `battle_end`
+  の通常の決着処理へ渡す。これにより win/loss、ボス撃破、城 capture、
+  札/卵の戦闘終了処理を一つの経路にそろえる。
+- 文体/unknownが80観測続いたこと自体が battle panel から離れている実測なので、
+  `battle_end` が使う `away` の下限を2へ揃えてから渡す。決着HPがない戦闘は
+  従来どおり `battle_stale_text_expired` で勝敗なしに閉じる。
+- 回帰テストでは、敵HP 0まで観測済みのstale戦闘で
+  `battle_stale_text_finished` が `battle_result` より先に記録され、結果が
+  winとして閉じ、`battle_stale_text_expired` が出ないことを確認する。
+  v2528本番での効果は未確認。

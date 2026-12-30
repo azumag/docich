@@ -95,3 +95,32 @@ def test_boss_entry_seed_closes_via_seed_path():
     mem['battle']['text_stale_n'] = BATTLE_TEXT_STALE_MAX
     assert close_stale_text_battle(mem, 'unknown') is True
     assert 'battle' not in mem
+
+
+def test_finished_hp_record_settles_win_through_battle_end():
+    mem = _mem_with_battle(summon_scene=True, ally_hp=66, enemy_hp=0)
+    mem['battle']['text_stale_n'] = BATTLE_TEXT_STALE_MAX
+    assert close_stale_text_battle(mem, 'text') is True
+    assert 'battle' not in mem
+    records = mem.get('_records') or []
+    names = [r.get('decision') for r in records]
+    assert 'battle_stale_text_finished' in names
+    assert 'battle_result' in names
+    assert 'battle_stale_text_expired' not in names
+    result = [r for r in records if r.get('decision') == 'battle_result'][-1]
+    assert result.get('outcome') == 'win'
+    assert (result.get('observed_metric') or {}).get('enemy_hp') == 0
+    assert mem.get('plan', {}).get('attack') is None
+
+
+def test_finished_hp_diagnostic_precedes_battle_result():
+    mem = _mem_with_battle(summon_scene=True, ally_hp=66, enemy_hp=0)
+    mem['battle']['text_stale_n'] = BATTLE_TEXT_STALE_MAX
+    assert close_stale_text_battle(mem, 'text') is True
+    names = [r.get('decision') for r in (mem.get('_records') or [])]
+    assert names.index('battle_stale_text_finished') < names.index('battle_result')
+    finished = [r for r in (mem.get('_records') or [])
+                if r.get('decision') == 'battle_stale_text_finished'][-1]
+    metric = finished.get('observed_metric') or {}
+    assert metric.get('text_stale_observations') == BATTLE_TEXT_STALE_MAX
+    assert metric.get('summon_scene') is True
