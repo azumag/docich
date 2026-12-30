@@ -60,6 +60,10 @@ def _clean_model_output(text: str) -> str:
         value = _re.sub(rf"<{tag}\b[^>]*>.*?</{tag}\s*>", "", value, flags=_re.I | _re.S)
         value = _re.sub(rf"<{tag}\b[^>]*>.*\Z", "", value, flags=_re.I | _re.S)
     value = _re.sub(r"</?(?:final|assistant_response)\b[^>]*>", "", value, flags=_re.I)
+    # beam-contributor sometimes appends its chat-template markup, and even its
+    # reasoning, after the finished reply. Nothing from there on is content.
+    value = _re.sub(r"(?:</?rfl:|<\|(?:start|channel|message|end|return)\|>).*\Z", "", value,
+                    flags=_re.I | _re.S)
     return value.strip()
 
 
@@ -299,6 +303,8 @@ def _opencode(spec: AgentSpec, request: DispatchRequest, timeout: float, env: di
     if spec.provider in {"opencode", "opencode-go", "vercel", "amd", "openrouter"}:
         role = "soren-research" if "RESEARCH" in request.label.upper() or "PREPASS" in request.label.upper() else "soren-lite"
         base_command += ["--agent", role]
+    if spec.model == "beam-contributor":
+        base_command += ["--variant", "low"]
     base_command += ["--model", _opencode_model(spec), request.prompt]
     if spec.provider == "amd":
         env = _amd_env(env)
@@ -371,7 +377,8 @@ def _direct_chat(spec: AgentSpec, request: DispatchRequest, timeout: float,
         # Lane generation uses the "generation" ceilings, not the Discord chat ones.
         # JSON-output corners that must not spend the ceiling on reasoning opt in;
         # other lanes keep their models' defaults.
-        extra = {"low_reasoning": True} if request.label in _LOW_REASONING_LABELS else {}
+        extra = ({"low_reasoning": True}
+                 if request.label in _LOW_REASONING_LABELS or spec.model == "beam-contributor" else {})
         output = _direct_http.complete_chat_once(
             settings, [{"role": "user", "content": content}],
             min(float(timeout), _direct_http.GENERATION_LIMITS.max_timeout_sec), raw_reply=True,
