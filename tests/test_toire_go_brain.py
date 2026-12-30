@@ -437,6 +437,100 @@ def test_stage2_avoidance_target_waits_until_enemy_is_close():
     assert module.stage2_avoidance_target(probes, 10.0) is None
 
 
+def stage2_approach_features(module, approach_diff):
+    return {
+        "stage2_cyan": module.STAGE2_CYAN_MIN,
+        "red_hud": module.RED_HUD_MIN,
+        "stage1_toilet": 0,
+        "stage2_toilet": 0,
+        "stage2_toilet_x": None,
+        "stage2_man_x": 100.0,
+        "stage2_man_y": 140.0,
+        "stage2_car_x": None,
+        "stage2_car_y": None,
+        "distance_finish_diff": 999,
+        "distance_approach_diff": approach_diff,
+        "restart_digit_diff": 999,
+        "player_x": 100.0,
+        "player_y": 149.0,
+    }
+
+
+def test_stage2_preclimb_requires_two_digit_hits_then_latches_up(tmp_path, monkeypatch):
+    module = load_brain_module()
+    reading = {"diff": 0}
+    monkeypatch.setattr(
+        module,
+        "screenshot_features",
+        lambda *_args: stage2_approach_features(module, reading["diff"]),
+    )
+    state_path = tmp_path / "state.json"
+    actions, state = module.decide({"ts": 1000.0, "screenshot": "unused.png"}, state_path=state_path)
+    assert state.get("stage2_preclimb") is not True
+    assert any(action.get("keys") == list(module.DOWN_KEYS) for action in actions)
+    assert not any(action.get("keys") == list(module.UP_KEYS) for action in actions)
+
+    actions, state = module.decide({"ts": 1000.3, "screenshot": "unused.png"}, state_path=state_path)
+    assert state["stage2_preclimb"] is True
+    assert actions[0]["type"] == "key" and actions[0]["keys"] == ["Return"]
+    assert any(action.get("keys") == list(module.UP_KEYS) for action in actions)
+    assert not any(action.get("keys") == list(module.DOWN_KEYS) for action in actions)
+    # Pre-climb must not keep crossing enemies toward the right edge.  Doing so
+    # makes the moving toilet arrive before the vertical band is ready.
+    assert any(action.get("keys") == list(module.LEFT_KEYS) for action in actions)
+    assert not any(action.get("keys") == list(module.RIGHT_KEYS) for action in actions)
+
+    reading["diff"] = 999
+    actions, state = module.decide({"ts": 1000.6, "screenshot": "unused.png"}, state_path=state_path)
+    assert state["stage2_preclimb"] is True
+    assert actions[0]["type"] == "tap_seq"
+    assert any(action.get("keys") == list(module.UP_KEYS) for action in actions)
+    assert not any(action.get("keys") == list(module.DOWN_KEYS) for action in actions)
+
+
+def test_stage2_single_approach_digit_flash_does_not_switch_vertical_stream(tmp_path, monkeypatch):
+    module = load_brain_module()
+    reading = {"diff": 0}
+    monkeypatch.setattr(
+        module,
+        "screenshot_features",
+        lambda *_args: stage2_approach_features(module, reading["diff"]),
+    )
+    state_path = tmp_path / "state.json"
+    module.decide({"ts": 1000.0, "screenshot": "unused.png"}, state_path=state_path)
+    reading["diff"] = 999
+    actions, state = module.decide({"ts": 1000.3, "screenshot": "unused.png"}, state_path=state_path)
+    assert state.get("stage2_preclimb") is not True
+    assert any(action.get("keys") == list(module.DOWN_KEYS) for action in actions)
+    assert not any(action.get("keys") == list(module.UP_KEYS) for action in actions)
+
+
+def test_red_approach_digit_bitmaps_are_separated_from_finish_digits(tmp_path):
+    pytest.importorskip("PIL.Image")
+    from PIL import Image
+
+    module = load_brain_module()
+    rows_by_digit = (module.DIGIT5_ROWS, module.DIGIT4_ROWS, module.DIGIT3_ROWS)
+    # 5/4/3 need not be distinguished from one another: all three mean the
+    # same finish-approach control state.  They must only stay separable from
+    # the later 2/1 digits, which belong to the exact moving-toilet latch.
+    for rows in rows_by_digit:
+        for finish_rows in (module.DIGIT2_ROWS, module.DIGIT1_ROWS):
+            diff = sum(
+                bin(left ^ right).count("1")
+                for left, right in zip(rows, finish_rows)
+            )
+            assert diff > module.DISTANCE_FINISH_HAMMING_MAX
+    for rows in rows_by_digit:
+        shot = tmp_path / f"digit-{len(list(tmp_path.iterdir()))}.png"
+        Image.new("RGB", (1280, 720), (0, 0, 0)).save(shot)
+        draw_digit_rows(shot, 238, 504, rows, (255, 0, 0))
+        probes = module.screenshot_features(str(shot), {
+            "browser_window": {"x": 0, "y": 90, "width": 960, "height": 440},
+        })
+        assert probes["distance_approach_diff"] <= module.DISTANCE_FINISH_HAMMING_MAX
+
+
 def stage2_finish_features(module, toilet_x):
     return {
         "stage2_cyan": module.STAGE2_CYAN_MIN,
@@ -445,6 +539,7 @@ def stage2_finish_features(module, toilet_x):
         "stage2_toilet": module.STAGE2_TOILET_MIN,
         "stage2_toilet_x": toilet_x,
         "distance_finish_diff": 0,
+        "distance_approach_diff": 999,
         "restart_digit_diff": 999,
         "player_x": 10.0,
         "player_y": 100.0,
@@ -474,6 +569,35 @@ def test_stage2_finish_waits_for_close_toilet_before_cancel(tmp_path, monkeypatc
     assert not any("space" in action.get("keys", []) for action in actions)
     actions, state = module.decide({"ts": 1000.6, "screenshot": "unused.png"}, state_path=state_path)
     assert any(action.get("keys") == ["Shift_L"] for action in actions)
+
+
+def test_stage2_preclimb_preserves_close_toilet_cancel_contract(tmp_path, monkeypatch):
+    module = load_brain_module()
+    reading = {"approach_diff": 0, "finish_diff": 999, "toilet_x": None}
+
+    def features():
+        value = stage2_finish_features(module, reading["toilet_x"])
+        value["distance_finish_diff"] = reading["finish_diff"]
+        value["distance_approach_diff"] = reading["approach_diff"]
+        return value
+
+    monkeypatch.setattr(module, "screenshot_features", lambda *_args: features())
+    state_path = tmp_path / "state.json"
+    module.decide({"ts": 1000.0, "screenshot": "unused.png"}, state_path=state_path)
+    module.decide({"ts": 1000.3, "screenshot": "unused.png"}, state_path=state_path)
+
+    reading.update({"approach_diff": 999, "finish_diff": 0, "toilet_x": 260.0})
+    actions, state = module.decide({"ts": 1000.6, "screenshot": "unused.png"}, state_path=state_path)
+    assert state["stage2_finish"] is True
+    assert any("space" in action.get("keys", []) for action in actions)
+    assert any(action.get("keys") == list(module.UP_KEYS) for action in actions)
+    assert not any(action.get("keys") == list(module.DOWN_KEYS) for action in actions)
+
+    reading["toilet_x"] = module.STAGE2_TOILET_CANCEL_X
+    actions, state = module.decide({"ts": 1000.9, "screenshot": "unused.png"}, state_path=state_path)
+    assert state["stage2_cancel_sent"] is True
+    assert any(action.get("keys") == list(module.UP_KEYS) for action in actions)
+    assert not any("space" in action.get("keys", []) for action in actions)
 
 
 def test_stage2_finish_probe_loss_has_bounded_fallback(tmp_path, monkeypatch):
