@@ -447,7 +447,8 @@ class AutoRecovery:
         # that bind ``rotation_runtime_id`` treat it as the strict slot end in
         # their wait loop.  Other owners need an explicit hard end before the
         # watchdog may use the deadline as proof.
-        if not isinstance(owner.get("rotation_runtime_id"), str):
+        if (not isinstance(owner.get("rotation_runtime_id"), str)
+                or not owner.get("rotation_runtime_id")):
             return None
         end = numeric(owner.get("ends_at"))
         if end is not None:
