@@ -1250,6 +1250,8 @@ _ai_call_opencode_unqueued() {
 		esac
 		;;
 	esac
+	# beam-contributor は既定の思考量だと長い依頼で本文を返さないことがある。
+	[ "$model" = "opencode-go/beam-contributor" ] && opencode_agent_args+=(--variant low)
 	out_file=$(mktemp /tmp/ai_opencode_out_XXXXXXXX)
 	stderr_file=$(mktemp /tmp/ai_opencode_stderr_XXXXXXXX)
 	case "$timeout_sec" in
@@ -1391,6 +1393,13 @@ text = re.sub(
     "",
     text,
     flags=re.IGNORECASE,
+)
+# beam-contributor が本文の後ろへ漏らすチャット内部表現は、以降を捨てる。
+text = re.sub(
+    r"(?:</?rfl:|<\|(?:start|channel|message|end|return)\|>).*\Z",
+    "",
+    text,
+    flags=re.IGNORECASE | re.DOTALL,
 )
 sys.stdout.write(text.strip())
 '

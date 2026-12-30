@@ -40,6 +40,8 @@ _run_opencode_radio_unqueued() {
 	opencode-go:*)
 		model="opencode-go/${agent#opencode-go:}"
 		model_args=(--model "$model")
+		# 既定の思考量だと長い依頼で本文を返さないことがある (lib/ai_generate.sh と同じ)。
+		[ "$model" = "opencode-go/beam-contributor" ] && model_args+=(--variant low)
 		;;
 	opencode-go/* | opencode/* | */*)
 		model_args=(--model "$model")
@@ -79,6 +81,10 @@ _run_opencode_radio_unqueued() {
 	raw_text=$(cat "$raw_file")
 	_notify_webfetch_failure "RADIO" "$agent" "$raw_text" "radio" || true
 	cleaned=$(printf '%s' "$raw_text" | _ai_guard_model_output)
+	# 本文の後ろへ漏れるチャット内部表現を落とす。
+	if [ "$model" = "opencode-go/beam-contributor" ]; then
+		cleaned=$(printf '%s' "$cleaned" | _ai_strip_reasoning_blocks)
+	fi
 	rm -f "$raw_file"
 	if _contains_provider_error_text "$cleaned"; then
 		log "[RADIO] opencode provider error treated as failure (agent=$agent)" >&2

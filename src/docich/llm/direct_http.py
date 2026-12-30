@@ -450,7 +450,9 @@ def low_reasoning_options(provider: str, model: str) -> dict:
     """
     if provider != "opencode-go":
         return {}
-    if model.startswith("muse-"):
+    # beam-contributor spent all 8192 tokens on reasoning for 2 of 6 long
+    # production prompts by default; "low" finished every one (2026-12-30).
+    if model.startswith("muse-") or model == "beam-contributor":
         return {"reasoning_effort": "low"}
     if model.startswith("deepseek-"):
         return {"thinking": {"type": "disabled"}}
