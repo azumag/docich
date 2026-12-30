@@ -1705,7 +1705,7 @@ _radio_generate_and_play() {
 		radio_allow_claude_fallback=false
 	else
 		radio_prepass_agent="${RADIO_MAIN_PREPASS_AGENT:-amd:DeepSeek-V4.1-Flash}"
-		radio_prepass_agents="${RADIO_PREPASS_AGENTS:-opencode:deepseek-v4-flash-free,codex:openrouter/free,opencode-go:deepseek-v4-flash,amd:DeepSeek-V4.1-Flash}"
+		radio_prepass_agents="${RADIO_PREPASS_AGENTS:-opencode-go:beam-contributor,codex:openrouter/free,opencode-go:deepseek-v4-flash,amd:DeepSeek-V4.1-Flash}"
 		radio_agents_list="${RADIO_AGENTS:-opencode-go:deepseek-v4-flash,amd:DeepSeek-V4.1-Flash}"
 		# 後方互換 (soren91モード向け)
 		radio_primary_agent="${RADIO_MAIN_AGENT:-amd:DeepSeek-V4.1-Flash}"

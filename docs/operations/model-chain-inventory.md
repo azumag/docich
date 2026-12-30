@@ -256,7 +256,7 @@ longcat / space-bunny は、シェル系の共通チェーンに加えて TOML �
 12. （2026-12-30）無料モデルを amd の直後に置く。使うのは OpenCode Go に含まれる `beam-contributor`
     （料金 0。入出力が学習に使われる条件、保持 30 日）で、CLI 系は `opencode-go:beam-contributor`、
     Direct HTTP は `opencode-go-api:beam-contributor`。ピーク帯の並べ替えも無料候補を ember より前に出す。
-    Zen の無料モデル（`opencode:*-free`）をこの位置に使わない理由（同日の本番実測）:
+    Zen の無料モデル（`opencode:*-free`）はどの位置にも使わない（オーナー指示 2026-12-30）。同日の本番実測:
     - 直接 API では 429 `FreeUsageLimitError`。Zen の文書も、無料枠のチャットモデルは OpenCode 専用としている。
     - CLI では、利用上限に達すると OpenCode が 429 を内部で再試行し続け、呼び出し側の時間切れ
       （COMMENT 90 秒 / RADIO 240 秒）まで戻らない。時間切れは backoff の対象外なので毎回待つ。

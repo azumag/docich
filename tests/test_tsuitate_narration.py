@@ -475,7 +475,7 @@ def test_live_review_falls_back_through_all_stages_in_order(live_dispatch):
     _configure_all_stages(live_dispatch.monkeypatch)
 
     def reply(settings):
-        if settings.provider in {"amd", "cloudflare"} or settings.model == "muse-ember-1.1":
+        if settings.provider in {"amd", "cloudflare"} or settings.model in {"beam-contributor", "muse-ember-1.1"}:
             raise direct_http.DirectChatError("synthetic outage")
         return GOOD_REVIEW
 
@@ -488,6 +488,7 @@ def test_live_review_falls_back_through_all_stages_in_order(live_dispatch):
     assert outcome.generation_model == "opencode-go-api:deepseek-v4.1-flash"
     assert [call[:2] for call in live_dispatch.calls] == [
         ("amd", "DeepSeek-V4.1-Flash"),
+        ("opencode-go", "beam-contributor"),
         ("opencode-go", "muse-ember-1.1"),
         ("cloudflare", "meta/muse-ember-1.1"),
         ("opencode-go", "deepseek-v4.1-flash"),

@@ -132,8 +132,9 @@ class TestEffectiveValue(unittest.TestCase):
 
     def test_defaults(self):
         self.assertEqual(
-            webui._effective_value("AI_COMMON_AGENTS", {}).split(",")[:2],
-            ["amd:DeepSeek-V4.1-Flash", "opencode-go:muse-ember-1.1"],
+            webui._effective_value("AI_COMMON_AGENTS", {}).split(",")[:3],
+            ["amd:DeepSeek-V4.1-Flash", "opencode-go:beam-contributor",
+             "opencode-go:muse-ember-1.1"],
         )
         self.assertEqual(webui._effective_value("AI_AGENT_BACKOFF_SEC", {}), "600")
 
