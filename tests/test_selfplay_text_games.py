@@ -1,5 +1,6 @@
 """Self-contained auto-play text games and their shared match-loop wrapper."""
 import itertools
+from fractions import Fraction
 import json
 import os
 import random
@@ -96,6 +97,7 @@ def test_minesweeper_exact_probabilities_match_bruteforce_with_background_weight
                 counts[cell] += 1
     assert total > 0
     for cell in hidden:
+        assert isinstance(probabilities[cell], Fraction)
         assert probabilities[cell] == pytest.approx(counts[cell] / total)
 
 
