@@ -143,6 +143,7 @@ class HardCeilingTests(unittest.TestCase):
             "fallbacks_15m": 0,
             "all_failed_15m": 1,
             "budget_exhausted_15m": 0,
+            "queue_giveups_15m": 2,
             "recent_events_omitted": True,
             "all_failed_components": all_failed,
             "queue_giveup_components": queue_giveups,
@@ -195,6 +196,7 @@ class HardCeilingTests(unittest.TestCase):
         self.assertEqual(stub["reason"], "hard_ceiling")
         self.assertEqual(stub["all_failed_15m"], 1)
         self.assertEqual(stub["attempts_15m"], 4)
+        self.assertEqual(stub["queue_giveups_15m"], 2)
         self.assertEqual(stub["all_failed_components"], {
             "radio_prepass": 0,
             "radio_main": 1,

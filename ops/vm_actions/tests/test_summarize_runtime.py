@@ -82,6 +82,40 @@ class RuntimeSummaryTests(unittest.TestCase):
         self.assertNotIn("SECRET_VALUE", summary)
         self.assertNotIn("hidden-worker", summary)
 
+    def test_queue_giveup_count_uses_hard_kept_ai_fallback_when_queues_are_omitted(self):
+        severity, summary = self.mod.summarize({
+            "status": "warn",
+            "workers": {},
+            "queues": {"status": "output_omitted"},
+            "ai": {"queue_giveups_15m": 2, "recent_events": []},
+            "improvement": {},
+        })
+        self.assertEqual(severity, "warn")
+        self.assertIn("queue_giveups_15m=2", summary)
+
+    def test_queue_giveup_count_prefers_authoritative_queues_key(self):
+        severity, summary = self.mod.summarize({
+            "status": "warn",
+            "workers": {},
+            "queues": {"queue_giveups_15m": 1},
+            "ai": {"queue_giveups_15m": 2, "recent_events": []},
+            "improvement": {},
+        })
+        self.assertEqual(severity, "warn")
+        self.assertIn("queue_giveups_15m=1", summary)
+
+
+    def test_queue_giveup_count_falls_back_when_queues_value_is_malformed(self):
+        severity, summary = self.mod.summarize({
+            "status": "warn",
+            "workers": {},
+            "queues": {"queue_giveups_15m": "2"},
+            "ai": {"queue_giveups_15m": 2, "recent_events": []},
+            "improvement": {},
+        })
+        self.assertEqual(severity, "warn")
+        self.assertIn("queue_giveups_15m=2", summary)
+
     def test_validator_detail_counts_use_fixed_structural_buckets(self):
         data = {
             "status": "warn",

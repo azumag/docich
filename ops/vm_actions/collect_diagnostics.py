@@ -24772,6 +24772,7 @@ _CORNER_HARD_KEEP = (
 _AI_HARD_KEEP_SCALARS = (
     "attempts_15m", "successes", "failures_15m", "rate_limits_15m",
     "fallbacks_15m", "all_failed_15m", "budget_exhausted_15m",
+    "queue_giveups_15m",
 )
 _AI_HARD_KEEP_COMPONENTS = (
     "all_failed_components", "queue_giveup_components", "budget_exhausted_components",
@@ -26500,6 +26501,7 @@ def main(argv):
             "fallbacks_15m": ai["fallbacks"],
             "all_failed_15m": ai["all_failed"],
             "budget_exhausted_15m": ai["budget_exhausted"],
+            "queue_giveups_15m": ai["queue_giveups"],
         },
         "improvement": improvement,
         # Tiny fixed-shape A/B gate evidence duplicated outside ``corners``.
