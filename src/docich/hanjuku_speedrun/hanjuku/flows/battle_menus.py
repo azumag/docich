@@ -274,7 +274,8 @@ def _note_egg_selected(mem):
             battle.pop('monster_menu_total_cap_logged', None)
     # 今回の選択で出る召喚獣は新しい個体として扱う。前回の停滞帰還ラッチや
     # 実効なしカウントが残ると、同じ敵HPの1ターン目から即「もどれ」になる。
-    for key in ('monster_stall', 'monster_no_damage',
+    for key in ('monster_stall', 'monster_no_damage', 'monster_no_damage_pending',
+                'monster_no_damage_scope',
                 'monster_menu_choice', 'monster_menu_choice_hp'):
         mem.pop(key, None)
 
@@ -7797,34 +7798,65 @@ def monster_menu_step(screen: Screen, mem):
     # only fired when the panel HP changed, and it never did. Track the turns a
     # chosen skill left the enemy HP untouched and drop it after two of them,
     # so the other slot gets the turn while the reference table still gates it.
+    # v2520: measure that across the closed turn, not against the same-menu
+    # choice cache. chain_confirm intentionally evaluates the menu twice in one
+    # observation, and the cache is cleared when the turn hold ends; comparing
+    # the cache to itself counted redraws instead of the skill's outcome. The
+    # A press stores the pre-effect enemy panel, and the next allied menu is
+    # the first point where its result can be judged.
+    no_damage_scope = [*pair_scope, (cur_battle or {}).get('step')]
+    if mem.get('monster_no_damage_scope') != no_damage_scope:
+        mem['monster_no_damage'] = {}
+        mem['monster_no_damage_scope'] = list(no_damage_scope)
     no_damage = mem.setdefault('monster_no_damage', {})
-    prev_choice = mem.get('monster_menu_choice')
     prev_enemy_soldiers = mem.get('monster_menu_choice_enemy_soldiers')
     soldier_pair = (type(prev_enemy_soldiers) is int, type(enemy_soldiers) is int)
     soldiers_changed = all(soldier_pair) and enemy_soldiers != prev_enemy_soldiers
-    soldiers_decreased = all(soldier_pair) and enemy_soldiers < prev_enemy_soldiers
     soldiers_unread_transition = soldier_pair[0] != soldier_pair[1]
     if [''.join(line.known.split()) for line in skill_lines] == ['じっとがまん']:
         pass        # our summon is status-locked: no technique was used this turn
-    elif (owner == 'ally' and prev_choice in ('skill1', 'skill2')
-            and mem.get('monster_menu_choice_hp') == hp_state):
-        enemy_is_monster = bool(enemy is not None and enemy.name in reference.MONSTER_SKILLS)
-        if soldiers_decreased and not enemy_is_monster:
-            # Soldiers lost while the general's HP panel is flat are damage too.
-            no_damage.pop(prev_choice, None)
-        elif enemy_is_monster or not soldiers_unread_transition:
-            # Against an enemy summon, soldier loss is still targeting evidence
-            # for ALL/single-target choice, but it is not proof that the skill
-            # damaged the monster itself; the no-effect counter stays HP-only.
-            no_damage[prev_choice] = int(no_damage.get(prev_choice) or 0) + 1
-            _record(mem, 'monster_skill_no_damage',
-                    observed_metric={'skill': prev_choice, 'enemy': enemy.name if enemy else None,
-                                     'enemy_hp': enemy.hp if enemy else None,
-                                     'enemy_soldiers': enemy_soldiers,
-                                     'count': no_damage[prev_choice]},
-                    reason='同じ技で敵HPも敵兵士も動かないため、この技の実効なしを数える')
-    elif isinstance(prev_choice, str):
-        no_damage.pop(prev_choice, None)
+    elif owner == 'ally':
+        pending = mem.get('monster_no_damage_pending')
+        if isinstance(pending, dict) and pending.get('scope') != no_damage_scope:
+            mem.pop('monster_no_damage_pending', None)
+            pending = None
+        if (isinstance(pending, dict) and enemy is not None
+                and not mem.get('monster_menu_choice')
+                and type(pending.get('tick')) is int
+                and int(mem.get('tick') or 0) != pending.get('tick')
+                and type(enemy.hp) is int and type(pending.get('enemy_hp')) is int):
+            # A live choice cache belongs to this menu instance, not the closed
+            # turn. It is the primary same-menu guard; the equal-tick check is
+            # the defense for a cache cleared or missing inside that turn.
+            mem.pop('monster_no_damage_pending', None)
+            sent_slot = pending.get('slot')
+            if sent_slot in ('skill1', 'skill2'):
+                enemy_is_monster = bool(enemy.name in reference.MONSTER_SKILLS)
+                if enemy.hp != pending.get('enemy_hp'):
+                    no_damage.pop(sent_slot, None)
+                else:
+                    pending_soldiers = pending.get('enemy_soldiers')
+                    pending_pair = (type(pending_soldiers) is int, type(enemy_soldiers) is int)
+                    pending_soldiers_decreased = (all(pending_pair)
+                                                  and enemy_soldiers < pending_soldiers)
+                    pending_unread_transition = pending_pair[0] != pending_pair[1]
+                    if pending_soldiers_decreased and not enemy_is_monster:
+                        # Soldiers lost while the general's HP panel is flat are damage too.
+                        no_damage.pop(sent_slot, None)
+                    elif enemy_is_monster or not pending_unread_transition:
+                        # Against an enemy summon, soldier loss is still targeting evidence
+                        # for ALL/single-target choice, but it is not proof that the skill
+                        # damaged the monster itself; the no-effect counter stays HP-only.
+                        no_damage[sent_slot] = int(no_damage.get(sent_slot) or 0) + 1
+                        _record(mem, 'monster_skill_no_damage',
+                                observed_metric={'skill': sent_slot,
+                                                 'enemy': enemy.name if enemy else None,
+                                                 'enemy_hp': enemy.hp if enemy else None,
+                                                 'enemy_soldiers': enemy_soldiers,
+                                                 'count': no_damage[sent_slot]},
+                                reason='前ターンに送った技で敵HPも敵兵士も動かないため、この技の実効なしを数える')
+        elif pending is not None and not isinstance(pending, dict):
+            mem.pop('monster_no_damage_pending', None)
     if len(skill_lines) >= 2:
         if int(no_damage.get('skill1') or 0) >= 2:
             damage_first = False
@@ -8063,15 +8095,52 @@ def monster_menu_step(screen: Screen, mem):
                                 else 'エクスカリバるは測定済みの将軍単体以外では使わず、'
                                 'マサムネるを維持する' if excalibur_blocked
                                 else '対将軍で状態異常（対将0）の技へは切り替えない')
+        stall_before = None
+        stall_turns_before = None
         if (not total_cap_reached and not special_cycle
                 and not damage_first
                 and not damage_second and not chikyu and not lampkin):
+            stall_before = mem.get('monster_stall')
+            if isinstance(stall_before, dict) and isinstance(stall_before.get('turns'), dict):
+                stall_turns_before = dict(stall_before['turns'])
             action = _monster_stall_switch(mem, owner, ally, enemy, action, len(skill_lines),
                                            attackless=attackless, return_risk=return_risk,
                                            enemy_soldiers=enemy_soldiers,
                                            blocked=stall_blocked,
                                            blocked_variant=stall_blocked_variant,
                                            blocked_reason=stall_blocked_reason)
+        stall_action = action
+        # docich#4716 completed in v2520: two measured no-effect turns are not
+        # only a cache invalidation. The reference-table policy otherwise
+        # re-picks the same positive-scored skill forever (g1990 はんぎょじん's
+        # あしひれアタック against シュゼット). Give the other row the trial
+        # until it moves the panel or is itself measured no-effect twice, but
+        # never enter a row already forbidden by the status/zero/excalibur
+        # guards, and never inside a dedicated cycle or attackless menu.
+        no_damage_replaced = False
+        if (owner == 'ally' and not total_cap_reached and not special_cycle
+                and not damage_first and not damage_second and not chikyu
+                and not lampkin and not excalibur_masamune_only
+                and not attackless and not heal_first and len(skill_lines) >= 2
+                and action in ('skill1', 'skill2')):
+            alternate = 'skill2' if action == 'skill1' else 'skill1'
+            if (int(no_damage.get(action) or 0) >= 2
+                    and int(no_damage.get(alternate) or 0) < 2
+                    and alternate not in stall_blocked):
+                action = alternate
+                no_damage_replaced = True
+                stall = mem.get('monster_stall')
+                if isinstance(stall, dict) and isinstance(stall.get('turns'), dict):
+                    turns = stall['turns']
+                    before_turns = stall_turns_before if stall is stall_before else {}
+                    before_count = int((before_turns or {}).get(stall_action) or 0)
+                    if int(turns.get(stall_action) or 0) == before_count + 1:
+                        if before_count:
+                            turns[stall_action] = before_count
+                        else:
+                            turns.pop(stall_action, None)
+                        turns[action] = int(turns.get(action) or 0) + 1
+                    stall['last'] = action
         # Keep the existing telemetry shape. The general's exposure risk is
         # still reported, but useful summons no longer request a return that
         # needs to be blocked by that separate guard.
@@ -8207,7 +8276,11 @@ def monster_menu_step(screen: Screen, mem):
             label, why = first, ('敵召喚獣には混乱技の反復より実ダメージの1技目を優先する'
                                  if damage_first else '先手を取れる1技目を続ける')
         stalled = (mem.get('monster_stall') or {}).get('turns') or {}
-        if status_repeat_replaced and not special_cycle and action != 'retreat':
+        if no_damage_replaced and action != 'retreat':
+            label = first if action == 'skill1' else second
+            why = ('同じ技を2ターン送っても敵HPも敵兵士も動かなかったため、'
+                   '実効の確認できていないもう一方の技へ切り替える')
+        elif status_repeat_replaced and not special_cycle and action != 'retreat':
             label = first if action == 'skill1' else second
             why = '状態異常技はこの敵モンスターに1回試行済みのため、再試行せずダメージ技へ切り替える'
         elif (not special_cycle and action != default and action != 'retreat'
@@ -8236,6 +8309,7 @@ def monster_menu_step(screen: Screen, mem):
                                  'general_return_risk': return_risk,
                                  'monster_attack_policy': policy_evidence,
                                  'general_attack_lock': general_lock,
+                                 'monster_no_damage_replaced': no_damage_replaced,
                                  'monster_status_tried': status_tried,
                                  'monster_status_repeat_blocked': list(repeat_slots),
                                  'boss_card_return': False,
@@ -8304,4 +8378,12 @@ def monster_menu_step(screen: Screen, mem):
                                    lampkin_skills[1] if action == 'skill2' else lampkin_skills[0])
     if owner == 'ally' and action != 'retreat':
         mem['_summon_turn_hold'] = True
+    if owner == 'ally' and action in ('skill1', 'skill2'):
+        if enemy is not None and type(enemy.hp) is int:
+            mem['monster_no_damage_pending'] = {
+                'scope': list(no_damage_scope), 'slot': action,
+                'tick': int(mem.get('tick') or 0),
+                'enemy_hp': enemy.hp, 'enemy_soldiers': enemy_soldiers}
+        else:
+            mem.pop('monster_no_damage_pending', None)
     return [pad('a')]

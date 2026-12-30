@@ -25,6 +25,11 @@ def view(*, enemy='ラズベリー', enemy_hp=45, soldiers=None, cursor=160):
 
 
 def step(sc, mem, observations=20):
+    # Each invocation is one closed turn. decide() clears the same-menu cache
+    # after summon_turn_hold; keeping it here would measure a redraw instead.
+    for key in ('monster_menu_key', 'monster_menu_cursor', 'monster_menu_hold',
+                'monster_menu_choice', 'monster_menu_choice_key', 'monster_panel'):
+        mem.pop(key, None)
     mem['tick'] += observations
     mem['_records'] = []
     menus.monster_menu_step(sc, mem)

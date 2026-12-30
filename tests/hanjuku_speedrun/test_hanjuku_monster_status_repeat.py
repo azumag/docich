@@ -47,7 +47,13 @@ def no_return_risk(monkeypatch):
 
 
 def drive_to_send(sc, mem):
-    """同ターン観測を繰り返し、選択行へカーソルを移して送信まで進める。"""
+    """閉じたターンの次の箱へ進み、同ターン観測で選択行を送信まで進める。"""
+    # Each invocation is the next closed box/turn. decide() clears the menu
+    # cache after summon_turn_hold; the loop below still preserves the cache
+    # between same-turn redraws inside this invocation.
+    for key in ('monster_menu_key', 'monster_menu_cursor', 'monster_menu_hold',
+                'monster_menu_choice', 'monster_menu_choice_key', 'monster_panel'):
+        mem.pop(key, None)
     mem['tick'] = int(mem.get('tick') or 0) + 20
     mem['_records'] = []
     for _ in range(10):

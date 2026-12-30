@@ -32,6 +32,24 @@ def turn(sc, mem, observations=20):
     return mem['monster_menu_choice'], [r.get('decision') for r in mem['_records']]
 
 
+def drive_turn(sc, mem, observations=20):
+    mem['tick'] += observations
+    mem.pop('monster_menu_choice', None)
+    mem['_records'] = []
+    for _ in range(4):
+        actions = menus.monster_menu_step(sc, mem)
+        if actions == [menus.pad('a')]:
+            break
+        action = mem.get('monster_menu_choice')
+        index = {'skill1': 0, 'skill2': 1, 'retreat': len(sc.menu_rows) - 1}.get(action)
+        if index is None:
+            raise AssertionError(f'no choice to send: {actions!r}')
+        sc.menu_cursor = sc.menu_rows[index].y
+    else:
+        raise AssertionError('never sent')
+    return mem['monster_menu_choice'], [r.get('decision') for r in mem['_records']]
+
+
 @pytest.fixture(autouse=True)
 def no_return_risk(monkeypatch):
     monkeypatch.setattr(menus, '_summoner_return_risk', lambda *args: {})
@@ -43,7 +61,7 @@ def test_a_generic_summon_tries_its_other_skill_after_the_bounded_turns_then_rec
     # skills still runs end-to-end. なると's zero-damage partner is covered
     # by the general-lock test below instead.
     sc, mem = view(ally_name='セクシーボンバー', skills=('ダイナマイト', 'ミサイルくん')), {'chapter': 3, 'tick': 1}
-    choices = [turn(sc, mem) for _ in range(2 * MONSTER_STALL_TURNS + 1)]
+    choices = [drive_turn(sc, mem) for _ in range(2 * MONSTER_STALL_TURNS + 1)]
     actions = [c for c, _ in choices]
     first = actions[0]
     other = 'skill2' if first == 'skill1' else 'skill1'
