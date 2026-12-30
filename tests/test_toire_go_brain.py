@@ -515,6 +515,36 @@ def test_stage2_preclimb_digit4_window_closes_after_monotonic_countdown(tmp_path
     assert not any(action.get("keys") == list(module.RIGHT_KEYS) for action in actions)
 
 
+def test_stage2_preclimb_red_enemy_joins_crossing_only_inside_window():
+    module = load_brain_module()
+    probes = {"stage2_red_enemy_x": 100.0}
+    assert module.stage2_avoidance_target(probes, 10.0) is None
+    assert module.stage2_avoidance_target(
+        probes, 10.0, include_red=True) == pytest.approx(145.0)
+    probes["stage2_red_enemy_x"] = 240.0
+    assert module.stage2_avoidance_target(probes, 10.0, include_red=True) is None
+
+
+def test_stage2_preclimb_crosses_typeless_red_high_lane_enemy(tmp_path, monkeypatch):
+    module = load_brain_module()
+
+    def features():
+        value = stage2_approach_features(module, 0, 4)
+        value["player_x"] = 10.0
+        value["stage2_man_x"] = None
+        value["stage2_man_y"] = None
+        value["stage2_red_enemy_x"] = 100.0
+        return value
+
+    monkeypatch.setattr(module, "screenshot_features", lambda *_args: features())
+    state_path = tmp_path / "state.json"
+    module.decide({"ts": 1000.0, "screenshot": "unused.png"}, state_path=state_path)
+    actions, state = module.decide({"ts": 1000.3, "screenshot": "unused.png"}, state_path=state_path)
+    assert state["stage2_preclimb"] is True
+    assert any(action.get("keys") == list(module.RIGHT_KEYS) for action in actions)
+    assert not any(action.get("keys") == list(module.LEFT_KEYS) for action in actions)
+
+
 def test_stage2_preclimb_crossing_is_capped_inside_return_window(tmp_path, monkeypatch):
     module = load_brain_module()
 
