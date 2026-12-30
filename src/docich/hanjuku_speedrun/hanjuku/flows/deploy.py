@@ -2302,15 +2302,15 @@ def _corridor_roster_recheck(screen, mem, order):
     ``corridor.orders`` lifts the repelled-front pair wait when the front's
     resident evidence is too old or only a full-page lower bound, purely so
     the sortie opens the list and reads it again (``front_roster_recheck``).
-    A full first page can hide the rows that make the pair possible; counting
-    it as the whole roster cancelled the sortie before departure (g1502 ch9:
-    カラ listed どうし/ミュスカデ/ヴィーナス/コンポート plus a scroll arrow,
-    while ゼウス and other residents were below the window). Walk the list
-    before deciding. When the complete list still shows fewer non-hero
-    residents than the pair-wait need and the wait itself has not run out,
-    the read is the answer the plan asked for: record it, close the menu,
-    and let the refill moves run. The bounds mirror the planner's, so a
-    nearly dead defender or an expired wait still marches the lone general.
+    The visible page is judged with the planner's pair-wait need first: when
+    even that lower bound already allows the pair, the recheck does not spend
+    time scrolling. A walk can still be in progress for the weakest-first
+    pick; a completed walk is then the roster this recheck uses. When the
+    complete list still shows fewer non-hero residents than the pair-wait
+    need and the wait itself has not run out, the read is the answer the plan
+    asked for: record it, close the menu, and let the refill moves run. The
+    bounds mirror the planner's, so a nearly dead defender or an expired wait
+    still marches the lone general.
     """
     source = _source(order, mem)
     scan = mem.get('general_list_scan')

@@ -9,13 +9,15 @@ observations). A ``front_roster_recheck`` order that still finds fewer than
 the pair-wait need closes without sending; the bounds the planner
 already owns (expired wait) still march.
 """
+import pytest
+
 from docich.hanjuku_speedrun import hanjuku_chart as chart
 from docich.hanjuku_speedrun import hanjuku_policy as policy
 
 from .test_hanjuku_off_chart import _move_list
 from .test_hanjuku_general_list_scan import RosterWalk
 from docich.hanjuku_speedrun.hanjuku.state.regions import plan as _plan_region, world as _world
-from docich.hanjuku_speedrun.hanjuku.strategy import corridor
+from docich.hanjuku_speedrun.hanjuku.strategy import corridor, rta_chart
 
 ROAD = chart.corridor(9)
 A, B, C, D = ROAD[0], ROAD[1], ROAD[2], ROAD[3]
@@ -36,7 +38,7 @@ def _memory(residents=('ローズマリー', 'ベーグル'), tick=5000, defende
                                'tick': tick - 100}],
            '_records': []}
     if defended:
-        mem['defense_seen'] = {C: tick - 10}       # need four non-hero residents
+        mem['defense_seen'] = {C: tick - 10}       # the counter-attacked front keeps two defenders
     with chart.map_context(mem):
         order = next(o for o in corridor.orders(mem)
                      if o.get('purpose') == 'attack' and o.get('front_roster_recheck'))
@@ -90,27 +92,23 @@ def test_a_nearly_dead_defender_does_not_override_the_pair_wait():
     assert decided(mem, 'front_mass_confirmed')
 
 
-def test_the_recheck_walk_does_not_stop_at_the_planned_general():
-    """The named row is visible on page one, but the hidden rows decide the pair."""
+def test_a_pair_ready_page_does_not_start_a_recheck_walk():
+    """Hero+3 already meets the pair threshold; the recheck must not scroll for it."""
     mem = _memory(residents=('ローズマリー', 'ベーグル', 'キャロット'), defended=True)
-    roster = [chart.HERO, 'ローズマリー', 'ベーグル', 'キャロット', 'ゼウス', 'ミュスカデ']
-    rw = RosterWalk(roster)
-    for _ in range(40):
-        mem['tick'] += 1
-        with chart.map_context(mem):
-            actions = policy.deploy_step(rw.screen(), mem)
-        downs = sum(1 for a in actions
-                    if isinstance(a, dict) and a.get('buttons') == ['down'])
-        rw.press(downs)
-        if (mem.get('general_list_scan') or {}).get('end'):
-            break
-    scan = mem.get('general_list_scan') or {}
-    assert scan.get('end') in ('wrapped', 'stalled')
-    assert scan.get('end') != 'named'
-    assert scan.get('names') == roster
+    roster = [chart.HERO, 'ローズマリー', 'ベーグル', 'キャロット']
+    actions = _step(mem, roster)
+    assert actions != [policy.pad('b'), policy.pad('b')]
+    assert not decided(mem, 'front_mass_confirmed')
+    assert not mem.get('general_list_scan')
 
 
-def test_a_full_page_is_walked_for_the_weakest_pick():
+@pytest.fixture
+def speedrun_chart(monkeypatch):
+    monkeypatch.setenv('DOCICH_HANJUKU_RTA_CHART', '1')
+    monkeypatch.delenv(rta_chart.WEAKEST_MARCH_ENV, raising=False)
+
+
+def test_a_full_page_is_walked_for_the_weakest_pick(speedrun_chart):
     """A full page is still walked so the weakest pick sees every row."""
     mem = _memory(residents=('ローズマリー', 'ベーグル', 'キャロット'), defended=True)
     actions = _step(mem, [chart.HERO, 'ローズマリー', 'ベーグル', 'キャロット'])
@@ -146,11 +144,20 @@ def test_a_walked_hero_plus_three_still_sends():
     assert _plan_region(mem)['orders'].get(step) != 'done'
 
 
-def test_a_started_walk_finishes_and_restores_the_prescan_cursor():
-    """A non-wrapping list must not confirm the deep row the scan stopped on."""
+def test_a_finished_walk_restores_the_prescan_cursor():
+    """A completed deep scan must not confirm the row its last press stopped on."""
     mem = _memory(residents=('ローズマリー', 'ベーグル', 'キャロット'), defended=True)
+    step = _plan_region(mem)['active']
     roster = [chart.HERO, 'ローズマリー', 'ベーグル', 'キャロット', 'ゼウス', 'ミュスカデ']
     rw = RosterWalk(roster, wrap=False)
+    rw.i = len(roster) - 1
+    mem['general_list_scan'] = {'step': step, 'castle': C, 'anchor': chart.HERO,
+                                'last': chart.HERO, 'names': list(roster),
+                                'presses': len(roster), 'stalls': 3, 'end': 'stalled',
+                                'prev_present': None, 'pending': 0, 'travels': len(roster),
+                                'first_present': roster[:4], 'prev_y': None,
+                                'careful': False, 'compare_all': True,
+                                'tick': mem['tick']}
     selected = None
     saw_restore = False
     for _ in range(60):
@@ -161,9 +168,7 @@ def test_a_started_walk_finishes_and_restores_the_prescan_cursor():
         buttons = [a.get('buttons', [None])[0] for a in actions
                    if isinstance(a, dict) and a.get('type') == 'pad']
         saw_restore = saw_restore or 'up' in buttons
-        downs = buttons.count('down')
-        ups = buttons.count('up')
-        rw.press(downs - ups)
+        rw.press(buttons.count('down') - buttons.count('up'))
         if 'a' in buttons:
             selected = before
             break

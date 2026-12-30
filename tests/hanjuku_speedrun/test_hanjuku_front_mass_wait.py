@@ -5,8 +5,8 @@ g1163 2026-11-13 09:3x-10:5x: every attack on ナッテ went in alone (ally 0 vs
 enemy 32/39/46 HP) while the next general was still walking. The one-general
 front guard is needed to keep the castle, but with two residents it leaves only
 one attacker, so the defender recovers between waves. Waiting for two extra
-residents (``_keep + 2``) lets two march in consecutive observations; it is not
-the "wait for six" the owner ruled out.
+residents (two attackers beyond the defenders who must stay) lets two march in
+consecutive observations; it is not the "wait for six" the owner ruled out.
 """
 import pytest
 
@@ -78,8 +78,9 @@ def test_the_hero_fills_one_defensive_slot_for_the_pair_wait():
     short = memory([chart.HERO, 'ローズマリー', 'ベーグル'])
     short['defense_seen'] = {C: short['tick'] - 10}
     assert attacks(short) == [], 'two generals may not both leave the hero alone'
-    records = decided(short, 'front_wait_mass')
-    assert records and records[-1]['observed_metric']['need'] == 3
+    # With two defence slots required the ordinary front guard engages before
+    # the pair-wait clock: two movable generals are not yet a surplus over it.
+    assert decided(short, 'front_guard_held')
 
 
 def test_the_hero_defensive_slot_drives_front_refill_thinness():
