@@ -245,6 +245,42 @@ def test_old_game_over_pattern_would_run_to_the_cap(tmp_path, monkeypatch, game_
     assert summary["matches"][0]["maxed"] is True
 
 
+def test_bastet_evaluation_binds_drop_to_ordinary_enter_in_isolated_home(tmp_path, monkeypatch):
+    home = tmp_path / "bastet-home"
+    monkeypatch.setenv("DOCICH_BOTEVAL_BASTET_HOME", str(home))
+    monkeypatch.setenv("DOCICH_BOTEVAL_BASTET_BIN", "/fake/bastet --fast")
+    command = bot_eval._resolve_bastet_binary("bastet")
+    assert command[:2] == ["/usr/bin/env", f"HOME={home}"]
+    assert command[2:] == ["/fake/bastet", "--fast"]
+    assert (home / ".bastetrc").read_text() == "Drop = 13\n"
+
+
+def test_bastet_evaluation_rejects_a_symlinked_home(tmp_path, monkeypatch):
+    target = tmp_path / "target"
+    target.mkdir()
+    home = tmp_path / "home-link"
+    home.symlink_to(target, target_is_directory=True)
+    monkeypatch.setenv("DOCICH_BOTEVAL_BASTET_HOME", str(home))
+    with pytest.raises(RuntimeError, match="unsafe bastet evaluation home"):
+        bot_eval._resolve_bastet_binary("bastet")
+
+
+def test_bastet_preset_uses_the_drop_keybinding_binary(tmp_path, monkeypatch):
+    monkeypatch.setenv("DOCICH_BOTEVAL_BASTET_HOME", str(tmp_path / "home"))
+    assert bot_eval._bot_presets()["bastet"]["command"]("bastet")[0] == "/usr/bin/env"
+
+
+def test_bastet_end_patterns_cover_the_real_high_score_table_and_reset():
+    kwargs = bot_eval._bot_presets()["bastet"]["run_kwargs"]
+    table = "\n".join([
+        "x**Normal difficulty**         x",
+        "x                         2100 x",
+        "xNo one played yet           0 x",
+    ])
+    assert any(re.search(pattern, table) for pattern in kwargs["game_over_res"])
+    assert kwargs["score_reset_ends_match"] is True
+
+
 def test_bastet_evaluation_passes_colored_capture_as_brain_meta(tmp_path, monkeypatch):
     colored = '\x1b[47m \x1b[0m xScore:      0 x'
     frames = [colored, 'Try again! Score: 0']
