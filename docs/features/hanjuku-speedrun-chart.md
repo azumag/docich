@@ -2809,3 +2809,15 @@ v2514 のレビュー follow-up。実際の開封カウントを1件も移せな
   known-defender fallback が chart mode の attack/captured guard・move guard・fixed/reserve を守ること、
   selector trace へ敵名が残ることを確認する。
 - v2515 本番での挙動は未確認。通常経路では source count の欠落自体が起きない想定で、防御的ガードである。
+
+## v2516: 通常キット review follow-up の防御整理
+
+v2515 review の non-blocking 指摘を処理する。守備将軍名が空文字なら判明扱いせず、selector trace の
+`enemy` にも残さない。実経路では `_sortie_defender` が最大HPを確認するため到達しない防御整理だが、
+将来の読み取り変化で known-defender fallback へ誤流入しないようにする。
+
+- 通常キット docs の目的関数説明を実装へ合わせ、致死奪取は自軍卵の有無を問わないこと、
+  ミックミーを除く最強札評価 (`above_filler`) を明記する。
+- 回帰テストでは、空文字の守備将軍が DROP_CARDS 外のダメージ札を known-defender fallback で選ばないこと、
+  selector trace の `enemy` が `None` になることを確認する。
+- v2516 本番での挙動は未確認。通常経路での行動変更はない防御整理である。
