@@ -2955,3 +2955,25 @@ confirmation context では launch前の生計画を残り札へ使いうる欠�
   claim/contextが汚染済み leftover を遮断すること、blind/corrupt launch snapshot が
   sortie fallbackへ漏れないこと、launch前contextの生計画と強い札戦術を使わないことを
   確認する。v2524本番での効果は未確認。
+
+## v2525: corrupt confirmation order とboss sortie fallbackを measured kit から外す
+
+v2524の strict review で、launch前contextに `departure_order` キーだけ残った形、
+空dict・binding欠落・異なる章/実行のbindingは `execution_cards_unverified` を
+すり抜けることが確認された。また `_measured_boss_kit` は `launched_orders` が空の
+とき `sorties` / `retired_sorties` の evidence へ退くが、そのfallbackではbindingの
+検証をしていなかった。通常経路では正しいbindingが書かれるため影響は corrupt
+state に限られるが、docs の fail-closed 契約とずれていた。
+
+- `execution_cards_unverified` は `departure_order` キーがあるcontextについて、
+  値が `None`・非dict・`_valid_departure` を通らない・`blind_plan` など未検証なら
+  常に fail-closed とする。キーが無いlegacy contextや、panel_readで有効な確認は
+  従来どおり扱う。
+- `_measured_boss_kit` の sortie fallback は、`departure_binding` を持つ行について
+  run identity・章・step・confirm tick・将軍/出撃元・携行札のbinding整合を検査し、
+  `panel_read` の行だけを採用する。sortie evidence の札一覧がbindingと食い違う行は
+  採用しない。bindingを持たないlegacy evidence行は従来どおり一意性と時間窓で扱う。
+- 回帰テストでは、`None`/空dict/binding欠落/別章/blindな confirmation order が
+  カード戦術・override・汚染済みleftoverを作らないこと、binding付きboss sortie
+  fallbackが有効行を残しつつ blind/oracle/identity欠落/将軍不一致/札不一致を
+  捨てることを確認する。v2525本番での効果は未確認。

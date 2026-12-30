@@ -171,9 +171,10 @@ def execution_cards_unverified(mem, step, order=_UNRESOLVED_EXECUTION_ORDER):
     if context_row is not None and not isinstance(context_row, dict):
         return True
     context = context_row or {}
-    confirmed = context.get('departure_order')
-    if confirmed is not None:
-        if not isinstance(confirmed, dict) or departure_binding_unverified(confirmed):
+    if 'departure_order' in context:
+        confirmed = context.get('departure_order')
+        if (not isinstance(confirmed, dict) or not _valid_departure(confirmed, mem)
+                or departure_binding_unverified(confirmed)):
             return True
     if order is _UNRESOLVED_EXECUTION_ORDER:
         order = execution_order(mem, step)

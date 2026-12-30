@@ -368,9 +368,36 @@ def _measured_boss_kit(mem, general, castle=None):
                 pools.extend((key, row) for row in group)
             elif isinstance(group, dict):
                 pools.append((key, group))
+
+    def valid_bound_row(row, step):
+        """Validate the scoped binding copied onto a sortie evidence row.
+
+        Sortie rows are not full departure orders: they carry actor/source and
+        the binding, while the confirmed card list normally lives inside the
+        binding.  Rebuild only the validation view; do not treat missing
+        top-level ``cards`` as corruption.
+        """
+        binding = row.get('departure_binding')
+        if not isinstance(binding, dict):
+            return False
+        candidate = dict(row)
+        candidate.update(step=step, general=binding.get('general'),
+                         source=binding.get('source'), cards=binding.get('cards'))
+        return (_valid_departure(candidate, mem)
+                and row.get('general') == binding.get('general')
+                and row.get('source') == binding.get('source')
+                and ('cards' not in row or row.get('cards') == binding.get('cards')))
+
     for step, row in pools:
         if not isinstance(row, dict) or not isinstance(step, str) or not step:
             continue
+        binding_cards = None
+        if 'departure_binding' in row:
+            if not valid_bound_row(row, step):
+                continue  # fail-closed: corrupt bound rows are not measured kits
+            if not departure_binding_verified(row.get('departure_binding')):
+                continue  # a blind approval is ownership evidence, not a measured kit
+            binding_cards = list(row['departure_binding'].get('cards') or [])
         evidence = row.get('evidence') if isinstance(row.get('evidence'), dict) else {}
         if evidence.get('actual_general') != general:
             continue
@@ -382,6 +409,8 @@ def _measured_boss_kit(mem, general, castle=None):
                 cards = source
                 break
         if cards is None:
+            continue
+        if binding_cards is not None and list(cards) != binding_cards:
             continue
         target = row.get('target') or row.get('planned_target')
         # Fail-closed: a fallback sortie row counts only when its target is
