@@ -191,6 +191,25 @@ def test_a_menu_frame_with_the_panel_still_restarts_the_clash_count():
     assert 'wall_egg_due' not in cur
 
 
+def test_the_menu_handoff_keeps_the_armed_preempt():
+    from .test_hanjuku_survival import menu
+    mem = _live_alfalfa_mem()
+    cur = mem['battle']
+    flow.battle_step(_alfalfa_screen(), mem)
+    flow.battle_step(_alfalfa_screen(), mem)
+    third = flow.battle_step(_alfalfa_screen(), mem)
+    assert _pressed_b(third), third
+    assert cur.get('wall_egg_due') is True
+    screen = menu()
+    screen.battle = Battle('アルファルファ', 30, 'ビシソワーズ', 27,
+                           enemy_egg=True, ally_egg=True)
+    screen.melee_fronts = (30, 110)
+    screen.field_soldiers = (None, None)
+    actions = battle_menus.battle_menu_step(screen, mem)
+    assert cur.get('wall_egg_due') is True
+    assert actions == [flow.pad('a')], actions
+
+
 def test_an_unread_ally_hp_restarts_the_clash_count():
     mem = _mem(egg_uses={'ビシソワーズ': 1})
     cur = _alfalfa_clash(clash_zone_holds=2, ally_hp=0, ally_hp_unread=True)

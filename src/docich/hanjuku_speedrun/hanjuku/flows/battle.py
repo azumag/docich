@@ -1201,9 +1201,13 @@ def _card_battle_reading(screen, cur, mem=None):
     cur['ally_soldiers'], cur['enemy_soldiers'] = ally_count, enemy_count
     cur['card_soldiers_current'] = True
     screen_kind = getattr(screen, 'kind', None)
+    armed = cur.get('wall_egg_due') is True
     if screen_kind != 'battle' or cur.get('card_hp_unread') or cur.get('card_context_unclassified'):
         cur.pop('clash_zone_holds', None)
-    due = mem is not None and _wall_egg_due(mem, cur)
+    if screen_kind != 'battle':
+        due = armed
+    else:
+        due = mem is not None and _wall_egg_due(mem, cur)
     if due and not cur.get('wall_egg_due'):
         _record(mem, 'battle_wall_egg_first', **_battle_labels(cur), enemy=cur.get('enemy'),
                 enemy_hp=cur.get('enemy_hp'), ally_hp=cur.get('ally_hp'),
