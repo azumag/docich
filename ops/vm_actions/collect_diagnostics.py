@@ -13966,6 +13966,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2526-speedrun-execution-evidence-scope",
             "hanjuku-chart-v2527-speedrun-arrival-receipt-mark",
             "hanjuku-chart-v2528-speedrun-stale-finished-result",
+            "hanjuku-chart-v2529-speedrun-boss-camp-broken-home",
             "hanjuku-chart-v2476-speedrun-align-keeps-visual-proof",
             "hanjuku-chart-v2477-speedrun-critical-tier-unify",
             "hanjuku-chart-v2478-speedrun-egg-empty-visibility",
@@ -21711,7 +21712,7 @@ HANJUKU_CAMP_DECISIONS = frozenset({
     'camp_recall_unconfirmed', 'camp_recall_requested', 'camp_recall_input_sent',
     'camp_recall_preempted',
     'camp_recall_picker_not_open', 'camp_recall_scene_abandoned',
-    'camp_recall_battle_reset',
+    'camp_recall_battle_reset', 'camp_boss_redirect_recalled_home',
     'hero_recall_skipped', 'retreat_recheck_pending', 'retreat_recheck_unconfirmed',
     'retreat_recheck_invalidated', 'camp_fort_sortie', 'camp_hp_observation',
 })
