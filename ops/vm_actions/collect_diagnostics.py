@@ -25311,9 +25311,16 @@ def _compact_corner_rotation_pressure(corners):
         renderable = sorted(
             (corner, reason) for corner, reason in excluded.items()
             if _prepare_safe_id(corner) == corner)
-        if len(renderable) > 8:
-            compacted["excluded"] = dict(renderable[:8])
-            compacted["excluded_omitted"] = len(renderable) - 8
+        kept = renderable[:8]
+        hidden = len(excluded) - len(kept)
+        if hidden:
+            compacted["excluded"] = dict(kept)
+            # ``excluded_omitted`` counts every projected entry removed by
+            # compaction, including invalid ids that corner_health would have
+            # filtered anyway.  Those ids still cost bounded diagnostics bytes
+            # and are state-shape corruption evidence, so dropping them
+            # silently would make the pressure compaction lossy.
+            compacted["excluded_omitted"] = hidden
     skips = compacted.get("timetable_skips")
     if isinstance(skips, list) and len(skips) > 4:
         compacted["timetable_skips"] = skips[-4:]

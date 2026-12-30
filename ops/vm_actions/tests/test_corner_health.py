@@ -330,6 +330,17 @@ class AssessTests(unittest.TestCase):
         expected = ",".join(f"corner-{index:02d}:manual-only" for index in range(8))
         self.assertEqual(snapshot["rotation_excluded"], expected + ",+4")
 
+    def test_snapshot_rotation_excluded_counts_rows_hidden_after_invalid_compaction(self):
+        document = base_document(rotation={"excluded": {}, "excluded_omitted": 9})
+        snapshot = health.assess(document)["snapshot"]
+        self.assertEqual(snapshot["rotation_excluded"], "+9")
+
+        excluded = {f"corner-{index:02d}": "manual-only" for index in range(7)}
+        document = base_document(rotation={"excluded": excluded, "excluded_omitted": 5})
+        snapshot = health.assess(document)["snapshot"]
+        expected = ",".join(f"corner-{index:02d}:manual-only" for index in range(7))
+        self.assertEqual(snapshot["rotation_excluded"], expected + ",+5")
+
     def test_snapshot_projects_manual_queue_presence_without_identity(self):
         document = base_document(rotation={
             "queued_manual": True,
@@ -1802,6 +1813,21 @@ class RunTests(unittest.TestCase):
             "timetable_skips=kenbun:not-eligible/42s,research-paper:reserved-manual/7s",
             snapshot,
         )
+
+    def test_snapshot_log_includes_pressure_compacted_timetable_skip_count(self):
+        path = self._write(base_document(rotation={
+            "timetable_skips": [
+                {"corner": "kenbun", "reason": "not-eligible", "at": NOW - 42},
+            ],
+            "timetable_skips_omitted": 3,
+        }))
+        logs = []
+        self.assertEqual(
+            health.run(FakeGh(), repo="azumag/docich", diagnostics_path=path, log=logs.append),
+            health.EXIT_OK,
+        )
+        snapshot = next(line for line in logs if line.startswith("corner health snapshot: "))
+        self.assertIn("timetable_skips_omitted=3", snapshot)
 
     def test_snapshot_log_includes_soren_encoder_and_tsuitate_health(self):
         document = base_document(states={

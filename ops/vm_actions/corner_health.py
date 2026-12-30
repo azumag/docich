@@ -328,7 +328,7 @@ def _safe_id(value):
 
 
 def _rotation_excluded_summary(value, omitted=0):
-    if not isinstance(value, dict) or not value:
+    if not isinstance(value, dict):
         return "none"
     rows = []
     for corner, reason in sorted(value.items()):
@@ -339,12 +339,19 @@ def _rotation_excluded_summary(value, omitted=0):
             reason if isinstance(reason, str) and reason in ROTATION_EXCLUDED_REASONS else "unknown"
         )
         rows.append(f"{safe_corner}:{fixed_reason}")
+    omitted_count = omitted if type(omitted) is int and omitted > 0 else 0
     if not rows:
-        return "none"
-    summary = ",".join(rows[:8])
-    total = len(rows) + (omitted if type(omitted) is int and omitted > 0 else 0)
-    if total > 8:
-        summary += f",+{total - 8}"
+        return f"+{omitted_count}" if omitted_count else "none"
+    visible = rows[:8]
+    summary = ",".join(visible)
+    # ``omitted`` is supplied by diagnostics pressure compaction after it has
+    # already clipped the map.  Count hidden rows relative to what is actually
+    # rendered, not relative to a nominal eight rows: invalid ids can make the
+    # renderable row count smaller than eight even when further rows were
+    # compacted away.
+    hidden = len(rows) - len(visible) + omitted_count
+    if hidden:
+        summary += f",+{hidden}"
     return summary
 
 
@@ -1274,6 +1281,9 @@ def _snapshot(corners, rotation, audio_priority=None, now=None,
     timetable_skips = _timetable_skip_summary(rotation, now)
     if timetable_skips:
         result["timetable_skips"] = timetable_skips
+    timetable_skips_omitted = rotation.get("timetable_skips_omitted")
+    if type(timetable_skips_omitted) is int and 0 <= timetable_skips_omitted <= 100000:
+        result["timetable_skips_omitted"] = timetable_skips_omitted
     if isinstance(audio_priority, dict):
         mirror = audio_priority.get("mirror")
         framerate = mirror.get("framerate") if isinstance(mirror, dict) else None
@@ -2109,6 +2119,8 @@ def run(
             line += f" prepare={snapshot['prepare_summary']}"
         if "timetable_skips" in snapshot:
             line += f" timetable_skips={snapshot['timetable_skips']}"
+        if "timetable_skips_omitted" in snapshot:
+            line += f" timetable_skips_omitted={snapshot['timetable_skips_omitted']}"
         if "hanjuku_mirror" in snapshot:
             line += (
                 f" hanjuku_mirror={snapshot['hanjuku_mirror']}"
