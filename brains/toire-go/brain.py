@@ -1002,6 +1002,8 @@ def continuous_run_actions(
     player_x: float | None,
     target_x: float = STAGE1_NORMAL_X,
     vertical_keys: tuple[str, ...] = DOWN_KEYS,
+    *,
+    shift_enabled: bool = True,
 ) -> list[dict]:
     """Keep the runner airborne with a dense bounded input grid.
 
@@ -1016,6 +1018,13 @@ def continuous_run_actions(
     the frame interval.  The stream is finite so a crashed agent cannot hold
     the keyboard forever, but long enough that adapter-side replacement seams
     are rare.
+    Shift is normally included because the long 7000cm run must finish before
+    ``morePower`` is consumed.  The short stage-2 pre-climb can deliberately
+    disable it: that spends a bounded amount of extra power, but distance,
+    residual enemies and the moving toilet all advance at base speed while
+    the runner's horizontal/vertical input speed is unchanged.  The slower
+    final approach therefore gives the quarter-second brain loop more real
+    decision opportunities without changing any game-state variable.
     The vertical direction is held in its own stream: vertical input is
     ignored while airborne, but each imperfect landing frame moves the lane.
     Down is intentionally used during the long run because random obstacle y
@@ -1039,14 +1048,6 @@ def continuous_run_actions(
         },
         {
             "type": "tap_seq",
-            "keys": [SHIFT],
-            "hold_ms": SHIFT_HOLD_MS,
-            "gap_ms": SHIFT_GAP_MS,
-            "count": SHIFT_PULSES,
-            "background": True,
-        },
-        {
-            "type": "tap_seq",
             "keys": list(vertical_keys),
             "hold_ms": VERTICAL_HOLD_MS,
             "gap_ms": 0,
@@ -1054,6 +1055,15 @@ def continuous_run_actions(
             "background": True,
         },
     ]
+    if shift_enabled:
+        actions.insert(1, {
+            "type": "tap_seq",
+            "keys": [SHIFT],
+            "hold_ms": SHIFT_HOLD_MS,
+            "gap_ms": SHIFT_GAP_MS,
+            "count": SHIFT_PULSES,
+            "background": True,
+        })
     if type(player_x) in (int, float):
         if player_x < target_x - 6:
             horizontal = RIGHT_KEYS
@@ -1463,27 +1473,18 @@ def decide(obs: dict, *, state_path: Path | None = None) -> tuple[list[dict], di
                 if preclimb_started:
                     gameplay_actions.append(cancel_streams_action())
                 gameplay_actions.extend(continuous_run_actions(
-                    player_x, target_x=stage2_target_x, vertical_keys=vertical_keys))
+                    player_x, target_x=stage2_target_x, vertical_keys=vertical_keys,
+                    shift_enabled=not preclimb))
             else:
                 if state.get("stage2_cancel_sent") is not True:
                     gameplay_actions.append(cancel_streams_action())
                     state["stage2_cancel_sent"] = True
-                # Keep half-duty Shift active while climbing.  The moving
-                # toilet and residual enemies all use the same ``1 + kasoku``
-                # frame movement, so releasing Shift here measurably stretches
-                # the grounded ceiling wait even when the visual trigger already
-                # brought the toilet close.  The adapter de-duplicates this exact
-                # bounded spec while it is running and restarts it if a periodic
-                # Enter cancelled it; the 50% duty cycle is stamina-neutral in
-                # the source rules (average cost one point per frame, regen one).
-                gameplay_actions.append({
-                    "type": "tap_seq",
-                    "keys": [SHIFT],
-                    "hold_ms": SHIFT_HOLD_MS,
-                    "gap_ms": SHIFT_GAP_MS,
-                    "count": SHIFT_PULSES,
-                    "background": True,
-                })
+                # Do not restart Shift after the finish cancel.  Acceleration
+                # saves a little morePower, but the final few hundred centimeters
+                # are exactly where a slower toilet/enemy clock buys additional
+                # brain observations and horizontal-crossing margin.  That power
+                # cost is bounded by the short finish window, while a collision
+                # loses the whole run.
                 # The stage-2 toilet collision band is high (y=24, with upward
                 # movement clamped at y=20).  Keep Up held in an independent
                 # bounded stream; it is inert while the final jump arc finishes
@@ -1503,7 +1504,8 @@ def decide(obs: dict, *, state_path: Path | None = None) -> tuple[list[dict], di
             if preclimb_started:
                 gameplay_actions.append(cancel_streams_action())
             gameplay_actions.extend(continuous_run_actions(
-                player_x, target_x=stage2_target_x, vertical_keys=vertical_keys))
+                player_x, target_x=stage2_target_x, vertical_keys=vertical_keys,
+                shift_enabled=not preclimb))
     else:
         for key in (
             "stage2_finish", "stage2_cancel_sent", "stage2_finish_since", "stage2_red_last_seen",
