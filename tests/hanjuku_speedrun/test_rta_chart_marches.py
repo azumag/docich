@@ -362,17 +362,33 @@ def test_every_castle_leads_to_a_gate():
 def test_generals_walk_to_the_gates_while_the_last_castles_fall():
     home = chart.home_castle(8)
     held = [c for c in chart.castles(8) if not chart.is_boss_castle(c) and c != home]
-    def moves(chapter, captured, garrison):
-        mem = memory(chapter=chapter, captured=captured, country_general_count={'count': 14})
-        orders = rta_chart.arrange(mem, {}, request(garrison, chapter=chapter)).values()
+    def moves(chapter, captured, garrison, **extra):
+        mem = memory(chapter=chapter, captured=captured, country_general_count={'count': 14}, **extra)
+        owned = [chart.home_castle(chapter), *captured]
+        orders = rta_chart.arrange(mem, {}, request(garrison, chapter=chapter, owned=owned)).values()
         return {(o['source'], o['target']) for o in orders if o['purpose'] == 'move'}
     spare = {'しらかわ': ['シェーブル', 'クレソン'], 'おだわら': ['ヘルメス']}
     assert ('しらかわ', 'おだわら') in moves(8, [c for c in held if c not in ('いちじょうだに', 'ながはま')], spare)
     assert not moves(8, [c for c in held if c not in ('いちじょうだに', 'ながはま', 'しまばら')], spare)
     held = [c for c in chart.castles(9) if not chart.is_boss_castle(c) and c != chart.home_castle(9)]
     spare = {'ナッテ': ['タピオカ', 'マーマレード', 'アンディーブ', 'シェーブル'], 'シマウ': []}
-    assert ('ナッテ', 'シマウ') in moves(9, [c for c in held if c not in ('イソ', 'イデ！')], spare)
+    captured = [c for c in held if c not in ('イソ', 'イデ！')]
+    staged = moves(9, captured, spare)
+    assert ('ナッテ', 'シマウ') in staged
+    assert all(target == chart.home_castle(9) or target in captured for _source, target in staged)
     assert not moves(9, [c for c in held if c not in ('カラ', 'イソ', 'イデ！')], spare)
+
+    guard = {'ナッテ': ['タピオカ', 'マーマレード'], 'シマウ': []}
+    assert not moves(9, captured, guard, tick=100,
+                     sortie_history=[{'target': 'ナッテ', 'outcome': 'won', 'tick': 90}],
+                     world={'garrison': guard})
+
+    from docich.hanjuku_speedrun.hanjuku.strategy import corridor
+    sorties = {f'I:c9:ナッテ>シマウ:{n}': {'general': f'兵{n}', 'tick': 0,
+                                          'purpose': 'move', 'status': 'en_route'}
+               for n in range(corridor.SQUAD)}
+    assert not moves(9, captured, spare, tick=10, world={'sorties': sorties},
+                     **{corridor.WAVE: {'target': 'イデ！', 'tick': 0}})
     # Chapter 6 marches straight on its boss, so nobody walks ahead.
     held = [c for c in chart.castles(6) if not chart.is_boss_castle(c) and c != 'アルマムーン']
     assert not moves(6, [c for c in held if c not in ('トウトウ', 'アブダレ')],

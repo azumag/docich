@@ -1691,6 +1691,36 @@ def arrange(mem, candidates, request) -> dict:
     follow = False
     armies = param(mem, 'armies', 2 if chapter >= FOLLOW_FROM else 1)
     passes = (False, *(True,) * (armies - 1))
+    corridor_stage = chapter == 9
+    if corridor_stage:
+        from docich.hanjuku_speedrun.hanjuku.strategy import corridor
+        corridor_wave = mem.get(corridor.WAVE)
+        corridor_sent, corridor_held = {}, {}
+
+        def stage_blocked(source, target):
+            if source not in corridor_held:
+                corridor_held[source] = (corridor._capture_guard_short(mem, source)
+                                         or corridor._drained(mem, source, 'move'))
+            if corridor_held[source]:
+                return True
+            moved = 0
+            if isinstance(corridor_wave, dict):
+                moved = corridor._moved(mem, corridor_wave, target, source)
+                since = corridor_wave.get('tick')
+                for step, sortie in (_world(mem).get('sorties') or {}).items():
+                    if (not step.startswith(corridor.PREFIX) and isinstance(sortie, dict)
+                            and sortie.get('source') == source
+                            and (sortie.get('target') or sortie.get('planned_target')) == target
+                            and corridor._sortie_move_purpose(mem, step, sortie)
+                            and sortie.get('general') != NAME
+                            and type(sortie.get('tick')) is int and type(since) is int
+                            and sortie['tick'] >= since):
+                        moved += 1
+            return moved + corridor_sent.get((source, target), 0) >= corridor.SQUAD
+    else:
+        def stage_blocked(source, target):
+            return False
+
     for follow, wish, rule, source in ((f, w, r, s) for f in passes for r in found
                                        for w in map(stand_in, r.get('send', ()))
                                        # One name per pass: a relay moves everybody spare on,
@@ -1710,6 +1740,8 @@ def arrange(mem, candidates, request) -> dict:
             continue
         if wish.get('relay') is True:
             if not configured_gates or target not in listed:
+                continue
+            if rule['id'] == '9-stage' and stage_blocked(source, target):
                 continue
         elif not room(target):
             continue
@@ -1763,6 +1795,8 @@ def arrange(mem, candidates, request) -> dict:
         used.add(general)
         aimed.append(target)
         leaving[source] = leaving.get(source, 0) + 1
+        if rule['id'] == '9-stage' and wish.get('relay') is True:
+            corridor_sent[(source, target)] = corridor_sent.get((source, target), 0) + 1
         sends.append(order)
     hero = _hero_move(mem, garrison, owned)
     if hero is not None:
