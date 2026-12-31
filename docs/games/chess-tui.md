@@ -20,17 +20,17 @@ docichは自動インストールしません。
 
 ## 自動プレイ（PGNオートプレイ）
 
-`games/cli-wrappers/chess_tui_docich.sh` が同梱のPGNミニチュアを
+`games/cli-wrappers/chess_tui_docich.sh` が同梱の19世紀の名局PGNを
 `chess-tui --pgn <file> --no-sound --skin ASCII` で開き、PGNビューアの
 `Space`（オートプレイ切替）と `+`（速度上げ）をtmuxペインへ送信します。
-`CHESS_TUI_SCENE_SECONDS`（既定15秒）ごとに次の対局へ切り替え、
+`CHESS_TUI_SCENE_SECONDS`（既定20秒）ごとに次の対局へ切り替え、
 `DOCICH_TARGET_MATCHES`（既定3）シーン上映します。
 
 同梱PGN:
 
-- `games/chess-tui/pgn/fools_mate.pgn`
-- `games/chess-tui/pgn/scholars_mate.pgn`
-- `games/chess-tui/pgn/legals_mate.pgn`
+- `games/chess-tui/pgn/opera_game.pgn`（Paul Morphy、1858年、17手）
+- `games/chess-tui/pgn/immortal_game.pgn`（Adolf Anderssen、1851年、23手）
+- `games/chess-tui/pgn/evergreen_game.pgn`（Adolf Anderssen、1852年、24手）
 
 各シーン終了時に `<state_dir>/scores/chess-tui.jsonl` へ記録を1行追記します
 （名局再生のためスコアは0固定）。StockfishやLichess接続は使いません。
@@ -38,7 +38,7 @@ docichは自動インストールしません。
 ## 手動確認
 
 ```bash
-chess-tui --pgn games/chess-tui/pgn/fools_mate.pgn --no-sound --skin ASCII
+chess-tui --pgn games/chess-tui/pgn/opera_game.pgn --no-sound --skin ASCII
 ```
 
 PGNビューアで `Space` を押すとオートプレイが始まり、`+` / `-` で速度を変更できます。

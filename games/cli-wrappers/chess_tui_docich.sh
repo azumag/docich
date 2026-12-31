@@ -1,5 +1,5 @@
 #!/bin/sh
-# chess-tui scene loop for docich: auto-plays bundled PGN miniatures.
+# chess-tui scene loop for docich: auto-plays bundled famous-game PGNs.
 #
 # chess-tui's PGN viewer (--pgn) supports Space to toggle auto-play and +/- to
 # adjust speed.  This wrapper opens one bundled PGN at a time, enables
@@ -18,7 +18,10 @@ else
 fi
 CHESS_TUI_BIN="${CHESS_TUI_BIN:-chess-tui}"
 MAX_MATCHES="${CHESS_TUI_MAX_MATCHES:-${DOCICH_TARGET_MATCHES:-3}}"
-SCENE_SECONDS="${CHESS_TUI_SCENE_SECONDS:-15}"
+# Three "+" key presses raise chess-tui from 1x to 2.5x.  Twenty autoplay
+# seconds therefore cover the longest bundled game (47 plies, needing 18.8s)
+# while leaving a short final-position pause instead of cutting off the mate.
+SCENE_SECONDS="${CHESS_TUI_SCENE_SECONDS:-20}"
 PGN_DIR="${CHESS_TUI_PGN_DIR:-$ROOT/games/chess-tui/pgn}"
 PANE="${TMUX_PANE:-}"
 
@@ -45,10 +48,15 @@ record_scene() {
 
 matches=0
 while [ "$matches" -lt "$MAX_MATCHES" ]; do
+  # Canonical attacking games are better broadcast material than the former
+  # two-to-seven-move trap miniatures: they still finish inside one scene, but
+  # develop, sacrifice and mate in front of the viewer instead of spending most
+  # of the scene on a static final board.  Ply counts are 33/45/47, matching
+  # the twenty-second 2.5x budget above.
   case $((matches % 3)) in
-    0) PGN="$PGN_DIR/fools_mate.pgn" ;;
-    1) PGN="$PGN_DIR/scholars_mate.pgn" ;;
-    *) PGN="$PGN_DIR/legals_mate.pgn" ;;
+    0) PGN="$PGN_DIR/opera_game.pgn" ;;
+    1) PGN="$PGN_DIR/immortal_game.pgn" ;;
+    *) PGN="$PGN_DIR/evergreen_game.pgn" ;;
   esac
   # Preserve the tmux pane stdin explicitly (see _run_with_driver.sh).
   exec 9<&0
