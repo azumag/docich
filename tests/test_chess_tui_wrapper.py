@@ -9,15 +9,45 @@ ROOT = Path(__file__).resolve().parents[1]
 WRAPPER = ROOT / "games" / "cli-wrappers" / "chess_tui_docich.sh"
 
 
+def _pgn_san_tokens(content: str) -> list[str]:
+    tokens = []
+    for line in content.splitlines():
+        if line.startswith("["):
+            continue
+        for raw_token in line.split():
+            san = raw_token.rsplit(".", 1)[-1]
+            if not san or san in {"1-0", "0-1", "1/2-1/2", "*"} or san.startswith("$"):
+                continue
+            san = san.rstrip("!?")
+            if san:
+                tokens.append(san)
+    return tokens
+
+
 def test_chess_tui_config_and_pgn_assets():
     text = (ROOT / "config" / "games" / "chess-tui.toml").read_text(encoding="utf-8")
     assert 'command = "/bin/sh games/cli-wrappers/chess_tui_docich.sh"' in text
     assert 'requires = ["chess-tui"]' in text
     assert "self_play = true" in text
-    for name in ("fools_mate.pgn", "scholars_mate.pgn", "legals_mate.pgn"):
+    expected = {
+        "opera_game.pgn": (33, "Rd8#"),
+        "immortal_game.pgn": (45, "Be7#"),
+        "evergreen_game.pgn": (47, "Bxe7#"),
+    }
+    for name, (ply_count, mate_move) in expected.items():
         path = ROOT / "games" / "chess-tui" / "pgn" / name
         content = path.read_text(encoding="utf-8")
-        assert "[Event " in content and "1." in content
+        tokens = _pgn_san_tokens(content)
+        assert "[Event " in content and "[Result \"1-0\"]" in content
+        assert len(tokens) == ply_count
+        assert tokens[-1] == mate_move
+    for relative in (
+        "src/docich/comment/sorengame_context.py",
+        "scripts/comment/comment.sh",
+    ):
+        assert "同梱の19世紀の名局をオートプレイで再生する" in (
+            ROOT / relative
+        ).read_text(encoding="utf-8")
 
 
 def test_chess_tui_wrapper_auto_plays_pgn_and_records_scenes(tmp_path):
@@ -48,7 +78,7 @@ def test_chess_tui_wrapper_auto_plays_pgn_and_records_scenes(tmp_path):
         "TMUX_PANE": "%9",
         "CHESS_TUI_BIN": str(fake),
         "CHESS_TUI_SCENE_SECONDS": "1",
-        "CHESS_TUI_MAX_MATCHES": "2",
+        "CHESS_TUI_MAX_MATCHES": "3",
         "CHESS_TUI_SCORELOG": str(scorelog),
     })
     result = subprocess.run(
@@ -56,15 +86,16 @@ def test_chess_tui_wrapper_auto_plays_pgn_and_records_scenes(tmp_path):
     )
     assert result.returncode == 0, result.stderr
     game_lines = calls.read_text(encoding="utf-8").splitlines()
-    assert len(game_lines) == 2
+    assert len(game_lines) == 3
     assert all("--pgn" in line and "--no-sound" in line and "--skin ASCII" in line for line in game_lines)
-    assert "fools_mate.pgn" in game_lines[0]
-    assert "scholars_mate.pgn" in game_lines[1]
+    assert "opera_game.pgn" in game_lines[0]
+    assert "immortal_game.pgn" in game_lines[1]
+    assert "evergreen_game.pgn" in game_lines[2]
     sent = keys.read_text(encoding="utf-8").splitlines()
     assert any("Space" in line for line in sent)
     assert any("+" in line for line in sent)
     rows = [json.loads(line) for line in scorelog.read_text(encoding="utf-8").splitlines()]
-    assert len(rows) == 2
+    assert len(rows) == 3
     assert all(row["game"] == "chess-tui" and row["score"] == 0 for row in rows)
 
 

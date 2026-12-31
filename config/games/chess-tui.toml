@@ -16,10 +16,10 @@ font_size = 18
 [agent]
 enabled = false
 
-# Rust製チェスTUI。同梱のPGNミニチュアをPGNビューアのオートプレイで上映する。
+# Rust製チェスTUI。同梱の19世紀の名局PGNをPGNビューアのオートプレイで上映する。
 [corner]
 self_play = true
-intro = "chess-tuiはターミナルで遊べるチェスTUIです。同梱の名局ミニチュアをオートプレイで再生します。"
+intro = "chess-tuiはターミナルで遊べるチェスTUIです。同梱の19世紀の名局をオートプレイで再生します。"
 
 [retro_corner]
 unattended = true
