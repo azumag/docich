@@ -65,6 +65,28 @@ def test_the_next_defender_opens_a_battle_and_the_loss_is_not_a_capture():
     assert CASTLE not in mem['captured']
 
 
+def test_an_unproven_friendly_entry_is_corrected_by_the_player_panel():
+    mem = {'chapter': 8, 'tick': 100, 'captured': ['あるまむーん'],
+           'attack': {'general': 'ヘスティア', 'side': 'enemy', 'castle': 'えど', 'step': None}}
+    opening = Screen([], None, '', kind='battle', battle=Battle('ランプータン', 27, 'ヘスティア', 25))
+    for _ in range(2):
+        policy.battle_step(opening, mem)
+        mem['tick'] += 1
+    assert (mem['battle']['ally'], mem['battle']['side'], mem['battle']['castle']) == (
+        'ヘスティア', 'attack', 'えど')
+
+    mem['battle']['enemy_hp'] = 0
+    successor = Screen([], None, '', kind='battle', battle=Battle('コンポート', 55, 'ヘスティア', 25))
+    for _ in range(2):
+        policy.battle_step(successor, mem)
+        mem['tick'] += 1
+    [handoff] = decisions(mem, 'attack_defender_successor')
+    assert (handoff['previous_enemy'], handoff['enemy']) == ('ランプータン', 'コンポート')
+    assert (mem['battle']['enemy'], mem['battle']['side'], mem['battle']['castle']) == (
+        'コンポート', 'attack', 'えど')
+    assert mem['battle']['continuous_attack'] is True
+
+
 def test_attack_successor_carries_egg_unavailability_into_the_loss_receipt():
     # docich#6757: ココットが前の守備将軍戦で「たまごをつかう」が使えないことを
     # 測定済みでも、次の守備将軍へ記録が切り替わると証拠が落ち、台帳の正数だけで

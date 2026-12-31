@@ -173,6 +173,8 @@ def _battle_context(mem, ally):
                 'entry_evidence': 'measured_boss_entry'}
     if attack.get('side') == 'defense' or (attack.get('general') and attack.get('general') == ally):
         side = attack.get('side')
+        if side == 'enemy' and attack.get('general') == ally:
+            side = 'attack'
         if side == 'attack' and attack.get('castle') in captured:
             side = 'defense'          # a battle at a castle we hold is not a capture attempt
         step = attack.get('step')
