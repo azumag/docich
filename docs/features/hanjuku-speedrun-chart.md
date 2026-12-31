@@ -3072,16 +3072,20 @@ a0006-g1990 第12話（2026-12-31 02:21–02:38 JST）の再確認では、02:21
 - `boss_order_no_start` の `observed_metric` に `start_stage` を追加し、
   `initial`（ボス注文の開始前）、`post_order_start`（ボス注文は開始したが突入記録なし）、
   `post_entry`（ボス突入後）、`post_entry_unmeasured`（突入が勝敗未確定で閉じた後）を
-  分ける。判定には同じ章の decision journal に残る最新のボス関連記録だけを使う。
+  分ける。判定には同じ章の decision journal を使う。`boss_battle_seed_closed` には
+  `fight_closed` を残し、戦闘HPを読めた閉鎖を勝敗未確定と混同しない。v2537より前の
+  closure行では、直前の `battle_result` だけを measured fight の証拠として使う。
 - `start_stage` が変わったときは同じ阻止条件でも再記録する。月次監査の bounded row と
   issue表にも `kind` / `start_stage` を残し、`boss_no_start<kind=...,stage=...>` として
   読めるようにする。
 - これは診断の分類だけを細かくする変更で、出撃候補・startability・再送間隔などの
   操作判断は変えない。勝敗未確定で閉じた後の再送を速くするかは別問題として扱う。
 - 回帰テストでは、staging gathering が `initial` のままであること、勝敗未確定で閉じた
-  ボス突入の後が `post_entry_unmeasured` になること、ボス注文開始後が `post_order_start`
-  になること、`start_stage` だけが変わっても重複抑止で欠損しないこと、監査表示へ
-  `kind` / `stage` が出ることを確認する。テストは未実行のため、結果はCIで確認する。
+  ボス突入の後が `post_entry_unmeasured` になること、その後の overdue record が closeを
+  隠さないこと、measured fightを伴うlegacy closeが `post_entry` へ留まること、ボス注文開始後が
+  `post_order_start` になること、`start_stage` だけが変わっても重複抑止で欠損しないこと、
+  closureに `fight_closed` が残ること、監査表示へ `kind` / `stage` が出ることを確認する。
+  テストは未実行のため、結果はCIで確認する。
   v2537本番での効果は未確認。
 
 ## v2536: 死亡後に再加入した将軍の卵状態を持ち越さない

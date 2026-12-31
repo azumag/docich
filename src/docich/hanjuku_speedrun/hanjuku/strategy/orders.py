@@ -3216,19 +3216,51 @@ def order_start_blocker(order, mem, *, status=None, owned=None):
     return None
 
 
+def _legacy_boss_seed_close_had_fight(rows, index, row):
+    """Infer pre-v2537 closure rows from their adjacent battle_result.
+
+    ``_close_boss_entry_seed`` records ``battle_result`` immediately before
+    the seed-close row when the monster fight was measured.  Older journal
+    rows do not carry ``fight_closed``, so only that adjacent result can
+    distinguish a measured close from an entry that ended before combat.
+    """
+    if index <= 0 or not isinstance(rows, list) or not isinstance(row, dict):
+        return False
+    prev = rows[index - 1]
+    if not isinstance(prev, dict) or prev.get('decision') != 'battle_result':
+        return False
+    if prev.get('chapter') != row.get('chapter'):
+        return False
+    if (row.get('ally') or prev.get('ally')) and prev.get('ally') != row.get('ally'):
+        return False
+    return True
+
+
+def _boss_seed_close_unmeasured(rows, index, row, metric):
+    if metric.get('precombat') is not True:
+        return False
+    fight_closed = metric.get('fight_closed')
+    if fight_closed is True:
+        return False
+    if fight_closed is False:
+        return True
+    return not _legacy_boss_seed_close_had_fight(rows, index, row)
+
+
 def _boss_no_start_stage(mem):
     """Classify whether a boss no-start frame is initial work or a relaunch.
 
-    The decision rows are the journal of this run.  Reading the latest
-    boss-relevant row in the current chapter keeps the common relaunch
-    case separate from the first-wave candidate problem: an order may have
-    started, or a boss entry may have closed before its fight was measured,
-    even though the current frame has no active boss order.
+    The decision rows are the journal of this run.  Folding the current
+    chapter in order keeps the common relaunch case separate from the
+    first-wave candidate problem.  In particular, a launch or overdue record
+    after an unmeasured entry close does not erase that close: only a new
+    boss entry seed moves the stage back to the post-entry relaunch state.
     """
     rows = mem.get('_records')
     if not isinstance(rows, list):
         return 'initial'
-    for row in reversed(rows):
+    stage = 'initial'
+    for index, row in enumerate(rows):
         if not isinstance(row, dict):
             continue
         if row.get('chapter') != mem.get('chapter'):
@@ -3236,15 +3268,18 @@ def _boss_no_start_stage(mem):
         decision = row.get('decision')
         metric = row.get('observed_metric')
         metric = metric if isinstance(metric, dict) else {}
-        if decision == 'boss_battle_seed_closed' and metric.get('precombat') is True:
-            return 'post_entry_unmeasured'
         if decision == 'boss_battle_seeded':
-            return 'post_entry'
-        if decision in ('boss_sortie_overdue', 'boss_wave_reinforced'):
-            return 'post_order_start'
-        if decision == 'order_start' and chart.is_boss_castle(row.get('target')):
-            return 'post_order_start'
-    return 'initial'
+            stage = 'post_entry'
+        elif (decision == 'boss_battle_seed_closed'
+              and _boss_seed_close_unmeasured(rows, index, row, metric)):
+            stage = 'post_entry_unmeasured'
+        elif decision in ('boss_sortie_overdue', 'boss_wave_reinforced'):
+            if stage == 'initial':
+                stage = 'post_order_start'
+        elif decision == 'order_start' and chart.is_boss_castle(row.get('target')):
+            if stage == 'initial':
+                stage = 'post_order_start'
+    return stage
 
 
 def _boss_no_start_stage_reason(stage):

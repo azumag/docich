@@ -4216,6 +4216,7 @@ def _close_boss_entry_seed(mem, cur, screen_kind, reason, *, preserve_attack=Fal
             ally=cur.get('ally'), castle=cur.get('castle'), side=cur.get('side'),
             screen_kind=screen_kind,
             observed_metric={'panel': cur.get('panel'), 'precombat': True,
+                             'fight_closed': fight_closed,
                              'enemy': cur.get('enemy'), 'enemy_expected': cur.get('enemy_expected'),
                              'start_ally_hp': cur.get('start_ally_hp'),
                              'start_enemy_hp': cur.get('start_enemy_hp')},

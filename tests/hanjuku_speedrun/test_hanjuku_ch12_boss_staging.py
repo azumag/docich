@@ -638,3 +638,30 @@ def test_boss_no_start_reemits_when_only_the_relaunch_stage_changes():
     assert len(rows) == 2
     assert rows[0]['observed_metric']['start_stage'] == 'initial'
     assert rows[1]['observed_metric']['start_stage'] == 'post_entry_unmeasured'
+
+def test_an_overdue_record_after_an_unmeasured_entry_does_not_hide_the_close():
+    mem = memory()
+    mem['_records'].extend([
+        {'decision': 'boss_battle_seed_closed', 'chapter': 12,
+         'observed_metric': {'precombat': True}},
+        {'decision': 'boss_sortie_overdue', 'chapter': 12},
+    ])
+
+    orders._record_boss_order_no_start(mem, {'12-B1': 'general_en_route'})
+
+    rows = [r for r in mem['_records'] if r['decision'] == 'boss_order_no_start']
+    assert rows[-1]['observed_metric']['start_stage'] == 'post_entry_unmeasured'
+
+def test_a_legacy_measured_entry_close_is_not_misread_as_unmeasured():
+    mem = memory()
+    mem['_records'].extend([
+        {'decision': 'boss_battle_seeded', 'chapter': 12, 'ally': 'パプリカ'},
+        {'decision': 'battle_result', 'chapter': 12, 'ally': 'パプリカ'},
+        {'decision': 'boss_battle_seed_closed', 'chapter': 12, 'ally': 'パプリカ',
+         'observed_metric': {'precombat': True}},
+    ])
+
+    orders._record_boss_order_no_start(mem, {'12-B1': 'general_en_route'})
+
+    rows = [r for r in mem['_records'] if r['decision'] == 'boss_order_no_start']
+    assert rows[-1]['observed_metric']['start_stage'] == 'post_entry'
