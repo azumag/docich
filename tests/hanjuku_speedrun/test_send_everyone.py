@@ -35,7 +35,8 @@ def test_the_gate_and_the_planner_share_the_limit(chapter, limit):
     assert held(limit)
 
 
-def test_a_general_who_won_a_defence_is_free_again():
+@pytest.mark.parametrize('outcome', ['win', 'loss'])      # v2560: the fallen do not march either
+def test_a_general_who_fought_a_defence_is_off_the_road(outcome):
     castle = chart.home_castle(5)
     mem = {'chapter': 5, 'tick': 100, 'captured': [castle], 'world': {
         'sorties': {'I:1': {'general': 'ヘルメス', 'target': 'クロチェット', 'source': castle,
@@ -44,9 +45,9 @@ def test_a_general_who_won_a_defence_is_free_again():
                             'status': 'en_route', 'tick': 50}},
         'launched_orders': {'I:1': {'target': 'クロチェット'}}}}
     row = {'decision': 'battle_result', 'side': 'defense', 'ally': 'ヘルメス', 'castle': castle}
-    rta_chart.observe(mem, [{**row, 'outcome': 'loss'}])
+    rta_chart.observe(mem, [{**row, 'outcome': 'unclassified'}])
     assert set(mem['world']['sorties']) == {'I:1', 'I:2'}
-    rta_chart.observe(mem, [{**row, 'outcome': 'win'}])
+    rta_chart.observe(mem, [{**row, 'outcome': outcome}])
     assert set(mem['world']['sorties']) == {'I:2'}
     assert mem['world']['launched_orders'] == {}
 
