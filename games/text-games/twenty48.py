@@ -7,6 +7,12 @@ import random
 from _common import parse_args, pause, record_score, render
 
 DIRECTIONS = ("up", "left", "down", "right")
+# The old 150-move stop made the stated goal unreachable: merging preserves
+# total tile mass, and 150 random spawns add only about 330 mass while a 2048
+# tile alone needs at least 2048.  Fixed-seed evaluation (40 seeds) ended every
+# game before 1200 moves and produced the same results at caps 1200/1500/2000,
+# so 1200 keeps a hard upper bound without cutting off observed winning runs.
+MOVE_LIMIT = 1200
 
 
 def _compress(line: list[int]) -> tuple[list[int], int]:
@@ -143,7 +149,7 @@ def main() -> int:
     score = 0
     moves = 0
     render(frame(board, score, moves))
-    while moves < 150 and max(max(row) for row in board) < 2048:
+    while moves < MOVE_LIMIT and max(max(row) for row in board) < 2048:
         direction = choose_move(board, rng)
         if direction is None:
             break
