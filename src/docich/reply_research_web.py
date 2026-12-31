@@ -52,7 +52,7 @@ WIKIPEDIA_API_HOSTS = frozenset({"en.wikipedia.org", "ja.wikipedia.org"})
 # receipt verifier can re-check.  Query construction and response parsing both
 # require exactly this shape so generic JSON endpoints cannot become evidence.
 WIKIPEDIA_EXTRACT_QUERY_KEYS = frozenset({
-    "action", "format", "formatversion", "prop", "explaintext", "exintro", "titles",
+    "action", "format", "formatversion", "prop", "explaintext", "exintro", "pageids",
 })
 ARXIV_ABS_PATH_RE = re.compile(r"^/abs/\d{4}\.\d{4,5}(?:v\d+)?$", re.IGNORECASE)
 ARXIV_DISCIPLINE_CATEGORIES = {
@@ -198,9 +198,15 @@ def extract_text(body: bytes, content_type: str) -> str:
     return text
 
 
-def _wikipedia_extract_url(host: str, title: str) -> str | None:
-    """Canonical fixed-shape MediaWiki plaintext-introduction evidence URL."""
-    if host not in WIKIPEDIA_API_HOSTS or not isinstance(title, str) or not 1 <= len(title) <= 256:
+def _wikipedia_extract_url(host: str, pageid: int) -> str | None:
+    """Canonical fixed-shape MediaWiki plaintext-introduction evidence URL.
+
+    Search already returns the numeric page id.  Using it in the evidence URL
+    keeps the fixed API query short for every legal article title; a title
+    parameter would percent-encode long Japanese names beyond the broker's
+    deliberate 512-character URL ceiling before the article could be fetched.
+    """
+    if host not in WIKIPEDIA_API_HOSTS or type(pageid) is not int or not 1 <= pageid < 2**63:
         return None
     query = urlencode([
         ("action", "query"),
@@ -209,7 +215,7 @@ def _wikipedia_extract_url(host: str, title: str) -> str | None:
         ("prop", "extracts"),
         ("explaintext", "1"),
         ("exintro", "1"),
-        ("titles", title),
+        ("pageids", str(pageid)),
     ])
     return canonical_url(f"https://{host}/w/api.php?{query}")
 
@@ -238,9 +244,13 @@ def _wikipedia_extract_text(url: str, body: bytes) -> str:
         "explaintext": ["1"],
         "exintro": ["1"],
     }
+    raw_pageids = params.get("pageids", [])
+    pageid = None
+    if len(raw_pageids) == 1 and raw_pageids[0].isascii() and raw_pageids[0].isdigit():
+        pageid = int(raw_pageids[0])
     if (set(params) != WIKIPEDIA_EXTRACT_QUERY_KEYS
             or any(params.get(key) != value for key, value in expected.items())
-            or len(params.get("titles", [])) != 1 or not params["titles"][0]):
+            or pageid is None or not 1 <= pageid < 2**63):
         raise ValueError('mime')
     if len(body) > MAX_BODY:
         raise ValueError('body')
@@ -254,7 +264,12 @@ def _wikipedia_extract_text(url: str, body: bytes) -> str:
         raise ValueError('body')
     page = pages[0]
     text = page.get("extract")
-    if page.get("title") != params["titles"][0] or not isinstance(text, str) or '\x00' in text:
+    title = page.get("title")
+    response_pageid = page.get("pageid")
+    if (type(response_pageid) is not int or response_pageid != pageid
+            or not isinstance(title, str)
+            or not 1 <= len(title) <= 256 or any(ord(ch) < 0x20 for ch in title)
+            or not isinstance(text, str) or '\x00' in text):
         raise ValueError('body')
     if not text.strip() or len(text.encode('utf-8')) > MAX_TEXT:
         raise ValueError('text_limit')
@@ -842,11 +857,9 @@ def wikipedia_search_worker(query: str, timeout: float) -> dict:
             external_urls: list[str] = []
             article_urls: list[str] = []
             for page in sorted((p for p in pages if type(p) is dict), key=page_order)[:4]:
-                title = page.get("title")
-                if type(title) is str and 1 <= len(title) <= 256:
-                    article = _wikipedia_extract_url(host, title)
-                    if article and article not in article_urls:
-                        article_urls.append(article)
+                article = _wikipedia_extract_url(host, page.get("pageid"))
+                if article and article not in article_urls:
+                    article_urls.append(article)
                 extlinks = page.get("extlinks", [])
                 if not isinstance(extlinks, list):
                     continue
