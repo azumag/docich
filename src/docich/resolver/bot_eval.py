@@ -423,7 +423,11 @@ def bot_preset(g, game: str) -> dict:
     }
     cols, rows = dimensions.get(game, (80, 24))
     return {
-        "binary": lambda _game: _resolve_binary(game),
+        # Keep the preset-owned binary factory.  Bastet deliberately differs
+        # from the plain /usr/games lookup because evaluation must use the same
+        # Drop=13 HOME binding as production; replacing it here would evaluate
+        # controls that the live wrapper never uses.
+        "binary": presets[game]["command"],
         "bot_cmd": presets[game]["bot_cmd"],
         "cols": cols,
         "rows": rows,

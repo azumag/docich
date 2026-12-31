@@ -270,6 +270,13 @@ def test_bastet_preset_uses_the_drop_keybinding_binary(tmp_path, monkeypatch):
     assert bot_eval._bot_presets()["bastet"]["command"]("bastet")[0] == "/usr/bin/env"
 
 
+def test_corner_improve_bastet_preset_keeps_the_drop_keybinding_binary(tmp_path, monkeypatch):
+    """The production improvement path must evaluate the same controls it deploys."""
+    monkeypatch.setenv("DOCICH_BOTEVAL_BASTET_HOME", str(tmp_path / "home"))
+    preset = bot_eval.bot_preset(None, "bastet")
+    assert preset["binary"]("bastet")[0] == "/usr/bin/env"
+
+
 def test_bastet_end_patterns_cover_the_real_high_score_table_and_reset():
     kwargs = bot_eval._bot_presets()["bastet"]["run_kwargs"]
     table = "\n".join([
