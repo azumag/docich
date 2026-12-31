@@ -1,6 +1,7 @@
 """無人復旧: いつ動き、何回で止まり、何には触れないか。"""
 from __future__ import annotations
 
+import datetime as dt
 import json
 import os
 from pathlib import Path
@@ -85,6 +86,10 @@ class Harness:
     def tick(self, advance=0.0):
         self.now += advance
         return self.worker.tick()
+
+    def deadline(self, offset_s):
+        return dt.datetime.fromtimestamp(
+            self.now + offset_s, tz=dt.timezone.utc).isoformat()
 
     def board(self, state, age):
         path = self.soren / "game_state.json"
@@ -710,7 +715,7 @@ def test_in_flight_or_corrupt_plane_is_never_touched(h, phase):
 
 @pytest.mark.parametrize("phase", ["draining", "quiescing", "stopping"])
 def test_expired_waiting_plane_uses_the_fifo_fallback_after_grace(h, phase):
-    h.switch_waiting_plane(phase, "2020-01-01T00:00:00+00:00")
+    h.switch_waiting_plane(phase, h.deadline(-1))
     assert h.tick()["status"] == "waiting"
     assert h.tick(ar.SWITCH_EXPIRED_FALLBACK_GRACE_S - 1)["status"] == "waiting"
     result = h.tick(1)
@@ -724,7 +729,7 @@ def test_expired_waiting_plane_uses_the_fifo_fallback_after_grace(h, phase):
 
 def test_expired_waiting_plane_is_detected_and_restarted_while_writer_lock_is_busy(h):
     request_id = "12345678-1234-5678-1234-567812345678"
-    h.switch_waiting_plane("quiescing", "2020-01-01T00:00:00+00:00", request_id)
+    h.switch_waiting_plane("quiescing", h.deadline(-1), request_id)
     with h.store.lock(exclusive=True):
         fault, plane = ar.AutoRecovery.detect(h.worker)
         assert fault is not None
@@ -736,7 +741,7 @@ def test_expired_waiting_plane_is_detected_and_restarted_while_writer_lock_is_bu
 
 
 def test_lockless_fallback_does_not_widen_detection_to_an_unexpired_switch(h):
-    h.switch_waiting_plane("draining", "2099-01-01T00:00:00+00:00")
+    h.switch_waiting_plane("draining", h.deadline(3600))
     with h.store.lock(exclusive=True):
         with pytest.raises(ar.GameSwitchBusyError):
             ar.AutoRecovery.detect(h.worker)
@@ -744,7 +749,7 @@ def test_lockless_fallback_does_not_widen_detection_to_an_unexpired_switch(h):
 
 
 def test_switch_fifo_grace_survives_waiting_phase_transitions(h):
-    deadline = "2020-01-01T00:00:00+00:00"
+    deadline = h.deadline(-1)
     h.switch_waiting_plane("draining", deadline)
     assert h.tick()["status"] == "waiting"
     assert h.tick(500)["status"] == "waiting"
@@ -756,7 +761,7 @@ def test_switch_fifo_grace_survives_waiting_phase_transitions(h):
 
 def test_switch_fifo_restart_is_refused_once_the_expired_proof_is_gone(h):
     request_id = "12345678-1234-5678-1234-567812345678"
-    h.switch_waiting_plane("draining", "2020-01-01T00:00:00+00:00", request_id)
+    h.switch_waiting_plane("draining", h.deadline(-1), request_id)
     canonical, _ = h.store.canonical.load()
     canonical.update(phase="ready", operation=None, request_id=None, deadline_at=None)
     h.store.canonical.save(canonical)
@@ -773,17 +778,39 @@ def test_switch_fifo_restart_uses_the_reviewed_user_unit_without_blocking(h, mon
 
     monkeypatch.setattr(ar.subprocess, "run", run)
     assert h.worker._systemctl_restart_switch_fifo() == 0
-    cmd, kwargs = calls[0]
-    assert cmd == ["systemctl", "--user", "--no-block", "restart",
-                   "docich-game-switch-fifo.service"]
-    assert kwargs["timeout"] == ar.SYSTEMCTL_NO_BLOCK_TIMEOUT_S
-    assert kwargs["stdin"] is ar.subprocess.DEVNULL
-    assert kwargs["stdout"] is ar.subprocess.DEVNULL
-    assert kwargs["stderr"] is ar.subprocess.DEVNULL
+    assert len(calls) == 2
+    timer_cmd, timer_kwargs = calls[0]
+    service_cmd, service_kwargs = calls[1]
+    assert timer_cmd == ["systemctl", "--user", "enable", "--now",
+                         "docich-game-switch-fifo.timer"]
+    assert service_cmd == ["systemctl", "--user", "--no-block", "restart",
+                           "docich-game-switch-fifo.service"]
+    for kwargs in (timer_kwargs, service_kwargs):
+        assert kwargs["timeout"] == ar.SYSTEMCTL_NO_BLOCK_TIMEOUT_S
+        assert kwargs["stdin"] is ar.subprocess.DEVNULL
+        assert kwargs["stdout"] is ar.subprocess.DEVNULL
+        assert kwargs["stderr"] is ar.subprocess.DEVNULL
+
+
+def test_switch_fifo_restart_still_restarts_the_service_when_timer_enable_fails(h, monkeypatch):
+    calls = []
+
+    def run(cmd, **kwargs):
+        calls.append(cmd)
+        return SimpleNamespace(returncode=1 if cmd[-1].endswith(".timer") else 0)
+
+    monkeypatch.setattr(ar.subprocess, "run", run)
+    assert h.worker._systemctl_restart_switch_fifo() == 1
+    assert len(calls) == 2
+    assert calls[1][-1] == "docich-game-switch-fifo.service"
 
 
 def test_unexpired_waiting_plane_is_left_to_the_primary_fifo_watchdog(h):
-    h.switch_waiting_plane("draining", "2099-01-01T00:00:00+00:00")
+    # The fake clock is intentionally advanced far beyond the fallback grace to
+    # prove that an unexpired deadline never enters this recovery.  Keep the
+    # deadline beyond that advance; 3600 seconds would itself expire and test
+    # the opposite branch.
+    h.switch_waiting_plane("draining", h.deadline(200000))
     h.tick()
     assert h.tick(100000)["status"] == "healthy"
     assert h.coordinator.calls == []

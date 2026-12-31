@@ -17,7 +17,7 @@ owner-only のまま残る。
 | `rotation-latch` | ローテーションが `recovery_required` | 10分 | `recover_corner_rotation.sh`（operator の `recover-failed` と同じ） |
 | `rotation-unowned` | `dispatched` 予約の実行プロセスが生きているのに、対象 corner の owner state に同じ request id が無い | 15分 | 対象プロセスが属する reviewed rotation service を stop（timer が次の tick を起こす） |
 | `rotation-execute-overdue` | `dispatched` 予約の exact owner が active のまま hard end を越え、stable な game-switch が同じ runtime を映し続ける | 5分 | 対象プロセスが属する reviewed rotation service を stop（owner state と latch は編集しない） |
-| `switch-fifo-expired` | game-switch が `draining` / `quiescing` / `stopping` のまま、検証できる deadline を超えている | 15分 | `docich-game-switch-fifo.service` を no-block restart（同じ `maintain-fifo` 経路。canonical phase や台帳は編集しない） |
+| `switch-fifo-expired` | game-switch が `draining` / `quiescing` / `stopping` のまま、検証できる deadline を超えている | 15分 | `docich-game-switch-fifo.timer` を enable/start し、`docich-game-switch-fifo.service` を no-block restart（同じ `maintain-fifo` 経路。canonical phase や台帳は編集しない） |
 | `yield-unpark` | 譲渡コーナー中に裏のソ連ゲームが停止したまま | 5分 | `recover_soren_yield.sh` |
 | `soren-round` | ソ連ゲームの盤面が固まっている（MOVE は30分、STOP / GAMEOVER は10分更新なし。切替待ち中も含む） | 1分 | `recover_soren_round.sh`（盤面を退避して試合を作り直す） |
 | `hanjuku-dead` | 半熟英雄が稼働中の記録なのに、死亡を証明できる（生存確認が偽、window 消滅、command port が2回無応答） | 5分 | `recover_hanjuku_runtime.sh` |
@@ -41,7 +41,7 @@ owner-only のまま残る。
   でないときや、復旧の対象外と確定した異常では聞かない。
 - アンケートの票数と判定は `vm-corner-monitor.yml` が Issue「[auto recovery] 視聴者アンケート: …」
   に反映する（障害1件につき1つ。聞き直しは同じ Issue に追記し、直ったら自動で閉じる）。
-- 期限切れの `draining` と中断した切替は、従来どおり `docich-game-switch-fifo.timer` が復旧する。`switch-fifo-expired` はその担当 timer/service が残した停止だけを拾う予備経路で、期限前または deadline を検証できない切替中には触れない。restart 後の実際の cancel ACK・FIFO 再駆動も既存の `maintain-fifo` だけが行う。
+- 期限切れの `draining` と中断した切替は、従来どおり `docich-game-switch-fifo.timer` が復旧する。`switch-fifo-expired` はその担当 timer/service が残した停止だけを拾う予備経路で、期限前または deadline を検証できない切替中には触れない。timer 自体が止められていると1回の service restart 後に定期監視が戻らないため、復旧操作では timer も idempotent に enable/start する。restart 後の実際の cancel ACK・FIFO 再駆動も既存の `maintain-fifo` だけが行う。
 - game-switch の排他ロックを誰かが保持していても、`switch-fifo-expired` だけは atomic な canonical state を lock なしで読み、同じ期限切れ request を再確認して restart できる。これは lock 保持中に固まった `maintain-fifo` を拾うための狭い読み取り経路で、receipt 台帳やほかの故障判定には使わない。canonical が不正・欠落・別 request へ進んでいる場合は従来どおり触らない。
 - メリケンAIの停止マーカーの取り残しは soviet_now の `_soren91_stop_in_progress` が15分で外す。
 
