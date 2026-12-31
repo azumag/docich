@@ -1,11 +1,12 @@
 name: VM stream visual probe
 
-# External black-box detection for a frozen game area on the live stream
-# (docich#7785).  The probe never touches the VM, the encoder or any
-# credential: it reads the public Twitch preview thumbnail every twenty
+# External black-box detection for a frozen or black waiting game area on the
+# live stream (docich#7785/#8991).  The probe never touches the VM, the encoder
+# or any credential: it reads the public Twitch preview thumbnail every twenty
 # minutes, measures how much of the central game area actually moved since the
-# previous run, and keeps one deduplicated Issue open while the area stays
-# frozen.  It runs as its own fixed workflow with its own concurrency group
+# previous run plus whether the centred black waiting presentation persists,
+# and keeps one deduplicated Issue open while either failure stays active.
+# It runs as its own fixed workflow with its own concurrency group
 # and the run-scoped GITHUB_TOKEN, so a jammed monitor queue or a dead VM
 # cannot blind it — the detector is independent of everything it watches.
 #
