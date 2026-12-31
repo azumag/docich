@@ -73,6 +73,13 @@ class NinvadersBrainTest(unittest.TestCase):
         self.assertEqual(self.keys(_pane(30)), ["Right", "Space"])  # blocked lane: slides to a gap
         self.assertEqual(self.keys(_pane(12)), ["Right", "Space"])  # sweeps toward it
 
+    def test_adjacent_open_lane_is_used_when_bunker_blocks_current_shot(self):
+        # In the captured real frame the ship at x=33 is only one column from
+        # the open target lane x=34, but x=33 itself still has bunker residue.
+        # Staying inside the ±1 alignment deadzone makes every shot hit that
+        # residue instead of the open invader lane.
+        self.assertEqual(self.keys(_pane(33)), ["Right", "Space"])
+
     def test_blocked_alien_column_still_draws_fire_when_no_lane_is_open(self):
         grid = [list("".ljust(80)) for _ in range(24)]
         for i, ch in enumerate("-O-"):
