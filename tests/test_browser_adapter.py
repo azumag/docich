@@ -180,6 +180,7 @@ class TestCommandBuild(BrowserAdapterTestBase):
         self.assertIn("window.innerWidth / baseWidth", text)
         self.assertIn("canvas.style.width", text)
         self.assertIn("image-rendering: pixelated", text)
+        self.assertIn("background-color: black !important", text)
         # The outer Node template literal must preserve a literal backslash-n in
         # the injected page expression; one backslash is expanded before CDP
         # evaluation and makes the expression a syntax error.
