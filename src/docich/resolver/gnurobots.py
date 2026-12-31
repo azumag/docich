@@ -248,14 +248,13 @@ def _compress_static_actions(actions):
     return compressed
 
 
-def _render_static_map_plan(map_text: str, weights: dict) -> str | None:
+def _render_static_map_plan(map_text: str) -> str | None:
     actions = _static_map_plan_actions(map_text)
     if actions is None:
         return None
     lines = [
         ";;; docich gnurobots resolver (rendered; DO NOT edit by hand)",
         ";;; static map-aware plan; search/flee weights are unnecessary on a known map",
-        ";;; weights: " + " ".join(f"{key}={int(round(float(weights[key])))}" for key in _WEIGHT_KEYS),
     ]
     for kind, value in _compress_static_actions(actions):
         if kind == "turn":
@@ -280,7 +279,7 @@ def render(weights: dict, *, map_text: str | None = None) -> str:
     if weights:
         st.update({k: weights[k] for k in st if k in weights})
     if map_text is not None:
-        planned = _render_static_map_plan(map_text, st)
+        planned = _render_static_map_plan(map_text)
         if planned is not None:
             return planned
     out = TEMPLATE
