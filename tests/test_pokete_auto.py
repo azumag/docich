@@ -1,9 +1,11 @@
 """External driver for the original pokete package."""
+import importlib.util
 import json
 import os
 from pathlib import Path
 import pty
 import subprocess
+import time
 
 import pytest
 
@@ -50,6 +52,13 @@ def _write_fake(tmp_path):
     fake.write_text(FAKE, encoding="utf-8")
     fake.chmod(0o700)
     return fake
+
+
+def _driver_module():
+    spec = importlib.util.spec_from_file_location("pokete_auto", DRIVER)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def test_pokete_config_uses_real_package_and_external_driver():
@@ -189,6 +198,60 @@ def test_pokete_driver_recovers_interrupted_save_from_pre_scene_backup(tmp_path)
     recovered = json.loads(save_path.read_text(encoding="utf-8"))
     assert recovered["money"] >= backup_money
     assert (recovered["map"], recovered["x"], recovered["y"]) == ("playmap_1", 72, 9)
+
+
+def test_pokete_driver_restores_backup_when_main_save_is_missing(tmp_path):
+    fake = _write_fake(tmp_path)
+    save_dir = tmp_path / "save"
+    save_path = save_dir / "pokete.json"
+    env = {**os.environ, "FAKE_POKETE_LOG": str(tmp_path / "log")}
+    command = [
+        "python3", str(DRIVER), "--bin", str(fake),
+        "--save-dir", str(save_dir), "--scene-seconds", "0.8",
+        "--key-interval", "0.05", "--startup-delay", "0.05", "--reset",
+    ]
+    result = subprocess.run(command, env=env, capture_output=True, text=True, timeout=15)
+    assert result.returncode == 0, result.stderr
+    progressed = json.loads(save_path.read_text(encoding="utf-8"))
+    progressed["money"] = 999
+    save_path.write_text(json.dumps(progressed), encoding="utf-8")
+    (save_dir / "pokete.backup.json").write_text(json.dumps(progressed), encoding="utf-8")
+    save_path.unlink()
+
+    command.remove("--reset")
+    result = subprocess.run(command, env=env, capture_output=True, text=True, timeout=15)
+    assert result.returncode == 0, result.stderr
+    recovered = json.loads(save_path.read_text(encoding="utf-8"))
+    # Before the restore path was unconditional, the missing main save caused
+    # a fresh money=10 seed to be written before backup recovery could run.
+    assert recovered["money"] >= 999
+
+
+def test_drain_output_returns_at_eof_instead_of_busy_waiting():
+    module = _driver_module()
+    read_fd, write_fd = os.pipe()
+    os.close(write_fd)
+    started = time.monotonic()
+    try:
+        module.drain_output(read_fd, 0.5, output_tail=bytearray())
+    finally:
+        os.close(read_fd)
+    assert time.monotonic() - started < 0.25
+
+
+def test_battle_active_uses_only_the_newest_terminal_frame():
+    module = _driver_module()
+    battle_frame = b"\x1b[H" + (b"b" * 2100) + b"1: Attack  2: Run"
+    overworld_frame = b"\x1b[H" + (b"o" * 2600) + b"1: Deck  2: Quit  3: Map"
+    tail = bytearray((battle_frame + overworld_frame)[-4096:])
+    # Both complete frames do not fit in the 4096-byte tail, but the stale
+    # battle menu can still remain there after an overworld redraw.
+    assert b"1: Attack" in tail
+    assert not module.battle_active(tail)
+    active = bytearray(overworld_frame + battle_frame)
+    assert module.battle_active(active)
+    partial_redraw = bytearray(battle_frame + b"\x1b[H" + (b"o" * 200))
+    assert module.battle_active(partial_redraw)
 
 
 def test_pokete_wrapper_runs_two_scenes(tmp_path):
