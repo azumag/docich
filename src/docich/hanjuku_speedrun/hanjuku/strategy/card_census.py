@@ -20,7 +20,7 @@ X→「きりふだ」一覧を末尾まで読む予約を置く (owner 2026-11-
 - ``orchestrator._decide_impl``            runtime の世代交代
   (``survey_run_identity`` の変化) とゲームオーバー後のタイトル復帰
 - ``flows.shop._holding_limit_step``       商人の所持上限の拒否
-- ``strategy.kit._note_ledger_drift``      読みと台帳の食い違い
+- ``strategy.kit._note_ledger_drift``      読みが台帳より少なかったとき
 - ``strategy.card_census.note_ledger_version``
   台帳の意味が v1356/S3 で変わったことの1回だけの移行。旧規則で作られた
   ``card_stock`` を持つ policy の最初の観測で印 (``card_ledger_v``) を立て、

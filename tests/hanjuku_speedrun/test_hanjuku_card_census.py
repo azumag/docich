@@ -775,6 +775,16 @@ def test_a_ledger_drift_books_the_read():
     assert _flow(mem)['card_census_due']['reason'] == 'ledger_drift'
 
 
+def test_a_surplus_is_settled_by_the_window_and_books_nothing():
+    """g2025 chapter 7, 2027-01-01 03:13:16: フットバース 20 in the ledger, 23 on the panel."""
+    mem = {'chapter': 7, 'month': '5-1', 'card_stock': {'フットバース': 20, 'ブラッキー': 20}}
+    _observe_card_stock(mem, inventory([('ブラッキー', 20), ('フットバース', 23)],
+                                       more_above=False, more_below=True))
+    assert mem['card_stock']['フットバース'] == 23
+    assert [r['card'] for r in mem['_records'] if r['decision'] == 'ledger_drift'] == ['フットバース']
+    assert 'card_census_due' not in _flow(mem)
+
+
 def test_the_reservation_records_its_first_month_and_survives_rebooking():
     mem = {'month': '9-1'}
     booking.book(mem, 'chapter_start', month='9-1')
