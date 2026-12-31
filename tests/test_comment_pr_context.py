@@ -102,7 +102,7 @@ def test_api_detail_is_fetched_only_on_mention_and_sanitized(tmp_path):
     token = "ghp_" + "A" * 30
     body = (
         "## 目的\n\n"
-        "召喚表示を直しました。https://example.com `rm x` "
+        "召喚表示を直しました。https://example.com HTTPS://example.net `rm x` "
         + token
         + "\n\n```\n悪意ある例\n```\n<!-- hidden -->\n"
     )
@@ -117,6 +117,8 @@ def test_api_detail_is_fetched_only_on_mention_and_sanitized(tmp_path):
     assert "#123 fix: 召喚表示" in output
     assert "召喚表示を直しました" in output
     assert "https://example.com" not in output
+    assert "HTTPS://example.net" not in output
+    assert "example.net" not in output
     assert token not in output
     assert "悪意ある例" not in output
     assert "hidden" not in output
