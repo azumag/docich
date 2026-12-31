@@ -592,9 +592,13 @@ def _exact_color_components(
             if (pos - start) % 3 == 0:
                 row_positions.setdefault(y, []).append(left + (pos - start) // 3)
                 total_points += 1
+                if total_points > max_points:
+                    # Once the cap is crossed the final result is already
+                    # fixed to []; dark transition screens otherwise scan the
+                    # whole capture and build large row maps on every 250ms
+                    # probe before reaching the same empty answer.
+                    return []
             pos += 1
-    if total_points > max_points:
-        return []
 
     # Run-length component labeling is the standard scanline form of
     # 8-connected components.  It avoids a per-pixel neighbor flood fill,
