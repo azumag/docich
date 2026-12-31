@@ -4,6 +4,7 @@ from fractions import Fraction
 import json
 import os
 import random
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -193,6 +194,11 @@ def test_game_script_plays_one_match_and_records_score(tmp_path, game):
     )
     assert result.returncode == 0, result.stderr
     assert "RESULT:" in result.stdout
+    if game == "twenty48":
+        move_counts = [int(value) for value in re.findall(r"Moves:\s*(\d+)", result.stdout)]
+        # Seed 1 survives the old 150-move cut-off.  The regression contract is
+        # not the exact move count but that the finite-horizon artifact is gone.
+        assert move_counts and move_counts[-1] > 150
     rows = [json.loads(line) for line in scorelog.read_text(encoding="utf-8").splitlines()]
     assert len(rows) == 1
     assert rows[0]["game"] == game
