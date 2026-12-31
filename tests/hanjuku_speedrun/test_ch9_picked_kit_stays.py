@@ -68,18 +68,51 @@ def confirm_screen():
     return screen
 
 
-def test_the_shown_panel_is_approved_at_once_and_the_castle_menu_does_not_cancel(confirm_screen, monkeypatch):
+def at_confirm(monkeypatch, cards=None):
     mem = memory(TAKEN)
     live = order(mem)
+    if cards:
+        live['cards'] = cards
     monkeypatch.setattr(deploy, '_order', lambda _mem: live)
     _plan(mem)['order_context'] = {live['step']: {'actual_general': 'リーキ'}}
     _plan(mem)['sortie_general'] = {live['step']: 'リーキ'}
     _plan(mem)['source_override'] = {live['step']: 'ハヤク'}
-    _flow(mem)['deploy_holds'] = {live['step']: 7}
-    actions = policy.deploy_step(confirm_screen, mem)
-    assert actions and actions[0] == policy.pad('a')
-    assert mem['_records'][-1]['decision'] == 'sortie_confirm'
-    assert not any(r['decision'] == 'sortie_kit_mismatch' for r in mem['_records'])
-    assert live['step'] not in _flow(mem)['deploy_holds']
+    return mem, live
+
+
+def decisions(mem, name):
+    return [r for r in mem.get('_records', []) if r['decision'] == name]
+
+
+def castle_menu(mem, live):
     deploy._hold_deploy(Screen([], None, '', kind='castle_menu'), mem, live, '描画途中')
-    assert not any(r['decision'] == 'sortie_hold_abandoned' for r in mem['_records'])
+
+
+def test_the_shown_panel_is_approved_at_once(confirm_screen, monkeypatch):
+    mem, _live = at_confirm(monkeypatch)
+    assert policy.deploy_step(confirm_screen, mem)[0] == policy.pad('a')
+    assert decisions(mem, 'sortie_confirm') and not decisions(mem, 'sortie_kit_mismatch')
+
+
+def approve_a_mismatch(mem, screen):
+    for _ in range(policy.SORTIE_CONFIRM_LIMIT - 1):
+        assert policy.deploy_step(screen, mem) == []
+    assert policy.deploy_step(screen, mem)[0] == policy.pad('a')
+
+
+def test_the_castle_menu_after_a_waited_approval_does_not_cancel(confirm_screen, monkeypatch):
+    mem, live = at_confirm(monkeypatch, ['ノリウツール', 'フットバース', 'ミックミー'])
+    approve_a_mismatch(mem, confirm_screen)
+    assert decisions(mem, 'sortie_kit_mismatch')
+    castle_menu(mem, live)
+    assert not decisions(mem, 'sortie_hold_abandoned')
+
+
+def test_an_approval_that_never_takes_still_ends(confirm_screen, monkeypatch):
+    mem, live = at_confirm(monkeypatch, ['ノリウツール', 'フットバース', 'ミックミー'])
+    for _ in range(deploy.DEPLOY_HOLD_LIMIT + 1):
+        assert not decisions(mem, 'sortie_hold_abandoned')
+        approve_a_mismatch(mem, confirm_screen)
+        mem['sortie_confirm_miss'] = {}          # cleared when the panel is left
+        castle_menu(mem, live)
+    assert decisions(mem, 'sortie_hold_abandoned')

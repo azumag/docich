@@ -1263,9 +1263,14 @@ def _hold_deploy(screen, mem, order, reason, *, card=None, carried=None, hold_va
     # sortie. Count the holds per step and cancel like the general-list path
     # does once the budget is spent, so the plan can move on.
     holds = _flow(mem).setdefault('deploy_holds', {})
-    count = int(holds.get(order['step']) or 0) + 1
-    holds[order['step']] = count
-    if not caller_bounded and count > DEPLOY_HOLD_LIMIT:
+    # The caller's own bounded wait is not an unclassified screen. g2025
+    # 2027-01-01 06:01:51: seven readings of a mismatched kit were counted here
+    # too, and the castle menu that shows for a moment after the approval
+    # cancelled the sortie as the eighth.
+    count = int(holds.get(order['step']) or 0) + (not caller_bounded)
+    if not caller_bounded:
+        holds[order['step']] = count
+    if count > DEPLOY_HOLD_LIMIT:
         holds.pop(order['step'], None)
         context.update(observed_metric={'hold_count': count, 'screen': screen.kind})
         _note_general_select_strike(mem, order)
@@ -4697,7 +4702,6 @@ def deploy_step(screen: Screen, mem, *, frame=None):
                                 **context,
                                 observed_metric={'carried': None, 'screen': screen.kind},
                                 reason='出撃確認の携行札を読めないため既定（はい）で出撃を承認する')
-                        _clear_deploy_holds(mem, order)
                         # Two presses: the confirmation panel takes the
                         # selection and then the うむッ! row (g1163 2026-11-10
                         # 04:04: a single blind A left the screen unchanged).
@@ -4803,7 +4807,6 @@ def deploy_step(screen: Screen, mem, *, frame=None):
                                     '出撃元の登録座標が参照直前に確認できないため出撃を承認せず保留',
                                     carried=carried)
             mem['cursor'] = list(cell)
-            _clear_deploy_holds(mem, order)   # the approval is progress, like any other input
             mem['uncertain'] = False      # the target marker starts on the source castle
             mem.pop('nav_search', None)
             mem.pop('nav_search_leg', None)
