@@ -638,7 +638,7 @@ def test_stage2_avoidance_target_waits_until_enemy_is_close():
     assert module.stage2_avoidance_target(probes, 10.0) is None
 
 
-def stage2_approach_features(module, approach_diff, approach_digit=None):
+def stage2_approach_features(module, approach_diff, approach_digit=5):
     return {
         "stage2_cyan": module.STAGE2_CYAN_MIN,
         "red_hud": module.RED_HUD_MIN,
@@ -693,10 +693,9 @@ def test_stage2_preclimb_requires_two_digit_hits_then_latches_up(tmp_path, monke
     assert not any(action.get("keys") == list(module.DOWN_KEYS) for action in actions)
 
 
-@pytest.mark.parametrize("initial_digit", [5, None])
-def test_stage2_preclimb_initial_digit5_or_probe_loss_does_not_lock(tmp_path, monkeypatch, initial_digit):
+def test_stage2_preclimb_initial_digit5_does_not_lock(tmp_path, monkeypatch):
     module = load_brain_module()
-    reading = {"digit": initial_digit}
+    reading = {"digit": 5}
     monkeypatch.setattr(
         module,
         "screenshot_features",
@@ -713,6 +712,24 @@ def test_stage2_preclimb_initial_digit5_or_probe_loss_does_not_lock(tmp_path, mo
     actions, state = module.decide({"ts": 1000.6, "screenshot": "unused.png"}, state_path=state_path)
     assert state["stage2_preclimb_position_locked"] is True
     assert any(action.get("keys") == list(module.LEFT_KEYS) for action in actions)
+
+
+def test_stage2_preclimb_rejects_a_digit_without_clear_bitmap_vote(tmp_path, monkeypatch):
+    module = load_brain_module()
+    monkeypatch.setattr(
+        module,
+        "screenshot_features",
+        lambda *_args: stage2_approach_features(module, 0, None),
+    )
+    state_path = tmp_path / "state.json"
+    module.decide({"ts": 1000.0, "screenshot": "unused.png"}, state_path=state_path)
+    actions, state = module.decide({"ts": 1000.3, "screenshot": "unused.png"}, state_path=state_path)
+    # A low best Hamming distance alone is not enough: when the runner-up is
+    # too close, _select_approach_digit deliberately exposes digit=None and
+    # the irreversible pre-climb latch must not consume that ambiguous vote.
+    assert state.get("stage2_preclimb") is not True
+    assert state.get("stage2_preclimb_hits") == 0
+    assert any(action.get("keys") == list(module.DOWN_KEYS) for action in actions)
 
 
 def test_stage2_preclimb_digit4_window_closes_on_recognized_digit3(tmp_path, monkeypatch):
@@ -1029,6 +1046,7 @@ def test_stage2_preclimb_preserves_close_toilet_cancel_contract(tmp_path, monkey
         value = stage2_finish_features(module, reading["toilet_x"])
         value["distance_finish_diff"] = reading["finish_diff"]
         value["distance_approach_diff"] = reading["approach_diff"]
+        value["distance_approach_digit"] = 5
         return value
 
     monkeypatch.setattr(module, "screenshot_features", lambda *_args: features())
@@ -1128,6 +1146,7 @@ def test_stage2_finish_descending_jump_can_wait_longer_for_enemy(tmp_path, monke
         value["stage2_red_enemy_x"] = 40.0
         value["player_y"] = reading["player_y"]
         value["distance_approach_diff"] = 0
+        value["distance_approach_digit"] = 5
         return value
 
     monkeypatch.setattr(module, "screenshot_features", lambda *_args: features())
