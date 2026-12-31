@@ -69,6 +69,7 @@ YIELD_NOT_APPLICABLE = frozenset({81, 82, 83})
 SYSTEMCTL_STOP_TIMEOUT_S = 120
 SYSTEMCTL_NO_BLOCK_TIMEOUT_S = 10
 GAME_SWITCH_FIFO_SERVICE = "docich-game-switch-fifo.service"
+GAME_SWITCH_FIFO_TIMER = "docich-game-switch-fifo.timer"
 # Only these manager families are reviewed write-ahead owners: their state row,
 # including rotation_request_id, is written before any game-switch request or
 # corner-owned runtime start. Shared ``cmd_up`` preparation may run first, but it
@@ -104,7 +105,7 @@ SWITCH_EXPIRED_WAITING_PHASES = frozenset({"draining", "quiescing", "stopping"})
 SWITCH_EXPIRED_FALLBACK_GRACE_S = 900.0
 
 
-def _wall_deadline_overdue_s(value) -> float | None:
+def _wall_deadline_overdue_s(value, now: float) -> float | None:
     """Seconds since a canonical wall-clock deadline, or None when unproven."""
     if not isinstance(value, str) or not value:
         return None
@@ -114,15 +115,19 @@ def _wall_deadline_overdue_s(value) -> float | None:
         return None
     if deadline.tzinfo is None:
         return None
-    overdue = time.time() - deadline.timestamp()
+    # AutoRecovery already injects its clock for every attempt/grace decision.
+    # Use the same source here as well: deadline state itself is wall-clock
+    # ISO, but tests and embedders must be able to reproduce clock movement
+    # without patching the process-global time module.
+    overdue = now - deadline.timestamp()
     return overdue if overdue >= 0 else None
 
 
-def _expired_waiting_switch_key(plane) -> str | None:
+def _expired_waiting_switch_key(plane, now: float) -> str | None:
     """Stable request key for a proven expired waiting switch, else None."""
     if not isinstance(plane, dict) or plane.get("phase") not in SWITCH_EXPIRED_WAITING_PHASES:
         return None
-    if _wall_deadline_overdue_s(plane.get("deadline_at")) is None:
+    if _wall_deadline_overdue_s(plane.get("deadline_at"), now) is None:
         return None
     request = plane.get("request_id")
     if isinstance(request, str) and request:
@@ -238,7 +243,7 @@ class AutoRecovery:
             return None, None
         if missing:
             return None, None
-        switch_key = _expired_waiting_switch_key(plane)
+        switch_key = _expired_waiting_switch_key(plane, self.clock())
         if switch_key is None:
             return None, None
         return Fault(
@@ -277,7 +282,7 @@ class AutoRecovery:
         if phase in {"ready", "draining"} and active.get("game") == BASE_GAME:
             if self._board_frozen():
                 return Fault("soren-round", "frozen", 60.0)
-        switch_key = _expired_waiting_switch_key(plane)
+        switch_key = _expired_waiting_switch_key(plane, self.clock())
         if switch_key is not None:
             # maintain-fifo は30秒ごとの独立 timer が先に処理する。ここでは
             # deadline 超過そのものではなく、その担当経路が15分残した停止だけを
@@ -663,7 +668,7 @@ class AutoRecovery:
         try:
             with self.store.lock(exclusive=False, blocking=False):
                 plane, missing = self.store.canonical.load()
-            if missing or _expired_waiting_switch_key(plane) != signature:
+            if missing or _expired_waiting_switch_key(plane, self.clock()) != signature:
                 return "refused:proof-lost"
         except GameSwitchBusyError:
             # The wedged shape this rule exists for can be the writer itself:
@@ -679,9 +684,10 @@ class AutoRecovery:
         return f"restart:{self._switch_fifo_restarter()}"
 
     def _systemctl_restart_switch_fifo(self) -> int:
-        """Restart only the reviewed FIFO watchdog unit, without waiting for it.
+        """Restore the FIFO timer and restart the reviewed watchdog service.
 
-        ``maintain-fifo`` may legitimately spend a long boundary window driving
+        The timer restoration is local and quick, while ``maintain-fifo`` may
+        legitimately spend a long boundary window driving
         the next queued switch, so the fallback must not run it synchronously
         inside the auto-recovery service's shorter systemd budget.  A no-block
         restart reuses the unit's own unbounded startup budget and systemd's
@@ -690,15 +696,32 @@ class AutoRecovery:
         by systemd's normal stop timeout before the replacement starts.
         """
         env = procs.user_bus_env({"PATH": "/usr/local/bin:/usr/bin:/bin"})
-        try:
-            done = subprocess.run(
-                ["systemctl", "--user", "--no-block", "restart", GAME_SWITCH_FIFO_SERVICE],
-                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL, timeout=SYSTEMCTL_NO_BLOCK_TIMEOUT_S,
-                env=env, check=False)
-        except (OSError, subprocess.TimeoutExpired):
-            return -1
-        return done.returncode
+        commands = [
+            # Stopping the timer leaves this fallback as the only remaining
+            # watchdog: after one successful service restart there would be no
+            # recurring driver for later switches.  ``enable --now`` is
+            # idempotent for the already-enabled healthy case and restores both
+            # the boot linkage and the current active state for the stopped case.
+            (["systemctl", "--user", "enable", "--now", GAME_SWITCH_FIFO_TIMER],
+             SYSTEMCTL_NO_BLOCK_TIMEOUT_S),
+            (["systemctl", "--user", "--no-block", "restart", GAME_SWITCH_FIFO_SERVICE],
+             SYSTEMCTL_NO_BLOCK_TIMEOUT_S),
+        ]
+        first_failure = None
+        for command, timeout in commands:
+            try:
+                done = subprocess.run(
+                    command,
+                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL, timeout=timeout,
+                    env=env, check=False)
+            except (OSError, subprocess.TimeoutExpired):
+                if first_failure is None:
+                    first_failure = -1
+                continue
+            if done.returncode != 0 and first_failure is None:
+                first_failure = done.returncode
+        return first_failure or 0
 
     def _stop_overdue_rotation(self, signature: str) -> str:
         """同じ overdue 証明が残っているときだけ rotation service を止める。
