@@ -13993,6 +13993,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2545-speedrun-month-stage-battle-close",
             "hanjuku-chart-v2546-speedrun-withdrawn-launch-roster",
             "hanjuku-chart-v2547-speedrun-unread-arrivals",
+            "hanjuku-chart-v2548-speedrun-fallen-target",
             "hanjuku-chart-v2476-speedrun-align-keeps-visual-proof",
             "hanjuku-chart-v2477-speedrun-critical-tier-unify",
             "hanjuku-chart-v2478-speedrun-egg-empty-visibility",
