@@ -37,7 +37,11 @@ BEGIN {
   score = 0
   health = 100
   moves = 300
+  frames = 0
   avoidTurn = 0
+  avoidClearFrames = 0
+  stuckPathIdx = 0
+  stuckFrames = 0
 
   #key bindings
   EXIT_KEY = "q"
@@ -49,6 +53,14 @@ BEGIN {
   ROTR_KEY = "l"
   FIRE_KEY = " "
   UWIN_KEY = "x"
+
+  # Movement keys are fixed game controls, so keep them in a small table for
+  # defensive movement evaluation.  The autoplayer may choose any one of them
+  # on a frame, but may not press two keys at once.
+  moveKeys[1] = MOVF_KEY
+  moveKeys[2] = MOVB_KEY
+  moveKeys[3] = MOVL_KEY
+  moveKeys[4] = MOVR_KEY
 
   #initial player direction vector
   dirX = 0.0
@@ -454,10 +466,48 @@ function quick_turn_right(angle) {
   return toupper(ROTR_KEY)
 }
 
-function autoplay_key(   dx, dy, dist, cross, dot, nx, ny, i, angle, wx, wy, bestDist, bestAngle, bestCross) {
+function retreat_progress(key, tx, ty,   mx, my, nx, ny, px, py) {
+  mx = 0
+  my = 0
+  if (key == MOVF_KEY) {
+    mx = dirX
+    my = dirY
+  } else if (key == MOVB_KEY) {
+    mx = -dirX
+    my = -dirY
+  } else if (key == MOVL_KEY) {
+    mx = -dirY
+    my = dirX
+  } else if (key == MOVR_KEY) {
+    mx = dirY
+    my = -dirX
+  }
+  nx = posX + mx * moveSpeed
+  ny = posY + my * moveSpeed
+  px = posX
+  py = posY
+  # The input handler resolves horizontal and vertical movement independently,
+  # which lets a player slide along a wall.  Measure the same collision-adjusted
+  # step here instead of assuming either a full free step or a complete stop.
+  if (worldMap(nx, py) == 0)
+    px = nx
+  if (worldMap(px, ny) == 0)
+    py = ny
+  return distPP(px, py, tx, ty) - distPP(posX, posY, tx, ty)
+}
+
+function autoplay_key(   dx, dy, dist, cross, dot, nx, ny, i, angle, bestDist, bestAngle, bestCross, bestX, bestY, retreatKey, retreatIdx, retreatProgress, bestRetreatKey, bestRetreatProgress, curTileX, curTileY, back) {
   autoRot = rotSpeed
   if (moves == 0 && inPosition())
     return UWIN_KEY
+  # awkaster has no failure timer after the elevator arrives: moves remains
+  # zero and only death or victory ends the match.  A broadcast round cannot
+  # wait indefinitely while the driver kites an endlessly respawning horde.
+  # Normal fixed-seed matches finish in roughly 400-700 frames, so concede
+  # after 1000 frames.  This is only the documented quit key in autoplay mode;
+  # it does not change monster, bullet, movement, or scoring rules.
+  if (frames >= 1000)
+    return EXIT_KEY
   # Monsters chase while the path follower spends whole frames turning.  The
   # old trigger only fired when one happened to cross the current gun line,
   # so close monsters could enter contact range from the side or behind.
@@ -467,6 +517,8 @@ function autoplay_key(   dx, dy, dist, cross, dot, nx, ny, i, angle, wx, wy, bes
   bestDist = 999
   bestAngle = 0
   bestCross = 999
+  bestX = 0
+  bestY = 0
   for (i in sprite) {
     if (sprite[i]["type"] == "monster") {
       dx = sprite[i]["posX"] - posX
@@ -478,6 +530,8 @@ function autoplay_key(   dx, dy, dist, cross, dot, nx, ny, i, angle, wx, wy, bes
         cross = dirX*dy - dirY*dx
         bestAngle = atan2(cross, dot)
         bestCross = cross < 0 ? -cross : cross
+        bestX = sprite[i]["posX"]
+        bestY = sprite[i]["posY"]
       }
     }
   }
@@ -488,6 +542,30 @@ function autoplay_key(   dx, dy, dist, cross, dot, nx, ny, i, angle, wx, wy, bes
     # because monsters close distance while the bullet travels.
     if (reloadTimeLeft == 0 && dot > 0 && bestCross < 1.25)
       return FIRE_KEY
+    # Firing starts a ten-frame reload.  A later hit can shorten that wait by
+    # resetting the reload, but the bullet needs travel time and other monsters
+    # keep closing at half a tile per frame in either case.  The old driver
+    # kept turning in place while reloading, so a monster that was already
+    # close often reached contact range before the next shot.  Backpedal or
+    # strafe away from that threat instead.  Two tiles is close enough that the
+    # reload cannot finish before contact without movement, while distant
+    # monsters still leave the driver free to follow the route.
+    if (reloadTimeLeft > 0 && bestDist < 2) {
+      bestRetreatKey = ""
+      # Require more than numerical noise before spending the whole frame on
+      # defensive movement; a collision-free step can gain up to 0.8 tiles.
+      bestRetreatProgress = 0.1
+      for (retreatIdx = 1; retreatIdx <= 4; retreatIdx++) {
+        retreatKey = moveKeys[retreatIdx]
+        retreatProgress = retreat_progress(retreatKey, bestX, bestY)
+        if (retreatProgress > bestRetreatProgress) {
+          bestRetreatProgress = retreatProgress
+          bestRetreatKey = retreatKey
+        }
+      }
+      if (bestRetreatKey != "")
+        return bestRetreatKey
+    }
     if (bestAngle > 0.08)
       return quick_turn_left(bestAngle)
     if (bestAngle < -0.08)
@@ -497,18 +575,62 @@ function autoplay_key(   dx, dy, dist, cross, dot, nx, ny, i, angle, wx, wy, bes
     nx = posX + dirX * moveSpeed
     ny = posY + dirY * moveSpeed
     if (worldMap(nx, posY) == 0 && worldMap(posX, ny) == 0) {
+      # A single free forward step is often still inside the same inside
+      # corner.  The old controller cleared avoidance immediately, aimed back
+      # at the waypoint on the next frame, and re-entered the wall, producing
+      # a left/right oscillation with no positional progress.  Keep the
+      # wall-following heading for two clear steps (1.6 tiles) before handing
+      # control back to the waypoint follower.
+      if (avoidClearFrames < 2) {
+        avoidClearFrames++
+        return MOVF_KEY
+      }
       avoidTurn = 0
+      avoidClearFrames = 0
     } else if (avoidTurn > 0) {
+      avoidClearFrames = 0
       return quick_turn_left(rotSpeed * 2)
     } else {
+      avoidClearFrames = 0
       return quick_turn_right(rotSpeed * 2)
     }
   }
   if (pathIdx <= pathLen) {
-    wx = pathX[pathIdx] + 0.5
-    wy = pathY[pathIdx] + 0.5
-    if (distPP(posX, posY, wx, wy) < 0.45)
+    # build_path is tile based.  Reaching any part of the next open tile is
+    # therefore enough to advance; requiring the continuous position to come
+    # within 0.45 of the tile center made fixed 0.8-tile steps orbit diagonal
+    # waypoints without ever registering them.
+    curTileX = int(posX)
+    curTileY = int(posY)
+    if (curTileX == pathX[pathIdx] && curTileY == pathY[pathIdx]) {
       pathIdx++
+      stuckPathIdx = pathIdx
+      stuckFrames = 0
+    } else {
+      if (pathIdx == stuckPathIdx) {
+        stuckFrames++
+      } else {
+        stuckPathIdx = pathIdx
+        stuckFrames = 0
+      }
+      # Retreating from a close monster can push the driver back along the
+      # corridor after the tile follower has already consumed those waypoints.
+      # A short retreat must not immediately undo forward progress, so only
+      # after thirty frames without the next tile do we look for a recent tile
+      # behind us.  Re-adopting it retraces just the displacement instead of
+      # oscillating against the wall while the static plan points forward.
+      if (stuckFrames >= 30) {
+        for (back = 1; back <= 16 && pathIdx - back >= 1; back++) {
+          if (curTileX == pathX[pathIdx - back] && curTileY == pathY[pathIdx - back]) {
+            pathIdx = pathIdx - back + 1
+            avoidTurn = 0
+            avoidClearFrames = 0
+            break
+          }
+        }
+        stuckFrames = 0
+      }
+    }
   }
   if (pathIdx <= pathLen) {
     dx = pathX[pathIdx] + 0.5 - posX
@@ -546,6 +668,7 @@ function autoplay_key(   dx, dy, dist, cross, dot, nx, ny, i, angle, wx, wy, bes
 function main()
 {
   while (1) {
+    frames++
     if(moves != 0)
       moves--
     if(reloadTimeLeft != 0)

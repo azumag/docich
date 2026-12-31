@@ -5,9 +5,13 @@ records, always attempt 1 - long after the plan had replaced that step. An
 abandoned step that is neither in the plan nor in the launched-order records
 and never got a status keeps the map loop busy while nothing can start it.
 """
+from copy import deepcopy
+
 from docich import hanjuku_chart as chart
 from docich.hanjuku.flows import map as M
+from docich.hanjuku.os_layer.world import _owned
 from docich.hanjuku.state.regions import plan as _plan_region
+from docich.hanjuku.strategy import corridor, routes
 
 ROAD = chart.corridor(9)
 A, B, C, D = ROAD[0], ROAD[1], ROAD[2], ROAD[3]
@@ -36,6 +40,41 @@ def corridor_memory(active, residents=('ローズマリー', 'ベーグル'), ti
 
 def records(mem):
     return [r['decision'] for r in mem['_records']]
+
+
+def corridor_evidence(mem):
+    """Fixed-shape state for xdist-only corridor-contract failures.
+
+    The release itself mutates ``mem`` when the contract is broken, and the
+    normal pytest representation truncates the record before the useful
+    observed metric. Probe a deep copy first so a failure carries the planned
+    steps, ownership, target, route and front reading that produced it.
+    """
+    probe = deepcopy(mem)
+    with chart.map_context(probe):
+        owned = _owned(probe)
+        target = chart.corridor_next(probe.get('chapter'), owned)
+        routes_by = {source: routes.path(probe, source, target, owned)
+                     for source in sorted(owned)} if target else {}
+        front = next((source for source, route in routes_by.items()
+                      if route and len(route) == 2), None)
+        names, exact = corridor._front_reading(probe, front) if front else (None, False)
+        planned = corridor.orders(probe)
+        probe_records = deepcopy(probe.get('_records') or [])
+    return {'owned': sorted(owned), 'target': target, 'front': front,
+            'routes': {source: list(route or ()) for source, route in routes_by.items()},
+            'front_names': names, 'front_exact': exact, 'hero': corridor.NAME,
+            'planned': [order.get('step') for order in planned],
+            'probe_records': probe_records}
+
+
+def assert_corridor_active_is_live(mem, active):
+    evidence = corridor_evidence(mem)
+    evidence['active'] = active
+    with chart.map_context(mem):
+        released = M._release_stale_active(mem)
+    evidence['actual_records'] = deepcopy(mem.get('_records') or [])
+    assert released is False, repr(evidence)
 
 
 def test_an_abandoned_active_order_is_released():
@@ -74,18 +113,18 @@ def test_a_live_corridor_move_is_not_released():
     the order-start backoff to pick it again, was the measured 150-261 obs
     gap between sorties.
     """
-    mem = corridor_memory(f'I:c9:{B}>{C}:0')
-    with chart.map_context(mem):
-        assert M._release_stale_active(mem) is False
-    assert _plan_region(mem)['active'] == f'I:c9:{B}>{C}:0'
+    active = f'I:c9:{B}>{C}:0'
+    mem = corridor_memory(active)
+    assert_corridor_active_is_live(mem, active)
+    assert _plan_region(mem)['active'] == active
 
 
 def test_a_live_corridor_attack_is_not_released():
-    mem = corridor_memory(f'I:c9:{C}>{D}:0',
+    active = f'I:c9:{C}>{D}:0'
+    mem = corridor_memory(active,
                           residents=('ローズマリー', 'ベーグル', 'キャロット'))
-    with chart.map_context(mem):
-        assert M._release_stale_active(mem) is False
-    assert _plan_region(mem)['active'] == f'I:c9:{C}>{D}:0'
+    assert_corridor_active_is_live(mem, active)
+    assert _plan_region(mem)['active'] == active
 
 
 def test_a_corridor_step_the_march_dropped_is_released():

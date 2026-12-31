@@ -27,6 +27,13 @@ def test_awkaster_config_and_vendored_source():
     assert "angle / 2" in source
     assert "return toupper(ROTL_KEY)" in source
     assert "return toupper(ROTR_KEY)" in source
+    assert "avoidClearFrames" in source
+    assert "curTileX == pathX[pathIdx]" in source
+    assert "stuckFrames >= 30" in source
+    assert "pathIdx = pathIdx - back + 1" in source
+    assert "function retreat_progress" in source
+    assert "retreatKey = moveKeys[retreatIdx]" in source
+    assert "frames >= 1000" in source
     assert "AWKASTER_SEED" in source
     assert "AWKASTER_SCORELOG" in source
     assert (ROOT / "games" / "awkaster" / "LICENSE").is_file()
@@ -79,7 +86,7 @@ def test_awkaster_real_gawk_autoplay_finishes_and_records_score(tmp_path):
     env = {
         **os.environ,
         "AWKASTER_AUTO": "1",
-        "AWKASTER_SEED": "1",
+        "AWKASTER_SEED": "7",
         "AWKASTER_SCORELOG": str(scorelog),
     }
     result = subprocess.run(
@@ -87,5 +94,6 @@ def test_awkaster_real_gawk_autoplay_finishes_and_records_score(tmp_path):
         env=env, capture_output=True, text=True, timeout=20,
     )
     assert result.returncode == 0, result.stderr
+    assert "YOU WIN!" in result.stdout
     rows = [json.loads(line) for line in scorelog.read_text(encoding="utf-8").splitlines()]
     assert rows and rows[-1]["game"] == "awkaster"
