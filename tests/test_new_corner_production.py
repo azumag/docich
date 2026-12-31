@@ -2437,6 +2437,38 @@ def test_static_corner_material_cache_is_written_then_used_only_after_rate_limit
     assert fallback.record["verifiedWebMaterial"]["items"][0]["excerpt"] == material.excerpt
 
 
+def test_static_material_cache_keeps_catalog_domains_with_underscores(tmp_path):
+    theme_id = "information-system-architecture"
+    material = _cacheable_material(
+        url="https://engineering.example/verified/system-architecture",
+        excerpt="Verified excerpt about redundant information system architecture.",
+    )
+    live = produce_record(
+        ENGINEERING_ID, env=_env(), agents=AGENTS, generation=1,
+        theme_id=theme_id, root=ROOT,
+        collector=_collector(_bundle(items=[material])),
+        generator=_generator(output=_generation_payload(ENGINEERING_ID)),
+        wall_clock=lambda: 1000.0,
+        state_dir=tmp_path,
+    )
+    assert live.ok
+    cache_file = tmp_path / "new_corner_material_cache.json"
+    assert cache_file.is_file()
+    data = json.loads(cache_file.read_text(encoding="utf-8"))
+    assert [entry["theme_id"] for entry in data["entries"]] == [theme_id]
+
+    fallback = produce_record(
+        ENGINEERING_ID, env=_env(), agents=AGENTS, generation=1,
+        theme_id=theme_id, root=ROOT,
+        collector=_collector(_rate_limited_bundle()),
+        generator=_generator(output=_generation_payload(ENGINEERING_ID)),
+        wall_clock=lambda: 1001.0,
+        state_dir=tmp_path,
+    )
+    assert fallback.ok
+    assert fallback.material_cache == "hit"
+
+
 def test_static_material_cache_stops_after_two_consecutive_fallbacks(tmp_path):
     theme_id = "train-nose-air-pressure"
     produce_record(
