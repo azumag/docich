@@ -33,6 +33,10 @@ CHAPTER_SCOPE_KEYS = tuple(sorted(
 
 def _reset_chapter_scope(mem):
     """Drop the route/plan state that belongs to one measured chapter."""
+    # The cards themselves go along to the next chapter: the last ledger plans
+    # the kits until the first card list there is read (g2025 2027-01-01 02:43).
+    if mem.get('card_stock'):
+        mem['card_stock_carried'] = dict(mem['card_stock'])
     for key in CHAPTER_SCOPE_KEYS:
         mem.pop(key, None)
 
@@ -52,6 +56,8 @@ def _enter_chapter(mem, chapter, *, reason, evidence=None):
     # keep them until the next country-status read rewrites them, instead of
     # blanking 現在収入 / 総賃金.
     _reset_chapter_scope(mem)
+    if evidence == 'save_slot' or type(previous) is not int or chapter != previous + 1:
+        mem.pop('card_stock_carried', None)  # another run or a loaded save
     mem['chapter'] = chapter
     if chapter >= 2:
         mem['chapter_start_recruit_pending'] = True
