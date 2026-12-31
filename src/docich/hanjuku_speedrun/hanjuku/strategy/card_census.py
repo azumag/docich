@@ -205,11 +205,12 @@ def clear(mem):
 def forget_ledger(mem):
     """The game may be a different state than the ledger: make stock unknown.
 
-    Only the two card ledgers move. Everything else in ``card_stock``'s
+    Only the card ledgers move (the last chapter's stand-in included). Everything else in ``card_stock``'s
     neighbourhood (``card_zero_at_start`` etc.) belongs to a sortie procedure
     that the caller's event already invalidates.
     """
     mem.pop('card_stock', None)
+    mem.pop('card_stock_carried', None)
     mem.pop('card_bought_unseen', None)
     _flow(mem).pop('card_census', None)
     return True

@@ -1,7 +1,7 @@
 """g2025 chapter 7, 2027-01-01 02:43: the first sortie looked for a card sold out since chapter 6."""
 import pytest
 
-from docich.hanjuku_speedrun.hanjuku.strategy import campaign, rta_chart
+from docich.hanjuku_speedrun.hanjuku.strategy import campaign, card_census, rta_chart
 from .test_rta_chart import memory
 
 # The ledger as chapter 6 closed, and the chapter 7 opening's charted kit.
@@ -49,3 +49,15 @@ def test_the_ledger_read_in_the_new_chapter_wins():
 @pytest.mark.parametrize('chapter', [1, 6])
 def test_another_run_does_not_inherit_it(chapter):
     assert 'card_stock_carried' not in _next_chapter(chapter)
+
+
+def test_a_loaded_save_of_the_next_chapter_does_not_inherit_it():
+    mem = memory(chapter=6, card_stock=dict(STOCK))
+    campaign._enter_chapter(mem, 7, evidence='save_slot', reason='test')
+    assert 'card_stock_carried' not in mem
+
+
+def test_a_game_over_or_a_new_runtime_forgets_it():
+    mem = _next_chapter()
+    card_census.forget_ledger(mem)
+    assert 'card_stock_carried' not in mem

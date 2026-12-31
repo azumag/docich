@@ -56,7 +56,7 @@ def _enter_chapter(mem, chapter, *, reason, evidence=None):
     # keep them until the next country-status read rewrites them, instead of
     # blanking 現在収入 / 総賃金.
     _reset_chapter_scope(mem)
-    if type(previous) is not int or chapter != previous + 1:
+    if evidence == 'save_slot' or type(previous) is not int or chapter != previous + 1:
         mem.pop('card_stock_carried', None)  # another run or a loaded save
     mem['chapter'] = chapter
     if chapter >= 2:
