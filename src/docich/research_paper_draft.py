@@ -19,6 +19,7 @@ from typing import Callable
 from .ai_generate import run_prompt
 from .llm.contracts import DispatchResult, LlmError
 from .llm.policy import direct_chain
+from .model_output_guard import contains_http_url
 from .new_corner_production import (
     INVALID_OUTPUT_REASONS,
     _invalid_output_reason,
@@ -234,7 +235,7 @@ def _generated_from_data(data) -> dict[str, object]:
     for key in GENERATED_KEYS[:-1]:
         maximum = 700 if key == "thirtySecondSummary" else 1600
         value = _text(data[key], maximum=maximum)
-        if "https://" in value or "http://" in value:
+        if contains_http_url(value):
             raise ValueError("invalid_output")
         result[key] = value
     targets = _text_list(

@@ -217,6 +217,12 @@ def extract_final_text(raw: str) -> str:
     return cleaned
 
 
+def contains_http_url(text: str) -> bool:
+    """Detect HTTP URL schemes case-insensitively, as URI schemes are case-insensitive."""
+    lowered = text.lower()
+    return "https://" in lowered or "http://" in lowered
+
+
 def main() -> int:
     result = extract_final_text(sys.stdin.read())
     if result:

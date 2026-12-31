@@ -33,6 +33,7 @@ from typing import Callable
 from .ai_generate import run_prompt
 from .llm.contracts import DispatchResult, LlmError
 from .llm.policy import direct_chain
+from .model_output_guard import contains_http_url
 from .new_corner_material_cache import (
     MATERIAL_CACHE_CORNERS,
     store_live_material,
@@ -227,8 +228,7 @@ def _strict_text(value: object, *, maximum: int) -> str:
     if any(ord(ch) < 32 or ord(ch) == 127 for ch in value):
         raise ValueError("invalid_output")
     text = _text(value, maximum=maximum)
-    lowered = text.lower()
-    if "https://" in lowered or "http://" in lowered:
+    if contains_http_url(text):
         raise ValueError("invalid_output")
     return text
 
@@ -255,7 +255,7 @@ def _generated_text(value: object, *, maximum: int) -> str:
     # URLs are rejected on the full normalized text BEFORE truncation: cutting
     # the tail must not launder a URL that sits beyond the budget into a
     # passing draft.
-    if "https://" in text or "http://" in text:
+    if contains_http_url(text):
         raise ValueError("invalid_output")
     if len(text) > maximum:
         window = text[:maximum]
@@ -773,7 +773,7 @@ def _generated_from_data(data, keys: Sequence[str]) -> dict[str, object]:
                 raise ValueError("invalid_output") from exc
         elif isinstance(value, str):
             text = _generated_text(value, maximum=MAX_GENERATED_STRING_CHARS)
-            if "https://" in text or "http://" in text:
+            if contains_http_url(text):
                 raise ValueError("invalid_output")
             result[key] = text
         elif isinstance(value, (list, tuple)):
@@ -786,7 +786,7 @@ def _generated_from_data(data, keys: Sequence[str]) -> dict[str, object]:
                 if not entry.strip():
                     continue
                 text = _generated_text(entry, maximum=MAX_GENERATED_ITEM_CHARS)
-                if "https://" in text or "http://" in text:
+                if contains_http_url(text):
                     raise ValueError("invalid_output")
                 if text not in items:
                     items.append(text)
@@ -812,7 +812,7 @@ def _generated(raw: str, keys: Sequence[str]) -> dict[str, object]:
 def _invalid_output_reason(raw: object, keys: Sequence[str]) -> str:
     """Classify rejected draft JSON as one fixed structural reason.
 
-    This mirrors the strict validation contract only to choose a safe enum. It
+    This mirrors the draft validation contract only to choose a safe enum. It
     never returns a key name or value: even missing/extra keys are reported as
     categories because individual generated field names could reveal the shape
     of a malformed private draft in public diagnostics.
@@ -859,13 +859,13 @@ def _invalid_output_reason(raw: object, keys: Sequence[str]) -> str:
             elif isinstance(value, str):
                 # URLs are a content violation independent of length: check the
                 # raw value before the length-sensitive normalization can raise.
-                if "https://" in value or "http://" in value:
+                if contains_http_url(value):
                     return "unsafe_url"
                 try:
-                    text = _text(value, maximum=MAX_GENERATED_STRING_CHARS)
+                    text = _generated_text(value, maximum=MAX_GENERATED_STRING_CHARS)
                 except (TypeError, UnicodeError, ValueError):
                     return "invalid_text"
-                if "https://" in text or "http://" in text:
+                if contains_http_url(text):
                     return "unsafe_url"
             elif isinstance(value, (list, tuple)):
                 if not 1 <= len(value) <= MAX_GENERATED_ITEMS:
@@ -876,13 +876,13 @@ def _invalid_output_reason(raw: object, keys: Sequence[str]) -> str:
                         return "wrong_type"
                     if not entry.strip():
                         continue
-                    if "https://" in entry or "http://" in entry:
+                    if contains_http_url(entry):
                         return "unsafe_url"
                     try:
-                        text = _text(entry, maximum=MAX_GENERATED_ITEM_CHARS)
+                        text = _generated_text(entry, maximum=MAX_GENERATED_ITEM_CHARS)
                     except (TypeError, UnicodeError, ValueError):
                         return "invalid_text"
-                    if "https://" in text or "http://" in text:
+                    if contains_http_url(text):
                         return "unsafe_url"
                     if text not in items:
                         items.append(text)
