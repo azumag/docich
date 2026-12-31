@@ -265,6 +265,27 @@ def test_bastet_evaluation_rejects_a_symlinked_home(tmp_path, monkeypatch):
         bot_eval._resolve_bastet_binary("bastet")
 
 
+def test_bastet_evaluation_rejects_a_dangling_symlinked_home(tmp_path, monkeypatch):
+    home = tmp_path / "home-link"
+    home.symlink_to(tmp_path / "missing-target", target_is_directory=True)
+    monkeypatch.setenv("DOCICH_BOTEVAL_BASTET_HOME", str(home))
+    with pytest.raises(RuntimeError, match="unsafe bastet evaluation home"):
+        bot_eval._resolve_bastet_binary("bastet")
+
+
+def test_bastet_evaluation_empty_home_override_uses_the_isolated_default(tmp_path, monkeypatch):
+    fake_tmp = tmp_path / "tmp"
+    monkeypatch.setattr(bot_eval.tempfile, "gettempdir", lambda: str(fake_tmp))
+    monkeypatch.setenv("DOCICH_BOTEVAL_BASTET_HOME", "")
+    monkeypatch.setenv("DOCICH_BOTEVAL_BASTET_BIN", "/fake/bastet")
+    monkeypatch.chdir(tmp_path)
+    command = bot_eval._resolve_bastet_binary("bastet")
+    expected_home = fake_tmp / f"docich-bastet-eval-home-{os.getuid()}"
+    assert command[1] == f"HOME={expected_home}"
+    assert (expected_home / ".bastetrc").read_text() == "Drop = 13\n"
+    assert not (tmp_path / ".bastetrc").exists()
+
+
 def test_bastet_preset_uses_the_drop_keybinding_binary(tmp_path, monkeypatch):
     monkeypatch.setenv("DOCICH_BOTEVAL_BASTET_HOME", str(tmp_path / "home"))
     assert bot_eval._bot_presets()["bastet"]["command"]("bastet")[0] == "/usr/bin/env"
