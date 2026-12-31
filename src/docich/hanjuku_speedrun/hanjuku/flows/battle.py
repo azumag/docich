@@ -4349,6 +4349,45 @@ def close_practice_duel(mem, kind, panel_present):
     return True
 
 
+#: Bosses fought on the two-general panel, whose defeat goes straight to a play.
+#: A boss that changes form after HP 0, and chapter 4's kings, are not listed.
+PANEL_BOSSES = {1: 'クイーン', 2: 'にせヒーロー', 3: 'プリンス', 9: 'せいめいたい'}
+#: Frames without the panel after the boss reached HP 0.
+PANEL_BOSS_AWAY = 3
+
+
+def close_defeated_panel_boss(mem, screen, phase):
+    """Settle a boss fight won at HP 0 once the boss's defeat play has begun.
+
+    g2025 2026-12-31 18:17:00: クイーン fell to 0 and the red-curtain play came
+    without a map frame. The record stayed open for 80 frames, so 100 seconds
+    of the clear dialogue were paced as this summon battle's own pages. The win
+    is the measured one battle_end already records; only its time changes.
+    """
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    cur = mem.get('battle')
+    if not rta_chart.enabled() or not isinstance(cur, dict) or _is_boss_entry_seed(cur):
+        return False
+    boss = PANEL_BOSSES.get(mem.get('chapter') or 0)
+    if (boss is None or cur.get('enemy') != boss or cur.get('side') != 'attack'
+            or type(cur.get('enemy_hp')) is not int or cur['enemy_hp'] != 0
+            or type(cur.get('ally_hp')) is not int or cur['ally_hp'] <= 0
+            or screen.kind != 'text' or screen.battle is not None
+            or int(cur.get('text_stale_n') or 0) < PANEL_BOSS_AWAY):
+        return False
+    if phase != 'concert' and not (screen.text or '').lstrip().startswith(f'{boss}「'):
+        return False
+    _record(mem, 'boss_defeat_stage_closed', **_battle_labels(cur), ally=cur.get('ally'),
+            enemy=cur.get('enemy'), castle=cur.get('castle'), side=cur.get('side'),
+            screen_kind=screen.kind,
+            observed_metric={'ally_hp': cur['ally_hp'], 'enemy_hp': cur['enemy_hp'],
+                             'away': cur['text_stale_n']},
+            reason='ボスのHPが0になり敗北の舞台が始まったため、battle_end の決着処理へ渡す')
+    cur['away'] = max(int(cur.get('away') or 0), 2)
+    battle_end(mem, screen.kind)
+    return True
+
+
 def _finished_on_map(cur, next_kind):
     """One map frame ends a fight whose measured HP already reached 0.
 
