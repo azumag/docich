@@ -182,8 +182,9 @@ def test_fitted_canvas_meta_reconstructs_scaled_probes(tmp_path):
     draw.rectangle((2 * (probe_x + 10), 2 * (60 + 6),
                     2 * (probe_x + 10) + 3, 2 * (60 + 6) + 4), fill=(255, 162, 117))
 
-    # fit_game_canvas hides the shell content that otherwise reserves 30px,
-    # so the scaled canvas starts at the browser window's own top-left.
+    # fit_game_canvas hides the shell content that otherwise reserves 30px;
+    # in this 960x540 viewport the scaled canvas fills the height exactly and
+    # is horizontally centered.  Vertical centering is covered separately.
     scale = min(960 / 640, 540 / 420)
     scaled = canvas.resize((round(640 * scale), round(420 * scale)), Image.Resampling.NEAREST)
     image = Image.new("RGB", (1280, 720), (255, 255, 255))
@@ -199,6 +200,15 @@ def test_fitted_canvas_meta_reconstructs_scaled_probes(tmp_path):
     assert probes["restart_digit_diff"] <= 28
     assert abs(probes["player_x"] - 100) <= 2
     assert abs(probes["player_y"] - 60) <= 2
+
+
+def test_fitted_canvas_crop_centers_vertical_letterbox():
+    module = load_brain_module()
+    crop = module._fitted_canvas_crop({
+        "browser_window": {"x": 0, "y": 90, "width": 640, "height": 600},
+        "browser_fit_game_canvas": True,
+    })
+    assert crop == (0, 180, 640, 420)
 
 
 def test_player_position_uses_viewport_canvas_coordinates(tmp_path):
