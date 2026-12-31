@@ -298,7 +298,7 @@ def test_preflight_pipeline_order_gates_and_payload_contract(tmp_path, monkeypat
         assert agents == AGENTS
         assert env["DOCICH_RESEARCH_PAPER_DIRECT_ENABLED"] == "1"
         assert env["DOCICH_ALLOW_REAL_AI"] == "1"
-        assert timeout_sec == program.DRAFT_TIMEOUT_S == 45.0
+        assert timeout_sec == program.DRAFT_MAX_TIMEOUT_S == 75.0
         return SimpleNamespace(ok=True, record=_fixture_record())
 
     monkeypatch.setattr(program, "discover_candidates", discovery)
@@ -337,19 +337,57 @@ def test_preflight_pipeline_order_gates_and_payload_contract(tmp_path, monkeypat
     assert evidence["search_attempted_backends"] == ["exa", "wikipedia"]
 
 
-def test_draft_budget_uses_generator_ceiling_inside_preflight_budget():
+def test_draft_budget_reuses_fast_discovery_time_inside_preflight_budget():
     import docich.adapters.research_paper_program as program
     from docich.adapters.new_corner_program import PREFLIGHT_TIMEOUT_S
 
-    worst_case = (
+    pre_draft_worst_case = (
         program.DISCOVERY_ROUNDS * program.DISCOVERY_TIMEOUT_S
         + (program.DISCOVERY_ROUNDS - 1) * program.DISCOVERY_RETRY_DELAY_S
         + program.PRIMARY_TIMEOUT_S
-        + program.DRAFT_TIMEOUT_S
     )
-    assert program.DRAFT_TIMEOUT_S == 45.0
-    assert worst_case == 105.0
-    assert worst_case < PREFLIGHT_TIMEOUT_S
+    assert program.DRAFT_MIN_TIMEOUT_S == 45.0
+    assert program.DRAFT_MAX_TIMEOUT_S == 75.0
+    assert pre_draft_worst_case == 60.0
+    assert program._draft_timeout(0.0) == 75.0
+    assert program._draft_timeout(40.0) == 70.0
+    assert program._draft_timeout(pre_draft_worst_case) == 50.0
+    assert program._draft_timeout(66.0) is None
+    assert pre_draft_worst_case + program._draft_timeout(pre_draft_worst_case) == 110.0
+    assert program.PREFLIGHT_DRAFT_CUTOFF_S + 10.0 == PREFLIGHT_TIMEOUT_S
+
+
+def test_late_pipeline_refuses_paid_draft_before_generation(tmp_path, monkeypatch):
+    import docich.adapters.research_paper_program as program
+
+    candidate = SimpleNamespace(url="https://arxiv.org/abs/2610.12345")
+    monkeypatch.setattr(
+        program,
+        "discover_candidates",
+        lambda *args, **kwargs: SimpleNamespace(
+            ok=True, candidates=(candidate,), queries_used=("q",)
+        ),
+    )
+    monkeypatch.setattr(
+        program,
+        "fetch_primary_paper",
+        lambda *args, **kwargs: SimpleNamespace(
+            ok=True, status="ok", metadata={"trusted": True}, bundle=object()
+        ),
+    )
+    monkeypatch.setattr(program, "_draft_timeout", lambda elapsed: None)
+    monkeypatch.setattr(
+        program,
+        "generate_record",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("paid generation")),
+    )
+
+    adapter = ResearchPaperProgramViewAdapter(_global(tmp_path), _spec(tmp_path))
+    with pytest.raises(AdapterError, match="draft unavailable"):
+        adapter.build_session_payload()
+    evidence = json.loads(adapter.prepare_state_path.read_text(encoding="utf-8"))
+    evidence = evidence["entries"][VIEW_NAME]
+    assert evidence["status"] == "timeout" and evidence["stage"] == "draft"
 
 
 def test_primary_fallback_uses_the_next_ranked_candidate(tmp_path, monkeypatch):
