@@ -22,6 +22,11 @@ def test_awkaster_config_and_vendored_source():
     assert "function clearShot" in source
     assert "atan2(cross, dot)" in source
     assert "autoRot" in source
+    assert "function quick_turn_left" in source
+    assert "function quick_turn_right" in source
+    assert "angle / 2" in source
+    assert "return toupper(ROTL_KEY)" in source
+    assert "return toupper(ROTR_KEY)" in source
     assert "AWKASTER_SEED" in source
     assert "AWKASTER_SCORELOG" in source
     assert (ROOT / "games" / "awkaster" / "LICENSE").is_file()

@@ -436,6 +436,24 @@ function clearShot(tx, ty,   dx, dy, dist, steps, i, x, y) {
   return 1
 }
 
+# Shifted rotation keys are part of awkaster's documented controls ("shift =
+# quicker").  The autoplayer previously used only the unshifted keys, so every
+# evasive turn and every path corner cost up to twice as many frames as the
+# game allows.  ``autoRot`` is applied before the input handler doubles a
+# shifted turn, therefore the desired angle is halved here.  Small angles still
+# land exactly instead of overshooting, while large angles use the full quick
+# turn speed.  This changes only which documented key is pressed; movement,
+# monster, bullet, and scoring rules are unchanged.
+function quick_turn_left(angle) {
+  autoRot = angle < rotSpeed * 2 ? angle / 2 : rotSpeed
+  return toupper(ROTL_KEY)
+}
+
+function quick_turn_right(angle) {
+  autoRot = angle < rotSpeed * 2 ? angle / 2 : rotSpeed
+  return toupper(ROTR_KEY)
+}
+
 function autoplay_key(   dx, dy, dist, cross, dot, nx, ny, i, angle, wx, wy, bestDist, bestAngle, bestCross) {
   autoRot = rotSpeed
   if (moves == 0 && inPosition())
@@ -470,14 +488,10 @@ function autoplay_key(   dx, dy, dist, cross, dot, nx, ny, i, angle, wx, wy, bes
     # because monsters close distance while the bullet travels.
     if (reloadTimeLeft == 0 && dot > 0 && bestCross < 1.25)
       return FIRE_KEY
-    if (bestAngle > 0.08) {
-      autoRot = bestAngle < rotSpeed ? bestAngle : rotSpeed
-      return ROTL_KEY
-    }
-    if (bestAngle < -0.08) {
-      autoRot = -bestAngle < rotSpeed ? -bestAngle : rotSpeed
-      return ROTR_KEY
-    }
+    if (bestAngle > 0.08)
+      return quick_turn_left(bestAngle)
+    if (bestAngle < -0.08)
+      return quick_turn_right(-bestAngle)
   }
   if (avoidTurn != 0) {
     nx = posX + dirX * moveSpeed
@@ -485,9 +499,9 @@ function autoplay_key(   dx, dy, dist, cross, dot, nx, ny, i, angle, wx, wy, bes
     if (worldMap(nx, posY) == 0 && worldMap(posX, ny) == 0) {
       avoidTurn = 0
     } else if (avoidTurn > 0) {
-      return ROTL_KEY
+      return quick_turn_left(rotSpeed * 2)
     } else {
-      return ROTR_KEY
+      return quick_turn_right(rotSpeed * 2)
     }
   }
   if (pathIdx <= pathLen) {
@@ -507,28 +521,24 @@ function autoplay_key(   dx, dy, dist, cross, dot, nx, ny, i, angle, wx, wy, bes
   if (pathIdx > pathLen && inPosition()) {
     if (reloadTimeLeft == 0)
       return FIRE_KEY
-    return ROTL_KEY
+    return quick_turn_left(rotSpeed * 2)
   }
   cross = dirX*dy - dirY*dx
   dot = dirX*dx + dirY*dy
   angle = atan2(cross, dot)
   if (dot < 0 && angle > -0.1 && angle < 0.1)
-    return ROTL_KEY
-  if (angle > 0.08) {
-    autoRot = angle < rotSpeed ? angle : rotSpeed
-    return ROTL_KEY
-  }
-  if (angle < -0.08) {
-    autoRot = -angle < rotSpeed ? -angle : rotSpeed
-    return ROTR_KEY
-  }
+    return quick_turn_left(rotSpeed * 2)
+  if (angle > 0.08)
+    return quick_turn_left(angle)
+  if (angle < -0.08)
+    return quick_turn_right(-angle)
   nx = posX + dirX * moveSpeed
   ny = posY + dirY * moveSpeed
   if (worldMap(nx, posY) > 0 || worldMap(posX, ny) > 0) {
     avoidTurn = (cross >= 0 ? 1 : -1)
     if (avoidTurn > 0)
-      return ROTL_KEY
-    return ROTR_KEY
+      return quick_turn_left(rotSpeed * 2)
+    return quick_turn_right(rotSpeed * 2)
   }
   return MOVF_KEY
 }
