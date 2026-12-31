@@ -3057,6 +3057,8 @@ def note_summon_turn_dialogue(screen, mem):
     turn. The next box was called exhausted before a single down, waited, and
     lost its turn to もうこうげき. Only the position in the closed box is
     forgotten; the re-arm bound and a failed reveal still hold for the battle.
+    A box that really ran out of downs spends one re-arm here, so a missing row
+    reaches that bound even when every turn moves on before the re-arm wait.
     """
     from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
     cur = mem.get('battle')
@@ -3070,6 +3072,8 @@ def note_summon_turn_dialogue(screen, mem):
     seen = cur['summon_turn_dialogue'] = int(cur.get('summon_turn_dialogue') or 0) + 1
     if seen < SUMMON_TURN_DIALOGUE_FRAMES:
         return
+    if cur.get('summon_card_scroll_out'):
+        cur['summon_card_rearms'] = min(SUMMON_CARD_REARM_LIMIT, int(cur.get('summon_card_rearms') or 0) + 1)
     for key in ('summon_card_scroll', 'summon_card_exhausted_tick', 'summon_card_scroll_out',
                 'summon_card_recenter'):
         cur.pop(key, None)

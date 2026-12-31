@@ -4,9 +4,8 @@ from pathlib import Path
 import pytest
 
 from docich.hanjuku_speedrun.hanjuku.flows import battle_menus as B
-from docich.hanjuku_speedrun.hanjuku.os_layer.phase import classify
 from docich.hanjuku_speedrun.hanjuku.os_layer.pixels import read_png
-from docich.hanjuku_speedrun.hanjuku.os_layer.screen import Screen, parse
+from docich.hanjuku_speedrun.hanjuku.os_layer.screen import Screen
 from docich.hanjuku_speedrun.hanjuku_bot import decide
 
 FRAMES = Path(__file__).resolve().parents[1] / 'fixtures/hanjuku'
@@ -23,36 +22,47 @@ def _frame(name):
 
 def _battle(**over):
     return {'ally': 'ココット', 'enemy': 'にせヒーロー', 'castle': 'ボス', 'side': 'attack', 'step': 'x',
-            'ally_hp': 24, 'enemy_hp': 90, 'summon_scene': True,
+            'ally_hp': 24, 'enemy_hp': 90, 'summon_scene': True, 'ally_egg_lost': True,
             'planned_cards': ['ゼンマイン', 'クースカン', 'イッテツーン'],
             'summon_card_scroll': 3, **over}
 
 
-def _next_box(battle):
-    frame = _frame('next-turn-box')
-    mem = {'chapter': 2, 'tick': 100, '_records': [], 'egg_action': 'attack', 'battle': battle}
-    B.egg_battle_step(parse(frame, phase=classify(frame)), mem)
-    return [r['decision'] for r in mem['_records']]
+def _play(battle, *names):
+    """Real frames in order; returns the last decisions, input and battle record."""
+    state, actions = {'policy': {'chapter': 2, 'battle': battle}}, None
+    for name in names:
+        actions, state = decide(_frame(name), state)
+    return [r['decision'] for r in state['_records']], actions, state['policy']['battle']
 
 
 def test_the_real_dialogue_frees_the_next_box():
-    state = {'policy': {'chapter': 2, 'battle': _battle(
-        summon_card_exhausted_tick=5, summon_card_scroll_out=True, summon_card_recenter=2, summon_card_rearms=1)}}
-    for _ in range(2):
-        _, state = decide(_frame('turn-dialogue'), state)
-    battle = state['policy']['battle']
-    for key in ('summon_card_scroll', 'summon_card_exhausted_tick', 'summon_card_scroll_out', 'summon_card_recenter'):
-        assert key not in battle
-    assert battle['summon_card_rearms'] == 1      # the battle-wide bound stays
-
-
-def test_the_next_real_box_starts_moving_only_with_a_fresh_count():
-    assert 'battle_summon_card_exhausted' in _next_box(_battle())
-    fresh = _battle()
-    fresh.pop('summon_card_scroll')
-    decisions = _next_box(fresh)
+    turn = ('turn-dialogue', 'turn-dialogue', 'next-turn-box')
+    # Without the dialogue the box is the same one, and its downs are spent.
+    decisions, actions, _ = _play(_battle(), 'next-turn-box')
+    assert 'battle_summon_card_exhausted' in decisions and actions == []
+    decisions, actions, battle = _play(_battle(), *turn)
     assert 'battle_summon_card_exhausted' not in decisions
     assert {'battle_summon_card_run', 'battle_summon_card_scroll'} & set(decisions)
+    assert actions[0]['buttons'] == ['down']
+    assert not battle.get('summon_card_rearms')       # the row had been found: no re-arm is spent
+
+
+def test_a_box_that_ran_out_still_reaches_the_battle_wide_bound():
+    mem = {'battle': _battle()}
+    for rearms in (1, 2, 2):
+        mem['battle'].update(summon_card_scroll=3, summon_card_scroll_out=True, summon_card_exhausted_tick=5)
+        for _ in range(2):
+            B.note_summon_turn_dialogue(Screen([], None, 'しろまどうしは あやまった', kind='text'), mem)
+        assert mem['battle']['summon_card_rearms'] == rearms
+        for key in ('summon_card_scroll', 'summon_card_scroll_out', 'summon_card_exhausted_tick'):
+            assert key not in mem['battle']
+
+
+def test_a_failed_reveal_is_not_forgotten():
+    mem = {'battle': _battle(summon_card_reveal_failed=True, summon_card_row_unread=True)}
+    for _ in range(3):
+        B.note_summon_turn_dialogue(Screen([], None, 'しろまどうしは あやまった', kind='text'), mem)
+    assert mem['battle']['summon_card_reveal_failed'] and mem['battle']['summon_card_row_unread']
 
 
 @pytest.mark.parametrize('kind,text,over', [
