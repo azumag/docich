@@ -1673,15 +1673,29 @@ def note_fallen_defender(mem, general, castle):
                 or sortie.get('departure_input_sent') is not False
                 or sortie.get('general') != general or sortie.get('source') != castle):
             continue
-        transition_sortie_status(sortie, SortieStatus.CLOSED,
-                                 reason='fell_at_source', strict=True)
-        (_flow(mem).get('launch_probe') or {}).pop(step, None)
-        if (_flow(mem).get('sortie_attempt') or {}).get('step') == step:
-            _flow(mem).pop('sortie_attempt', None)
-        if (_plan_region(mem).get('orders') or {}).get(step) == 'launched_unconfirmed':
-            _mark_order_failed(mem, step)
-        _record(mem, 'sortie_fell_at_source', chart_step=step, general=general, castle=castle,
-                reason='出発の決定を送る前に出撃元の守備戦で敗れたため、出撃を行軍中として残さず取り下げる')
+        del _sorties(mem)[step]
+        (_world(mem).get('launched_orders') or {}).pop(step, None)
+        withdraw_fallen_departure(mem, step, general, castle)
+
+
+def withdraw_fallen_departure(mem, step, general, castle):
+    """End the order of a general who fell before he left.
+
+    The order itself did not fail: another general may take the same march at
+    once, so it is not remembered as a failed content.
+    """
+    if (_flow(mem).get('sortie_attempt') or {}).get('step') == step:
+        _flow(mem).pop('sortie_attempt', None)
+    (_flow(mem).get('launch_probe') or {}).pop(step, None)
+    clear_sortie_launch_priority(mem, step)
+    if _plan_region(mem).get('active') == step:
+        from docich.hanjuku_speedrun.hanjuku.strategy.bargains import forget_picked
+        _plan_region(mem)['active'] = None
+        forget_picked(mem)
+    if (_plan_region(mem).get('orders') or {}).get(step) in ('pending', 'launched_unconfirmed'):
+        _mark_order_failed(mem, step)
+    _record(mem, 'sortie_fell_at_source', chart_step=step, general=general, castle=castle,
+            reason='出発の決定を送る前に出撃元の守備戦で敗れたため、出撃を行軍中として残さず取り下げる')
 
 
 def fell_at_source(mem, general, castle):

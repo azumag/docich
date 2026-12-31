@@ -56,19 +56,39 @@ def test_he_fell_after_the_picker_closed_into_the_battle():
     assert _sorties(mem)[STEP]['status'] == 'launched_unconfirmed'
     defence(mem)
     assert len(settled(mem)) == 1
-    assert _plan(mem)['orders'].get(STEP) in (None, 'failed')
+    assert STEP not in _sorties(mem)
+    assert _plan(mem)['orders'][STEP] == 'failed'
+    assert 'sortie_attempt' not in _flow(mem)
     assert 'ゼウス' not in p._en_route(mem)[0]
 
 
+@pytest.mark.parametrize('first', ['defence', 'picker'])
+def test_another_general_may_take_the_same_order_at_once(first):
+    mem = memory(); confirm(mem)
+    if first == 'defence':
+        defence(mem)
+        close_picker(mem)
+    else:
+        close_picker(mem, 'defense_started')
+        defence(mem)
+    assert len(settled(mem)) == 1
+    assert not mem.get('failed_local_step')
+
+
+@pytest.mark.parametrize('first', ['defence', 'picker'])
 @pytest.mark.parametrize('fight', [
     {'ally': 'ヴィーナス'},                    # another resident fell
     {'castle': 'アルマムーン'},                # somewhere else
     {'ally_hp': 12, 'enemy_hp': 0},           # he won
 ])
-def test_any_other_fight_keeps_the_unconfirmed_departure(fight):
+def test_any_other_fight_keeps_the_unconfirmed_departure(fight, first):
     mem = memory(); confirm(mem)
-    close_picker(mem, 'defense_started')
-    defence(mem, **fight)
+    if first == 'defence':
+        defence(mem, **fight)
+        close_picker(mem)
+    else:
+        close_picker(mem, 'defense_started')
+        defence(mem, **fight)
     assert not settled(mem)
     assert _sorties(mem)[STEP]['status'] == 'launched_unconfirmed'
 
