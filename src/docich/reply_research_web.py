@@ -28,7 +28,7 @@ import subprocess
 import sys
 import threading
 import time
-from urllib.parse import quote, unquote, urlencode, urlsplit, urlunsplit
+from urllib.parse import parse_qs, quote, unquote, urlencode, urlsplit, urlunsplit
 import re
 import uuid
 import xml.etree.ElementTree as ElementTree
@@ -45,6 +45,15 @@ MAX_FETCHES = 4
 FETCH_TIMEOUT = 8.0
 SEARCH_BACKENDS = frozenset({"exa", "cloudflare", "wikipedia", "arxiv"})
 CLOUDFLARE_SEARCH_PROVIDERS = frozenset({"ceramic", "exa", "linkup"})
+WIKIPEDIA_API_HOSTS = frozenset({"en.wikipedia.org", "ja.wikipedia.org"})
+# MediaWiki article HTML normally exceeds the deliberate body/text evidence
+# ceilings.  The fixed extracts API shape below is not a search snippet: it is
+# a fetched, hash-verified plaintext introduction whose complete response the
+# receipt verifier can re-check.  Query construction and response parsing both
+# require exactly this shape so generic JSON endpoints cannot become evidence.
+WIKIPEDIA_EXTRACT_QUERY_KEYS = frozenset({
+    "action", "format", "formatversion", "prop", "explaintext", "exintro", "titles",
+})
 ARXIV_ABS_PATH_RE = re.compile(r"^/abs/\d{4}\.\d{4,5}(?:v\d+)?$", re.IGNORECASE)
 ARXIV_DISCIPLINE_CATEGORIES = {
     "ai": "cat:cs.AI",
@@ -189,6 +198,79 @@ def extract_text(body: bytes, content_type: str) -> str:
     return text
 
 
+def _wikipedia_extract_url(host: str, title: str) -> str | None:
+    """Canonical fixed-shape MediaWiki plaintext-introduction evidence URL."""
+    if host not in WIKIPEDIA_API_HOSTS or not isinstance(title, str) or not 1 <= len(title) <= 256:
+        return None
+    query = urlencode([
+        ("action", "query"),
+        ("format", "json"),
+        ("formatversion", "2"),
+        ("prop", "extracts"),
+        ("explaintext", "1"),
+        ("exintro", "1"),
+        ("titles", title),
+    ])
+    return canonical_url(f"https://{host}/w/api.php?{query}")
+
+
+def _wikipedia_extract_text(url: str, body: bytes) -> str:
+    """Extract the one plaintext introduction from a fixed MediaWiki API receipt.
+
+    The API URL itself is part of the evidence contract.  Requiring the exact
+    parameter set prevents a generic or caller-shaped JSON endpoint from being
+    reinterpreted as article text merely because it happens to contain an
+    ``extract`` member.
+    """
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        raise ValueError('url')
+    host = (parts.hostname or "").lower()
+    if host not in WIKIPEDIA_API_HOSTS or parts.path != "/w/api.php":
+        raise ValueError('mime')
+    params = parse_qs(parts.query, keep_blank_values=True)
+    expected = {
+        "action": ["query"],
+        "format": ["json"],
+        "formatversion": ["2"],
+        "prop": ["extracts"],
+        "explaintext": ["1"],
+        "exintro": ["1"],
+    }
+    if (set(params) != WIKIPEDIA_EXTRACT_QUERY_KEYS
+            or any(params.get(key) != value for key, value in expected.items())
+            or len(params.get("titles", [])) != 1 or not params["titles"][0]):
+        raise ValueError('mime')
+    if len(body) > MAX_BODY:
+        raise ValueError('body')
+    try:
+        value = json.loads(body.decode('utf-8', errors='strict'))
+    except (UnicodeDecodeError, ValueError):
+        raise ValueError('body')
+    query = value.get("query") if type(value) is dict else None
+    pages = query.get("pages") if type(query) is dict else None
+    if type(pages) is not list or len(pages) != 1 or type(pages[0]) is not dict:
+        raise ValueError('body')
+    page = pages[0]
+    text = page.get("extract")
+    if page.get("title") != params["titles"][0] or not isinstance(text, str) or '\x00' in text:
+        raise ValueError('body')
+    if not text.strip() or len(text.encode('utf-8')) > MAX_TEXT:
+        raise ValueError('text_limit')
+    return text
+
+
+def extract_response_text(url: str, body: bytes, content_type: str) -> str:
+    """Extract receipt text for the narrow MIME set plus fixed Wikipedia JSON."""
+    parts = [part.strip().lower() for part in content_type.split(';')]
+    if any(part not in {'charset=utf-8', 'charset="utf-8"'} for part in parts[1:]):
+        raise ValueError('charset')
+    if parts[0] == 'application/json':
+        return _wikipedia_extract_text(url, body)
+    return extract_text(body, content_type)
+
+
 def _remaining(deadline):
     remaining = deadline - time.monotonic()
     if remaining <= 0:
@@ -285,7 +367,7 @@ def fetch_worker(url: str, timeout: float) -> dict:
             body = b''.join(chunks)
             if lengths and len(body) != int(lengths[0]):
                 raise ValueError('incomplete_body')
-            text = extract_text(body, types[0])
+            text = extract_response_text(url, body, types[0])
             return {'url': url, 'content_type': types[0],
                     'body_b64': base64.b64encode(body).decode('ascii'),
                     'sha256': hashlib.sha256(body).hexdigest(), 'text': text}
@@ -643,9 +725,10 @@ def arxiv_search_worker(query: str, timeout: float) -> dict:
 def wikipedia_search_worker(query: str, timeout: float) -> dict:
     """Fixed keyless Wikipedia search plus citation-link expansion.
 
-    The backend returns only canonical candidate URLs. Article text is fetched
-    later through the ordinary WebBroker receipt path; search snippets never
-    enter evidence. Article URLs are ordered before citation links for
+    The backend returns only canonical candidate URLs. Article evidence uses
+    fixed-shape plaintext-introduction API URLs so the ordinary WebBroker
+    receipt path can fetch and re-check complete bounded text; search snippets
+    never enter evidence. Article URLs are ordered before citation links for
     general explanatory corners. A caller supplied ``site:`` restriction is
     host-specific primary-source discovery syntax rather than encyclopedia
     intent, so citation links are ordered first for those queries; consumers
@@ -761,9 +844,7 @@ def wikipedia_search_worker(query: str, timeout: float) -> dict:
             for page in sorted((p for p in pages if type(p) is dict), key=page_order)[:4]:
                 title = page.get("title")
                 if type(title) is str and 1 <= len(title) <= 256:
-                    article = canonical_url(
-                        f"https://{host}/wiki/" + quote(title.replace(" ", "_"), safe="")
-                    )
+                    article = _wikipedia_extract_url(host, title)
                     if article and article not in article_urls:
                         article_urls.append(article)
                 extlinks = page.get("extlinks", [])
@@ -923,7 +1004,7 @@ class WebBroker:
             body = base64.b64decode(value['body_b64'], validate=True)
             if value['url'] != url or len(body) > MAX_BODY:
                 return None
-            text = extract_text(body, value['content_type'])
+            text = extract_response_text(url, body, value['content_type'])
             digest = hashlib.sha256(body).hexdigest()
             if value['sha256'] != digest or value['text'] != text:
                 return None
