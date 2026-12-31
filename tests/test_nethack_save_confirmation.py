@@ -66,6 +66,8 @@ class TestNethackSaveConfirmation(unittest.TestCase):
     def test_real_save_prompt_is_confirmed_once_before_durable_success(self):
         adapter = object.__new__(nethack_adapter.NethackCoordinatorAdapter)
         adapter.spec = SimpleNamespace(adapter_session="adapter")
+        # The boundary reads the configured pane size when classifying a pager.
+        adapter.game = SimpleNamespace(raw={})
         tmux = _ConfirmingTmux()
         adapter.tmux = tmux
 

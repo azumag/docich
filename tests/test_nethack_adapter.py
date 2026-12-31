@@ -832,6 +832,97 @@ class TestNethackCoordinatorAdapter(unittest.TestCase):
         )
         self.assertEqual(marker["outcome"], "suspended")
 
+    def test_more_pager_is_cleared_before_normal_save_boundary(self):
+        adapter = self.adapter()
+        tmux = FakeTmux(self.spec, self.save_dir)
+        tmux.pane_text = (
+            "Your right leg is in no shape for kicking.--More--\n"
+            "Dlvl:2 HP:18(18) Pw:5(5) AC:6 Exp:1 T:1972\n"
+        )
+        original = tmux.send_keys
+
+        def send(target, keys, literal=False):
+            original(target, keys, literal)
+            if keys == [" "]:
+                tmux.pane_text = "  |@|\nDlvl:2 HP:18(18) Pw:5(5) AC:6 Exp:1 T:1972\n"
+
+        tmux.send_keys = send
+        adapter.tmux = tmux
+
+        adapter.request_round_boundary(str(uuid.uuid4()), time.monotonic() + 1.0, None)
+
+        sent = [(call[2], call[3]) for call in tmux.calls if call[0] == "send_keys"]
+        self.assertEqual(sent[:3], [([" "], True), (["Escape"], False), (["S"], True)])
+        marker = json.loads(
+            (self.spec.runtime_dir / nethack_adapter.BOUNDARY_RESULT_FILENAME).read_text(
+                encoding="utf-8"
+            )
+        )
+        self.assertEqual(marker["outcome"], "suspended")
+
+    def test_question_with_more_marker_is_not_answered_as_a_pager(self):
+        adapter = self.adapter()
+        tmux = FakeTmux(self.spec, self.save_dir)
+        tmux.pane_text = "Really save? [yn] (n) --More--\nDlvl:2 HP:18(18)\n"
+        adapter.tmux = tmux
+
+        adapter.request_round_boundary(str(uuid.uuid4()), time.monotonic() + 1.0, None)
+
+        sent = [call[2] for call in tmux.calls if call[0] == "send_keys"]
+        self.assertNotIn([" "], sent)
+        self.assertIn(["S"], sent)
+
+    def test_persistent_more_pager_input_is_bounded(self):
+        adapter = self.adapter()
+        tmux = FakeTmux(self.spec, self.save_dir)
+        tmux.pane_text = (
+            "Your right leg is in no shape for kicking.--More--\n"
+            "Dlvl:2 HP:18(18) Pw:5(5) AC:6 Exp:1 T:1972\n"
+        )
+        adapter.tmux = tmux
+
+        with mock.patch("docich.adapters.nethack.time.sleep", return_value=None):
+            with self.assertRaises(ReadinessTimeoutError):
+                adapter.request_round_boundary(str(uuid.uuid4()), time.monotonic() + 1.0, None)
+
+        sent = [call[2] for call in tmux.calls if call[0] == "send_keys"]
+        self.assertEqual(sent, [[" "]] * 8)
+        self.assertFalse((self.spec.runtime_dir / nethack_adapter.BOUNDARY_RESULT_FILENAME).exists())
+
+    def test_death_disclosure_behind_more_pager_ends_without_save(self):
+        adapter = self.adapter()
+        tmux = FakeTmux(self.spec, self.save_dir, create_save=False)
+        tmux.pane_text = (
+            "You die... --More--\n"
+            "Dlvl:2 HP:0(18) Pw:5(5) AC:6 Exp:1 T:1972\n"
+        )
+        original = tmux.send_keys
+
+        def send(target, keys, literal=False):
+            original(target, keys, literal)
+            if keys == [" "]:
+                tmux.pane_text = (
+                    "Do you want your possessions identified? [ynq] (n)\n"
+                    "Dlvl:2 HP:0(18) Pw:5(5) AC:6 Exp:1 T:1972\n"
+                )
+            elif keys == ["q"]:
+                tmux.process_alive = False
+
+        tmux.send_keys = send
+        adapter.tmux = tmux
+
+        adapter.request_round_boundary(str(uuid.uuid4()), time.monotonic() + 1.0, None)
+
+        sent = [call[2] for call in tmux.calls if call[0] == "send_keys"]
+        self.assertEqual(sent, [[" "], ["q"]])
+        marker = json.loads(
+            (self.spec.runtime_dir / nethack_adapter.BOUNDARY_RESULT_FILENAME).read_text(
+                encoding="utf-8"
+            )
+        )
+        self.assertEqual(marker["outcome"], "ended")
+        self.assertFalse(list(self.save_dir.iterdir()))
+
     def test_death_disclosure_exits_normally_without_save(self):
         adapter = self.adapter()
         tmux = FakeTmux(self.spec, self.save_dir, create_save=False)

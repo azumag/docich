@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Mapping
 
 from ..game_switch import DeadlineExceededError, ReadinessTimeoutError, atomic_write_json
+from ..nethack_observation import normalize_tty
 from ..nethack_spectator import BOARD_STYLES, DEFAULT_BOARD_STYLE
 from ..nethack_tiles_supervisor import (
     PRESENTATION_WINDOW_WAIT_S,
@@ -182,6 +183,16 @@ def _is_dead_disclosure_prompt(text: str) -> bool:
         and lines[0] == "Do you want your possessions identified? [ynq] (n)"
         and re.search(r"^Dlvl:\d+\s+.*\bHP:0\(\d+\)", text, re.MULTILINE)
     )
+
+
+def _is_more_prompt(text: str, *, cols: int = 80, rows: int = 24) -> bool:
+    """True only for a pager wait, not for a question containing the marker."""
+    if not text:
+        return False
+    try:
+        return normalize_tty(text, cols=cols, rows=rows).prompt == "more"
+    except Exception:
+        return False
 
 
 class NethackCoordinatorAdapter(CliCoordinatorAdapter):
@@ -1063,6 +1074,25 @@ class NethackCoordinatorAdapter(CliCoordinatorAdapter):
             return False
         return _is_character_creation_screen(text)
 
+    def _finish_dead_disclosure(
+        self, request_id: str, process_target: str, deadline: float, cancel
+    ) -> None:
+        """Close the exact HP-zero disclosure and record the terminal boundary."""
+        self._check_active(deadline, cancel)
+        self.tmux.send_keys(process_target, ["q"], literal=True)
+        while True:
+            self._boundary_wait_check(deadline, cancel)
+            self._verify_session_ownership()
+            remaining_target = self._runtime_process_window_target()
+            if remaining_target is None:
+                # The owned presentation survives and the actual game
+                # process is gone. Preserve xlog/result files untouched.
+                self._write_boundary_result(request_id, outcome="ended")
+                return
+            if remaining_target != process_target:
+                raise AdapterError("NetHack terminal process identityが変化しました")
+            time.sleep(min(0.1, max(0.01, deadline - time.monotonic())))
+
     def request_round_boundary(self, request_id: str, deadline: float, cancel) -> None:
         self._check_active(deadline, cancel)
         if not self.tmux.session_target_exists(self.spec.adapter_session):
@@ -1089,20 +1119,44 @@ class NethackCoordinatorAdapter(CliCoordinatorAdapter):
         except Exception:
             terminal_text = ""
         if _is_dead_disclosure_prompt(terminal_text):
-            self._check_active(deadline, cancel)
-            self.tmux.send_keys(process_target, ["q"], literal=True)
-            while True:
+            self._finish_dead_disclosure(request_id, process_target, deadline, cancel)
+            return
+
+        if _is_more_prompt(terminal_text, cols=cli_cols(self.game), rows=cli_rows(self.game)):
+            # At ``--More--`` the next key is consumed by the pager.  The old
+            # sequence did not verify that this wait was cleared before issuing
+            # ``S``, so the save command could itself be consumed as pager input
+            # and the bounded wait then expired without any save having started.
+            # Space is the pager's reviewed answer in the gameplay brain, so
+            # clear only a positively classified pager before the ordinary save
+            # sequence below.  The deadline bounds a multi-page chain; questions
+            # containing the marker are not pagers.
+            # A short chain of combat/page messages is normal; an unreadable
+            # or frozen pane must not receive an unbounded stream of keys.
+            for _ in range(8):
                 self._boundary_wait_check(deadline, cancel)
-                self._verify_session_ownership()
-                remaining_target = self._runtime_process_window_target()
-                if remaining_target is None:
-                    # The owned presentation survives and the actual game
-                    # process is gone. Preserve xlog/result files untouched.
-                    self._write_boundary_result(request_id, outcome="ended")
-                    return
-                if remaining_target != process_target:
-                    raise AdapterError("NetHack terminal process identityが変化しました")
+                self.tmux.send_keys(process_target, [" "], literal=True)
                 time.sleep(min(0.1, max(0.01, deadline - time.monotonic())))
+                try:
+                    terminal_text = self.tmux.capture_pane(process_target)
+                except Exception:
+                    # As with the initial capture, a failed probe is not proof
+                    # that the pager remains.  The ordinary save wait below is
+                    # still bounded and fail-closed.
+                    terminal_text = ""
+                if not _is_more_prompt(
+                    terminal_text, cols=cli_cols(self.game), rows=cli_rows(self.game)
+                ):
+                    break
+            else:
+                raise ReadinessTimeoutError("NetHackの--More-- pagerを確認付きで解除できませんでした")
+            # Death frequently arrives as a paged message chain: ``You die...
+            # --More--`` first, then the exact possessions disclosure.  Re-
+            # classify the post-pager screen before falling through to ``S``;
+            # otherwise a terminal death would wait for a save it cannot create.
+            if _is_dead_disclosure_prompt(terminal_text):
+                self._finish_dead_disclosure(request_id, process_target, deadline, cancel)
+                return
 
         before = self._save_signatures()
         # Keep the baseline so a refused cancel can report whether a save
