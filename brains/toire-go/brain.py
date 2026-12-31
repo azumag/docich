@@ -1738,8 +1738,13 @@ def decide(obs: dict, *, state_path: Path | None = None) -> tuple[list[dict], di
         for key in STAGE1_ATTEMPT_STATE_KEYS:
             state.pop(key, None)
         stage2_target_x = STAGE2_NORMAL_X
+        # _select_approach_digit uses None as the no-confidence sentinel when
+        # either the best bitmap is too dirty or the runner-up is too close.
+        # The diff alone still identifies that nearest wrong digit, so it must
+        # never feed the irreversible pre-climb latch without a selected digit.
         approach_detected = (
-            type(probes.get("distance_approach_diff")) in (int, float)
+            probes.get("distance_approach_digit") is not None
+            and type(probes.get("distance_approach_diff")) in (int, float)
             and probes["distance_approach_diff"] <= DISTANCE_FINISH_HAMMING_MAX
         )
         approach_hits = int(state.get("stage2_preclimb_hits") or 0)
