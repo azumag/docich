@@ -2,6 +2,7 @@
 import itertools
 from fractions import Fraction
 import json
+import math
 import os
 import random
 import re
@@ -43,6 +44,52 @@ def test_twenty48_snake_orientations_cover_every_corner():
         any(orientation[row][col] == 15 for orientation in twenty48.SNAKE_ORIENTATIONS)
         for row, col in ((0, 0), (0, 3), (3, 0), (3, 3))
     )
+
+
+def test_twenty48_heuristic_matches_nested_reference():
+    # Keep the straightforward two-dimensional calculation as the executable
+    # specification.  The production heuristic is deliberately flattened for
+    # speed, and this test catches coordinate-order mistakes that the semantic
+    # snake-order tests below cannot distinguish.
+    def reference(board):
+        empty = sum(1 for row in board for value in row if value == 0)
+        smoothness = 0.0
+        logs = [[math.log2(value) if value else 0.0 for value in row] for row in board]
+        for row in range(4):
+            for col in range(4):
+                if not board[row][col]:
+                    continue
+                for dr, dc in ((1, 0), (0, 1)):
+                    nr, nc = row + dr, col + dc
+                    if nr < 4 and nc < 4 and board[nr][nc]:
+                        smoothness -= abs(logs[row][col] - logs[nr][nc])
+        snake = 0.0
+        for orientation in twenty48.SNAKE_ORIENTATIONS:
+            value = 0.0
+            for row in range(4):
+                for col in range(4):
+                    if board[row][col]:
+                        value += logs[row][col] * twenty48.SNAKE_WEIGHTS[orientation[row][col]]
+            snake = max(snake, value)
+        return empty * 3.0 + smoothness * 0.5 + snake * twenty48.SNAKE_WEIGHT_SCALE
+
+    boards = [
+        [[0] * 4 for _ in range(4)],
+        [
+            [1024, 512, 256, 128],
+            [8, 16, 32, 64],
+            [4, 2, 0, 0],
+            [0, 0, 0, 0],
+        ],
+        [
+            [2, 0, 4, 8],
+            [0, 16, 0, 32],
+            [64, 0, 128, 0],
+            [256, 512, 1024, 2],
+        ],
+    ]
+    for board in boards:
+        assert twenty48.heuristic(board) == reference(board)
 
 
 def test_twenty48_heuristic_prefers_snake_merge_order():
