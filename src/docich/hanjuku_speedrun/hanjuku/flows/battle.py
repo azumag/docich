@@ -4121,7 +4121,7 @@ def observe_boss_monster(screen, mem, phase=None):
     if not rta_chart.enabled() or mem.get('chapter') == 4 or not _is_boss_entry_seed(cur):
         return
     fight = cur.get('boss_fight')
-    if (isinstance(fight, dict) and screen.kind == 'text'
+    if (isinstance(fight, dict) and screen.kind == 'text' and not screen.header
             and _boss_fight_close_ends_entry(mem, fight, screen.kind)
             and (phase == 'concert'
                  or (screen.text or '').lstrip().startswith(f"{fight['enemy']}「"))):
@@ -4133,7 +4133,7 @@ def observe_boss_monster(screen, mem, phase=None):
         # limit reason).
         _close_boss_entry_seed(mem, cur, screen.kind,
                                'ボスのとどめの後に敗北の舞台や台詞が始まったため、最後に見えたHPで戦闘の記録を閉じる',
-                               fight_outcome='win')
+                               fight_outcome='loss' if fight.get('ally_hp') == 0 else 'win')
         return
     rows = getattr(screen, 'egg_rows', None) or ()
     allies = [r for r in rows if r.side == 'ally']
