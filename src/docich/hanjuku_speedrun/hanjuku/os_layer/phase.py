@@ -145,7 +145,11 @@ def classify(frame: Frame) -> str:
     # map, so the bot read 'event' on the map and pressed A into menus).
     grass=f.fraction((0,0,256,135),lambda r,g,b:g>70 and g>r*1.35 and g>b*1.3)
     water=f.fraction((0,135,256,224),lambda r,g,b:b>100 and b>r*1.7)
-    sand=f.fraction((0,0,256,150),lambda r,g,b:r>150 and g>105 and b<130 and r>b*1.3)
+    # The opening eyecatch zooms an egg over pure yellow (255,254,0). That is a
+    # drawn backdrop, not desert (the real sand carries none of it): counting it
+    # as sand read the cutscene as 'battle_intro' (g2025 2026-12-31 18:01).
+    sand=f.fraction((0,0,256,150),lambda r,g,b:(r>150 and g>105 and b<130 and r>b*1.3
+                                              and not (r>240 and g>240 and b<40)))
     pale=f.fraction((0,0,256,150),lambda r,g,b:g>185 and b>170 and r>115 and g>r*1.12 and b<g+25)
     if grass>.22 or water>.25 or sand>.5 or pale>.5:
         # Encounter/result prompts use a green, white or blue bright border.

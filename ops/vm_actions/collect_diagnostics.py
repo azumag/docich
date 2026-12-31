@@ -13984,6 +13984,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2536-speedrun-rejoined-egg-reset",
             "hanjuku-chart-v2537-speedrun-boss-nostart-stage",
             "hanjuku-chart-v2538-speedrun-boss-nostart-close-paths",
+            "hanjuku-chart-v2539-speedrun-yellow-eyecatch-event",
             "hanjuku-chart-v2476-speedrun-align-keeps-visual-proof",
             "hanjuku-chart-v2477-speedrun-critical-tier-unify",
             "hanjuku-chart-v2478-speedrun-egg-empty-visibility",
