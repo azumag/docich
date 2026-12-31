@@ -894,7 +894,7 @@ class TestNethackCoordinatorAdapter(unittest.TestCase):
         adapter.request_round_boundary(str(uuid.uuid4()), time.monotonic() + 3.0, None)
 
         sent = [call[2] for call in tmux.calls if call[0] == "send_keys"]
-        self.assertEqual(sent, [["Escape"], ["S"], ["Escape"], ["Escape"], ["S"]])
+        self.assertEqual(sent, [["Escape"], ["Escape"], ["S"]])
         marker = json.loads(
             (self.spec.runtime_dir / nethack_adapter.BOUNDARY_RESULT_FILENAME).read_text(
                 encoding="utf-8"
@@ -916,10 +916,8 @@ class TestNethackCoordinatorAdapter(unittest.TestCase):
                 adapter.request_round_boundary(str(uuid.uuid4()), time.monotonic() + 1.0, None)
 
         sent = [call[2] for call in tmux.calls if call[0] == "send_keys"]
-        self.assertEqual(sent.count(["S"]), 1)
-        self.assertEqual(
-            sent.count(["Escape"]), 1 + nethack_adapter._EXTENDED_PROMPT_MAX_ESCAPES
-        )
+        self.assertEqual(sent.count(["S"]), 0)
+        self.assertEqual(sent.count(["Escape"]), nethack_adapter._EXTENDED_PROMPT_MAX_ESCAPES)
         self.assertFalse((self.spec.runtime_dir / nethack_adapter.BOUNDARY_RESULT_FILENAME).exists())
 
     def test_question_with_more_marker_is_not_answered_as_a_pager(self):
@@ -950,6 +948,39 @@ class TestNethackCoordinatorAdapter(unittest.TestCase):
         sent = [call[2] for call in tmux.calls if call[0] == "send_keys"]
         self.assertEqual(sent, [[" "]] * 8)
         self.assertFalse((self.spec.runtime_dir / nethack_adapter.BOUNDARY_RESULT_FILENAME).exists())
+
+    def test_more_capture_failure_is_retried_before_save(self):
+        adapter = self.adapter()
+        tmux = FakeTmux(self.spec, self.save_dir)
+        tmux.pane_text = (
+            "Your right leg is in no shape for kicking.--More--\n"
+            "Dlvl:2 HP:18(18) Pw:5(5) AC:6 Exp:1 T:1972\n"
+        )
+        original_capture = tmux.capture_pane
+        original_send = tmux.send_keys
+        captures = 0
+
+        def capture(target):
+            nonlocal captures
+            captures += 1
+            if captures == 3:
+                raise RuntimeError("transient capture failure")
+            return original_capture(target)
+
+        def send(target, keys, literal=False):
+            original_send(target, keys, literal)
+            if keys == [" "]:
+                tmux.pane_text = "Dlvl:2 HP:18(18) Pw:5(5) AC:6 Exp:1 T:1972\n"
+
+        tmux.capture_pane = capture
+        tmux.send_keys = send
+        adapter.tmux = tmux
+
+        adapter.request_round_boundary(str(uuid.uuid4()), time.monotonic() + 2.0, None)
+
+        sent = [call[2] for call in tmux.calls if call[0] == "send_keys"]
+        self.assertEqual(sent[:3], [[" "], [" "], ["Escape"]])
+        self.assertIn(["S"], sent)
 
     def test_death_disclosure_behind_more_pager_ends_without_save(self):
         adapter = self.adapter()
