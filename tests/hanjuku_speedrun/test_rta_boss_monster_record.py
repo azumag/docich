@@ -85,7 +85,7 @@ def test_the_boss_defeat_stage_closes_the_fight_before_the_stale_text_bound():
     battle.observe_boss_monster(screen, mem, phase=classify(frame))
     assert not mem.get('battle')
     assert rows(mem) == [('battle_start', 'だいまおう', None, 486),
-                         ('battle_result', 'だいまおう', 'unclassified', 62)]
+                         ('battle_result', 'だいまおう', 'win', 0)]
     closed = [r for r in mem['_records'] if r['decision'] == 'boss_battle_seed_closed']
     assert closed and '上限' not in closed[-1]['reason']
     assert _sorties(mem)['5-B1']['entry_closed_tick'] == 5
@@ -136,6 +136,20 @@ def test_an_intermediate_final_boss_defeat_stage_keeps_the_seed_for_the_next_for
     assert rows(mem) == [('battle_start', 'スーモン', None, 28),
                          ('battle_result', 'スーモン', 'win', 0),
                          ('battle_start', 'サナギボイルド', None, 217)]
+
+
+def test_the_terminal_final_boss_defeat_stage_is_a_measured_win():
+    """a0006-g1990 2026-12-31 05:28: サムソー's ボイルド fight closed on
+    the concert stage with the boss at 15 HP. The last blow never draws 0,
+    but the defeat stage is the final boss's win receipt."""
+    mem = seeded()
+    mem['tick'] = 1234
+    mem['sorties'] = {'12-B1': {'general': 'ラクレット', 'target': 'ボス', 'status': 'arrived'}}
+    see(mem, 'ボイルド', 15, ally=('ラクレット', 13))
+    battle.observe_boss_monster(Screen([], None, '', kind='text'), mem, phase='concert')
+    assert rows(mem) == [('battle_start', 'ボイルド', None, 15),
+                         ('battle_result', 'ボイルド', 'win', 0)]
+    assert _sorties(mem)['12-B1']['entry_closed_tick'] == 1234
 
 
 def test_a_terminal_final_boss_form_text_close_marks_the_entry():

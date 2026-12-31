@@ -4108,7 +4108,8 @@ def observe_boss_monster(screen, mem, phase=None):
         # 「おのれ……, closed at 19:58:20 as boss_battle_seed_closed with the
         # limit reason).
         _close_boss_entry_seed(mem, cur, screen.kind,
-                               'ボスのとどめの後に敗北の舞台や台詞が始まったため、最後に見えたHPで戦闘の記録を閉じる')
+                               'ボスのとどめの後に敗北の舞台や台詞が始まったため、最後に見えたHPで戦闘の記録を閉じる',
+                               fight_outcome='win')
         return
     rows = getattr(screen, 'egg_rows', None) or ()
     allies = [r for r in rows if r.side == 'ally']
@@ -4184,7 +4185,8 @@ def _boss_fight_close_ends_entry(mem, fight, screen_kind):
                 and rank is not None and rank < max(final_boss_forms.FORM_ORDER.values()))
 
 
-def _close_boss_entry_seed(mem, cur, screen_kind, reason, *, preserve_attack=False, force_entry_end=False):
+def _close_boss_entry_seed(mem, cur, screen_kind, reason, *, preserve_attack=False, force_entry_end=False,
+                           fight_outcome=None):
     # A boss_attack_started frame while this general's entry hold is still
     # alive must not close the pre-seed created for that hold (U3): the same
     # entry text is still being held, and the seed is the context the later
@@ -4196,7 +4198,7 @@ def _close_boss_entry_seed(mem, cur, screen_kind, reason, *, preserve_attack=Fal
     fight = cur.get('boss_fight') if isinstance(cur, dict) else None
     fight_closed = isinstance(fight, dict)
     fight_entry_ended = _boss_fight_close_ends_entry(mem, fight, screen_kind)
-    _record_boss_fight_end(mem, cur)
+    _record_boss_fight_end(mem, cur, fight_outcome)
     mem['battle_seen'] = None
     mem.pop('melee_opening_candidate', None)
     mem.pop('boss_seed_handoff', None)

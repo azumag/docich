@@ -13980,6 +13980,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2532-speedrun-ch9-hero-mass-keeper",
             "hanjuku-chart-v2533-speedrun-attack-chain-side",
             "hanjuku-chart-v2534-speedrun-probe-target-guard",
+            "hanjuku-chart-v2535-speedrun-final-boss-win",
             "hanjuku-chart-v2476-speedrun-align-keeps-visual-proof",
             "hanjuku-chart-v2477-speedrun-critical-tier-unify",
             "hanjuku-chart-v2478-speedrun-egg-empty-visibility",
