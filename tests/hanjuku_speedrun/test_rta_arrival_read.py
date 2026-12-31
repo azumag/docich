@@ -35,11 +35,19 @@ def test_a_defender_left_standing_has_arrived_and_the_list_says_who_is_left():
     assert not orders._ready(PROBE, mem)
 
 
-@pytest.mark.parametrize('outcome, hp', [('loss', 0), ('unclassified', 0), ('unclassified', None)])
-def test_a_defender_who_fell_or_was_not_read_stays_on_the_road(outcome, hp):
+@pytest.mark.parametrize('outcome, hp', [('unclassified', 0), ('unclassified', None)])
+def test_a_defender_who_was_not_read_stays_on_the_road(outcome, hp):
     mem = _marching()
     rta_chart.observe(mem, [_defended(outcome, hp)])
     assert 'アテナ' in rta_chart.marches(mem) and not mem.get('roster_read_due')
+
+
+def test_a_defender_measured_at_zero_is_off_the_road():
+    # v2560: he used to stay "marching" until the march limit (g2025 2027-01-01 07:10-07:25).
+    mem = _marching()
+    rta_chart.observe(mem, [_defended('loss', 0)])
+    assert list(rta_chart.marches(mem)) == ['ミント'] and not mem.get('roster_read_due')
+    assert mem['world']['sorties'] == {}
 
 
 def test_a_read_only_order_does_not_drop_the_plan():
