@@ -12,6 +12,7 @@ import json
 import os
 import re
 import shlex
+import stat as stat_module
 import subprocess
 import sys
 import tempfile
@@ -491,14 +492,22 @@ def _resolve_bastet_binary(game) -> list[str]:
     if not command:
         return command
     default_home = Path(tempfile.gettempdir()) / f"docich-bastet-eval-home-{os.getuid()}"
-    home = Path(os.environ.get("DOCICH_BOTEVAL_BASTET_HOME", str(default_home)))
-    if home.exists() and (home.is_symlink() or not home.is_dir()):
+    raw_home = os.environ.get("DOCICH_BOTEVAL_BASTET_HOME", "").strip()
+    # An empty override must mean "use the isolated default", not Path("")
+    # (the process cwd).  The evaluator writes .bastetrc and tightens the
+    # directory mode, so treating cwd as HOME would mutate an unrelated repo.
+    home = Path(raw_home) if raw_home else default_home
+    # is_symlink() uses lstat and therefore also catches a dangling symlink;
+    # exists() alone would miss it until chmod/config writes followed the link.
+    if home.is_symlink() or (home.exists() and not home.is_dir()):
         raise RuntimeError(f"unsafe bastet evaluation home: {home}")
     home.mkdir(mode=0o700, parents=True, exist_ok=True)
-    stat = home.stat()
-    if stat.st_uid != os.getuid():
+    home_stat = home.lstat()
+    if (not stat_module.S_ISDIR(home_stat.st_mode)
+            or stat_module.S_ISLNK(home_stat.st_mode)
+            or home_stat.st_uid != os.getuid()):
         raise RuntimeError(f"unsafe bastet evaluation home: {home}")
-    if stat.st_mode & 0o077:
+    if home_stat.st_mode & 0o077:
         home.chmod(0o700)
     config = home / ".bastetrc"
     fd, temporary_name = tempfile.mkstemp(dir=home, prefix=".bastetrc.", suffix=".tmp")
