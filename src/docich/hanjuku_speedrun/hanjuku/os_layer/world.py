@@ -515,11 +515,14 @@ def _en_route(mem):
     Missing or future ticks are not evidence of a fresh march.
     """
     now = int(mem.get('tick') or 0)
+    rejoined = mem.get('general_rejoined_at') or {}
     sorties = [
         s for s in _sorties(mem).values()
         if isinstance(s, dict)
         and s.get('status') in ('en_route', 'launched_unconfirmed')
         and type(s.get('tick')) is int
+        and not (isinstance(rejoined, dict) and type(rejoined.get(s.get('general'))) is int
+                 and s['tick'] <= rejoined[s.get('general')])
         and 0 <= now - s['tick'] < max(SORTIE_BUSY_TICKS, march_arrival_limit(mem, s))
     ]
     return ({s.get('general') for s in sorties if s.get('general')},

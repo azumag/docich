@@ -3032,6 +3032,9 @@ def _observe_garrison(screen, mem, order, *, complete=True):
     joined = (set(present) & set(verification.get('candidates') or ())) - set(
         verification.get('generals_before') or ())
     if joined:
+        from docich.hanjuku_speedrun.hanjuku.os_layer.roster import reset_rejoined_general_state
+        for general in joined:
+            reset_rejoined_general_state(mem, general)
         _record(mem, 'recruit_join_observed', castle=castle, month=verification.get('month'),
                 observed_metric={'generals': sorted(joined)},
                 reason='募集で紹介された将軍を在城一覧で確認し、採用後の配置を実測した')
