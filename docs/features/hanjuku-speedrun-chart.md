@@ -3062,10 +3062,12 @@ g1990 第12話 9-9（2026-12-30 18:20 JST、docich#8953）では、ボス城の�
 
 ## v2538: boss no-start stage を継続戦闘と hot-load overdue でも保持する
 
-v2537のreviewでは、stage本体は章寿命へ移ったものの、二つの経路で実測とずれることが
+v2537のreviewでは、stage本体は章寿命へ移ったものの、複数の経路で実測とずれることが
 分かった。ボス戦の本体側 `battle_end` が勝敗未確定のcloseを `entry_closed_fight=False`
 へ記録しても stage を更新せず、hot-loadされた `arrived` sortieを overdue へ書き換えてから
-fallbackを見ると突入済みの証拠を `post_order_start` へ取り違えた。
+fallbackを見ると突入済みの証拠を `post_order_start` へ取り違えた。さらにrelaunch時の
+`entry_closed_fight=True` を勝敗確定と混同すると、勝敗未確定のstageや並行波の未測定closeを
+`post_entry` へ上書きした。
 
 - 勝敗未確定のまま目的ボス城の戦闘を抜けた `battle_end` でも、stage を
   `post_entry_unmeasured` へ更新する。
@@ -3075,12 +3077,15 @@ fallbackを見ると突入済みの証拠を `post_order_start` へ取り違え�
   measured closeのoverdue処理では既存の `post_entry_unmeasured` を `post_entry` へ
   上書きしない。hot-loadでstage自体が無いときは、overdueへ書き換える前に全sortieから
   fallbackを一度だけ作り、並行する別波の未測定closeを残す。`post_entry` へ戻すのは
-  新しい突入seedまたは勝敗の付いたclose側に限る。
+  新しい突入seedまたは勝敗の付いたclose側に限る。既にoverdue化したhot-load行でも、
+  relaunch budget用の `arrived` 判定とは分けてclosure fieldを読み、measured closeを
+  未測定へ逆転させない。
 - これも診断分類だけの修正で、再送間隔や候補選択などの操作判断は変えない。
 - 回帰テストでは、継続戦闘の未分類終了がstageを更新すること、結果の残らない
   `arrived` sortieのoverdue処理が `post_entry_unmeasured` になること、HPを読めたが
   勝敗未確定のcloseがrelaunch時にunmeasured stageを消さないこと、hot-loadで
-  measured closeを後から処理しても並行波のunmeasured closeを隠さないことを確認する。
+  measured closeを後から処理しても並行波のunmeasured closeを隠さないこと、hot-load済みの
+  overdue measured closeが `post_entry` のままであることを確認する。
   テストは未実行のため、結果はCIで確認する。v2538本番での効果は未確認。
 
 ## v2537: boss_order_no_start は初回停滞と再送停滞を分ける

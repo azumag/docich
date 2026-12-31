@@ -1925,17 +1925,21 @@ def _relaunch_overdue_boss(mem):
         # unmeasured unclassified end still spends the rapid relaunch budget.
         fought = (_boss_entry_closed(sortie, now)
                   and sortie.get('entry_closed_fight', True) is not False)
-        entered_once = entered or type(sortie.get('entry_closed_tick')) is int
+        closed_once = type(sortie.get('entry_closed_tick')) is int
+        entered_once = entered or closed_once
         # Latch the entry evidence before the transition below rewrites an
         # arrived hot-loaded sortie as overdue and hides it from the fallback.
         # A measured close means only that boss HP was read, not that the
         # fight had a decisive result, so it must not erase an unmeasured
-        # stage.  Seed a hot-loaded latch from all sorties first; a new entry
-        # seed or decisive close is what returns the stage to post_entry.
+        # stage.  ``fought`` is deliberately limited to an arrived close for
+        # the relaunch budget; the diagnostic uses the closure fields directly
+        # so a hot-loaded overdue row keeps the same meaning.  Seed a missing
+        # latch from all sorties first; a new entry seed or decisive close is
+        # what returns the stage to post_entry.
         if entered_once:
             if mem.get('boss_no_start_stage') not in BOSS_NO_START_STAGES:
                 mem['boss_no_start_stage'] = _boss_no_start_stage_from_sorties(mem)
-            if not fought:
+            if not closed_once or sortie.get('entry_closed_fight', True) is False:
                 note_boss_no_start_entry(mem, unmeasured=True)
         else:
             note_boss_no_start_order(mem, target)

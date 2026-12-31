@@ -276,6 +276,15 @@ def test_a_measured_but_unclassified_close_keeps_the_unmeasured_stage_at_relaunc
     assert mem['boss_no_start_stage'] == 'post_entry_unmeasured'
 
 
+def test_a_hotloaded_overdue_measured_close_does_not_become_unmeasured():
+    closed = LAUNCH + 500
+    mem = memory(closed + O.BOSS_ENTRY_CLOSED_GRACE, status='overdue')
+    _sorties(mem)['3-B1']['entry_closed_tick'] = closed
+    _sorties(mem)['3-B1']['entry_closed_fight'] = True
+    O.next_order(mem)
+    assert mem['boss_no_start_stage'] == 'post_entry'
+
+
 def test_a_hotloaded_measured_close_does_not_hide_a_parallel_unmeasured_close():
     closed = LAUNCH + 500
     mem = chapter4_boss_memory(closed + O.BOSS_ENTRY_CLOSED_GRACE)
