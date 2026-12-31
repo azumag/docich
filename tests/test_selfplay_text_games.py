@@ -259,6 +259,21 @@ def test_connect4_choose_immediate_win_and_block():
     assert connect4.choose_column(board, 2, random.Random(0)) == 3
 
 
+def test_connect4_near_tie_does_not_randomize_below_best(monkeypatch):
+    board = [[0] * connect4.COLS for _ in range(connect4.ROWS)]
+
+    def fake_minimax(board, *_args):
+        played = next(col for col in range(connect4.COLS) if board[0][col])
+        return {2: 10, 3: 9}.get(played, 0)
+
+    monkeypatch.setattr(connect4, "minimax", fake_minimax)
+    # Column 2 (index 2) is only one heuristic point better than column 3.
+    # Randomization may choose among exact equals, but must not spend a real
+    # move on a merely close inferior line.
+    for seed in range(20):
+        assert connect4.choose_column(board, 1, random.Random(seed), depth=5, cache={}) == 2
+
+
 def test_connect4_immediate_win_outranks_deeper_forced_win(monkeypatch):
     board = [[0] * connect4.COLS for _ in range(connect4.ROWS)]
     for col in (0, 1, 2):
@@ -280,10 +295,12 @@ def test_connect4_transposition_cache_preserves_depth4_line():
         col = connect4.choose_column(board, player, rng, depth=4, cache=cache)
         connect4.drop(board, col, player)
         columns.append(col)
-    # This fixed opening line is the pre-cache depth-4 behaviour.  It is a
-    # regression oracle for the exact/bound transposition-table logic: a bound
-    # reused as an exact value changes even these early moves.
-    assert columns == [3, 5, 2, 1, 2, 3, 2, 2, 3, 3, 3, 2]
+    # This fixed opening line is the depth-4 behaviour with a fresh cache at
+    # every move.  It is a regression oracle for the exact/bound
+    # transposition-table logic: a bound reused as an exact value changes even
+    # these early moves.  The line changed intentionally when near-tie random
+    # selection was narrowed to exact ties.
+    assert columns == [3, 5, 2, 1, 3, 2, 3, 3, 2, 4, 4, 4]
 
 
 def test_connect4_endgame_depth_thresholds():
