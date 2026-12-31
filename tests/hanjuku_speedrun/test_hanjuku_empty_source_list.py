@@ -56,3 +56,12 @@ def test_the_empty_list_never_reaches_the_hold_limit():
         policy.deploy_step(_screen(), mem)
     assert 'situation_held' not in _decisions(mem)
     assert 'sortie_hold_abandoned' not in _decisions(mem)
+
+
+def test_a_hero_order_leaves_an_empty_source_at_once_and_stays_pending():
+    mem = _memory(general='どうし', source='アルマムーン', target='ジョンリギ', purpose='attack')
+    mem.update(chapter=1, captured=[], garrison={})
+    assert policy.deploy_step(_screen(), mem) == CLOSE
+    assert 'sortie_source_empty' in _decisions(mem)
+    assert 'situation_held' not in _decisions(mem)
+    assert _plan_region(mem)['orders']['Mprobe'] == 'pending'

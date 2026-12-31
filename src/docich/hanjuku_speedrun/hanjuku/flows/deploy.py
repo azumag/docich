@@ -4192,17 +4192,23 @@ def deploy_step(screen: Screen, mem, *, frame=None):
                               source=_source(order, mem),
                               reason='主人公単独出撃の安全条件を満たさないため、代役不在のボス注文を終了する')
                 return [pad('b'), pad('b')]
+            if empty_shown:
+                # Same end state as the hold limit (the order stays pending and
+                # its source is now known empty), without waiting for it.
+                _note_general_select_strike(mem, order)
+                return _hold_guarded_sortie(mem, order, 'sortie_source_empty',
+                    '一覧が将軍のいない城だと示したため、待たずに出撃を取り消す',
+                    {'present': []})
             if general not in present or general in _en_route(mem)[0]:
                 holds = mem.setdefault('boss_absent', {})
                 holds[order['step']] = holds.get(order['step'], 0) + 1
-                if empty_shown or holds[order['step']] >= BOSS_ABSENT_LIMIT:
+                if holds[order['step']] >= BOSS_ABSENT_LIMIT:
                     holds.pop(order['step'], None)
                     (mem.get('target_cancel') or {}).pop(order['step'], None)
                     _note_general_select_strike(mem, order)
                     _finish_order(mem, 'failed', deviation_reason=f"{general}が出撃元で待機していない",
                                   observed_metric=present[:8], source=_source(order, mem),
-                                  reason=('一覧が将軍のいない城だと示したため、待たずに指示を取り消す' if empty_shown
-                                          else '出撃できる本人を有限回の一覧読取で確認できず指示を取り消す'))
+                                  reason='出撃できる本人を有限回の一覧読取で確認できず指示を取り消す')
                     return [pad('b'), pad('b')]
                 return _hold_deploy(screen, mem, order, '出撃できる本人が一覧にいないため保留')
             if _broken_hero_order(order, mem):
