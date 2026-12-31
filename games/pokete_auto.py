@@ -25,6 +25,11 @@ KEYS = [
     "y", "w", "w", "a", "w", "d", "s", "d", "w", "Enter",
     "y", "w", "a", "s", "d", "y", "Space", "w", "d", "a", "s", "y",
 ]
+# The symbolic entries above are terminal keys, not text to type.  Sending the
+# literal letters E/n/t/e/r includes Pokete's menu hotkey `e`; the old driver
+# therefore opened the settings menu and typed subsequent movement keys into
+# the player-name field instead of moving through the overworld.
+KEY_BYTES = {"Enter": b"\r", "Space": b" "}
 
 
 def parse_args():
@@ -180,7 +185,7 @@ def main() -> int:
             if time.monotonic() >= next_key and proc.poll() is None:
                 key = KEYS[key_index % len(KEYS)]
                 key_index += 1
-                payload = key.encode("ascii")
+                payload = KEY_BYTES.get(key, key.encode("ascii"))
                 try:
                     if use_pty:
                         os.write(master, payload)
