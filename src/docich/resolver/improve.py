@@ -291,6 +291,28 @@ def improve_once(
     s_file = strategy_path(g.state_dir, game_name)
     base = read_strategy_for_game(game_name, s_file)
     if game_name == "gnurobots":
+        # A successful static map plan is independent of the perturbed reactive
+        # weights, so several candidates can render byte-for-byte the same Scheme
+        # program.  Exact-script reuse avoids replaying slow curses matches while
+        # never conflating two different programs.
+        gnu_eval_cache = {}
+
+        def evaluate_gnu_cached(strategy: dict, *, script_text: str | None = None) -> dict:
+            script = (
+                script_text
+                if script_text is not None
+                else gnurobots_resolver.render(strategy, map_text=_gnurobots_map_text())
+            )
+            if script not in gnu_eval_cache:
+                gnu_eval_cache[script] = evaluate_gnurobots(
+                    strategy,
+                    matches,
+                    guard=guard,
+                    session_hook=session_hook,
+                    script_text=script,
+                )
+            return gnu_eval_cache[script]
+
         # Measure the incumbent script actually used by the match wrapper, not
         # necessarily a fresh render of ``base``.  After a resolver implementation
         # upgrade the live file can still be the previous reactive program; using
@@ -303,7 +325,7 @@ def improve_once(
             # render rather than the new map-aware render so a static candidate
             # can still win once and recreate the live file through promotion.
             live_script = gnurobots_resolver.render(base)
-        base_ev = evaluate_gnurobots(base, matches, guard=guard, session_hook=session_hook, script_text=live_script)
+        base_ev = evaluate_gnu_cached(base, script_text=live_script)
     else:
         policy = resolver_policy(game_name)
         base_ev = evaluate(policy, base, g, game_name, matches, guard=guard, session_hook=session_hook)
@@ -320,7 +342,7 @@ def improve_once(
         guard()
         cand = perturb(base, rng)
         if game_name == "gnurobots":
-            ev = evaluate_gnurobots(cand, matches, guard=guard, session_hook=session_hook)
+            ev = evaluate_gnu_cached(cand)
         else:
             ev = evaluate(policy, cand, g, game_name, matches, guard=guard, session_hook=session_hook)
         trials.append(
