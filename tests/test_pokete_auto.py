@@ -17,12 +17,22 @@ log = pathlib.Path(os.environ["FAKE_POKETE_LOG"])
 log.parent.mkdir(parents=True, exist_ok=True)
 with log.open("a", encoding="utf-8") as f:
     f.write("ARGS " + " ".join(sys.argv[1:]) + "\n")
+exit_requested = False
+battle_announced = False
 while True:
     ch = sys.stdin.read(1)
     if not ch:
         break
     with log.open("a", encoding="utf-8") as f:
         f.write(ch.encode("utf-8").hex() + "\n")
+    if exit_requested and ch in {"y", "\r", " "}:
+        with log.open("a", encoding="utf-8") as f:
+            f.write("EXIT_GRACEFUL\n")
+        break
+    exit_requested = ch == "2"
+    if ch == " " and not battle_announced:
+        print("1: Attack  2: Run!", flush=True)
+        battle_announced = True
     path = save_dir / "pokete.json"
     data = json.loads(path.read_text(encoding="utf-8"))
     data["money"] = int(data.get("money", 0)) + 2
@@ -92,8 +102,8 @@ def test_pokete_driver_sends_keys_and_reads_save(tmp_path):
         [
             "python3", str(DRIVER), "--bin", str(fake),
             "--save-dir", str(save_dir), "--scorelog", str(scorelog),
-            # Enter is the 10th key and Space the 17th; with the 50ms
-            # startup delay and interval they arrive near 0.5s and 0.85s.
+            # Enter is the 7th key and Space the 13th; with the 50ms
+            # startup delay and interval they arrive near 0.35s and 0.65s.
             "--scene-seconds", "1.0", "--key-interval", "0.05",
             "--startup-delay", "0.05", "--reset",
         ],
@@ -109,6 +119,9 @@ def test_pokete_driver_sends_keys_and_reads_save(tmp_path):
     assert "\r" in sent, sent
     assert " " in sent, sent
     assert "E" not in sent and "S" not in sent, sent
+    assert "EXIT_GRACEFUL" in lines, lines
+    assert sent[-2:] == ["2", "y"], sent
+    assert sent[-6:-2] == ["y"] * 4, sent
     saved = json.loads((save_dir / "pokete.json").read_text(encoding="utf-8"))
     assert saved["x"] == 72 and saved["y"] == 9
     assert saved["pokes"]["0"]["attacks"] == ["stone_crush", "tackle"]
