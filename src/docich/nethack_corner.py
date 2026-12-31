@@ -291,9 +291,9 @@ class NethackCornerManager(RetroCornerManager):
             return None
         try:
             tmux = Tmux(runtime.adapter_session, command_timeout_s=1.0)
-            if tmux.read_window_ownership(runtime.target) != runtime.ownership:
+            if tmux.read_window_ownership_bounded(runtime.target) != runtime.ownership:
                 return None
-            name = process_window_name(tmux.list_windows(), runtime)
+            name = process_window_name(tmux.list_windows_bounded(runtime.adapter_session), runtime)
             if name is None:
                 return None
             from .adapters.cli_game import cli_cols, cli_rows

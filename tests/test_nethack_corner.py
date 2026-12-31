@@ -610,8 +610,14 @@ class WatchTmux:
     def read_window_ownership(self, target):
         return self.ownership
 
+    def read_window_ownership_bounded(self, target, *, timeout_s=0.5):
+        return self.read_window_ownership(target)
+
     def list_windows(self):
         return list(self.windows)
+
+    def list_windows_bounded(self, session, *, max_bytes=4096, timeout_s=0.5):
+        return self.list_windows()
 
     def capture_pane_bounded_checked(self, target, *, cols, rows, max_bytes=65_536, timeout_s):
         self.captured.append(target)
