@@ -230,6 +230,7 @@ def test_an_entry_whose_fight_left_no_result_is_sent_again():
     assert _plan_region(mem)['orders']['3-B1'] == 'pending'
     assert _sorties(mem)['3-B1']['status'] == 'overdue'
     assert mem['boss_relaunch'] == {'3-B1': 1}
+    assert mem['boss_no_start_stage'] == 'post_entry_unmeasured'
     (record,) = decisions(mem, 'boss_sortie_overdue')
     assert record['resulting_event'] == 'relaunch:1'
     assert '3-B1' not in _plan_region(mem).get('general_override', {})
@@ -260,6 +261,63 @@ def test_an_unmeasured_continuation_close_spends_the_rapid_relaunch_budget():
     O.next_order(mem)
     assert _plan_region(mem)['orders']['3-B1'] == 'pending'
     assert mem['boss_relaunch'] == {'3-B1': 1}
+
+
+def test_a_measured_but_unclassified_close_keeps_the_unmeasured_stage_at_relaunch():
+    # entry_closed_fight means only that boss HP was measured.  An
+    # unclassified end after that measurement is still post-entry-unmeasured.
+    closed = LAUNCH + 500
+    mem = memory(closed + O.BOSS_ENTRY_CLOSED_GRACE, status='arrived')
+    _sorties(mem)['3-B1']['entry_closed_tick'] = closed
+    _sorties(mem)['3-B1']['entry_closed_fight'] = True
+    mem['boss_no_start_stage'] = 'post_entry_unmeasured'
+    O.next_order(mem)
+    assert _plan_region(mem)['orders']['3-B1'] == 'pending'
+    assert mem['boss_no_start_stage'] == 'post_entry_unmeasured'
+
+
+def test_a_hotloaded_overdue_measured_close_does_not_become_unmeasured():
+    closed = LAUNCH + 500
+    mem = memory(LAUNCH + O.BOSS_ARRIVAL_LIMIT, status='overdue')
+    _sorties(mem)['3-B1']['entry_closed_tick'] = closed
+    _sorties(mem)['3-B1']['entry_closed_fight'] = True
+    O.next_order(mem)
+    assert _plan_region(mem)['orders']['3-B1'] == 'pending'
+    assert mem['boss_relaunch'] == {'3-B1': 1}       # the budget rule still uses arrived-only fought
+    assert mem['boss_no_start_stage'] == 'post_entry'
+
+
+def test_a_closed_measured_entry_upgrades_a_stale_order_start_stage():
+    closed = LAUNCH + 500
+    mem = memory(LAUNCH + O.BOSS_ARRIVAL_LIMIT, status='overdue')
+    _sorties(mem)['3-B1']['entry_closed_tick'] = closed
+    _sorties(mem)['3-B1']['entry_closed_fight'] = True
+    mem['boss_no_start_stage'] = 'post_order_start'
+    O.next_order(mem)
+    assert mem['boss_no_start_stage'] == 'post_entry'
+
+
+def test_a_hotloaded_measured_close_does_not_hide_a_parallel_unmeasured_close():
+    measured_closed = LAUNCH + 500
+    now = measured_closed + O.BOSS_ENTRY_CLOSED_GRACE
+    mem = chapter4_boss_memory(now)
+    mem['orders']['4-B1'] = 'launched'
+    rows = _sorties(mem)
+    measured = rows.pop('4-B3')
+    measured['status'] = 'arrived'
+    measured['entry_closed_tick'] = measured_closed
+    measured['entry_closed_fight'] = True
+    # The parallel wave closed too recently to relaunch itself, but its
+    # unmeasured closure must still seed the fallback before 4-B3 is handled.
+    unmeasured = {'general': 'ココット', 'source': 'ミヒラギアン', 'target': '四季王城(南西)',
+                  'status': 'arrived', 'tick': LAUNCH, 'confirmation_tick': LAUNCH - 6,
+                  'entry_closed_tick': now - 10, 'entry_closed_fight': False}
+    rows.clear()
+    rows['4-B1'] = unmeasured
+    rows['4-B3'] = measured
+    O.next_order(mem)
+    assert _plan_region(mem)['orders']['4-B3'] == 'pending'
+    assert mem['boss_no_start_stage'] == 'post_entry_unmeasured'
 
 
 def test_an_entry_with_a_live_fight_is_not_sent_again():

@@ -230,6 +230,7 @@ def test_a_continuation_battle_end_marks_only_its_own_step_as_unmeasured():
     battle.battle_end(mem, 'map')
     assert _sorties(mem)['4-B1']['entry_closed_tick'] == 1234
     assert _sorties(mem)['4-B1']['entry_closed_fight'] is False
+    assert mem['boss_no_start_stage'] == 'post_entry_unmeasured'
     assert 'entry_closed_tick' not in _sorties(mem)['4-B4']
 
 

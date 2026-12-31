@@ -1925,6 +1925,24 @@ def _relaunch_overdue_boss(mem):
         # unmeasured unclassified end still spends the rapid relaunch budget.
         fought = (_boss_entry_closed(sortie, now)
                   and sortie.get('entry_closed_fight', True) is not False)
+        closed_once = type(sortie.get('entry_closed_tick')) is int
+        entered_once = entered or closed_once
+        # Latch the entry evidence before the transition below rewrites an
+        # arrived hot-loaded sortie as overdue and hides it from the fallback.
+        # A measured close means only that boss HP was read, not that the
+        # fight had a decisive result, so it must not erase an unmeasured
+        # stage.  ``fought`` is deliberately limited to an arrived close for
+        # the relaunch budget; the diagnostic uses the closure fields directly
+        # so a hot-loaded overdue row keeps the same meaning.  Seed a missing
+        # latch from all sorties first; a new entry seed or decisive close is
+        # what returns the stage to post_entry.
+        if entered_once:
+            if mem.get('boss_no_start_stage') not in BOSS_NO_START_ENTRY_STAGES:
+                mem['boss_no_start_stage'] = _boss_no_start_stage_from_sorties(mem)
+            if not closed_once or sortie.get('entry_closed_fight', True) is False:
+                note_boss_no_start_entry(mem, unmeasured=True)
+        else:
+            note_boss_no_start_order(mem, target)
         transition_sortie_status(sortie, SortieStatus.OVERDUE,
                                   reason='march_overdue', strict=True)
         _queue_overdue_location_recheck(mem, sortie)
@@ -2019,7 +2037,6 @@ def _relaunch_overdue_boss(mem):
         wave_measured = (isinstance(wave_unit, (list, tuple)) and len(wave_unit) == 2
                          and all(type(v) is int for v in wave_unit)
                          and chart.ch9_boss_approachable(wave_unit))
-        entered_once = entered or type(sortie.get('entry_closed_tick')) is int
         wave_no_move = (wave.get('no_move_streak') or 0) if isinstance(wave, dict) else 0
         moving_wave = (not entered_once and isinstance(wave, dict)
                       and wave.get('step') == step and wave_measured
@@ -2029,7 +2046,6 @@ def _relaunch_overdue_boss(mem):
             observed['wave_pursuit'] = {key: wave[key] for key in
                                         ('orbit_cell', 'unit_world', 'pursuit_tick')
                                         if wave.get(key) is not None}
-        note_boss_no_start_order(mem, target)
         _record(mem, 'boss_wave_reinforced' if moving_wave else 'boss_sortie_overdue',
                 chart_step=step, general=sortie.get('general'),
                 observed_metric=observed, resulting_event=f'relaunch:{relaunches.get(step, 0)}',
@@ -3223,7 +3239,7 @@ BOSS_NO_START_STAGES = BOSS_NO_START_ENTRY_STAGES | {'initial', 'post_order_star
 
 def note_boss_no_start_order(mem, target=None):
     """Persist that a boss order began without lowering later entry evidence."""
-    if target is not None and not chart.is_boss_castle(target):
+    if not chart.is_boss_castle(target):
         return
     current = mem.get('boss_no_start_stage')
     if current not in BOSS_NO_START_STAGES:
