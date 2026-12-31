@@ -1747,9 +1747,11 @@ def _order(mem, source, hop, target, purpose, hero=False):
         if isinstance(stock, dict) and stock:
             from docich.hanjuku_speedrun.hanjuku.strategy.replan import _strong_stock_kit
             # The order is minted again on every observation and each pick lowers
-            # the stock: a card already taken must not leave its own plan.
+            # the stock: a card already taken must not leave its own plan. Picks in
+            # list order keep theirs in ``card_override`` and stay in that mode.
+            in_list_order = step in (_plan_region(mem).get('card_override') or {})
             taken = ([card for card in mem.get('picked') or () if isinstance(card, str)]
-                     if _plan_region(mem).get('active') == step else [])
+                     if _plan_region(mem).get('active') == step and not in_list_order else [])
             strong = _strong_stock_kit(mem, stock, taken=taken)
             if strong:
                 cards = list(strong)

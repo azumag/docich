@@ -52,6 +52,13 @@ def test_another_order_does_not_inherit_the_picks():
     assert 'ゼンマイン' not in order(mem)['cards'] and 'リューキーシ' not in order(mem)['cards']
 
 
+def test_a_kit_taken_in_list_order_does_not_become_a_strong_kit():
+    mem = memory(['クースカン'] * 3)
+    mem['card_stock'] = {'グリンボー': 2}
+    _plan(mem)['card_override'] = {_plan(mem)['active']: list(mem['picked'])}
+    assert 'corridor_strong_kit' not in order(mem)
+
+
 @pytest.mark.parametrize('stock', [
     {'クースカン': 10, 'ミックミー': 10, 'イッテツーン': 99}, {'ミックミー': 1, 'ノリウツール': 1}, STOCK])
 def test_a_kit_with_nothing_taken_is_unchanged(stock):
