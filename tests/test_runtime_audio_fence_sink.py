@@ -114,7 +114,10 @@ class HanjukuAudioFenceTests(unittest.TestCase):
     def _sleeper(self, name, seconds=30):
         player = self.root / name
         player.write_text('import os, time\nfrom pathlib import Path\n'
-                          f'Path("{name}.started").write_text(str(os.getpid()))\n'
+                          'pid = os.getpid()\n'
+                          f'tmp = Path("{name}.started." + str(pid) + ".tmp")\n'
+                          'tmp.write_text(str(pid))\n'
+                          f'os.replace(tmp, Path("{name}.started"))\n'
                           f'time.sleep({seconds})\n')
         return [sys.executable, str(ROOT / 'src/docich/runtime_audio_fence.py'), 'play',
                 str(self.canonical), str(self.target), '--', sys.executable, str(player)]
@@ -194,7 +197,12 @@ class HanjukuAudioFenceTests(unittest.TestCase):
 
     def test_player_not_started_after_tts_wait_and_stopped_on_terminal(self):
         player = self.root / 'player.py'
-        player.write_text('import os, time\nfrom pathlib import Path\nPath("started").write_text(str(os.getpid()))\ntime.sleep(5)\n')
+        player.write_text('import os, time\nfrom pathlib import Path\n'
+                          'pid = os.getpid()\n'
+                          'tmp = Path("started." + str(pid) + ".tmp")\n'
+                          'tmp.write_text(str(pid))\n'
+                          'os.replace(tmp, Path("started"))\n'
+                          'time.sleep(5)\n')
         command = [sys.executable, str(ROOT / 'src/docich/runtime_audio_fence.py'), 'play',
                    str(self.canonical), str(self.target), '--', sys.executable, str(player)]
         self.set_state(lease='replacement')
@@ -219,13 +227,15 @@ class HanjukuAudioFenceTests(unittest.TestCase):
                 proc.wait()
 
     def test_interrupt_reaps_only_the_owned_player(self):
-        code = 'import os,time; from pathlib import Path; Path("owned_pid").write_text(str(os.getpid())); time.sleep(5)'
+        code = ('import os,time; from pathlib import Path; pid=os.getpid(); '
+                'tmp=Path("owned_pid."+str(pid)+".tmp"); tmp.write_text(str(pid)); '
+                'os.replace(tmp,Path("owned_pid")); time.sleep(5)')
         proc = subprocess.Popen([sys.executable, str(ROOT / 'src/docich/runtime_audio_fence.py'), 'play',
                                  str(self.canonical), str(self.target), '--', sys.executable, '-c', code],
                                 cwd=self.root)
         try:
             deadline = time.monotonic() + 3
-            # Path.write_text is not atomic: wait for content, not just creation.
+            # The fake player publishes the pid atomically, so existence implies content.
             pid_text = ''
             while not pid_text and time.monotonic() < deadline:
                 try:
