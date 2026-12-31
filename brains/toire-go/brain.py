@@ -320,7 +320,7 @@ STAGE2_ATTEMPT_STATE_KEYS = (
 # fixed shell layout here rather than complicating the generic adapter.
 HSP_SHELL_TOP_PX = 30
 GAME_CANVAS_WIDTH = 640
-GAME_CANVAS_HEIGHT = 410
+GAME_CANVAS_HEIGHT = 420
 # The legacy probes were calibrated against the unmodified page whose canvas
 # starts 7.5 CSS px left of the brain's centered-canvas approximation.  The
 # fitted reconstruction uses the real canvas instead of that accidental page
@@ -338,7 +338,7 @@ FITTED_DIGIT_X_SHIFT = 7
 CJK_DIGIT_X_SHIFT = 112
 
 # Exact red core bitmaps of HUD digits in the fixed HSP canvas font, packed
-# as 16 bits per row.  The game scales its internal 320x200 canvas by two, so
+# as 16 bits per row.  The game scales its internal 320x210 canvas by two, so
 # a digit occupies a deterministic 16x23 screenshot cell.  Tiny fixed bitmaps
 # are used instead of an OCR dependency: only leading "2" (299-200cm) and
 # fallback "1" are needed for the stage-2 finish safety window, and matching
@@ -880,8 +880,8 @@ def _read_rgb_image(
 def _fitted_canvas_crop(meta: dict | None) -> tuple[int, int, int, int] | None:
     """Return the scaled CSS canvas crop when the capture hook fitted it.
 
-    The presentation hook scales the 640x410 canvas with nearest-neighbor
-    rendering.  Reconstructing that crop back to 640x410 keeps the small
+    The presentation hook scales the 640x420 canvas with nearest-neighbor
+    rendering.  Reconstructing that crop back to 640x420 keeps the small
     digit/skin probes exact-color based instead of forcing every probe to
     understand fractional browser scaling.
     """
@@ -947,11 +947,11 @@ def screenshot_features(path: str | None, meta: dict | None = None) -> dict:
     try:
         crop_scale = _fitted_canvas_crop(meta)
         width, height, data = _read_rgb_image(path, crop_scale)
-        # The game canvas is 640x410 and centered horizontally in the
+        # The game canvas is 640x420 and centered horizontally in the
         # browser viewport.  The large gameplay fills are exact flat colors
         # in live Chrome captures, so exact byte scans stay cheap even at
         # this game's short observation interval.  A fitted browser canvas is
-        # first reconstructed to the same logical 640x410 shape, so the scan
+        # first reconstructed to the same logical 640x420 shape, so the scan
         # coordinates below intentionally remain shared by both layouts.
         if crop_scale is not None:
             canvas_left = 0
@@ -963,7 +963,7 @@ def screenshot_features(path: str | None, meta: dict | None = None) -> dict:
             canvas_left = max(0, window_x + (window_width - 640) // 2)
             canvas_right = min(width, canvas_left + 640)
             canvas_top = max(0, window_y)
-            canvas_bottom = min(height, canvas_top + 410)
+            canvas_bottom = min(height, canvas_top + GAME_CANVAS_HEIGHT)
         cyan = _count_near_rgb(
             data,
             width,

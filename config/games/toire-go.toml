@@ -20,6 +20,12 @@ prevent_game_key_scroll = true
 # 残し、配信browserだけDevTools hookで非ゲーム要素を隠してcanvasをviewportに
 # 内接フィットさせる。公開ページやrankingデータ自体は変更しない。
 fit_game_canvas = true
+# 公開ページは論理320x210のゲームを640x410のbacking canvasへ描画し、
+# 下端の論理5行を欠いている。上流修正のdeployが止まっていても配信が
+# 欠けないよう、capture hookでは論理画面と同じ2倍解像度640x420へbackingを
+# 復元してからviewportへ内接フィットさせる。CSS拡大だけでは未描画の
+# 下端10pxを復元できないため、backingサイズ自体の補正が必要。
+canvas_backing_size = [640, 420]
 
 [agent]
 enabled = true

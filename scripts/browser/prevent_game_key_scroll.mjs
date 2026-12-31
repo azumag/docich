@@ -5,17 +5,23 @@
 // this boundary.  The helper is intentionally small because browser-game
 // control itself remains on the normal X11 input path.
 
-const [portText, expectedUrl, fitGameCanvasText, preventGameKeyScrollText] = process.argv.slice(2);
+const [portText, expectedUrl, fitGameCanvasText, preventGameKeyScrollText, canvasBackingWidthText, canvasBackingHeightText] = process.argv.slice(2);
 const fitGameCanvas = fitGameCanvasText === "1";
 const preventGameKeyScroll = preventGameKeyScrollText === "1";
+const canvasBackingWidth = Number(canvasBackingWidthText);
+const canvasBackingHeight = Number(canvasBackingHeightText);
 const port = Number(portText);
-if (!Number.isInteger(port) || port < 1 || port > 65535 || !expectedUrl) {
+if (!Number.isInteger(port) || port < 1 || port > 65535 || !expectedUrl
+  || !Number.isInteger(canvasBackingWidth) || canvasBackingWidth < 0
+  || !Number.isInteger(canvasBackingHeight) || canvasBackingHeight < 0) {
   process.exit(2);
 }
 
 const expression = `(() => {
   const FIT_GAME_CANVAS = ${fitGameCanvas ? "true" : "false"};
   const PREVENT_GAME_KEY_SCROLL = ${preventGameKeyScroll ? "true" : "false"};
+  const CANVAS_BACKING_WIDTH = ${canvasBackingWidth};
+  const CANVAS_BACKING_HEIGHT = ${canvasBackingHeight};
   const gameControlCodes = new Set([
     "Space",
     "ArrowUp",
@@ -59,6 +65,12 @@ const expression = `(() => {
     const fitCanvas = () => {
       const canvas = document.getElementById("canvas");
       if (!(canvas instanceof HTMLCanvasElement)) return;
+      // Some HSP pages declare a backing canvas a few pixels shorter than the
+      // logical screen.  Restoring the reviewed backing size here lets the
+      // wasm renderer paint the bottom rows; CSS scaling the short canvas
+      // cannot recover pixels that were never rendered.
+      if (CANVAS_BACKING_WIDTH > 0 && canvas.width !== CANVAS_BACKING_WIDTH) canvas.width = CANVAS_BACKING_WIDTH;
+      if (CANVAS_BACKING_HEIGHT > 0 && canvas.height !== CANVAS_BACKING_HEIGHT) canvas.height = CANVAS_BACKING_HEIGHT;
       const baseWidth = canvas.width;
       const baseHeight = canvas.height;
       if (!(baseWidth > 0) || !(baseHeight > 0)) return;

@@ -134,6 +134,20 @@ def _command_head(command, field: str) -> str:
     return head
 
 
+def _canvas_backing_size(raw: dict) -> tuple[int, int] | None:
+    """Validated optional backing-store size for a fitted HSP/game canvas."""
+    size = raw.get("canvas_backing_size")
+    if size is None:
+        return None
+    if (
+        not isinstance(size, list)
+        or len(size) != 2
+        or any(type(value) is not int or value <= 0 for value in size)
+    ):
+        raise AdapterError("[browser] canvas_backing_size は正の整数2個のリストである必要があります")
+    return size[0], size[1]
+
+
 def validate_browser_preflight(game) -> None:
     """Side-effect free validation of the [browser] definition (design v2 §4)."""
     raw = browser_raw(game)
@@ -166,6 +180,9 @@ def validate_browser_preflight(game) -> None:
             raise AdapterError(
                 "[browser] fit_game_canvas は boolean である必要があります"
             )
+        backing_size = _canvas_backing_size(raw)
+        if backing_size is not None and fit_game_canvas is not True:
+            raise AdapterError("[browser] canvas_backing_size には fit_game_canvas = true が必要です")
         for arg in extra_args:
             text = str(arg)
             if any(text == flag or text.startswith(f"{flag}=") for flag in RUNTIME_OWNED_FLAGS):
@@ -628,6 +645,7 @@ class BrowserCoordinatorAdapter:
         if node is None or not script.is_file():
             print("docich: 警告: browser key scroll guard を install できません", file=sys.stderr)
             return
+        backing_size = _canvas_backing_size(raw) or (0, 0)
         try:
             result = procs.run(
                 [
@@ -637,6 +655,8 @@ class BrowserCoordinatorAdapter:
                     expected_url,
                     "1" if raw.get("fit_game_canvas", False) is True else "0",
                     "1" if raw.get("prevent_game_key_scroll", False) is True else "0",
+                    str(backing_size[0]),
+                    str(backing_size[1]),
                 ],
                 timeout=timeout,
             )
