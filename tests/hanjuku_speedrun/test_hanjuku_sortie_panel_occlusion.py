@@ -198,3 +198,26 @@ def test_an_unconfirmed_launch_keeps_its_blind_flag_on_other_screens():
     policy.deploy_step(menu('card_select', ['クースカン1']), mem)
     assert mem['sortie_confirm_miss']['1-C2'] == 2
     assert mem['sortie_confirm_blind']['1-C2'] is True
+
+
+@pytest.mark.parametrize('hidden', [UNKNOWN, None])
+def test_the_hidden_end_of_a_card_name_is_filled_in(hidden):
+    """g2025 chapter 8, 2027-01-01 04:43:14, いちじょうだに: ミックミ, ミックミ, ミックミー."""
+    screen = measured_loaded_sortie(('ミックミー',) * 3)
+    replace_cell(screen, 47, 208, hidden)
+    replace_cell(screen, 63, 208, hidden)
+    assert policy._sortie_inventory(screen) is None
+    assert policy._sortie_inventory(screen, occluded=OCCLUDED) == ['ミックミー'] * 3
+
+
+def test_hidden_name_ends_count_against_the_same_bound():
+    screen = measured_loaded_sortie(('ミックミー',) * 3)
+    for y in (47, 63, 79):
+        replace_cell(screen, y, 208, UNKNOWN)
+    assert policy._sortie_inventory(screen, occluded=OCCLUDED) is None
+
+
+def test_a_wrong_last_glyph_is_not_a_hidden_end():
+    screen = measured_loaded_sortie(('ミックミー',))
+    replace_cell(screen, 47, 208, 'あ')
+    assert policy._sortie_inventory(screen, occluded=OCCLUDED) is None

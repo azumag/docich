@@ -1074,6 +1074,25 @@ def _empty_card_select(screen) -> bool:
     return not any(card in word for _, _, word in _options(screen) for card in ALL_CARD_NAMES)
 
 
+def _slot_card(row, occluded):
+    """The one card a panel slot names, its hidden last glyphs filled in, or None.
+
+    いちじょうだに's sprite covered the last glyph of two slots: ミックミー read as
+    ミックミ, the departure was approved blind and ゼウス fought two generals with
+    three unused cards on him (g2025 2027-01-01 04:43:14). As in the card list
+    (``_card_with_hidden_stock``), four glyphs or more that begin exactly one
+    card name are that card when nothing legible stands in the rest of it.
+    """
+    spans = TextLine(0, tuple((x, ch) for x, ch in row if x >= 176)).spans()
+    if len(spans) != 1 or spans[0][0] != 176:
+        return None
+    name = spans[0][1]
+    if name in ALL_CARD_NAMES or not occluded or len(name) < 4:
+        return name if name in ALL_CARD_NAMES else None
+    found = [other for other in ALL_CARD_NAMES if other.startswith(name)]
+    return found[0] if len(found) == 1 else None
+
+
 def _sortie_inventory(screen, *, occluded=0):
     """Read complete card names from the fixed sortie panel slots.
 
@@ -1088,7 +1107,8 @@ def _sortie_inventory(screen, *, occluded=0):
     ながはま's sorties cancelled every unreadable confirmation). Card names
     are content, not fixed cells — a name split by an unknown glyph still
     fails its span check and keeps the panel unreadable instead of guessing
-    the carried kit.
+    the carried kit. Only a hidden end is filled in (``_slot_card``); its
+    cells count against the same allowance.
     """
     # g1133 decision-003: the same confirm cursor measured x0=139 (the
     # left-edge orange column jitters 138/139, see _measured_card_select).
@@ -1116,10 +1136,10 @@ def _sortie_inventory(screen, *, occluded=0):
         return lost <= occluded
     first = cells(47)
     heading = text_cells(136, 'きりふだ')
-    first_spans = TextLine(47, tuple((x, ch) for x, ch in first if x >= 176)).spans()
-    if len(first_spans) != 1 or first_spans[0][0] != 176 or first_spans[0][1] not in ALL_CARD_NAMES:
+    card = _slot_card(first, occluded)
+    if card is None:
         return None
-    cards = [first_spans[0][1]]
+    cards = [card]
     expected = {47: heading + text_cells(176, cards[0]), 63: (), 79: (),
                 95: text_cells(136, 'ーしゅつげき') + text_cells(192, 'しますか?ー'),
                 111: text_cells(160, 'うむッ!'), 127: text_cells(160, 'いかんッ!')}
@@ -1131,11 +1151,11 @@ def _sortie_inventory(screen, *, occluded=0):
             continue
         if empty_tail:
             return None
-        spans = TextLine(y, tuple((x, ch) for x, ch in row if x >= 176)).spans()
-        if len(spans) != 1 or spans[0][0] != 176 or spans[0][1] not in ALL_CARD_NAMES:
+        card = _slot_card(row, occluded)
+        if card is None:
             return None
-        cards.append(spans[0][1])
-        expected[y] = text_cells(176, spans[0][1])
+        cards.append(card)
+        expected[y] = text_cells(176, card)
     for y, wanted in expected.items():
         if not matches(cells(y, 160 if y in (111, 127) else 136), wanted):
             return None
