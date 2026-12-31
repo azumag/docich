@@ -19,8 +19,10 @@ def test_awkaster_config_and_vendored_source():
     source = (ROOT / "games" / "awkaster" / "awkaster.awk").read_text(encoding="utf-8")
     assert "AWKASTER_AUTO" in source
     assert "function autoplay_key" in source
+    assert "function clearShot" in source
     assert "atan2(cross, dot)" in source
     assert "autoRot" in source
+    assert "AWKASTER_SEED" in source
     assert "AWKASTER_SCORELOG" in source
     assert (ROOT / "games" / "awkaster" / "LICENSE").is_file()
 
@@ -72,6 +74,7 @@ def test_awkaster_real_gawk_autoplay_finishes_and_records_score(tmp_path):
     env = {
         **os.environ,
         "AWKASTER_AUTO": "1",
+        "AWKASTER_SEED": "1",
         "AWKASTER_SCORELOG": str(scorelog),
     }
     result = subprocess.run(
