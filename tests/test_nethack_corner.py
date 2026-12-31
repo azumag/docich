@@ -649,7 +649,11 @@ class TestDefaultRuntimeScreen(NethackCornerTestBase):
             canonical=SimpleNamespace(load=lambda: (state, False))
         )
         mgr, _ = self.manager(["nethack"], coordinator=coordinator)
-        patcher = patch("docich.tmux.Tmux", lambda session: tmux)
+        def factory(session, **kwargs):
+            tmux.factory_kwargs = kwargs
+            return tmux
+
+        patcher = patch("docich.tmux.Tmux", factory)
         patcher.start()
         self.addCleanup(patcher.stop)
         return mgr
@@ -667,6 +671,7 @@ class TestDefaultRuntimeScreen(NethackCornerTestBase):
             tmux.capture_kwargs,
             {"cols": 80, "rows": 24, "max_bytes": 65_536, "timeout_s": 1.0},
         )
+        self.assertEqual(tmux.factory_kwargs, {"command_timeout_s": 1.0})
 
     def test_a_played_game_is_not_mistaken_for_a_stall(self):
         # The production symptom: the xterm pane never changes, so watching it
