@@ -2849,6 +2849,7 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
                     and kind in {'unknown', 'text', 'battle_menu_pending', 'monster_menu_pending', 'egg_battle_menu_pending'})
     if kind != 'egg_choice_menu' and not slot_drawing:
         mem.pop('egg_choice', None)
+    battle_menus_flow.note_summon_turn_dialogue(screen, mem)
     # A turn held to its next box shows no page between the two boxes.
     turn_held = mem.pop('summon_turn_held', False)
     menu_moves = []
