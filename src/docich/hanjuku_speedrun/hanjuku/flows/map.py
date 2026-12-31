@@ -4107,6 +4107,38 @@ def _resumed_target_proof(screen, mem, order, frame, interrupt_tick):
     return proof
 
 
+def _cancel_roster_probe_target(mem, order):
+    if order.get('roster_probe') is not True:
+        return None
+    step = order.get('step')
+    request = _flow(mem).get('departure_request')
+    if isinstance(request, dict) and request.get('step') == step:
+        _flow(mem).pop('departure_request', None)
+    attempt = _flow(mem).get('sortie_attempt')
+    if isinstance(attempt, dict) and attempt.get('step') == step:
+        _flow(mem).pop('sortie_attempt', None)
+    if isinstance(mem.get('y_jump'), dict) and mem['y_jump'].get('step') == step:
+        mem.pop('y_jump', None)
+    if isinstance(mem.get('castle_jump'), dict) and mem['castle_jump'].get('step') == step:
+        mem.pop('castle_jump', None)
+    if isinstance(mem.get('near_goal'), dict) and mem['near_goal'].get('step') == step:
+        mem.pop('near_goal', None)
+    forget_target_placement(mem, step)
+    clear_sortie_launch_priority(mem, step)
+    plan = _plan_region(mem)
+    for key in ('general_override', 'sortie_general', 'order_context'):
+        (plan.get(key) or {}).pop(step, None)
+    status = plan.setdefault('orders', {})
+    if status.get(step) in (None, 'pending'):
+        status[step] = 'pending'
+    plan['active'] = None
+    forget_picked(mem)
+    _record(mem, 'roster_probe_target_cancelled', chart_step=step,
+            observed_metric={'source': _source(order, mem), 'target': order.get('target')},
+            reason='読取専用probeが出撃先選択へ進んだため、出撃を確定せず取消して出撃元一覧の読取からやり直す')
+    return [pad('b')]
+
+
 def target_step(screen: Screen, mem, frame):
     if _drop_stale_y_jump(screen, mem):
         return []
@@ -4116,6 +4148,9 @@ def target_step(screen: Screen, mem, frame):
         # A marker we did not request: cancel instead of sending a general.
         _record(mem, 'unexpected_target', reason='指示中でない出撃先選択画面のためBで取消')
         return [pad('b')]
+    probe_cancel = _cancel_roster_probe_target(mem, order)
+    if probe_cancel is not None:
+        return probe_cancel
     note_order_dispatch_activity(mem, order.get('step'))
     attempt = _flow(mem).get('sortie_attempt')
     if (isinstance(attempt, dict) and attempt.get('step') == order['step']
