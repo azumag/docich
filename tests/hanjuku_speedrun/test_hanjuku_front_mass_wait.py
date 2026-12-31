@@ -5,8 +5,8 @@ g1163 2026-11-13 09:3x-10:5x: every attack on ナッテ went in alone (ally 0 vs
 enemy 32/39/46 HP) while the next general was still walking. The one-general
 front guard is needed to keep the castle, but with two residents it leaves only
 one attacker, so the defender recovers between waves. Waiting for two extra
-residents (``_keep + 2``) lets two march in consecutive observations; it is not
-the "wait for six" the owner ruled out.
+residents (two attackers beyond the defenders who must stay) lets two march in
+consecutive observations; it is not the "wait for six" the owner ruled out.
 """
 import pytest
 
@@ -62,6 +62,39 @@ def test_the_hero_is_not_counted_as_a_front_attacker_for_the_pair_wait():
     records = decided(mem, 'front_wait_mass')
     assert records and records[-1]['observed_metric']['need'] == 3
     assert mem['front_mass_count'][C] == 2
+
+
+def test_the_hero_fills_one_defensive_slot_for_the_pair_wait():
+    """Hero + three generals can send two and still leave hero + one.
+
+    g1990 ch9: a counter-attacked front needed two defenders (``keep == 2``),
+    so hero + three generals waited for a fourth movable general even though
+    two could march and leave the hero with one companion.
+    """
+    mem = memory([chart.HERO, 'ローズマリー', 'ベーグル', 'キャロット'])
+    mem['defense_seen'] = {C: mem['tick'] - 10}
+    assert attacks(mem), 'two generals can march while hero + one defender stay'
+
+    short = memory([chart.HERO, 'ローズマリー', 'ベーグル'])
+    short['defense_seen'] = {C: short['tick'] - 10}
+    assert attacks(short) == [], 'two generals may not both leave the hero alone'
+    # With two defence slots required the ordinary front guard engages before
+    # the pair-wait clock: two movable generals are not yet a surplus over it.
+    assert decided(short, 'front_guard_held')
+
+
+def test_the_hero_defensive_slot_drives_front_refill_thinness():
+    mem = memory([chart.HERO, 'ローズマリー', 'ベーグル', 'キャロット'])
+    mem['defense_seen'] = {C: mem['tick'] - 10}
+    assert corridor._front_thin(mem, C, target=D) is False
+
+    short = memory([chart.HERO, 'ローズマリー', 'ベーグル'])
+    short['defense_seen'] = {C: short['tick'] - 10}
+    assert corridor._front_thin(short, C, target=D) is True
+
+    no_hero = memory(['ローズマリー', 'ベーグル', 'キャロット'])
+    no_hero['defense_seen'] = {C: no_hero['tick'] - 10}
+    assert corridor._front_thin(no_hero, C, target=D) is True
 
 
 def test_the_pair_wait_is_bounded():
@@ -275,16 +308,16 @@ def test_an_attack_on_a_fresh_reading_carries_no_recheck_flag():
 
 
 def test_a_full_page_lower_bound_does_not_count_as_a_thin_front():
-    """g1502 ch9: カラ's first page was どうし+3 with a scroll arrow.
+    """A scrollable page proves only the visible names, not the whole roster.
 
-    The hero took one visible row, so the page showed only three attackers;
-    treating that lower bound as the whole roster made need=4 impossible to
+    g1502 ch9: カラ's first page ended with a scroll arrow; treating that
+    lower bound as the whole roster made the pair-wait need impossible to
     evaluate and the in-flight attack was retracted before departure. A full
     page must instead open a roster-recheck sortie and scan the hidden rows.
     """
     mem = memory(['ローズマリー', 'ベーグル'])
     mem['defense_seen'] = {C: mem['tick'] - 10}       # keep two home: mass is four
-    mem['world']['garrison_partial'] = {C: [chart.HERO, 'ローズマリー', 'ベーグル', 'キャロット']}
+    mem['world']['garrison_partial'] = {C: ['ローズマリー', 'ベーグル', 'キャロット']}
     mem['world']['garrison_tick'] = {C: mem['tick'] - 20}
     mem['world']['garrison_partial_tick'] = {C: mem['tick'] - 1}
     found = attacks(mem)

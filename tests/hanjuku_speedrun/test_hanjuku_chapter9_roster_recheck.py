@@ -6,16 +6,18 @@ exists to *read* the front's resident list again, yet the cursor pick sent
 the lone resident anyway — the front emptied and the supply moves
 serialised behind dead sorties (``order_start`` gaps of 150/178/261
 observations). A ``front_roster_recheck`` order that still finds fewer than
-``_keep + 2`` residents closes without sending; the bounds the planner
+the pair-wait need closes without sending; the bounds the planner
 already owns (expired wait) still march.
 """
+import pytest
+
 from docich.hanjuku_speedrun import hanjuku_chart as chart
 from docich.hanjuku_speedrun import hanjuku_policy as policy
 
 from .test_hanjuku_off_chart import _move_list
 from .test_hanjuku_general_list_scan import RosterWalk
 from docich.hanjuku_speedrun.hanjuku.state.regions import plan as _plan_region, world as _world
-from docich.hanjuku_speedrun.hanjuku.strategy import corridor
+from docich.hanjuku_speedrun.hanjuku.strategy import corridor, rta_chart
 
 ROAD = chart.corridor(9)
 A, B, C, D = ROAD[0], ROAD[1], ROAD[2], ROAD[3]
@@ -36,7 +38,7 @@ def _memory(residents=('ローズマリー', 'ベーグル'), tick=5000, defende
                                'tick': tick - 100}],
            '_records': []}
     if defended:
-        mem['defense_seen'] = {C: tick - 10}       # need four non-hero residents
+        mem['defense_seen'] = {C: tick - 10}       # the counter-attacked front keeps two defenders
     with chart.map_context(mem):
         order = next(o for o in corridor.orders(mem)
                      if o.get('purpose') == 'attack' and o.get('front_roster_recheck'))
@@ -90,28 +92,24 @@ def test_a_nearly_dead_defender_does_not_override_the_pair_wait():
     assert decided(mem, 'front_mass_confirmed')
 
 
-def test_the_recheck_walk_does_not_stop_at_the_planned_general():
-    """The named row is visible on page one, but the hidden rows decide the pair."""
+def test_a_pair_ready_page_does_not_start_a_recheck_walk():
+    """Hero+3 already meets the pair threshold; the recheck must not scroll for it."""
     mem = _memory(residents=('ローズマリー', 'ベーグル', 'キャロット'), defended=True)
-    roster = [chart.HERO, 'ローズマリー', 'ベーグル', 'キャロット', 'ゼウス', 'ミュスカデ']
-    rw = RosterWalk(roster)
-    for _ in range(40):
-        mem['tick'] += 1
-        with chart.map_context(mem):
-            actions = policy.deploy_step(rw.screen(), mem)
-        downs = sum(1 for a in actions
-                    if isinstance(a, dict) and a.get('buttons') == ['down'])
-        rw.press(downs)
-        if (mem.get('general_list_scan') or {}).get('end'):
-            break
-    scan = mem.get('general_list_scan') or {}
-    assert scan.get('end') in ('wrapped', 'stalled')
-    assert scan.get('end') != 'named'
-    assert scan.get('names') == roster
+    roster = [chart.HERO, 'ローズマリー', 'ベーグル', 'キャロット']
+    actions = _step(mem, roster)
+    assert actions != [policy.pad('b'), policy.pad('b')]
+    assert not decided(mem, 'front_mass_confirmed')
+    assert not mem.get('general_list_scan')
 
 
-def test_a_full_page_is_walked_before_the_pair_wait_is_judged():
-    """The first page alone cannot prove a hero-plus-three front is thin."""
+@pytest.fixture
+def speedrun_chart(monkeypatch):
+    monkeypatch.setenv('DOCICH_HANJUKU_RTA_CHART', '1')
+    monkeypatch.delenv(rta_chart.WEAKEST_MARCH_ENV, raising=False)
+
+
+def test_a_full_page_is_walked_for_the_weakest_pick(speedrun_chart):
+    """A full page is still walked so the weakest pick sees every row."""
     mem = _memory(residents=('ローズマリー', 'ベーグル', 'キャロット'), defended=True)
     actions = _step(mem, [chart.HERO, 'ローズマリー', 'ベーグル', 'キャロット'])
     pads = [a for a in actions if isinstance(a, dict) and a.get('type') == 'pad']
@@ -122,36 +120,44 @@ def test_a_full_page_is_walked_before_the_pair_wait_is_judged():
 
 
 def test_the_recheck_counts_attackers_not_the_hero_row():
-    """A walked roster of hero+3 is thin when the front must keep two home."""
+    """Hero+2 is thin: the hero fills a defensive slot, never an attacker."""
+    mem = _memory(residents=('ローズマリー', 'ベーグル', 'キャロット'), defended=True)
+    step = _plan_region(mem)['active']
+    roster = [chart.HERO, 'ローズマリー', 'ベーグル']
+    actions = _step(mem, roster)
+    assert actions == [policy.pad('b'), policy.pad('b')]
+    records = decided(mem, 'front_mass_confirmed')
+    assert records and records[-1]['observed_metric']['need'] == 3
+    assert _plan_region(mem)['orders'][step] == 'done'
+
+
+def test_a_walked_hero_plus_three_still_sends():
+    """Hero+3 can send two while leaving the hero with one companion."""
     mem = _memory(residents=('ローズマリー', 'ベーグル', 'キャロット'), defended=True)
     step = _plan_region(mem)['active']
     roster = [chart.HERO, 'ローズマリー', 'ベーグル', 'キャロット']
     mem['general_list_scan'] = {'step': step, 'castle': C, 'end': 'wrapped',
                                 'names': list(roster), 'tick': mem['tick']}
     actions = _step(mem, roster)
-    assert actions == [policy.pad('b'), policy.pad('b')]
-    assert decided(mem, 'front_mass_confirmed')
-    assert _plan_region(mem)['orders'][step] == 'done'
-
-
-def test_a_walked_hidden_fourth_attacker_still_sends():
-    """Rows below the first page can make the pair possible."""
-    mem = _memory(residents=('ローズマリー', 'ベーグル', 'キャロット'), defended=True)
-    step = _plan_region(mem)['active']
-    roster = [chart.HERO, 'ローズマリー', 'ベーグル', 'キャロット', 'ゼウス']
-    mem['general_list_scan'] = {'step': step, 'castle': C, 'end': 'wrapped',
-                                'names': list(roster), 'tick': mem['tick']}
-    actions = _step(mem, roster[:4])
     assert actions != [policy.pad('b'), policy.pad('b')]
     assert not decided(mem, 'front_mass_confirmed')
     assert _plan_region(mem)['orders'].get(step) != 'done'
 
 
-def test_a_started_walk_finishes_and_restores_the_prescan_cursor():
-    """A non-wrapping list must not confirm the deep row the scan stopped on."""
+def test_a_finished_walk_restores_the_prescan_cursor():
+    """A completed deep scan must not confirm the row its last press stopped on."""
     mem = _memory(residents=('ローズマリー', 'ベーグル', 'キャロット'), defended=True)
+    step = _plan_region(mem)['active']
     roster = [chart.HERO, 'ローズマリー', 'ベーグル', 'キャロット', 'ゼウス', 'ミュスカデ']
     rw = RosterWalk(roster, wrap=False)
+    rw.i = len(roster) - 1
+    mem['general_list_scan'] = {'step': step, 'castle': C, 'anchor': chart.HERO,
+                                'last': chart.HERO, 'names': list(roster),
+                                'presses': len(roster), 'stalls': 3, 'end': 'stalled',
+                                'prev_present': None, 'pending': 0, 'travels': len(roster),
+                                'first_present': roster[:4], 'prev_y': None,
+                                'careful': False, 'compare_all': True,
+                                'tick': mem['tick']}
     selected = None
     saw_restore = False
     for _ in range(60):
@@ -162,9 +168,7 @@ def test_a_started_walk_finishes_and_restores_the_prescan_cursor():
         buttons = [a.get('buttons', [None])[0] for a in actions
                    if isinstance(a, dict) and a.get('type') == 'pad']
         saw_restore = saw_restore or 'up' in buttons
-        downs = buttons.count('down')
-        ups = buttons.count('up')
-        rw.press(downs - ups)
+        rw.press(buttons.count('down') - buttons.count('up'))
         if 'a' in buttons:
             selected = before
             break
@@ -173,30 +177,4 @@ def test_a_started_walk_finishes_and_restores_the_prescan_cursor():
     assert scan.get('names') == roster
     assert _world(mem)['garrison'][C] == roster
     assert saw_restore
-    assert selected == 'ローズマリー'
-
-
-def test_an_expired_wait_survives_cursor_restore_until_selection():
-    """The timeout permit is pinned across the frames spent returning the cursor."""
-    mem = _memory(residents=('ローズマリー', 'ベーグル', 'キャロット'), defended=True)
-    step = _plan_region(mem)['active']
-    roster = [chart.HERO, 'ローズマリー', 'ベーグル', 'キャロット']
-    mem['front_mass_hold'] = {C: mem['tick'] - corridor.FRONT_MASS_WAIT}
-    mem['front_mass_count'] = {C: 3}
-    rw = RosterWalk(roster, wrap=False)
-    selected = None
-    for _ in range(60):
-        before = rw.names[rw.i]
-        mem['tick'] += 1
-        with chart.map_context(mem):
-            actions = policy.deploy_step(rw.screen(), mem)
-        buttons = [a.get('buttons', [None])[0] for a in actions
-                   if isinstance(a, dict) and a.get('type') == 'pad']
-        rw.press(buttons.count('down') - buttons.count('up'))
-        if 'a' in buttons:
-            selected = before
-            break
-    assert (mem.get('general_list_scan') or {}).get('end') == 'stalled'
-    assert (mem.get('front_mass_release') or {}).get(C, {}).get('step') == step
-    assert not decided(mem, 'front_mass_confirmed')
     assert selected == 'ローズマリー'

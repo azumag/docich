@@ -487,7 +487,7 @@ def orders(mem) -> list[dict]:
             _roster_recheck_needed = (
                 _repelled_alone(mem, target)
                 and isinstance(_front_names_now, list)
-                and _front_count is not None and 0 < _front_count < _keep + 2
+                and _front_count is not None and 0 < _front_count < _front_mass_need(_front_names_now, _keep)
                 and ((not _front_roster_is_exact)
                      or _front_roster_stale(mem, source)))
             if (isinstance(_front_names_now, list)
@@ -538,14 +538,14 @@ def orders(mem) -> list[dict]:
                              reason='前線の城に残る将軍が下限に達するため、この城から攻撃に出さない')
                 continue
             # A defender that just repelled an attack is still healthy; one
-            # general at a time only feeds it. Wait for ``_keep + 2`` residents
-            # so two are left to march together (g1163 2026-11-13: ナッテ
-            # repelled 32/39/46-HP defenders, and the オオキク retakes
-            # マフィン/カシス lost alone to a 30/48-HP defender). A retake is
-            # included: the flip rule already exempts it from ``_keep = 2``,
-            # but the pair wait is about not feeding the defender, not about
-            # protecting the castle.
-            _mass = _keep + 2
+            # general at a time only feeds it. Wait for enough residents to
+            # leave two attackers together (g1163 2026-11-13: ナッテ repelled
+            # 32/39/46-HP defenders, and the オオキク retakes マフィン/カシス
+            # lost alone to a 30/48-HP defender). A retake is included: the
+            # flip rule already exempts it from ``_keep = 2``, but the pair
+            # wait is about not feeding the defender, not about protecting
+            # the castle.
+            _mass = _front_mass_need(_front_names_now, _keep)
             # A stale front reading is not a resident count: the pair wait
             # yields so the attack opens the castle's sortie list and reads
             # the residents again (see ``_front_roster_stale``). The guard
@@ -1382,6 +1382,19 @@ def _front_roster_stale(mem, castle) -> bool:
     return int(mem.get('tick') or 0) - read > FRONT_ROSTER_STALE_TICKS
 
 
+def _front_mass_need(names, keep) -> int:
+    """Non-hero residents needed before two attackers may leave together.
+
+    The hero is never one of the two attackers, but he is still a defender
+    when left at the castle. He must not be left alone, so a hero-side front
+    always needs at least three non-hero residents before two of them march;
+    beyond that, one hero can fill one of the ``keep`` defensive slots.
+    """
+    if isinstance(names, list) and NAME in names:
+        return max(3, keep + 1)
+    return keep + 2
+
+
 def _front_thin(mem, castle, *, target=None, lost=()) -> bool:
     """True when ``castle`` holds fewer residents than needed to attack."""
     names = _front_names(mem, castle)
@@ -1394,7 +1407,7 @@ def _front_thin(mem, castle, *, target=None, lost=()) -> bool:
                      and purpose != 'retake') else 1
         need = max(FRONT_REFILL_MIN, keep + 1)
         if _repelled_alone(mem, target):
-            need = max(need, keep + 2)
+            need = max(need, _front_mass_need(names, keep))
     if NAME in names:
         return len([g for g in names if g != NAME]) < need
     return len(names) < need
