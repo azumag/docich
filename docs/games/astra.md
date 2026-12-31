@@ -15,7 +15,7 @@ ASCII 3D都市探索ゲーム／レイキャスティングエンジンです（
 
 `games/cli-wrappers/astra_docich.sh` が `main.py --demo` を
 `ASTRA_SCENE_SECONDS`（既定20秒）だけ実行し、シーンごとにシードを
-`5 → 42 → 101` と切り替えて `DOCICH_TARGET_MATCHES`（既定3）シーン上映します。
+`5 → 42 → 101 → 7 → 23 → 256` と切り替えて `DOCICH_TARGET_MATCHES`（既定3）シーン上映します。次回開始位置は `<state_dir>/astra_city_rotation` に保持した巡回位置から再開します。
 終了時に子プロセスを停止し、`<state_dir>/scores/astra.jsonl` へ記録します
 （探索鑑賞コーナーのためスコアは0固定）。
 

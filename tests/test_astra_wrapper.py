@@ -31,22 +31,34 @@ def test_astra_wrapper_runs_demo_scenes_and_records_scores(tmp_path):
     scorelog = tmp_path / "run" / "scores" / "astra.jsonl"
     env = os.environ.copy()
     env.pop("ASTRA_SCORELOG", None)
+    state_dir = tmp_path / "state"
+    state_dir.mkdir()
+    (state_dir / "astra_city_rotation").write_text("not-a-number\n", encoding="utf-8")
     env.update({
         "ASTRA_MAIN": str(fake_main),
         "ASTRA_SCENE_SECONDS": "1",
         "ASTRA_MAX_MATCHES": "2",
         "ASTRA_SCORELOG": str(scorelog),
+        "DOCICH_STATE_DIR": str(state_dir),
     })
     result = subprocess.run(
         ["/bin/sh", str(WRAPPER)], env=env, capture_output=True, text=True, timeout=20,
     )
     assert result.returncode == 0, result.stderr
+    result = subprocess.run(
+        ["/bin/sh", str(WRAPPER)], env=env, capture_output=True, text=True, timeout=20,
+    )
+    assert result.returncode == 0, result.stderr
     lines = calls.read_text(encoding="utf-8").splitlines()
-    assert len(lines) == 2
+    assert len(lines) == 4
     assert all("--demo" in line and "--fps 15" in line for line in lines)
-    assert "--seed 5" in lines[0] and "--seed 42" in lines[1]
+    assert "--seed 5" in lines[0]
+    assert "--seed 42" in lines[1]
+    assert "--seed 101" in lines[2]
+    assert "--seed 7" in lines[3]
+    assert (state_dir / "astra_city_rotation").read_text(encoding="utf-8") == "4\n"
     rows = [json.loads(line) for line in scorelog.read_text(encoding="utf-8").splitlines()]
-    assert len(rows) == 2
+    assert len(rows) == 4
     assert all(row["game"] == "astra" and row["score"] == 0 for row in rows)
 
 
