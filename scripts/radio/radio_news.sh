@@ -3,10 +3,38 @@ _RADIO_DOCICH_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
 
 # --- AIスパム判定 ---
+_news_spam_verdict_token() {
+	local verdict="${1:-}" normalized compact token
+	normalized=$(printf '%s' "$verdict" | tr '[:lower:]' '[:upper:]')
+	compact=$(printf '%s' "$normalized" | tr -d '[:space:]')
+	if [ "$compact" = "SPAM" ] || [ "$compact" = "NEWS" ]; then
+		printf '%s\n' "$compact"
+		return 0
+	fi
+	# 補助フィルタなので、厳密な全文一致だけを求めて主力モデルへ落とすより、
+	# 先頭の独立した判定語だけを構造化出力の修復として受け付ける。説明文を
+	# 後続へ許すのは先頭トークンが SPAM/NEWS のときだけで、文中に出た語や
+	# 「NEWSです」のような接頭一致は判定に使わない。validator と呼び出し側は
+	# 必ず同じ canonical token を使う。片方だけ修復すると、説明付きの SPAM を
+	# UNKNOWN(PASS) へ変えてしまいフィルタを弱める。
+	token=$(printf '%s' "$normalized" | awk 'NF {
+		value = $1
+		sub(/^[[:punct:]]+/, "", value)
+		sub(/[[:punct:]]+$/, "", value)
+		print value
+		exit
+	}')
+	case "$token" in
+	SPAM | NEWS)
+		printf '%s\n' "$token"
+		return 0
+		;;
+	esac
+	return 1
+}
+
 _news_spam_verdict_valid() {
-	local verdict="${1:-}"
-	verdict=$(printf '%s' "$verdict" | tr -d '[:space:]' | tr '[:lower:]' '[:upper:]')
-	[ "$verdict" = "SPAM" ] || [ "$verdict" = "NEWS" ]
+	_news_spam_verdict_token "$1" >/dev/null
 }
 
 _news_ai_spam_check() {
@@ -41,7 +69,7 @@ SPAM か NEWS の1単語だけ答えてください。
 		"$spam_timeout" _news_spam_verdict_valid)
 	rc=$?
 	rm -f "$prompt_file"
-	verdict=$(printf '%s' "$verdict" | tr -d '[:space:]' | tr '[:lower:]' '[:upper:]')
+	verdict=$(_news_spam_verdict_token "$verdict" || true)
 
 	if [ "$rc" -eq 0 ] && [ "$verdict" = "SPAM" ]; then
 		log "[NEWS:SPAM] AI判定: SPAM → ${title}"
