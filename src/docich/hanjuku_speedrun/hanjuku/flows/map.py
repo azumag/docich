@@ -121,7 +121,7 @@ def observe_sortie_transition(screen, mem, previous_kind=None):
         attempt['picker_gone'] = True       # the next picker is somebody else's
     own_target_jump = ((mem.get('y_jump') or {}).get('mode') == 'target'
                        or mem.get('y_jump_return') == 'target')
-    if screen.kind == 'defense_started':
+    if screen.kind == 'defense_started' and attempt.get('battle_interrupt'):
         # A defence anywhere in the interruption makes it one the limit counts;
         # the order is no longer active when it follows another fight.
         attempt['own_march_battle'] = False
@@ -137,10 +137,10 @@ def observe_sortie_transition(screen, mem, previous_kind=None):
         attempt.pop('target_visual_proof', None)
         tick = mem.get('tick')
         attempt['battle_interrupt_tick'] = tick if type(tick) is int else None
-        if screen.kind in OWN_MARCH_BATTLE_KINDS:
-            attempt.setdefault('own_march_battle', True)
         if not attempt.get('battle_interrupt'):
             attempt['battle_interrupt'] = True
+            # Only its first screen tells who began it: an unannounced fight counts.
+            attempt['own_march_battle'] = screen.kind in OWN_MARCH_BATTLE_KINDS
             (mem.get('y_jumps') or {}).pop(f'{step}:target', None)
             _forget_failed_jump(mem, step, 'target')
         forget_target_placement(mem, step)
