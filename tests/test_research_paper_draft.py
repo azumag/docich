@@ -236,6 +236,13 @@ def test_schema_invalid_output_gets_one_bounded_repair_attempt():
     assert [call["max_tokens"] for call in calls] == [DRAFT_TOKEN_CAP, DRAFT_TOKEN_CAP]
 
 
+def test_paper_draft_labels_use_low_reasoning_generation():
+    from docich.llm import providers
+
+    assert "CORNER:paper-corner-draft" in providers._LOW_REASONING_LABELS
+    assert "CORNER:paper-corner-draft-repair" in providers._LOW_REASONING_LABELS
+
+
 def test_unrepairable_schema_failure_has_a_fixed_reason():
     invalid = json.dumps({"draft": json.loads(generated_output())}, ensure_ascii=False)
     result = generate_record(
