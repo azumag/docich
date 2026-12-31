@@ -278,17 +278,19 @@ def test_a_measured_but_unclassified_close_keeps_the_unmeasured_stage_at_relaunc
 
 def test_a_hotloaded_measured_close_does_not_hide_a_parallel_unmeasured_close():
     closed = LAUNCH + 500
-    mem = memory(closed + O.BOSS_ENTRY_CLOSED_GRACE, status='arrived')
+    mem = chapter4_boss_memory(closed + O.BOSS_ENTRY_CLOSED_GRACE)
+    mem['orders']['4-B1'] = 'launched'
     rows = _sorties(mem)
-    measured = rows.pop('3-B1')
+    measured = rows.pop('4-B3')
+    measured['status'] = 'arrived'
     measured['entry_closed_tick'] = closed
     measured['entry_closed_fight'] = True
-    unmeasured = {'general': 'セルリアク', 'source': 'パタゴーヌ', 'target': 'ボス',
+    unmeasured = {'general': 'ココット', 'source': 'ミヒラギアン', 'target': '四季王城(南西)',
                   'status': 'arrived', 'tick': LAUNCH, 'confirmation_tick': LAUNCH - 6,
                   'entry_closed_tick': closed, 'entry_closed_fight': False}
     rows.clear()
-    rows['3-B2'] = unmeasured
-    rows['3-B1'] = measured                                      # measured relaunch runs last
+    rows['4-B1'] = unmeasured
+    rows['4-B3'] = measured                                      # measured relaunch runs last
     O.next_order(mem)
     assert mem['boss_no_start_stage'] == 'post_entry_unmeasured'
 
