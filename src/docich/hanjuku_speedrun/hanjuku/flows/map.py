@@ -43,6 +43,9 @@ from docich.hanjuku_speedrun.hanjuku.flows.result import FlowResult
 SORTIE_INTERRUPTING_BATTLE_KINDS = frozenset({
     'attack_started', 'defense_started', 'field_encounter_started',
     'boss_attack_started', 'battle', 'battle_intro'})
+# The announcements of a fight our own march walked into.
+OWN_MARCH_BATTLE_KINDS = frozenset({
+    'attack_started', 'field_encounter_started', 'boss_attack_started'})
 # The field or a menu opened from it: the destination picker is not up any more.
 PICKER_GONE_KINDS = frozenset({
     'map', 'main_menu', 'castle_menu', 'castle_info', 'general_list', 'card_select', 'sortie_confirm'})
@@ -118,6 +121,10 @@ def observe_sortie_transition(screen, mem, previous_kind=None):
         attempt['picker_gone'] = True       # the next picker is somebody else's
     own_target_jump = ((mem.get('y_jump') or {}).get('mode') == 'target'
                        or mem.get('y_jump_return') == 'target')
+    if screen.kind == 'defense_started' and attempt.get('battle_interrupt'):
+        # A defence anywhere in the interruption makes it one the limit counts;
+        # the order is no longer active when it follows another fight.
+        attempt['own_march_battle'] = False
     if (screen.kind in SORTIE_INTERRUPTING_BATTLE_KINDS and order
             and order.get('step') == attempt.get('step')):
         # A fight cut the destination selection. The marker the picker restores
@@ -132,6 +139,8 @@ def observe_sortie_transition(screen, mem, previous_kind=None):
         attempt['battle_interrupt_tick'] = tick if type(tick) is int else None
         if not attempt.get('battle_interrupt'):
             attempt['battle_interrupt'] = True
+            # Only its first screen tells who began it: an unannounced fight counts.
+            attempt['own_march_battle'] = screen.kind in OWN_MARCH_BATTLE_KINDS
             (mem.get('y_jumps') or {}).pop(f'{step}:target', None)
             _forget_failed_jump(mem, step, 'target')
         forget_target_placement(mem, step)
@@ -4219,6 +4228,7 @@ def target_step(screen: Screen, mem, frame):
                           and placed_tick >= interrupt_tick)
         attempt.pop('battle_interrupt', None)
         attempt.pop('battle_interrupt_tick', None)
+        own_march = attempt.pop('own_march_battle', None) is True
         if not freshly_placed:
             visual_proof = _resumed_target_proof(screen, mem, order, frame, interrupt_tick)
             if visual_proof is not None:
@@ -4246,15 +4256,20 @@ def target_step(screen: Screen, mem, frame):
                 rejump_counts = mem.get('sortie_target_rejump_counts')
                 if not isinstance(rejump_counts, dict):
                     rejump_counts = mem['sortie_target_rejump_counts'] = {}
-                rejump_count = int(rejump_counts.get(order['step']) or 0) + 1
+                # Only defences can repeat without end. Our own marches run out,
+                # and each of their fights is progress (g2025 2027-01-01 07:49:03:
+                # three on the way to イソ, taken by the third, threw away
+                # ヴィーナス' picker to ドンドン).
+                rejump_count = int(rejump_counts.get(order['step']) or 0) + (not own_march)
                 rejump_counts[order['step']] = rejump_count
                 _record(mem, 'sortie_target_rejump', chart_step=order['step'],
                         target=order['target'], screen=screen.kind,
-                        observed_metric={'rejump_count': rejump_count},
+                        observed_metric={'rejump_count': rejump_count,
+                                         **({'own_march_battle': True} if own_march else {})},
                         reason='戦闘割り込みで出撃先マーカーが復元されたため、割り込み前の到達記録を捨ててYジャンプをやり直す')
                 # A march on a boss is the only work left: giving it up only had the
                 # same general pick the same cards again (g1874 2026-12-26 16:55).
-                if (rejump_count >= SORTIE_REJUMP_ABANDON
+                if (rejump_count >= SORTIE_REJUMP_ABANDON and not own_march
                         and not (rta_chart.active(mem) and _is_boss_order(order, mem))):
                     # docich#7562: 係争地では防衛戦が出撃先選択を繰り返し中断し、そのたびに
                     # 振り出しへ戻る。ch12 13-9→13-10 では勝ち越しながら34分間進捗が止まり、
