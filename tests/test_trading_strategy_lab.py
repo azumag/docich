@@ -502,8 +502,7 @@ def test_between_ranges_count_as_single_conditions_and_roundtrip():
     assert reloaded.entry_rules[0].conditions == entry_conditions
 
 
-def test_float_pstdev_matches_statistics_within_two_ulps():
-    import math
+def test_float_pstdev_matches_statistics_exactly():
     from statistics import pstdev
 
     from docich.trading.strategy_lab import _pstdev_float
@@ -512,11 +511,10 @@ def test_float_pstdev_matches_statistics_within_two_ulps():
         [100.0, 100.4, 99.8, 101.2, 100.7],
         [12_000_000.0 + delta for delta in (0.0, -120.5, 80.25, -40.5, 15.75, 90.0)],
         [0.0001, -0.0002, 0.0, 0.0003, -0.0001, 0.0002],
+        [1e-300, 2e-300, 3e-300, 2.5e-300],
     ]
     for values in windows:
-        expected = pstdev(values)
-        actual = _pstdev_float(values)
-        assert abs(actual - expected) <= 2 * math.ulp(expected or 1.0)
+        assert _pstdev_float(values) == pstdev(values)
 
     constant = _pstdev_float([123.456] * 6)
     assert constant == 0.0

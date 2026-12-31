@@ -14,7 +14,7 @@ from pathlib import Path
 import sqlite3
 import tempfile
 import time
-from statistics import fmean
+from statistics import fmean, pstdev
 from typing import Mapping, Sequence
 
 from .exit_ranges import pnl_bps_between_role
@@ -380,21 +380,59 @@ def _returns(frame: MarketFrame, lookback: int) -> list[float]:
     ]
 
 
-def _pstdev_float(values: Sequence[float]) -> float:
-    """Population standard deviation of an already-float window.
+_SQRT_BIT_WIDTH = 109
 
-    ``statistics.pstdev`` spends most of its time in exact-rational conversion
-    even when every input is already a float.  The strategy scan evaluates the
-    same short rolling windows for every bar, so use the equivalent two-pass
-    floating-point calculation here.  The result can differ from the exact
-    statistics helper by about one ulp; feature thresholds are decimals at a
-    much coarser scale, while the scan cost drops sharply.
+
+def _integer_sqrt_of_frac_rto(numerator: int, denominator: int) -> int:
+    root = math.isqrt(numerator // denominator)
+    return root | (root * root * denominator != numerator)
+
+
+def _float_sqrt_of_frac(numerator: int, denominator: int) -> float:
+    shift = (numerator.bit_length() - denominator.bit_length() - _SQRT_BIT_WIDTH) // 2
+    if shift >= 0:
+        rounded = _integer_sqrt_of_frac_rto(numerator, denominator << 2 * shift) << shift
+        scale = 1
+    else:
+        rounded = _integer_sqrt_of_frac_rto(numerator << -2 * shift, denominator)
+        scale = 1 << -shift
+    return rounded / scale
+
+
+def _pstdev_float(values: Sequence[float]) -> float:
+    """Correctly rounded population standard deviation of finite floats.
+
+    This is the same exact computation as ``statistics.pstdev`` for a finite
+    float window, specialized to binary floating point ratios.  Generic exact
+    ``Fraction`` reduction dominates rolling zscore/volatility scans; keeping
+    the exact integer numerator at a shared power-of-two scale preserves the
+    public helper's result while avoiding that conversion cost.
     """
     count = len(values)
     if count == 0:
         raise ValueError("pstdev input must not be empty")
-    mean = sum(values) / count
-    return math.sqrt(sum((value - mean) * (value - mean) for value in values) / count)
+    ratios: list[tuple[int, int]] = []
+    max_shift = 0
+    for value in values:
+        if not math.isfinite(value):
+            return pstdev(values)
+        numerator, denominator = value.as_integer_ratio()
+        shift = denominator.bit_length() - 1
+        ratios.append((numerator, shift))
+        max_shift = max(max_shift, shift)
+
+    sum_x = 0
+    sum_xx = 0
+    for numerator, shift in ratios:
+        scaled = numerator << (max_shift - shift)
+        sum_x += scaled
+        sum_xx += scaled * scaled
+
+    # For x_i / 2**max_shift, exact population variance is
+    # (count * sum(x_i**2) - sum(x_i)**2) / (count**2 * 2**(2*max_shift)).
+    variance_numerator = count * sum_xx - sum_x * sum_x
+    variance_denominator = count * count * (1 << (2 * max_shift))
+    return _float_sqrt_of_frac(variance_numerator, variance_denominator)
 
 
 def _feature(frame: MarketFrame, feature: str, lookback: int | None, *, pnl_bps=None, hold_minutes=None) -> Decimal | None:
