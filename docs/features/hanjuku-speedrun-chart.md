@@ -3060,6 +3060,37 @@ g1990 第12話 9-9（2026-12-30 18:20 JST、docich#8953）では、ボス城の�
   全員がボス禁止のときはボス目標を降ろして通常帰還の将軍選択へ進むことを確認する。
   v2529本番での効果は未確認。
 
+## v2537: boss_order_no_start は初回停滞と再送停滞を分ける
+
+a0006-g1990 第12話（2026-12-31 02:21–02:38 JST）の再確認では、02:21–02:29に
+パプリカ/ビーツ/タピオカ/セミヨン/ヴィーナスの第1波が実際にボスへ出ていた。
+02:31以降の `boss_order_no_start` は「最初からボス注文が出ていない」状態ではなく、
+突入後の戦闘が勝敗未確定のまま閉じた後、出し直しが止まった状態だった。従来の
+`boss_order_no_start` は現在の阻止条件だけを示し、初回の候補/開始停滞と、
+開始後・突入後の再送停滞を同じ見え方にしていた。
+
+- `boss_order_no_start` の `observed_metric` に `start_stage` を追加し、
+  `initial`（ボス注文の開始前）、`post_order_start`（ボス注文は開始したが突入記録なし）、
+  `post_entry`（ボス突入後）、`post_entry_unmeasured`（突入後に勝敗の win/loss を実測しないまま閉じた後）を
+  分ける。decision journal は観測ごとの出力バッファなので、段階は章寿命の
+  `boss_no_start_stage` へボス注文開始・ボス突入・closure で更新する。hot-load前の章では
+  boss sortieの `entry_closed_tick` / `entry_closed_fight` から同じ段階を推定する。
+  `boss_battle_seed_closed` には `fight_closed` を残し、戦闘HPの有無と勝敗判定を
+  区別する。stage は win/loss の残らない closure を `post_entry_unmeasured` とする。
+- `start_stage` が変わったときは同じ阻止条件でも再記録する。月次監査の bounded row と
+  issue表にも `kind` / `start_stage` を残し、`boss_no_start<kind=...,stage=...>` として
+  読めるようにする。
+- これは診断の分類だけを細かくする変更で、出撃候補・startability・再送間隔などの
+  操作判断は変えない。勝敗未確定で閉じた後の再送を速くするかは別問題として扱う。
+- 回帰テストでは、staging gathering が `initial` のままであること、勝敗未確定で閉じた
+  ボス突入の後が観測バッファをまたいで `post_entry_unmeasured` になること、後の order startが
+  closeを隠さないこと、hot-load後のsortie fallbackが明示された未測定closeを分けること、
+  ボス注文開始後が `post_order_start` になること、`start_stage` だけが変わっても重複抑止で
+  欠損しないこと、entry seed/closeがpersistent stageを更新しclosureに `fight_closed` が残ること、
+  監査のbounded rowと表示へ `kind` / `stage` が出ることを確認する。
+  テストは未実行のため、結果はCIで確認する。
+  v2537本番での効果は未確認。
+
 ## v2536: 死亡後に再加入した将軍の卵状態を持ち越さない
 
 a0006-g1990 第12話（2026-12-31 00:34 JST）では、アポロンがヘリオポリスの守備戦で

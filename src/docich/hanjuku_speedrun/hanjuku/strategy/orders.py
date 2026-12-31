@@ -2029,6 +2029,7 @@ def _relaunch_overdue_boss(mem):
             observed['wave_pursuit'] = {key: wave[key] for key in
                                         ('orbit_cell', 'unit_world', 'pursuit_tick')
                                         if wave.get(key) is not None}
+        note_boss_no_start_order(mem, target)
         _record(mem, 'boss_wave_reinforced' if moving_wave else 'boss_sortie_overdue',
                 chart_step=step, general=sortie.get('general'),
                 observed_metric=observed, resulting_event=f'relaunch:{relaunches.get(step, 0)}',
@@ -3216,6 +3217,84 @@ def order_start_blocker(order, mem, *, status=None, owned=None):
     return None
 
 
+BOSS_NO_START_ENTRY_STAGES = frozenset({'post_entry', 'post_entry_unmeasured'})
+BOSS_NO_START_STAGES = BOSS_NO_START_ENTRY_STAGES | {'initial', 'post_order_start'}
+
+
+def note_boss_no_start_order(mem, target=None):
+    """Persist that a boss order began without lowering later entry evidence."""
+    if target is not None and not chart.is_boss_castle(target):
+        return
+    current = mem.get('boss_no_start_stage')
+    if current not in BOSS_NO_START_STAGES:
+        current = _boss_no_start_stage_from_sorties(mem)
+    if current in BOSS_NO_START_ENTRY_STAGES:
+        mem['boss_no_start_stage'] = current
+    else:
+        mem['boss_no_start_stage'] = 'post_order_start'
+
+
+def note_boss_no_start_entry(mem, *, unmeasured=False):
+    """Persist boss-entry evidence across later map frames.
+
+    ``unmeasured`` means the entry closed without a decisive win/loss record.
+    A later measured entry seed or decisive fight close moves the diagnostic
+    back to the ordinary post-entry relaunch stage.
+    """
+    mem['boss_no_start_stage'] = 'post_entry_unmeasured' if unmeasured else 'post_entry'
+
+
+def _boss_no_start_stage_from_sorties(mem):
+    """Infer the stage for a hot-loaded chapter that predates the latch."""
+    saw_order = False
+    saw_entry = False
+    saw_unmeasured = False
+    for sortie in (_sorties(mem) or {}).values():
+        if not isinstance(sortie, dict):
+            continue
+        target = sortie.get('target') or sortie.get('planned_target')
+        if not chart.is_boss_castle(target):
+            continue
+        saw_order = True
+        closed = type(sortie.get('entry_closed_tick')) is int
+        if sortie.get('status') == 'arrived' or closed:
+            saw_entry = True
+        # v2504/v2506 rows without the flag were measured boss-fight closes;
+        # only the explicit False continuation marks an unmeasured close.
+        if closed and sortie.get('entry_closed_fight', True) is False:
+            saw_unmeasured = True
+    if saw_unmeasured:
+        return 'post_entry_unmeasured'
+    if saw_entry:
+        return 'post_entry'
+    if saw_order:
+        return 'post_order_start'
+    return 'initial'
+
+
+def _boss_no_start_stage(mem):
+    """Classify whether a boss no-start frame is initial work or a relaunch.
+
+    Decision rows are only the current observation's output buffer, so the
+    stage itself is chapter-lifetime flow state updated at the order/entry
+    events.  The sortie fallback covers a hot-loaded chapter whose boss wave
+    began before this diagnostic existed.
+    """
+    stage = mem.get('boss_no_start_stage')
+    if stage in BOSS_NO_START_STAGES:
+        return stage
+    return _boss_no_start_stage_from_sorties(mem)
+
+
+def _boss_no_start_stage_reason(stage):
+    return {
+        'initial': 'まだボス注文の開始を記録していない',
+        'post_order_start': 'ボス注文の開始後で、ボス突入記録はまだない',
+        'post_entry': 'ボス突入を記録した後の再送待ちである',
+        'post_entry_unmeasured': 'ボス突入が勝敗未確定のまま閉じた後の再送待ちである',
+    }.get(stage, 'ボス注文の履歴は未確認である')
+
+
 def _record_boss_order_no_start(mem, blocked):
     """Record why a boss-only map frame produced no startable boss order.
 
@@ -3246,7 +3325,8 @@ def _record_boss_order_no_start(mem, blocked):
         kind = 'boss_orders_blocked'
     else:
         kind = 'no_boss_order'
-    signature = repr({'kind': kind, 'rows': rows})
+    start_stage = _boss_no_start_stage(mem)
+    signature = repr({'kind': kind, 'start_stage': start_stage, 'rows': rows})
     key = 'boss_order_no_start_seen'
     seen = mem.get(key) if isinstance(mem.get(key), dict) else {}
     if (seen.get('signature') == signature and type(seen.get('tick')) is int
@@ -3254,16 +3334,18 @@ def _record_boss_order_no_start(mem, blocked):
         return
     mem[key] = {'signature': signature, 'tick': now}
     if kind == 'staging_gathering':
-        observed = {'kind': kind, 'blocked': rows[:8],
+        observed = {'kind': kind, 'start_stage': start_stage, 'blocked': rows[:8],
                     'blocked_count': len(rows)}
         reason = 'chapter12のボス拠点へ将軍を集めているため、拠点確立までボス注文を出さない設計どおりの待機である'
     elif rows:
-        observed = {'kind': kind, 'blocked': rows[:8],
+        observed = {'kind': kind, 'start_stage': start_stage, 'blocked': rows[:8],
                     'blocked_count': len(rows)}
-        reason = 'ボスフェーズでボス注文は残っているが startability ゲートを通らないため、最初の阻止条件を記録する'
+        reason = (f'{_boss_no_start_stage_reason(start_stage)}。ボスフェーズでボス注文は残っているが '
+                  'startability ゲートを通らないため、最初の阻止条件を記録する')
     else:
-        observed = {'kind': kind, 'blocked': [], 'blocked_count': 0}
-        reason = 'ボスフェーズなのに実行列へボス注文が残っていないため、候補生成失敗として記録する'
+        observed = {'kind': kind, 'start_stage': start_stage, 'blocked': [], 'blocked_count': 0}
+        reason = (f'{_boss_no_start_stage_reason(start_stage)}。ボスフェーズなのに実行列へボス注文が残っていないため、'
+                  '候補生成失敗として記録する')
     _record(mem, 'boss_order_no_start', chart_step=None,
             observed_metric=observed, reason=reason)
 

@@ -174,6 +174,7 @@ def test_missing_boss_orders_do_not_force_a_replan_while_staging_is_gathering(mo
     rows = [r for r in mem['_records'] if r['decision'] == 'boss_order_no_start']
     assert rows
     assert rows[-1]['observed_metric']['kind'] == 'staging_gathering'
+    assert rows[-1]['observed_metric']['start_stage'] == 'initial'
     assert '候補生成失敗' not in rows[-1]['reason']
 
 
@@ -588,3 +589,96 @@ def test_a_battle_during_the_walk_voids_the_walks_older_reading():
     assert routes._hero_status_tick(mem, STAGE) is None
     walk['statuses'][HERO]['tick'] = 1250                # read again after the battle
     assert routes._hero_status_tick(mem, STAGE) == 1250
+
+def test_boss_no_start_marks_a_relaunch_after_an_unmeasured_entry():
+    mem = memory()
+    orders.note_boss_no_start_entry(mem, unmeasured=True)
+    mem['_records'] = []          # the next observation has a fresh output buffer
+
+    orders._record_boss_order_no_start(mem, {'12-B1': 'general_en_route'})
+
+    rows = [r for r in mem['_records'] if r['decision'] == 'boss_order_no_start']
+    assert rows
+    metric = rows[-1]['observed_metric']
+    assert metric['kind'] == 'boss_orders_blocked'
+    assert metric['start_stage'] == 'post_entry_unmeasured'
+    assert '勝敗未確定' in rows[-1]['reason']
+
+
+def test_boss_no_start_marks_a_relaunch_after_a_boss_order_start():
+    mem = memory()
+    orders.note_boss_no_start_order(mem, 'ボス')
+    mem['_records'] = []          # the next observation has a fresh output buffer
+
+    orders._record_boss_order_no_start(mem, {'12-B1': 'source_spare_missing'})
+
+    rows = [r for r in mem['_records'] if r['decision'] == 'boss_order_no_start']
+    assert rows
+    assert rows[-1]['observed_metric']['start_stage'] == 'post_order_start'
+    assert '突入記録はまだない' in rows[-1]['reason']
+
+
+def test_boss_no_start_reemits_when_only_the_relaunch_stage_changes():
+    mem = memory()
+    orders._record_boss_order_no_start(mem, {'12-B1': 'general_en_route'})
+    first = [r for r in mem['_records'] if r['decision'] == 'boss_order_no_start']
+    assert len(first) == 1
+    first_signature = mem['boss_order_no_start_seen']['signature']
+
+    mem['tick'] += 1
+    orders.note_boss_no_start_entry(mem, unmeasured=True)
+    mem['_records'] = []          # the next observation has a fresh output buffer
+    orders._record_boss_order_no_start(mem, {'12-B1': 'general_en_route'})
+
+    rows = [r for r in mem['_records'] if r['decision'] == 'boss_order_no_start']
+    assert len(rows) == 1
+    assert first[0]['observed_metric']['start_stage'] == 'initial'
+    assert rows[0]['observed_metric']['start_stage'] == 'post_entry_unmeasured'
+    assert mem['boss_order_no_start_seen']['signature'] != first_signature
+
+
+def test_an_order_update_after_an_unmeasured_entry_does_not_hide_the_close():
+    mem = memory()
+    orders.note_boss_no_start_entry(mem, unmeasured=True)
+
+    orders.note_boss_no_start_order(mem, 'ボス')
+
+    assert orders._boss_no_start_stage(mem) == 'post_entry_unmeasured'
+
+
+def test_a_hotloaded_unmeasured_entry_close_is_inferred_from_the_sortie():
+    mem = memory()
+    _world(mem)['sorties']['12-B1'] = {
+        'general': 'パプリカ', 'target': 'ボス', 'status': 'overdue',
+        'entry_closed_tick': 900, 'entry_closed_fight': False,
+    }
+
+    orders._record_boss_order_no_start(mem, {'12-B1': 'general_en_route'})
+
+    rows = [r for r in mem['_records'] if r['decision'] == 'boss_order_no_start']
+    assert rows[-1]['observed_metric']['start_stage'] == 'post_entry_unmeasured'
+
+
+def test_a_hotloaded_order_update_does_not_hide_an_unmeasured_sortie_close():
+    mem = memory()
+    _world(mem)['sorties']['12-B1'] = {
+        'general': 'パプリカ', 'target': 'ボス', 'status': 'overdue',
+        'entry_closed_tick': 900, 'entry_closed_fight': False,
+    }
+
+    orders.note_boss_no_start_order(mem, 'ボス')
+
+    assert orders._boss_no_start_stage(mem) == 'post_entry_unmeasured'
+
+
+def test_a_hotloaded_measured_entry_close_is_not_misread_as_unmeasured():
+    mem = memory()
+    _world(mem)['sorties']['12-B1'] = {
+        'general': 'パプリカ', 'target': 'ボス', 'status': 'overdue',
+        'entry_closed_tick': 900,
+    }
+
+    orders._record_boss_order_no_start(mem, {'12-B1': 'general_en_route'})
+
+    rows = [r for r in mem['_records'] if r['decision'] == 'boss_order_no_start']
+    assert rows[-1]['observed_metric']['start_stage'] == 'post_entry'

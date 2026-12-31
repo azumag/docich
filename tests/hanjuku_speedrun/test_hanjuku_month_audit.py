@@ -6162,6 +6162,24 @@ def test_blocked_startability_gates_are_projected_into_the_issue_table(runtime_d
     assert '9-B1:probe_failed' in text
 
 
+def test_boss_no_start_stage_is_projected_into_bounded_decision_rows():
+    rows = [{
+        'decision': 'boss_order_no_start',
+        'observed_metric': {
+            'kind': 'boss_orders_blocked',
+            'start_stage': 'post_entry_unmeasured',
+            'blocked': [{'step': '12-B1', 'blocker': 'general_en_route', 'status': 'pending'}],
+            'blocked_count': 1,
+        },
+    }]
+
+    bounded = audit._decision_rows(rows, 10)
+
+    assert bounded[0]['kind'] == 'boss_orders_blocked'
+    assert bounded[0]['start_stage'] == 'post_entry_unmeasured'
+    assert bounded[0]['blocked'][0]['blocker'] == 'general_en_route'
+
+
 def test_reason_with_metric_unit():
     row = {'reason': 'r',
            'observed_metric': {'blocked': [
@@ -6176,6 +6194,18 @@ def test_reason_with_metric_unit():
     assert '+1' in text
     assert audit._reason_with_metric({'reason': 'r'}) == 'r'
     assert audit._reason_with_metric({'reason': 'r', 'observed_metric': {'blocked': []}}) == 'r'
+    boss = {'decision': 'boss_order_no_start', 'reason': 'r',
+            'observed_metric': {'kind': 'boss_orders_blocked',
+                                'start_stage': 'post_entry_unmeasured',
+                                'blocked': []}}
+    text = audit._reason_with_metric(boss)
+    assert 'kind=boss_orders_blocked' in text
+    assert 'stage=post_entry_unmeasured' in text
+    bounded_boss = {'decision': 'boss_order_no_start', 'reason': 'r',
+                    'kind': 'no_boss_order', 'start_stage': 'post_order_start'}
+    text = audit._reason_with_metric(bounded_boss)
+    assert 'kind=no_boss_order' in text
+    assert 'stage=post_order_start' in text
     # bounded rows: list is truncated at 8 but blocked_count keeps the true total
     bounded = {'reason': 'r', 'blocked_count': 11,
                'blocked': [{'step': f's{i}', 'blocker': f'g{i}'} for i in range(8)]}
