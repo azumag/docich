@@ -2328,6 +2328,155 @@ class GameSwitchCoordinator:
                     )
                 time.sleep(min(self.poll_interval_s, max(acquire_until - now, 0.0)))
 
+    def abandon_stalled_active(
+        self,
+        *,
+        expected_snapshot: Mapping[str, object],
+        expected_source: Mapping[str, object],
+        abandonment_request_id: str,
+        timeout_s: float | None = None,
+    ) -> SwitchResult:
+        """Retire one adapter-approved stalled active runtime without saving it.
+
+        This is not a general force-stop.  The caller must pin the whole stable
+        canonical snapshot and the exact runtime identity; the adapter must
+        explicitly opt in to stalled abandonment.  Input is fenced first by
+        the normal ``stop_agent`` teardown ordering, and canonical is changed
+        only after the adapter proves that every runtime-owned process is gone.
+        A partial teardown or an unprovable process scan therefore leaves the
+        snapshot untouched and fail-closed.
+        """
+
+        self._log_reset("", "recover", None)
+        deadline = time.monotonic() + (timeout_s if timeout_s is not None else self.default_timeout_s)
+        identity_keys = {"game", "runtime_id", "generation", "lease_id"}
+        if not isinstance(abandonment_request_id, str) or not abandonment_request_id:
+            raise GameSwitchError("stalled abandonment request evidence id is invalid")
+
+        def refused(error_code: str, detail: str, *, cleanup_pending: bool = False) -> SwitchResult:
+            return SwitchResult(
+                request_id="", operation="recover", status="failed", target=None,
+                from_game=None, to_game=None, generation=None,
+                error_code=error_code, detail=detail, warnings=(),
+                cleanup_pending=cleanup_pending, receipt=None,
+            )
+
+        acquire_until = time.monotonic() + min(
+            ENTRY_ACQUIRE_RETRY_S, max(deadline - time.monotonic(), 0.0)
+        )
+        while True:
+            try:
+                with self.store.transaction() as tx:
+                    observed, missing = self.store.canonical.load()
+                    if missing or observed != expected_snapshot:
+                        self._log("rejected", phase="", result="failed",
+                                  error_code=ERROR_SOURCE_FENCE_LOST)
+                        return refused(ERROR_SOURCE_FENCE_LOST,
+                                       "abandon source changed before execution")
+                    if (not isinstance(expected_source, Mapping)
+                            or set(expected_source) != identity_keys
+                            or not isinstance(expected_source.get("game"), str)
+                            or not expected_source.get("game")
+                            or not isinstance(expected_source.get("runtime_id"), str)
+                            or not expected_source.get("runtime_id")
+                            or type(expected_source.get("generation")) is not int
+                            or expected_source["generation"] < 1
+                            or not isinstance(expected_source.get("lease_id"), str)
+                            or not expected_source.get("lease_id")):
+                        return refused(ERROR_SOURCE_FENCE_LOST,
+                                       "stalled abandonment source identity is invalid")
+                    active = observed.get("active")
+                    if (observed.get("phase") != "ready"
+                            or observed.get("operation") is not None
+                            or observed.get("request_id") is not None
+                            or observed.get("deadline_at") is not None
+                            or observed.get("candidate") is not None
+                            or observed.get("previous") is not None
+                            or not isinstance(active, dict)
+                            # The owner-approved exception is NetHack-only.  An
+                            # adapter opt-in is necessary but never sufficient
+                            # for another game to use unsaved abandonment.
+                            or active.get("game") != "nethack"
+                            or any(active.get(key) != expected_source.get(key)
+                                   for key in identity_keys)):
+                        return refused(ERROR_SOURCE_FENCE_LOST,
+                                       "stalled abandonment source fence is unproven")
+                    try:
+                        adapter = self._make_adapter(
+                            RuntimeSpec.from_runtime(self.store.state_dir, active), deadline
+                        )
+                    except Exception as exc:
+                        return refused(ERROR_QUIESCE_FAILED,
+                                       f"stalled abandonment adapter: {_safe_detail(exc)}",
+                                       cleanup_pending=True)
+                    if getattr(adapter, "supports_stalled_abandonment", False) is not True:
+                        return refused(ERROR_QUIESCE_FAILED,
+                                       "adapter does not permit stalled abandonment",
+                                       cleanup_pending=True)
+
+                    # ``_teardown_runtime`` deliberately calls stop_agent before
+                    # cleanup: no input path for this generation may remain while
+                    # the unsaved game is destroyed.  Even when that teardown
+                    # cannot complete its own liveness probe, the broader exact
+                    # process proof below is the authority for abandonment.
+                    self._teardown_runtime(adapter, deadline)
+                    gone = self._probe_processes_gone(adapter, deadline)
+                    if gone is not True:
+                        return refused(ERROR_QUIESCE_FAILED,
+                                       "stalled runtime process absence is unproven",
+                                       cleanup_pending=True)
+
+                    abandoned = {key: active[key] for key in
+                                 ("game", "runtime_id", "generation", "lease_id")}
+                    last_result = {
+                        "request_id": "",
+                        "operation": "recover",
+                        "status": "succeeded",
+                        "from_game": active["game"],
+                        "to_game": None,
+                        "generation": active["generation"],
+                        "abandoned_runtime": abandoned,
+                        "abandonment_request_id": abandonment_request_id,
+                        "abandonment_reason": "stalled",
+                        "detail": "stalled runtimeをsaveせず破棄しました",
+                    }
+                    tx.transition(
+                        {"ready"}, "idle",
+                        updates={
+                            "active": None,
+                            "candidate": None,
+                            "previous": None,
+                            "operation": None,
+                            "request_id": None,
+                            "deadline_at": None,
+                            "last_result": last_result,
+                            "last_error": None,
+                        },
+                        crash_hook=self.crash_hook,
+                    )
+                    warnings: list[str] = []
+                    cleanup_pending = self._finalize_locked(tx, deadline, warnings=warnings)
+                    self._reconcile_dangling_receipt_locked(tx)
+                    return SwitchResult(
+                        request_id="", operation="recover", status="succeeded",
+                        target=None, from_game=active["game"], to_game=None,
+                        generation=active["generation"], error_code=None,
+                        detail="stalled runtimeをsaveせず破棄しました",
+                        warnings=tuple(warnings), cleanup_pending=cleanup_pending,
+                        receipt=None,
+                    )
+            except GameSwitchBusyError as exc:
+                now = time.monotonic()
+                if now >= acquire_until:
+                    self._log("rejected", phase="", result="busy", error_code=ERROR_BUSY)
+                    return SwitchResult(
+                        request_id="", operation="recover", status="busy", target=None,
+                        from_game=None, to_game=None, generation=None,
+                        error_code=ERROR_BUSY, detail=_safe_detail(exc), warnings=(),
+                        cleanup_pending=False, receipt=None,
+                    )
+                time.sleep(min(self.poll_interval_s, max(acquire_until - now, 0.0)))
+
     def resume_queued(
         self,
         *,

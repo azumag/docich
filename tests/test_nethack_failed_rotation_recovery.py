@@ -3,6 +3,7 @@
 No VM, process or game is ever started by these tests.
 """
 from contextlib import contextmanager
+import datetime as dt
 from pathlib import Path
 import sys
 from types import SimpleNamespace
@@ -81,6 +82,10 @@ class TestAutomaticNethackFailedRestore(TestCase):
             )),
         )
         self.manager._write_state = Mock()
+        self.manager.config = SimpleNamespace(stall_timeout_minutes=10)
+        self.manager.tz = dt.timezone.utc
+        self.manager._now = lambda: dt.datetime.now(dt.timezone.utc)
+        self.manager.coordinator.abandon_stalled_active = Mock()
         self.manager._restore_canonical_clean = Mock(return_value=True)
         self.manager._restore_replay_source_proved = Mock(return_value=self.source)
         self.manager._recover_restore_failed = Mock(
@@ -100,6 +105,170 @@ class TestAutomaticNethackFailedRestore(TestCase):
         )
         self.factory.start()
         self.addCleanup(self.factory.stop)
+
+
+    def _make_stalled(self, *, aged=True):
+        state = self.manager._read_state.return_value
+        state.update({
+            "finish_reason": "stalled",
+            "screen_readable": True,
+            "screen_unchanged_seconds": 600.0,
+        })
+        if not aged:
+            state["completed_at"] = dt.datetime.now(dt.timezone.utc).isoformat()
+        return state
+
+    def _owner_source(self):
+        return {key: self.source[key] for key in (
+            "game", "runtime_id", "generation", "lease_id"
+        )}
+
+    def _abandoned_idle_canonical(self, *, retiring=()):
+        return {
+            "phase": "idle", "operation": None, "request_id": None,
+            "deadline_at": None, "candidate": None, "previous": None,
+            "active": None, "retiring": list(retiring),
+            "last_result": {
+                "operation": "recover", "status": "succeeded",
+                "abandonment_reason": "stalled",
+                "abandonment_request_id": "rotation-123",
+                "abandoned_runtime": self._owner_source(),
+            },
+        }
+
+    def test_stalled_failed_restore_is_abandoned_without_save_or_replay(self):
+        self._make_stalled()
+        abandoned = self._abandoned_idle_canonical()
+        self.store.canonical.load.side_effect = [
+            (self.canonical, False), (abandoned, False),
+        ]
+        self.manager.coordinator.abandon_stalled_active.return_value = SimpleNamespace(
+            status="succeeded", cleanup_pending=False,
+        )
+        self.manager._runtime_screen.side_effect = AssertionError(
+            "stalled abandonment must not require death disclosure"
+        )
+
+        result = self.manager.recover_failed_rotation()
+
+        self.assertEqual(result.status, "succeeded")
+        self.manager.coordinator.abandon_stalled_active.assert_called_once_with(
+            expected_snapshot=self.canonical,
+            expected_source=self._owner_source(),
+            abandonment_request_id="rotation-123",
+            timeout_s=120.0,
+        )
+        self.manager.coordinator.recover.assert_not_called()
+        self.manager._recover_restore_failed.assert_not_called()
+        persisted = self.manager._write_state.call_args.args[0]
+        record = persisted["restore_abandonment"]
+        self.assertEqual(record["status"], "completed")
+        self.assertTrue(record["teardown_proven"])
+        self.assertTrue(record["process_absence_proven"])
+        self.assertEqual(record["abandonment_reason"], "stalled")
+        self.assertEqual(persisted["status"], "interrupted")
+
+
+    def test_abandonment_continuation_cleans_exact_retiring_rows_before_success(self):
+        self._make_stalled()
+        retiring_row = dict(self.canonical["retiring"][0])
+        dirty = self._abandoned_idle_canonical(retiring=[retiring_row])
+        clean = self._abandoned_idle_canonical()
+        self.store.canonical.load.side_effect = [
+            (self.canonical, False), (dirty, False), (clean, False),
+        ]
+        self.manager.coordinator.abandon_stalled_active.return_value = SimpleNamespace(
+            status="succeeded", cleanup_pending=True,
+        )
+        self.manager.coordinator.recover.return_value = SimpleNamespace(
+            status="succeeded", cleanup_pending=False,
+        )
+
+        result = self.manager.recover_failed_rotation()
+
+        self.assertEqual(result.status, "succeeded")
+        self.manager.coordinator.recover.assert_called_once_with(
+            timeout_s=120.0, expected_snapshot=dirty,
+        )
+        persisted = self.manager._write_state.call_args.args[0]
+        self.assertEqual(persisted["restore_abandonment"]["status"], "completed")
+        self.assertEqual(persisted["status"], "interrupted")
+
+
+    def test_completed_abandonment_is_idempotent_after_terminalizing(self):
+        state = self._make_stalled()
+        state["status"] = "interrupted"
+        state["restore_abandonment"] = {
+            "schema_version": 1,
+            "rotation_request_id": "rotation-123",
+            "restore_request_id": "restore-456",
+            "original_generation": 649,
+            "source": self._owner_source(),
+            "status": "completed",
+            "teardown_proven": True,
+            "process_absence_proven": True,
+            "abandonment_reason": "stalled",
+        }
+
+        result = self.manager.recover_failed_rotation()
+
+        self.assertEqual(result.status, "succeeded")
+        self.assertEqual(result.detail, "stalled abandonment already committed")
+        self.manager.coordinator.abandon_stalled_active.assert_not_called()
+        self.manager.coordinator.recover.assert_not_called()
+        self.manager._runtime_screen.assert_not_called()
+
+    def test_stalled_abandonment_refuses_when_process_absence_is_unproven(self):
+        self._make_stalled()
+        self.store.canonical.load.side_effect = [(self.canonical, False)]
+        self.manager.coordinator.abandon_stalled_active.return_value = SimpleNamespace(
+            status="failed", cleanup_pending=True,
+        )
+
+        result = self.manager.recover_failed_rotation()
+
+        self.assertEqual(result.status, "failed")
+        self.assertEqual(result.detail, "stalled runtime process absence unproven")
+        self.manager.coordinator.recover.assert_not_called()
+        self.manager._recover_restore_failed.assert_not_called()
+        persisted = self.manager._write_state.call_args.args[0]
+        self.assertEqual(persisted["restore_abandonment"]["status"], "pending")
+
+    def test_stalled_abandonment_waits_for_post_finish_grace(self):
+        self._make_stalled(aged=False)
+        self.store.canonical.load.side_effect = [(self.canonical, False)]
+        self.manager._runtime_screen.return_value = "Dlvl:1 HP:14(14)"
+
+        result = self.manager.recover_failed_rotation()
+
+        self.assertEqual(result.status, "failed")
+        self.assertEqual(result.detail, "NetHack dead disclosure unproven")
+        self.manager.coordinator.abandon_stalled_active.assert_not_called()
+
+    def test_stalled_abandonment_rejects_stale_generation_on_retry(self):
+        state = self._make_stalled()
+        stale_source = {**self._owner_source(), "generation": 651}
+        state["restore_abandonment"] = {
+            "schema_version": 1,
+            "rotation_request_id": "rotation-123",
+            "restore_request_id": "restore-456",
+            "original_generation": 649,
+            "source": stale_source,
+            "status": "pending",
+            "teardown_proven": False,
+            "process_absence_proven": False,
+            "abandonment_reason": "stalled",
+        }
+        abandoned = self._abandoned_idle_canonical()
+        abandoned["last_result"]["abandoned_runtime"] = stale_source
+        self.store.canonical.load.side_effect = [(abandoned, False)]
+
+        result = self.manager.recover_failed_rotation()
+
+        self.assertEqual(result.status, "failed")
+        self.assertEqual(result.detail, "canonical rollback source unproven")
+        self.manager.coordinator.abandon_stalled_active.assert_not_called()
+        self.manager.coordinator.recover.assert_not_called()
 
     def test_exact_terminal_rollback_recovers_and_replays_once(self):
         result = self.manager.recover_failed_rotation()

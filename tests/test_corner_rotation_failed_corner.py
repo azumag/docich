@@ -38,6 +38,7 @@ CLEAN_CANONICAL = {
                "lease_id": "lease"},
 }
 TERMINAL_RECEIPT = {"status": "rolled_back", "result": {"status": "rolled_back"}}
+IDLE_CANONICAL = {**CLEAN_CANONICAL, "phase": "idle", "active": None}
 
 
 def owned_canonical(game):
@@ -833,6 +834,62 @@ def test_finished_corner_leftover_is_reclaimed_and_the_next_corner_runs(tmp_path
     assert released["corner"] == blocked
     assert released["resolution"] == "released-unverified"
     assert released["reason_code"] == "base-game-unrestored"
+
+
+def test_failed_corner_is_released_when_the_shared_slot_is_idle(tmp_path):
+    """An empty idle slot proves the failed request left no runtime behind."""
+
+    manager, _clock, executor, adapters = build(
+        tmp_path,
+        storages={"a": Store(canonical=owned_canonical("gamea")),
+                  "b": Store(canonical=owned_canonical("gameb"))},
+        executor=Executor(result="failed"),
+    )
+    with pytest.raises(RotationError):
+        manager.tick()
+    pending = ledger(manager)["pending"]
+    blocked = pending["corner"]
+    abandoned = {
+        "game": f"game{blocked}", "runtime_id": "g650-abcdef",
+        "generation": 650, "lease_id": "lease-650",
+    }
+    proven_idle = {
+        **IDLE_CANONICAL,
+        "last_result": {
+            "operation": "recover", "status": "succeeded",
+            "abandonment_reason": "stalled",
+            "abandonment_request_id": pending["request_id"],
+            "abandoned_runtime": abandoned,
+        },
+    }
+    adapters[blocked].manager.store.canonical = _Canonical(proven_idle)
+    executor.result = "completed"
+
+    result = manager.tick()
+
+    assert result["corner"] != blocked
+    after = ledger(manager)
+    assert after["status"] == "ready"
+    assert last_failure(after)["resolution"] == "released-unverified"
+
+
+def test_unproven_idle_slot_still_keeps_the_latch(tmp_path):
+    """Idle without this request's zero-process abandonment audit is ambiguous."""
+
+    manager, _clock, executor, adapters = build(
+        tmp_path,
+        storages={"a": Store(canonical=owned_canonical("gamea")),
+                  "b": Store(canonical=owned_canonical("gameb"))},
+        executor=Executor(result="failed"),
+    )
+    with pytest.raises(RotationError):
+        manager.tick()
+    blocked = ledger(manager)["pending"]["corner"]
+    adapters[blocked].manager.store.canonical = _Canonical(IDLE_CANONICAL)
+    executor.result = "completed"
+
+    assert manager.tick()["status"] == "recovery_required"
+    assert ledger(manager)["status"] == "recovery_required"
 
 
 def test_unstarted_owner_still_keeps_the_latch(tmp_path):

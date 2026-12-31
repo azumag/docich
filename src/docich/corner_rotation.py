@@ -2694,8 +2694,9 @@ class CornerRotationManager:
         """Prove the shared program slot is free of one failed request (#2187).
 
         A failed corner is released only when the shared plane itself proves it
-        holds nothing from this request: canonical is settled on a stable
-        runtime that is not this corner's game, nothing is in flight
+        holds nothing from this request: canonical is settled either on a
+        stable runtime that is not this corner's game or on an empty idle slot
+        carrying this exact request's stalled-abandonment audit, nothing is in flight
         (operation/request/deadline/candidate/previous/retiring), the exact
         request's receipt is terminal or absent, no queued FIFO row carries it,
         and the adapter's own resource-release contract passes. Any unknown,
@@ -2729,22 +2730,48 @@ class CornerRotationManager:
                 or canonical.get("retiring")):
             return False
         active = canonical.get("active")
-        if not isinstance(active, dict):
-            return False
-        if any(not isinstance(active.get(key), str) or not active[key]
-               for key in ("game", "runtime_id", "lease_id")):
-            return False
-        if type(active.get("generation")) is not int or active["generation"] < 1:
-            return False
-        games = self._corner_owned_games(adapter)
-        if active["game"] in games:
-            # The plane still owns this corner's game. That is reusable only
-            # when the corner that owns it has already ended: a finished
-            # runtime is a leftover game-switch can quiesce and switch away
-            # from, so the rotation must not stop for it (#2187). A corner that
-            # never started or may still be live is never reclaimed.
-            if not self._finished_owner(adapter, request_id):
+        if active is None:
+            # An arbitrary idle slot is not proof that teardown released the
+            # corner: a failed/manual cleanup can lose an orphan outside
+            # canonical.  Accept only the exact abandonment audit written after
+            # the zero-process proof, keyed by this rotation request.
+            if canonical.get("phase") != "idle":
                 return False
+            last = canonical.get("last_result")
+            abandoned = last.get("abandoned_runtime") if isinstance(last, dict) else None
+            games = self._corner_owned_games(adapter)
+            if not (
+                    isinstance(last, dict)
+                    and last.get("operation") == "recover"
+                    and last.get("status") == "succeeded"
+                    and last.get("abandonment_reason") == "stalled"
+                    and last.get("abandonment_request_id") == request_id
+                    and isinstance(abandoned, dict)
+                    and abandoned.get("game") in games
+                    and isinstance(abandoned.get("runtime_id"), str)
+                    and abandoned.get("runtime_id")
+                    and type(abandoned.get("generation")) is int
+                    and abandoned["generation"] >= 1
+                    and isinstance(abandoned.get("lease_id"), str)
+                    and abandoned.get("lease_id")):
+                return False
+        else:
+            if not isinstance(active, dict):
+                return False
+            if any(not isinstance(active.get(key), str) or not active[key]
+                   for key in ("game", "runtime_id", "lease_id")):
+                return False
+            if type(active.get("generation")) is not int or active["generation"] < 1:
+                return False
+            games = self._corner_owned_games(adapter)
+            if active["game"] in games:
+                # The plane still owns this corner's game. That is reusable only
+                # when the corner that owns it has already ended: a finished
+                # runtime is a leftover game-switch can quiesce and switch away
+                # from, so the rotation must not stop for it (#2187). A corner that
+                # never started or may still be live is never reclaimed.
+                if not self._finished_owner(adapter, request_id):
+                    return False
         if isinstance(receipt, dict) and receipt.get("status") not in TERMINAL_RECEIPT_STATUSES:
             return False
         if isinstance(queued, list):
