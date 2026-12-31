@@ -161,6 +161,7 @@ jobs:
           ops/vm_actions/ensure_twitch_oauth_refresh_timer.sh
           ops/vm_actions/ensure_channel_point_requests_timer.sh
           ops/vm_actions/ensure_stream_raid_timer.sh
+          ops/vm_actions/ensure_game_switch_fifo_timer.sh
           ops/vm_actions/ensure_auto_recovery_timer.sh
           ops/vm_actions/ensure_shared_overlay_memory_guard_timer.sh
 
