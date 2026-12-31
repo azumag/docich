@@ -903,8 +903,14 @@ def _castle_kit(mem, cards, general, target=None):
     marched with nothing while 95 グリンボー, 89 ブラッキー and 78 クースカン
     stayed in stock (g1841 2026-12-24 20:26:30). A kit held in full, and a wish
     without cards, stay as written.
+
+    A chapter opens with its ledger unread. The last chapter's then stands in:
+    ヴィーナス was given ファバード, out of stock since chapter 6, looked through the
+    whole list for it and left with a slot empty (g2025 2027-01-01 02:43:46).
     """
     from docich.hanjuku_speedrun import hanjuku_reference as reference
+    if 'card_stock' not in mem and mem.get('card_stock_carried'):
+        mem = {**mem, 'card_stock': mem['card_stock_carried']}
     keep = boss_need(mem) if _stock(mem) else {}
     held = {card: count - keep.get(card, 0) for card, count in _stock(mem).items()
             if type(count) is int}
