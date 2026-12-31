@@ -2,8 +2,8 @@
 """Self-playing 2048 terminal game (4x4, deterministic with --seed)."""
 from __future__ import annotations
 
-import math
 import random
+from operator import mul
 
 from _common import parse_args, pause, record_score, render
 
@@ -102,35 +102,52 @@ SNAKE_WEIGHT_BASE = 2.0
 SNAKE_WEIGHTS = tuple(SNAKE_WEIGHT_BASE ** rank for rank in range(16))
 SNAKE_WEIGHT_SCALE = 100.0 / SNAKE_WEIGHTS[15]
 
+# ``heuristic`` is the innermost expectimax loop: every move choice evaluates
+# it once per legal reply for every possible random spawn.  Keep the board scan
+# flat and precompute row-major weights/neighbour pairs.  This changes no
+# score term; it only avoids rebuilding the same 4x4 index arithmetic and
+# orientation tables hundreds of times per rendered move.
+SMOOTHNESS_PAIRS = tuple(
+    (row * 4 + col, (row + dr) * 4 + col + dc)
+    for row in range(4)
+    for col in range(4)
+    for dr, dc in ((1, 0), (0, 1))
+    if row + dr < 4 and col + dc < 4
+)
+SNAKE_ORIENTATION_WEIGHTS = tuple(
+    tuple(
+        SNAKE_WEIGHTS[orientation[row][col]]
+        for row in range(4)
+        for col in range(4)
+    )
+    for orientation in SNAKE_ORIENTATIONS
+)
+
 
 def heuristic(board: list[list[int]]) -> float:
-    empty = sum(1 for row in board for value in row if value == 0)
+    cells = tuple(value for row in board for value in row)
+    # Tiles are always powers of two because they enter as 2/4 and only double
+    # through merges.  ``bit_length() - 1`` is therefore the exact integer
+    # log2(tile), but avoids a floating-point library call in this hot loop.
+    logs = tuple(value.bit_length() - 1 if value else 0 for value in cells)
     smoothness = 0.0
-    logs = [[math.log2(value) if value else 0.0 for value in row] for row in board]
-    for row in range(4):
-        for col in range(4):
-            value = board[row][col]
-            if not value:
-                continue
-            for dr, dc in ((1, 0), (0, 1)):
-                nr, nc = row + dr, col + dc
-                if nr < 4 and nc < 4 and board[nr][nc]:
-                    smoothness -= abs(logs[row][col] - logs[nr][nc])
-    snake = 0.0
-    for orientation in SNAKE_ORIENTATIONS:
-        value = 0.0
-        for row in range(4):
-            for col in range(4):
-                if board[row][col]:
-                    value += logs[row][col] * SNAKE_WEIGHTS[orientation[row][col]]
-        snake = max(snake, value)
+    for first, second in SMOOTHNESS_PAIRS:
+        if cells[first] and cells[second]:
+            smoothness -= abs(logs[first] - logs[second])
+    # ``map(mul, logs, weights)`` keeps the same row-major summation order as
+    # the former nested loops while moving the per-cell iteration into small
+    # fixed tuples.  The maximum is still taken in SNAKE_ORIENTATIONS order.
+    snake = max(
+        sum(map(mul, logs, weights))
+        for weights in SNAKE_ORIENTATION_WEIGHTS
+    )
     # Empty squares and local smoothness remain useful tie-breakers, but the
     # dominant term is the snake layout.  The old heuristic compared raw tile
     # values row-by-row and column-by-column; near endgames that raw difference
     # overwhelmed the merge-order structure and left boards like 256/128/32
     # stacked beneath a cornered 1024.  Log-scaled snake weights instead price
     # each tile by its merge generation and by where it sits in the chain.
-    return empty * 3.0 + smoothness * 0.5 + snake * SNAKE_WEIGHT_SCALE
+    return cells.count(0) * 3.0 + smoothness * 0.5 + snake * SNAKE_WEIGHT_SCALE
 
 
 def _chance_value(board: list[list[int]], depth: int) -> float:
