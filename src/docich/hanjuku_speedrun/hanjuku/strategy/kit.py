@@ -799,6 +799,11 @@ def _note_ledger_drift(mem, card, read, basis):
     not actually take, a card returned by a cancelled sortie, or a kind the
     bot wrote twice. One record per card and read, so a whole-window read
     leaves each mismatch visible in the decision log.
+
+    Only a shortage books the full read. The game hands cards over on its own
+    (unused ones come home, gifts), so a surplus is ordinary and this read has
+    just settled it. All sixteen of g2025 chapter 7 were surpluses, and the read
+    they booked found no free map for two months (2027-01-01 03:39:22).
     """
     from docich.hanjuku_speedrun.hanjuku.strategy.bargains import held
     previous = held(mem, card)
@@ -808,8 +813,9 @@ def _note_ledger_drift(mem, card, read, basis):
             observed_metric={'ledger': previous, 'read': read, 'basis': basis},
             reason='切り札の台帳と実測の在庫が食い違ったため、読みを正として台帳を上書きする'
                    '(購入・携行・帰還のいずれかで台帳が動いた証拠)')
-    from docich.hanjuku_speedrun.hanjuku.strategy import card_census as _card_census
-    _card_census.book(mem, 'ledger_drift')
+    if read < previous:
+        from docich.hanjuku_speedrun.hanjuku.strategy import card_census as _card_census
+        _card_census.book(mem, 'ledger_drift')
     return True
 
 
