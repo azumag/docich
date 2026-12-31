@@ -194,6 +194,21 @@ def test_body_fetch_attempts_never_exceed_four_even_when_all_fail():
     assert len(broker.fetched) == m.MAX_SOURCES == 4
 
 
+def test_explicit_pdf_candidates_do_not_consume_text_fetch_attempts():
+    pdf = "https://example.com/spec.PDF?download=1"
+    html = "https://example.com/spec"
+    broker = Broker({html: _receipt(html, "HTML evidence")})
+    result = m.collect_verified_web_material(
+        ["bounded"],
+        env={},
+        searcher=lambda *args: [pdf, html],
+        broker=broker,
+    )
+    assert result.ok
+    assert pdf not in broker.authorized
+    assert broker.fetched == [html]
+
+
 def test_excerpt_is_utf8_safe_bounded_and_separately_hashed():
     text = "あ" * 5000
     broker = Broker({URL1: _receipt(URL1, text)})

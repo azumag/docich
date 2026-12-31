@@ -90,6 +90,10 @@ def fake_network(monkeypatch,response=None):
     return trace,answers
 
 
+def test_header_line_budget_matches_mainstream_bounded_proxy_size():
+    assert w.MAX_HEADER_LINE_BYTES == 8192
+
+
 def test_pins_once_verifies_tls_and_sends_credential_free_get(monkeypatch):
     monkeypatch.setenv('HTTPS_PROXY','private-proxy'); monkeypatch.setenv('OPENCODE_API_KEY','PRIVATE_KEY')
     trace,_=fake_network(monkeypatch)
