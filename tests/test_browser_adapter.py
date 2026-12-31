@@ -167,6 +167,50 @@ class TestCommandBuild(BrowserAdapterTestBase):
         with self.assertRaises(base.AdapterError):
             browser.validate_browser_preflight(ctx.game)
 
+    def test_canvas_backing_size_preflight_validation(self):
+        for size in ("640x420", [640], [640, 0], [640, "420"], [True, 420]):
+            ctx = self._make_ctx(browser_raw={
+                "url": "https://example.invalid/game",
+                "binary": "/bin/sh",
+                "fit_game_canvas": True,
+                "canvas_backing_size": size,
+            })
+            with self.assertRaises(base.AdapterError, msg=repr(size)):
+                browser.validate_browser_preflight(ctx.game)
+
+        ctx = self._make_ctx(browser_raw={
+            "url": "https://example.invalid/game",
+            "binary": "/bin/sh",
+            "fit_game_canvas": True,
+            "canvas_backing_size": [640, 420],
+        })
+        browser.validate_browser_preflight(ctx.game)
+
+    def test_canvas_backing_size_requires_fit_game_canvas(self):
+        ctx = self._make_ctx(browser_raw={
+            "url": "https://example.invalid/game",
+            "binary": "/bin/sh",
+            "canvas_backing_size": [640, 420],
+        })
+        with self.assertRaises(base.AdapterError):
+            browser.validate_browser_preflight(ctx.game)
+
+    def test_scroll_guard_install_passes_canvas_backing_size(self):
+        ctx = self._make_ctx(browser_raw={
+            "url": "https://example.invalid/game",
+            "fit_game_canvas": True,
+            "canvas_backing_size": [640, 420],
+        })
+        adapter = object.__new__(browser.BrowserCoordinatorAdapter)
+        adapter.game = ctx.game
+        adapter.spec = mock.Mock(generation=3)
+        completed = mock.Mock(returncode=0)
+        with mock.patch.object(browser.procs, "which", return_value="/usr/bin/node"), \
+                mock.patch.object(browser.procs, "run", return_value=completed) as run:
+            adapter._install_game_key_scroll_guard("https://example.invalid/game", 1.0)
+        cmd = run.call_args.args[0]
+        self.assertEqual(cmd[-4:], ["1", "0", "640", "420"])
+
     def test_fit_game_canvas_helper_script_preserves_injected_expression(self):
         script = (
             Path(__file__).resolve().parents[1]
@@ -179,6 +223,8 @@ class TestCommandBuild(BrowserAdapterTestBase):
         self.assertIn(":not(#hsp3dishFontCanvas):not(#hsp3dishFontDiv)", text)
         self.assertIn("window.innerWidth / baseWidth", text)
         self.assertIn("canvas.style.width", text)
+        self.assertIn("CANVAS_BACKING_WIDTH", text)
+        self.assertIn("canvas.height = CANVAS_BACKING_HEIGHT", text)
         self.assertIn("image-rendering: pixelated", text)
         self.assertIn("background-color: black !important", text)
         # The outer Node template literal must preserve a literal backslash-n in

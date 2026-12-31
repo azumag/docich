@@ -170,22 +170,22 @@ def test_fitted_canvas_meta_reconstructs_scaled_probes(tmp_path):
 
     module = load_brain_module()
     canvas_path = tmp_path / "logical-canvas.png"
-    canvas = Image.new("RGB", (640, 410), (255, 255, 255))
+    canvas = Image.new("RGB", (640, 420), (255, 255, 255))
     canvas.save(canvas_path)
     draw_digit6(canvas_path, 78 + module.FITTED_DIGIT_X_SHIFT, 384)
     canvas = Image.open(canvas_path).convert("RGB")
     draw = ImageDraw.Draw(canvas)
     # A sprite at internal x=100,y=60 has its leftmost skin pixel 10 internal
     # pixels right and 6 internal pixels down, scaled by two on the logical
-    # 640x410 canvas.
+    # 640x420 canvas.
     probe_x = 100 + module.FITTED_PROBE_X_SHIFT
     draw.rectangle((2 * (probe_x + 10), 2 * (60 + 6),
                     2 * (probe_x + 10) + 3, 2 * (60 + 6) + 4), fill=(255, 162, 117))
 
     # fit_game_canvas hides the shell content that otherwise reserves 30px,
     # so the scaled canvas starts at the browser window's own top-left.
-    scale = min(960 / 640, 540 / 410)
-    scaled = canvas.resize((round(640 * scale), round(410 * scale)), Image.Resampling.NEAREST)
+    scale = min(960 / 640, 540 / 420)
+    scaled = canvas.resize((round(640 * scale), round(420 * scale)), Image.Resampling.NEAREST)
     image = Image.new("RGB", (1280, 720), (255, 255, 255))
     left = round((960 - 640 * scale) / 2)
     image.paste(scaled, (left, 90))
@@ -962,13 +962,13 @@ def test_cjk_digit6_bitmap_matches_fitted_production_font_cell(tmp_path):
     from PIL import Image
 
     module = load_brain_module()
-    canvas = Image.new("RGB", (640, 410), (255, 255, 255))
+    canvas = Image.new("RGB", (640, 420), (255, 255, 255))
     for yy, row in enumerate(module.CJK_DIGIT6_ROWS):
         for xx in range(16):
             if row & (1 << (15 - xx)):
                 canvas.putpixel((197 + xx, 384 + yy), (0, 0, 0))
-    scale = min(960 / 640, 540 / 410)
-    scaled = canvas.resize((round(640 * scale), round(410 * scale)), Image.Resampling.NEAREST)
+    scale = min(960 / 640, 540 / 420)
+    scaled = canvas.resize((round(640 * scale), round(420 * scale)), Image.Resampling.NEAREST)
     image = Image.new("RGB", (1280, 720), (255, 255, 255))
     image.paste(scaled, (round((960 - 640 * scale) / 2), 90))
     shot = tmp_path / "cjk-digit6-fitted.png"
@@ -1424,6 +1424,11 @@ def test_production_rotation_contains_toire_go_browser_corner():
     assert game.raw["browser"]["extra_args"] == ["--enable-unsafe-swiftshader"]
     assert game.raw["browser"]["prevent_game_key_scroll"] is True
     assert game.raw["browser"]["fit_game_canvas"] is True
+    brain = load_brain_module()
+    assert game.raw["browser"]["canvas_backing_size"] == [
+        brain.GAME_CANVAS_WIDTH,
+        brain.GAME_CANVAS_HEIGHT,
+    ]
     assert game.raw["twitch"]["category_id"] == "2108886697"
     assert game.raw["twitch"]["category_name"] == "Toilet he Go 1+2"
     assert "トイレへGO" in game.raw["twitch"]["tags"]
