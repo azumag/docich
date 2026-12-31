@@ -56,6 +56,18 @@ def test_the_fallen_defender_stops_marching(how):
     assert 'バタール' not in (mem['world']['garrison_inbound'].get('シマウ') or {})
 
 
+def test_an_unconfirmed_departure_leaves_no_launch_latch():
+    mem = _mem()
+    mem['world']['sorties'][STEP].update(status='launched_unconfirmed', departure_input_sent=True)
+    mem['plan'].update(active=STEP)
+    mem['sortie_launch_pending'] = STEP
+    mem['flow'] = {'launch_probe': {STEP: {'tick': 40390}, OTHER: {'tick': 40390}}}
+    assert len(_end(mem)) == 1
+    assert mem['plan']['active'] is None
+    assert 'sortie_launch_pending' not in mem
+    assert list(mem['flow']['launch_probe']) == [OTHER]
+
+
 def test_a_defence_whose_end_was_not_read_keeps_the_march():
     mem = _mem(ally_hp=12)
     assert not _end(mem)

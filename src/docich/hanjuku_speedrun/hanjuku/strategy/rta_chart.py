@@ -321,6 +321,11 @@ def settle_defender(mem, general, castle, *, fell=False):
         (_world(mem).get('launched_orders') or {}).pop(step, None)
         (_plan(mem).get('orders') or {}).pop(step, None)
         mem['rta_marches'] = {g: march for g, march in marches(mem).items() if g != general}
+        if fell:
+            # An unconfirmed departure still holds the launch latch and its probe.
+            if _plan(mem).get('active') == step:
+                _plan(mem)['active'] = None
+            orders.clear_sortie_launch_priority(mem, step)
         _record(mem, 'sortie_defender_settled', chart_step=step, general=general, castle=castle,
                 observed_metric={'target': sortie.get('target'), 'source': sortie.get('source'),
                                  **({'fell': True} if fell else {})},
