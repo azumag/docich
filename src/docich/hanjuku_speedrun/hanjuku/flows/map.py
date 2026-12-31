@@ -3835,7 +3835,8 @@ def _target_confirm_actions(mem, order):
 
     Owner 2026-11-24: the オシロガ sortie still caught the cliff even after
     the aim was shifted; pressing UP once immediately before the confirming A
-    lands the march on the passable cell above it.
+    lands the march on the passable cell above it. Once per marker placement:
+    a Y jump or a picker given back after a battle needs the UP again.
     """
     if ((mem.get('chapter') or 0) == 9 and order.get('target') == 'オシロガ'):
         seen = _flow(mem).setdefault('ch9_oshiroga_confirm', {})

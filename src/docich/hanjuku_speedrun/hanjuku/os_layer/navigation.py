@@ -428,6 +428,21 @@ def y_jump_landing_cell(mem, step):
     return None
 
 
+def _forget_cliff_up(mem, step=None):
+    """The UP that clears オシロガ's cliff belongs to one marker placement.
+
+    g2025 2027-01-01 06:32:31: ヘラ's UP and A met a battle. The picker came
+    back at 06:34:20, a new Y jump put the marker on the castle again, and the
+    order's old mark left out the UP, so she never reached オシロガ.
+    """
+    seen = _flow(mem).get('ch9_oshiroga_confirm')
+    if isinstance(seen, dict):
+        if step is None:
+            seen.clear()
+        else:
+            seen.pop(step, None)
+
+
 def forget_target_placement(mem, step=None):
     """Drop a target-marker placement that an interruption made stale.
 
@@ -444,6 +459,7 @@ def forget_target_placement(mem, step=None):
     ownership is already settled) every placement is stale and is dropped.
     The cursor is always dropped: it is a camera estimate for that screen.
     """
+    _forget_cliff_up(mem, step)
     mem.pop('cursor', None)
     attempt = _flow(mem).get('sortie_attempt')
     if isinstance(attempt, dict):
@@ -1248,6 +1264,7 @@ def _y_jump_step(mem, frame):
             # from the measured cell: TOL landings are trusted outright.
             mem.setdefault('y_jumped_res', {})[jump['step']] = [round(dx, 1), round(dy, 1)]
             mem['y_jump_target_confirmed'] = {'step': jump['step'], 'tick': mem.get('tick')}
+            _forget_cliff_up(mem, jump['step'])      # the marker is on the castle again
         mem['near_goal'] = {'step': jump['step'], 'goal': jump['goal'], 'mode': jump['mode']}
         (mem.get('align_steps') or {}).pop(f"{jump['step']}:{jump['mode']}", None)
         mem.pop('menu_miss', None)            # a fresh placement, not the missed cell
