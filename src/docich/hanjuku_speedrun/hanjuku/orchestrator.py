@@ -2834,6 +2834,8 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
             battle_judgment.reset_battle_controls(mem)
     elif battle_flow.close_practice_duel(mem, kind, screen.battle is not None):
         battle_judgment.reset_battle_controls(mem)
+    elif battle_flow.close_defeated_panel_boss(mem, screen, phase):
+        battle_judgment.reset_battle_controls(mem)
     if after_battle:
         battle_judgment.reset_battle_controls(mem)
         mem.pop('monster_unchosen', None)
