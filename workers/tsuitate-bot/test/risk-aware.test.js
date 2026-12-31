@@ -30,7 +30,7 @@ test("invalid and exhausted budgets fail closed", () => {
 });
 
 test("candidate policy remains opt-in; current brain and profile contract are unchanged", () => {
-  assert.equal(BRAIN_VERSION, "tsuitate-brain-v51");
+  assert.equal(BRAIN_VERSION, "tsuitate-brain-v52");
   assert.equal(chooseMove(view()).brainVersion, BRAIN_VERSION);
   assert.equal(chooseRiskAwareMove(view()).brainVersion, RISK_BRAIN_VERSION);
   assert.equal(chooseRiskAwareMove(view(), { profile: LEGACY_PROFILE }), null);
@@ -222,7 +222,7 @@ test("decisions are deterministic, finite, non-mutating and contain no fictitiou
   assert.ok(!JSON.stringify(decision).includes("probability"));
 });
 
-test("baseline golden digest: 2400 decisions from v51 blob", () => {
+test("baseline golden digest: 2400 decisions from v52 blob", () => {
   let randomState = 123456789;
   const rand = (n) => { randomState = (Math.imul(randomState, 1664525) + 1013904223) >>> 0; return randomState % n; };
   const roles = ["P", "L", "N", "S", "G", "B", "R", "+P", "+B", "+R"];
@@ -246,5 +246,5 @@ test("baseline golden digest: 2400 decisions from v51 blob", () => {
   }
   const digest = createHash("sha256").update(JSON.stringify(output)).digest("hex");
   assert.equal(output.length, 2400);
-  assert.equal(digest, "24a208617dcaacd0a6695d8d0ccbf6166d71004c1663e2f36fc32d9faf0f9e4d");
+  assert.equal(digest, "efda0f2e9411c15c0c3b1856e76938d6d431db4866364ce058dc37e2738eb0a3");
 });

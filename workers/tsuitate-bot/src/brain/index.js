@@ -1,7 +1,7 @@
 /** Site-independent, visible-information-only Tsuitate move selection. */
 // Keep src/docich/tsuitate_brain_changelog.json contiguous: the broadcast
 // corner speaks only complete reviewed version-to-version strategy summaries.
-export const BRAIN_VERSION = "tsuitate-brain-v51";
+export const BRAIN_VERSION = "tsuitate-brain-v52";
 const ROLES = new Set(["P", "L", "N", "S", "G", "B", "R", "K", "+P", "+L", "+N", "+S", "+B", "+R"]);
 const HAND_ROLES = ["P", "L", "N", "S", "G", "B", "R"];
 const HAND_LIMITS = { P: 18, L: 4, N: 4, S: 4, G: 4, B: 2, R: 2 };
@@ -72,8 +72,8 @@ const FINAL_LOW_COVERAGE_RESPONSE_THRESHOLD = 0.25;
 const FINAL_VACATED_EVIDENCE_COVERAGE_THRESHOLD = 0.55;
 const FINAL_LOW_COVERAGE_BASE_THRESHOLD = 0.15;
 const FINAL_LOW_RISK_FALLBACK_LIMIT = 20;
-const FINAL_FALLBACK_COVERAGE_RESCUE_MARGIN = 0.4;
-const FINAL_FALLBACK_COVERAGE_RESCUE_EXPOSURE_SLACK = 12;
+const FINAL_FALLBACK_COVERAGE_RESCUE_MARGIN = 0.3;
+const FINAL_FALLBACK_COVERAGE_RESCUE_EXPOSURE_SLACK = 16;
 const FINAL_FALLBACK_COVERAGE_RESCUE_MIN_EXPOSURE = 25;
 const DROP_HOME_RANK_WEIGHT = 0.30;
 const DROP_EVIDENCE_NEIGHBOR_AGE_LIMIT = 3;
