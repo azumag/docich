@@ -149,7 +149,7 @@ def draft():
         "deaths": 0,
         "topics": [
             {"kind": "births", "title": "観測窓で新たに 2 体が現れた（出生または移住）", "tick": 42, "eventId": None},
-            {"kind": "agent_conversation", "title": "食料不足についての会話 https://example.org/detail", "tick": 41, "eventId": "evt-1"},
+            {"kind": "agent_conversation", "title": "食料不足についての会話 HTTPS://example.org/detail", "tick": 41, "eventId": "evt-1"},
         ],
         "lines": ["tick 40 から 42 までの観測窓の差分。", "人口は 12 体（前回比 +2）。"],
         "nextFocus": ["出生・移入した個体が定着するか"],
@@ -250,7 +250,7 @@ def test_valid_direct_generation_is_bounded_and_prompt_is_injection_guarded():
     assert "reproductiveRoleObservedAgents" in seen["prompt_text"]
     assert "not sex or gender identity" in seen["prompt_text"]
     assert "not proof of pregnancy eligibility or a relationship" in seen["prompt_text"]
-    assert "https://" not in seen["prompt_text"]
+    assert "example.org" not in seen["prompt_text"]
 
 
 def test_invalid_reproductive_census_fails_closed_before_generation():
@@ -287,7 +287,7 @@ def test_non_direct_or_unknown_chain_is_invalid_config():
 
 def test_exact_output_keys_and_no_urls_are_required():
     bad = json.loads(generated_output())
-    bad["summary"] = "https://example.org を見てください"
+    bad["summary"] = "HTTPS://example.org を見てください"
     result = generate_narration(
         draft(), agents=AGENT, env=enabled_env(),
         generator=lambda *a, **k: DispatchResult(0, json.dumps(bad, ensure_ascii=False), AGENT),

@@ -33,6 +33,7 @@ from typing import Callable
 from .ai_generate import run_prompt
 from .llm.contracts import DispatchResult, LlmError
 from .llm.policy import direct_chain
+from .model_output_guard import contains_http_url
 from .new_corner_material_cache import (
     MATERIAL_CACHE_CORNERS,
     store_live_material,
@@ -221,19 +222,13 @@ class _ThemeFailure(Exception):
         self.status = status
 
 
-def _contains_http_url(text: str) -> bool:
-    """Detect URL schemes case-insensitively, as URI schemes are case-insensitive."""
-    lowered = text.lower()
-    return "https://" in lowered or "http://" in lowered
-
-
 def _strict_text(value: object, *, maximum: int) -> str:
     if not isinstance(value, str):
         raise ValueError("invalid_output")
     if any(ord(ch) < 32 or ord(ch) == 127 for ch in value):
         raise ValueError("invalid_output")
     text = _text(value, maximum=maximum)
-    if _contains_http_url(text):
+    if contains_http_url(text):
         raise ValueError("invalid_output")
     return text
 
@@ -260,7 +255,7 @@ def _generated_text(value: object, *, maximum: int) -> str:
     # URLs are rejected on the full normalized text BEFORE truncation: cutting
     # the tail must not launder a URL that sits beyond the budget into a
     # passing draft.
-    if _contains_http_url(text):
+    if contains_http_url(text):
         raise ValueError("invalid_output")
     if len(text) > maximum:
         window = text[:maximum]
@@ -778,7 +773,7 @@ def _generated_from_data(data, keys: Sequence[str]) -> dict[str, object]:
                 raise ValueError("invalid_output") from exc
         elif isinstance(value, str):
             text = _generated_text(value, maximum=MAX_GENERATED_STRING_CHARS)
-            if _contains_http_url(text):
+            if contains_http_url(text):
                 raise ValueError("invalid_output")
             result[key] = text
         elif isinstance(value, (list, tuple)):
@@ -791,7 +786,7 @@ def _generated_from_data(data, keys: Sequence[str]) -> dict[str, object]:
                 if not entry.strip():
                     continue
                 text = _generated_text(entry, maximum=MAX_GENERATED_ITEM_CHARS)
-                if _contains_http_url(text):
+                if contains_http_url(text):
                     raise ValueError("invalid_output")
                 if text not in items:
                     items.append(text)
@@ -864,13 +859,13 @@ def _invalid_output_reason(raw: object, keys: Sequence[str]) -> str:
             elif isinstance(value, str):
                 # URLs are a content violation independent of length: check the
                 # raw value before the length-sensitive normalization can raise.
-                if _contains_http_url(value):
+                if contains_http_url(value):
                     return "unsafe_url"
                 try:
                     text = _text(value, maximum=MAX_GENERATED_STRING_CHARS)
                 except (TypeError, UnicodeError, ValueError):
                     return "invalid_text"
-                if _contains_http_url(text):
+                if contains_http_url(text):
                     return "unsafe_url"
             elif isinstance(value, (list, tuple)):
                 if not 1 <= len(value) <= MAX_GENERATED_ITEMS:
@@ -881,13 +876,13 @@ def _invalid_output_reason(raw: object, keys: Sequence[str]) -> str:
                         return "wrong_type"
                     if not entry.strip():
                         continue
-                    if _contains_http_url(entry):
+                    if contains_http_url(entry):
                         return "unsafe_url"
                     try:
                         text = _text(entry, maximum=MAX_GENERATED_ITEM_CHARS)
                     except (TypeError, UnicodeError, ValueError):
                         return "invalid_text"
-                    if _contains_http_url(text):
+                    if contains_http_url(text):
                         return "unsafe_url"
                     if text not in items:
                         items.append(text)

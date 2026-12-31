@@ -19,7 +19,7 @@ from typing import Callable
 from .ai_generate import run_prompt
 from .llm.contracts import DispatchResult, LlmError
 from .llm.policy import direct_chain
-from .model_output_guard import extract_final_text
+from .model_output_guard import contains_http_url, extract_final_text
 from .ai_civilization_observer_runtime import (
     OBSERVER_AGENT_ACTIVITY_CATEGORIES,
     OBSERVER_AGENT_TASK_AGE_BUCKETS,
@@ -60,7 +60,7 @@ class NarrationResult:
 def _input_text(value: object, *, maximum: int) -> str:
     if not isinstance(value, str):
         raise ValueError("invalid_input")
-    text = re.sub(r"https?://\S+", "URL", value)
+    text = re.sub(r"https?://\S+", "URL", value, flags=re.IGNORECASE)
     text = " ".join(text.split())
     if (not 1 <= len(text) <= maximum
             or any(ord(ch) < 32 or ord(ch) == 127 for ch in text)):
@@ -75,7 +75,7 @@ def _text(value: object, *, maximum: int) -> str:
     if (not 1 <= len(text) <= maximum
             or any(ord(ch) < 32 or ord(ch) == 127 for ch in text)):
         raise ValueError("invalid_metadata")
-    if "https://" in text or "http://" in text:
+    if contains_http_url(text):
         raise ValueError("invalid_metadata")
     return text
 
