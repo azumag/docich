@@ -3237,9 +3237,9 @@ def note_boss_no_start_order(mem, target=None):
 def note_boss_no_start_entry(mem, *, unmeasured=False):
     """Persist boss-entry evidence across later map frames.
 
-    ``unmeasured`` means the entry closed before the monster fight itself was
-    measured.  A later measured entry seed or measured fight close moves the
-    diagnostic back to the ordinary post-entry relaunch stage.
+    ``unmeasured`` means the entry closed without a decisive win/loss record.
+    A later measured entry seed or decisive fight close moves the diagnostic
+    back to the ordinary post-entry relaunch stage.
     """
     mem['boss_no_start_stage'] = 'post_entry_unmeasured' if unmeasured else 'post_entry'
 

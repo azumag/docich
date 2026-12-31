@@ -3071,12 +3071,12 @@ a0006-g1990 第12話（2026-12-31 02:21–02:38 JST）の再確認では、02:21
 
 - `boss_order_no_start` の `observed_metric` に `start_stage` を追加し、
   `initial`（ボス注文の開始前）、`post_order_start`（ボス注文は開始したが突入記録なし）、
-  `post_entry`（ボス突入後）、`post_entry_unmeasured`（突入が勝敗未確定で閉じた後）を
+  `post_entry`（ボス突入後）、`post_entry_unmeasured`（突入後に勝敗の win/loss を実測しないまま閉じた後）を
   分ける。decision journal は観測ごとの出力バッファなので、段階は章寿命の
   `boss_no_start_stage` へボス注文開始・ボス突入・closure で更新する。hot-load前の章では
   boss sortieの `entry_closed_tick` / `entry_closed_fight` から同じ段階を推定する。
-  `boss_battle_seed_closed` には `fight_closed` を残し、戦闘HPを読めた閉鎖を
-  勝敗未確定と混同しない。
+  `boss_battle_seed_closed` には `fight_closed` を残し、戦闘HPの有無と勝敗判定を
+  区別する。stage は win/loss の残らない closure を `post_entry_unmeasured` とする。
 - `start_stage` が変わったときは同じ阻止条件でも再記録する。月次監査の bounded row と
   issue表にも `kind` / `start_stage` を残し、`boss_no_start<kind=...,stage=...>` として
   読めるようにする。
@@ -3084,7 +3084,7 @@ a0006-g1990 第12話（2026-12-31 02:21–02:38 JST）の再確認では、02:21
   操作判断は変えない。勝敗未確定で閉じた後の再送を速くするかは別問題として扱う。
 - 回帰テストでは、staging gathering が `initial` のままであること、勝敗未確定で閉じた
   ボス突入の後が観測バッファをまたいで `post_entry_unmeasured` になること、後の order startが
-  closeを隠さないこと、hot-load後のsortie fallbackが未測定closeとmeasured closeを分けること、
+  closeを隠さないこと、hot-load後のsortie fallbackが明示された未測定closeを分けること、
   ボス注文開始後が `post_order_start` になること、`start_stage` だけが変わっても重複抑止で
   欠損しないこと、entry seed/closeがpersistent stageを更新しclosureに `fight_closed` が残ること、
   監査のbounded rowと表示へ `kind` / `stage` が出ることを確認する。

@@ -4147,13 +4147,14 @@ def observe_boss_monster(screen, mem, phase=None):
 def _record_boss_fight_end(mem, cur, outcome=None):
     fight = cur.pop('boss_fight', None)
     if not isinstance(fight, dict):
-        return
+        return None
     outcome = outcome or ('loss' if fight['ally_hp'] == 0 else 'unclassified')
     _record(mem, 'battle_result', **_battle_labels(cur), enemy=fight['enemy'], ally=cur.get('ally'),
             castle=cur.get('castle'), side='attack', outcome=outcome,
             observed_metric={'enemy_hp': 0 if outcome == 'win' else fight['enemy_hp'],
                              'ally_hp': fight['ally_hp'], 'panel': 'boss_monster_menu'},
             reason='召喚戦のメニューだけで進んだボス戦の、最後に見えたHPを残す')
+    return outcome
 
 
 def _mark_arrived_boss_entry_closed(mem, general, *, step=None, measured=True):
@@ -4198,8 +4199,8 @@ def _close_boss_entry_seed(mem, cur, screen_kind, reason, *, preserve_attack=Fal
     fight = cur.get('boss_fight') if isinstance(cur, dict) else None
     fight_closed = isinstance(fight, dict)
     fight_entry_ended = _boss_fight_close_ends_entry(mem, fight, screen_kind)
-    note_boss_no_start_entry(mem, unmeasured=not fight_closed)
-    _record_boss_fight_end(mem, cur, fight_outcome)
+    fight_result = _record_boss_fight_end(mem, cur, fight_outcome)
+    note_boss_no_start_entry(mem, unmeasured=fight_result not in ('win', 'loss'))
     mem['battle_seen'] = None
     mem.pop('melee_opening_candidate', None)
     mem.pop('boss_seed_handoff', None)

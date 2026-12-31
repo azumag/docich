@@ -49,6 +49,7 @@ def test_one_start_and_the_last_hp_at_the_end():
     battle._close_boss_entry_seed(mem, mem['battle'], 'text', 'test')
     assert rows(mem) == [('battle_start', 'ボイルド', None, 793),
                          ('battle_result', 'ボイルド', 'unclassified', 29)]
+    assert mem['boss_no_start_stage'] == 'post_entry_unmeasured'
 
 
 def test_the_next_form_proves_the_one_before_fell():
@@ -94,6 +95,7 @@ def test_the_boss_defeat_stage_closes_the_fight_before_the_stale_text_bound():
     closed = [r for r in mem['_records'] if r['decision'] == 'boss_battle_seed_closed']
     assert closed and '上限' not in closed[-1]['reason']
     assert _sorties(mem)['5-B1']['entry_closed_tick'] == 5
+    assert mem['boss_no_start_stage'] == 'post_entry'
 
 
 def test_a_measured_boss_fight_closed_on_the_map_marks_the_entry_for_fast_relaunch():
@@ -105,7 +107,7 @@ def test_a_measured_boss_fight_closed_on_the_map_marks_the_entry_for_fast_relaun
     assert _sorties(mem)['12-B1']['entry_closed_tick'] == 1234
     closed = [r for r in mem['_records'] if r['decision'] == 'boss_battle_seed_closed']
     assert closed[-1]['observed_metric']['fight_closed'] is True
-    assert mem['boss_no_start_stage'] == 'post_entry'
+    assert mem['boss_no_start_stage'] == 'post_entry_unmeasured'
 
 
 def test_a_precombat_seed_closed_on_the_map_does_not_mark_the_entry():

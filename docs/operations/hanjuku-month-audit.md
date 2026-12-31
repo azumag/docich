@@ -369,7 +369,7 @@ pending 命令ごとに `order_start_blocker` の最初の阻止条件を
   v2537以降の `boss_order_no_start` には `start_stage` も残る。
   `initial` は初回のボス注文開始前、`post_order_start` はボス注文開始後で
   突入記録なし、`post_entry` はボス突入後、`post_entry_unmeasured` は
-  突入が勝敗未確定のまま閉じた後の再送停滞を示す。監査行の
+  突入後に勝敗の win/loss を実測しないまま閉じた後の再送停滞を示す。監査行の
   `boss_no_start<kind=...,stage=...>` で同じ値を読める。
 
 ### フェーズの月内カバレッジが短い月は出さない（v1551・docich#5120）
