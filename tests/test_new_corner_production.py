@@ -1189,6 +1189,28 @@ def test_a_url_beyond_the_truncation_budget_is_still_rejected():
     assert result.reason == "unsafe_url"
 
 
+@pytest.mark.parametrize("field,value", (
+    ("region", "詳しくは HTTPS://example.com を見よ"),
+    ("transportRoutes", ["詳しくは HttP://example.com を見よ"]),
+))
+def test_generated_urls_are_rejected_case_insensitively(field, value):
+    invalid = json.dumps({**_generation_payload(), field: value}, ensure_ascii=False)
+
+    def generate(_g, *, label, agents, prompt_text, timeout_sec=None, env=None, validator=None):
+        if label == "CORNER:new-corner-theme":
+            return DispatchResult(returncode=0, output=json.dumps(_theme_payload()))
+        assert validator(invalid) is False
+        return DispatchResult(returncode=1, output="")
+
+    result = produce_record(
+        CORNER_ID, env=_env(), agents=AGENTS,
+        collector=_collector(), generator=generate, clock=lambda: 1000.0,
+    )
+
+    assert result.status == "invalid_output"
+    assert result.reason == "unsafe_url"
+
+
 def test_nested_array_objects_are_reported_as_wrong_type_with_shape_hint():
     invalid = json.dumps(
         {**_generation_payload(), "transportRoutes": [{"label": "海路"}]},
