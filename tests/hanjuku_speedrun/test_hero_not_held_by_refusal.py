@@ -46,7 +46,9 @@ def test_the_refused_march_itself_stays_held():
     _march('A:61bf792e:Mce8fdb', arrival_receipt=True),
 ])
 def test_the_hero_and_the_arrival_read_are_free(order):
-    assert not guard._equivalent_cancel_suppressed(order, _refused())
+    mem = _refused()
+    assert not guard._equivalent_cancel_suppressed(order, mem)
+    assert guard._equivalent_cancel_suppressed(_march('I:c9:オオキク>ナッテ:5'), mem)
 
 
 def test_another_refusal_still_holds_the_hero():
@@ -62,7 +64,21 @@ def test_a_castle_of_kept_generals_stays_drained():
     assert corridor._drained(mem, 'ハヤク', 'move')
 
 
-def test_a_castle_with_somebody_to_send_is_not_drained():
-    mem = _mem({'ハヤク': [*KEPT, 'ヴィーナス', 'ブレッツェル']})
+@pytest.mark.parametrize('movers', [['ヴィーナス'], ['ヴィーナス', 'ブレッツェル']])
+def test_a_castle_with_somebody_to_send_is_not_drained(movers):
+    mem = _mem({'ハヤク': [*KEPT, *movers]})
     corridor.mark_drained(mem, 'ハヤク', 'empty')
     assert not corridor._drained(mem, 'ハヤク', 'move')
+
+
+@pytest.mark.parametrize('names, purpose, drained', [
+    (['どうし', *KEPT], 'attack', True),
+    (['どうし', *KEPT], 'move', False),
+    (['どうし', 'ヴィーナス', *KEPT], 'attack', True),     # one alone does not attack
+    (['どうし', 'ヴィーナス', *KEPT], 'move', False),
+    (['どうし', 'ヴィーナス', 'ブレッツェル', *KEPT], 'attack', False),
+])
+def test_the_hero_castle_counts_only_generals_who_march(names, purpose, drained):
+    mem = _mem({'ハヤク': names})
+    corridor.mark_drained(mem, 'ハヤク', 'hero')
+    assert corridor._drained(mem, 'ハヤク', purpose) is drained

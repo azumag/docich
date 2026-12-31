@@ -96,15 +96,14 @@ def _drained(mem, castle, purpose) -> bool:
     if not isinstance(entry, dict):
         return False
     names = _front_names(mem, castle)
-    if isinstance(names, list):
-        # Generals held at home never march, so they are no company: ハヤク with
-        # エピィ, ランプータン and バゲット was opened and closed 15 times in four
-        # minutes (g2025 2027-01-01 06:57-07:01).
-        from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
-        names = [g for g in names if not rta_chart.kept(g)]
-    if isinstance(names, list) and len(names) > 1:
+    # Generals held at home never march, so they are no company: ハヤク with
+    # エピィ, ランプータン and バゲット was opened and closed 15 times in four
+    # minutes (g2025 2027-01-01 06:57-07:01).
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    others = ([g for g in names if g != NAME and not rta_chart.kept(g)]
+              if isinstance(names, list) else [])
+    if others and len(names) > 1:
         if entry.get('kind') == 'hero' and purpose != 'move' and NAME in names:
-            others = [g for g in names if g != NAME]
             if len(others) >= 2:
                 (mem.get(DRAINED) or {}).pop(castle, None)
                 return False
