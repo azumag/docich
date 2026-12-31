@@ -352,6 +352,26 @@ class GnurobotsResolverTest(unittest.TestCase):
         self.assertIn("(define wander-turn-one-in 9)", custom)
         self.assertIn("(define move-budget 12)", custom)
 
+    def test_render_static_map_plan_uses_known_perimeter(self):
+        from pathlib import Path
+
+        from docich.resolver.gnurobots import render
+
+        map_text = (Path(__file__).resolve().parents[1] / "games" / "gnurobots" / "maps" / "small.map").read_text(encoding="utf-8")
+        text = render(None, map_text=map_text)
+        self.assertEqual(text.count("(robot-grab)"), 59)
+        self.assertEqual(text.count("(stop)"), 1)
+        self.assertIn("(robot-turn 1)", text)
+        self.assertNotIn("random", text)
+        self.assertNotIn("robot-look", text)
+
+    def test_render_static_map_plan_falls_back_without_prize_route(self):
+        from docich.resolver.gnurobots import render
+
+        text = render(None, map_text="###\n#+#\n###\n")
+        self.assertIn("(define food-threshold 400)", text)
+        self.assertIn("robot-look", text)
+
     def test_parse_statistics(self):
         from docich.resolver.gnurobots import parse_statistics
 
@@ -361,6 +381,26 @@ class GnurobotsResolverTest(unittest.TestCase):
         )
         self.assertEqual(stats, {"score": 640, "energy": 512, "shields": 100})
         self.assertIsNone(parse_statistics("no stats here")["score"])
+
+    def test_evaluate_gnurobots_can_measure_incumbent_live_script(self):
+        from docich.resolver import improve
+
+        with mock.patch.object(improve, "_run_match_gnurobots", return_value={"score": 1}) as run_match:
+            result = improve.evaluate_gnurobots({}, 1, script_text="(stop)\n")
+        self.assertEqual(run_match.call_args.args[0], "(stop)\n")
+        self.assertEqual(result["mean_score"], 1)
+
+    def test_improve_once_uses_live_resolver_as_gnurobots_baseline(self):
+        from docich.resolver import improve
+
+        with tempfile.TemporaryDirectory() as td:
+            live = Path(td) / "live.scm"
+            live.write_text("(old)\n", encoding="utf-8")
+            g = SimpleNamespace(state_dir=Path(td) / "state")
+            with mock.patch.object(improve, "GNUROBOTS_RESOLVER", str(live)), \
+                 mock.patch.object(improve, "evaluate_gnurobots", return_value={"mean_score": 0, "matches": []}) as evaluate:
+                improve.improve_once(g, "gnurobots", matches=1, candidates=0, seed=1)
+        self.assertEqual(evaluate.call_args.kwargs.get("script_text"), "(old)\n")
 
     def test_read_strategy_for_game_uses_game_defaults(self):
         import tempfile

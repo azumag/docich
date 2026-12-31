@@ -168,6 +168,15 @@ def _run_match_gnurobots(script_text: str, *, interval_s: float = 0.25, max_s: f
                 pass
 
 
+def _gnurobots_map_text() -> str | None:
+    try:
+        return Path(GNUROBOTS_MAP).read_text(encoding="utf-8")
+    except OSError:
+        # Reactive exploration remains the safe fallback when the evaluation
+        # host cannot read the exact production map.
+        return None
+
+
 def evaluate_gnurobots(
     strategy: dict,
     matches: int,
@@ -176,8 +185,9 @@ def evaluate_gnurobots(
     max_s: float = 300.0,
     guard=None,
     session_hook=None,
+    script_text: str | None = None,
 ) -> dict:
-    script = gnurobots_resolver.render(strategy)
+    script = script_text if script_text is not None else gnurobots_resolver.render(strategy, map_text=_gnurobots_map_text())
     results = []
     for _ in range(matches):
         if guard is not None:
@@ -281,7 +291,19 @@ def improve_once(
     s_file = strategy_path(g.state_dir, game_name)
     base = read_strategy_for_game(game_name, s_file)
     if game_name == "gnurobots":
-        base_ev = evaluate_gnurobots(base, matches, guard=guard, session_hook=session_hook)
+        # Measure the incumbent script actually used by the match wrapper, not
+        # necessarily a fresh render of ``base``.  After a resolver implementation
+        # upgrade the live file can still be the previous reactive program; using
+        # it as baseline lets the first statically planned candidate win on real
+        # performance instead of comparing two identical new renders forever.
+        try:
+            live_script = Path(GNUROBOTS_RESOLVER).read_text(encoding="utf-8")
+        except OSError:
+            # A missing incumbent cannot be measured.  Fall back to the reactive
+            # render rather than the new map-aware render so a static candidate
+            # can still win once and recreate the live file through promotion.
+            live_script = gnurobots_resolver.render(base)
+        base_ev = evaluate_gnurobots(base, matches, guard=guard, session_hook=session_hook, script_text=live_script)
     else:
         policy = resolver_policy(game_name)
         base_ev = evaluate(policy, base, g, game_name, matches, guard=guard, session_hook=session_hook)
@@ -362,7 +384,7 @@ def _promote(g, game_name: str, s_file: Path, old: dict, new: dict) -> None:
     if game_name == "gnurobots":
         # Live hot-swap: the match-loop wrapper re-reads the script at the
         # next match start.
-        Path(GNUROBOTS_RESOLVER).write_text(gnurobots_resolver.render(new), encoding="utf-8")
+        Path(GNUROBOTS_RESOLVER).write_text(gnurobots_resolver.render(new, map_text=_gnurobots_map_text()), encoding="utf-8")
     elif game_name in _bot_games():
         # Live hot-swap for command brains: each observation spawns a fresh
         # process whose load_weights() re-reads the file, so writing the full
