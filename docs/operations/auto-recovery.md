@@ -42,6 +42,7 @@ owner-only のまま残る。
 - アンケートの票数と判定は `vm-corner-monitor.yml` が Issue「[auto recovery] 視聴者アンケート: …」
   に反映する（障害1件につき1つ。聞き直しは同じ Issue に追記し、直ったら自動で閉じる）。
 - 期限切れの `draining` と中断した切替は、従来どおり `docich-game-switch-fifo.timer` が復旧する。`switch-fifo-expired` はその担当 timer/service が残した停止だけを拾う予備経路で、期限前または deadline を検証できない切替中には触れない。restart 後の実際の cancel ACK・FIFO 再駆動も既存の `maintain-fifo` だけが行う。
+- game-switch の排他ロックを誰かが保持していても、`switch-fifo-expired` だけは atomic な canonical state を lock なしで読み、同じ期限切れ request を再確認して restart できる。これは lock 保持中に固まった `maintain-fifo` を拾うための狭い読み取り経路で、receipt 台帳やほかの故障判定には使わない。canonical が不正・欠落・別 request へ進んでいる場合は従来どおり触らない。
 - メリケンAIの停止マーカーの取り残しは soviet_now の `_soren91_stop_in_progress` が15分で外す。
 
 ## 自動では行わないこと

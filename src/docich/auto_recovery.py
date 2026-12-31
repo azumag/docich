@@ -26,7 +26,7 @@ import time
 from typing import Callable
 
 from . import procs
-from .game_switch import GameSwitchStore, RuntimeSpec, atomic_write_json
+from .game_switch import GameSwitchBusyError, GameSwitchStore, RuntimeSpec, atomic_write_json
 from .hanjuku_family import is_hanjuku
 
 BASE_GAME = "sorengame"
@@ -222,10 +222,39 @@ class AutoRecovery:
 
     # -- 検知(読み取りのみ) ------------------------------------------------
 
-    def detect(self) -> tuple[Fault | None, dict]:
-        with self.store.lock(exclusive=False, blocking=False):
+    def _lockless_expired_switch_fault(self) -> tuple[Fault | None, dict | None]:
+        """Read only the atomic expired-switch proof while the state lock is busy.
+
+        Canonical state is one atomically replaced JSON document, so a narrow
+        read-only fallback can inspect the last committed plane without taking
+        part in the writer protocol.  Receipts are intentionally not read here:
+        they are a directory of independent records and are not needed for the
+        exact ``switch-fifo-expired`` proof.  Any malformed or unavailable
+        state fails closed by leaving the original busy outcome unchanged.
+        """
+        try:
             plane, missing = self.store.canonical.load()
-            receipts = list(self.store.receipts.receipts())
+        except Exception:
+            return None, None
+        if missing:
+            return None, None
+        switch_key = _expired_waiting_switch_key(plane)
+        if switch_key is None:
+            return None, None
+        return Fault(
+            "switch-fifo-expired", switch_key,
+            SWITCH_EXPIRED_FALLBACK_GRACE_S, attempt_key=switch_key), plane
+
+    def detect(self) -> tuple[Fault | None, dict]:
+        try:
+            with self.store.lock(exclusive=False, blocking=False):
+                plane, missing = self.store.canonical.load()
+                receipts = list(self.store.receipts.receipts())
+        except GameSwitchBusyError:
+            fault, plane = self._lockless_expired_switch_fault()
+            if fault is not None and plane is not None:
+                return fault, plane
+            raise
         if missing:
             return None, {}
         return self._classify(plane, receipts), plane
@@ -634,9 +663,18 @@ class AutoRecovery:
         try:
             with self.store.lock(exclusive=False, blocking=False):
                 plane, missing = self.store.canonical.load()
+            if missing or _expired_waiting_switch_key(plane) != signature:
+                return "refused:proof-lost"
+        except GameSwitchBusyError:
+            # The wedged shape this rule exists for can be the writer itself:
+            # maintain-fifo holds the exclusive lock while its stop/recovery
+            # path stops making progress.  Re-prove the exact atomic canonical
+            # request without that lock; a phase/request change still refuses
+            # the restart, and systemd serialization prevents a second driver.
+            fault, _plane = self._lockless_expired_switch_fault()
+            if fault is None or fault.signature != signature:
+                return "refused:proof-lost"
         except Exception:
-            return "refused:proof-lost"
-        if missing or _expired_waiting_switch_key(plane) != signature:
             return "refused:proof-lost"
         return f"restart:{self._switch_fifo_restarter()}"
 
