@@ -14,7 +14,7 @@ from pathlib import Path
 import sqlite3
 import tempfile
 import time
-from statistics import fmean, pstdev
+from statistics import fmean
 from typing import Mapping, Sequence
 
 from .exit_ranges import pnl_bps_between_role
@@ -380,6 +380,23 @@ def _returns(frame: MarketFrame, lookback: int) -> list[float]:
     ]
 
 
+def _pstdev_float(values: Sequence[float]) -> float:
+    """Population standard deviation of an already-float window.
+
+    ``statistics.pstdev`` spends most of its time in exact-rational conversion
+    even when every input is already a float.  The strategy scan evaluates the
+    same short rolling windows for every bar, so use the equivalent two-pass
+    floating-point calculation here.  The result can differ from the exact
+    statistics helper by about one ulp; feature thresholds are decimals at a
+    much coarser scale, while the scan cost drops sharply.
+    """
+    count = len(values)
+    if count == 0:
+        raise ValueError("pstdev input must not be empty")
+    mean = sum(values) / count
+    return math.sqrt(sum((value - mean) * (value - mean) for value in values) / count)
+
+
 def _feature(frame: MarketFrame, feature: str, lookback: int | None, *, pnl_bps=None, hold_minutes=None) -> Decimal | None:
     if feature == "pnl_bps":
         return None if pnl_bps is None else D(str(pnl_bps))
@@ -395,7 +412,7 @@ def _feature(frame: MarketFrame, feature: str, lookback: int | None, *, pnl_bps=
         return (last / start - D("1")) * D("10000") if start > 0 else None
     if feature == "zscore":
         vals = [float(x) for x in window]
-        std = pstdev(vals)
+        std = _pstdev_float(vals)
         return None if std <= 0 else D(str((vals[-1] - fmean(vals)) / std))
     if feature == "rsi":
         if len(closes) < lookback + 1:
@@ -412,7 +429,7 @@ def _feature(frame: MarketFrame, feature: str, lookback: int | None, *, pnl_bps=
         return None if mean <= 0 else (last / mean - D("1")) * D("10000")
     if feature == "volatility_bps":
         values = _returns(frame, lookback)
-        return None if len(values) < 2 else D(str(pstdev(values) * 10000.0))
+        return None if len(values) < 2 else D(str(_pstdev_float(values) * 10000.0))
     if feature == "breakout_bps":
         previous = window[:-1]
         if not previous:
