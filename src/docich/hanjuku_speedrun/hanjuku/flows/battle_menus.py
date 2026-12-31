@@ -2857,8 +2857,10 @@ def _summon_card_open_counts(cur):
 
 def _boss_itself_shown(mem, battle):
     """The monster on the field is the boss, not an egg a boss general summoned."""
-    return (_boss_battle(battle) and battle.get('enemy') not in reference.BOSS_GENERALS
-            and chart.BOSSES.get(mem.get('chapter')) not in reference.BOSS_GENERALS)
+    from docich.hanjuku_speedrun.hanjuku.flows.battle import PANEL_BOSSES
+    chapter = mem.get('chapter')
+    # Chapter 9 lists ハデス, the monster せいめいたい summons, as its boss name.
+    return type(chapter) is int and chapter not in PANEL_BOSSES and _boss_battle(battle)
 
 
 def _summon_void_card(card, boss=False):

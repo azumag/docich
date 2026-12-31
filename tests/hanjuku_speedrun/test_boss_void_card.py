@@ -36,6 +36,9 @@ def test_a_castle_defenders_summon_still_leaves_it_closed():
 @pytest.mark.parametrize(('chapter', 'enemy', 'castle', 'shown'), [
     (4, 'ウイナッツォ', '四季王城(南西)', True),
     (3, 'プリンス', 'ボス', False),          # his monster came out of an egg
+    (9, None, 'ボス', False),                # ハデス, before his panel was read
+    (9, 'ハデス', 'ボス', False),
+    (None, 'ウイナッツォ', '四季王城(南西)', False),
     (4, 'リーキ', 'ビクトリア', False),
 ])
 def test_the_boss_itself_is_told_from_a_summon(chapter, enemy, castle, shown):
