@@ -128,11 +128,25 @@ def note_cancel(mem, order, decision) -> None:
         _remember_cancel(order, mem, decision)
 
 
+def _not_the_refused_march(order) -> bool:
+    """The hero's own move, or a list opened only to see who arrived.
+
+    ``hero_move_refused`` says that an ordinary march found nobody but the hero.
+    That holds back neither the move meant for him nor the read that shows the
+    reinforcements: g2025 2027-01-01 06:55-07:02 kept どうし in オオキク, two
+    castles behind the front, with five generals walking into an unread list.
+    """
+    return (order.get('general') == _orders.NAME or order.get('corridor_hero') is True
+            or order.get('arrival_receipt') is True)
+
+
 def _equivalent_cancel_suppressed(order, mem) -> bool:
     key = _logical_key(order, mem)
     ledger = mem.get('equivalent_sortie_cancels') or {}
     row = ledger.get(key) if key is not None else None
     if not isinstance(row, dict):
+        return False
+    if row.get('decision') == 'hero_move_refused' and _not_the_refused_march(order):
         return False
     current = _cancel_fingerprint(order, mem)
     if row.get('fingerprint') != current:
