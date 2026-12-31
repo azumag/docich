@@ -730,7 +730,7 @@ def _collect_oauth_status(now, subdir, statuses, scopes):
 AUTO_RECOVERY_RULES = frozenset({
     "plane-recover", "loop-pause", "base-game", "rotation-latch", "yield-unpark",
     "soren-round", "hanjuku-dead", "dead-runtime", "rotation-unowned",
-    "rotation-execute-overdue", "bgm-mute",
+    "rotation-execute-overdue", "switch-fifo-expired", "bgm-mute",
 })
 AUTO_RECOVERY_DECISIONS = frozenset({"open", "retry", "wait", "unreadable", "cancelled"})
 AUTO_RECOVERY_POLL_MAX = 6

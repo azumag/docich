@@ -57,6 +57,7 @@ POLL_LABELS = {
     "rotation-unowned": "コーナー開始前の停止",
     "rotation-execute-overdue": "コーナー終了処理の停止",
     "hanjuku-dead": "半熟英雄の停止", "dead-runtime": "ゲームの停止",
+    "switch-fifo-expired": "ゲーム切替の期限切れ停止",
     "bgm-mute": "BGMの無音",
 }
 # recover_soren_round.sh の preflight と同じ閾値。script 側でも同じ条件を再検証する。
@@ -66,6 +67,8 @@ YIELD_NOT_APPLICABLE = frozenset({81, 82, 83})
 # systemd の既定 TimeoutStopSec 90秒を待てる上限。stop job の完了までは
 # owner-start lock を保持し、停止途中の owner 作成競合を開かない。
 SYSTEMCTL_STOP_TIMEOUT_S = 120
+SYSTEMCTL_NO_BLOCK_TIMEOUT_S = 10
+GAME_SWITCH_FIFO_SERVICE = "docich-game-switch-fifo.service"
 # Only these manager families are reviewed write-ahead owners: their state row,
 # including rotation_request_id, is written before any game-switch request or
 # corner-owned runtime start. Shared ``cmd_up`` preparation may run first, but it
@@ -92,6 +95,41 @@ ROTATION_EXECUTION_UNITS = (
 ROTATION_EXECUTE_OVERDUE_GRACE_S = 300.0
 EXECUTE_OVERDUE_OWNER_STATUSES = frozenset({"active"})
 RUNTIME_IDENTITY_KEYS = ("game", "runtime_id", "generation", "lease_id")
+
+# The independent FIFO timer owns ordinary in-flight switches.  This fallback
+# only considers the same waiting phases named by the runtime-health trigger,
+# and only after a parseable canonical deadline has already passed.  Missing or
+# malformed deadlines are corruption evidence, not permission to touch a switch.
+SWITCH_EXPIRED_WAITING_PHASES = frozenset({"draining", "quiescing", "stopping"})
+SWITCH_EXPIRED_FALLBACK_GRACE_S = 900.0
+
+
+def _wall_deadline_overdue_s(value) -> float | None:
+    """Seconds since a canonical wall-clock deadline, or None when unproven."""
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        deadline = dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except (ValueError, TypeError, OverflowError):
+        return None
+    if deadline.tzinfo is None:
+        return None
+    overdue = time.time() - deadline.timestamp()
+    return overdue if overdue >= 0 else None
+
+
+def _expired_waiting_switch_key(plane) -> str | None:
+    """Stable request key for a proven expired waiting switch, else None."""
+    if not isinstance(plane, dict) or plane.get("phase") not in SWITCH_EXPIRED_WAITING_PHASES:
+        return None
+    if _wall_deadline_overdue_s(plane.get("deadline_at")) is None:
+        return None
+    request = plane.get("request_id")
+    if isinstance(request, str) and request:
+        return request
+    # A missing request id is already corrupt; the phase-only key only keeps
+    # attempts bounded.  Recovery still uses maintain-fifo's own validation.
+    return str(plane.get("phase"))
 
 
 def make_owner_state_file_resolver(catalog, adapter_factory):
@@ -158,7 +196,8 @@ class AutoRecovery:
                  run_script=None, release_pause=None,
                  runtime_dead=None, bgm_muted=None,
                  owner_state_file=None, execution_state_file=None,
-                 rotation_unit_stopper=None, proc_root="/proc",
+                 rotation_unit_stopper=None, switch_fifo_restarter=None,
+                 proc_root="/proc",
                  poll_client: Callable[[], object | None] = lambda: None):
         self.state_dir = Path(state_dir)
         self.repo_root = Path(repo_root)
@@ -177,6 +216,7 @@ class AutoRecovery:
         # production entrypoint passes the broader resolver explicitly.
         self._execution_state_file = execution_state_file or self._owner_state_file
         self._rotation_unit_stopper = rotation_unit_stopper or self._systemctl_stop_rotation_unit
+        self._switch_fifo_restarter = switch_fifo_restarter or self._systemctl_restart_switch_fifo
         self.proc_root = Path(proc_root)
         self._poll_client = poll_client
 
@@ -208,8 +248,16 @@ class AutoRecovery:
         if phase in {"ready", "draining"} and active.get("game") == BASE_GAME:
             if self._board_frozen():
                 return Fault("soren-round", "frozen", 60.0)
+        switch_key = _expired_waiting_switch_key(plane)
+        if switch_key is not None:
+            # maintain-fifo は30秒ごとの独立 timer が先に処理する。ここでは
+            # deadline 超過そのものではなく、その担当経路が15分残した停止だけを
+            # 拾う。request 自体を signature にすると phase 遷移だけで grace が戻らない。
+            return Fault(
+                "switch-fifo-expired", switch_key,
+                SWITCH_EXPIRED_FALLBACK_GRACE_S, attempt_key=switch_key)
         if phase not in {"idle", "ready"}:
-            return None  # 切替中は maintain-fifo が担当する。
+            return None  # 期限前/期限不明な切替中は maintain-fifo が担当する。
         if phase == "ready" and active and active.get("game") != BASE_GAME:
             if self._runtime_dead(active):
                 rule = "hanjuku-dead" if is_hanjuku(active.get("game")) else "dead-runtime"
@@ -581,6 +629,39 @@ class AutoRecovery:
             return -1
         return done.returncode
 
+    def _restart_switch_fifo_if_still_expired(self, signature: str) -> str:
+        """検知時と同じ期限切れ request が残る場合だけ FIFO unit を再起動する。"""
+        try:
+            with self.store.lock(exclusive=False, blocking=False):
+                plane, missing = self.store.canonical.load()
+        except Exception:
+            return "refused:proof-lost"
+        if missing or _expired_waiting_switch_key(plane) != signature:
+            return "refused:proof-lost"
+        return f"restart:{self._switch_fifo_restarter()}"
+
+    def _systemctl_restart_switch_fifo(self) -> int:
+        """Restart only the reviewed FIFO watchdog unit, without waiting for it.
+
+        ``maintain-fifo`` may legitimately spend a long boundary window driving
+        the next queued switch, so the fallback must not run it synchronously
+        inside the auto-recovery service's shorter systemd budget.  A no-block
+        restart reuses the unit's own unbounded startup budget and systemd's
+        one-instance serialization: an already healthy active service cannot be
+        duplicated, while a unit wedged past the canonical deadline is stopped
+        by systemd's normal stop timeout before the replacement starts.
+        """
+        env = procs.user_bus_env({"PATH": "/usr/local/bin:/usr/bin:/bin"})
+        try:
+            done = subprocess.run(
+                ["systemctl", "--user", "--no-block", "restart", GAME_SWITCH_FIFO_SERVICE],
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL, timeout=SYSTEMCTL_NO_BLOCK_TIMEOUT_S,
+                env=env, check=False)
+        except (OSError, subprocess.TimeoutExpired):
+            return -1
+        return done.returncode
+
     def _stop_overdue_rotation(self, signature: str) -> str:
         """同じ overdue 証明が残っているときだけ rotation service を止める。
 
@@ -703,6 +784,11 @@ class AutoRecovery:
         if fault.rule == "dead-runtime":
             result = self.coordinator.recover(timeout_s=150.0, expected_snapshot=plane)
             return f"{result.status}:{result.error_code or 'ok'}", False
+        if fault.rule == "switch-fifo-expired":
+            # Restarting the unit is a restart of the same maintain-fifo path,
+            # not a phase override or ledger edit.  systemd decides whether the
+            # old unit must first be stopped, so no second driver is created.
+            return self._restart_switch_fifo_if_still_expired(fault.signature), False
         script = {"rotation-latch": "recover_corner_rotation.sh",
                   "soren-round": "recover_soren_round.sh",
                   "hanjuku-dead": "recover_hanjuku_runtime.sh",

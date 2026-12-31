@@ -46,6 +46,7 @@ class Harness:
         self.dead = False
         self.muted = False
         self.stopped_units = []
+        self.switch_fifo_restarts = 0
         self.rotation_signals = []
         self.proc = tmp_path / "proc"
         self.proc.mkdir()
@@ -58,7 +59,9 @@ class Harness:
             release_pause=lambda: self.released.append(1) or "completed:released",
             runtime_dead=lambda active: self.dead, bgm_muted=lambda: self.muted,
             owner_state_file=self._owner_state_file,
-            rotation_unit_stopper=self._stop_unit, proc_root=self.proc)
+            rotation_unit_stopper=self._stop_unit,
+            switch_fifo_restarter=self._restart_switch_fifo,
+            proc_root=self.proc)
         self.worker.detect = lambda: (
             self.worker._classify(self.plane, self.receipts), self.plane)
 
@@ -75,6 +78,10 @@ class Harness:
         self.stopped_units.append(unit)
         return 0
 
+    def _restart_switch_fifo(self):
+        self.switch_fifo_restarts += 1
+        return 0
+
     def tick(self, advance=0.0):
         self.now += advance
         return self.worker.tick()
@@ -86,6 +93,23 @@ class Harness:
 
     def rotation(self, **state):
         (self.state_dir / "corner_rotation.json").write_text(json.dumps(state))
+
+    def switch_waiting_plane(self, phase, deadline_at,
+                             request_id="12345678-1234-5678-1234-567812345678"):
+        runtime = {
+            "game": "nethack", "adapter": "test", "generation": 1,
+            "runtime_id": "g1-abcdef", "lease_id": None,
+            "game_window": "game-g1", "agent_window": "agent-g1",
+            "adapter_session": "docich-game-g1",
+            "started_at": "2026-01-01T00:00:00+00:00",
+        }
+        self.plane = {"phase": phase, "active": runtime, "retiring": [],
+                      "request_id": request_id, "deadline_at": deadline_at}
+        canonical, _ = self.store.canonical.load()
+        canonical.update(phase=phase, operation="switch", request_id=request_id,
+                         deadline_at=deadline_at, active=runtime, candidate=None,
+                         previous=None, retiring=[], next_generation=2)
+        self.store.canonical.save(canonical)
 
     def rotation_heartbeat(self, request_id="r1", corner="meriken", at=None, pid=4321):
         (self.state_dir / "corner_rotation_heartbeat.json").write_text(json.dumps({
@@ -684,6 +708,74 @@ def test_in_flight_or_corrupt_plane_is_never_touched(h, phase):
     assert h.coordinator.calls == [] and h.scripts == []
 
 
+@pytest.mark.parametrize("phase", ["draining", "quiescing", "stopping"])
+def test_expired_waiting_plane_uses_the_fifo_fallback_after_grace(h, phase):
+    h.switch_waiting_plane(phase, "2020-01-01T00:00:00+00:00")
+    assert h.tick()["status"] == "waiting"
+    assert h.tick(ar.SWITCH_EXPIRED_FALLBACK_GRACE_S - 1)["status"] == "waiting"
+    result = h.tick(1)
+    assert result["status"] == "attempted"
+    assert result["rule"] == "switch-fifo-expired"
+    assert result["last_result"] == "restart:0"
+    assert h.switch_fifo_restarts == 1
+    assert h.coordinator.calls == []
+    assert h.scripts == []
+
+
+def test_switch_fifo_grace_survives_waiting_phase_transitions(h):
+    deadline = "2020-01-01T00:00:00+00:00"
+    h.switch_waiting_plane("draining", deadline)
+    assert h.tick()["status"] == "waiting"
+    assert h.tick(500)["status"] == "waiting"
+    h.switch_waiting_plane("quiescing", deadline)
+    assert h.tick(399)["status"] == "waiting"
+    assert h.tick(1)["last_result"] == "restart:0"
+    assert h.switch_fifo_restarts == 1
+
+
+def test_switch_fifo_restart_is_refused_once_the_expired_proof_is_gone(h):
+    request_id = "12345678-1234-5678-1234-567812345678"
+    h.switch_waiting_plane("draining", "2020-01-01T00:00:00+00:00", request_id)
+    canonical, _ = h.store.canonical.load()
+    canonical.update(phase="ready", operation=None, request_id=None, deadline_at=None)
+    h.store.canonical.save(canonical)
+    assert h.worker._restart_switch_fifo_if_still_expired(request_id) == "refused:proof-lost"
+    assert h.switch_fifo_restarts == 0
+
+
+def test_switch_fifo_restart_uses_the_reviewed_user_unit_without_blocking(h, monkeypatch):
+    calls = []
+
+    def run(cmd, **kwargs):
+        calls.append((cmd, kwargs))
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(ar.subprocess, "run", run)
+    assert h.worker._systemctl_restart_switch_fifo() == 0
+    cmd, kwargs = calls[0]
+    assert cmd == ["systemctl", "--user", "--no-block", "restart",
+                   "docich-game-switch-fifo.service"]
+    assert kwargs["timeout"] == ar.SYSTEMCTL_NO_BLOCK_TIMEOUT_S
+    assert kwargs["stdin"] is ar.subprocess.DEVNULL
+    assert kwargs["stdout"] is ar.subprocess.DEVNULL
+    assert kwargs["stderr"] is ar.subprocess.DEVNULL
+
+
+def test_unexpired_waiting_plane_is_left_to_the_primary_fifo_watchdog(h):
+    h.switch_waiting_plane("draining", "2099-01-01T00:00:00+00:00")
+    h.tick()
+    assert h.tick(100000)["status"] == "healthy"
+    assert h.coordinator.calls == []
+
+
+@pytest.mark.parametrize("deadline_at", ["not-a-time", "2020-01-01T00:00:00"])
+def test_unproven_waiting_plane_deadline_is_never_touched(h, deadline_at):
+    h.switch_waiting_plane("draining", deadline_at)
+    h.tick()
+    assert h.tick(100000)["status"] == "healthy"
+    assert h.coordinator.calls == []
+
+
 def test_healthy_ready_plane_is_never_recovered(h):
     # 死亡を証明できない ready に recover を掛けると、進行中の試合を落とし得る。
     h.plane = {"phase": "ready", "active": {"game": "sorengame"},
@@ -862,7 +954,7 @@ def test_disabled_polls_leave_the_fault_exhausted(h):
 def test_poll_labels_cover_every_rule():
     source = (ROOT / "src/docich/auto_recovery.py").read_text()
     import re
-    rules = set(re.findall(r'Fault\("([a-z-]+)"', source)) | {"hanjuku-dead", "dead-runtime"}
+    rules = set(re.findall(r'Fault\(\s*"([a-z-]+)"', source)) | {"hanjuku-dead", "dead-runtime"}
     assert rules == set(ar.POLL_LABELS)
 
 
@@ -1070,11 +1162,15 @@ def test_units_wrapper_and_deploy_wiring():
     assert "OnUnitInactiveSec=30min" in timer
     assert "docich-auto-recovery.service docich-auto-recovery.timer" in ensure.read_text()
     assert "stream-raid" not in ensure.read_text()
-    for path in (ROOT / "bin/docich-auto-recovery", ensure):
+    fifo_ensure = ROOT / "ops/vm_actions/ensure_game_switch_fifo_timer.sh"
+    assert "docich-game-switch-fifo.service docich-game-switch-fifo.timer" in fifo_ensure.read_text()
+    assert "stream-raid" not in fifo_ensure.read_text()
+    for path in (ROOT / "bin/docich-auto-recovery", ensure, fifo_ensure):
         assert path.stat().st_mode & 0o111
     for name in ("vm-operations.yml", "vm-operations-ci.yml"):
-        assert "ops/vm_actions/ensure_auto_recovery_timer.sh" in (
-            ROOT / ".github/workflows" / name).read_text()
+        workflow = (ROOT / ".github/workflows" / name).read_text()
+        assert "ops/vm_actions/ensure_auto_recovery_timer.sh" in workflow
+        assert "ops/vm_actions/ensure_game_switch_fifo_timer.sh" in workflow
     for name in ("recover_corner_rotation.sh", "recover_soren_yield.sh", "recover_soren_round.sh",
                  "recover_hanjuku_runtime.sh", "recover_bgm_mute.sh"):
         assert (ROOT / "ops/vm_actions" / name).is_file()
