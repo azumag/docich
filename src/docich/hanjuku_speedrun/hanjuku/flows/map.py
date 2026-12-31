@@ -30,7 +30,7 @@ from docich.hanjuku_speedrun.hanjuku.strategy import goals
 from docich.hanjuku_speedrun.hanjuku.strategy.kit import _deploy_cards, _is_boss_order
 from docich.hanjuku_speedrun.hanjuku.strategy.execution import departure_snapshot, _valid_departure
 from docich.hanjuku_speedrun.hanjuku.state.regions import world as _world, flow, journal, flow as _flow, journal as _journal, sorties as _sorties, plan as _plan_region
-from docich.hanjuku_speedrun.hanjuku.strategy.orders import BOSS_COMPANION_WAIT_TICKS, BOSS_TARGET_CANCEL_LIMIT, SOURCE_MISS_LIMIT, _boss_companion_wait_expired, _broken_hero_order, clear_sortie_launch_priority, drop_retired_step_context, _finish_order, note_failed_local_step, note_roster_probe_failed, _garrison_move, _give_up_source, _launch_probe_matches_live_sortie, _near_goal, _order, _order_for_step, _ready, _recall_goal, _retire_unentered_sortie, _sortie_general, _sortie_resume_arm, _sortie_resume_due, _sortie_resume_outcome, _sortie_resume_reconcile, _sortie_resume_resumed, _sortie_resume_target_unverified, _source, hero_attack_sortie_allowed, SORTIE_PICKER_RESUME_LIMIT, next_order, order_dispatch_starved, parked_boss_steps, active_sortie_floor_dispatch, arm_sortie_launch_priority, active_sortie_launch_priority, note_order_dispatch_activity
+from docich.hanjuku_speedrun.hanjuku.strategy.orders import BOSS_COMPANION_WAIT_TICKS, BOSS_TARGET_CANCEL_LIMIT, SOURCE_MISS_LIMIT, _boss_companion_wait_expired, _broken_hero_order, clear_sortie_launch_priority, drop_retired_step_context, _finish_order, note_failed_local_step, note_roster_probe_failed, _garrison_move, _give_up_source, _launch_probe_matches_live_sortie, _near_goal, _order, _order_for_step, _ready, _recall_goal, _retire_unentered_sortie, _sortie_general, _sortie_resume_arm, _sortie_resume_due, _sortie_resume_outcome, _sortie_resume_reconcile, _sortie_resume_resumed, _sortie_resume_target_unverified, _source, hero_attack_sortie_allowed, SORTIE_PICKER_RESUME_LIMIT, next_order, order_dispatch_starved, parked_boss_steps, active_sortie_floor_dispatch, arm_sortie_launch_priority, active_sortie_launch_priority, note_order_dispatch_activity, note_boss_no_start_order
 from docich.hanjuku_speedrun.hanjuku.strategy.replan import _off_chart
 from docich.hanjuku_speedrun.hanjuku.judgment.battle import note_station_left
 from docich.hanjuku_speedrun.hanjuku.flows.result import FlowResult
@@ -3684,6 +3684,8 @@ def map_step(screen: Screen, mem, frame):
         # owner 2026-11-28: 月内に一度でも出撃が始まったかを月単位で記録する
         # （月一メニューの処理が月を食い尽くすのを防ぐ判断に使う）。
         mem['sortie_started_month'] = mem.get('month')
+        if order.get('roster_probe') is not True:
+            note_boss_no_start_order(mem, order.get('target'))
         _record(mem, 'order_start', chart_step=order['step'], **_deploy_context(order, mem),
                 source=order['source'], target=order['target'], purpose=order.get('purpose'),
                 cards=list(order['cards']),

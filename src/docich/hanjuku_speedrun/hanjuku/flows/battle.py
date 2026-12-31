@@ -36,7 +36,7 @@ from docich.hanjuku_speedrun.hanjuku.strategy import final_boss as final_boss_fo
 from docich.hanjuku_speedrun.hanjuku.strategy.kit import _is_boss_order
 from docich.hanjuku_speedrun.hanjuku.strategy.bargains import held, note_cards_returned
 from docich.hanjuku_speedrun.hanjuku.strategy.execution import bound_fields, departure_binding_unverified, departure_binding_verified, execution_cards_unverified as _execution_cards_unverified
-from docich.hanjuku_speedrun.hanjuku.strategy.orders import LONG_MARCH_TICKS, SITE_LATE_ENTRY_TICKS, _bind_sortie, clear_sortie_launch_priority, drop_retired_step_context, _garrison_move, _match_sortie, _match_sortie_record, _order_for_step, _tactics
+from docich.hanjuku_speedrun.hanjuku.strategy.orders import LONG_MARCH_TICKS, SITE_LATE_ENTRY_TICKS, _bind_sortie, clear_sortie_launch_priority, drop_retired_step_context, _garrison_move, _match_sortie, _match_sortie_record, _order_for_step, _tactics, note_boss_no_start_entry
 
 
 def _verified_panel_bound_fields(order, mem):
@@ -4198,6 +4198,7 @@ def _close_boss_entry_seed(mem, cur, screen_kind, reason, *, preserve_attack=Fal
     fight = cur.get('boss_fight') if isinstance(cur, dict) else None
     fight_closed = isinstance(fight, dict)
     fight_entry_ended = _boss_fight_close_ends_entry(mem, fight, screen_kind)
+    note_boss_no_start_entry(mem, unmeasured=not fight_closed)
     _record_boss_fight_end(mem, cur, fight_outcome)
     mem['battle_seen'] = None
     mem.pop('melee_opening_candidate', None)
@@ -5131,6 +5132,7 @@ def _boss_entry_seed(mem, general, castle, step):
     cur['planned_cards'] = list(_planned_battle_cards(mem, cur, enemy_expected))
     if not cur['planned_cards'] and kit_cards:
         cur['planned_cards'] = list(kit_cards)
+    note_boss_no_start_entry(mem, unmeasured=False)
     _record(mem, 'boss_battle_seeded', **_battle_labels(cur), ally=general,
             enemy_expected=enemy_expected, castle=castle, side='attack',
             planned_cards=list(cur.get('planned_cards') or []),

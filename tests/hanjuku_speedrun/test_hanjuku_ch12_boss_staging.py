@@ -592,10 +592,8 @@ def test_a_battle_during_the_walk_voids_the_walks_older_reading():
 
 def test_boss_no_start_marks_a_relaunch_after_an_unmeasured_entry():
     mem = memory()
-    mem['_records'].append({
-        'decision': 'boss_battle_seed_closed', 'chapter': 12,
-        'observed_metric': {'precombat': True},
-    })
+    orders.note_boss_no_start_entry(mem, unmeasured=True)
+    mem['_records'] = []          # the next observation has a fresh output buffer
 
     orders._record_boss_order_no_start(mem, {'12-B1': 'general_en_route'})
 
@@ -609,9 +607,8 @@ def test_boss_no_start_marks_a_relaunch_after_an_unmeasured_entry():
 
 def test_boss_no_start_marks_a_relaunch_after_a_boss_order_start():
     mem = memory()
-    mem['_records'].append({
-        'decision': 'order_start', 'chapter': 12, 'target': 'ボス',
-    })
+    orders.note_boss_no_start_order(mem, 'ボス')
+    mem['_records'] = []          # the next observation has a fresh output buffer
 
     orders._record_boss_order_no_start(mem, {'12-B1': 'source_spare_missing'})
 
@@ -624,42 +621,62 @@ def test_boss_no_start_marks_a_relaunch_after_a_boss_order_start():
 def test_boss_no_start_reemits_when_only_the_relaunch_stage_changes():
     mem = memory()
     orders._record_boss_order_no_start(mem, {'12-B1': 'general_en_route'})
-    before = [r for r in mem['_records'] if r['decision'] == 'boss_order_no_start']
-    assert len(before) == 1
+    first = [r for r in mem['_records'] if r['decision'] == 'boss_order_no_start']
+    assert len(first) == 1
+    first_signature = mem['boss_order_no_start_seen']['signature']
 
     mem['tick'] += 1
-    mem['_records'].append({
-        'decision': 'boss_battle_seed_closed', 'chapter': 12,
-        'observed_metric': {'precombat': True},
-    })
+    orders.note_boss_no_start_entry(mem, unmeasured=True)
+    mem['_records'] = []          # the next observation has a fresh output buffer
     orders._record_boss_order_no_start(mem, {'12-B1': 'general_en_route'})
 
     rows = [r for r in mem['_records'] if r['decision'] == 'boss_order_no_start']
-    assert len(rows) == 2
-    assert rows[0]['observed_metric']['start_stage'] == 'initial'
-    assert rows[1]['observed_metric']['start_stage'] == 'post_entry_unmeasured'
+    assert len(rows) == 1
+    assert first[0]['observed_metric']['start_stage'] == 'initial'
+    assert rows[0]['observed_metric']['start_stage'] == 'post_entry_unmeasured'
+    assert mem['boss_order_no_start_seen']['signature'] != first_signature
 
-def test_an_overdue_record_after_an_unmeasured_entry_does_not_hide_the_close():
+
+def test_an_order_update_after_an_unmeasured_entry_does_not_hide_the_close():
     mem = memory()
-    mem['_records'].extend([
-        {'decision': 'boss_battle_seed_closed', 'chapter': 12,
-         'observed_metric': {'precombat': True}},
-        {'decision': 'boss_sortie_overdue', 'chapter': 12},
-    ])
+    orders.note_boss_no_start_entry(mem, unmeasured=True)
+
+    orders.note_boss_no_start_order(mem, 'ボス')
+
+    assert orders._boss_no_start_stage(mem) == 'post_entry_unmeasured'
+
+
+def test_a_hotloaded_unmeasured_entry_close_is_inferred_from_the_sortie():
+    mem = memory()
+    _world(mem)['sorties']['12-B1'] = {
+        'general': 'パプリカ', 'target': 'ボス', 'status': 'overdue',
+        'entry_closed_tick': 900, 'entry_closed_fight': False,
+    }
 
     orders._record_boss_order_no_start(mem, {'12-B1': 'general_en_route'})
 
     rows = [r for r in mem['_records'] if r['decision'] == 'boss_order_no_start']
     assert rows[-1]['observed_metric']['start_stage'] == 'post_entry_unmeasured'
 
-def test_a_legacy_measured_entry_close_is_not_misread_as_unmeasured():
+
+def test_a_hotloaded_order_update_does_not_hide_an_unmeasured_sortie_close():
     mem = memory()
-    mem['_records'].extend([
-        {'decision': 'boss_battle_seeded', 'chapter': 12, 'ally': 'パプリカ'},
-        {'decision': 'battle_result', 'chapter': 12, 'ally': 'パプリカ'},
-        {'decision': 'boss_battle_seed_closed', 'chapter': 12, 'ally': 'パプリカ',
-         'observed_metric': {'precombat': True}},
-    ])
+    _world(mem)['sorties']['12-B1'] = {
+        'general': 'パプリカ', 'target': 'ボス', 'status': 'overdue',
+        'entry_closed_tick': 900, 'entry_closed_fight': False,
+    }
+
+    orders.note_boss_no_start_order(mem, 'ボス')
+
+    assert orders._boss_no_start_stage(mem) == 'post_entry_unmeasured'
+
+
+def test_a_hotloaded_measured_entry_close_is_not_misread_as_unmeasured():
+    mem = memory()
+    _world(mem)['sorties']['12-B1'] = {
+        'general': 'パプリカ', 'target': 'ボス', 'status': 'overdue',
+        'entry_closed_tick': 900,
+    }
 
     orders._record_boss_order_no_start(mem, {'12-B1': 'general_en_route'})
 

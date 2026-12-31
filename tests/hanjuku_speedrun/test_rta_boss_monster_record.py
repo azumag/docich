@@ -35,6 +35,11 @@ def rows(mem):
             for r in mem['_records'] if r['decision'] in ('battle_start', 'battle_result')]
 
 
+def test_the_entry_seed_marks_the_persistent_boss_no_start_stage():
+    mem = seeded()
+    assert mem['boss_no_start_stage'] == 'post_entry'
+
+
 def test_one_start_and_the_last_hp_at_the_end():
     mem = seeded()
     see(mem, 'ボイルド', 793)
@@ -100,6 +105,7 @@ def test_a_measured_boss_fight_closed_on_the_map_marks_the_entry_for_fast_relaun
     assert _sorties(mem)['12-B1']['entry_closed_tick'] == 1234
     closed = [r for r in mem['_records'] if r['decision'] == 'boss_battle_seed_closed']
     assert closed[-1]['observed_metric']['fight_closed'] is True
+    assert mem['boss_no_start_stage'] == 'post_entry'
 
 
 def test_a_precombat_seed_closed_on_the_map_does_not_mark_the_entry():
@@ -110,6 +116,7 @@ def test_a_precombat_seed_closed_on_the_map_does_not_mark_the_entry():
     assert 'entry_closed_tick' not in _sorties(mem)['12-B1']
     closed = [r for r in mem['_records'] if r['decision'] == 'boss_battle_seed_closed']
     assert closed[-1]['observed_metric']['fight_closed'] is False
+    assert mem['boss_no_start_stage'] == 'post_entry_unmeasured'
 
 
 def test_a_live_boss_menu_resets_nonconsecutive_map_evidence():
