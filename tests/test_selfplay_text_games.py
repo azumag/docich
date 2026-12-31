@@ -119,6 +119,26 @@ def test_twenty48_heuristic_accepts_any_corner_orientation():
     assert twenty48.heuristic(rotated) == pytest.approx(twenty48.heuristic(ordered))
 
 
+def test_twenty48_heuristic_cache_reuses_exact_board_key():
+    board = [
+        [2, 0, 4, 8],
+        [0, 16, 0, 32],
+        [64, 0, 128, 0],
+        [256, 512, 1024, 2],
+    ]
+    twenty48._HEURISTIC_CACHE.clear()
+    try:
+        first = twenty48.heuristic(board)
+        entries_after_first = len(twenty48._HEURISTIC_CACHE)
+        # A fresh list with the same 16 values is the same pure heuristic input.
+        # Exact reuse must not append another entry for that board identity.
+        identical = [list(row) for row in board]
+        assert twenty48.heuristic(identical) == first
+        assert len(twenty48._HEURISTIC_CACHE) == entries_after_first
+    finally:
+        twenty48._HEURISTIC_CACHE.clear()
+
+
 def test_sokoban_curated_levels_are_solvable_and_broadcast_sized():
     lengths = []
     for lines in sokoban.LEVELS:

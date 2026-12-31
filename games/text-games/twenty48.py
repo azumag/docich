@@ -123,9 +123,23 @@ SNAKE_ORIENTATION_WEIGHTS = tuple(
     for orientation in SNAKE_ORIENTATIONS
 )
 
+# Exact-board memoization for the pure heuristic.  The expectimax walk below
+# enumerates every empty-cell spawn for every legal reply.  Different move and
+# spawn branches repeatedly converge to the same small 4x4 board even though
+# the lists themselves are freshly allocated; one measured seed-0 game asked
+# for 152,987 evaluations but only 66,784 distinct boards.  The cache is not
+# part of the game state and cannot affect choices because the heuristic is a
+# pure function of the 16 cell values.  A hard cap keeps a pathological long
+# process from growing memory without changing any value.
+MAX_HEURISTIC_ENTRIES = 100_000
+_HEURISTIC_CACHE: dict[tuple[int, ...], float] = {}
+
 
 def heuristic(board: list[list[int]]) -> float:
     cells = tuple(value for row in board for value in row)
+    cached = _HEURISTIC_CACHE.get(cells)
+    if cached is not None:
+        return cached
     # Tiles are always powers of two because they enter as 2/4 and only double
     # through merges.  ``bit_length() - 1`` is therefore the exact integer
     # log2(tile), but avoids a floating-point library call in this hot loop.
@@ -147,7 +161,14 @@ def heuristic(board: list[list[int]]) -> float:
     # overwhelmed the merge-order structure and left boards like 256/128/32
     # stacked beneath a cornered 1024.  Log-scaled snake weights instead price
     # each tile by its merge generation and by where it sits in the chain.
-    return cells.count(0) * 3.0 + smoothness * 0.5 + snake * SNAKE_WEIGHT_SCALE
+    value = cells.count(0) * 3.0 + smoothness * 0.5 + snake * SNAKE_WEIGHT_SCALE
+    if len(_HEURISTIC_CACHE) >= MAX_HEURISTIC_ENTRIES:
+        # Correctness never depends on cached entries.  Dropping the whole
+        # table is simpler and safer than an eviction policy whose ordering
+        # bugs could hide performance regressions in a self-contained game.
+        _HEURISTIC_CACHE.clear()
+    _HEURISTIC_CACHE[cells] = value
+    return value
 
 
 def _chance_value(board: list[list[int]], depth: int) -> float:
