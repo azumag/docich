@@ -123,6 +123,42 @@ def read_score(path: Path) -> tuple[int, int, int]:
     return score, caught, money
 
 
+def battle_active(output_tail: bytes | bytearray) -> bool:
+    """Whether the most recent terminal frame still contains fight controls."""
+    return b"1: Attack" in output_tail or b"2: Run" in output_tail
+
+
+def drain_output(
+    read_fd: int,
+    seconds: float,
+    proc: subprocess.Popen | None = None,
+    output_tail: bytearray | None = None,
+) -> None:
+    """Forward child output for a bounded period while waiting for input effects."""
+    end = time.monotonic() + max(0.0, seconds)
+    while time.monotonic() < end:
+        if proc is not None and proc.poll() is not None:
+            return
+        ready, _, _ = select.select([read_fd], [], [], 0.05)
+        if not ready:
+            continue
+        try:
+            data = os.read(read_fd, 4096)
+        except OSError:
+            return
+        if data:
+            sys.stdout.buffer.write(data)
+            sys.stdout.buffer.flush()
+            if output_tail is not None:
+                output_tail.extend(data)
+                # Pokete redraws the whole terminal frame on every state change.
+                # Keeping a little more than one frame is enough to tell whether
+                # the fight controls are still present without letting scrollback
+                # from an already-finished battle latch the driver in battle mode.
+                if len(output_tail) > 8192:
+                    del output_tail[:-8192]
+
+
 def record_score(scorelog: str, score: int) -> None:
     if not scorelog:
         return
@@ -189,30 +225,66 @@ def main() -> int:
     start = time.monotonic()
     next_key = start + max(0.0, args.startup_delay)
     key_index = 0
+    output_tail = bytearray()
+
+    def send_payload(payload: bytes) -> None:
+        if use_pty:
+            os.write(master, payload)
+        else:
+            proc.stdin.write(payload)
+            proc.stdin.flush()
+
     try:
         while time.monotonic() - start < args.scene_seconds and proc.poll() is None:
-            ready, _, _ = select.select([read_fd], [], [], 0.05)
-            if ready:
-                try:
-                    data = os.read(read_fd, 4096)
-                except OSError:
-                    break
-                if data:
-                    sys.stdout.buffer.write(data)
-                    sys.stdout.buffer.flush()
+            drain_output(read_fd, 0.05, output_tail=output_tail)
             if time.monotonic() >= next_key and proc.poll() is None:
-                key = KEYS[key_index % len(KEYS)]
-                key_index += 1
+                if battle_active(output_tail):
+                    # Movement keys are dead inputs during a fight and, worse,
+                    # they overwrite the single pending-input slot that could
+                    # have held quick attack/accept.  Once the fight frame is
+                    # visible, send only accept presses; this both chooses
+                    # Stone crush quickly and advances victory text reliably.
+                    key = "y"
+                else:
+                    key = KEYS[key_index % len(KEYS)]
+                    key_index += 1
                 payload = KEY_BYTES.get(key, key.encode("ascii"))
                 try:
-                    if use_pty:
-                        os.write(master, payload)
-                    else:
-                        proc.stdin.write(payload)
-                        proc.stdin.flush()
+                    send_payload(payload)
                 except OSError:
                     break
                 next_key += max(0.02, args.key_interval)
+        # Upstream autosaves only once every five minutes, while this driver
+        # owns a much shorter broadcast scene.  Ask for the normal exit path
+        # instead: `2` is Pokete's exit hotkey in the overworld and the
+        # following accepts answer the confirmation prompt, whose handler saves
+        # before exiting.  Several accepts are needed because Pokete's input
+        # slot holds only one key: an accept sent while the fight engine is
+        # still animating victory text can be overwritten before it is consumed.
+        # In a still-active battle the same `2` is a run attempt, so repeat the
+        # sequence; once the battle or its end text has finished, a later
+        # sequence reaches the overworld exit path.
+        # This is intentionally not the debug-console save command: it uses
+        # only documented player-facing controls and cannot write a corrupt or
+        # battle-inconsistent state.  If the scene ended mid-battle and the
+        # run/exit sequence cannot complete in the small grace window, the
+        # existing terminate fallback below still bounds the corner.
+        for _attempt in range(3):
+            if proc.poll() is not None:
+                break
+            try:
+                send_payload(b"2")
+            except OSError:
+                break
+            drain_output(read_fd, 1.0, output_tail=output_tail)
+            for _accept in range(4):
+                try:
+                    send_payload(b"y")
+                except OSError:
+                    break
+                drain_output(read_fd, 0.5, proc, output_tail)
+                if proc.poll() is not None:
+                    break
     finally:
         if master is not None:
             try:
@@ -225,9 +297,10 @@ def main() -> int:
                     stream.close()
             except OSError:
                 pass
-        # docich#7612: EOF/HUP で子プロセスが終了処理（セーブ書き込み等）を
-        # 終える猶予を与えてから terminate する。即 terminate だとキー処理中に
-        # 落とされ、最後の入力分のセーブが欠ける競合があった。
+        # docich#7612: EOF/HUP で子プロセスへ入力側の終了を知らせ、正常終了
+        # 済みなら後処理を終える猶予を与えてから terminate する。上記の通常
+        # 終了シーケンスが途中の戦闘に阻まれた場合でも、この時間上限で corner
+        # 全体の終了は保証される。
         eof_grace = time.monotonic() + 2.0
         while proc.poll() is None and time.monotonic() < eof_grace:
             time.sleep(0.05)
