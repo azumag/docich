@@ -14,6 +14,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "games" / "text-games"))
 import connect4  # noqa: E402
+import twenty48  # noqa: E402
 from minesweeper import (  # noqa: E402
     MINES,
     SIZE,
@@ -26,6 +27,48 @@ from minesweeper import (  # noqa: E402
 GAMES = ("twenty48", "minesweeper", "sokoban", "connect4")
 SCRIPTS = {}
 WRAPPER = ROOT / "games" / "cli-wrappers" / "selfplay_docich.sh"
+
+
+def test_twenty48_snake_orientations_cover_every_corner():
+    assert len(twenty48.SNAKE_ORIENTATIONS) == 8
+    ranks = {
+        rank
+        for orientation in twenty48.SNAKE_ORIENTATIONS
+        for row in orientation
+        for rank in row
+    }
+    assert sorted(ranks) == list(range(16))
+    assert all(
+        any(orientation[row][col] == 15 for orientation in twenty48.SNAKE_ORIENTATIONS)
+        for row, col in ((0, 0), (0, 3), (3, 0), (3, 3))
+    )
+
+
+def test_twenty48_heuristic_prefers_snake_merge_order():
+    ordered = [
+        [1024, 512, 256, 128],
+        [8, 16, 32, 64],
+        [4, 2, 0, 0],
+        [0, 0, 0, 0],
+    ]
+    disordered = [
+        [64, 128, 256, 512],
+        [8, 16, 32, 1024],
+        [4, 2, 0, 0],
+        [0, 0, 0, 0],
+    ]
+    assert twenty48.heuristic(ordered) > twenty48.heuristic(disordered) + 100
+
+
+def test_twenty48_heuristic_accepts_any_corner_orientation():
+    ordered = [
+        [1024, 512, 256, 128],
+        [8, 16, 32, 64],
+        [4, 2, 0, 0],
+        [0, 0, 0, 0],
+    ]
+    rotated = [list(reversed(row)) for row in reversed(ordered)]
+    assert twenty48.heuristic(rotated) == pytest.approx(twenty48.heuristic(ordered))
 
 
 def test_minesweeper_subset_inference_reveals_zero_difference_extra_cell():
