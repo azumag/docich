@@ -132,7 +132,7 @@ run_case
     assert "--budget" not in args
     assert legacy_log.read_text(encoding="utf-8").count("legacy") == 3
     assert set((tmp_path / "legacy.validator").read_text(encoding="utf-8").splitlines()) == {
-        "_comment_is_valid_generation_candidate"}
+        "_comment_is_valid_generation_candidate_detailed"}
 
 
 def test_radio_helper_direct_success_fallback_and_switch(tmp_path: Path) -> None:
@@ -436,7 +436,7 @@ def test_target_call_sites_use_direct_http_bridge() -> None:
     assert "docich-direct-generate" not in rollback
 
 
-def test_comment_direct_uses_detailed_validator_and_legacy_uses_bool_wrapper(tmp_path: Path) -> None:
+def test_comment_direct_and_legacy_both_use_detailed_validator(tmp_path: Path) -> None:
     fake = _write_fake_direct(tmp_path)
     prompt = tmp_path / "prompt.txt"
     prompt.write_text("prompt", encoding="utf-8")
@@ -469,7 +469,7 @@ run_case
     _assert_ok(result)
     assert result.stdout.splitlines() == ["0:direct-text", "0:legacy-text"]
     assert legacy_validator_log.read_text(encoding="utf-8").splitlines() == [
-        "_comment_is_valid_generation_candidate"]
+        "_comment_is_valid_generation_candidate_detailed"]
 
 
 def test_comment_generation_candidate_exit_codes_and_bool_wrapper(tmp_path: Path) -> None:
