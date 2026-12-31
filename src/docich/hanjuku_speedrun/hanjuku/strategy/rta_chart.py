@@ -1386,7 +1386,13 @@ def _arrival_probe(mem, owned):
     from docich.hanjuku_speedrun.hanjuku.os_layer.world import _sorties
     from docich.hanjuku_speedrun.hanjuku.strategy import routes
     asked, now = mem.get('arrival_probe_tick') or {}, int(mem.get('tick') or 0)
-    for sortie in _sorties(mem).values():
+    # A march whose record aged out still ended somewhere: the castle it was
+    # sent to is ours and its list is older than the departure (g2025 chapter 5
+    # 2027-01-01 00:14-00:30: ヘパイストス and アルファルファ in バスカビル, next
+    # to the boss, while no army was left to send at him).
+    unread = [c for c in sorted(owned) if reads_stops(mem) and arrivals_unread(mem, c)]
+    unread.sort(key=lambda c: -arrivals_unread(mem, c))
+    for sortie in (*_sorties(mem).values(), *({'target': c, 'status': 'en_route'} for c in unread)):
         castle = sortie.get('target') if isinstance(sortie, dict) else None
         if castle is not None and castle not in owned and reads_stops(mem):
             castle = chart.march_blocker(mem.get('chapter'), sortie.get('source'), castle, owned)

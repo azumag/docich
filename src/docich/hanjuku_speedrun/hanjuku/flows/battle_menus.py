@@ -1537,8 +1537,15 @@ def _lethal_card_look_due(mem, cur, rescue):
     return _egg_lethal_card(mem, cur, _available_lethal_cards(mem, cur)[0]) is not None
 
 
+def _note_card_row(cur, labels):
+    """A selectable きりふだ row: this is not the defence of our castle."""
+    if 'きりふだ' in labels:
+        cur['card_row_offered'] = True
+
+
 def _survival_menu(screen, mem, cur):
     labels = {word for _, _, word in _options(screen)}
+    _note_card_row(cur, labels)
     rescue = _survival_state(mem, cur)
     rescue['pending_opens'] = 0
     rescue['menu_ticks'] += 1
@@ -6232,6 +6239,7 @@ def egg_battle_step(screen: Screen, mem):
     follow_next_defender(screen, mem)
     _labels = {word for _, _, word in _options(screen)}
     _battle_ctx = mem.get('battle') if isinstance(mem.get('battle'), dict) else {}
+    _note_card_row(_battle_ctx, _labels)
     if _confused_egg_battle_menu_rows(screen, screen.egg_rows):
         _record(mem, 'egg_battle_confused_attack',
                 observed_metric={'cursor_y': screen.menu_cursor,
