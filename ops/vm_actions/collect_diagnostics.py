@@ -14002,6 +14002,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2554-speedrun-confirm-hidden-name",
             "hanjuku-chart-v2555-speedrun-fell-before-leaving",
             "hanjuku-chart-v2556-speedrun-spent-kit-not-unused",
+            "hanjuku-chart-v2557-speedrun-picked-kit-stays",
             "hanjuku-chart-v2476-speedrun-align-keeps-visual-proof",
             "hanjuku-chart-v2477-speedrun-critical-tier-unify",
             "hanjuku-chart-v2478-speedrun-egg-empty-visibility",

@@ -2203,7 +2203,7 @@ def _garrison_rotation(mem, owned, busy, heading, taken=(), surplus_push=True):
 
 INTERIM_CARDS = ('イッテツーン', 'イッテツーン')
 
-def _strong_stock_kit(mem, stock, general=None):
+def _strong_stock_kit(mem, stock, general=None, taken=()):
     """docich#4895: spare strong cards for the interim opener, use order first.
 
     クースカン・ミックミーが潤沢にあるのに暫定攻撃注文が弱い再挑戦用開幕札
@@ -2213,6 +2213,7 @@ def _strong_stock_kit(mem, stock, general=None):
     ボス専用札は通常戦へ回さず、卵なし将軍限定の札は ``card_carry_allowed``
     を満たす場合だけ使う。未完了のボス注文が必要とする枚数は残し
     (``boss_kit``、g825)、携行ID合計は敵卵の閾値48未満を守る。
+    ``taken`` はこの出撃で既に取った札（``stock`` からは減っている）。必ず残し、空き枠だけを組む。
     """
     from docich.hanjuku_speedrun.hanjuku.strategy.boss_cards import reserved_cards
     from docich.hanjuku_speedrun.hanjuku.strategy.kit import CARRY_SLOTS
@@ -2223,19 +2224,21 @@ def _strong_stock_kit(mem, stock, general=None):
     spare = {name: stock[name] - int(need.get(name) or 0)
              for name in priority if type(stock.get(name)) is int}
     ids, limit = reference.ALL_CARD_IDS, reference.ENEMY_EGG_CARD_ID_SUM
-    cards, total = [], 0
+    taken = list(taken)
+    cards, total = list(taken), sum(ids.get(name, limit) for name in taken)
     for name in priority:
-        if (len(cards) < CARRY_SLOTS and spare.get(name, 0) > cards.count(name)
+        if (len(cards) < CARRY_SLOTS and name not in cards and spare.get(name, 0) > 0
                 and total + ids.get(name, limit) < limit):
             cards.append(name)
             total += ids[name]
     for name in reversed(priority):
-        while (len(cards) < CARRY_SLOTS and spare.get(name, 0) > cards.count(name)
+        while (len(cards) < CARRY_SLOTS
+               and spare.get(name, 0) > cards.count(name) - taken.count(name)
                and total + ids.get(name, limit) < limit):
             cards.append(name)
             total += ids[name]
     # The opener is replaced only when every weak copy becomes a strong card.
-    return cards if len(cards) >= len(INTERIM_CARDS) else None
+    return cards if taken or len(cards) >= len(INTERIM_CARDS) else None
 
 
 def _stock_cards(mem, wanted, *, general=None):

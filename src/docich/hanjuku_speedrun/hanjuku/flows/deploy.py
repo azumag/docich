@@ -1263,9 +1263,14 @@ def _hold_deploy(screen, mem, order, reason, *, card=None, carried=None, hold_va
     # sortie. Count the holds per step and cancel like the general-list path
     # does once the budget is spent, so the plan can move on.
     holds = _flow(mem).setdefault('deploy_holds', {})
-    count = int(holds.get(order['step']) or 0) + 1
-    holds[order['step']] = count
-    if not caller_bounded and count > DEPLOY_HOLD_LIMIT:
+    # The caller's own bounded wait is not an unclassified screen. g2025
+    # 2027-01-01 06:01:51: seven readings of a mismatched kit were counted here
+    # too, and the castle menu that shows for a moment after the approval
+    # cancelled the sortie as the eighth.
+    count = int(holds.get(order['step']) or 0) + (not caller_bounded)
+    if not caller_bounded:
+        holds[order['step']] = count
+    if count > DEPLOY_HOLD_LIMIT:
         holds.pop(order['step'], None)
         context.update(observed_metric={'hold_count': count, 'screen': screen.kind})
         _note_general_select_strike(mem, order)
