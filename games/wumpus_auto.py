@@ -7,6 +7,8 @@ prompts with a cautious room-graph explorer, and records one match score.
 from __future__ import annotations
 
 import argparse
+from collections import deque
+from itertools import combinations
 import json
 import os
 import pty
@@ -90,83 +92,265 @@ def read_until_prompt(master: int, timeout: float = 5.0) -> str:
 
 
 class Player:
+    """Cautious Wumpus player using exact static-hazard constraints.
+
+    Each warning is a disjunctive constraint: at least one neighbouring room
+    contains the corresponding hazard, and a repeated warning raises that lower
+    bound to two, while absence of the warning proves
+    every neighbour clear for that hazard.  With only twenty rooms and two
+    pits/bats, exhaustive pair enumeration is small and avoids the older
+    set-union approximation, which confused "possibly one of these rooms"
+    with "every one of these rooms".
+    """
+
     def __init__(self) -> None:
         self.room = 0
         self.visited = {0}
         self.arrows = 5
         self.turns = 0
         self.shots = 0
-        self.pit_risk: set[int] = set()
-        self.bat_risk: set[int] = set()
-        self.wumpus_risk: set[int] = set()
+        self.pit_positive: list[tuple[set[int], int]] = []
+        self.bat_positive: list[tuple[set[int], int]] = []
+        self.wumpus_positive: list[set[int]] = []
+        self.not_pit: set[int] = set()
+        self.not_bat: set[int] = set()
+        self.not_wumpus: set[int] = set()
+        self.known_bats: set[int] = set()
+        self.wumpus_woke = False
         self.pending_path: list[int] = []
         self.pending_move = 0
 
+    @staticmethod
+    def _pair_candidates(
+        positive: list[tuple[set[int], int]],
+        negative: set[int],
+        excluded: set[int],
+        required: set[int] | None = None,
+    ) -> list[tuple[int, int]]:
+        """Exact two-object placements satisfying the minimum-count constraints."""
+        required = required or set()
+        if len(required) > 2:
+            return []
+        out = []
+        for pair in combinations(range(20), 2):
+            pairset = set(pair)
+            if not required <= pairset:
+                continue
+            if pairset & negative or pairset & excluded:
+                continue
+            if all(len(pairset & constraint) >= count for constraint, count in positive):
+                out.append(pair)
+        return out
+
+    @staticmethod
+    def _pair_probabilities(pairs: list[tuple[int, int]]) -> dict[int, float]:
+        if not pairs:
+            return {}
+        counts = {room: 0 for room in range(20)}
+        for first, second in pairs:
+            counts[first] += 1
+            counts[second] += 1
+        return {room: count / len(pairs) for room, count in counts.items()}
+
+    def _wumpus_candidates(self, excluded: set[int]) -> set[int]:
+        candidates = set(range(20)) - self.not_wumpus - excluded
+        for constraint in self.wumpus_positive:
+            candidates &= constraint
+        if candidates:
+            return candidates
+        # A transcript parse or wake-transition inconsistency must not make
+        # every room look safe.  Fall back to the broadest still-possible set.
+        return set(range(20)) - excluded
+
+    def infer(self) -> dict:
+        """Infer exact hazard candidates and marginal risks.
+
+        Pit and bat constraints are independent apart from the game's rule
+        that all occupants start in distinct rooms.  Certainties derived from
+        one hazard therefore exclude the others; iterating that fixed point a
+        few times captures the useful cases without enumerating joint worlds.
+        """
+        pit_excluded: set[int] = set()
+        bat_excluded: set[int] = set()
+        wumpus_excluded: set[int] = set()
+        pit_pairs: list[tuple[int, int]] = []
+        bat_pairs: list[tuple[int, int]] = []
+        wumpus_candidates: set[int] = set()
+        for _ in range(4):
+            pit_pairs = self._pair_candidates(
+                self.pit_positive,
+                self.not_pit,
+                pit_excluded | self.known_bats,
+            )
+            bat_pairs = self._pair_candidates(
+                self.bat_positive,
+                self.not_bat,
+                bat_excluded,
+                required=set(self.known_bats),
+            )
+            pit_certain = set.intersection(*(set(pair) for pair in pit_pairs)) if pit_pairs else set()
+            bat_certain = set.intersection(*(set(pair) for pair in bat_pairs)) if bat_pairs else set()
+            hazard_excluded = (
+                set() if self.wumpus_woke
+                else wumpus_excluded | pit_certain | bat_certain | self.known_bats
+            )
+            wumpus_candidates = self._wumpus_candidates(hazard_excluded)
+            wumpus_certain = set(wumpus_candidates) if len(wumpus_candidates) == 1 else set()
+            # Initial occupants are distinct, so an un-woken Wumpus excludes
+            # pit/bat placements.  Once awake it is explicitly not bothered by
+            # hazards and may share their rooms, so that exclusion is unsound.
+            movable_exclusion = set() if self.wumpus_woke else wumpus_certain
+            new_pit_excluded = bat_certain | movable_exclusion
+            new_bat_excluded = pit_certain | movable_exclusion
+            new_wumpus_excluded = pit_certain | bat_certain
+            if (new_pit_excluded == pit_excluded
+                    and new_bat_excluded == bat_excluded
+                    and new_wumpus_excluded == wumpus_excluded):
+                break
+            pit_excluded = new_pit_excluded
+            bat_excluded = new_bat_excluded
+            wumpus_excluded = new_wumpus_excluded
+        return {
+            "pit_pairs": pit_pairs,
+            "bat_pairs": bat_pairs,
+            "wumpus_candidates": wumpus_candidates,
+            "pit_probability": self._pair_probabilities(pit_pairs),
+            "bat_probability": self._pair_probabilities(bat_pairs),
+        }
+
     def observe(self, segment: str) -> None:
-        if "MISSED" in segment:
-            # The Wumpus may have moved after a missed shot.
-            self.wumpus_risk.clear()
+        woke = "MISSED" in segment or "BUMPED A WUMPUS" in segment
+        if woke:
+            # Pre-wake smell evidence constraints the old position, not the
+            # post-move one.  Keep only evidence generated after this segment.
+            self.wumpus_positive.clear()
+            self.not_wumpus.clear()
+            self.wumpus_woke = True
+        if "ZAP--SUPER BAT SNATCH" in segment and self.pending_move:
+            # The room deliberately entered immediately before the bat snatch
+            # is a permanent bat room.  The final room after relocation is
+            # necessarily non-bat because a bat there would have snatched again.
+            self.known_bats.add(self.pending_move - 1)
         match = re.search(r"YOU ARE IN ROOM (\d+)", segment)
         if match:
             self.room = int(match.group(1)) - 1
             self.visited.add(self.room)
-        neighbors = CAVE[self.room]
-        if "I FEEL A DRAFT" in segment:
-            self.pit_risk.update(neighbors)
+        neighbors = set(CAVE[self.room])
+        self.not_pit.add(self.room)
+        self.not_bat.add(self.room)
+        self.not_wumpus.add(self.room)
+        pit_count = min(2, segment.count("I FEEL A DRAFT"))
+        if pit_count:
+            self.pit_positive.append((neighbors, pit_count))
         else:
-            self.pit_risk.difference_update(neighbors)
-        if "BATS NEARBY!" in segment:
-            self.bat_risk.update(neighbors)
+            self.not_pit.update(neighbors)
+        bat_count = min(2, segment.count("BATS NEARBY!"))
+        if bat_count:
+            self.bat_positive.append((neighbors, bat_count))
         else:
-            self.bat_risk.difference_update(neighbors)
+            self.not_bat.update(neighbors)
         if "I SMELL A WUMPUS!" in segment:
-            self.wumpus_risk.update(neighbors)
+            self.wumpus_positive.append(neighbors)
         else:
-            self.wumpus_risk.difference_update(neighbors)
-        for room in self.visited:
-            self.pit_risk.discard(room)
-            self.wumpus_risk.discard(room)
+            self.not_wumpus.update(neighbors)
 
-    def _safe(self, room: int) -> bool:
-        return room not in self.pit_risk and room not in self.wumpus_risk
+    def _best_arrow_path(self, targets: set[int]) -> tuple[int, list[int]]:
+        """Simple valid arrow path covering as many target rooms as possible.
 
-    def _next_step_to_frontier(self) -> int | None:
-        # BFS through known-safe visited rooms to the nearest unvisited neighbor.
-        from collections import deque
+        Paths avoid the player's room and repeated rooms.  That keeps the
+        deterministic arrow from hitting the player and also satisfies the
+        game's rejection of immediately crooked A-B-A trajectories.
+        """
+        best_cover = 0
+        best_path: list[int] = []
 
+        def visit(room: int, path: list[int], seen: set[int]) -> None:
+            nonlocal best_cover, best_path
+            cover = len(set(path) & targets)
+            if cover > best_cover or (cover == best_cover and len(path) < len(best_path)):
+                best_cover = cover
+                best_path = list(path)
+            if len(path) >= 5:
+                return
+            for nxt in CAVE[room]:
+                if nxt == self.room or nxt in seen:
+                    continue
+                visit(nxt, path + [nxt], seen | {nxt})
+
+        visit(self.room, [], set())
+        return best_cover, best_path
+
+    def _travel_safe(self, room: int, info: dict) -> bool:
+        return (
+            room in self.visited
+            and info["pit_probability"].get(room, 1.0) == 0.0
+            and (room not in info["wumpus_candidates"])
+            and info["bat_probability"].get(room, 1.0) == 0.0
+        )
+
+    def _frontier_paths(self, info: dict) -> dict[int, list[int]]:
+        """Shortest paths through proven-safe visited rooms to frontier rooms."""
         queue = deque([(self.room, [self.room])])
         seen = {self.room}
+        frontier: dict[int, list[int]] = {}
         while queue:
             room, path = queue.popleft()
             for nxt in CAVE[room]:
                 if nxt not in self.visited:
-                    if self._safe(nxt):
-                        return path[1] if len(path) > 1 else nxt
-                elif nxt not in seen and self._safe(nxt):
+                    if nxt not in frontier:
+                        frontier[nxt] = path + [nxt]
+                elif nxt not in seen and self._travel_safe(nxt, info):
                     seen.add(nxt)
                     queue.append((nxt, path + [nxt]))
-        return None
+        return frontier
+
+    def _frontier_choice(self, info: dict) -> int | None:
+        frontier = self._frontier_paths(info)
+        if not frontier:
+            return None
+        wumpus_candidates = info["wumpus_candidates"]
+        wumpus_probability = {
+            room: (1.0 / len(wumpus_candidates) if room in wumpus_candidates else 0.0)
+            for room in range(20)
+        } if wumpus_candidates else {room: 1.0 for room in range(20)}
+
+        def key(room: int):
+            pit = info["pit_probability"].get(room, 1.0)
+            bat = info["bat_probability"].get(room, 1.0)
+            wumpus = wumpus_probability[room]
+            path_len = len(frontier[room])
+            # Pits are certainly fatal and the Wumpus is fatal half the time
+            # when bumped (stay, or move back into the player).  Bats are not
+            # directly fatal but discard positional control, so prefer exact
+            # pit/Wumpus safety first and then low bat risk.
+            safe = pit == 0.0 and wumpus == 0.0
+            if safe:
+                return (0, bat, path_len, room)
+            expected_death = pit + 0.5 * wumpus + 0.25 * bat
+            return (1, expected_death, path_len, room)
+
+        target = min(frontier, key=key)
+        path = frontier[target]
+        return path[1] if len(path) > 1 else target
 
     def choose(self) -> tuple[str, object]:
-        neighbors = CAVE[self.room]
-        candidates = [n for n in neighbors if self._safe(n)]
-        unvisited = [n for n in candidates if n not in self.visited]
-        # Shoot when the smell narrows the Wumpus to one adjacent room.
-        wumpus_here = [n for n in neighbors if n in self.wumpus_risk]
-        if self.arrows > 0 and len(wumpus_here) == 1:
-            return ("S", [wumpus_here[0]])
-        if unvisited:
-            # Prefer rooms that are not known bat rooms.
-            unvisited.sort(key=lambda n: (n in self.bat_risk, n))
-            return ("M", unvisited[0])
-        step = self._next_step_to_frontier()
+        info = self.infer()
+        wumpus_candidates = info["wumpus_candidates"]
+        if self.arrows > 0 and wumpus_candidates:
+            cover, path = self._best_arrow_path(wumpus_candidates)
+            # Covering every candidate is a guaranteed win.  With only three
+            # or four candidates, a deterministic path through two of them is
+            # also preferable to stepping into a possible Wumpus room: a miss
+            # wakes the Wumpus, but a bumped Wumpus is immediately lethal half
+            # the time.  Fixed-seed ESR-binary evaluation retained more wins
+            # with this bounded probe than with certainty-only shooting.
+            if cover == len(wumpus_candidates) or (len(wumpus_candidates) <= 4 and cover >= 2):
+                return ("S", path)
+        step = self._frontier_choice(info)
         if step is not None:
             return ("M", step)
-        if candidates:
-            candidates.sort(key=lambda n: (n in self.bat_risk, n))
-            return ("M", candidates[0])
-        if self.arrows > 0 and neighbors:
-            return ("S", [neighbors[0]])
+        neighbors = list(CAVE[self.room])
+        neighbors.sort()
         return ("M", neighbors[0])
 
 
@@ -215,7 +399,11 @@ def run_match(args) -> int:
                 player.observe(segment)
                 player.turns += 1
                 if player.turns > args.max_turns:
-                    response = "Q"
+                    # The real binary accepts only S/M here, so "Q" loops
+                    # forever.  Stop driving it and let the cleanup terminate
+                    # the child instead of hanging the broadcast command.
+                    result = "END"
+                    break
                 else:
                     kind, value = player.choose()
                     if kind == "S":
