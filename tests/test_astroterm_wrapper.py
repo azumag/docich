@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import time
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -59,6 +60,44 @@ def test_astroterm_wrapper_cycles_scenes_and_records_scorelog(tmp_path):
     rows = [json.loads(line) for line in scorelog.read_text(encoding="utf-8").splitlines()]
     assert len(rows) == 4
     assert all(row["game"] == "astroterm" and row["score"] == 0 for row in rows)
+
+
+def test_astroterm_interruption_keeps_completed_scene_rotation(tmp_path):
+    calls = tmp_path / "calls"
+    fake = tmp_path / "astroterm"
+    fake.write_text(
+        "#!/bin/sh\n"
+        f"printf '%s\\n' \"$*\" >> {str(calls)!r}\n"
+        "sleep 5\n",
+        encoding="utf-8",
+    )
+    fake.chmod(0o700)
+    env = os.environ.copy()
+    state_dir = tmp_path / "state"
+    state_dir.mkdir()
+    (state_dir / "astroterm_location_rotation").write_text("not-a-number\n", encoding="utf-8")
+    env.update({
+        "ASTROTERM_BIN": str(fake),
+        "ASTROTERM_SCENE_SECONDS": "1",
+        "ASTROTERM_MAX_MATCHES": "3",
+        "ASTROTERM_SCORELOG": str(tmp_path / "scores.jsonl"),
+        "DOCICH_STATE_DIR": str(state_dir),
+    })
+    proc = subprocess.Popen(["/bin/sh", str(WRAPPER)], env=env)
+    deadline = time.monotonic() + 8
+    while time.monotonic() < deadline:
+        if calls.exists() and len(calls.read_text(encoding="utf-8").splitlines()) >= 2:
+            break
+        time.sleep(0.05)
+    else:
+        proc.kill()
+        proc.wait(timeout=5)
+        raise AssertionError("wrapper did not reach the second scene")
+    proc.terminate()
+    proc.wait(timeout=8)
+    # The first scene completed before the interruption.  Saving only after
+    # the outer loop exits would erase that progress and repeat the same sky.
+    assert (state_dir / "astroterm_location_rotation").read_text(encoding="utf-8") == "1\n"
 
 
 def test_astroterm_wrapper_rejects_invalid_scene_seconds(tmp_path):

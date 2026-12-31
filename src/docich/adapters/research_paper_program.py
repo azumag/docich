@@ -10,6 +10,7 @@ environment, and every missing input fails the switch closed.
 """
 from __future__ import annotations
 
+import math
 import os
 from time import monotonic, sleep, time
 
@@ -70,7 +71,7 @@ DISCOVERY_RETRY_DELAY_S = 6.0
 
 def _draft_timeout(elapsed_s: float) -> float | None:
     """Draft seconds left inside the preflight cutoff, or None if too late."""
-    if type(elapsed_s) not in (int, float) or elapsed_s < 0:
+    if type(elapsed_s) not in (int, float) or not math.isfinite(elapsed_s) or elapsed_s < 0:
         return None
     remaining = PREFLIGHT_DRAFT_CUTOFF_S - float(elapsed_s)
     if remaining < DRAFT_MIN_TIMEOUT_S:

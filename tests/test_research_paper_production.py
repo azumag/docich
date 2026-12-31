@@ -353,6 +353,8 @@ def test_draft_budget_reuses_fast_discovery_time_inside_preflight_budget():
     assert program._draft_timeout(40.0) == 70.0
     assert program._draft_timeout(pre_draft_worst_case) == 50.0
     assert program._draft_timeout(66.0) is None
+    assert program._draft_timeout(float("nan")) is None
+    assert program._draft_timeout(float("inf")) is None
     assert pre_draft_worst_case + program._draft_timeout(pre_draft_worst_case) == 110.0
     assert program.PREFLIGHT_DRAFT_CUTOFF_S + 10.0 == PREFLIGHT_TIMEOUT_S
 

@@ -245,6 +245,8 @@ def _generated_from_data(data) -> dict[str, object]:
     targets = _text_list(
         data["applicationTargets"], limit=MAX_APPLICATION_TARGETS, maximum=160
     )
+    if any(contains_http_url(target) for target in targets):
+        raise ValueError("invalid_output")
     result["applicationTargets"] = targets
     return result
 

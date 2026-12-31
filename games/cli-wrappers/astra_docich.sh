@@ -35,6 +35,16 @@ cleanup() {
 }
 trap 'cleanup; exit 143' HUP INT TERM
 
+save_rotation() {
+  next_index="$1"
+  rotation_tmp="$ROTATION_FILE.$$"
+  if printf '%s\n' "$next_index" >"$rotation_tmp" 2>/dev/null; then
+    mv -f "$rotation_tmp" "$ROTATION_FILE" 2>/dev/null || rm -f "$rotation_tmp" 2>/dev/null
+  else
+    rm -f "$rotation_tmp" 2>/dev/null || true
+  fi
+}
+
 record_scene() {
   mkdir -p "$(dirname "$SCORELOG")" "$STATE_DIR" 2>/dev/null || true
   printf '{"ts":%s,"game":"astra","score":0,"source":"wrapper"}\n' "$(date +%s)" >>"$SCORELOG" 2>/dev/null || true
@@ -77,8 +87,13 @@ while [ "$matches" -lt "$MAX_MATCHES" ]; do
   _docich_wrapper_stop_tree "$game_pid"
   game_pid=0
   record_scene
-  docich_wrapper_boundary_pause 0
   matches=$((matches + 1))
+  # A scene is complete here even when the broad corner is interrupted before
+  # the outer loop reaches its normal exit.  Persist the tour position at this
+  # boundary; otherwise every terminated firing restarts from the same city or
+  # sky location even though it already consumed broadcast time.
+  save_rotation $(( (start_index + matches) % 6 ))
+  docich_wrapper_boundary_pause 0
   [ "$matches" -lt "$MAX_MATCHES" ] || break
   docich_wrapper_clear_boundary
   sleep 1 &
@@ -87,12 +102,6 @@ while [ "$matches" -lt "$MAX_MATCHES" ]; do
   sleep_pid=0
 done
 
-next_index=$(( (start_index + matches) % 6 ))
-rotation_tmp="$ROTATION_FILE.$$"
-if printf '%s\n' "$next_index" >"$rotation_tmp" 2>/dev/null; then
-  mv -f "$rotation_tmp" "$ROTATION_FILE" 2>/dev/null || rm -f "$rotation_tmp" 2>/dev/null
-else
-  rm -f "$rotation_tmp" 2>/dev/null || true
-fi
+save_rotation $(( (start_index + matches) % 6 ))
 trap - HUP INT TERM
 exit 0
