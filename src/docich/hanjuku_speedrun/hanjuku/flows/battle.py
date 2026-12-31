@@ -107,6 +107,11 @@ def observe_entry_return(screen, mem):
             side=entry.get('side'), general=entry.get('general'), screen=screen.kind,
             resulting_event='unclassified_entry_closed',
             reason='戦闘未開始のまま管理画面へ戻ったため古い城情報を解除')
+    _close_unfought_entry(mem, entry)
+
+
+def _close_unfought_entry(mem, entry):
+    """Drop an announced entry whose fight never opened."""
     if entry.get('side') == 'defense' and entry.get('castle') and not entry.get('fought'):
         # Announced, never fought: nobody stood there. The next enemy flag on
         # that castle is the second evidence of its loss, not a first misread.
@@ -115,6 +120,25 @@ def observe_entry_return(screen, mem):
     _plan_region(mem)['attack'] = None
     mem.pop('battle_seen', None)
     mem.pop('opening_menu_b_sent', None)
+
+
+def _close_defense_before_encounter(mem, general):
+    """A fight on the road is not the defence announced before it.
+
+    g2025 2027-01-01 01:26:05: セレーネ, left empty, was announced as attacked
+    and taken without a fight. Only the destination picker and the Y view
+    followed, neither of which ends an entry, and 18 s later マンゴスチン met an
+    enemy on the road. His fight was booked as the defence of セレーネ: it
+    searched four rows for おくのて and could not have retreated.
+    """
+    entry = _plan_region(mem).get('attack')
+    if not isinstance(entry, dict) or entry.get('side') != 'defense' or mem.get('battle'):
+        return
+    _record(mem, 'defense_entry_replaced', castle=entry.get('castle'), side='defense', general=general,
+            observed_metric={'fought': bool(entry.get('fought'))},
+            resulting_event='field_encounter',
+            reason='防衛の戦闘が開かないまま道中の遭遇が告げられたため、その城の防衛戦として扱わず記録を閉じる')
+    _close_unfought_entry(mem, entry)
 
 
 def _compact_screen_text(screen):
@@ -5500,6 +5524,7 @@ def message_step(screen: Screen, mem):
         _record(mem, 'field_encounter_observed', general=general, castle=None,
                 observed_metric={'message': text, 'location': 'field'},
                 reason='実測の敵との遭遇告知を確認したため会話を進める')
+        _close_defense_before_encounter(mem, general)
         from docich.hanjuku_speedrun.hanjuku.flows.map import confirm_sortie_launch_from_field
         confirm_sortie_launch_from_field(mem, general=general,
                                          evidence='field_encounter_observed')
