@@ -16,6 +16,8 @@ ASTRA_MAIN="${ASTRA_MAIN:-$ROOT/games/astra/main.py}"
 PYTHON="${DOCICH_PYTHON:-python3}"
 MAX_MATCHES="${ASTRA_MAX_MATCHES:-${DOCICH_TARGET_MATCHES:-3}}"
 SCENE_SECONDS="${ASTRA_SCENE_SECONDS:-20}"
+STATE_DIR="${DOCICH_STATE_DIR:-$ROOT/run}"
+ROTATION_FILE="$STATE_DIR/astra_city_rotation"
 
 case "$MAX_MATCHES" in
   ''|*[!0-9]*|0*) echo "ASTRA_MAX_MATCHES must be a positive integer" >&2; exit 2 ;;
@@ -23,7 +25,7 @@ esac
 case "$SCENE_SECONDS" in
   ''|*[!0-9]*|0*) echo "ASTRA_SCENE_SECONDS must be a positive integer" >&2; exit 2 ;;
 esac
-mkdir -p "$(dirname "$SCORELOG")" 2>/dev/null || true
+mkdir -p "$(dirname "$SCORELOG")" "$STATE_DIR" 2>/dev/null || true
 
 game_pid=0
 sleep_pid=0
@@ -34,16 +36,33 @@ cleanup() {
 trap 'cleanup; exit 143' HUP INT TERM
 
 record_scene() {
-  mkdir -p "$(dirname "$SCORELOG")" 2>/dev/null || true
+  mkdir -p "$(dirname "$SCORELOG")" "$STATE_DIR" 2>/dev/null || true
   printf '{"ts":%s,"game":"astra","score":0,"source":"wrapper"}\n' "$(date +%s)" >>"$SCORELOG" 2>/dev/null || true
 }
 
+# A firing normally contains three scenes.  With only the original three seeds
+# every firing therefore repeated the same three procedurally generated cities.
+# Six seeds plus a persisted half-cycle offset give the next firing a different
+# city set while preserving the established first set for continuity.  The
+# counter is non-gameplay state: a corrupt or missing value simply restarts at
+# the first city rather than blocking the corner.
+start_index=0
+if [ -r "$ROTATION_FILE" ]; then
+  IFS= read -r saved_index <"$ROTATION_FILE" || saved_index=""
+  case "$saved_index" in
+    [0-5]) start_index="$saved_index" ;;
+  esac
+fi
+
 matches=0
 while [ "$matches" -lt "$MAX_MATCHES" ]; do
-  case $((matches % 3)) in
+  case $(( (start_index + matches) % 6 )) in
     0) SEED="5" ;;
     1) SEED="42" ;;
-    *) SEED="101" ;;
+    2) SEED="101" ;;
+    3) SEED="7" ;;
+    4) SEED="23" ;;
+    *) SEED="256" ;;
   esac
   # Preserve the tmux pane stdin explicitly (see _run_with_driver.sh).
   exec 9<&0
@@ -67,5 +86,13 @@ while [ "$matches" -lt "$MAX_MATCHES" ]; do
   wait "$sleep_pid" 2>/dev/null || true
   sleep_pid=0
 done
+
+next_index=$(( (start_index + matches) % 6 ))
+rotation_tmp="$ROTATION_FILE.$$"
+if printf '%s\n' "$next_index" >"$rotation_tmp" 2>/dev/null; then
+  mv -f "$rotation_tmp" "$ROTATION_FILE" 2>/dev/null || rm -f "$rotation_tmp" 2>/dev/null
+else
+  rm -f "$rotation_tmp" 2>/dev/null || true
+fi
 trap - HUP INT TERM
 exit 0
