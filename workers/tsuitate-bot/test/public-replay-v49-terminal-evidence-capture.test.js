@@ -198,7 +198,7 @@ const terminalEvidenceOptions = {
 };
 
 test("v49 final check response uses old capture evidence only on the last attempt", () => {
-  assert.equal(BRAIN_VERSION, "tsuitate-brain-v51");
+  assert.equal(BRAIN_VERSION, "tsuitate-brain-v52");
   const finalDecision = chooseMove(terminalEvidenceState, terminalEvidenceOptions);
   assert.equal(finalDecision.usi, "3i4h");
   const earlierDecision = chooseMove({ ...terminalEvidenceState, attemptBudget: 2 }, terminalEvidenceOptions);
