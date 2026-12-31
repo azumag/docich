@@ -232,6 +232,13 @@ def startable(order, request) -> str | None:
         # Chapter 9 walks the hero toward the front so recruits join there
         # (owner 2026-11-11); he still never attacks.
         return 'hero_not_dispatchable'
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    if rta_chart.kept(general) and not (
+            order.get('purpose') == 'move'
+            and (order.get('hero_escort_move') is True or order.get('hero_hub_follow') is True)):
+        # まねっこ・かぼちゃ・スロット holders never sortie; only the trusted
+        # hero-hub moves may name one, and external plans cannot carry those.
+        return 'special_egg_general_kept'
     marching = {item.get('general') for item in request.get('en_route') or () if isinstance(item, dict)}
     if general in marching:
         return 'general_marching'

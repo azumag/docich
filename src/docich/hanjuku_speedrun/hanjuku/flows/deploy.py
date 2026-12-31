@@ -3888,13 +3888,10 @@ def deploy_step(screen: Screen, mem, *, frame=None):
     # Owner 2026-12-25: generals with まねっこ・かぼちゃ・スロット eggs never
     # sortie. A stale plan or an override can still name one; hold it instead
     # of selecting him, but leave an already launched march to reconciliation.
-    if (rta_chart.kept(order.get('general'))
-            or rta_chart.kept(_sortie_general(order, mem))):
+    selected = _sortie_general(order, mem)
+    if rta_chart.kept_sortie_held(mem, order, selected, source=_source(order, mem)):
         status = (_plan_region(mem).get('orders') or {}).get(order['step'])
-        selected = _sortie_general(order, mem)
-        hub_transfer = (selected == order.get('general')
-                        and rta_chart.kept_hub_transfer(mem, order, source=_source(order, mem)))
-        if status not in ('launched', 'launched_unconfirmed') and not hub_transfer:
+        if status not in ('launched', 'launched_unconfirmed'):
             return _hold_guarded_sortie(mem, order, 'kept_egg_general_hold',
                 '特殊エッグの将軍は出撃させないため、この出撃指示を保留する',
                 {'general': order.get('general'), 'selected': selected})

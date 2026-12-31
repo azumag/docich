@@ -152,3 +152,54 @@ def test_a_stale_boss_order_naming_a_kept_general_is_held():
     assert p.deploy_step(screen, mem) == [p.pad('b'), p.pad('b')]
     assert not (_plan_region(mem).get('sortie_general') or {})
     assert mem['_records'][-1]['decision'] == 'kept_egg_general_hold'
+
+
+# g2025 ch4, 2026-12-31 22:15-22:30: an adjusted chart named エピィ for a king.
+# Deploy backed out of the castle menu nine times, and because the order still
+# read as startable nothing replaced it: no sortie left for twenty minutes.
+KING = '四季王城(北西)'
+NAMED = {'step': 'A:ed67654f:J6', 'local_step': 'J6', 'general': 'エピィ', 'source': 'ビクトリア',
+         'target': KING, 'cards': ['クースカン'], 'after': None}
+
+
+def king_memory():
+    from docich.hanjuku_speedrun import hanjuku_chart as chart
+    castles = list(chart.castles(4))
+    mem = {'chapter': 4, 'captured': castles, 'gold': 600, 'tick': 14000, '_records': [],
+           'season_sites': {s: {'state': 'open', 'chapter': 4} for s in chart.boss_sites(4)}}
+    world(mem)['garrison'] = {c: [] for c in castles}
+    world(mem)['garrison']['ビクトリア'] = [p.NAME, 'エピィ', 'ココット', 'ガルバンゾー']
+    mem['plan'] = {'chart_plan': {'request_id': 'ed67654ff24d13ac', 'source': 'llm:test',
+                                  'orders': [dict(NAMED)]},
+                   'orders': {NAMED['step']: 'pending'}}
+    return mem
+
+
+def test_an_order_deploy_would_refuse_is_not_startable():
+    mem = king_memory()
+    assert orders.order_start_blocker(NAMED, mem) == 'kept_egg_general'
+    assert not orders._ready(NAMED, mem)
+    other = {**NAMED, 'step': 'A:x:J1', 'general': 'ココット'}
+    assert orders.order_start_blocker(other, mem) != 'kept_egg_general'
+    mem['plan']['general_override'] = {'A:x:J1': 'エピィ'}
+    assert orders.order_start_blocker(other, mem) == 'kept_egg_general'
+    mem['plan']['orders'][NAMED['step']] = 'launched'       # already walking: reconciliation owns it
+    assert orders._ready_gate(NAMED, mem) != 'kept_egg_general'
+
+
+def test_a_stored_plan_that_names_one_no_longer_blocks_the_next_sortie():
+    mem = king_memory()
+    replan._off_chart(mem)
+    order = orders.next_order(mem)
+    assert order and order['target'].startswith('四季王城')
+    assert order['general'] not in KEPT
+
+
+def test_an_adjusted_chart_is_refused_before_it_is_adopted():
+    from docich.hanjuku_speedrun import hanjuku_chart_adjust as adjust
+    request = {'chapter': 4, 'garrison': {'ビクトリア': [p.NAME, 'エピィ', 'ココット']}}
+    assert adjust.startable(NAMED, request) == 'special_egg_general_kept'
+    assert adjust.startable({**NAMED, 'general': 'ココット'}, request) is None
+    hub = {**NAMED, 'purpose': 'move', 'target': 'アルカ'}
+    assert adjust.startable(hub, request) == 'special_egg_general_kept'
+    assert adjust.startable({**hub, 'hero_escort_move': True}, request) != 'special_egg_general_kept'
