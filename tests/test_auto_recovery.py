@@ -722,6 +722,27 @@ def test_expired_waiting_plane_uses_the_fifo_fallback_after_grace(h, phase):
     assert h.scripts == []
 
 
+def test_expired_waiting_plane_is_detected_and_restarted_while_writer_lock_is_busy(h):
+    request_id = "12345678-1234-5678-1234-567812345678"
+    h.switch_waiting_plane("quiescing", "2020-01-01T00:00:00+00:00", request_id)
+    with h.store.lock(exclusive=True):
+        fault, plane = ar.AutoRecovery.detect(h.worker)
+        assert fault is not None
+        assert fault.rule == "switch-fifo-expired"
+        assert fault.signature == request_id
+        assert plane["phase"] == "quiescing"
+        assert h.worker._restart_switch_fifo_if_still_expired(request_id) == "restart:0"
+    assert h.switch_fifo_restarts == 1
+
+
+def test_lockless_fallback_does_not_widen_detection_to_an_unexpired_switch(h):
+    h.switch_waiting_plane("draining", "2099-01-01T00:00:00+00:00")
+    with h.store.lock(exclusive=True):
+        with pytest.raises(ar.GameSwitchBusyError):
+            ar.AutoRecovery.detect(h.worker)
+    assert h.switch_fifo_restarts == 0
+
+
 def test_switch_fifo_grace_survives_waiting_phase_transitions(h):
     deadline = "2020-01-01T00:00:00+00:00"
     h.switch_waiting_plane("draining", deadline)
