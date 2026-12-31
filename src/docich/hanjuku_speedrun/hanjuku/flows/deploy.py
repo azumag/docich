@@ -4117,6 +4117,9 @@ def deploy_step(screen: Screen, mem, *, frame=None):
             # selected them, so choosing them here re-issued the same probe
             # every 20 s for 500 s (chart trial, 2026-12-23).
             from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+            # 「しょうぐんはおりません……」 is a complete read of an empty castle,
+            # not a page that may still draw a name (g2025 2026-12-31 19:29:59).
+            empty_shown = present == [] and 'おりません' in (screen.text or '')
             probe_hero_fallback = (
                 not rta_chart.enabled() and not candidates and order.get('source_probe') is True
                 and order.get('purpose') != 'move'
@@ -4126,7 +4129,7 @@ def deploy_step(screen: Screen, mem, *, frame=None):
                     and order.get('source_probe') is True
                     and order.get('purpose') in ('attack', 'retake')
                     and not _is_boss_order(order, mem)
-                    and present and len(present) == len(set(present))
+                    and (present or empty_shown) and len(present) == len(set(present))
                     and (len(present) < GENERAL_LIST_FULL or scan_completed)):
                 # A source probe is evidence gathering with an opportunistic
                 # sortie attached.  Once the complete list proves that no
@@ -4189,6 +4192,13 @@ def deploy_step(screen: Screen, mem, *, frame=None):
                               source=_source(order, mem),
                               reason='主人公単独出撃の安全条件を満たさないため、代役不在のボス注文を終了する')
                 return [pad('b'), pad('b')]
+            if empty_shown:
+                # Same end state as the hold limit (the order stays pending and
+                # its source is now known empty), without waiting for it.
+                _note_general_select_strike(mem, order)
+                return _hold_guarded_sortie(mem, order, 'sortie_source_empty',
+                    '一覧が将軍のいない城だと示したため、待たずに出撃を取り消す',
+                    {'present': []})
             if general not in present or general in _en_route(mem)[0]:
                 holds = mem.setdefault('boss_absent', {})
                 holds[order['step']] = holds.get(order['step'], 0) + 1
