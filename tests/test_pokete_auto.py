@@ -22,7 +22,7 @@ while True:
     if not ch:
         break
     with log.open("a", encoding="utf-8") as f:
-        f.write(ch + "\n")
+        f.write(ch.encode("utf-8").hex() + "\n")
     path = save_dir / "pokete.json"
     data = json.loads(path.read_text(encoding="utf-8"))
     data["money"] = int(data.get("money", 0)) + 2
@@ -92,7 +92,9 @@ def test_pokete_driver_sends_keys_and_reads_save(tmp_path):
         [
             "python3", str(DRIVER), "--bin", str(fake),
             "--save-dir", str(save_dir), "--scorelog", str(scorelog),
-            "--scene-seconds", "0.5", "--key-interval", "0.05",
+            # Enter is the 10th key and Space the 17th; with the 50ms
+            # startup delay and interval they arrive near 0.5s and 0.85s.
+            "--scene-seconds", "1.0", "--key-interval", "0.05",
             "--startup-delay", "0.05", "--reset",
         ],
         env=env, capture_output=True, text=True, timeout=15,
@@ -101,8 +103,12 @@ def test_pokete_driver_sends_keys_and_reads_save(tmp_path):
     lines = log.read_text(encoding="utf-8").splitlines()
     assert lines[0].startswith("ARGS ")
     assert "--save_dir" in lines[0] and "--no_audio" in lines[0]
-    sent = [line for line in lines[1:] if line in {"y", "w", "a", "s", "d"}]
-    assert sent, lines
+    sent_hex = [line for line in lines[1:] if len(line) == 2]
+    sent = [bytes.fromhex(line).decode("ascii") for line in sent_hex]
+    assert any(ch in {"y", "w", "a", "s", "d"} for ch in sent), lines
+    assert "\r" in sent, sent
+    assert " " in sent, sent
+    assert "E" not in sent and "S" not in sent, sent
     rows = [json.loads(line) for line in scorelog.read_text(encoding="utf-8").splitlines()]
     assert len(rows) == 1
     assert rows[0]["game"] == "pokete"
