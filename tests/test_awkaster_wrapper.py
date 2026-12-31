@@ -28,7 +28,9 @@ def test_awkaster_config_and_vendored_source():
     assert "return toupper(ROTL_KEY)" in source
     assert "return toupper(ROTR_KEY)" in source
     assert "avoidClearFrames" in source
-    assert "int(posX) == pathX[pathIdx]" in source
+    assert "curTileX == pathX[pathIdx]" in source
+    assert "stuckFrames >= 30" in source
+    assert "pathIdx = pathIdx - back + 1" in source
     assert "function retreat_progress" in source
     assert "retreatKey = moveKeys[retreatIdx]" in source
     assert "frames >= 1000" in source

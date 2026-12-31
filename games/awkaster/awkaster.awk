@@ -40,6 +40,8 @@ BEGIN {
   frames = 0
   avoidTurn = 0
   avoidClearFrames = 0
+  stuckPathIdx = 0
+  stuckFrames = 0
 
   #key bindings
   EXIT_KEY = "q"
@@ -494,7 +496,7 @@ function retreat_progress(key, tx, ty,   mx, my, nx, ny, px, py) {
   return distPP(px, py, tx, ty) - distPP(posX, posY, tx, ty)
 }
 
-function autoplay_key(   dx, dy, dist, cross, dot, nx, ny, i, angle, bestDist, bestAngle, bestCross, bestX, bestY, retreatKey, retreatIdx, retreatProgress, bestRetreatKey, bestRetreatProgress) {
+function autoplay_key(   dx, dy, dist, cross, dot, nx, ny, i, angle, bestDist, bestAngle, bestCross, bestX, bestY, retreatKey, retreatIdx, retreatProgress, bestRetreatKey, bestRetreatProgress, curTileX, curTileY, back) {
   autoRot = rotSpeed
   if (moves == 0 && inPosition())
     return UWIN_KEY
@@ -598,8 +600,37 @@ function autoplay_key(   dx, dy, dist, cross, dot, nx, ny, i, angle, bestDist, b
     # therefore enough to advance; requiring the continuous position to come
     # within 0.45 of the tile center made fixed 0.8-tile steps orbit diagonal
     # waypoints without ever registering them.
-    if (int(posX) == pathX[pathIdx] && int(posY) == pathY[pathIdx])
+    curTileX = int(posX)
+    curTileY = int(posY)
+    if (curTileX == pathX[pathIdx] && curTileY == pathY[pathIdx]) {
       pathIdx++
+      stuckPathIdx = pathIdx
+      stuckFrames = 0
+    } else {
+      if (pathIdx == stuckPathIdx) {
+        stuckFrames++
+      } else {
+        stuckPathIdx = pathIdx
+        stuckFrames = 0
+      }
+      # Retreating from a close monster can push the driver back along the
+      # corridor after the tile follower has already consumed those waypoints.
+      # A short retreat must not immediately undo forward progress, so only
+      # after thirty frames without the next tile do we look for a recent tile
+      # behind us.  Re-adopting it retraces just the displacement instead of
+      # oscillating against the wall while the static plan points forward.
+      if (stuckFrames >= 30) {
+        for (back = 1; back <= 16 && pathIdx - back >= 1; back++) {
+          if (curTileX == pathX[pathIdx - back] && curTileY == pathY[pathIdx - back]) {
+            pathIdx = pathIdx - back + 1
+            avoidTurn = 0
+            avoidClearFrames = 0
+            break
+          }
+        }
+        stuckFrames = 0
+      }
+    }
   }
   if (pathIdx <= pathLen) {
     dx = pathX[pathIdx] + 0.5 - posX
