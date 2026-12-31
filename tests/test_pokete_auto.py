@@ -129,6 +129,66 @@ def test_pokete_driver_sends_keys_and_reads_save(tmp_path):
     assert len(rows) == 1
     assert rows[0]["game"] == "pokete"
     assert rows[0]["score"] > 0
+    # The persistent save starts with caught=1/xp=50/money=10.  Those baseline
+    # values belong to earlier progression and must not be re-reported as this
+    # scene's match score.
+    assert rows[0]["score"] < 100
+
+
+def test_pokete_driver_preserves_progress_and_normalizes_scene_start(tmp_path):
+    fake = _write_fake(tmp_path)
+    log = tmp_path / "log"
+    save_dir = tmp_path / "save"
+    save_path = save_dir / "pokete.json"
+    env = {**os.environ, "FAKE_POKETE_LOG": str(log)}
+
+    def run_scene(seconds="0.8", reset=False):
+        command = [
+            "python3", str(DRIVER), "--bin", str(fake),
+            "--save-dir", str(save_dir), "--scene-seconds", seconds,
+            "--key-interval", "0.05", "--startup-delay", "0.05",
+        ]
+        if reset:
+            command.append("--reset")
+        result = subprocess.run(command, env=env, capture_output=True, text=True, timeout=15)
+        assert result.returncode == 0, result.stderr
+
+    run_scene(reset=True)
+    first = json.loads(save_path.read_text(encoding="utf-8"))
+    first["pokes"]["0"]["hp"] = 7
+    first["x"] = 1
+    first["y"] = 1
+    first["map"] = "intromap"
+    save_path.write_text(json.dumps(first), encoding="utf-8")
+
+    run_scene()
+    second = json.loads(save_path.read_text(encoding="utf-8"))
+    assert second["money"] > first["money"]
+    assert second["pokes"]["0"]["hp"] == 7
+    assert (second["map"], second["x"], second["y"]) == ("playmap_1", 72, 9)
+
+
+def test_pokete_driver_recovers_interrupted_save_from_pre_scene_backup(tmp_path):
+    fake = _write_fake(tmp_path)
+    save_dir = tmp_path / "save"
+    save_path = save_dir / "pokete.json"
+    env = {**os.environ, "FAKE_POKETE_LOG": str(tmp_path / "log")}
+    command = [
+        "python3", str(DRIVER), "--bin", str(fake),
+        "--save-dir", str(save_dir), "--scene-seconds", "0.8",
+        "--key-interval", "0.05", "--startup-delay", "0.05", "--reset",
+    ]
+    result = subprocess.run(command, env=env, capture_output=True, text=True, timeout=15)
+    assert result.returncode == 0, result.stderr
+    backup_money = json.loads(save_path.read_text(encoding="utf-8"))["money"]
+    save_path.write_text('{"partial":', encoding="utf-8")
+
+    command.remove("--reset")
+    result = subprocess.run(command, env=env, capture_output=True, text=True, timeout=15)
+    assert result.returncode == 0, result.stderr
+    recovered = json.loads(save_path.read_text(encoding="utf-8"))
+    assert recovered["money"] >= backup_money
+    assert (recovered["map"], recovered["x"], recovered["y"]) == ("playmap_1", 72, 9)
 
 
 def test_pokete_wrapper_runs_two_scenes(tmp_path):
@@ -152,6 +212,8 @@ def test_pokete_wrapper_runs_two_scenes(tmp_path):
     rows = [json.loads(line) for line in scorelog.read_text(encoding="utf-8").splitlines()]
     assert len(rows) == 2
     assert all(row["game"] == "pokete" for row in rows)
+    persisted = json.loads((tmp_path / "save" / "pokete.json").read_text(encoding="utf-8"))
+    assert persisted["money"] > 10
 
 
 def test_pokete_wrapper_rejects_invalid_scene_seconds(tmp_path):
