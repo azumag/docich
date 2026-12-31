@@ -47,6 +47,27 @@ def assert_reserved(mem):
     assert not mem.get('sorties') and not _world(mem).get('launched_orders')
 
 
+def test_read_only_roster_probe_never_confirms_a_target():
+    mem = memory()
+    step = 'A:test:Mprobe'
+    probe = {'step': step, 'general': '—', 'source': 'カストーラ',
+             'target': 'スペンソニア', 'cards': [], 'after': None,
+             'purpose': 'attack', 'source_probe': True, 'roster_probe': True}
+    _plan_region(mem)['active'] = step
+    _plan_region(mem)['orders'] = {step: 'pending'}
+    _plan_region(mem)['chart_plan'] = {'orders': [probe]}
+    mem['cursor'] = list(chart.castles(1)['スペンソニア'])
+    with patch.object(p, 'nav_step', return_value='arrived'), \
+         patch.object(p, '_target_roof_under_marker', return_value=True), \
+         patch.object(p, '_want_y_jump', return_value=False):
+        assert p.target_step(TARGET, mem, None) == [p.pad('b')]
+    assert 'departure_request' not in _flow(mem)
+    assert _plan_region(mem)['active'] is None
+    assert _plan_region(mem)['orders'][step] == 'pending'
+    assert not mem.get('sorties') and not _world(mem).get('launched_orders')
+    assert any(row['decision'] == 'roster_probe_target_cancelled' for row in mem['_records'])
+
+
 def test_unsent_departure_request_never_commits_world_state():
     mem = memory(); confirm(mem); request(mem)
     assert_reserved(mem)
