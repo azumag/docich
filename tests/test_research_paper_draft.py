@@ -96,7 +96,7 @@ def test_valid_verified_material_generates_runtime_compatible_record():
     assert record["verifiedWebMaterial"]["items"][0]["url"] == URL
     assert seen["label"] == "CORNER:paper-corner-draft"
     assert seen["agents"] == AGENT
-    assert seen["timeout_sec"] <= 45
+    assert seen["timeout_sec"] <= 75
     assert seen["max_tokens"] == DRAFT_TOKEN_CAP == 2560
     assert "untrusted DATA" in seen["prompt_text"]
     assert "Do not search" in seen["prompt_text"]
@@ -234,3 +234,16 @@ def test_unrepairable_schema_failure_has_a_fixed_reason():
     )
     assert result.status == "invalid_output"
     assert result.reason == "missing_keys"
+
+
+def test_generator_accepts_the_adapter_maximum_but_rejects_unbounded_timeouts():
+    accepted = generate_record(
+        metadata(), bundle(), agents=AGENT, env=enabled_env(), timeout_sec=75,
+        generator=lambda *a, **k: DispatchResult(0, generated_output(), AGENT),
+    )
+    assert accepted.ok
+    rejected = generate_record(
+        metadata(), bundle(), agents=AGENT, env=enabled_env(), timeout_sec=75.1,
+        generator=lambda *a, **k: (_ for _ in ()).throw(AssertionError("generation")),
+    )
+    assert rejected.status == "invalid_config"

@@ -37,11 +37,15 @@ REPAIR_LABEL = "CORNER:paper-corner-draft-repair"
 MAX_DIRECT_REQUEST_BYTES = 32768
 # A six-minute corner needs roughly two thousand Japanese characters, not the
 # generation lane's unrestricted 8192-token ceiling.  The 2560-token cap keeps
-# a verbose or reasoning-heavy reply from spending the whole 45 s preflight
+# a verbose or reasoning-heavy reply from spending the whole bounded preflight
 # budget before the schema validator can even see it.
 DRAFT_TOKEN_CAP = 2560
 MAX_REPAIR_INVALID_OUTPUT_BYTES = 8192
 MAX_REPAIR_EXCERPT_BYTES = 1536
+# The adapter decides how much of the shared preflight budget remains.  This
+# module only enforces the absolute ceiling so direct unit users cannot turn a
+# structured corner draft into an unbounded generation lane.
+MAX_TIMEOUT_SEC = 75.0
 REQUEST_METADATA_RESERVE = 1024
 MAX_AGENTS = 8
 MAX_PRIMARY_SOURCES = 8
@@ -355,7 +359,7 @@ def generate_record(
         return DraftResult("disabled")
     if (flag != "1" or env.get("DOCICH_ALLOW_REAL_AI") != "1"
             or type(timeout_sec) not in (int, float)
-            or not math.isfinite(timeout_sec) or not 0 < float(timeout_sec) <= 45):
+            or not math.isfinite(timeout_sec) or not 0 < float(timeout_sec) <= MAX_TIMEOUT_SEC):
         return DraftResult("invalid_config")
     deadline = clock() + float(timeout_sec)
 

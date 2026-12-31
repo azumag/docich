@@ -36,13 +36,20 @@ from ..research_paper_primary import (
 )
 from ..web_material import VerifiedWebBundle
 from .base import AdapterError
-from .new_corner_program import NewCornerProgramViewAdapter, PREPARE_STATUSES
+from .new_corner_program import NewCornerProgramViewAdapter, PREFLIGHT_TIMEOUT_S, PREPARE_STATUSES
 
 CORNER_ID = "research-paper"
 VIEW_NAME = "research-paper-view"
 DISCOVERY_TIMEOUT_S = 12.0
 PRIMARY_TIMEOUT_S = 12.0
-DRAFT_TIMEOUT_S = 45.0
+DRAFT_MIN_TIMEOUT_S = 45.0
+DRAFT_MAX_TIMEOUT_S = 75.0
+# Reserve ten seconds of the 120 s preflight contract for payload validation,
+# runtime materialization and scheduling jitter.  The draft itself may use the
+# remaining time up to 75 s: production timeouts on 2026-12-31 reached the old
+# fixed 45 s ceiling after the much faster discovery path, so the spare budget
+# belonged to the draft rather than to a longer search.
+PREFLIGHT_DRAFT_CUTOFF_S = PREFLIGHT_TIMEOUT_S - 10.0
 # Discovery is a few searches against the credential-free Exa endpoint, which
 # intermittently answers ``transport_failure`` within 0.3 s, in streaks of
 # several seconds (measured on the VM 2026-12-23: 5 of 16 spaced calls, four in
@@ -52,13 +59,23 @@ DRAFT_TIMEOUT_S = 45.0
 # candidate was ``unsupported_source``; 12-22 23:21Z: ``discovery unavailable``.
 # A further round is made only when nothing was fetched (unsupported candidates
 # return at once), after a pause longer than the observed streaks. Worst case:
-# 3 x 12 s discovery + 2 x 6 s pause + 12 s primary + 45 s draft = 105 s, inside
-# the 120 s ``NewCornerProgramViewAdapter.PREFLIGHT_TIMEOUT_S``. The draft
-# stage uses the generator module's existing 45 s ceiling because the 2026-12-23
-# production run reached the draft stage and exhausted the adapter's smaller
-# 30 s budget without a usable draft.
+# 3 x 12 s discovery + 2 x 6 s pause + 12 s primary + 50 s draft = 110 s, so
+# even the bounded retry worst case leaves the outer preflight ten seconds of
+# slack.  When discovery finishes sooner the draft receives the unused time up
+# to 75 s; when the elapsed pipeline is already too close to the cutoff the
+# adapter fails before spending a paid generation that cannot finish.
 DISCOVERY_ROUNDS = 3
 DISCOVERY_RETRY_DELAY_S = 6.0
+
+
+def _draft_timeout(elapsed_s: float) -> float | None:
+    """Draft seconds left inside the preflight cutoff, or None if too late."""
+    if type(elapsed_s) not in (int, float) or elapsed_s < 0:
+        return None
+    remaining = PREFLIGHT_DRAFT_CUTOFF_S - float(elapsed_s)
+    if remaining < DRAFT_MIN_TIMEOUT_S:
+        return None
+    return min(DRAFT_MAX_TIMEOUT_S, remaining)
 
 
 def _pipeline_env() -> dict[str, str]:
@@ -143,6 +160,7 @@ class ResearchPaperProgramViewAdapter(NewCornerProgramViewAdapter):
             raise AdapterError("research-paper corner is disabled")
 
         env = _pipeline_env()
+        started_at = monotonic()
         queries = list(config["discovery_queries"])
         agents = str(config["script_agents"]).strip()
         discovery = None
@@ -261,12 +279,19 @@ class ResearchPaperProgramViewAdapter(NewCornerProgramViewAdapter):
                 metadata=primary.metadata,
             )
 
+        draft_timeout = _draft_timeout(monotonic() - started_at)
+        if draft_timeout is None:
+            # A generation that cannot finish inside preflight is a guaranteed
+            # timeout.  Refuse before invoking the paid chain so a slow search
+            # does not convert the same failure into avoidable provider spend.
+            self._write_prepare_evidence("timeout", "draft")
+            raise AdapterError("research-paper draft unavailable (timeout)")
         draft = generate_record(
             primary.metadata,
             primary.bundle,
             agents=agents,
             env=env,
-            timeout_sec=DRAFT_TIMEOUT_S,
+            timeout_sec=draft_timeout,
         )
         if not draft.ok or draft.record is None:
             status = _prepare_status(draft.status)
