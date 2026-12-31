@@ -669,7 +669,7 @@ def _wikipedia_response(payload):
 def test_wikipedia_worker_extracts_articles_before_citation_links(monkeypatch):
     trace, _ = fake_network(monkeypatch, _wikipedia_response({
         "query": {"pages": [{
-            "title": "淀川", "index": 1,
+            "pageid": 123, "title": "淀川", "index": 1,
             "extlinks": [
                 {"url": "https://www.kkr.mlit.go.jp/yodogawa/know/index.html"},
                 {"url": "https://example.com/not canonical?token=secret"},
@@ -678,7 +678,7 @@ def test_wikipedia_worker_extracts_articles_before_citation_links(monkeypatch):
     }))
     result = w.wikipedia_search_worker("淀川 治水", 2)
     assert result["urls"] == [
-        "https://ja.wikipedia.org/w/api.php?action=query&format=json&formatversion=2&prop=extracts&explaintext=1&exintro=1&titles=%E6%B7%80%E5%B7%9D",
+        "https://ja.wikipedia.org/w/api.php?action=query&format=json&formatversion=2&prop=extracts&explaintext=1&exintro=1&pageids=123",
         "https://www.kkr.mlit.go.jp/yodogawa/know/index.html",
     ]
     assert ("tls_host", "ja.wikipedia.org") in trace
@@ -705,24 +705,24 @@ def test_wikipedia_worker_drops_search_engine_site_operator(monkeypatch):
 def test_wikipedia_worker_prioritizes_citations_for_host_restricted_queries(monkeypatch):
     fake_network(monkeypatch, _wikipedia_response({
         "query": {"pages": [{
-            "title": "ArXiv", "index": 1,
+            "pageid": 456, "title": "ArXiv", "index": 1,
             "extlinks": [{"url": "https://arxiv.org/abs/2601.00001"}],
         }]},
     }))
     assert w.wikipedia_search_worker("site:arxiv.org/abs recent research", 2)["urls"] == [
         "https://arxiv.org/abs/2601.00001",
-        "https://en.wikipedia.org/w/api.php?action=query&format=json&formatversion=2&prop=extracts&explaintext=1&exintro=1&titles=ArXiv",
+        "https://en.wikipedia.org/w/api.php?action=query&format=json&formatversion=2&prop=extracts&explaintext=1&exintro=1&pageids=456",
     ]
 
 
-def _wikipedia_extract_body(title, extract, pages=None):
+def _wikipedia_extract_body(title, extract, pages=None, pageid=123):
     if pages is None:
-        pages = [{"title": title, "extract": extract}]
+        pages = [{"pageid": pageid, "title": title, "extract": extract}]
     return json.dumps({"query": {"pages": pages}}, ensure_ascii=False).encode()
 
 
 def test_wikipedia_extract_receipt_round_trip_uses_fixed_plaintext_api(monkeypatch):
-    url = w._wikipedia_extract_url("en.wikipedia.org", "Power inverter")
+    url = w._wikipedia_extract_url("en.wikipedia.org", 123)
     assert url is not None
     body = _wikipedia_extract_body("Power inverter", "A power inverter changes DC to AC.")
     fake_network(monkeypatch, FakeResponse(body, headers=[
@@ -734,8 +734,19 @@ def test_wikipedia_extract_receipt_round_trip_uses_fixed_plaintext_api(monkeypat
     assert result["text"] == "A power inverter changes DC to AC."
 
 
+def test_wikipedia_extract_pageid_keeps_long_japanese_titles_fetchable():
+    title = "これは四十文字を超える日本語の百科事典の記事タイトルで旧来の短いURL制限では落ちていた記事"
+    assert len(title) >= 44
+    url = w._wikipedia_extract_url("ja.wikipedia.org", 987654321)
+    assert url is not None
+    assert len(url) < 512
+    assert "pageids=987654321" in url
+    body = _wikipedia_extract_body(title, "長いタイトルの記事の導入部です。", pageid=987654321)
+    assert w.extract_response_text(url, body, "application/json; charset=utf-8") == "長いタイトルの記事の導入部です。"
+
+
 def test_wikipedia_extract_requires_fixed_url_and_one_matching_page():
-    url = w._wikipedia_extract_url("en.wikipedia.org", "Power inverter")
+    url = w._wikipedia_extract_url("en.wikipedia.org", 123)
     assert url is not None
     body = _wikipedia_extract_body("Power inverter", "Introduction text.")
     with pytest.raises(ValueError, match="mime"):
@@ -745,8 +756,13 @@ def test_wikipedia_extract_requires_fixed_url_and_one_matching_page():
         w.extract_response_text(url + "&exlimit=1", body,
                                 "application/json; charset=utf-8")
     with pytest.raises(ValueError, match="body"):
-        w.extract_response_text(url, _wikipedia_extract_body("Transformer", "Introduction text."),
-                                "application/json; charset=utf-8")
+        w.extract_response_text(url, _wikipedia_extract_body(
+            "Power inverter", "Introduction text.", pageid=124),
+            "application/json; charset=utf-8")
+    with pytest.raises(ValueError, match="body"):
+        w.extract_response_text(url, _wikipedia_extract_body(
+            "Power inverter", "Introduction text.", pageid=True),
+            "application/json; charset=utf-8")
     with pytest.raises(ValueError, match="body"):
         w.extract_response_text(url, _wikipedia_extract_body(
             "Power inverter", "Introduction text.",
@@ -755,7 +771,7 @@ def test_wikipedia_extract_requires_fixed_url_and_one_matching_page():
 
 
 def test_broker_revalidates_wikipedia_extract_text(monkeypatch,tmp_path):
-    url = w._wikipedia_extract_url("ja.wikipedia.org", "淀川")
+    url = w._wikipedia_extract_url("ja.wikipedia.org", 123)
     assert url is not None
     text = "淀川は大阪府を流れる川です。"
     body = _wikipedia_extract_body("淀川", text)
