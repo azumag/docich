@@ -3,7 +3,7 @@ import json
 
 from docich.llm.contracts import DispatchResult
 from docich.new_corner_runtime import progress_frames, render_overlay, validate_status
-from docich.research_paper_draft import ENABLE_ENV, generate_record
+from docich.research_paper_draft import DRAFT_TOKEN_CAP, ENABLE_ENV, generate_record
 from docich.web_material import VerifiedWebBundle, VerifiedWebMaterial
 
 URL = "https://example.org/papers/synthetic-observation-study"
@@ -97,8 +97,11 @@ def test_valid_verified_material_generates_runtime_compatible_record():
     assert seen["label"] == "CORNER:paper-corner-draft"
     assert seen["agents"] == AGENT
     assert seen["timeout_sec"] <= 45
+    assert seen["max_tokens"] == DRAFT_TOKEN_CAP == 2560
     assert "untrusted DATA" in seen["prompt_text"]
     assert "Do not search" in seen["prompt_text"]
+    assert "250 to 350 Japanese characters" in seen["prompt_text"]
+    assert "schema maxima are safety ceilings" in seen["prompt_text"]
 
     overlay = render_overlay(record)
     assert overlay["title"] == metadata()["title"]
@@ -210,6 +213,7 @@ def test_schema_invalid_output_gets_one_bounded_repair_attempt():
     ]
     assert "invalidDraft" in calls[1]["prompt_text"]
     assert "no wrapper key" in calls[1]["prompt_text"]
+    assert [call["max_tokens"] for call in calls] == [DRAFT_TOKEN_CAP, DRAFT_TOKEN_CAP]
 
 
 def test_unrepairable_schema_failure_has_a_fixed_reason():

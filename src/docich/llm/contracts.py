@@ -17,6 +17,11 @@ class LlmError(RuntimeError):
     """A deterministic input or dispatch-policy error."""
 
 
+# Keep in sync with direct_http.GENERATION_LIMITS.max_tokens; direct_http is
+# dependency-free by design, so the shared typed boundary carries the ceiling.
+MAX_DIRECT_OUTPUT_TOKENS = 8192
+
+
 @dataclass(frozen=True)
 class AgentSpec:
     """One allowlisted provider/model entry from a fallback chain."""
@@ -100,6 +105,10 @@ class DispatchRequest:
     # Explicit, opt-in shared budget for a Direct HTTP chain in a long generation
     # lane (RADIO / CORNER / IMPROVE); ``None`` keeps the lane default.
     direct_chain_budget_sec: float | None = None
+    # Optional per-request Direct HTTP output ceiling. ``None`` keeps the
+    # generation lane default; concise structured corners use this to prevent
+    # an overlong reply from consuming the whole preflight wall-clock budget.
+    max_tokens: int | None = None
     # Optional abort predicate consulted before each chain stage.  A switch
     # coordinator that has already cancelled or rolled back a generation can
     # stop the remaining (possibly paid) stages instead of letting the chain

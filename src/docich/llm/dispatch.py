@@ -11,7 +11,8 @@ import time
 from typing import Callable
 
 from .backoff import BackoffStore, failure_backoff_seconds, model_backoff_seconds, safe_key
-from .contracts import AgentSpec, DispatchRequest, DispatchResult, LlmError, ProviderResult, VALIDATOR_FAILURE_DETAILS
+from .contracts import (MAX_DIRECT_OUTPUT_TOKENS, AgentSpec, DispatchRequest, DispatchResult,
+                        LlmError, ProviderResult, VALIDATOR_FAILURE_DETAILS)
 from .images import image_capable, validate_images
 from .locks import FileLock, LockTimeout
 from .peak_hours import peak_priority_agents
@@ -234,6 +235,12 @@ def _request_checks(request: DispatchRequest, env: dict[str, str]) -> None:
             raise LlmError("direct API は通常のCOMMENT/RADIO/CORNER/IMPROVE生成だけに限定されます")
     if request.validator is not None and not callable(request.validator):
         raise LlmError("validator は呼び出し可能である必要があります")
+    if request.max_tokens is not None:
+        if (type(request.max_tokens) is not int
+                or not 1 <= request.max_tokens <= MAX_DIRECT_OUTPUT_TOKENS):
+            raise LlmError("max_tokens は Direct generation の上限内の整数である必要があります")
+        if not any(spec.provider in DIRECT_CHAT_PROVIDERS for spec in request.agents):
+            raise LlmError("max_tokens は Direct API を含まないchainでは指定できません")
     budget = request.direct_chain_budget_sec
     if budget is not None and (
             type(budget) not in (int, float) or not math.isfinite(budget)

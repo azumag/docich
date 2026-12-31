@@ -68,13 +68,16 @@ def run_prompt(
     env: dict[str, str] | None = None,
     validator: Callable[[str], bool] | None = None,
     direct_chain_budget_sec: float | None = None,
+    max_tokens: int | None = None,
     cancelled: Callable[[], bool] | None = None,
 ) -> DispatchResult:
     """Dispatch one in-memory prompt through the native ordered chain.
 
     ``validator`` rejects a structurally unusable reply inside the chain, so the
     next stage is tried; ``direct_chain_budget_sec`` opts a long generation lane
-    into a larger shared Direct HTTP budget (see ``DispatchRequest``).
+    into a larger shared Direct HTTP budget, and ``max_tokens`` opts one
+    structured generation into a smaller Direct HTTP output ceiling (see
+    ``DispatchRequest``).
     """
 
     effective_env = os.environ if env is None else env
@@ -94,6 +97,7 @@ def run_prompt(
         timeout_sec=timeout,
         validator=validator,
         direct_chain_budget_sec=direct_chain_budget_sec,
+        max_tokens=max_tokens,
         cancelled=cancelled,
     )
     return Dispatcher(g=g, env=effective_env, provider_caller=None).dispatch(

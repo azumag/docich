@@ -553,6 +553,17 @@ def test_direct_chain_budget_is_bounded_and_generation_only(tmp_path, label, bud
     provider.assert_not_called()
 
 
+def test_dispatch_request_output_token_cap_requires_a_direct_provider(tmp_path):
+    from docich.llm.contracts import LlmError
+    env = {"DOCICH_LLM_STATE_DIR": str(tmp_path), "AI_GENERATION_QUEUE_ENABLED": "0"}
+    request = DispatchRequest(label="CORNER:x", prompt="synthetic",
+        agents=parse_agents("opencode:fixture", env), max_tokens=256)
+    provider = mock.Mock()
+    with pytest.raises(LlmError):
+        Dispatcher(env=env, provider_caller=provider).dispatch(request)
+    provider.assert_not_called()
+
+
 def test_generic_failure_backoff_is_scoped_by_label_lane(tmp_path):
     env = {
         "DOCICH_LLM_STATE_DIR": str(tmp_path / "state"),
@@ -649,15 +660,29 @@ def test_run_prompt_forwards_validator_and_chain_budget():
         result = ai_generate.run_prompt(None, label="CORNER:x", agents="amd-api:DeepSeek-V4.1-Flash",
                                         prompt_text="synthetic", timeout=120, timeout_sec=300.,
                                         env={"DOCICH_ALLOW_REAL_AI": "1"}, validator=check,
-                                        direct_chain_budget_sec=300.)
+                                        direct_chain_budget_sec=300., max_tokens=123)
     assert result.output == "ok"
     assert seen["request"].validator is check
     assert seen["request"].direct_chain_budget_sec == 300.
+    assert seen["request"].max_tokens == 123
     assert seen["kwargs"]["overall_timeout_sec"] == 300.
     with mock.patch.object(ai_generate, "Dispatcher", FakeDispatcher):
         ai_generate.run_prompt(None, label="CORNER:x", agents="amd-api:DeepSeek-V4.1-Flash",
                                prompt_text="synthetic", env={"DOCICH_ALLOW_REAL_AI": "1"})
-    assert seen["request"].validator is None and seen["request"].direct_chain_budget_sec is None
+    assert (seen["request"].validator is None and seen["request"].direct_chain_budget_sec is None
+            and seen["request"].max_tokens is None)
+
+
+@pytest.mark.parametrize("value", [0, -1, 8193, 1.5, True, "256"])
+def test_dispatch_request_output_token_cap_is_bounded(tmp_path, value):
+    from docich.llm.contracts import LlmError
+    env = {"DOCICH_LLM_STATE_DIR": str(tmp_path), "AI_GENERATION_QUEUE_ENABLED": "0"}
+    request = DispatchRequest(label="CORNER:x", prompt="synthetic",
+        agents=parse_agents("amd-api:DeepSeek-V4.1-Flash", env), max_tokens=value)
+    provider = mock.Mock()
+    with pytest.raises(LlmError):
+        Dispatcher(env=env, provider_caller=provider).dispatch(request)
+    provider.assert_not_called()
 
 
 def test_typed_direct_chat_request_cannot_add_cli_fallback(tmp_path):

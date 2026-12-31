@@ -34,6 +34,11 @@ ENABLE_ENV = "DOCICH_RESEARCH_PAPER_DIRECT_ENABLED"
 LABEL = "CORNER:paper-corner-draft"
 REPAIR_LABEL = "CORNER:paper-corner-draft-repair"
 MAX_DIRECT_REQUEST_BYTES = 32768
+# A six-minute corner needs roughly two thousand Japanese characters, not the
+# generation lane's unrestricted 8192-token ceiling.  The 2560-token cap keeps
+# a verbose or reasoning-heavy reply from spending the whole 45 s preflight
+# budget before the schema validator can even see it.
+DRAFT_TOKEN_CAP = 2560
 MAX_REPAIR_INVALID_OUTPUT_BYTES = 8192
 MAX_REPAIR_EXCERPT_BYTES = 1536
 REQUEST_METADATA_RESERVE = 1024
@@ -206,6 +211,10 @@ def _prompt(metadata: Mapping[str, object], bundle: VerifiedWebBundle) -> str:
         "1 to 6 short strings. Do not use Markdown fences or commentary.\n"
         "The content order is: 30-second summary; research question; prior problem; novelty; evidence strength; "
         "limitations; practical use; application to docich projects; simple figure/explanation.\n"
+        "Keep the draft concise enough for a six-minute broadcast: thirtySecondSummary is about 250 to 350 "
+        "Japanese characters; every other string field is about 120 to 260 Japanese characters; each "
+        "applicationTargets entry is at most 40 Japanese characters. The schema maxima are safety ceilings, "
+        "not target lengths.\n"
         "INPUT_JSON:\n" + payload
     )
     wire = json.dumps(
@@ -383,6 +392,7 @@ def generate_record(
             timeout_sec=remaining,
             env=dict(env),
             validator=validator,
+            max_tokens=DRAFT_TOKEN_CAP,
         )
     except (TypeError, UnicodeError, ValueError):
         return DraftResult("invalid_output", reason="invalid_output")
@@ -423,6 +433,7 @@ def generate_record(
                     timeout_sec=remaining,
                     env=dict(env),
                     validator=repair_validator,
+                    max_tokens=DRAFT_TOKEN_CAP,
                 )
                 if clock() >= deadline:
                     return DraftResult("timeout")
