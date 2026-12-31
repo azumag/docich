@@ -85,6 +85,20 @@ def kept_hub_transfer(mem, order, *, source=None) -> bool:
     return target == routes.transfer_hop(mem, source, hub, owned)
 
 
+def kept_sortie_held(mem, order, selected, *, source=None) -> bool:
+    """Whether a kept general keeps this order from starting.
+
+    Deploy refuses such an order at the castle menu, so the plan must not call
+    it startable either: an adjusted chart that named エピィ for a king was
+    opened and backed out of nine times in 14 minutes while the mechanical
+    plan waited behind it (g2025 ch4, 2026-12-31).
+    """
+    if not (kept(order.get('general')) or kept(selected)):
+        return False
+    return not (selected == order.get('general')
+                and kept_hub_transfer(mem, order, source=source))
+
+
 def kept_count(mem) -> int:
     """Ours among them, as far as our castles' lists show."""
     return sum(map(kept, placed_generals(mem))) if enabled() else 0

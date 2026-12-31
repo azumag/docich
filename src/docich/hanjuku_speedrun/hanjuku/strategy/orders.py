@@ -1089,6 +1089,12 @@ def _ready_gate(order, mem):
     from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
     if rta_chart.hands_off(mem, order):
         return 'hands_off'
+    if ('step' in order
+            and (_plan_region(mem).get('orders') or {}).get(order['step'])
+            not in ('launched', 'launched_unconfirmed')
+            and rta_chart.kept_sortie_held(mem, order, _sortie_general(order, mem),
+                                           source=_source(order, mem))):
+        return 'kept_egg_general'    # deploy would only open the castle and back out
     # docich#4690: a source-list probe carries no named general, so every
     # later readiness check (the corridor road gate included) answers for a
     # general it has not read yet and the probe never starts (ch3 13-x: the
