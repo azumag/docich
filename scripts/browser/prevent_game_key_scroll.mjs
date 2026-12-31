@@ -46,10 +46,12 @@ const expression = `(() => {
     if (!document.getElementById("docich-game-canvas-fit")) {
       const style = document.createElement("style");
       style.id = "docich-game-canvas-fit";
+      // Pillarbox space is part of the broadcast viewport, not page content.
+      // Keep it black so dark game screens do not show white side bars.
       style.textContent = [
-        "body { margin: 0 !important; overflow: hidden !important; }",
+        "body { margin: 0 !important; overflow: hidden !important; background-color: black !important; }",
         "body > *:not(.emscripten_border):not(#hsp3dishFontCanvas):not(#hsp3dishFontDiv) { display: none !important; }",
-        ".emscripten_border { border: 0 !important; margin: 0 !important; }",
+        ".emscripten_border { border: 0 !important; margin: 0 !important; background-color: black !important; }",
         "canvas.emscripten { image-rendering: pixelated !important; }",
       ].join("\\n");
       document.documentElement.appendChild(style);
