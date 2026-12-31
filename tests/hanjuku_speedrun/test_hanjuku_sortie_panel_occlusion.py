@@ -198,3 +198,52 @@ def test_an_unconfirmed_launch_keeps_its_blind_flag_on_other_screens():
     policy.deploy_step(menu('card_select', ['クースカン1']), mem)
     assert mem['sortie_confirm_miss']['1-C2'] == 2
     assert mem['sortie_confirm_blind']['1-C2'] is True
+
+
+def test_the_hidden_end_of_a_card_name_is_filled_in():
+    """g2025 chapter 8, 2027-01-01 04:43:14, いちじょうだに: ミックミ, ミックミ, ミックミー.
+
+    The castle's own cells come from the live card list of the same castle
+    (g1874): its sprite stands over x=208-232 of the first two slots.
+    """
+    castle = parse(read_png(ROOT / 'g1874-ch8-card-select-occluded-name.png'))
+    screen = measured_loaded_sortie(('ミックミー',) * 3)
+    for line in castle.lines:
+        for x, ch in line.cells:
+            if line.y in (47, 63, 79) and x >= 192 and ch == UNKNOWN:
+                replace_cell(screen, line.y, x, UNKNOWN)
+    assert [dict(line.cells)[208] for line in screen.lines if line.y in (47, 63, 79)] == [UNKNOWN, UNKNOWN, 'ー']
+    assert policy._sortie_inventory(screen) is None
+    assert policy._sortie_inventory(screen, occluded=OCCLUDED) == ['ミックミー'] * 3
+
+
+def test_the_live_panel_with_the_castle_over_the_kit_reads_all_three_cards():
+    """g2025 04:58:45, ナストリーニ: グリンボ, グリンボ and グリンホー, its mark hidden too."""
+    screen = parse(read_png(ROOT / 'g2025-confirm-castle-over-kit.png'))
+    assert policy._sortie_inventory(screen) is None
+    assert policy._sortie_inventory(screen, occluded=OCCLUDED) == ['グリンボー'] * 3
+
+
+def test_a_glyph_without_its_mark_needs_the_mark_tile_covered():
+    screen = measured_loaded_sortie(('グリンボー',))
+    replace_cell(screen, 47, 200, 'ホ')
+    assert policy._sortie_inventory(screen, occluded=OCCLUDED) is None
+
+
+def test_an_absent_name_end_is_not_a_hidden_one():
+    screen = measured_loaded_sortie(('ミックミー',))
+    replace_cell(screen, 47, 208, None)
+    assert policy._sortie_inventory(screen, occluded=OCCLUDED) is None
+
+
+def test_hidden_name_ends_count_against_the_same_bound():
+    screen = measured_loaded_sortie(('ミックミー',) * 3)
+    for y in (47, 63, 79):
+        replace_cell(screen, y, 208, UNKNOWN)
+    assert policy._sortie_inventory(screen, occluded=OCCLUDED) is None
+
+
+def test_a_wrong_last_glyph_is_not_a_hidden_end():
+    screen = measured_loaded_sortie(('ミックミー',))
+    replace_cell(screen, 47, 208, 'あ')
+    assert policy._sortie_inventory(screen, occluded=OCCLUDED) is None

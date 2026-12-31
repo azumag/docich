@@ -13999,6 +13999,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2551-speedrun-carried-stock",
             "hanjuku-chart-v2552-speedrun-surplus-census",
             "hanjuku-chart-v2553-speedrun-boss-loss-stage",
+            "hanjuku-chart-v2554-speedrun-confirm-hidden-name",
             "hanjuku-chart-v2476-speedrun-align-keeps-visual-proof",
             "hanjuku-chart-v2477-speedrun-critical-tier-unify",
             "hanjuku-chart-v2478-speedrun-egg-empty-visibility",
