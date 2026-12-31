@@ -99,6 +99,9 @@ class AiQueueObservabilityTests(unittest.TestCase):
             events='{tmp}/events'
             lock='{tmp}/lock'
             mkdir -p "$lock"
+            # The production wrapper measures with wall-clock seconds; pin them so
+            # this zero-wait assertion cannot cross a one-second boundary.
+            date() {{ printf '%s\n' 1700000000; }}
             _ai_generation_queue_lock_dir() {{ printf '%s\n' "$lock"; }}
             _ai_stats_record() {{ printf '%s\n' "$6" >>"$events"; }}
             _ai_generation_queue_enter() {{

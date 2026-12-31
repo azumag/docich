@@ -1160,10 +1160,11 @@ class NethackCoordinatorAdapter(CliCoordinatorAdapter):
                 try:
                     terminal_text = self.tmux.capture_pane(process_target)
                 except Exception:
-                    # As with the initial capture, a failed probe is not proof
-                    # that the pager remains.  The ordinary save wait below is
-                    # still bounded and fail-closed.
-                    terminal_text = ""
+                    # A failed probe is neither proof that the pager remains nor
+                    # proof that it cleared.  Retry within the same bounded
+                    # chain instead of dropping through to a save key that the
+                    # still-open pager would consume.
+                    continue
                 if not _is_more_prompt(
                     terminal_text, cols=cli_cols(self.game), rows=cli_rows(self.game)
                 ):
@@ -1186,10 +1187,32 @@ class NethackCoordinatorAdapter(CliCoordinatorAdapter):
         # is non-destructive at the map prompt; if it cannot normalize the UI,
         # the absence of a verified fresh save below makes the operation fail closed.
         self.tmux.send_keys(process_target, ["Escape"], literal=False)
+        # Escape only empties a half-typed ``#`` entry; the entry remains open
+        # until another Escape.  Verify the message row before spending ``S``:
+        # otherwise the first save key is text input and the recovery below has
+        # to spend the same bounded deadline merely getting back to the map.
+        prompt_escapes = 1
+        while True:
+            self._boundary_wait_check(deadline, cancel)
+            try:
+                prompt_text = self.tmux.capture_pane(process_target)
+            except Exception:
+                # Capture failure has never been proof of a prompt state in this
+                # boundary.  Preserve that availability contract: fall back to
+                # the ordinary bounded save wait, which still requires a fresh
+                # save file and therefore fails closed.
+                break
+            if not _is_extended_command_prompt(prompt_text):
+                break
+            if prompt_escapes >= _EXTENDED_PROMPT_MAX_ESCAPES:
+                raise ReadinessTimeoutError("NetHackのextended commandを確認付きで閉じられませんでした")
+            self._boundary_wait_check(deadline, cancel)
+            self.tmux.send_keys(process_target, ["Escape"], literal=False)
+            prompt_escapes += 1
+            time.sleep(min(0.1, max(0.01, deadline - time.monotonic())))
         self._check_active(deadline, cancel)
         self.tmux.send_keys(process_target, ["S"], literal=True)
         save_confirmed = False
-        prompt_escapes = 0
         resend_save = False
 
         while True:
