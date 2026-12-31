@@ -3045,6 +3045,36 @@ def _reset_summon_card_reveal(cur):
         cur.pop(key, None)
 
 
+#: Dialogue frames in a row that prove the command box has closed.
+SUMMON_TURN_DIALOGUE_FRAMES = 2
+
+
+def note_summon_turn_dialogue(screen, mem):
+    """The turn's dialogue closed the command box: the next one opens on its top page.
+
+    g2025 2026-12-31 18:53:12: three downs brought きりふだ into view, the
+    survival menu took たまごをつかう instead, and the spent count outlived the
+    turn. The next box was called exhausted before a single down, waited, and
+    lost its turn to もうこうげき. Only the position in the closed box is
+    forgotten; the re-arm bound and a failed reveal still hold for the battle.
+    """
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    cur = mem.get('battle')
+    if not isinstance(cur, dict) or not rta_chart.enabled():
+        return
+    text = (screen.text or '').replace(' ', '')
+    if (screen.kind != 'text' or not text or cur.get('card_flow') or screen.hand is not None
+            or any(word in text for word in ('こうげき', 'たまごをつかう', 'きりふだ', 'たいきゃく', 'おくのて'))):
+        cur.pop('summon_turn_dialogue', None)
+        return
+    seen = cur['summon_turn_dialogue'] = int(cur.get('summon_turn_dialogue') or 0) + 1
+    if seen < SUMMON_TURN_DIALOGUE_FRAMES:
+        return
+    for key in ('summon_card_scroll', 'summon_card_exhausted_tick', 'summon_card_scroll_out',
+                'summon_card_recenter'):
+        cur.pop(key, None)
+
+
 def _summon_cards_before_egg(mem, cur, general_reading, monsters):
     """Cards an unhurt attacker spends on the enemy's monster before his egg (speedrun).
 
