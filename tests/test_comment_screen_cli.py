@@ -67,7 +67,11 @@ def test_screen_cli_refuses_unresolved_preset_without_generation(tmp_path, monke
     assert rc == 2
 
 
-def test_screen_route_uses_direct_chain_and_scopes_real_ai_permission(tmp_path):
+@pytest.mark.parametrize("validator", [
+    "_comment_is_valid_generation_candidate",
+    "_comment_is_valid_generation_candidate_detailed",
+])
+def test_screen_route_uses_direct_chain_and_scopes_real_ai_permission(tmp_path, validator):
     fake = tmp_path / "screen"
     log = tmp_path / "screen.log"
     fake.write_text(
@@ -86,7 +90,7 @@ classification_json='[]'
 attempt=1
 COMMENT_SCREEN_CONTEXT_ENABLED=1 DOCICH_COMMENT_DIRECT_HTTP=1 \\
   DOCICH_COMMENT_DIRECT_AGENTS='@direct_default' DOCICH_COMMENT_SCREEN_CLI={str(fake)!r} \\
-  _docich_screen_route COMMENT {str(prompt)!r} legacy-agents 5 _comment_is_valid_generation_candidate {str(tmp_path / 'last')!r} {str(tmp_path / 'fail')!r}
+  _docich_screen_route COMMENT {str(prompt)!r} legacy-agents 5 {validator} {str(tmp_path / 'last')!r} {str(tmp_path / 'fail')!r}
 """
     env = {key: value for key, value in os.environ.items() if key != "DOCICH_ALLOW_REAL_AI"}
     env["DOCICH_ALLOW_REAL_AI"] = "0"

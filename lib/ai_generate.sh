@@ -55,6 +55,30 @@ AI_GATE_GIVEUP_RC=91
 # 補助的な短時間処理だけが明示的に上限を指定できる。
 AI_QUEUE_GIVEUP_RC=92
 
+# Detailed validators share the numeric rejection contract used by
+# bin/docich-direct-generate.  The legacy shell dispatcher only needs the
+# fixed structural bucket, never candidate text; keeping the mapping here
+# lets runtime diagnostics distinguish the same production failure whether
+# the Direct HTTP path or its CLI fallback rejected it.
+_ai_validator_error_preview() {
+	case "$1" in
+	10) printf '%s' "validator_empty_candidate" ;;
+	11) printf '%s' "validator_provider_error_text" ;;
+	12) printf '%s' "validator_japanese_guard_empty" ;;
+	13) printf '%s' "validator_clean_empty" ;;
+	14) printf '%s' "validator_invalid_comment_talk" ;;
+	15) printf '%s' "validator_semantic_quality_rejected" ;;
+	20) printf '%s' "validator_radio_guard_empty" ;;
+	21) printf '%s' "validator_radio_provider_error_text" ;;
+	22) printf '%s' "validator_radio_parse_failed" ;;
+	23) printf '%s' "validator_radio_body_provider_error_text" ;;
+	24) printf '%s' "validator_radio_invalid_talk" ;;
+	25) printf '%s' "validator_radio_parse_missing_onair_marker" ;;
+	26) printf '%s' "validator_radio_parse_missing_summary_marker" ;;
+	*) printf '%s' "invalid output rejected by validator" ;;
+	esac
+}
+
 _ai_rate_limit_text_detected() {
 	printf '%s' "${1:-}" | grep -Eiq \
 		'(^|[^[:alnum:]])429([^[:alnum:]]|$)|too[[:space:]_-]*many[[:space:]_-]*requests|rate[[:space:]_-]*limit([[:space:]_-]*(ed|exceeded))?|quota[[:space:]_-]*(exceeded|exhausted|limit)|resource[[:space:]_-]*exhausted|usage[[:space:]_-]*limit'
@@ -1656,13 +1680,15 @@ _ai_dispatch() {
 	fi
 	local _dispatch_valid=0
 	if [ "$_dispatch_rc" -eq 0 ]; then
-		local _dispatch_output
+		local _dispatch_output _validator_rc=0
 		_dispatch_output=$(cat "$_dispatch_output_file" 2>/dev/null || true)
 		if [ -n "$_dispatch_output" ]; then
 			if [ -z "$validator" ]; then
 				_dispatch_valid=1
 			elif "$validator" "$_dispatch_output" "$prompt_file" "$label"; then
 				_dispatch_valid=1
+			else
+				_validator_rc=$?
 			fi
 		fi
 		if [ "$_dispatch_valid" -eq 1 ]; then
@@ -1672,8 +1698,20 @@ _ai_dispatch() {
 			_ai_stats_record "ok" "$label" "$agent" "$_dispatch_rc" "$resolved_model"
 			_ai_fail_streak_clear "$agent"
 		elif [ -n "$_dispatch_output" ] && [ -n "$validator" ]; then
+			local _validator_error="invalid output rejected by validator"
+			# Only validators whose implementation explicitly uses the detailed
+			# numeric contract may interpret 10..26 as structural buckets.
+			# Ordinary boolean validators often use non-zero codes implementation-
+			# internally, so treating every validator as detailed would create
+			# false precision in the runtime health projection.  The radio
+			# validator predates the ``*_detailed`` naming convention but already
+			# documents the same 10/20..26 exit-code contract.
+			case "$validator" in
+			*_detailed | _radio_is_valid_generation_candidate)
+				_validator_error=$(_ai_validator_error_preview "$_validator_rc") ;;
+			esac
 			log "[${label}] ${agent} returned invalid output" >&2
-			_ai_stats_record "fail" "$label" "$agent" "$_dispatch_rc" "$resolved_model" "invalid output rejected by validator"
+			_ai_stats_record "fail" "$label" "$agent" "$_dispatch_rc" "$resolved_model" "$_validator_error"
 		else
 			log "[${label}] ${agent} returned empty output" >&2
 			_ai_stats_record "fail" "$label" "$agent" "$_dispatch_rc" "$resolved_model" "empty output"

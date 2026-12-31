@@ -3767,7 +3767,7 @@ _comment_generate_attempt_text() {
 		{ [ "${DOCICH_COMMENT_DIRECT_FALLBACK_CLI:-1}" = "1" ] && _docich_direct_fallback_allowed_rc "$rc"; }; } &&
 		{ [ "$rc" -ne 0 ] || [ -z "$output" ]; }; then
 		if output=$(ai_generate_list "COMMENT" "$prompt_file" "$legacy_agents" \
-			"$legacy_timeout" "_comment_is_valid_generation_candidate" "$last_agent_file" "$failure_kind_file"); then
+			"$legacy_timeout" "_comment_is_valid_generation_candidate_detailed" "$last_agent_file" "$failure_kind_file"); then
 			rc=0
 		else
 			rc=$?

@@ -236,6 +236,46 @@ class AiGenerateShellTests(unittest.TestCase):
         self.assertEqual(result.stdout.strip(), "rc=79")
 
 
+    def test_generate_list_preserves_detailed_validator_rejection_bucket(self):
+        result = self.run_bash(
+            r"""
+            set -u
+            log() {{ :; }}
+            source '{helper}'
+            printf 'prompt\n' >'{tmp}/prompt'
+            validator_detailed() {{ return 14; }}
+            _radio_is_valid_generation_candidate() {{ return 22; }}
+            plain_validator() {{ return 14; }}
+            _ai_call_codex() {{ printf 'bad'; return 0; }}
+            export AI_GENERATION_QUEUE_ENABLED=0 AI_STATS_DIR='{tmp}/stats' AI_BACKOFF_DIR='{tmp}/backoff'
+            export AI_FAIL_STREAK_DIR='{tmp}/streak' AI_FAILURE_BACKOFF_DIR='{tmp}/failure'
+            export AI_FAMILY_BACKOFF_DIR='{tmp}/family' ELOOP_LIB_DIR='{tmp}'
+            mkdir -p "$AI_STATS_DIR" "$AI_BACKOFF_DIR" "$AI_FAIL_STREAK_DIR" "$AI_FAILURE_BACKOFF_DIR" "$AI_FAMILY_BACKOFF_DIR"
+            run_case() {{
+              rm -f "$AI_STATS_DIR"/*.jsonl
+              ai_generate_list TEST '{tmp}/prompt' 'codex:bad' '' "$1" >/dev/null 2>/dev/null || true
+              if grep -q '"error":"validator_invalid_comment_talk"' "$AI_STATS_DIR"/*.jsonl; then
+                printf '%s=mapped\n' "$1"
+              elif grep -q '"error":"invalid output rejected by validator"' "$AI_STATS_DIR"/*.jsonl; then
+                printf '%s=generic\n' "$1"
+              else
+                printf '%s=missing\n' "$1"
+              fi
+            }}
+            run_case validator_detailed
+            rm -f "$AI_STATS_DIR"/*.jsonl
+            ai_generate_list TEST '{tmp}/prompt' 'codex:bad' '' _radio_is_valid_generation_candidate >/dev/null 2>/dev/null || true
+            if grep -q '"error":"validator_radio_parse_failed"' "$AI_STATS_DIR"/*.jsonl; then
+              printf 'radio=mapped\n'
+            else
+              printf 'radio=missing\n'
+            fi
+            run_case plain_validator
+            """
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), ["validator_detailed=mapped", "radio=mapped", "plain_validator=generic"])
+
     def test_generate_list_validator_runs_once_in_base_and_policy_implementations(self):
         result = self.run_bash(
             r"""

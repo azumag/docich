@@ -19,8 +19,11 @@ _docich_screen_text_fallback() (
 _docich_screen_route() {
 	# Bash's dynamic scope supplies the exact already-classified reply batch
 	# and attempt from generate_comment_response. Other call sites are unchanged.
+	local validator_name="${5:-}"
 	if [ "${COMMENT_SCREEN_CONTEXT_ENABLED:-0}" != "1" ] || [ "$#" -ne 7 ] \
-		|| [ "${1:-}" != "COMMENT" ] || [ "${5:-}" != "_comment_is_valid_generation_candidate" ] \
+		|| [ "${1:-}" != "COMMENT" ] \
+		|| { [ "$validator_name" != "_comment_is_valid_generation_candidate" ] \
+			&& [ "$validator_name" != "_comment_is_valid_generation_candidate_detailed" ]; } \
 		|| [ "${classification_json+x}" != "x" ] || [ "${attempt+x}" != "x" ]; then
 		_docich_screen_base_ai_generate_list "$@"
 		return $?
