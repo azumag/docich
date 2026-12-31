@@ -163,6 +163,29 @@ def test_black_waiting_inside_the_cdn_window_is_not_independent_evidence(tmp_pat
         THUMBNAIL = original
 
 
+@pytest.mark.parametrize("bad_at", ["not-a-time", "2026-12-23T14:00:00+00:00"])
+def test_black_waiting_streak_resets_across_stale_or_invalid_baselines(tmp_path, bad_at):
+    global THUMBNAIL
+    original = THUMBNAIL
+    THUMBNAIL = waiting_jpeg()
+    try:
+        runner = FakeRunner()
+        state = frozen_state(20, streak=0)
+        state["at"] = bad_at
+        state["blank_streak"] = 1
+        state["first_blank_at"] = "2026-12-23T17:40:00+00:00"
+        code, out = run_probe(tmp_path, runner, state=state)
+        assert code == probe.EXIT_OK
+        # The old sample is not consecutive evidence.  This observation may
+        # start a new blank streak, but it must not become the second half of
+        # a ten-minute blackout spanning a stale or unparsable baseline.
+        assert out["blank_streak"] == 1
+        assert out["first_blank_at"] == "2026-12-23T18:00:00+00:00"
+        assert "create" not in runner.kinds()
+    finally:
+        THUMBNAIL = original
+
+
 class FakeRunner:
     def __init__(self, open_number=None):
         self.calls = []

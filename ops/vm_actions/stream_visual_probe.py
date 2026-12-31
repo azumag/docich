@@ -400,8 +400,6 @@ def run(argv=None, *, runner: Runner | None = None, urlopen=None,
     blank, blank_rows, blank_outside_bright = waiting_black_frame(sample)
     blank_streak = int(state.get("blank_streak") or 0)
     first_blank_at = state.get("first_blank_at")
-    blank_streak, first_blank_at, blank_alerting = evaluate_blank(
-        blank_streak, first_blank_at, blank, now)
     fraction = None
     frozen = False
     motion_seen = False
@@ -410,16 +408,18 @@ def run(argv=None, *, runner: Runner | None = None, urlopen=None,
     previous = state.get("sample")
     previous_at = state.get("at")
     compared = False
+    continuous_blank_evidence = False
     if previous and previous_at:
         try:
             gap = (now - parse_time(previous_at)).total_seconds() / 60.0
         except ValueError:
-            gap = MAX_GAP_MINUTES + 1
-        if 0 <= gap < MIN_GAP_MINUTES:
+            gap = None
+        if gap is not None and 0 <= gap < MIN_GAP_MINUTES:
             log(f"gap {gap:.1f}m is inside one CDN cache window; "
                 "comparison skipped, streak and baseline untouched")
             return EXIT_UNAVAILABLE
-        if 0 <= gap <= MAX_GAP_MINUTES:
+        if gap is not None and 0 <= gap <= MAX_GAP_MINUTES:
+            continuous_blank_evidence = True
             fraction = changed_fraction(base64.b64decode(previous), sample_bytes(sample))
             if fraction is not None:
                 compared = True
@@ -427,6 +427,13 @@ def run(argv=None, *, runner: Runner | None = None, urlopen=None,
                 motion_seen = not frozen
                 streak, first_frozen_at, frozen_alerting = evaluate(
                     streak, first_frozen_at, frozen, now)
+    if not continuous_blank_evidence:
+        # Blank waiting evidence is independent only across consecutive probe
+        # times.  A stale, future, missing or unparsable baseline must not join
+        # two transient rotation screens into one long blackout incident.
+        blank_streak, first_blank_at = 0, None
+    blank_streak, first_blank_at, blank_alerting = evaluate_blank(
+        blank_streak, first_blank_at, blank, now)
     if not compared:
         # No usable baseline (first run, stale or unparsable): reset the streak
         # and treat this frame purely as the next baseline.
