@@ -95,6 +95,74 @@ def test_the_streak_needs_count_and_wall_time():
     assert (streak, first, alerting) == (0, None, False)    # motion resets
 
 
+def waiting_jpeg(content_mark=False):
+    """Synthetic black game video hidden behind the centred waiting panel."""
+    from PIL import Image, ImageDraw
+    image = Image.new("RGB", (1280, 720), (0, 0, 0))
+    draw = ImageDraw.Draw(image)
+    draw.rectangle((24, 335, 936, 390), fill=(18, 18, 18), outline=(28, 28, 28))
+    if content_mark:
+        draw.rectangle((390, 150, 410, 170), fill=(220, 220, 220))
+    out = io.BytesIO()
+    image.save(out, format="JPEG")
+    return out.getvalue()
+
+
+def test_waiting_panel_over_black_video_is_detected_without_ocr():
+    sample = probe.crop_sample(waiting_jpeg())
+    matched, band_rows, outside_bright = probe.waiting_black_frame(sample)
+    assert matched is True
+    assert band_rows >= 8
+    assert outside_bright == 0
+
+
+def test_visible_game_content_outside_the_panel_rejects_waiting_black():
+    sample = probe.crop_sample(waiting_jpeg(content_mark=True))
+    matched, _band_rows, outside_bright = probe.waiting_black_frame(sample)
+    assert matched is False
+    assert outside_bright > 20
+
+
+def test_black_waiting_needs_two_independent_samples_and_ten_minutes(tmp_path):
+    global THUMBNAIL
+    original = THUMBNAIL
+    THUMBNAIL = waiting_jpeg()
+    try:
+        runner = FakeRunner()
+        state_file = tmp_path / "state.json"
+        argv = ["--repo", "azumag/docich", "--state-file", str(state_file), "--run-id", "99"]
+        assert probe.run([*argv, "--now", "2026-12-31T02:07:00+00:00"],
+                         runner=runner, urlopen=live_urlopen(), log=lambda line: None) == probe.EXIT_OK
+        assert "create" not in runner.kinds()
+        assert probe.run([*argv, "--now", "2026-12-31T02:18:00+00:00"],
+                         runner=runner, urlopen=live_urlopen(), log=lambda line: None) == probe.EXIT_OK
+        assert "create" in runner.kinds()
+        body = runner.calls[-1][-1]
+        assert body.splitlines()[0] == "配信は live ですがゲーム領域が黒画面の待機表示のままです。"
+        assert "黒画面待機検出: 2 回" in body
+    finally:
+        THUMBNAIL = original
+
+
+def test_black_waiting_inside_the_cdn_window_is_not_independent_evidence(tmp_path):
+    global THUMBNAIL
+    original = THUMBNAIL
+    THUMBNAIL = waiting_jpeg()
+    try:
+        runner = FakeRunner()
+        state_file = tmp_path / "state.json"
+        argv = ["--repo", "azumag/docich", "--state-file", str(state_file), "--run-id", "99"]
+        probe.run([*argv, "--now", "2026-12-31T02:07:00+00:00"],
+                  runner=runner, urlopen=live_urlopen(), log=lambda line: None)
+        before = json.loads(state_file.read_text(encoding="utf-8"))
+        assert before["blank_streak"] == 1
+        probe.run([*argv, "--now", "2026-12-31T02:09:00+00:00"],
+                  runner=runner, urlopen=live_urlopen(), log=lambda line: None)
+        assert json.loads(state_file.read_text(encoding="utf-8")) == before
+    finally:
+        THUMBNAIL = original
+
+
 class FakeRunner:
     def __init__(self, open_number=None):
         self.calls = []
@@ -189,6 +257,23 @@ def test_motion_without_an_open_alert_does_nothing(tmp_path):
     code, _ = run_probe(tmp_path, runner, state=state)
     assert code == probe.EXIT_OK
     assert runner.kinds() == ["list"]
+
+
+def test_transition_into_black_waiting_does_not_close_an_existing_alert(tmp_path):
+    global THUMBNAIL
+    original = THUMBNAIL
+    THUMBNAIL = waiting_jpeg()
+    try:
+        runner = FakeRunner(open_number=8995)
+        state = frozen_state(20, streak=1)
+        state["sample"] = base64.b64encode(
+            sample_of(jpeg(mark=((100, 200, 400, 240), (255, 255, 255))))).decode()
+        code, out = run_probe(tmp_path, runner, state=state)
+        assert code == probe.EXIT_OK
+        assert out["blank_streak"] == 1
+        assert "close" not in runner.kinds()
+    finally:
+        THUMBNAIL = original
 
 
 def test_a_baseline_inside_the_cdn_window_skips_the_comparison(tmp_path):
