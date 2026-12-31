@@ -909,7 +909,7 @@ def _fitted_canvas_crop(meta: dict | None) -> tuple[int, int, int, int] | None:
     scaled_width = GAME_CANVAS_WIDTH * scale
     scaled_height = GAME_CANVAS_HEIGHT * scale
     precise_left = x + (window_width - scaled_width) / 2
-    precise_top = y
+    precise_top = y + (window_height - scaled_height) / 2
     left = int(round(precise_left))
     right = int(round(precise_left + scaled_width))
     top = int(round(precise_top))
@@ -951,8 +951,8 @@ def screenshot_features(path: str | None, meta: dict | None = None) -> dict:
     try:
         crop_scale = _fitted_canvas_crop(meta)
         width, height, data = _read_rgb_image(path, crop_scale)
-        # The game canvas is 640x420 and centered horizontally in the
-        # browser viewport.  The large gameplay fills are exact flat colors
+        # The game canvas is 640x420 and centered in the browser viewport.
+        # The large gameplay fills are exact flat colors
         # in live Chrome captures, so exact byte scans stay cheap even at
         # this game's short observation interval.  A fitted browser canvas is
         # first reconstructed to the same logical 640x420 shape, so the scan

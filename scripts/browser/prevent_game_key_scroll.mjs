@@ -52,14 +52,16 @@ const expression = `(() => {
     if (!document.getElementById("docich-game-canvas-fit")) {
       const style = document.createElement("style");
       style.id = "docich-game-canvas-fit";
-      // Pillarbox space is part of the broadcast viewport, not page content.
-      // Keep it black so dark game screens do not show white side bars.
+      // Pillarbox/letterbox space is part of the broadcast viewport, not page
+      // content.  Keep it black and center the canvas there; the contain-fit
+      // contract requires centered black margins, and the gameplay probes use
+      // the same centered geometry.
       style.textContent = [
         "html { background-color: black !important; }",
         "body { margin: 0 !important; overflow: hidden !important; background-color: black !important; }",
         "body > *:not(.emscripten_border):not(#hsp3dishFontCanvas):not(#hsp3dishFontDiv) { display: none !important; }",
-        ".emscripten_border { border: 0 !important; margin: 0 !important; background-color: black !important; }",
-        "canvas.emscripten { image-rendering: pixelated !important; }",
+        ".emscripten_border { position: fixed !important; inset: 0 !important; display: flex !important; align-items: center !important; justify-content: center !important; border: 0 !important; margin: 0 !important; background-color: black !important; }",
+        "canvas.emscripten { display: block !important; image-rendering: pixelated !important; }",
       ].join("\\n");
       document.documentElement.appendChild(style);
     }
