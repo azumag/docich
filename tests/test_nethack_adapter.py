@@ -860,6 +860,68 @@ class TestNethackCoordinatorAdapter(unittest.TestCase):
         )
         self.assertEqual(marker["outcome"], "suspended")
 
+    def _extended_prompt_tmux(self, *, closes: bool):
+        """NetHack's getlin: Escape empties the entry, a second one closes it."""
+        rows = "\n |.@|\nDlvl:3 $:11 HP:30(34) Pw:8(8) AC:6 Xp:3 T:1972\n"
+        tmux = FakeTmux(self.spec, self.save_dir)
+        # The production pane that swallowed the save key (2026-12-31).
+        entry = " S" + "#" * 76
+        tmux.pane_text = "#" + entry + rows
+        original = tmux.send_keys
+
+        def send(target, keys, literal=False):
+            nonlocal entry
+            if keys == ["S"] and entry is None:
+                original(target, keys, literal)
+                return
+            tmux.calls.append(("send_keys", target, list(keys), literal))
+            if entry is None:
+                return
+            if keys == ["Escape"]:
+                entry = None if closes and entry == "" else ""
+            else:
+                entry += keys[0]
+            tmux.pane_text = ("" if entry is None else "#" + entry) + rows
+
+        tmux.send_keys = send
+        return tmux
+
+    def test_half_typed_extended_command_is_closed_before_saving(self):
+        adapter = self.adapter()
+        tmux = self._extended_prompt_tmux(closes=True)
+        adapter.tmux = tmux
+
+        adapter.request_round_boundary(str(uuid.uuid4()), time.monotonic() + 3.0, None)
+
+        sent = [call[2] for call in tmux.calls if call[0] == "send_keys"]
+        self.assertEqual(sent, [["Escape"], ["S"], ["Escape"], ["Escape"], ["S"]])
+        marker = json.loads(
+            (self.spec.runtime_dir / nethack_adapter.BOUNDARY_RESULT_FILENAME).read_text(
+                encoding="utf-8"
+            )
+        )
+        self.assertEqual(marker["outcome"], "suspended")
+
+    def test_corridor_below_the_message_row_is_not_an_extended_prompt(self):
+        self.assertFalse(nethack_adapter._is_extended_command_prompt("\n#####\n |.@|\n"))
+        self.assertTrue(nethack_adapter._is_extended_command_prompt("# S\n |.@|\n"))
+
+    def test_extended_command_that_never_closes_gets_bounded_input(self):
+        adapter = self.adapter()
+        tmux = self._extended_prompt_tmux(closes=False)
+        adapter.tmux = tmux
+
+        with mock.patch("docich.adapters.nethack.time.sleep", return_value=None):
+            with self.assertRaises(ReadinessTimeoutError):
+                adapter.request_round_boundary(str(uuid.uuid4()), time.monotonic() + 1.0, None)
+
+        sent = [call[2] for call in tmux.calls if call[0] == "send_keys"]
+        self.assertEqual(sent.count(["S"]), 1)
+        self.assertEqual(
+            sent.count(["Escape"]), 1 + nethack_adapter._EXTENDED_PROMPT_MAX_ESCAPES
+        )
+        self.assertFalse((self.spec.runtime_dir / nethack_adapter.BOUNDARY_RESULT_FILENAME).exists())
+
     def test_question_with_more_marker_is_not_answered_as_a_pager(self):
         adapter = self.adapter()
         tmux = FakeTmux(self.spec, self.save_dir)

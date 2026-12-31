@@ -195,6 +195,20 @@ def _is_more_prompt(text: str, *, cols: int = 80, rows: int = 24) -> bool:
         return False
 
 
+def _is_extended_command_prompt(text: str) -> bool:
+    """True while NetHack's ``#`` text entry is open on the message row.
+
+    The first terminal row is the message window; map corridors, also drawn as
+    ``#``, start on the row below, so a leading ``#`` there is always the entry.
+    """
+    return text.split("\n", 1)[0].startswith("#")
+
+
+# Escape only empties a half-typed entry; a second one closes it.  The brain may
+# reopen the entry while the boundary waits, so allow a few rounds, not endless.
+_EXTENDED_PROMPT_MAX_ESCAPES = 12
+
+
 class NethackCoordinatorAdapter(CliCoordinatorAdapter):
     """CLI coordinator adapter with NetHack's suspend/resume boundary."""
 
@@ -1175,6 +1189,8 @@ class NethackCoordinatorAdapter(CliCoordinatorAdapter):
         self._check_active(deadline, cancel)
         self.tmux.send_keys(process_target, ["S"], literal=True)
         save_confirmed = False
+        prompt_escapes = 0
+        resend_save = False
 
         while True:
             self._boundary_wait_check(deadline, cancel)
@@ -1199,6 +1215,18 @@ class NethackCoordinatorAdapter(CliCoordinatorAdapter):
                     self._boundary_wait_check(deadline, cancel)
                     self.tmux.send_keys(process_target, ["y"], literal=True)
                     save_confirmed = True
+                elif _is_extended_command_prompt(text):
+                    # The entry swallowed ``S`` as text (2026-12-31 outage).
+                    # Close it, and save again only once it is seen closed.
+                    if prompt_escapes < _EXTENDED_PROMPT_MAX_ESCAPES:
+                        self._boundary_wait_check(deadline, cancel)
+                        self.tmux.send_keys(process_target, ["Escape"], literal=False)
+                        prompt_escapes += 1
+                        resend_save = True
+                elif resend_save and text.strip():
+                    self._boundary_wait_check(deadline, cancel)
+                    self.tmux.send_keys(process_target, ["S"], literal=True)
+                    resend_save = False
 
             save_file = self._new_or_changed_save(before)
             if not process_alive and save_file is not None:
