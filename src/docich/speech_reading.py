@@ -384,7 +384,7 @@ _PRIVATE_USE_RE = re.compile("[\ue000-\uf8ff]")
 
 _PATH_RE = re.compile(r"(?:~|\.{1,2})?/[\w./-]+", re.ASCII)
 _PROTECTED_RES: tuple["re.Pattern[str]", ...] = (
-    re.compile(r"https?://\S+|www\.\S+"),
+    re.compile(r"https?://\S+|www\.\S+", re.IGNORECASE),
     re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+", re.ASCII),
     _PATH_RE,  # only when it contains a letter, so 3/4 is not a path
     re.compile(r"v?\d+(?:\.\d+){2,}|(?<![A-Za-z])v\d+(?:\.\d+)*"),

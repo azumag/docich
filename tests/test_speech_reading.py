@@ -443,7 +443,7 @@ class TestNumberRules(unittest.TestCase):
         for source in (
             "90度", "2枚", "1枚", "3年2組", "1,000回転", "10000回転", "12.5センチ",
             "-3センチ", "平均0.5", "平均10", "v1.2.3", "1.5.2倍", "12:30",
-            "2026/12/11", "3/4", "https://x.y/100回転",
+            "2026/12/11", "3/4", "https://x.y/100回転", "HTTPS://x.y/100回転",
         ):
             with self.subTest(source=source):
                 self.assertEqual(norm(source), source)
