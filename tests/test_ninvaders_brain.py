@@ -99,6 +99,11 @@ class NinvadersBrainTest(unittest.TestCase):
     def test_dodges_bomb_above_right(self):
         self.assertEqual(self.keys(_pane(40, {(42, 19): ":"})), ["Left", "Space"])
 
+    def test_dodges_bomb_at_measured_hit_width(self):
+        # 実機の死亡直前フレームでは、機体中心から水平4列の爆弾が被弾へ進んだ。
+        # 半径2のままだと脅威判定に入らず、回避が1tick遅れる。
+        self.assertEqual(self.keys(_pane(40, {(44, 19): ":"})), ["Left", "Space"])
+
     def test_dodge_takes_priority_over_approach(self):
         # The formation is on the right (approach = Right) but a bomb on the right
         # forces Left.
