@@ -1362,6 +1362,16 @@ def _staged_hero_due(mem, sortie) -> bool:
     return int(mem.get('tick') or 0) - sortie['tick'] >= march
 
 
+def withdrawn_unconfirmed(sortie) -> bool:
+    """A departure a battle broke off, withdrawn since: its castle became ours.
+
+    Nothing asks for that march again, so no retry reads the list that would
+    show whether he left (g2025 2026-12-31 23:38:52: ガスパチョ and the guard
+    beside him stood unused in クロチェット for more than 25 minutes).
+    """
+    return sortie.get('status') == 'launched_unconfirmed' and sortie.get('settled_target_owned') is True
+
+
 def _arrival_probe(mem, owned):
     """Read the list of a castle an army marched on before it became ours.
 
@@ -1380,7 +1390,10 @@ def _arrival_probe(mem, owned):
         castle = sortie.get('target') if isinstance(sortie, dict) else None
         if castle is not None and castle not in owned and reads_stops(mem):
             castle = chart.march_blocker(mem.get('chapter'), sortie.get('source'), castle, owned)
-        if (castle not in owned or sortie.get('status') != 'en_route'
+        unsure = isinstance(sortie, dict) and withdrawn_unconfirmed(sortie)
+        if unsure:
+            castle = sortie.get('source')       # only the list he may never have left can tell
+        if (castle not in owned or not (unsure or sortie.get('status') == 'en_route')
                 or sortie.get('purpose') == 'house'
                 or sortie.get('general') in marches(mem)
                 or type(asked.get(castle)) is int and 0 <= now - asked[castle] < routes.PROBE_INTERVAL):

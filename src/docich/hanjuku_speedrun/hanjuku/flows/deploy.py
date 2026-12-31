@@ -3059,13 +3059,15 @@ def _observe_garrison(screen, mem, order, *, complete=True):
         due.pop(castle, None)
         # The same castle may be requested under the on-screen spelling
         # (イデ！ draws as イデ！): a complete read settles both entries.
-        from docich.hanjuku_speedrun.hanjuku.flows.map import _castle_key, settle_launch_probes_from_roster
+        from docich.hanjuku_speedrun.hanjuku.flows.map import (
+            _castle_key, settle_launch_probes_from_roster, settle_withdrawn_launches_from_roster)
         for key in [k for k in due if _castle_key(k) == _castle_key(castle)]:
             due.pop(key, None)
         # A completed walk of the source list is the evidence a blind
         # world-map probe waits for (g1133: chapter 6 draws units as
         # portraits, so the Y view never showed the committed unit).
         settle_launch_probes_from_roster(mem, castle, present)
+        settle_withdrawn_launches_from_roster(mem, castle, present)
     if castle in _owned(mem):
         # A marching general the game stopped inside this castle is only
         # visible here: our own castles print no entry message. Continue his

@@ -4907,6 +4907,32 @@ def settle_launch_probes_from_roster(mem, castle, generals, *, complete=True):
                         else '出撃元の将軍一覧の1ページに出撃した将軍がいないため出撃成立とみなす'))
 
 
+def settle_withdrawn_launches_from_roster(mem, castle, generals):
+    """Close a withdrawn, never confirmed departure with its castle's whole list.
+
+    The order itself stays withdrawn (its target is ours). Still listed, he is
+    free again; gone, he is walking to the castle he was sent to.
+    """
+    from docich.hanjuku_speedrun.hanjuku.strategy import routes
+    for step, sortie in list(_sorties(mem).items()):
+        if (not isinstance(sortie, dict) or not rta_chart.withdrawn_unconfirmed(sortie)
+                or sortie.get('source') != castle or not sortie.get('general')):
+            continue
+        general, home = sortie['general'], sortie['general'] in generals
+        if home:
+            _sorties(mem).pop(step, None)
+            routes.forget_inbound(mem, general)
+        else:
+            transition_sortie_status(sortie, SortieStatus.EN_ROUTE, reason='source_roster_absent', strict=True)
+            sortie['target'] = sortie.get('target') or sortie.get('planned_target')
+            sortie['launch_confirmed'] = True
+        _record(mem, 'withdrawn_launch_settled', chart_step=step, general=general,
+                observed_metric={'castle': castle, 'home': home, 'target': sortie.get('planned_target'),
+                                 'roster': list(generals)[:12]},
+                reason=('取り下げた出撃の将軍が出撃元の一覧に残っているため、出発していないとみて次の出撃に使う' if home
+                        else '取り下げた出撃の将軍が出撃元の一覧にいないため、出発済みとして行先の到着確認へ回す'))
+
+
 def _rollback_unverified_launch(mem, step, probe, markers, reason=None):
     """A committed departure produced no unit marker: return it to pending.
 
