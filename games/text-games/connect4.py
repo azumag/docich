@@ -188,7 +188,14 @@ def choose_column(board, player, rng, depth=5, cache=None):
         board[row][col] = 0
         scored.append((value, col))
     best = max(value for value, _ in scored)
-    tied = [col for value, col in scored if value >= best - 2]
+    # Keep randomness only among exactly equal best moves.  The old two-point
+    # tolerance was meant to preserve variety, but this heuristic's small
+    # center/window terms make one or two points a real tactical difference:
+    # fixed-seed self-play fell from 140/150 X wins with exact ties to 124/150
+    # when near-ties were also randomized.  Exact ties still occur often in
+    # symmetric or flat positions (the empty board alone ties columns 3-5), so
+    # this does not collapse the broadcast into one repeated opening.
+    tied = [col for value, col in scored if value == best]
     return rng.choice(tied)
 
 
