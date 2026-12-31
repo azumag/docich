@@ -15,7 +15,13 @@ BEGIN {
 
 
   #INITIALIZATION
-  srand()
+  # AWKASTER_SEED is evaluation-only: production leaves it unset and keeps the
+  # normal time-seeded game, while fixed seeds make autoplay A/B comparisons
+  # pair the same monster layout instead of comparing unrelated random maps.
+  if (ENVIRON["AWKASTER_SEED"] != "")
+    srand(ENVIRON["AWKASTER_SEED"] + 0)
+  else
+    srand()
   PROCINFO["sorted_in"] = "@ind_num_asc"
   buffer[w,h]
   ZBuffer[w]
@@ -411,6 +417,25 @@ function compareSprites(i1, v1, i2, v2){
   return (v2["dist"] - v1["dist"])
 }
 
+function clearShot(tx, ty,   dx, dy, dist, steps, i, x, y) {
+  # Sample the segment to the target instead of trusting the forward half-plane.
+  # The map is tile based and tiles are one unit wide, so fifth-of-a-tile
+  # samples are dense enough to catch wall intersections without a raycast.
+  dx = tx - posX
+  dy = ty - posY
+  dist = sqrt(dx*dx + dy*dy)
+  steps = int(dist / 0.2)
+  if (steps < 1)
+    return 1
+  for (i = 1; i < steps; i++) {
+    x = posX + dx * i / steps
+    y = posY + dy * i / steps
+    if (worldMap(x, y) != 0)
+      return 0
+  }
+  return 1
+}
+
 function autoplay_key(   dx, dy, dist, cross, dot, nx, ny, i, angle, wx, wy) {
   autoRot = rotSpeed
   if (moves == 0 && inPosition())
@@ -421,7 +446,20 @@ function autoplay_key(   dx, dy, dist, cross, dot, nx, ny, i, angle, wx, wy) {
         dx = sprite[i]["posX"] - posX
         dy = sprite[i]["posY"] - posY
         dist = sqrt(dx*dx + dy*dy)
-        if (dist < 6 && dirX*dx + dirY*dy > 0)
+        dot = dirX*dx + dirY*dy
+        cross = dirX*dy - dirY*dx
+        if (cross < 0)
+          cross = -cross
+        # The old trigger fired for anything in the forward half-plane, even
+        # when the monster was far outside the bullet path or behind a wall.
+        # Bullets travel exactly along dirX/dirY and score only within one
+        # tile of a monster, so require a near-centered perpendicular offset
+        # and an unobstructed line before spending the reload window.  The
+        # threshold is intentionally a little wider than the instantaneous
+        # collision radius: monsters close distance while the bullet travels,
+        # and fixed-seed benchmarks favored 1.25 over both tighter and wider
+        # triggers without reintroducing half-plane spam.
+        if (dist < 6 && dot > 0 && cross < 1.25 && clearShot(sprite[i]["posX"], sprite[i]["posY"]))
           return FIRE_KEY
       }
     }
