@@ -14,7 +14,7 @@ from docich.hanjuku_speedrun.hanjuku.os_layer.screen import SUMMER_BONUS_CHOICES
 # rebinding through the hanjuku_policy facade reaches every policy caller while
 # screen.parse keeps its own binding, as in the single-module policy.
 from docich.hanjuku_speedrun.hanjuku.os_layer.screen import own_camps  # noqa: F401
-from docich.hanjuku_speedrun.hanjuku.os_layer.font import TextLine, UNKNOWN
+from docich.hanjuku_speedrun.hanjuku.os_layer.font import TextLine, UNKNOWN, _DAKUTEN, _HANDAKUTEN
 from docich.hanjuku_speedrun.hanjuku.os_layer.pixels import bit_points, near_bits
 from docich.hanjuku_speedrun import hanjuku_chart as chart, hanjuku_reference as reference
 from docich.hanjuku_speedrun.hanjuku_egg_reference import GENERAL_HP
@@ -1074,27 +1074,41 @@ def _empty_card_select(screen) -> bool:
     return not any(card in word for _, _, word in _options(screen) for card in ALL_CARD_NAMES)
 
 
-def _slot_card(row, occluded):
-    """The one card a panel slot names, its hidden last glyphs filled in, or None.
+def _slot_card(screen, y, row, occluded):
+    """``(card, row)`` of a panel slot, or None; the row with its hidden marks put back.
 
-    いちじょうだに's sprite covered the last glyph of two slots: ミックミー read as
-    ミックミ, the departure was approved blind and ゼウス fought two generals with
-    three unused cards on him (g2025 2027-01-01 04:43:14). As in the card list
-    (``_card_with_hidden_stock``), four glyphs or more that begin exactly one
-    card name are that card when every glyph left of it is UNKNOWN: drawn over,
-    not absent (a name still being written stays unread).
+    いちじょうだに's sprite covers the last glyph of the first two slots and the
+    voicing mark over the third: ミックミー read as ミックミ and グリンボー as
+    グリンホー. The departure was approved blind and ゼウス fought two generals with
+    three unused cards on him (g2025 2027-01-01 04:43:14, 04:58:45). Four glyphs
+    or more that begin exactly one card name are that card when every remaining
+    glyph is UNKNOWN: drawn over, not absent (a name still being written stays
+    unread). A glyph may miss its mark only where the mark's tile is UNKNOWN.
     """
-    spans = TextLine(0, tuple((x, ch) for x, ch in row if x >= 176)).spans()
+    spans = TextLine(y, tuple((x, ch) for x, ch in row if x >= 176)).spans()
     if len(spans) != 1 or spans[0][0] != 176:
         return None
     name = spans[0][1]
-    if name in ALL_CARD_NAMES or not occluded or len(name) < 4:
-        return name if name in ALL_CARD_NAMES else None
-    found = [other for other in ALL_CARD_NAMES if other.startswith(name)]
-    cells = dict(row)
-    if len(found) != 1 or any(cells.get(176 + 8 * i) != UNKNOWN for i in range(len(name), len(found[0]))):
+    if name in ALL_CARD_NAMES:
+        return name, row
+    if not occluded or len(name) < 4:
         return None
-    return found[0]
+    marks = {x for line in screen.lines if line.y == y - 8 for x, ch in line.cells if ch == UNKNOWN}
+    cells = dict(row)
+    def reads_as(card):
+        for i, want in enumerate(card):
+            x, seen = 176 + 8 * i, cells.get(176 + 8 * i)
+            if i >= len(name):
+                if seen != UNKNOWN:
+                    return False
+            elif seen != want and not (x in marks and want in (seen.translate(_DAKUTEN), seen.translate(_HANDAKUTEN))):
+                return False
+        return len(name) <= len(card)
+    found = [card for card in ALL_CARD_NAMES if reads_as(card)]
+    if len(found) != 1:
+        return None
+    shown = {176 + 8 * i: ch for i, ch in enumerate(found[0][:len(name)])}
+    return found[0], tuple((x, shown.get(x, ch)) for x, ch in row)
 
 
 def _sortie_inventory(screen, *, occluded=0):
@@ -1140,10 +1154,10 @@ def _sortie_inventory(screen, *, occluded=0):
         return lost <= occluded
     first = cells(47)
     heading = text_cells(136, 'きりふだ')
-    card = _slot_card(first, occluded)
-    if card is None:
+    slot = _slot_card(screen, 47, first, occluded)
+    if slot is None:
         return None
-    cards = [card]
+    cards, read = [slot[0]], {47: slot[1]}
     expected = {47: heading + text_cells(176, cards[0]), 63: (), 79: (),
                 95: text_cells(136, 'ーしゅつげき') + text_cells(192, 'しますか?ー'),
                 111: text_cells(160, 'うむッ!'), 127: text_cells(160, 'いかんッ!')}
@@ -1155,13 +1169,14 @@ def _sortie_inventory(screen, *, occluded=0):
             continue
         if empty_tail:
             return None
-        card = _slot_card(row, occluded)
-        if card is None:
+        slot = _slot_card(screen, y, row, occluded)
+        if slot is None:
             return None
-        cards.append(card)
-        expected[y] = text_cells(176, card)
+        cards.append(slot[0])
+        read[y] = slot[1]
+        expected[y] = text_cells(176, slot[0])
     for y, wanted in expected.items():
-        if not matches(cells(y, 160 if y in (111, 127) else 136), wanted):
+        if not matches(read.get(y) or cells(y, 160 if y in (111, 127) else 136), wanted):
             return None
     # Background and dakuten/cursor UNKNOWNs are not body text. Additional
     # known text anywhere else inside this right panel is uncalibrated.

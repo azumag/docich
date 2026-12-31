@@ -217,6 +217,19 @@ def test_the_hidden_end_of_a_card_name_is_filled_in():
     assert policy._sortie_inventory(screen, occluded=OCCLUDED) == ['ミックミー'] * 3
 
 
+def test_the_live_panel_with_the_castle_over_the_kit_reads_all_three_cards():
+    """g2025 04:58:45, ナストリーニ: グリンボ, グリンボ and グリンホー, its mark hidden too."""
+    screen = parse(read_png(ROOT / 'g2025-confirm-castle-over-kit.png'))
+    assert policy._sortie_inventory(screen) is None
+    assert policy._sortie_inventory(screen, occluded=OCCLUDED) == ['グリンボー'] * 3
+
+
+def test_a_glyph_without_its_mark_needs_the_mark_tile_covered():
+    screen = measured_loaded_sortie(('グリンボー',))
+    replace_cell(screen, 47, 200, 'ホ')
+    assert policy._sortie_inventory(screen, occluded=OCCLUDED) is None
+
+
 def test_an_absent_name_end_is_not_a_hidden_one():
     screen = measured_loaded_sortie(('ミックミー',))
     replace_cell(screen, 47, 208, None)
