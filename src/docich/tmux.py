@@ -65,6 +65,17 @@ OWNERSHIP_ROLE_ENV = "DOCICH_TMUX_ROLE"
 # population means the ownership inference itself is not trustworthy.
 MAX_ORPHAN_SWEEP_PROCESSES = 64
 
+# tmux accepts several commands in one client invocation separated by ``;``.
+# Read the three fixed ownership tags in that order inside one bounded client
+# process: window and session option scopes stay exact (unlike a format probe,
+# where a window tag can shadow a session tag), while a wedged server gets one
+# timeout budget instead of three serial ones.
+_OWNERSHIP_OPTION_NAMES = (
+    "@docich_runtime_id",
+    "@docich_generation",
+    "@docich_role",
+)
+
 
 class ProtectedTeardownPids(frozenset):
     """PIDs a teardown must never signal, re-evaluated at sweep time.
@@ -255,6 +266,14 @@ def ownership_environment(ownership: TmuxOwnership) -> dict[str, str]:
         OWNERSHIP_GENERATION_ENV: str(ownership.generation),
         OWNERSHIP_ROLE_ENV: ownership.role,
     }
+
+
+def _ownership_from_options_output(text: str) -> TmuxOwnership:
+    """Parse the three fixed ownership lines from one batched tmux probe."""
+    parts = text.splitlines()
+    if len(parts) != 3:
+        raise ValueError("ownership options response is invalid")
+    return TmuxOwnership(parts[0], int(parts[1]), parts[2])
 
 
 class Tmux:
@@ -551,33 +570,36 @@ class Tmux:
                 "session ownership設定",
             )
 
-    def _read_option(self, target: str, option: str, *, window: bool) -> str:
-        args = ["show-options"]
-        if window:
-            args.append("-w")
-        args += ["-v", "-t", target, option]
-        result = self._checked(args, "ownership確認")
-        return result.stdout.strip()
+    @staticmethod
+    def _ownership_probe_args(target: str, *, window: bool) -> list[str]:
+        args: list[str] = []
+        for index, option in enumerate(_OWNERSHIP_OPTION_NAMES):
+            if index:
+                args.append(";")
+            args.append("show-options")
+            if window:
+                args.append("-w")
+            args += ["-v", "-t", target, option]
+        return args
 
-    def _read_option_bounded(
+    def _read_ownership_options(self, target: str, *, window: bool) -> TmuxOwnership:
+        result = self._checked(self._ownership_probe_args(target, window=window), "ownership確認")
+        return _ownership_from_options_output(result.stdout)
+
+    def _read_ownership_options_bounded(
         self,
         target: str,
-        option: str,
         *,
         window: bool,
         timeout_s: float,
-    ) -> str:
-        args = ["show-options"]
-        if window:
-            args.append("-w")
-        args += ["-v", "-t", target, option]
+    ) -> TmuxOwnership:
         output = self._run_bounded(
-            args,
+            self._ownership_probe_args(target, window=window),
             operation="ownership check",
             max_output_bytes=256,
             timeout_s=timeout_s,
         )
-        return output.decode("utf-8", errors="replace").strip()
+        return _ownership_from_options_output(output.decode("utf-8", errors="replace"))
 
     def window_target_exists(self, target: str, *, strict: bool = False) -> bool:
         """Return True when the window exists.
@@ -646,22 +668,14 @@ class Tmux:
     def read_window_ownership(self, target: str) -> TmuxOwnership:
         validate_tmux_window_ref(target)
         try:
-            return TmuxOwnership(
-                runtime_id=self._read_option(target, "@docich_runtime_id", window=True),
-                generation=int(self._read_option(target, "@docich_generation", window=True)),
-                role=self._read_option(target, "@docich_role", window=True),
-            )
+            return self._read_ownership_options(target, window=True)
         except (ValueError, TypeError) as exc:
             raise OwnershipMismatchError("window ownership tagが不正です") from exc
 
     def read_session_ownership(self, session: str) -> TmuxOwnership:
         validate_tmux_session_ref(session)
         try:
-            return TmuxOwnership(
-                runtime_id=self._read_option(session, "@docich_runtime_id", window=False),
-                generation=int(self._read_option(session, "@docich_generation", window=False)),
-                role=self._read_option(session, "@docich_role", window=False),
-            )
+            return self._read_ownership_options(session, window=False)
         except (ValueError, TypeError) as exc:
             raise OwnershipMismatchError("session ownership tagが不正です") from exc
 
@@ -673,19 +687,7 @@ class Tmux:
     ) -> TmuxOwnership:
         validate_tmux_window_ref(target)
         try:
-            return TmuxOwnership(
-                runtime_id=self._read_option_bounded(
-                    target, "@docich_runtime_id", window=True, timeout_s=timeout_s
-                ),
-                generation=int(
-                    self._read_option_bounded(
-                        target, "@docich_generation", window=True, timeout_s=timeout_s
-                    )
-                ),
-                role=self._read_option_bounded(
-                    target, "@docich_role", window=True, timeout_s=timeout_s
-                ),
-            )
+            return self._read_ownership_options_bounded(target, window=True, timeout_s=timeout_s)
         except (ValueError, TypeError) as exc:
             raise OwnershipMismatchError("bounded window ownership tag is invalid") from exc
 
@@ -697,19 +699,7 @@ class Tmux:
     ) -> TmuxOwnership:
         validate_tmux_session_ref(session)
         try:
-            return TmuxOwnership(
-                runtime_id=self._read_option_bounded(
-                    session, "@docich_runtime_id", window=False, timeout_s=timeout_s
-                ),
-                generation=int(
-                    self._read_option_bounded(
-                        session, "@docich_generation", window=False, timeout_s=timeout_s
-                    )
-                ),
-                role=self._read_option_bounded(
-                    session, "@docich_role", window=False, timeout_s=timeout_s
-                ),
-            )
+            return self._read_ownership_options_bounded(session, window=False, timeout_s=timeout_s)
         except (ValueError, TypeError) as exc:
             raise OwnershipMismatchError("bounded session ownership tag is invalid") from exc
 

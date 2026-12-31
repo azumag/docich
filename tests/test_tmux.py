@@ -282,7 +282,7 @@ class TestCheckedOperations(unittest.TestCase):
         mock_run.side_effect = [
             _ok("@7\n"),
             _ok(), _ok(), _ok(),
-            _ok("g1-abcdef\n"), _ok("1\n"), _ok("game\n"),
+            _ok("g1-abcdef\n1\ngame\n"),
         ]
         window_id = self.tmux.create_window_owned("game-g1", ["true"], self.owner)
         self.assertEqual(window_id, "@7")
@@ -394,9 +394,7 @@ class TestCheckedOperations(unittest.TestCase):
     def test_owned_kill_refuses_mismatched_tags(self, mock_run):
         mock_run.side_effect = [
             _ok("game-g1\n"),
-            _ok("g2-abcdef\n"),
-            _ok("2\n"),
-            _ok("game\n"),
+            _ok("g2-abcdef\n2\ngame\n"),
         ]
         with self.assertRaises(tmux_mod.OwnershipMismatchError):
             self.tmux.kill_window_owned("docich:game-g1", self.owner)
@@ -408,9 +406,7 @@ class TestCheckedOperations(unittest.TestCase):
     def test_owned_kill_stops_pane_descendants_before_window(self, mock_run, mock_terminate):
         mock_run.side_effect = [
             _ok("game-g1\n"),
-            _ok("g1-abcdef\n"),
-            _ok("1\n"),
-            _ok("game\n"),
+            _ok("g1-abcdef\n1\ngame\n"),
             _ok("123\n"),
             _ok("4321\n"),
             _ok("123\n"),
@@ -462,21 +458,37 @@ class TestCheckedOperations(unittest.TestCase):
         self.assertEqual(len(mock_run.call_args_list), 1)
 
     @mock.patch("docich.tmux.procs.run_bounded_output")
-    def test_bounded_session_ownership_uses_small_timed_reads(self, mock_bounded):
-        mock_bounded.side_effect = [
-            subprocess.CompletedProcess(args=[], returncode=0, stdout=b"g1-abcdef\n", stderr=b""),
-            subprocess.CompletedProcess(args=[], returncode=0, stdout=b"1\n", stderr=b""),
-            subprocess.CompletedProcess(args=[], returncode=0, stdout=b"adapter\n", stderr=b""),
-        ]
+    def test_bounded_session_ownership_uses_one_small_timed_read(self, mock_bounded):
+        mock_bounded.return_value = subprocess.CompletedProcess(
+            args=[], returncode=0, stdout=b"g1-abcdef\n1\nadapter\n", stderr=b""
+        )
         self.assertEqual(
             self.tmux.read_session_ownership_bounded("docich-game-g1"),
             tmux_mod.TmuxOwnership("g1-abcdef", 1, "adapter"),
         )
-        for call in mock_bounded.call_args_list:
-            self.assertLessEqual(call.kwargs["max_output_bytes"], 256)
-            self.assertLessEqual(call.kwargs["timeout"], 0.5)
-            self.assertTrue(call.kwargs["strip_tmux"])
-            self.assertIn("show-options", call.args[0])
+        self.assertEqual(len(mock_bounded.call_args_list), 1)
+        call = mock_bounded.call_args_list[0]
+        self.assertLessEqual(call.kwargs["max_output_bytes"], 256)
+        self.assertLessEqual(call.kwargs["timeout"], 0.5)
+        self.assertTrue(call.kwargs["strip_tmux"])
+        self.assertIn("show-options", call.args[0])
+        self.assertNotIn("-w", call.args[0])
+
+    @mock.patch("docich.tmux.procs.run_bounded_output")
+    def test_bounded_window_ownership_uses_window_scope_in_one_probe(self, mock_bounded):
+        mock_bounded.return_value = subprocess.CompletedProcess(
+            args=[], returncode=0, stdout=b"g1-abcdef\n1\ngame\n", stderr=b""
+        )
+        self.assertEqual(
+            self.tmux.read_window_ownership_bounded("docich:game-g1"),
+            tmux_mod.TmuxOwnership("g1-abcdef", 1, "game"),
+        )
+        self.assertEqual(len(mock_bounded.call_args_list), 1)
+        args = mock_bounded.call_args.args[0]
+        self.assertIn("show-options", args)
+        self.assertIn("-w", args)
+        self.assertEqual(args.count("show-options"), 3)
+        self.assertEqual(args.count(";"), 2)
 
     @mock.patch("docich.tmux.procs.run_bounded_output")
     def test_bounded_window_listing_fails_closed_and_caps_output(self, mock_bounded):

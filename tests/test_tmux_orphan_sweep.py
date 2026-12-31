@@ -47,7 +47,7 @@ class TestOwnershipEnvironmentExport(unittest.TestCase):
             mock_run.side_effect = [
                 _ok("@7\n"),
                 _ok(), _ok(), _ok(),
-                _ok("g1-abcdef\n"), _ok("1\n"), _ok("game\n"),
+                _ok("g1-abcdef\n1\ngame\n"),
             ]
             window_id = tmux.create_window_owned(
                 "game-g1", ["moon-buggy"], OWNER, env={"DISPLAY": ":99"}
@@ -70,7 +70,7 @@ class TestOwnershipEnvironmentExport(unittest.TestCase):
             mock_run.side_effect = [
                 _ok("$4\n"), _ok(),
                 _ok(), _ok(), _ok(),
-                _ok("g1-abcdef\n"), _ok("1\n"), _ok("adapter\n"),
+                _ok("g1-abcdef\n1\nadapter\n"),
                 _ok(),
             ]
             session_id = tmux.create_game_session_owned(
@@ -101,7 +101,7 @@ class TestOrphanSweepOnWindowTeardown(unittest.TestCase):
     def _window_kill_calls() -> list[subprocess.CompletedProcess]:
         return [
             _ok("game-g1\n"),
-            _ok("g1-abcdef\n"), _ok("1\n"), _ok("game\n"),
+            _ok("g1-abcdef\n1\ngame\n"),
             _ok("123\n"),
             _ok("4321\n"),
             _ok("123\n"),
@@ -251,7 +251,7 @@ class TestOrphanSweepOnWindowTeardown(unittest.TestCase):
         server_pid = 4321
         mock_run.side_effect = [
             _ok("game-g1\n"),                               # window_target_exists
-            _ok("g1-abcdef\n"), _ok("1\n"), _ok("game\n"),   # window ownership
+            _ok("g1-abcdef\n1\ngame\n"),   # window ownership
             _ok("123\n"),                                    # pane leader
             _ok(f"{server_pid}\n"),                          # display-message server
             _ok("123\n"),                                    # server pane listing
@@ -285,7 +285,7 @@ class TestOrphanSweepOnWindowTeardown(unittest.TestCase):
         server_pid, display_pane, audio_pane, orphan = 4321, 9001, 9002, 4242
         mock_run.side_effect = [
             _ok("game-g1\n"),                                # window_target_exists
-            _ok("g1-abcdef\n"), _ok("1\n"), _ok("game\n"),    # window ownership
+            _ok("g1-abcdef\n1\ngame\n"),    # window ownership
             _ok("123\n"),                                     # target pane leader
             _ok(f"{server_pid}\n"),                           # display-message server
             _ok(f"123\n{display_pane}\n{audio_pane}\n"),       # server pane listing
@@ -329,7 +329,7 @@ class TestOrphanSweepOnWindowTeardown(unittest.TestCase):
         # panes are outside its target, so it must not stop anything.
         mock_run.side_effect = [
             _ok("game-g1\n"),
-            _ok("g1-abcdef\n"), _ok("1\n"), _ok("game\n"),
+            _ok("g1-abcdef\n1\ngame\n"),
             _ok("123\n"),
             _ok("4321\n"),
             _fail("failed to connect to server: Connection refused"),
@@ -437,7 +437,7 @@ class TestDynamicChildProtection(unittest.TestCase):
         server_pid, display_pane, late_child, orphan = 4321, 9001, 7777, 4242
         mock_run.side_effect = [
             _ok("game-g1\n"),                               # window_target_exists
-            _ok("g1-abcdef\n"), _ok("1\n"), _ok("game\n"),  # window ownership
+            _ok("g1-abcdef\n1\ngame\n"),  # window ownership
             _ok("123\n"),                                   # target pane leader
             _ok(f"{server_pid}\n"),                         # display-message server
             _ok(f"123\n{display_pane}\n"),                  # server pane listing
@@ -473,7 +473,7 @@ class TestOrphanSweepOnSessionTeardown(unittest.TestCase):
     def _session_kill_calls() -> list[subprocess.CompletedProcess]:
         return [
             _ok(),
-            _ok("g1-abcdef\n"), _ok("1\n"), _ok("adapter\n"),
+            _ok("g1-abcdef\n1\nadapter\n"),
             _ok("123\n"),
             _ok("4321\n"),
             _ok("123\n"),

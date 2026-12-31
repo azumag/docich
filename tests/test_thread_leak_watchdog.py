@@ -24,19 +24,19 @@ def test_watchdog_reports_leaked_thread(tmp_path):
         def test_clean():
             assert True
     """), encoding="utf-8")
-    # conftest.py は tests/ 配下にだけ効くため、tests/ 内へ一時配置して実行する。
-    placed = ROOT / "tests" / "test_zz_watchdog_demo_tmp.py"
-    try:
-        placed.write_text(demo.read_text(encoding="utf-8"), encoding="utf-8")
-        proc = subprocess.run(
-            [sys.executable, "-m", "pytest", str(placed.name), "-q", "-p", "no:cacheprovider"],
-            cwd=ROOT / "tests",
-            capture_output=True,
-            text=True,
-            timeout=120,
-        )
-    finally:
-        placed.unlink(missing_ok=True)
+    # xdist では別ワーカーの shard 集計が tests/ を走査するため、一時ファイルを
+    # tests/ へ置くと集計対象の出現・消失競合になる。現行 conftest を tmp へ
+    # コピーすれば同じ watchdog 実装を、リポジトリの tests/ を汚染せず実行できる。
+    (tmp_path / "conftest.py").write_text(
+        (ROOT / "tests" / "conftest.py").read_text(encoding="utf-8"), encoding="utf-8"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-m", "pytest", str(demo.name), "-q", "-p", "no:cacheprovider"],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
     output = proc.stdout + proc.stderr
     assert proc.returncode == 0, output[-2000:]
     assert "thread leak" in output, output[-2000:]
