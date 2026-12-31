@@ -230,6 +230,7 @@ def test_an_entry_whose_fight_left_no_result_is_sent_again():
     assert _plan_region(mem)['orders']['3-B1'] == 'pending'
     assert _sorties(mem)['3-B1']['status'] == 'overdue'
     assert mem['boss_relaunch'] == {'3-B1': 1}
+    assert mem['boss_no_start_stage'] == 'post_entry_unmeasured'
     (record,) = decisions(mem, 'boss_sortie_overdue')
     assert record['resulting_event'] == 'relaunch:1'
     assert '3-B1' not in _plan_region(mem).get('general_override', {})

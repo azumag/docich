@@ -3074,7 +3074,9 @@ a0006-g1990 第12話（2026-12-31 02:21–02:38 JST）の再確認では、02:21
   `post_entry`（ボス突入後）、`post_entry_unmeasured`（突入後に勝敗の win/loss を実測しないまま閉じた後）を
   分ける。decision journal は観測ごとの出力バッファなので、段階は章寿命の
   `boss_no_start_stage` へボス注文開始・ボス突入・closure で更新する。hot-load前の章では
-  boss sortieの `entry_closed_tick` / `entry_closed_fight` から同じ段階を推定する。
+  boss sortieの有無、`status == 'arrived'`、`entry_closed_tick` / `entry_closed_fight`
+  から同じ段階を推定する。このfallbackは勝敗結果を持たないため、明示された未測定close
+  だけを `post_entry_unmeasured` とみなす下限になる。
   `boss_battle_seed_closed` には `fight_closed` を残し、戦闘HPの有無と勝敗判定を
   区別する。stage は win/loss の残らない closure を `post_entry_unmeasured` とする。
 - `start_stage` が変わったときは同じ阻止条件でも再記録する。月次監査の bounded row と
