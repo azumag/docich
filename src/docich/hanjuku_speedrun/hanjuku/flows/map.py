@@ -30,7 +30,7 @@ from docich.hanjuku_speedrun.hanjuku.strategy import goals
 from docich.hanjuku_speedrun.hanjuku.strategy.kit import _deploy_cards, _is_boss_order
 from docich.hanjuku_speedrun.hanjuku.strategy.execution import departure_snapshot, _valid_departure
 from docich.hanjuku_speedrun.hanjuku.state.regions import world as _world, flow, journal, flow as _flow, journal as _journal, sorties as _sorties, plan as _plan_region
-from docich.hanjuku_speedrun.hanjuku.strategy.orders import BOSS_COMPANION_WAIT_TICKS, BOSS_TARGET_CANCEL_LIMIT, SOURCE_MISS_LIMIT, _boss_companion_wait_expired, _broken_hero_order, clear_sortie_launch_priority, drop_retired_step_context, _finish_order, note_failed_local_step, note_roster_probe_failed, _garrison_move, _give_up_source, _launch_probe_matches_live_sortie, _near_goal, _order, _order_for_step, _ready, _recall_goal, _retire_unentered_sortie, _sortie_general, _sortie_resume_arm, _sortie_resume_due, _sortie_resume_outcome, _sortie_resume_reconcile, _sortie_resume_resumed, _sortie_resume_target_unverified, _source, hero_attack_sortie_allowed, SORTIE_PICKER_RESUME_LIMIT, next_order, order_dispatch_starved, parked_boss_steps, active_sortie_floor_dispatch, arm_sortie_launch_priority, active_sortie_launch_priority, note_order_dispatch_activity, note_boss_no_start_order
+from docich.hanjuku_speedrun.hanjuku.strategy.orders import BOSS_COMPANION_WAIT_TICKS, BOSS_TARGET_CANCEL_LIMIT, SOURCE_MISS_LIMIT, _boss_companion_wait_expired, _broken_hero_order, clear_sortie_launch_priority, drop_retired_step_context, fell_at_source, withdraw_fallen_departure, _finish_order, note_failed_local_step, note_roster_probe_failed, _garrison_move, _give_up_source, _launch_probe_matches_live_sortie, _near_goal, _order, _order_for_step, _ready, _recall_goal, _retire_unentered_sortie, _sortie_general, _sortie_resume_arm, _sortie_resume_due, _sortie_resume_outcome, _sortie_resume_reconcile, _sortie_resume_resumed, _sortie_resume_target_unverified, _source, hero_attack_sortie_allowed, SORTIE_PICKER_RESUME_LIMIT, next_order, order_dispatch_starved, parked_boss_steps, active_sortie_floor_dispatch, arm_sortie_launch_priority, active_sortie_launch_priority, note_order_dispatch_activity, note_boss_no_start_order
 from docich.hanjuku_speedrun.hanjuku.strategy.replan import _off_chart
 from docich.hanjuku_speedrun.hanjuku.judgment.battle import note_station_left
 from docich.hanjuku_speedrun.hanjuku.flows.result import FlowResult
@@ -241,6 +241,12 @@ def observe_sortie_transition(screen, mem, previous_kind=None):
     if snapshot is None:
         return  # a foreign confirmation never becomes departure ownership
     general = snapshot['general']
+    if not departure_input_sent and fell_at_source(mem, general, snapshot['source']):
+        # The castle's defence interrupted the picker and he fell in it.
+        withdraw_fallen_departure(mem, step, general, snapshot['source'])
+        for key in ('expect_menu', 'expect_menu_reads', 'expect_menu_count_tick'):
+            mem.pop(key, None)
+        return
     _world(mem).setdefault('launched_orders', {})[step] = snapshot
     previous = _sorties(mem).get(step)
     if previous:
@@ -257,7 +263,7 @@ def observe_sortie_transition(screen, mem, previous_kind=None):
         'aimed_cell': (list((chart.castles(mem.get('chapter') or 0) or {}).get(order['target']) or ()) or None),
         **_aimed_probe(mem, order['target'], step, snapshot.get('aimed_probe_cell')),
         'evidence': deepcopy({k: v for k, v in context.items() if k != 'departure_order'}),
-        'tick': int(mem.get('tick') or 0),
+        'tick': int(mem.get('tick') or 0), 'departure_input_sent': departure_input_sent,
         **({'departure_binding': deepcopy(snapshot['departure_binding'])}
            if 'departure_binding' in snapshot else {}),
         **({'confirmation_tick': snapshot['departure_binding']['confirm_tick']}
