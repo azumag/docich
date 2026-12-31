@@ -40,6 +40,11 @@ STATE_FILE = "nethack_corner.json"
 LOCK_FILE = "locks/nethack-corner.lock"
 TICK_GUARD_FILE = "locks/nethack-corner-tick.lock"
 DELIVERY_SOURCE = "nethack-corner"
+# After the corner's own stall guard has already fired, keep one more bounded
+# grace period before an unsaved stalled runtime may be abandoned.  This is
+# deliberately longer than the rotation-latch auto-recovery cadence and is
+# not permission to bypass the teardown/process-absence proof.
+STALLED_ABANDONMENT_GRACE_S = 900.0
 
 # Viewer-facing claims stay capability-accurate: P1 adds durable run history,
 # but graphical tiles and automated AI play are still later phases.
@@ -455,6 +460,253 @@ class NethackCornerManager(RetroCornerManager):
             detail="dead-active retireを確認してinterruptedとして確定しました",
         )
 
+    def _stalled_abandonment_eligible(self, state: dict[str, object]) -> bool:
+        """True only when the corner's own finished observation proves a stall.
+
+        ``finish_reason`` is written only after the visible TTY stayed unchanged
+        for the configured stall guard.  Require that observation to have been
+        readable and require the additional post-finish grace so a transient
+        pager chain is never treated as disposable.
+        """
+
+        if state.get("finish_reason") != "stalled" or state.get("screen_readable") is not True:
+            return False
+        unchanged = state.get("screen_unchanged_seconds")
+        if not isinstance(unchanged, (int, float)) or isinstance(unchanged, bool):
+            return False
+        stall_s = float(self.config.stall_timeout_minutes) * 60.0
+        if unchanged + 0.001 < stall_s:
+            return False
+        raw_completed = state.get("completed_at")
+        if not isinstance(raw_completed, str) or not raw_completed:
+            return False
+        try:
+            completed = dt.datetime.fromisoformat(raw_completed)
+        except ValueError:
+            return False
+        if completed.tzinfo is None:
+            completed = completed.replace(tzinfo=self.tz)
+        age = (self._local_now() - completed.astimezone(self.tz)).total_seconds()
+        return age >= STALLED_ABANDONMENT_GRACE_S
+
+    @staticmethod
+    def _valid_restore_abandonment_record(
+        record: object,
+        *,
+        request_id: str,
+        restore_id: str,
+        original_generation: int,
+    ) -> bool:
+        """Validate the fixed durable abandonment intent/audit record."""
+
+        keys = {
+            "schema_version", "rotation_request_id", "restore_request_id",
+            "original_generation", "source", "status", "teardown_proven",
+            "process_absence_proven", "abandonment_reason",
+        }
+        if not isinstance(record, dict) or set(record) != keys:
+            return False
+        source = record.get("source")
+        return bool(
+            record.get("schema_version") == 1
+            and record.get("rotation_request_id") == request_id
+            and record.get("restore_request_id") == restore_id
+            and record.get("original_generation") == original_generation
+            and record.get("status") in {"pending", "teardown-proven", "completed"}
+            and type(record.get("teardown_proven")) is bool
+            and type(record.get("process_absence_proven")) is bool
+            and ((record.get("status") == "pending"
+                  and record.get("teardown_proven") is False
+                  and record.get("process_absence_proven") is False)
+                 or (record.get("status") in {"teardown-proven", "completed"}
+                     and record.get("teardown_proven") is True
+                     and record.get("process_absence_proven") is True))
+            and record.get("abandonment_reason") == "stalled"
+            and isinstance(source, dict)
+            and set(source) == {"game", "runtime_id", "generation", "lease_id"}
+            and source.get("game") == GAME_NAME
+            and type(source.get("generation")) is int
+            and source["generation"] >= 1
+            and all(isinstance(source.get(key), str) and bool(source.get(key))
+                    for key in ("runtime_id", "lease_id"))
+        )
+
+    @staticmethod
+    def _canonical_abandonment_proved(canonical: dict, source: dict, request_id: str) -> bool:
+        """Verify canonical's own teardown audit, not merely the corner's intent."""
+
+        last = canonical.get("last_result")
+        return bool(
+            isinstance(last, dict)
+            and last.get("operation") == "recover"
+            and last.get("status") == "succeeded"
+            and last.get("abandonment_reason") == "stalled"
+            and last.get("abandonment_request_id") == request_id
+            and last.get("abandoned_runtime") == source
+        )
+
+    @staticmethod
+    def _canonical_idle_clean(canonical: dict) -> bool:
+        return bool(
+            canonical.get("phase") == "idle"
+            and canonical.get("active") is None
+            and canonical.get("candidate") is None
+            and canonical.get("previous") is None
+            and canonical.get("operation") is None
+            and canonical.get("request_id") is None
+            and canonical.get("deadline_at") is None
+            and canonical.get("retiring") == []
+        )
+
+    def _new_restore_abandonment_record(
+        self,
+        *,
+        request_id: str,
+        restore_id: str,
+        original_generation: int,
+        source: dict,
+    ) -> dict:
+        return {
+            "schema_version": 1,
+            "rotation_request_id": request_id,
+            "restore_request_id": restore_id,
+            "original_generation": original_generation,
+            "source": dict(source),
+            "status": "pending",
+            "teardown_proven": False,
+            "process_absence_proven": False,
+            "abandonment_reason": "stalled",
+        }
+
+    def _recover_stalled_abandonment(
+        self,
+        state: dict[str, object],
+        canonical: dict,
+        *,
+        request_id: str,
+        restore_id: str,
+        original_generation: int,
+        source_identity: dict,
+    ) -> CornerResult:
+        """Drive the fenced unsaved abandonment and the later idle cleanup.
+
+        The durable record is written before touching tmux.  It is audit and
+        crash recovery evidence, never proof by itself: canonical must carry
+        the coordinator's own exact ``abandoned_runtime`` before the empty
+        idle slot can be accepted.
+        """
+
+        record = state.get("restore_abandonment")
+        if record is not None and not self._valid_restore_abandonment_record(
+            record, request_id=request_id, restore_id=restore_id,
+            original_generation=original_generation,
+        ):
+            return CornerResult("failed", game=GAME_NAME,
+                                detail="stalled abandonment record unproven")
+        if isinstance(record, dict) and record["source"] != source_identity:
+            return CornerResult("failed", game=GAME_NAME,
+                                detail="stalled abandonment source differs")
+
+        active = canonical.get("active")
+        if isinstance(active, dict):
+            if any(active.get(key) != source_identity.get(key)
+                   for key in ("game", "runtime_id", "generation", "lease_id")):
+                return CornerResult("failed", game=GAME_NAME,
+                                    detail="stalled abandonment source fence lost")
+            if record is None:
+                record = self._new_restore_abandonment_record(
+                    request_id=request_id, restore_id=restore_id,
+                    original_generation=original_generation,
+                    source=source_identity,
+                )
+                state["restore_abandonment"] = record
+                # Commit the abandonment intent before the first destructive
+                # teardown step.  A crash therefore retries this same fenced
+                # path rather than falling back to save/replay semantics.
+                self._write_state(state)
+
+            abandoned = self.coordinator.abandon_stalled_active(
+                expected_snapshot=canonical,
+                expected_source=source_identity,
+                abandonment_request_id=request_id,
+                timeout_s=120.0,
+            )
+            status = getattr(abandoned, "status", None)
+            if status == "busy":
+                return CornerResult("queued", game=GAME_NAME,
+                                    detail="stalled abandonment busy")
+            if status != "succeeded":
+                return CornerResult("failed", game=GAME_NAME,
+                                    detail="stalled runtime process absence unproven")
+            record.update(
+                status="teardown-proven",
+                teardown_proven=True,
+                process_absence_proven=True,
+            )
+            state["restore_abandonment"] = record
+            self._write_state(state)
+            canonical, missing = self.store.canonical.load()
+            if missing:
+                return CornerResult("failed", game=GAME_NAME,
+                                    detail="canonical unavailable")
+
+        if record is None:
+            # The pre-destructive intent write is part of the crash contract.
+            # Without it an already-empty canonical state is ambiguous and
+            # must not be treated as an abandoned slot.
+            return CornerResult("failed", game=GAME_NAME,
+                                detail="stalled abandonment intent missing")
+        if not self._canonical_abandonment_proved(canonical, source_identity, request_id):
+            return CornerResult("failed", game=GAME_NAME,
+                                detail="stalled abandonment teardown proof missing")
+        if record.get("teardown_proven") is not True:
+            record.update(status="teardown-proven", teardown_proven=True,
+                          process_absence_proven=True)
+            state["restore_abandonment"] = record
+            self._write_state(state)
+
+        if not self._canonical_idle_clean(canonical):
+            if (canonical.get("phase") != "idle"
+                    or canonical.get("active") is not None
+                    or canonical.get("candidate") is not None
+                    or canonical.get("previous") is not None
+                    or canonical.get("operation") is not None
+                    or canonical.get("request_id") is not None
+                    or canonical.get("deadline_at") is not None):
+                return CornerResult("failed", game=GAME_NAME,
+                                    detail="stalled abandonment landing unproven")
+            recovered = self.coordinator.recover(
+                timeout_s=120.0, expected_snapshot=canonical,
+            )
+            if getattr(recovered, "status", None) == "busy":
+                return CornerResult("queued", game=GAME_NAME,
+                                    detail="abandoned slot cleanup busy")
+            if getattr(recovered, "status", None) != "succeeded":
+                return CornerResult("failed", game=GAME_NAME,
+                                    detail="abandoned slot cleanup unproven")
+            canonical, missing = self.store.canonical.load()
+            if missing:
+                return CornerResult("failed", game=GAME_NAME,
+                                    detail="canonical unavailable")
+
+        if not self._canonical_idle_clean(canonical):
+            return CornerResult("queued", game=GAME_NAME,
+                                detail="abandoned slot cleanup pending")
+        if record.get("status") != "completed":
+            record["status"] = "completed"
+            state["restore_abandonment"] = record
+        # Abandonment is the terminal outcome of this corner, not a successful
+        # save/replay.  Mark the owner interrupted so rotation stops treating
+        # the same failed row as a live recovery owner, while the audit record
+        # keeps the exact teardown proof distinct from save semantics.
+        state.update(status="interrupted")
+        state.pop("switch_status", None)
+        self._write_state(state)
+        return CornerResult(
+            "succeeded", game=GAME_NAME, previous_game=state.get("previous_game"),
+            detail="stalled runtime abandoned without save",
+        )
+
     def recover_failed_rotation(self) -> CornerResult:
         """Settle the one proven failed automatic NetHack restore.
 
@@ -606,6 +858,21 @@ class NethackCornerManager(RetroCornerManager):
 
                     record = state.get("restore_recovery")
                     if status == "interrupted":
+                        # A completed abandonment is already the terminal
+                        # outcome of this exact corner.  It has no save/replay
+                        # receipt by design, so recognize its durable audit
+                        # idempotently instead of demanding restore evidence
+                        # that can never exist.  Do not touch a game here.
+                        terminal_abandonment = state.get("restore_abandonment")
+                        if (self._valid_restore_abandonment_record(
+                                terminal_abandonment, request_id=request_id,
+                                restore_id=restore_id,
+                                original_generation=result["generation"])
+                                and terminal_abandonment.get("status") == "completed"):
+                            return CornerResult(
+                                "succeeded", game=GAME_NAME, previous_game="sorengame",
+                                detail="stalled abandonment already committed",
+                            )
                         # The prior operation committed a terminal corner before
                         # rotation latched its completion. Verify the same
                         # replay's landing; do not touch a game or mint an ID.
@@ -676,31 +943,65 @@ class NethackCornerManager(RetroCornerManager):
                             detail="pending replay receipt unproven",
                         )
 
+                    abandonment_record = state.get("restore_abandonment")
+                    abandonment_valid = self._valid_restore_abandonment_record(
+                        abandonment_record, request_id=request_id, restore_id=restore_id,
+                        original_generation=result["generation"],
+                    ) if abandonment_record is not None else False
+                    if abandonment_record is not None and not abandonment_valid:
+                        return CornerResult("failed", game=GAME_NAME,
+                                            detail="stalled abandonment record unproven")
+
                     source = canonical.get("active")
                     retiring = canonical.get("retiring")
-                    if (canonical.get("phase") != "ready"
-                            or canonical.get("request_id") is not None
-                            or canonical.get("candidate") is not None
-                            or canonical.get("previous") is not None
-                            or not isinstance(source, dict)
-                            or source.get("game") != GAME_NAME
-                            or source.get("adapter") != "cli"
-                            or not isinstance(retiring, list)
-                            or any(not isinstance(rt, dict)
-                                   or rt.get("game") != "sorengame"
-                                   or rt.get("adapter") != "soren"
-                                   for rt in retiring)
-                            or canonical.get("last_result") != result
-                            or result["restored_generation"] != source.get("generation")):
+                    rollback_source_proved = bool(
+                        canonical.get("phase") == "ready"
+                        and canonical.get("request_id") is None
+                        and canonical.get("candidate") is None
+                        and canonical.get("previous") is None
+                        and isinstance(source, dict)
+                        and source.get("game") == GAME_NAME
+                        and source.get("adapter") == "cli"
+                        and canonical.get("last_result") == result
+                        and result["restored_generation"] == source.get("generation")
+                    )
+                    if not isinstance(retiring, list) or any(
+                            not isinstance(rt, dict)
+                            or rt.get("game") != "sorengame"
+                            or rt.get("adapter") != "soren"
+                            for rt in retiring):
                         return CornerResult("failed", game=GAME_NAME,
                                             detail="canonical rollback source unproven")
-                    source_identity = {key: source.get(key) for key in owner_keys}
+                    if rollback_source_proved:
+                        source_identity = {key: source.get(key) for key in owner_keys}
+                    elif (abandonment_valid
+                          and abandonment_record["source"].get("generation") == result["restored_generation"]
+                          and self._canonical_abandonment_proved(
+                              canonical, abandonment_record["source"], request_id)):
+                        # A retry after the destructive step must recognize the
+                        # same generation-only landing.  It must never mint a
+                        # new source or follow a newer runtime generation.
+                        source_identity = dict(abandonment_record["source"])
+                    else:
+                        return CornerResult("failed", game=GAME_NAME,
+                                            detail="canonical rollback source unproven")
+                    if abandonment_valid and abandonment_record["source"] != source_identity:
+                        return CornerResult("failed", game=GAME_NAME,
+                                            detail="stalled abandonment source differs")
                     if attempt_valid and attempt["source"] != source_identity:
                         return CornerResult("failed", game=GAME_NAME,
                                             detail="cleanup attempt source differs")
                     if proof_valid and proof["source"] != source_identity:
                         return CornerResult("failed", game=GAME_NAME,
                                             detail="cleaned source identity differs")
+                    if abandonment_valid or self._stalled_abandonment_eligible(state):
+                        return self._recover_stalled_abandonment(
+                            state, canonical,
+                            request_id=request_id,
+                            restore_id=restore_id,
+                            original_generation=result["generation"],
+                            source_identity=source_identity,
+                        )
                     if not _is_dead_disclosure_prompt(
                         self._runtime_screen() or ""
                     ):

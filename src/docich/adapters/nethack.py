@@ -198,6 +198,12 @@ def _is_more_prompt(text: str, *, cols: int = 80, rows: int = 24) -> bool:
 class NethackCoordinatorAdapter(CliCoordinatorAdapter):
     """CLI coordinator adapter with NetHack's suspend/resume boundary."""
 
+    # NetHack is the only adapter currently permitted to discard a proven
+    # stalled live game without a save.  The coordinator still requires the
+    # exact source fence and a post-teardown zero-process proof; this marker
+    # is an adapter opt-in, not authorization by itself.
+    supports_stalled_abandonment = True
+
     def __init__(self, g, game, spec):
         # NetHack's program boundary is a safe save, even though legacy
         # observation/action remains the normal CLI adapter.
