@@ -65,7 +65,8 @@ def test_the_choice_selects_the_default_first_candidate():
 
 
 def test_the_join_notice_records_the_recruit_and_schedules_the_roster_receipt():
-    mem = {'chapter': 5, 'month': '3-6', 'tick': 100, '_records': []}
+    mem = {'chapter': 5, 'month': '3-6', 'tick': 100, '_records': [],
+           'egg_beaten': {'キッシュ': 90}, 'generals_lost': ['キッシュ']}
     month.event_audition_step(screen_for('ミュージックスタートッ!!'), mem, 'concert')
     joined = 'キッシュがはいかにくわわった!'
     screen = Screen([text_line(joined)], None, joined, kind='text',
@@ -73,6 +74,8 @@ def test_the_join_notice_records_the_recruit_and_schedules_the_roster_receipt():
     actions = month.event_audition_step(screen, mem, 'concert')
     assert actions == [pad('a')]
     assert 'キッシュ' in _flow(mem)['event_audition']['joined_names']
+    assert 'キッシュ' not in mem['egg_beaten']
+    assert 'キッシュ' not in mem['generals_lost']
     assert mem.get('roster_read_due')
     assert any(r['decision'] == 'event_audition_join' and r.get('general') == 'キッシュ'
                for r in mem['_records'])

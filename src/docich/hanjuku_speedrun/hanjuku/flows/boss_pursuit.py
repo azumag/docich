@@ -291,6 +291,7 @@ def track(mem):
     road = chart.corridor(ch) or ()
     boss_source = road[-1] if (ch == 9 and road) else None
     evicted = mem.get('boss_wave_evicted') or {}
+    rejoined = mem.get('general_rejoined_at') or {}
     wave = mem.setdefault(LIST_KEY, {})
     for step, s in sorties.items():
         general = (s or {}).get('general')
@@ -302,6 +303,11 @@ def track(mem):
         if boss_source and isinstance(source, str) and source and source != boss_source:
             continue
         if isinstance(general, str) and general and evicted.get(general) == step:
+            continue
+        rejoined_at = rejoined.get(general) if isinstance(rejoined, dict) else None
+        launched_at = (s or {}).get('tick')
+        if (type(rejoined_at) is int
+                and (type(launched_at) is not int or launched_at <= rejoined_at)):
             continue
         if target == chart.boss_castle(ch) \
                 and isinstance(general, str) and general:
@@ -339,7 +345,13 @@ def track(mem):
             stale.pop(g, None)
         lost = set(mem['generals_lost'])
     for general in list(wave):
-        if (general in home and not _camped_since(mem, general, wave[general].get('launched'))) \
+        entry = wave[general] if isinstance(wave.get(general), dict) else {}
+        rejoined_at = rejoined.get(general) if isinstance(rejoined, dict) else None
+        launched_at = entry.get('launched')
+        if type(rejoined_at) is int and (type(launched_at) is not int or launched_at <= rejoined_at):
+            wave.pop(general, None)
+            continue
+        if (general in home and not _camped_since(mem, general, entry.get('launched'))) \
                 or general in lost:
             wave.pop(general, None)
     return wave

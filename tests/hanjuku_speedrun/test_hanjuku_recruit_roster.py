@@ -859,7 +859,8 @@ def test_failed_or_untrusted_roster_does_not_replace_the_kept_count():
     assert mem[r.LAST_COMPLETE_KEY] == kept
 
 
-def test_forget_defeated_removes_the_general_from_the_kept_count():
+def test_forget_defeated_removes_the_general_from_the_kept_count(monkeypatch):
+    monkeypatch.setenv('DOCICH_HANJUKU_RTA_CHART', '1')
     mem = memory(NAMES[:3])
     mem['_run_identity'] = dict(IDENTITY)
     receipt = dict(mem['recruit_roster'], complete=True, wages={}, identity=dict(IDENTITY))
@@ -871,10 +872,20 @@ def test_forget_defeated_removes_the_general_from_the_kept_count():
         'dirty': {}, 'defeated': [NAMES[1]]}
     r._remember_complete(mem, receipt)
     _world(mem)['general_location_unknown'] = [NAMES[0], NAMES[1]]
+    mem['egg_beaten'] = {NAMES[1]: 90}
+    mem['egg_repair_tries'] = {NAMES[1]: 4}
+    mem['egg_zero_owners'] = [NAMES[1]]
+    from docich.hanjuku_speedrun.hanjuku.strategy.rta_chart import kept_from_boss
+    assert kept_from_boss(mem, NAMES[1])
     assert r.forget_defeated(mem, NAMES[1]) is True
     assert mem[r.LAST_COMPLETE_KEY]['names'] == [NAMES[0], NAMES[2]]
     assert mem[r.LAST_COMPLETE_KEY]['tick'] == receipt['tick']
     assert _world(mem)['general_location_unknown'] == [NAMES[0]]
+    assert NAMES[1] not in mem['egg_beaten']
+    assert NAMES[1] not in mem['egg_repair_tries']
+    assert NAMES[1] not in mem['egg_zero_owners']
+    from docich.hanjuku_speedrun.hanjuku.strategy.rta_chart import kept_from_boss
+    assert not kept_from_boss(mem, NAMES[1])
 
 
 def test_month_status_headcount_does_not_invent_a_complete_named_roster():

@@ -3248,8 +3248,9 @@ def _event_audition_note_joins(screen, mem, state):
             continue
         joined_names.append(joined[1])
         state['recruit_picked'] = True
-        from docich.hanjuku_speedrun.hanjuku.os_layer.roster import invalidate, record_join
+        from docich.hanjuku_speedrun.hanjuku.os_layer.roster import invalidate, record_join, reset_rejoined_general_state
         record_join(mem, joined[1])
+        reset_rejoined_general_state(mem, joined[1])
         invalidate(mem)
         _schedule_recruit_roster_read(mem)
         _record(mem, 'event_audition_join', general=joined[1], month=state.get('key'),
@@ -3740,8 +3741,9 @@ def month_sub_step(screen: Screen, mem, *, boss_dispatch=False):
             joined = re.fullmatch(r'([^�]+)がはいかにくわわった!', line.known.replace(' ', '').replace('！', '!'))
             if joined and joined[1] not in sub.setdefault('joined_names', []):
                 sub['joined_names'].append(joined[1])
-                from docich.hanjuku_speedrun.hanjuku.os_layer.roster import invalidate, record_join
+                from docich.hanjuku_speedrun.hanjuku.os_layer.roster import invalidate, record_join, reset_rejoined_general_state
                 record_join(mem, joined[1])  # keep a confirmed join in the count
+                reset_rejoined_general_state(mem, joined[1])
                 # Payment alone is not a general. A unique join notice is.
                 from docich.hanjuku_speedrun.hanjuku.os_layer.roster import run_identity, MAX_GENERALS
                 country = mem.get('country_general_count')

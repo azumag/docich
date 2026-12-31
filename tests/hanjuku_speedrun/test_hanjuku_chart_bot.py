@@ -4357,6 +4357,68 @@ def test_recruit_join_is_verified_at_the_heros_observed_castle():
     assert 'recruit_verification' not in mem
 
 
+def test_a_measured_rejoin_does_not_keep_the_dead_generals_egg_state(monkeypatch):
+    monkeypatch.setenv('DOCICH_HANJUKU_RTA_CHART', '1')
+    mem = {'chapter': 1, 'garrison': {'アルマムーン': [], 'ジョンリギ': ['どうし']},
+           'month_sub': {'kind': 'recruit', 'gold_before': 100, 'key': '1-7',
+                         'candidate_names': ['ゼウス'], 'generals_before': ['どうし']},
+           'egg_beaten': {'ゼウス': 90}, 'egg_repair_tries': {'ゼウス': 4},
+           'house_eggs': {'ゼウス': {'uses': 1, 'egg': 'まねっこ'}},
+           'egg_zero_owners': ['ゼウス'], 'egg_types': {'ゼウス': 'まねっこ'},
+           'egg_selection_upper_bounds': {'ゼウス': 0},
+           'egg_uses': {'ゼウス': 0},
+           'egg_memory': {'ゼウス': {'egg': 'まねっこ', 'uses': 0, 'present': True,
+                                    'broken': True, 'observed_tick': 90, 'source': 'status'}},
+           'general_statuses': {'statuses': {'ゼウス': {'general': 'ゼウス', 'uses': 0,
+                                                       'broken': True, 'hp': 0}},
+                                'dirty': {'ゼウス': ['egg']}},
+           'generals_lost': ['ゼウス'], 'generals_lost_garrison': {'ゼウス': ['ジョンリギ']},
+           'generals_lost_at': {'ゼウス': 123.0}, 'general_location_unknown': ['ゼウス'],
+           'general_station': {'ゼウス': {'castle': 'ジョンリギ', 'tick': 90, 'captured': True}},
+           'rta_marches': {'ゼウス': {'target': 'ボス', 'due': 100}},
+           'boss_wave_generals': {'ゼウス': {'step': '1-B1', 'launched': 80}},
+           'boss_wave_evicted': {'ゼウス': '1-B1'}, 'boss_wave_evicted_retired': {'ゼウス': '1-B1'},
+           'world': {'general_hp': {'ゼウス': {'hp': 0, 'max': 90, 'tick': 90}},
+                     'general_location_unknown_at': {'ゼウス': 90}}}
+    from docich.hanjuku_speedrun.hanjuku.strategy.rta_chart import kept_from_boss, missing
+    from docich.hanjuku_speedrun.hanjuku.strategy.orders import _boss_companion_unfit
+    assert kept_from_boss(mem, 'ゼウス')
+    assert missing(mem, 'ゼウス')
+    assert _boss_companion_unfit(mem, 'ゼウス')
+    policy._finish_month_sub(parse(month_canvas(50)), mem, {'recruit': 'opened'})
+    c = Canvas(); c.text(64, 31, 'しゅつげき'); c.text(64, 47, 'ステータス')
+    c.text(144, 39, 'どうし'); c.text(144, 55, 'ゼウス'); c.hand(122, 33)
+    policy._observe_garrison(parse(c.frame()), mem,
+                             {'step': 'x', 'source': 'ジョンリギ', 'target': 'キカンドン',
+                              'general': 'どうし', 'cards': [], 'note': 'verification'})
+    assert 'ゼウス' not in mem['egg_beaten']
+    assert 'ゼウス' not in mem['house_eggs']
+    assert 'ゼウス' not in mem['egg_repair_tries']
+    assert 'ゼウス' not in mem['egg_zero_owners']
+    assert 'ゼウス' not in mem['egg_types']
+    assert 'ゼウス' not in mem['egg_uses']
+    assert 'ゼウス' not in mem['egg_memory']
+    assert 'ゼウス' not in mem['egg_selection_upper_bounds']
+    assert 'ゼウス' not in mem['general_statuses']['statuses']
+    assert 'ゼウス' not in mem['general_statuses']['dirty']
+    assert 'ゼウス' not in mem['generals_lost']
+    assert 'ゼウス' not in mem['generals_lost_garrison']
+    assert 'ゼウス' not in mem['generals_lost_at']
+    assert 'ゼウス' not in _world(mem).get('general_location_unknown', [])
+    assert 'ゼウス' not in (_world(mem).get('general_location_unknown_at') or {})
+    assert 'ゼウス' not in (_world(mem).get('general_hp') or {})
+    assert 'ゼウス' not in mem['general_station']
+    assert 'ゼウス' not in mem['rta_marches']
+    assert 'ゼウス' not in mem['boss_wave_generals']
+    assert 'ゼウス' not in mem['boss_wave_evicted']
+    assert 'ゼウス' not in mem['boss_wave_evicted_retired']
+    from docich.hanjuku_speedrun.hanjuku.strategy.rta_chart import kept_from_boss, missing
+    assert not kept_from_boss(mem, 'ゼウス')
+    assert not missing(mem, 'ゼウス')
+    from docich.hanjuku_speedrun.hanjuku.strategy.orders import _boss_companion_unfit
+    assert not _boss_companion_unfit(mem, 'ゼウス')
+
+
 def test_cached_paid_recruit_does_not_earmark_another_fee():
     mem = _short_recruit_memory()
     mem['shop'] = {'key': '1-7', 'items': [], 'soldiers': 21, 'gold_start': 101,
@@ -4461,17 +4523,38 @@ def test_deferred_recruit_does_not_replace_the_egg_payment_tracker():
 
 
 def test_paid_recruit_receipt_survives_later_deduction_and_tracks_actual_join_name():
-    mem = {'chapter': 1, 'month_sub': {'kind': 'recruit', 'gold_before': 158, 'key': '1-7'}}
+    mem = {'chapter': 1, 'tick': 200, 'month_sub': {'kind': 'recruit', 'gold_before': 158, 'key': '1-7'},
+           'egg_beaten': {'チコリ': 90}, 'generals_lost': ['チコリ'],
+           'boss_wave_evicted': {'チコリ': '1-B1'},
+           'world': {'sorties': {
+               '1-B1': {'general': 'チコリ', 'source': 'アルマムーン', 'target': 'けっかい',
+                        'status': 'en_route', 'tick': 100}}},
+           'general_statuses': {'statuses': {'チコリ': {'general': 'チコリ', 'uses': 0}},
+                                'dirty': {'チコリ': ['egg']}}}
     policy.month_sub_step(paid_recruit_screen(gold=108), mem)
     c = Canvas(); c.text(16, 15, '1ねん7のつき108G')
     c.text(16, 151, 'チコリがはいかにくわわった!')
     policy.month_sub_step(parse(c.frame()), mem)
     assert _flow(mem)['month_sub']['joined_names'] == ['チコリ']
+    assert 'チコリ' not in mem['egg_beaten']
+    assert 'チコリ' not in mem['generals_lost']
+    assert 'チコリ' not in mem['general_statuses']['statuses']
+    assert mem['general_rejoined_at']['チコリ'] == 200
+    roster_due = mem['roster_read_due'][chart.home_castle(mem.get('chapter') or 0)]
+    from docich.hanjuku_speedrun.hanjuku.os_layer.world import _en_route
+    assert 'チコリ' not in _en_route(mem)[0]
+    from docich.hanjuku_speedrun.hanjuku.flows.boss_pursuit import LIST_KEY, track
+    assert 'チコリ' not in track(mem)
+    mem['tick'] = 201
+    _world(mem)['sorties']['1-B2'] = {
+        'general': 'チコリ', 'source': 'アルマムーン', 'target': 'けっかい',
+        'status': 'en_route', 'tick': 201}
+    assert 'チコリ' in _en_route(mem)[0]
+    assert track(mem)['チコリ']['step'] == '1-B2'
+    assert mem[LIST_KEY]['チコリ']['launched'] == 201
     assert any(r['decision'] == 'recruit_join_announced' for r in mem['_records'])
     # The home castle's own list is the placement receipt (v793).
-    from docich.hanjuku_speedrun.hanjuku.flows import month as month_flow
-    assert mem['roster_read_due'][chart.home_castle(mem.get('chapter') or 0)] == (
-        mem.get('tick') or 0) + month_flow.RECRUIT_READ_DELAY
+    assert mem['roster_read_due'][chart.home_castle(mem.get('chapter') or 0)] == roster_due
     shop = {'recruit': 'opened', 'recruit_reserve': 50}
     policy._finish_month_sub(parse(month_canvas(106)), mem, shop)
     assert shop['recruit'] == 'done' and shop['recruit_reserve'] == 0

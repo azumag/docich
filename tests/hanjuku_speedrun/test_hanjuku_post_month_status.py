@@ -1893,9 +1893,15 @@ def test_departed_general_leaves_the_unknown_location_queue():
                  statuses={EIGHT_GENERALS[0]: _known_status(EIGHT_GENERALS[0]),
                            'セルリアク': _known_status('セルリアク')})
     _world(mem)['general_location_unknown'] = ['セルリアク']
+    mem['egg_beaten'] = {'セルリアク': 90}
+    mem['egg_repair_tries'] = {'セルリアク': 4}
+    mem['egg_zero_owners'] = ['セルリアク']
     short = parse(roster(names=(EIGHT_GENERALS[0],), selected=0))
     assert post.step(short, mem, None) == [pad('b')]
     assert _world(mem)['general_location_unknown'] == []
+    assert 'セルリアク' not in mem['egg_beaten']
+    assert 'セルリアク' not in mem['egg_repair_tries']
+    assert 'セルリアク' not in mem['egg_zero_owners']
     departed = [r for r in mem['_records']
                 if r['decision'] == 'post_month_general_departed']
     assert [r['general'] for r in departed] == ['セルリアク']

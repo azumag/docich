@@ -1882,12 +1882,10 @@ def _complete_scan(mem, state):
             receipts.record_departure(mem, name)
             _forget_field_residents(mem, name)
             _forget_pending(mem, name)
-            for key in ('house_eggs', 'egg_types', 'egg_uses', 'egg_memory'):
-                if isinstance(mem.get(key), dict):
-                    mem[key].pop(name, None)
-            for key in ('egg_recheck', 'roster_pending_joins'):
-                if isinstance(mem.get(key), list):
-                    mem[key] = [actor for actor in mem[key] if actor != name]
+            receipts.reset_personal_egg_state(mem, name)
+            if isinstance(mem.get('roster_pending_joins'), list):
+                mem['roster_pending_joins'] = [actor for actor in mem['roster_pending_joins']
+                                               if actor != name]
             # ``general_location_unknown`` lives in the world region; the flat
             # read here never matched it, so a departed general stayed queued for
             # a status confirmation he could never receive.

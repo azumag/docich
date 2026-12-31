@@ -323,6 +323,48 @@ def record_departure(mem, name):
     return False
 
 
+def reset_personal_egg_state(mem, name):
+    """Drop one general instance's egg state after death or measured rejoining."""
+    for key in ('house_eggs', 'egg_types', 'egg_uses', 'egg_memory', 'egg_beaten',
+                'egg_repair_tries', 'egg_selection_upper_bounds'):
+        if isinstance(mem.get(key), dict):
+            mem[key].pop(name, None)
+    for key in ('egg_recheck', 'egg_pickup_owners', 'egg_zero_owners'):
+        if isinstance(mem.get(key), list):
+            mem[key] = [g for g in mem[key] if g != name]
+
+
+def reset_rejoined_general_state(mem, name):
+    """Drop the prior instance's personal state when a recruit rejoins."""
+    reset_personal_egg_state(mem, name)
+    rejoined = mem.setdefault('general_rejoined_at', {})
+    if isinstance(rejoined, dict):
+        rejoined[name] = int(mem.get('tick') or 0)
+    cache = mem.get('general_statuses')
+    if isinstance(cache, dict):
+        if isinstance(cache.get('statuses'), dict):
+            cache['statuses'].pop(name, None)
+        if isinstance(cache.get('dirty'), dict):
+            cache['dirty'].pop(name, None)
+    if isinstance(mem.get('generals_lost'), list):
+        mem['generals_lost'] = [g for g in mem['generals_lost'] if g != name]
+    for key in ('generals_lost_garrison', 'generals_lost_at', 'rta_marches', 'rta_moves',
+                'boss_wave_generals', 'boss_wave_evicted', 'boss_wave_evicted_retired'):
+        if isinstance(mem.get(key), dict):
+            mem[key].pop(name, None)
+    world = _world(mem)
+    if isinstance(world.get('general_hp'), dict):
+        world['general_hp'].pop(name, None)
+    if isinstance(mem.get('general_station'), dict):
+        mem['general_station'].pop(name, None)
+    unknown = world.get('general_location_unknown')
+    if isinstance(unknown, list):
+        world['general_location_unknown'] = [g for g in unknown if g != name]
+    unknown_at = world.get('general_location_unknown_at')
+    if isinstance(unknown_at, dict):
+        unknown_at.pop(name, None)
+
+
 def _purge_verified_departure(mem, name):
     """A confirmed absent roster member must not remain actionable anywhere."""
     cache = _persistent_status(mem, partial=True)
@@ -335,12 +377,9 @@ def _purge_verified_departure(mem, name):
     for residents in (_world(mem).get('garrison') or {}).values():
         if isinstance(residents, list) and name in residents:
             residents.remove(name)
-    for key in ('house_eggs', 'egg_types', 'egg_uses', 'egg_memory'):
-        if isinstance(mem.get(key), dict):
-            mem[key].pop(name, None)
-    for key in ('egg_recheck', 'egg_pickup_owners', PENDING_JOINS_KEY):
-        if isinstance(mem.get(key), list):
-            mem[key] = [g for g in mem[key] if g != name]
+    reset_personal_egg_state(mem, name)
+    if isinstance(mem.get(PENDING_JOINS_KEY), list):
+        mem[PENDING_JOINS_KEY] = [g for g in mem[PENDING_JOINS_KEY] if g != name]
     # general_location_unknown lives in the world region (#3193 W3); a flat
     # mem access would always miss the migrated copy (#3923).
     unknown_list = _world(mem).get('general_location_unknown')
