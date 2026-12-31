@@ -14,3 +14,24 @@ def test_a_used_sortie_card_is_not_left():
     mem = {'sorties': {'A:1:M1': {'cards': ['ミックミー']}}}
     cur = {'step': 'A:1:M1', 'cards_used': ['ミックミー']}
     assert battle_flow._leftover_cards(mem, cur) == []
+
+
+def test_a_card_spent_earlier_on_the_same_march_is_not_left():
+    """g2025 2027-01-01 05:48:57: three ブラッキー went in two road fights before ハヤク."""
+    step = 'I:c9:アルマムーン>ハヤク:0'
+    mem = {'chapter': 9, 'sorties': {step: {'general': 'エシャロット', 'cards': ['ブラッキー'] * 3}},
+           'kit_spent': {step: ['ブラッキー'] * 3}}
+    cur = {'step': step, 'ally': 'エシャロット', 'planned_cards': ['ブラッキー']}
+    assert battle_flow._leftover_cards(mem, cur) == []
+    mem['kit_spent'][step].pop()
+    assert battle_flow._leftover_cards(mem, cur) == ['ブラッキー']
+
+
+def test_a_newer_general_on_the_same_step_does_not_hide_the_card_he_kept():
+    step = '4-B1'
+    mem = {'chapter': 4, 'world': {
+        'launched_orders': {step: {'step': step, 'general': 'ロゼ', 'source': 'アルカ',
+                                   'target': 'ボス', 'cards': ['クースカン']}},
+        'sorties': {step: {'general': 'ロゼ', 'status': 'en_route'}}}}
+    cur = {'step': step, 'ally': 'エシャロット', 'planned_cards': ['ブラッキー']}
+    assert battle_flow._leftover_cards(mem, cur) == ['ブラッキー']
