@@ -4021,10 +4021,12 @@ def _leftover_cards(mem, cur):
     from docich.hanjuku_speedrun.hanjuku.flows.battle_menus import _remaining_carried_cards
     left = list(dict.fromkeys(_remaining_carried_cards(mem, cur)))[:6]
     launched = _launched_leftover_cards(mem, cur)
-    if left and launched is not None:
+    record = (_world(mem).get('launched_orders') or {}).get(step) or _sorties(mem).get(step) or {}
+    if left and launched is not None and record.get('general') == cur.get('ally'):
         # The plan is per battle; the sortie's own fights before it spent the kit.
         # g2025 2027-01-01 05:48:57: エシャロット had thrown all three ブラッキー on
-        # the road and the lost castle fight still listed one as unused.
+        # the road and the lost castle fight still listed one as unused. A step
+        # sent again belongs to the newer general and says nothing of this one.
         return [card for card in left if card in launched]
     if left:
         return left

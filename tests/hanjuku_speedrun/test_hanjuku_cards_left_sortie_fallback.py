@@ -25,3 +25,13 @@ def test_a_card_spent_earlier_on_the_same_march_is_not_left():
     assert battle_flow._leftover_cards(mem, cur) == []
     mem['kit_spent'][step].pop()
     assert battle_flow._leftover_cards(mem, cur) == ['ブラッキー']
+
+
+def test_a_newer_general_on_the_same_step_does_not_hide_the_card_he_kept():
+    step = '4-B1'
+    mem = {'chapter': 4, 'world': {
+        'launched_orders': {step: {'step': step, 'general': 'ロゼ', 'source': 'アルカ',
+                                   'target': 'ボス', 'cards': ['クースカン']}},
+        'sorties': {step: {'general': 'ロゼ', 'status': 'en_route'}}}}
+    cur = {'step': step, 'ally': 'エシャロット', 'planned_cards': ['ブラッキー']}
+    assert battle_flow._leftover_cards(mem, cur) == ['ブラッキー']
