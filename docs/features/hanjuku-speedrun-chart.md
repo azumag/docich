@@ -3060,6 +3060,22 @@ g1990 第12話 9-9（2026-12-30 18:20 JST、docich#8953）では、ボス城の�
   全員がボス禁止のときはボス目標を降ろして通常帰還の将軍選択へ進むことを確認する。
   v2529本番での効果は未確認。
 
+## v2538: boss no-start stage を継続戦闘と hot-load overdue でも保持する
+
+v2537のreviewでは、stage本体は章寿命へ移ったものの、二つの経路で実測とずれることが
+分かった。ボス戦の本体側 `battle_end` が勝敗未確定のcloseを `entry_closed_fight=False`
+へ記録しても stage を更新せず、hot-loadされた `arrived` sortieを overdue へ書き換えてから
+fallbackを見ると突入済みの証拠を `post_order_start` へ取り違えた。
+
+- 勝敗未確定のまま目的ボス城の戦闘を抜けた `battle_end` でも、stage を
+  `post_entry_unmeasured` へ更新する。
+- overdueへ書き換える前に `arrived` / `entry_closed_tick` / `entry_closed_fight` を読み、
+  hot-load章でも突入後の再送停滞を `post_order_start` へ落とさない。
+- これも診断分類だけの修正で、再送間隔や候補選択などの操作判断は変えない。
+- 回帰テストでは、継続戦闘の未分類終了がstageを更新すること、結果の残らない
+  `arrived` sortieのoverdue処理が `post_entry_unmeasured` になることを確認する。
+  テストは未実行のため、結果はCIで確認する。v2538本番での効果は未確認。
+
 ## v2537: boss_order_no_start は初回停滞と再送停滞を分ける
 
 a0006-g1990 第12話（2026-12-31 02:21–02:38 JST）の再確認では、02:21–02:29に
@@ -3074,7 +3090,9 @@ a0006-g1990 第12話（2026-12-31 02:21–02:38 JST）の再確認では、02:21
   `post_entry`（ボス突入後）、`post_entry_unmeasured`（突入後に勝敗の win/loss を実測しないまま閉じた後）を
   分ける。decision journal は観測ごとの出力バッファなので、段階は章寿命の
   `boss_no_start_stage` へボス注文開始・ボス突入・closure で更新する。hot-load前の章では
-  boss sortieの `entry_closed_tick` / `entry_closed_fight` から同じ段階を推定する。
+  boss sortieの有無、`status == 'arrived'`、`entry_closed_tick` / `entry_closed_fight`
+  から同じ段階を推定する。このfallbackは勝敗結果を持たないため、明示された未測定close
+  だけを `post_entry_unmeasured` とみなす下限になる。
   `boss_battle_seed_closed` には `fight_closed` を残し、戦闘HPの有無と勝敗判定を
   区別する。stage は win/loss の残らない closure を `post_entry_unmeasured` とする。
 - `start_stage` が変わったときは同じ阻止条件でも再記録する。月次監査の bounded row と

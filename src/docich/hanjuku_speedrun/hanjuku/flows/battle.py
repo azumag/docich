@@ -4866,6 +4866,7 @@ def battle_end(mem, next_kind, *, defense_continues=False, actor_continues=False
         target = sortie.get('target') or sortie.get('planned_target')
         if castle and target and castle == target and chart.is_boss_castle(target):
             _mark_arrived_boss_entry_closed(mem, cur.get('ally'), step=step, measured=False)
+            note_boss_no_start_entry(mem, unmeasured=True)
     # g1163 2026-11-10 23:24: キール fell to 0 HP in a field encounter on the
     # way to おかざき (side None, castle None: a road battle bound to his
     # step); the order stayed 'launched' until the march deadline at 23:47
