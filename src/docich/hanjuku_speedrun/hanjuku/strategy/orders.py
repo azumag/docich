@@ -3216,6 +3216,46 @@ def order_start_blocker(order, mem, *, status=None, owned=None):
     return None
 
 
+def _boss_no_start_stage(mem):
+    """Classify whether a boss no-start frame is initial work or a relaunch.
+
+    The decision rows are the journal of this run.  Reading the latest
+    boss-relevant row in the current chapter keeps the common relaunch
+    case separate from the first-wave candidate problem: an order may have
+    started, or a boss entry may have closed before its fight was measured,
+    even though the current frame has no active boss order.
+    """
+    rows = mem.get('_records')
+    if not isinstance(rows, list):
+        return 'initial'
+    for row in reversed(rows):
+        if not isinstance(row, dict):
+            continue
+        if row.get('chapter') != mem.get('chapter'):
+            continue
+        decision = row.get('decision')
+        metric = row.get('observed_metric')
+        metric = metric if isinstance(metric, dict) else {}
+        if decision == 'boss_battle_seed_closed' and metric.get('precombat') is True:
+            return 'post_entry_unmeasured'
+        if decision == 'boss_battle_seeded':
+            return 'post_entry'
+        if decision in ('boss_sortie_overdue', 'boss_wave_reinforced'):
+            return 'post_order_start'
+        if decision == 'order_start' and chart.is_boss_castle(row.get('target')):
+            return 'post_order_start'
+    return 'initial'
+
+
+def _boss_no_start_stage_reason(stage):
+    return {
+        'initial': 'まだボス注文の開始を記録していない',
+        'post_order_start': 'ボス注文の開始後で、ボス突入記録はまだない',
+        'post_entry': 'ボス突入を記録した後の再送待ちである',
+        'post_entry_unmeasured': 'ボス突入が勝敗未確定のまま閉じた後の再送待ちである',
+    }.get(stage, 'ボス注文の履歴は未確認である')
+
+
 def _record_boss_order_no_start(mem, blocked):
     """Record why a boss-only map frame produced no startable boss order.
 
@@ -3246,7 +3286,8 @@ def _record_boss_order_no_start(mem, blocked):
         kind = 'boss_orders_blocked'
     else:
         kind = 'no_boss_order'
-    signature = repr({'kind': kind, 'rows': rows})
+    start_stage = _boss_no_start_stage(mem)
+    signature = repr({'kind': kind, 'start_stage': start_stage, 'rows': rows})
     key = 'boss_order_no_start_seen'
     seen = mem.get(key) if isinstance(mem.get(key), dict) else {}
     if (seen.get('signature') == signature and type(seen.get('tick')) is int
@@ -3254,16 +3295,18 @@ def _record_boss_order_no_start(mem, blocked):
         return
     mem[key] = {'signature': signature, 'tick': now}
     if kind == 'staging_gathering':
-        observed = {'kind': kind, 'blocked': rows[:8],
+        observed = {'kind': kind, 'start_stage': start_stage, 'blocked': rows[:8],
                     'blocked_count': len(rows)}
         reason = 'chapter12のボス拠点へ将軍を集めているため、拠点確立までボス注文を出さない設計どおりの待機である'
     elif rows:
-        observed = {'kind': kind, 'blocked': rows[:8],
+        observed = {'kind': kind, 'start_stage': start_stage, 'blocked': rows[:8],
                     'blocked_count': len(rows)}
-        reason = 'ボスフェーズでボス注文は残っているが startability ゲートを通らないため、最初の阻止条件を記録する'
+        reason = (f'{_boss_no_start_stage_reason(start_stage)}。ボスフェーズでボス注文は残っているが '
+                  'startability ゲートを通らないため、最初の阻止条件を記録する')
     else:
-        observed = {'kind': kind, 'blocked': [], 'blocked_count': 0}
-        reason = 'ボスフェーズなのに実行列へボス注文が残っていないため、候補生成失敗として記録する'
+        observed = {'kind': kind, 'start_stage': start_stage, 'blocked': [], 'blocked_count': 0}
+        reason = (f'{_boss_no_start_stage_reason(start_stage)}。ボスフェーズなのに実行列へボス注文が残っていないため、'
+                  '候補生成失敗として記録する')
     _record(mem, 'boss_order_no_start', chart_step=None,
             observed_metric=observed, reason=reason)
 

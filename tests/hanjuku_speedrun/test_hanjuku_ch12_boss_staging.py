@@ -174,6 +174,7 @@ def test_missing_boss_orders_do_not_force_a_replan_while_staging_is_gathering(mo
     rows = [r for r in mem['_records'] if r['decision'] == 'boss_order_no_start']
     assert rows
     assert rows[-1]['observed_metric']['kind'] == 'staging_gathering'
+    assert rows[-1]['observed_metric']['start_stage'] == 'initial'
     assert '候補生成失敗' not in rows[-1]['reason']
 
 
@@ -588,3 +589,52 @@ def test_a_battle_during_the_walk_voids_the_walks_older_reading():
     assert routes._hero_status_tick(mem, STAGE) is None
     walk['statuses'][HERO]['tick'] = 1250                # read again after the battle
     assert routes._hero_status_tick(mem, STAGE) == 1250
+
+def test_boss_no_start_marks_a_relaunch_after_an_unmeasured_entry():
+    mem = memory()
+    mem['_records'].append({
+        'decision': 'boss_battle_seed_closed', 'chapter': 12,
+        'observed_metric': {'precombat': True},
+    })
+
+    orders._record_boss_order_no_start(mem, {'12-B1': 'general_en_route'})
+
+    rows = [r for r in mem['_records'] if r['decision'] == 'boss_order_no_start']
+    assert rows
+    metric = rows[-1]['observed_metric']
+    assert metric['kind'] == 'boss_orders_blocked'
+    assert metric['start_stage'] == 'post_entry_unmeasured'
+    assert '勝敗未確定' in rows[-1]['reason']
+
+
+def test_boss_no_start_marks_a_relaunch_after_a_boss_order_start():
+    mem = memory()
+    mem['_records'].append({
+        'decision': 'order_start', 'chapter': 12, 'target': 'ボス',
+    })
+
+    orders._record_boss_order_no_start(mem, {'12-B1': 'source_spare_missing'})
+
+    rows = [r for r in mem['_records'] if r['decision'] == 'boss_order_no_start']
+    assert rows
+    assert rows[-1]['observed_metric']['start_stage'] == 'post_order_start'
+    assert '突入記録はまだない' in rows[-1]['reason']
+
+
+def test_boss_no_start_reemits_when_only_the_relaunch_stage_changes():
+    mem = memory()
+    orders._record_boss_order_no_start(mem, {'12-B1': 'general_en_route'})
+    before = [r for r in mem['_records'] if r['decision'] == 'boss_order_no_start']
+    assert len(before) == 1
+
+    mem['tick'] += 1
+    mem['_records'].append({
+        'decision': 'boss_battle_seed_closed', 'chapter': 12,
+        'observed_metric': {'precombat': True},
+    })
+    orders._record_boss_order_no_start(mem, {'12-B1': 'general_en_route'})
+
+    rows = [r for r in mem['_records'] if r['decision'] == 'boss_order_no_start']
+    assert len(rows) == 2
+    assert rows[0]['observed_metric']['start_stage'] == 'initial'
+    assert rows[1]['observed_metric']['start_stage'] == 'post_entry_unmeasured'

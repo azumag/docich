@@ -5621,6 +5621,11 @@ def _decision_rows(rows, limit):
             blocked_count = metric.get('blocked_count') if isinstance(metric, dict) else None
             if type(blocked_count) is int:
                 item['blocked_count'] = blocked_count
+            if row.get('decision') == 'boss_order_no_start' and isinstance(metric, dict):
+                for key in ('kind', 'start_stage'):
+                    text = _bounded_text(metric.get(key), 48)
+                    if text:
+                        item[key] = text
         out.append(item)
     return out
 
@@ -8344,24 +8349,34 @@ def _metric_compact(row):
     """
     metric = row.get('observed_metric')
     metric = metric if isinstance(metric, dict) else {}
+    compact = []
+    if row.get('decision') == 'boss_order_no_start':
+        labels = []
+        kind = row.get('kind') or metric.get('kind')
+        start_stage = row.get('start_stage') or metric.get('start_stage')
+        if isinstance(kind, str) and kind:
+            labels.append(f'kind={kind}')
+        if isinstance(start_stage, str) and start_stage:
+            labels.append(f'stage={start_stage}')
+        if labels:
+            compact.append('boss_no_start<' + ','.join(labels) + '>')
     blocked = row.get('blocked')
     if not isinstance(blocked, list) or not blocked:
         blocked = metric.get('blocked')
-    if not isinstance(blocked, list) or not blocked:
-        return ''
-    parts = []
-    for entry in blocked[:4]:
-        if isinstance(entry, dict) and entry.get('step') and entry.get('blocker'):
-            parts.append(f"{entry.get('step')}:{entry.get('blocker')}")
-    if not parts:
-        return ''
-    total = row.get('blocked_count')
-    if type(total) is not int:
-        total = metric.get('blocked_count')
-    if type(total) is not int:
-        total = len(blocked)
-    extra = f"+{total - len(parts)}" if total > len(parts) else ''
-    return f"blocked({','.join(parts)}{extra})"
+    if isinstance(blocked, list) and blocked:
+        gates = []
+        for entry in blocked[:4]:
+            if isinstance(entry, dict) and entry.get('step') and entry.get('blocker'):
+                gates.append(f"{entry.get('step')}:{entry.get('blocker')}")
+        if gates:
+            total = row.get('blocked_count')
+            if type(total) is not int:
+                total = metric.get('blocked_count')
+            if type(total) is not int:
+                total = len(blocked)
+            extra = f"+{total - len(gates)}" if total > len(gates) else ''
+            compact.append(f"blocked({','.join(gates)}{extra})")
+    return ' '.join(compact)
 
 
 def _silence_visual_compact(row):
