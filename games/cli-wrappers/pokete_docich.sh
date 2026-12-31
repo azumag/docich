@@ -20,6 +20,10 @@ MAX_MATCHES="${POKETE_MAX_MATCHES:-${DOCICH_TARGET_MATCHES:-3}}"
 # reach a result; the live rotation configures one such scene for Pokete.
 SCENE_SECONDS="${POKETE_SCENE_SECONDS:-55}"
 PYTHON="${DOCICH_PYTHON:-python3}"
+# The save directory is long-lived progression, not a per-scene fixture.  The
+# driver keeps XP/HP/AP/money/inventory across invocations and only normalizes
+# the next starting coordinate back into the meadow, so the broadcast still
+# begins near wild encounters after a faint or a map transition.
 SAVE_DIR="${POKETE_SAVE_DIR:-${DOCICH_STATE_DIR:-$ROOT/run}/pokete_save}"
 
 case "$MAX_MATCHES" in
@@ -43,7 +47,7 @@ while [ "$matches" -lt "$MAX_MATCHES" ]; do
   exec 9<&0
   "$PYTHON" "$ROOT/games/pokete_auto.py" \
     --bin "$POKETE_BIN" --save-dir "$SAVE_DIR" \
-    --scene-seconds "$SCENE_SECONDS" --scorelog "$SCORELOG" --reset \
+    --scene-seconds "$SCENE_SECONDS" --scorelog "$SCORELOG" \
     <&9 9<&- &
   game_pid=$!
   exec 9<&-

@@ -92,7 +92,81 @@ def seed_save(path: Path) -> None:
         "money": 10,
     }
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    write_json_atomic(path, data)
+
+
+def write_json_atomic(path: Path, data: dict) -> None:
+    """Write a save without leaving a partial JSON document behind."""
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def read_save_document(path: Path) -> dict | None:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def backup_path(save_path: Path) -> Path:
+    return save_path.with_name("pokete.backup.json")
+
+
+def valid_progress_save(data: dict | None) -> bool:
+    """Whether a document has the progression fields this driver must preserve."""
+    if not isinstance(data, dict):
+        return False
+    required = (
+        "user", "represent_char", "map", "oldmap", "x", "y", "money", "time",
+        "pokes", "inv", "settings", "caught_poketes", "visited_maps",
+        "used_npcs", "pokete_care",
+    )
+    return all(key in data for key in required) and isinstance(data.get("pokes"), dict)
+
+
+def prepare_persistent_save(path: Path) -> None:
+    """Keep progression intact while placing the next broadcast scene in the meadow.
+
+    Only the current map coordinates are normalized.  HP, AP, XP, money,
+    inventory, caught Poketes, NPC state, and ``last_center_map`` are copied
+    unchanged.  In particular this is not a free heal: upstream Pokete already
+    applies its own faint penalty, heal, money loss, and center teleport when
+    all party members faint, and normal persistent damage intentionally remains
+    visible across scenes.  Repositioning is still needed because a faint can
+    otherwise leave every later 55-second broadcast scene more than sixty
+    collision-prone tiles away from the meadow encounter loop.
+    """
+    data = read_save_document(path)
+    backup = backup_path(path)
+    if not valid_progress_save(data):
+        # Pokete upstream writes its save non-atomically.  If a shutdown lands
+        # in that write, do not erase the whole progression by reseeding while
+        # the last known-good launch state is available.  The backup is written
+        # before each scene, so recovery loses at most that interrupted scene.
+        backup_data = read_save_document(backup)
+        data = backup_data if valid_progress_save(backup_data) else None
+    if data is None:
+        seed_save(path)
+        data = read_save_document(path)
+    if data is None:
+        return
+    data["map"] = "playmap_1"
+    data["oldmap"] = "playmap_1"
+    data["x"] = 72
+    data["y"] = 9
+    write_json_atomic(path, data)
+    write_json_atomic(backup, data)
+
+
+def recover_interrupted_save(path: Path) -> None:
+    """Restore the pre-scene backup when the final upstream save is unreadable."""
+    if valid_progress_save(read_save_document(path)):
+        return
+    backup_data = read_save_document(backup_path(path))
+    if valid_progress_save(backup_data):
+        write_json_atomic(path, backup_data)
 
 
 def read_score(path: Path) -> tuple[int, int, int]:
@@ -181,6 +255,8 @@ def main() -> int:
     save_path = save_dir / "pokete.json"
     if args.reset or not save_path.exists():
         seed_save(save_path)
+    prepare_persistent_save(save_path)
+    start_score, _start_caught, _start_money = read_score(save_path)
     command = [args.bin, "--save_dir", str(save_dir), "--no_audio", "--no_mods"]
     try:
         parent_size = os.get_terminal_size()
@@ -332,7 +408,13 @@ def main() -> int:
             except subprocess.TimeoutExpired:
                 proc.kill()
                 proc.wait(timeout=1.0)
-    score, caught, money = read_score(save_path)
+    recover_interrupted_save(save_path)
+    final_score, caught, money = read_score(save_path)
+    # The save is now persistent, so the raw document value is cumulative
+    # progression rather than a match result.  Scorelogs back the broadcast's
+    # per-match histogram/history; record only this scene's net progression or
+    # later scenes would look stronger merely because they started later.
+    score = max(0, final_score - start_score)
     sys.stdout.write(
         f"\nRESULT: POKETE score={score} caught={caught} money={money}\n"
     )
