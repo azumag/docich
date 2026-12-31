@@ -82,7 +82,7 @@ def test_kenbun_catalog_requires_the_reviewed_parent_and_nested_views(tmp_path):
             load(bad)
 
 
-def test_kenbun_selection_matches_text_game_seed_contract_and_avoids_immediate_repeat(tmp_path, monkeypatch):
+def test_kenbun_selection_missing_history_uses_seed_tiebreak_and_avoids_immediate_repeat(tmp_path, monkeypatch):
     monkeypatch.setenv(ENABLE_ENV, "1")
     adapter = KenbunCornerAdapter(_global(tmp_path), _corner())
     request_id = "12345678-1234-5678-1234-567812345678"
@@ -232,3 +232,75 @@ def test_manual_queue_can_pin_a_nested_view_and_parent_queue_stays_random(tmp_pa
     assert parent["corner"] == "kenbun"
     inbox = json.loads((Path(manager.g.state_dir) / "corner_manual_queue.json").read_text())
     assert "game" not in inbox
+
+
+def test_kenbun_selection_uses_oldest_topic_and_cycles_before_repeating(tmp_path, monkeypatch):
+    monkeypatch.setenv(ENABLE_ENV, "1")
+    now = [1000.0]
+    adapter = KenbunCornerAdapter(_global(tmp_path), _corner(), clock=lambda: now[0])
+    selected = []
+    for index in range(len(GAMES)):
+        now[0] = 1000.0 + index
+        selected.append(adapter._select_game(f"request-{index}"))
+
+    assert len(set(selected)) == len(GAMES)
+    now[0] = 2000.0
+    assert adapter._select_game("request-after-round") == selected[0]
+
+
+def test_kenbun_selection_sequence_breaks_equal_time_ties(tmp_path, monkeypatch):
+    monkeypatch.setenv(ENABLE_ENV, "1")
+    adapter = KenbunCornerAdapter(_global(tmp_path), _corner(), clock=lambda: 1000.0)
+    selected = [adapter._select_game(f"request-{index}") for index in range(len(GAMES))]
+
+    assert len(set(selected)) == len(GAMES)
+    assert adapter._select_game("request-after-round") == selected[0]
+
+
+def test_kenbun_selection_tie_break_is_reproducible(tmp_path, monkeypatch):
+    monkeypatch.setenv(ENABLE_ENV, "1")
+    first_root = tmp_path / "first"
+    second_root = tmp_path / "second"
+    first_root.mkdir()
+    second_root.mkdir()
+    first = KenbunCornerAdapter(_global(first_root), _corner(), clock=lambda: 1000.0)
+    second = KenbunCornerAdapter(_global(second_root), _corner(), clock=lambda: 1000.0)
+
+    request_id = "12345678-1234-5678-1234-567812345678"
+    assert first._select_game(request_id) == second._select_game(request_id)
+
+
+def test_kenbun_pause_is_excluded_and_single_eligible_topic_is_selected(tmp_path, monkeypatch):
+    monkeypatch.setenv(ENABLE_ENV, "1")
+    adapter = KenbunCornerAdapter(_global(tmp_path), _corner(), clock=lambda: 1000.0)
+    corners = Path(adapter.g.state_dir) / "corners"
+    corners.mkdir(parents=True)
+    (corners / "english-view.paused").write_text("", encoding="utf-8")
+
+    for index in range(5):
+        assert adapter._select_game(f"request-{index}") != "english-view"
+
+    for game in set(GAMES) - {"english-view"}:
+        (corners / f"{game}.paused").write_text("", encoding="utf-8")
+    (corners / "english-view.paused").unlink()
+    assert adapter._select_game("request-single") == "english-view"
+
+
+def test_kenbun_retry_does_not_refresh_topic_recency(tmp_path, monkeypatch):
+    monkeypatch.setenv(ENABLE_ENV, "1")
+    now = [1000.0]
+    adapter = KenbunCornerAdapter(_global(tmp_path), _corner(), clock=lambda: now[0])
+    request_id = "12345678-1234-5678-1234-567812345678"
+    selected = adapter._select_game(request_id)
+    history_path = Path(adapter.g.state_dir) / "kenbun_topic_history.json"
+    before = json.loads(history_path.read_text(encoding="utf-8"))["topics"][selected]["at"]
+    adapter.state_path.parent.mkdir(parents=True, exist_ok=True)
+    adapter.state_path.write_text(json.dumps({
+        "game": selected,
+        "rotation_request_id": request_id,
+    }), encoding="utf-8")
+
+    now[0] = 2000.0
+    assert adapter._select_game(request_id) == selected
+    after = json.loads(history_path.read_text(encoding="utf-8"))["topics"][selected]["at"]
+    assert after == before

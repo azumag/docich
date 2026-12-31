@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import time
 
 from .corner_terminal import (
     failed_improvement_is_terminal,
@@ -1506,17 +1507,21 @@ class NewCornerAdapter:
 
 
 class KenbunCornerAdapter:
-    """One 見聞コーナー parent that delegates to a random new-corner topic.
+    """One 見聞コーナー parent that delegates to a nested new-corner topic.
 
-    The selection contract intentionally mirrors TextGameCornerAdapter: a
-    queued request may pin one nested view, an interrupted retry keeps the
-    topic already recorded for the same request, and otherwise the request id
-    seeds a deterministic choice while avoiding the immediately previous topic
-    when another candidate is playable. The concrete NewCornerManager still
+    A queued request may pin one nested view, and an interrupted retry keeps
+    the topic already recorded for the same request.  A fresh automatic choice
+    uses the oldest confirmed topic selection so every playable topic finishes
+    a bounded round even when random request ids are unlucky.  Equal
+    timestamps fall back to the monotonic selection sequence, and only a
+    complete tie such as a fresh all-missing history uses the request id hash.
+    Selection history is written before generation starts,
+    because a topic whose production repeatedly fails must not remain the
+    oldest forever and starve the rest.  The concrete NewCornerManager still
     owns the shared ``new_corner.json`` file and GameSwitch lifecycle.
     """
 
-    def __init__(self, g, corner):
+    def __init__(self, g, corner, *, clock=time.time):
         from .new_corner_manager import DEFAULT_DURATION_MINUTES, STATE_FILENAME
         from .new_corner_runtime import CORNER_SPECS
         from .new_corner_view import view_name_for
@@ -1532,6 +1537,7 @@ class KenbunCornerAdapter:
         if type(corner.production_enabled) is not bool:
             raise CornerExecutionError("Kenbun corner requires a boolean production_enabled")
         self.g, self.corner = g, corner
+        self.clock = clock
         self.audio_enabled = corner.audio_enabled
         self.duration_minutes = (corner.duration_minutes
                                  if corner.duration_minutes is not None
@@ -1572,6 +1578,14 @@ class KenbunCornerAdapter:
         return [game for game in self.corner.games
                 if not self._paused(game) and self._manager_for_game(game).eligible()]
 
+    def _record_topic_selection(self, game):
+        from .kenbun_topic_history import KenbunTopicHistoryError, record_use
+
+        try:
+            record_use(self.g, self.corner.games, game, self.clock())
+        except KenbunTopicHistoryError as exc:
+            raise CornerExecutionError("kenbun topic selection history is not writable") from exc
+
     def _select_game(self, request_id, pinned=None):
         if not isinstance(request_id, str) or not request_id:
             raise CornerExecutionError("kenbun selection requires a request id")
@@ -1580,8 +1594,10 @@ class KenbunCornerAdapter:
         if pinned is not None:
             if pinned not in self.corner.games:
                 raise CornerExecutionError("requested game is outside the kenbun corner")
-            if (state.get("rotation_request_id") == request_id and current == pinned
-                    or pinned in self._candidates()):
+            if state.get("rotation_request_id") == request_id and current == pinned:
+                return pinned
+            if pinned in self._candidates():
+                self._record_topic_selection(pinned)
                 return pinned
             raise CornerExecutionError("requested kenbun topic is not playable")
         if state.get("rotation_request_id") == request_id and current in self.corner.games:
@@ -1591,10 +1607,34 @@ class KenbunCornerAdapter:
             raise CornerExecutionError("no playable kenbun topic")
         if len(candidates) > 1 and current in self.corner.games:
             candidates = [game for game in candidates if game != current]
-        return min(
-            candidates,
-            key=lambda game: hashlib.sha256(f"{request_id}:{game}".encode()).digest(),
-        )
+        if len(candidates) == 1:
+            chosen = candidates[0]
+        else:
+            from .kenbun_topic_history import KenbunTopicHistoryError, load
+
+            try:
+                last_used = load(self.g, self.corner.games)
+            except KenbunTopicHistoryError as exc:
+                raise CornerExecutionError("kenbun topic selection history is invalid") from exc
+            # Missing history is oldest.  Equal timestamps are ordered by the
+            # monotonically increasing selection sequence, and the request-id
+            # hash only separates entries that are identical in both (notably
+            # a fresh install where every topic is still missing).  Confirming
+            # any selection makes it newest immediately, so a repeatedly failing
+            # generator cannot hold the oldest slot and starve the other topics.
+            oldest_at = min(last_used.get(game, {}).get("at", -1.0) for game in candidates)
+            oldest_candidates = [game for game in candidates
+                                 if last_used.get(game, {}).get("at", -1.0) == oldest_at]
+            oldest_sequence = min(last_used.get(game, {}).get("sequence", -1)
+                                  for game in oldest_candidates)
+            ordered_candidates = [game for game in oldest_candidates
+                                  if last_used.get(game, {}).get("sequence", -1) == oldest_sequence]
+            chosen = min(
+                ordered_candidates,
+                key=lambda game: hashlib.sha256(f"{request_id}:{game}".encode()).digest(),
+            )
+        self._record_topic_selection(chosen)
+        return chosen
 
     def _owner_manager(self):
         game = self._state().get("game")
