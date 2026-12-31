@@ -263,6 +263,36 @@ def test_an_unmeasured_continuation_close_spends_the_rapid_relaunch_budget():
     assert mem['boss_relaunch'] == {'3-B1': 1}
 
 
+def test_a_measured_but_unclassified_close_keeps_the_unmeasured_stage_at_relaunch():
+    # entry_closed_fight means only that boss HP was measured.  An
+    # unclassified end after that measurement is still post-entry-unmeasured.
+    closed = LAUNCH + 500
+    mem = memory(closed + O.BOSS_ENTRY_CLOSED_GRACE, status='arrived')
+    _sorties(mem)['3-B1']['entry_closed_tick'] = closed
+    _sorties(mem)['3-B1']['entry_closed_fight'] = True
+    mem['boss_no_start_stage'] = 'post_entry_unmeasured'
+    O.next_order(mem)
+    assert _plan_region(mem)['orders']['3-B1'] == 'pending'
+    assert mem['boss_no_start_stage'] == 'post_entry_unmeasured'
+
+
+def test_a_hotloaded_measured_close_does_not_hide_a_parallel_unmeasured_close():
+    closed = LAUNCH + 500
+    mem = memory(closed + O.BOSS_ENTRY_CLOSED_GRACE, status='arrived')
+    rows = _sorties(mem)
+    measured = rows.pop('3-B1')
+    measured['entry_closed_tick'] = closed
+    measured['entry_closed_fight'] = True
+    unmeasured = {'general': 'セルリアク', 'source': 'パタゴーヌ', 'target': 'ボス',
+                  'status': 'arrived', 'tick': LAUNCH, 'confirmation_tick': LAUNCH - 6,
+                  'entry_closed_tick': closed, 'entry_closed_fight': False}
+    rows.clear()
+    rows['3-B2'] = unmeasured
+    rows['3-B1'] = measured                                      # measured relaunch runs last
+    O.next_order(mem)
+    assert mem['boss_no_start_stage'] == 'post_entry_unmeasured'
+
+
 def test_an_entry_with_a_live_fight_is_not_sent_again():
     mem = memory(79599, status='arrived')
     mem['battle'] = {'step': '3-B1', 'ally': 'アポロン', 'enemy': 'プリンス'}

@@ -1928,8 +1928,15 @@ def _relaunch_overdue_boss(mem):
         entered_once = entered or type(sortie.get('entry_closed_tick')) is int
         # Latch the entry evidence before the transition below rewrites an
         # arrived hot-loaded sortie as overdue and hides it from the fallback.
+        # A measured close means only that boss HP was read, not that the
+        # fight had a decisive result, so it must not erase an unmeasured
+        # stage.  Seed a hot-loaded latch from all sorties first; a new entry
+        # seed or decisive close is what returns the stage to post_entry.
         if entered_once:
-            note_boss_no_start_entry(mem, unmeasured=not fought)
+            if mem.get('boss_no_start_stage') not in BOSS_NO_START_STAGES:
+                mem['boss_no_start_stage'] = _boss_no_start_stage_from_sorties(mem)
+            if not fought:
+                note_boss_no_start_entry(mem, unmeasured=True)
         else:
             note_boss_no_start_order(mem, target)
         transition_sortie_status(sortie, SortieStatus.OVERDUE,

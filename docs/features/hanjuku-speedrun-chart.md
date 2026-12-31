@@ -3071,9 +3071,16 @@ fallbackを見ると突入済みの証拠を `post_order_start` へ取り違え�
   `post_entry_unmeasured` へ更新する。
 - overdueへ書き換える前に `arrived` / `entry_closed_tick` / `entry_closed_fight` を読み、
   hot-load章でも突入後の再送停滞を `post_order_start` へ落とさない。
+  `entry_closed_fight=True` は戦闘HPを読めた意味にすぎず勝敗確定ではないため、
+  measured closeのoverdue処理では既存の `post_entry_unmeasured` を `post_entry` へ
+  上書きしない。hot-loadでstage自体が無いときは、overdueへ書き換える前に全sortieから
+  fallbackを一度だけ作り、並行する別波の未測定closeを残す。`post_entry` へ戻すのは
+  新しい突入seedまたは勝敗の付いたclose側に限る。
 - これも診断分類だけの修正で、再送間隔や候補選択などの操作判断は変えない。
 - 回帰テストでは、継続戦闘の未分類終了がstageを更新すること、結果の残らない
-  `arrived` sortieのoverdue処理が `post_entry_unmeasured` になることを確認する。
+  `arrived` sortieのoverdue処理が `post_entry_unmeasured` になること、HPを読めたが
+  勝敗未確定のcloseがrelaunch時にunmeasured stageを消さないこと、hot-loadで
+  measured closeを後から処理しても並行波のunmeasured closeを隠さないことを確認する。
   テストは未実行のため、結果はCIで確認する。v2538本番での効果は未確認。
 
 ## v2537: boss_order_no_start は初回停滞と再送停滞を分ける
