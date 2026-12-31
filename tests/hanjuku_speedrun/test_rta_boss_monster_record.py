@@ -165,6 +165,27 @@ def test_the_terminal_final_boss_defeat_stage_is_a_measured_win():
     assert _sorties(mem)['12-B1']['entry_closed_tick'] == 1234
 
 
+def test_the_terminal_final_boss_defeat_stage_with_the_attacker_at_zero_is_a_loss():
+    mem = seeded()
+    mem['tick'] = 1234
+    mem['sorties'] = {'12-B1': {'general': 'ラクレット', 'target': 'ボス', 'status': 'arrived'}}
+    see(mem, 'ボイルド', 100, ally=('ラクレット', 13))
+    see(mem, 'ボイルド', 15, ally=('ラクレット', 0))
+    battle.observe_boss_monster(Screen([], None, '', kind='text'), mem, phase='concert')
+    assert rows(mem) == [('battle_start', 'ボイルド', None, 100),
+                         ('battle_result', 'ボイルド', 'loss', 15)]
+
+
+def test_the_dated_month_stage_is_not_the_boss_defeat_stage():
+    mem = seeded()
+    see(mem, 'ボイルド', 15, ally=('ラクレット', 13))
+    screen = Screen([], None, '3ねん10のつき12G「おまたせしました!', kind='text',
+                    header={'chapter': None, 'year': 3, 'month': 10, 'gold': 12})
+    battle.observe_boss_monster(screen, mem, phase='concert')
+    assert mem.get('battle')
+    assert rows(mem) == [('battle_start', 'ボイルド', None, 15)]
+
+
 def test_a_terminal_final_boss_form_text_close_marks_the_entry():
     mem = seeded()
     mem['tick'] = 1234
