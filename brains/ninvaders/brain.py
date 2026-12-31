@@ -46,7 +46,10 @@ WEIGHTS_PATH = Path(os.environ.get(
 ))
 
 DEFAULT_WEIGHTS = {
-    "dodge_radius": 2,
+    # 実機フレームでは、爆弾中心と機体中心の水平差が4列でも被弾へ進む
+    # 連続が観測された。半径2だと既に避け切れない距離へ入ってから初めて
+    # 回避を始めるため、実測の被弾幅に合わせて4列から脅威として扱う。
+    "dodge_radius": 4,
     "dodge_height": 6,
 }
 
