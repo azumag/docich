@@ -28,9 +28,7 @@ class TestOwnedCleanupIdempotency(unittest.TestCase):
     def test_window_disappearing_after_pane_stop_is_success(self, mock_run, mock_terminate):
         mock_run.side_effect = [
             _ok("game-g1\n"),
-            _ok("g1-abcdef\n"),
-            _ok("1\n"),
-            _ok("game\n"),
+            _ok("g1-abcdef\n1\ngame\n"),
             _ok("123\n"),
             _ok("4321\n"),
             _ok("123\n"),
@@ -48,9 +46,7 @@ class TestOwnedCleanupIdempotency(unittest.TestCase):
     def test_session_disappearing_after_pane_stop_is_success(self, mock_run, mock_terminate):
         mock_run.side_effect = [
             _ok(),
-            _ok("g1-abcdef\n"),
-            _ok("1\n"),
-            _ok("game\n"),
+            _ok("g1-abcdef\n1\ngame\n"),
             _ok("123\n"),
             _ok("4321\n"),
             _ok("123\n"),
@@ -68,9 +64,7 @@ class TestOwnedCleanupIdempotency(unittest.TestCase):
     def test_post_stop_transport_error_still_fails_closed(self, mock_run, mock_terminate):
         mock_run.side_effect = [
             _ok("game-g1\n"),
-            _ok("g1-abcdef\n"),
-            _ok("1\n"),
-            _ok("game\n"),
+            _ok("g1-abcdef\n1\ngame\n"),
             _ok("123\n"),
             _ok("4321\n"),
             _ok("123\n"),
