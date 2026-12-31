@@ -812,7 +812,7 @@ def _generated(raw: str, keys: Sequence[str]) -> dict[str, object]:
 def _invalid_output_reason(raw: object, keys: Sequence[str]) -> str:
     """Classify rejected draft JSON as one fixed structural reason.
 
-    This mirrors the strict validation contract only to choose a safe enum. It
+    This mirrors the draft validation contract only to choose a safe enum. It
     never returns a key name or value: even missing/extra keys are reported as
     categories because individual generated field names could reveal the shape
     of a malformed private draft in public diagnostics.
@@ -862,7 +862,7 @@ def _invalid_output_reason(raw: object, keys: Sequence[str]) -> str:
                 if contains_http_url(value):
                     return "unsafe_url"
                 try:
-                    text = _text(value, maximum=MAX_GENERATED_STRING_CHARS)
+                    text = _generated_text(value, maximum=MAX_GENERATED_STRING_CHARS)
                 except (TypeError, UnicodeError, ValueError):
                     return "invalid_text"
                 if contains_http_url(text):
@@ -879,7 +879,7 @@ def _invalid_output_reason(raw: object, keys: Sequence[str]) -> str:
                     if contains_http_url(entry):
                         return "unsafe_url"
                     try:
-                        text = _text(entry, maximum=MAX_GENERATED_ITEM_CHARS)
+                        text = _generated_text(entry, maximum=MAX_GENERATED_ITEM_CHARS)
                     except (TypeError, UnicodeError, ValueError):
                         return "invalid_text"
                     if contains_http_url(text):

@@ -1170,6 +1170,29 @@ def test_overlong_array_item_is_clamped_not_dropped():
     assert result.record["topic"]["transportRoutes"] == ["う" * 100 + "。"]
 
 
+def test_invalid_reason_uses_the_same_length_repair_as_validation():
+    invalid_payload = {
+        **_generation_payload(),
+        "region": "あ" * 1601,
+        "transportRoutes": [],
+    }
+    invalid = json.dumps(invalid_payload, ensure_ascii=False)
+
+    def generate(_g, *, label, agents, prompt_text, timeout_sec=None, env=None, validator=None):
+        if label == "CORNER:new-corner-theme":
+            return DispatchResult(returncode=0, output=json.dumps(_theme_payload()))
+        assert validator(invalid) is False
+        return DispatchResult(returncode=1, output="")
+
+    result = produce_record(
+        CORNER_ID, env=_env(), agents=AGENTS,
+        collector=_collector(), generator=generate, clock=lambda: 1000.0,
+    )
+
+    assert result.status == "invalid_output"
+    assert result.reason == "invalid_items"
+
+
 def test_a_url_beyond_the_truncation_budget_is_still_rejected():
     long_text = "あ" * 1500 + "。詳しくは https://example.com を見よ" + "い" * 200
     invalid = json.dumps({**_generation_payload(), "region": long_text}, ensure_ascii=False)
