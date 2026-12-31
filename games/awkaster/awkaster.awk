@@ -436,32 +436,47 @@ function clearShot(tx, ty,   dx, dy, dist, steps, i, x, y) {
   return 1
 }
 
-function autoplay_key(   dx, dy, dist, cross, dot, nx, ny, i, angle, wx, wy) {
+function autoplay_key(   dx, dy, dist, cross, dot, nx, ny, i, angle, wx, wy, bestDist, bestAngle, bestCross) {
   autoRot = rotSpeed
   if (moves == 0 && inPosition())
     return UWIN_KEY
-  if (reloadTimeLeft == 0) {
-    for (i in sprite) {
-      if (sprite[i]["type"] == "monster") {
-        dx = sprite[i]["posX"] - posX
-        dy = sprite[i]["posY"] - posY
-        dist = sqrt(dx*dx + dy*dy)
+  # Monsters chase while the path follower spends whole frames turning.  The
+  # old trigger only fired when one happened to cross the current gun line,
+  # so close monsters could enter contact range from the side or behind.
+  # Face the nearest clear threat within three tiles before resuming the
+  # path.  Three tiles gives enough time to turn before contact without
+  # pulling the driver into fights with distant respawns across the map.
+  bestDist = 999
+  bestAngle = 0
+  bestCross = 999
+  for (i in sprite) {
+    if (sprite[i]["type"] == "monster") {
+      dx = sprite[i]["posX"] - posX
+      dy = sprite[i]["posY"] - posY
+      dist = sqrt(dx*dx + dy*dy)
+      if (dist < 3 && dist < bestDist && clearShot(sprite[i]["posX"], sprite[i]["posY"])) {
+        bestDist = dist
         dot = dirX*dx + dirY*dy
         cross = dirX*dy - dirY*dx
-        if (cross < 0)
-          cross = -cross
-        # The old trigger fired for anything in the forward half-plane, even
-        # when the monster was far outside the bullet path or behind a wall.
-        # Bullets travel exactly along dirX/dirY and score only within one
-        # tile of a monster, so require a near-centered perpendicular offset
-        # and an unobstructed line before spending the reload window.  The
-        # threshold is intentionally a little wider than the instantaneous
-        # collision radius: monsters close distance while the bullet travels,
-        # and fixed-seed benchmarks favored 1.25 over both tighter and wider
-        # triggers without reintroducing half-plane spam.
-        if (dist < 6 && dot > 0 && cross < 1.25 && clearShot(sprite[i]["posX"], sprite[i]["posY"]))
-          return FIRE_KEY
+        bestAngle = atan2(cross, dot)
+        bestCross = cross < 0 ? -cross : cross
       }
+    }
+  }
+  if (bestDist < 999) {
+    # Keep the proven bullet-path gate from the reactive trigger.  A hit
+    # resets the reload immediately, but a miss costs ten frames.  The 1.25
+    # perpendicular threshold is wider than the instantaneous collision radius
+    # because monsters close distance while the bullet travels.
+    if (reloadTimeLeft == 0 && dot > 0 && bestCross < 1.25)
+      return FIRE_KEY
+    if (bestAngle > 0.08) {
+      autoRot = bestAngle < rotSpeed ? bestAngle : rotSpeed
+      return ROTL_KEY
+    }
+    if (bestAngle < -0.08) {
+      autoRot = -bestAngle < rotSpeed ? -bestAngle : rotSpeed
+      return ROTR_KEY
     }
   }
   if (avoidTurn != 0) {
