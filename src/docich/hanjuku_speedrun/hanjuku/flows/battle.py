@@ -4388,6 +4388,37 @@ def close_defeated_panel_boss(mem, screen, phase):
     return True
 
 
+#: Frames without the panel before the month's stage may close a finished fight.
+MONTH_STAGE_AWAY = 2
+
+
+def close_battle_at_month_stage(mem, screen):
+    """Settle a fight decided at HP 0 once the month's stage has replaced it.
+
+    g2025 2026-12-31 23:25:27: アルテミス fell to 0 at カルーン as the month turned.
+    The map showed only while fading, then the 月イチ stage opened with its dated
+    header. The record stayed open for 80 frames, so the general audition after
+    it was paced as this fight's dialogue and stood still for 55 seconds. A
+    battle never draws that header.
+    """
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    cur = mem.get('battle')
+    if (not rta_chart.enabled() or not battle_finished(cur) or _is_boss_entry_seed(cur)
+            or cur.get('enemy') == 'だいじん'      # practice: ``close_practice_duel`` records no win
+            or _ally_zero_unverified(cur) or screen.kind != 'text' or screen.battle is not None
+            or not screen.header or int(cur.get('text_stale_n') or 0) < MONTH_STAGE_AWAY):
+        return False
+    _record(mem, 'month_stage_battle_closed', **_battle_labels(cur), ally=cur.get('ally'),
+            enemy=cur.get('enemy'), castle=cur.get('castle'), side=cur.get('side'),
+            screen_kind=screen.kind,
+            observed_metric={'ally_hp': cur['ally_hp'], 'enemy_hp': cur['enemy_hp'],
+                             'away': cur['text_stale_n'], 'header': dict(screen.header)},
+            reason='HPが0になった戦闘のあと地図へ戻らず月初の舞台に移ったため、battle_end の決着処理へ渡す')
+    cur['away'] = max(int(cur.get('away') or 0), 2)
+    battle_end(mem, screen.kind)
+    return True
+
+
 def _finished_on_map(cur, next_kind):
     """One map frame ends a fight whose measured HP already reached 0.
 
