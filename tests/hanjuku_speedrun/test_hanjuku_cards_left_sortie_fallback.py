@@ -14,3 +14,14 @@ def test_a_used_sortie_card_is_not_left():
     mem = {'sorties': {'A:1:M1': {'cards': ['ミックミー']}}}
     cur = {'step': 'A:1:M1', 'cards_used': ['ミックミー']}
     assert battle_flow._leftover_cards(mem, cur) == []
+
+
+def test_a_card_spent_earlier_on_the_same_march_is_not_left():
+    """g2025 2027-01-01 05:48:57: three ブラッキー went in two road fights before ハヤク."""
+    step = 'I:c9:アルマムーン>ハヤク:0'
+    mem = {'chapter': 9, 'sorties': {step: {'general': 'エシャロット', 'cards': ['ブラッキー'] * 3}},
+           'kit_spent': {step: ['ブラッキー'] * 3}}
+    cur = {'step': step, 'ally': 'エシャロット', 'planned_cards': ['ブラッキー']}
+    assert battle_flow._leftover_cards(mem, cur) == []
+    mem['kit_spent'][step].pop()
+    assert battle_flow._leftover_cards(mem, cur) == ['ブラッキー']

@@ -4020,9 +4020,14 @@ def _leftover_cards(mem, cur):
         return []
     from docich.hanjuku_speedrun.hanjuku.flows.battle_menus import _remaining_carried_cards
     left = list(dict.fromkeys(_remaining_carried_cards(mem, cur)))[:6]
+    launched = _launched_leftover_cards(mem, cur)
+    if left and launched is not None:
+        # The plan is per battle; the sortie's own fights before it spent the kit.
+        # g2025 2027-01-01 05:48:57: エシャロット had thrown all three ブラッキー on
+        # the road and the lost castle fight still listed one as unused.
+        return [card for card in left if card in launched]
     if left:
         return left
-    launched = _launched_leftover_cards(mem, cur)
     if launched is not None:
         return launched[:6]
     # owner 2026-11-26 (クランベリー): 未バインドのレガシー発進では、
