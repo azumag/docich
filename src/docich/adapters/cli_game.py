@@ -104,7 +104,7 @@ def _game_launch_command(g, game, command: list[str]) -> list[str]:
         "wumpus": ("DOCICH_TARGET_MATCHES", "WUMPUS_BIN"),
         "awkaster": ("DOCICH_TARGET_MATCHES", "GAWK_BIN", "AWKASTER_AWK"),
         "astra": ("DOCICH_TARGET_MATCHES", "ASTRA_MAIN", "ASTRA_SCENE_SECONDS"),
-        "pokete": ("DOCICH_TARGET_MATCHES", "POKETE_BIN", "POKETE_SCENE_SECONDS"),
+        "pokete": ("DOCICH_TARGET_MATCHES", "POKETE_BIN", "POKETE_SCENE_SECONDS", "POKETE_SAVE_DIR"),
     }
     for name in extra_env.get(game.name, ("DOCICH_TARGET_MATCHES",)):
         if name in os.environ:
