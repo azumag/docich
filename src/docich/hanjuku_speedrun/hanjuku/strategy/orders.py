@@ -5319,6 +5319,34 @@ def _long_march_record(sorties, castle, general, now, retired=None, *, moving_bo
     return step, sortie
 
 
+def _wayside_march(mem, castle, general):
+    """The step of a march to another castle that entered ``castle`` on its way.
+
+    An army walks into every enemy castle its road touches. g2025 2027-01-01
+    01:35:13: シェーブル, sent from オケアナ to アブダレ, entered トウトウ between
+    them. No record named トウトウ, so he fought without a step, never opened the
+    three ミックミー he carried and died. A general is one unit: his newest march
+    is the one that arrived, and only a live one counts.
+    """
+    if castle in _owned(mem) or chart.is_boss_castle(castle):
+        return None
+    mine = [(key, row) for key, row in _sorties(mem).items()
+            if isinstance(row, dict) and row.get('general') == general]
+    if not mine or any(type(row.get('tick')) is not int for _, row in mine):
+        return None
+    newest = max(row['tick'] for _, row in mine)
+    latest = [(key, row) for key, row in mine if row['tick'] == newest]
+    if len(latest) != 1:
+        return None
+    step, row = latest[0]
+    if (row.get('status') not in ('en_route', 'launched_unconfirmed')
+            or not isinstance(row.get('target'), str) or row['target'] == castle
+            or not (row.get('purpose') in ('attack', 'retake') or chart.is_boss_castle(row['target']))
+            or not 0 <= int(mem.get('tick') or 0) - newest < LONG_MARCH_TICKS):
+        return None
+    return step
+
+
 def _long_march(sorties, castle, general, now, retired=None, *, moving_boss=False):
     """The step of ``_long_march_record`` for legacy callers/tests."""
     found = _long_march_record(sorties, castle, general, now, retired,

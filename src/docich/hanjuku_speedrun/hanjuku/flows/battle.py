@@ -36,7 +36,7 @@ from docich.hanjuku_speedrun.hanjuku.strategy import final_boss as final_boss_fo
 from docich.hanjuku_speedrun.hanjuku.strategy.kit import _is_boss_order
 from docich.hanjuku_speedrun.hanjuku.strategy.bargains import held, note_cards_returned
 from docich.hanjuku_speedrun.hanjuku.strategy.execution import bound_fields, departure_binding_unverified, departure_binding_verified, execution_cards_unverified as _execution_cards_unverified
-from docich.hanjuku_speedrun.hanjuku.strategy.orders import LONG_MARCH_TICKS, SITE_LATE_ENTRY_TICKS, _bind_sortie, clear_sortie_launch_priority, drop_retired_step_context, _garrison_move, _match_sortie, _match_sortie_record, _order_for_step, _tactics, note_boss_no_start_entry
+from docich.hanjuku_speedrun.hanjuku.strategy.orders import LONG_MARCH_TICKS, SITE_LATE_ENTRY_TICKS, _bind_sortie, clear_sortie_launch_priority, drop_retired_step_context, _garrison_move, _match_sortie, _match_sortie_record, _order_for_step, _tactics, _wayside_march, note_boss_no_start_entry
 
 
 def _verified_panel_bound_fields(order, mem):
@@ -5627,7 +5627,18 @@ def message_step(screen: Screen, mem):
                 or general in (NAME, 'ヴィーナス', 'ココット', 'ゼウス')
                 or _friendly_general(mem, general))
         side = 'attack' if ours else 'enemy'
-        _bind_sortie(mem, step, castle, general, preferred=matched_sortie)
+        wayside = _wayside_march(mem, castle, general) if match == 'none' and ours else None
+        if wayside is not None:
+            step = wayside
+            row = _sorties(mem)[step]
+            planned = row['target']
+            _record(mem, 'sortie_entered_on_the_way', chart_step=step, general=general, castle=castle,
+                    expected_metric=planned,
+                    observed_metric={'castle': castle, 'cards': (row.get('departure_binding') or {}).get('cards')},
+                    reason='行軍の道筋にある別の敵城へ入ったため、その出撃の携行札で戦う')
+        # A boss wave keeps its own record: only its kit serves this fight.
+        if wayside is None or not chart.is_boss_castle(planned):
+            _bind_sortie(mem, step, castle, general, preferred=matched_sortie)
         from docich.hanjuku_speedrun.hanjuku.flows.camp_recheck import observe_bound_departure
         observe_bound_departure(mem, step, general)
         _record(mem, 'attack_observed', chart_step=step, general=general, castle=castle,

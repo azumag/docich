@@ -13995,6 +13995,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2547-speedrun-unread-arrivals",
             "hanjuku-chart-v2548-speedrun-fallen-target",
             "hanjuku-chart-v2549-speedrun-encounter-after-walk-in",
+            "hanjuku-chart-v2550-speedrun-wayside-entry",
             "hanjuku-chart-v2476-speedrun-align-keeps-visual-proof",
             "hanjuku-chart-v2477-speedrun-critical-tier-unify",
             "hanjuku-chart-v2478-speedrun-egg-empty-visibility",
