@@ -58,11 +58,16 @@ def test_a_box_that_ran_out_still_reaches_the_battle_wide_bound():
             assert key not in mem['battle']
 
 
-def test_a_failed_reveal_is_not_forgotten():
-    mem = {'battle': _battle(summon_card_reveal_failed=True, summon_card_row_unread=True)}
-    for _ in range(3):
-        B.note_summon_turn_dialogue(Screen([], None, 'しろまどうしは あやまった', kind='text'), mem)
-    assert mem['battle']['summon_card_reveal_failed'] and mem['battle']['summon_card_row_unread']
+def test_a_missing_row_is_given_up_and_never_scrolled_again():
+    """The bound is reached on a real box, and later dialogue does not reopen it."""
+    spent = _battle(summon_card_rearms=2, summon_card_exhausted_tick=0)
+    decisions, _, battle = _play(spent, 'next-turn-box')
+    assert 'battle_summon_card_reveal_failed' in decisions
+    assert battle['summon_card_reveal_failed'] is True
+    decisions, _, battle = _play(battle, 'turn-dialogue', 'turn-dialogue', 'next-turn-box')
+    assert battle['summon_card_reveal_failed'] is True and battle['summon_card_scroll'] == 3
+    assert not {'battle_summon_card_run', 'battle_summon_card_scroll', 'battle_summon_card_open',
+                'battle_summon_card_exhausted'} & set(decisions)
 
 
 @pytest.mark.parametrize('kind,text,over', [

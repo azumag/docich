@@ -3064,6 +3064,8 @@ def note_summon_turn_dialogue(screen, mem):
     cur = mem.get('battle')
     if not isinstance(cur, dict) or not rta_chart.enabled():
         return
+    if cur.get('summon_card_reveal_failed') or cur.get('summon_card_row_unread'):
+        return      # the row is given up for this battle: its spent downs keep it closed
     text = (screen.text or '').replace(' ', '')
     if (screen.kind != 'text' or not text or cur.get('card_flow') or screen.hand is not None
             or any(word in text for word in ('こうげき', 'たまごをつかう', 'きりふだ', 'たいきゃく', 'おくのて'))):
