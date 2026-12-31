@@ -4628,6 +4628,9 @@ def battle_end(mem, next_kind, *, defense_continues=False, actor_continues=False
             mem.setdefault('castle_defenders', {})[castle] = {
                 'general': cur['enemy'], 'chapter': mem.get('chapter') or 0,
                 'evidence': 'defense_loss_capture', 'step': cur.get('step')}
+    if outcome == 'loss' and castle and cur.get('side') == 'defense':
+        from docich.hanjuku_speedrun.hanjuku.strategy.orders import note_fallen_defender
+        note_fallen_defender(mem, cur.get('ally'), castle)
     if outcome == 'loss' and (cur.get('side') == 'attack' or defense_continues or defense_retained or actor_continues) and cur.get('ally'):
         general = cur['ally']
         for source in list(_world(mem).get('garrison') or {}):

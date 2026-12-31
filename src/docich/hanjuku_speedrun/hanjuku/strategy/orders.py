@@ -1650,6 +1650,47 @@ MOVING_BOSS_LATE_ENTRY_TICKS = 21600
 RETIRED_SORTIES_PER_STEP = 3
 
 
+FALLEN_DEFENDER_TICKS = 30    # observations the picker may take to close after the defence
+
+
+def note_fallen_defender(mem, general, castle):
+    """He fell defending ``castle``: a sortie from there he never confirmed is over.
+
+    g2025 2027-01-01 05:20:11: コリアンダー was approved to leave いちじょうだに,
+    the destination was still open when the castle was attacked, and he fell in
+    its defence. The picker closed a second later without a sent departure and
+    was written down as "may be marching"; he counted as out for 850
+    observations, until the march limit gave up on him.
+    """
+    if not (isinstance(general, str) and general and castle):
+        return
+    now = int(mem.get('tick') or 0)
+    rows = [row for row in mem.get('fallen_defenders') or []
+            if 0 <= now - row[2] <= FALLEN_DEFENDER_TICKS and row[0] != general]
+    mem['fallen_defenders'] = [*rows, [general, castle, now]]
+    for step, sortie in list(_sorties(mem).items()):
+        if (not isinstance(sortie, dict) or sortie.get('status') != 'launched_unconfirmed'
+                or sortie.get('departure_input_sent') is not False
+                or sortie.get('general') != general or sortie.get('source') != castle):
+            continue
+        transition_sortie_status(sortie, SortieStatus.CLOSED,
+                                 reason='fell_at_source', strict=True)
+        (_flow(mem).get('launch_probe') or {}).pop(step, None)
+        if (_flow(mem).get('sortie_attempt') or {}).get('step') == step:
+            _flow(mem).pop('sortie_attempt', None)
+        if (_plan_region(mem).get('orders') or {}).get(step) == 'launched_unconfirmed':
+            _mark_order_failed(mem, step)
+        _record(mem, 'sortie_fell_at_source', chart_step=step, general=general, castle=castle,
+                reason='出発の決定を送る前に出撃元の守備戦で敗れたため、出撃を行軍中として残さず取り下げる')
+
+
+def fell_at_source(mem, general, castle):
+    """Whether the general has just fallen defending the castle he was to leave."""
+    now = int(mem.get('tick') or 0)
+    return any(row[0] == general and row[1] == castle and 0 <= now - row[2] <= FALLEN_DEFENDER_TICKS
+               for row in mem.get('fallen_defenders') or [])
+
+
 def _retire_unentered_sortie(mem, step, sortie):
     """Archive an unentered boss march before its sortie record is replaced.
 

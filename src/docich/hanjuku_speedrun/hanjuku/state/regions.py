@@ -114,6 +114,7 @@ KEY_OWNERSHIP = {
     'general_location_unknown': {'region': WORLD, 'lifetime': 'chapter', 'migrated': True},
     'sorties':         {'region': WORLD, 'lifetime': 'chapter', 'migrated': True},
     'launched_orders': {'region': WORLD, 'lifetime': 'chapter', 'migrated': True},
+    'fallen_defenders': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # 守備戦で倒れた将軍 [将軍, 城, 時機]。出発前に倒れた出撃の取り下げに使う
     'retired_sorties': {'region': WORLD, 'lifetime': 'chapter', 'migrated': True},
     'launched':        {'region': WORLD, 'lifetime': 'chapter', 'migrated': True},
     # --- ラン同一性は常に ExecutionJournal ---
