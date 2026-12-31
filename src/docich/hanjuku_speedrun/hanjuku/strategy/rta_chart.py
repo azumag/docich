@@ -293,17 +293,25 @@ def note_shopped(mem):
         mem['rta_shopped'] = mem.get('chapter')
 
 
-def settle_defender(mem, general, castle):
-    """A general who just held one of our castles stands there, not on the road.
+def settle_defender(mem, general, castle, *, fell=False):
+    """A general who just fought for one of our castles stood there, not on the road.
 
     g1841 2026-12-24: ヘルメス stopped at オトラント on the way to クロチェット and
     won its defence, yet stayed "marching" for 25 minutes: neither he nor ゼウス
     beside him could be sent.
+
+    ``fell``: he lost it, so the castle may be gone too. g2025 2027-01-01
+    07:10:54: バタール reached シマウ, fell in its defence and stayed "marching"
+    there until the march limit gave up on him 15 minutes later.
     """
     from docich.hanjuku_speedrun.hanjuku.state.regions import plan as _plan, world as _world
-    from docich.hanjuku_speedrun.hanjuku.strategy import orders
-    if not active(mem) or not isinstance(general, str) or castle not in orders._owned(mem):
+    from docich.hanjuku_speedrun.hanjuku.strategy import orders, routes
+    if (not active(mem) or not isinstance(general, str) or not castle
+            or not (fell or castle in orders._owned(mem))):
         return
+    if fell:
+        routes.forget_inbound(mem, general)
+        mem['rta_marches'] = {g: march for g, march in marches(mem).items() if g != general}
     for step, sortie in list((_world(mem).get('sorties') or {}).items()):
         if (not isinstance(sortie, dict) or sortie.get('general') != general
                 or sortie.get('status') not in ('en_route', 'launched_unconfirmed')
@@ -314,8 +322,10 @@ def settle_defender(mem, general, castle):
         (_plan(mem).get('orders') or {}).pop(step, None)
         mem['rta_marches'] = {g: march for g, march in marches(mem).items() if g != general}
         _record(mem, 'sortie_defender_settled', chart_step=step, general=general, castle=castle,
-                observed_metric={'target': sortie.get('target'), 'source': sortie.get('source')},
-                reason='自城の防衛に勝った将軍はその城にいるため、行軍中の記録を終えて次の出撃に使う')
+                observed_metric={'target': sortie.get('target'), 'source': sortie.get('source'),
+                                 **({'fell': True} if fell else {})},
+                reason='自城の防衛で敗れた将軍はもう歩いていないため、行軍中の記録を終える' if fell else
+                '自城の防衛に勝った将軍はその城にいるため、行軍中の記録を終えて次の出撃に使う')
 
 
 def _stood_unread(mem, row):
@@ -388,6 +398,8 @@ def observe(mem, records):
             mem['rta_month_done_tick'] = int(mem.get('tick') or 0)
         elif kind == 'battle_result' and row.get('side') == 'defense' and row.get('outcome') == 'win':
             settle_defender(mem, row.get('ally'), row.get('castle'))
+        elif kind == 'battle_result' and row.get('side') == 'defense' and row.get('outcome') == 'loss':
+            settle_defender(mem, row.get('ally'), row.get('castle'), fell=True)
         elif kind == 'battle_result' and row.get('side') == 'defense' and row.get('outcome') == 'unclassified':
             _stood_unread(mem, row)
         if kind == 'battle_result':
