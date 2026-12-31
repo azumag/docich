@@ -4697,6 +4697,7 @@ def deploy_step(screen: Screen, mem, *, frame=None):
                                 **context,
                                 observed_metric={'carried': None, 'screen': screen.kind},
                                 reason='出撃確認の携行札を読めないため既定（はい）で出撃を承認する')
+                        _clear_deploy_holds(mem, order)
                         # Two presses: the confirmation panel takes the
                         # selection and then the うむッ! row (g1163 2026-11-10
                         # 04:04: a single blind A left the screen unchanged).
@@ -4802,6 +4803,7 @@ def deploy_step(screen: Screen, mem, *, frame=None):
                                     '出撃元の登録座標が参照直前に確認できないため出撃を承認せず保留',
                                     carried=carried)
             mem['cursor'] = list(cell)
+            _clear_deploy_holds(mem, order)   # the approval is progress, like any other input
             mem['uncertain'] = False      # the target marker starts on the source castle
             mem.pop('nav_search', None)
             mem.pop('nav_search_leg', None)

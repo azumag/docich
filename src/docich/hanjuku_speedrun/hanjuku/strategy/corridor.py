@@ -1741,15 +1741,20 @@ def _record_only(mem, decision, **fields):
 def _order(mem, source, hop, target, purpose, hero=False):
     cards = []
     strong_kit = False
+    step = _step(mem, source, hop, 'h' if hero else '')
     if not hero and purpose in ('attack', 'retake') and mem.get('chapter') == 9:
         stock = mem.get('card_stock')
         if isinstance(stock, dict) and stock:
             from docich.hanjuku_speedrun.hanjuku.strategy.replan import _strong_stock_kit
-            strong = _strong_stock_kit(mem, stock)
+            # The order is minted again on every observation and each pick lowers
+            # the stock: a card already taken must not leave its own plan.
+            taken = ([card for card in mem.get('picked') or () if isinstance(card, str)]
+                     if _plan_region(mem).get('active') == step else [])
+            strong = _strong_stock_kit(mem, stock, taken=taken)
             if strong:
                 cards = list(strong)
                 strong_kit = True
-    order = {'step': _step(mem, source, hop, 'h' if hero else ''), 'general': chart_adjust.PROBE_GENERAL,
+    order = {'step': step, 'general': chart_adjust.PROBE_GENERAL,
              'source': source, 'target': hop, 'cards': cards, 'after': None,
              'purpose': purpose, 'source_probe': True, 'corridor': True,
              'note': (f'第9話: {source}から{target}へ最大{SQUAD}人' if hop == target
