@@ -5812,14 +5812,17 @@ def okunote_place_possible(mem, cur):
     An attacker's box has no such row (game rule). A fight with neither a march
     nor an entry message behind it is most often a defence whose
     「せめこまれました」 was missed, so the bounded scroll looks for the row; only
-    a row that is really read is ever confirmed.
+    a row that is really read is ever confirmed. A きりふだ that could be chosen
+    settles it: our castle's defence offers none (production to 2027-01-01: 65
+    defences showed おくのて and none きりふだ; g2025 00:28:51-00:29:37 read
+    きりふだ on the road and then searched four rows down for おくのて).
     """
     chapter = mem.get('chapter')
     if cur.get('side') == 'defense':
         return cur.get('castle') in (*chart.castles(chapter),
                                      *chart.CASTLE_NAMES.get(chapter, ()))
     return (cur.get('side') is None and cur.get('castle') is None
-            and cur.get('context') == 'unclassified')
+            and cur.get('context') == 'unclassified' and not cur.get('card_row_offered'))
 
 
 def _defender_summon_preempt(mem, cur):
