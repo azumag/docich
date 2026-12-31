@@ -47,6 +47,7 @@ def parse_args():
     parser.add_argument("--scorelog", default="")
     parser.add_argument("--scene-seconds", type=float, default=15.0)
     parser.add_argument("--key-interval", type=float, default=0.25)
+    parser.add_argument("--finish-reserve-seconds", type=float, default=15.0)
     parser.add_argument("--startup-delay", type=float, default=1.5)
     parser.add_argument("--reset", action="store_true")
     return parser.parse_args()
@@ -151,12 +152,13 @@ def drain_output(
             sys.stdout.buffer.flush()
             if output_tail is not None:
                 output_tail.extend(data)
-                # Pokete redraws the whole terminal frame on every state change.
-                # Keeping a little more than one frame is enough to tell whether
-                # the fight controls are still present without letting scrollback
-                # from an already-finished battle latch the driver in battle mode.
-                if len(output_tail) > 8192:
-                    del output_tail[:-8192]
+                # Pokete redraws the terminal frame on every state change.  A
+                # fight frame is about 2 KiB in this scene; keeping two frames
+                # survives split reads without retaining a finished fight menu
+                # through the following overworld patrol.  The old 8 KiB tail
+                # latched the driver in battle-only input mode after victory.
+                if len(output_tail) > 4096:
+                    del output_tail[:-4096]
 
 
 def record_score(scorelog: str, score: int) -> None:
@@ -223,6 +225,15 @@ def main() -> int:
     else:
         read_fd = proc.stdout.fileno()
     start = time.monotonic()
+    # The reserve is only useful after the driver had time to open the game and
+    # explore the meadow.  Clamp it so a short/manual scene can never spend its
+    # whole lifetime in the no-movement finish phase; the production 55s scene
+    # still receives the full configured reserve.
+    reserve_seconds = min(
+        max(0.0, args.finish_reserve_seconds),
+        max(0.0, args.scene_seconds - 10.0),
+    )
+    reserve_start = start + max(0.0, args.scene_seconds - reserve_seconds)
     next_key = start + max(0.0, args.startup_delay)
     key_index = 0
     output_tail = bytearray()
@@ -245,6 +256,16 @@ def main() -> int:
                     # visible, send only accept presses; this both chooses
                     # Stone crush quickly and advances victory text reliably.
                     key = "y"
+                elif time.monotonic() >= reserve_start:
+                    # Do not aggro a fresh wild Pokete during the final reserve.
+                    # A victory uses several seconds of fixed death/cleanup
+                    # animation even after the last attack lands; starting a
+                    # new encounter in the last seconds made the shutdown grace
+                    # expire on the victory/fight screen, so the normal exit
+                    # save never ran.  Continuing inputs remain available to an
+                    # already-active fight through the branch above.
+                    next_key += max(0.02, args.key_interval)
+                    continue
                 else:
                     key = KEYS[key_index % len(KEYS)]
                     key_index += 1

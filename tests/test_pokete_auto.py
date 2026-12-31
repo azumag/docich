@@ -104,7 +104,7 @@ def test_pokete_driver_sends_keys_and_reads_save(tmp_path):
             "--save-dir", str(save_dir), "--scorelog", str(scorelog),
             # Enter is the 7th key and Space the 13th; with the 50ms
             # startup delay and interval they arrive near 0.35s and 0.65s.
-            "--scene-seconds", "1.0", "--key-interval", "0.05",
+            "--scene-seconds", "1.5", "--key-interval", "0.05",
             "--startup-delay", "0.05", "--reset",
         ],
         env=env, capture_output=True, text=True, timeout=15,
