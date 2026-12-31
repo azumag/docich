@@ -56,7 +56,12 @@ sys.stderr.write('[Parsed_showinfo_1] n:0 s:721x540 fmt:bgra\\n')
     'ffplay': '''#!/usr/bin/env python3
 import json, os, sys, time
 from pathlib import Path
-Path(os.environ['RECORD_DIR'], 'ffplay.%d.json' % os.getpid()).write_text(json.dumps(sys.argv[1:]))
+path = Path(os.environ['RECORD_DIR'], 'ffplay.%d.json' % os.getpid())
+# The supervising test polls for ``ffplay.*.json``.  Publish the record by
+# rename so a poll can never observe the empty file between open and write.
+tmp = path.with_name(path.name + '.tmp')
+tmp.write_text(json.dumps(sys.argv[1:]))
+os.replace(tmp, path)
 time.sleep(60)
 ''',
 }
