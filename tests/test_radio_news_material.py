@@ -212,6 +212,48 @@ def test_jiji_falls_back_to_research_when_search_finds_nothing(tmp_path):
     assert "research" in out["research.log"]
 
 
+def test_spam_verdict_repairs_only_a_leading_bounded_token():
+    script = r'''
+source "$1"
+check() {
+  if _news_spam_verdict_valid "$1"; then printf '%s=accept\n' "$2"; else printf '%s=reject\n' "$2"; fi
+}
+check 'NEWS' exact
+check 'spam' lowercase
+check 'NEWS because the article is timely' explained
+check 'SPAM.' punctuated
+check $' NEWS\nsecond line' spaced
+check 'NEWSです' prefixjp
+check '記事はNEWS' embedded
+check 'UNKNOWN' unknown
+check '' empty
+printf 'canonical=%s\n' "$(_news_spam_verdict_token 'SPAM because it is an advertisement')"
+(
+  set -e
+  invalid=$(_news_spam_verdict_token 'UNKNOWN' || true)
+  printf 'invalid-empty=%s\n' "${invalid:-yes}"
+)
+'''
+    result = subprocess.run(
+        ["bash", "-c", script, "bash", str(RADIO / "radio_news.sh")],
+        env={"PATH": os.environ["PATH"], "LC_ALL": "C.UTF-8"},
+        text=True, capture_output=True, timeout=20)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines() == [
+        "exact=accept",
+        "lowercase=accept",
+        "explained=accept",
+        "punctuated=accept",
+        "spaced=accept",
+        "prefixjp=reject",
+        "embedded=reject",
+        "unknown=reject",
+        "empty=reject",
+        "canonical=SPAM",
+        "invalid-empty=yes",
+    ]
+
+
 def _run_news(tmp_path: Path, collector_body: str) -> tuple[str, str]:
     (tmp_path / "tmp").mkdir()
     (tmp_path / "tmp" / "news.txt").write_text(
