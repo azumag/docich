@@ -924,6 +924,9 @@ def test_low_reasoning_options_only_cover_measured_thinking_models():
     assert direct_http.low_reasoning_options("opencode-go", "deepseek-v4.1-flash") == {
         "thinking": {"type": "disabled"}}
     assert direct_http.low_reasoning_options("amd", "DeepSeek-V4.1-Flash") == {}
+    assert direct_http.low_reasoning_options("cloudflare", "@cf/zai-org/glm-4.7-flash") == {
+        "reasoning_effort": "low"}
+    assert direct_http.low_reasoning_options("cloudflare", "@cf/meta/llama-3.1-8b-instruct-fp8-fast") == {}
     # beam-contributor は既定だと長い依頼で思考だけに上限を使い切る（2026-12-30 実測）。
     assert direct_http.low_reasoning_options("opencode-go", "beam-contributor") == {
         "reasoning_effort": "low"}

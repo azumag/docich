@@ -447,7 +447,11 @@ def low_reasoning_options(provider: str, model: str) -> dict:
     Measured on the OpenCode Go endpoint with one 5-7 slide JSON prompt: by default
     both models used (almost) all 8192 tokens on reasoning and returned a cut-off or
     empty reply. Each option below produced a finished reply on the same prompt.
+    Cloudflare's Workers AI provider documentation names glm-4.7-flash as a
+    reasoning-capable model whose REST JSON input accepts ``reasoning_effort``.
     """
+    if provider == "cloudflare" and model == "@cf/zai-org/glm-4.7-flash":
+        return {"reasoning_effort": "low"}
     if provider != "opencode-go":
         return {}
     # beam-contributor spent all 8192 tokens on reasoning for 2 of 6 long
