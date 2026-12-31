@@ -2855,7 +2855,13 @@ def _summon_card_open_counts(cur):
     return counts if isinstance(counts, dict) else {}
 
 
-def _summon_void_card(card):
+def _boss_itself_shown(mem, battle):
+    """The monster on the field is the boss, not an egg a boss general summoned."""
+    return (_boss_battle(battle) and battle.get('enemy') not in reference.BOSS_GENERALS
+            and chart.BOSSES.get(mem.get('chapter')) not in reference.BOSS_GENERALS)
+
+
+def _summon_void_card(card, boss=False):
     """敵召喚後に開く価値を失う札 (docich#8641, owner 2026-12-29)。
 
     敵将軍は卵を1つしか持てず、召喚でその卵は消費済みになる。卵落としは
@@ -2865,8 +2871,14 @@ def _summon_void_card(card):
     HP192 の召喚獣に 27 発必要)。回復効果を持つ札はダメージに依らず価値が
     あるため残す。高ダメージ札や仕留め札は既存の致死優先ロジックが別途
     先頭へ挿すため、このフィルタで仕留めが潰れることはない。
+
+    ``boss`` (相手がボス本体) なら召喚獣ではないので、ボスへのダメージで決める。
+    ミックミーは 32 で通常攻撃より大きい (g2025 2026-12-31 21:18:41 ウイナッツォ
+    206→174、続く こうげき は 10〜21。1枚残したまま HP53 で敗退した)。
     """
     entry = reference.CARDS.get(card) or {}
+    if boss and reference.boss_damage_card(card) >= 16:
+        return False
     if (entry.get('monster_damage') or 0) >= 16:
         return False
     # 追加効果を持つ札 (混乱・回復等) はダメージが低くても召喚獣へ効きうるため残す。
@@ -3598,7 +3610,7 @@ def battle_menu_step(screen: Screen, mem):
         # 無意味で、資源使い切り doctrine (#5600) の対象は「使える札」に限る。
         # lethal (仕留め札) と rare (明示戦術) はこの判定を通さない。
         if (carried and not lethal and cur.get('egg_battle')
-                and _summon_void_card(carried)):
+                and _summon_void_card(carried, _boss_itself_shown(mem, cur))):
             carried = None
         move = _battle_menu_move(screen, mem, 'きりふだ') if (rare or carried) else None
         if move == []:
@@ -6802,7 +6814,8 @@ def egg_battle_step(screen: Screen, mem):
         # 対将軍ダメージ用途の札 (ミックミー等) は開き直しても無意味。resume 対象が
         # ここで落ちれば下の reconcile 判定が summon_card_resume を掃除し、
         # 窓が閉じた後にメニュー操作だけが続く空転を止める。
-        cards_left = [card for card in cards_left if not _summon_void_card(card)]
+        boss_itself = _boss_itself_shown(mem, battle)
+        cards_left = [card for card in cards_left if not _summon_void_card(card, boss_itself)]
         finishing = _boss_finishing_cards(mem, battle)
         cards_left = (cards_before_egg
                       or [*finishing, *(card for card in cards_left if card not in finishing)])
