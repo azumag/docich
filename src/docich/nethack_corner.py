@@ -262,8 +262,9 @@ class NethackCornerManager(RetroCornerManager):
         so watching it saw a frozen banner while the game was being played --
         the corner then hit ``stall_timeout_minutes`` from its own start every
         time and never saw a death/ascension screen.  The capture must also be
-        the bounded TTY capture: an unbounded tmux call can wedge inside the
-        watchdog itself, so the ten-minute stall guard never even evaluates.
+        the bounded TTY capture and every probe before it needs the same
+        one-second tmux command timeout: an unbounded call can wedge inside
+        the watchdog itself, so the ten-minute stall guard never even evaluates.
         Any uncertainty returns None (counts as no progress), never as an
         input or a switch.
         """
@@ -284,7 +285,7 @@ class NethackCornerManager(RetroCornerManager):
         if runtime is None:
             return None
         try:
-            tmux = Tmux(runtime.adapter_session)
+            tmux = Tmux(runtime.adapter_session, command_timeout_s=1.0)
             if tmux.read_window_ownership(runtime.target) != runtime.ownership:
                 return None
             name = process_window_name(tmux.list_windows(), runtime)
