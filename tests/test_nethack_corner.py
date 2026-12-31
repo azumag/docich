@@ -613,8 +613,14 @@ class WatchTmux:
     def list_windows(self):
         return list(self.windows)
 
-    def capture_pane_checked(self, target):
+    def capture_pane_bounded_checked(self, target, *, cols, rows, max_bytes=65_536, timeout_s):
         self.captured.append(target)
+        self.capture_kwargs = {
+            "cols": cols,
+            "rows": rows,
+            "max_bytes": max_bytes,
+            "timeout_s": timeout_s,
+        }
         return self.panes[target]
 
 
@@ -657,6 +663,10 @@ class TestDefaultRuntimeScreen(NethackCornerTestBase):
         self.assertEqual(text, MAP_PANE)
         self.assertNotIn("keysym", text)
         self.assertEqual(tmux.captured, ["docich-game-g7:nethack-console"])
+        self.assertEqual(
+            tmux.capture_kwargs,
+            {"cols": 80, "rows": 24, "max_bytes": 65_536, "timeout_s": 1.0},
+        )
 
     def test_a_played_game_is_not_mistaken_for_a_stall(self):
         # The production symptom: the xterm pane never changes, so watching it

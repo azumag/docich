@@ -261,8 +261,11 @@ class NethackCornerManager(RetroCornerManager):
         birth window: ``game-g<N>`` merely runs the xterm that mirrors the game,
         so watching it saw a frozen banner while the game was being played --
         the corner then hit ``stall_timeout_minutes`` from its own start every
-        time and never saw a death/ascension screen.  Any uncertainty returns
-        None (counts as no progress), never as an input or a switch.
+        time and never saw a death/ascension screen.  The capture must also be
+        the bounded TTY capture: an unbounded tmux call can wedge inside the
+        watchdog itself, so the ten-minute stall guard never even evaluates.
+        Any uncertainty returns None (counts as no progress), never as an
+        input or a switch.
         """
         try:
             from .nethack_spectator_live import active_nethack_runtime, process_window_name
@@ -287,7 +290,14 @@ class NethackCornerManager(RetroCornerManager):
             name = process_window_name(tmux.list_windows(), runtime)
             if name is None:
                 return None
-            return tmux.capture_pane_checked(f"{runtime.adapter_session}:{name}")
+            from .adapters.cli_game import cli_cols, cli_rows
+            game = load_game(self.g, GAME_NAME)
+            return tmux.capture_pane_bounded_checked(
+                f"{runtime.adapter_session}:{name}",
+                cols=cli_cols(game),
+                rows=cli_rows(game),
+                timeout_s=1.0,
+            )
         except Exception:
             return None
 
