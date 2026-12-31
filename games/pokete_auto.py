@@ -199,8 +199,33 @@ def read_score(path: Path) -> tuple[int, int, int]:
 
 
 def battle_active(output_tail: bytes | bytearray) -> bool:
-    """Whether the most recent terminal frame still contains fight controls."""
-    return b"1: Attack" in output_tail or b"2: Run" in output_tail
+    """Whether the most recent terminal frame still contains fight controls.
+
+    Pokete redraws a full terminal frame from cursor home (``ESC[H``).  Its
+    battle and overworld frames are each around 2 KiB, so the bounded byte tail
+    can still contain the previous battle menu after the newest frame returned
+    to the overworld.  Judge the newest frame boundary first; falling back to
+    the raw tail is still necessary for partial output before the first redraw
+    marker or while a redraw is still arriving.  ``ESC[2J`` and ``ESC[1;1H``
+    are accepted as equivalent full-frame starts for alternate terminal writers.
+    """
+    data = bytes(output_tail)
+    frame_start = 0
+    for marker in (b"\x1b[2J", b"\x1b[H", b"\x1b[1;1H"):
+        found = data.rfind(marker)
+        if found >= 0:
+            frame_start = max(frame_start, found + len(marker))
+    frame = data[frame_start:]
+    if b"1: Attack" in frame or b"2: Run" in frame:
+        return True
+    # A full overworld frame ends in movement-menu controls that battle frames
+    # never show.  Treat that positive overworld evidence as authoritative even
+    # when the bounded tail still contains the previous battle menu.  If the
+    # newest frame is only a partial redraw and has no menu footer yet, retain
+    # the older battle evidence instead of dropping the latch mid-redraw.
+    if b"2: Quit" in frame or b"3: Map" in frame:
+        return False
+    return b"1: Attack" in data or b"2: Run" in data
 
 
 def drain_output(
@@ -221,18 +246,22 @@ def drain_output(
             data = os.read(read_fd, 4096)
         except OSError:
             return
-        if data:
-            sys.stdout.buffer.write(data)
-            sys.stdout.buffer.flush()
-            if output_tail is not None:
-                output_tail.extend(data)
-                # Pokete redraws the terminal frame on every state change.  A
-                # fight frame is about 2 KiB in this scene; keeping two frames
-                # survives split reads without retaining a finished fight menu
-                # through the following overworld patrol.  The old 8 KiB tail
-                # latched the driver in battle-only input mode after victory.
-                if len(output_tail) > 4096:
-                    del output_tail[:-4096]
+        if not data:
+            # A pipe becomes readable again immediately at EOF.  Treat EOF the
+            # same as a closed descriptor; otherwise the bounded wait becomes a
+            # CPU-spinning loop after a pipe-mode child has already exited.
+            return
+        sys.stdout.buffer.write(data)
+        sys.stdout.buffer.flush()
+        if output_tail is not None:
+            output_tail.extend(data)
+            # Pokete redraws the terminal frame on every state change.  A
+            # fight frame is about 2 KiB in this scene; keeping two frames
+            # survives split reads without retaining a finished fight menu
+            # through the following overworld patrol.  The old 8 KiB tail
+            # latched the driver in battle-only input mode after victory.
+            if len(output_tail) > 4096:
+                del output_tail[:-4096]
 
 
 def record_score(scorelog: str, score: int) -> None:
@@ -253,8 +282,11 @@ def main() -> int:
     save_dir = Path(args.save_dir)
     save_dir.mkdir(parents=True, exist_ok=True)
     save_path = save_dir / "pokete.json"
-    if args.reset or not save_path.exists():
+    if args.reset:
         seed_save(save_path)
+    # A missing main save is not a reset request: prepare_persistent_save()
+    # restores the pre-scene backup first and seeds only when neither document
+    # is valid.  Seeding here would overwrite that backup before recovery.
     prepare_persistent_save(save_path)
     start_score, _start_caught, _start_money = read_score(save_path)
     command = [args.bin, "--save_dir", str(save_dir), "--no_audio", "--no_mods"]
@@ -323,7 +355,7 @@ def main() -> int:
 
     try:
         while time.monotonic() - start < args.scene_seconds and proc.poll() is None:
-            drain_output(read_fd, 0.05, output_tail=output_tail)
+            drain_output(read_fd, 0.05, proc, output_tail)
             if time.monotonic() >= next_key and proc.poll() is None:
                 if battle_active(output_tail):
                     # Movement keys are dead inputs during a fight and, worse,
@@ -373,7 +405,7 @@ def main() -> int:
                 send_payload(b"2")
             except OSError:
                 break
-            drain_output(read_fd, 1.0, output_tail=output_tail)
+            drain_output(read_fd, 1.0, proc, output_tail)
             for _accept in range(4):
                 try:
                     send_payload(b"y")
