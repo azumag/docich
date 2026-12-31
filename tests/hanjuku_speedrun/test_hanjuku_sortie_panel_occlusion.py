@@ -200,14 +200,27 @@ def test_an_unconfirmed_launch_keeps_its_blind_flag_on_other_screens():
     assert mem['sortie_confirm_blind']['1-C2'] is True
 
 
-@pytest.mark.parametrize('hidden', [UNKNOWN, None])
-def test_the_hidden_end_of_a_card_name_is_filled_in(hidden):
-    """g2025 chapter 8, 2027-01-01 04:43:14, いちじょうだに: ミックミ, ミックミ, ミックミー."""
+def test_the_hidden_end_of_a_card_name_is_filled_in():
+    """g2025 chapter 8, 2027-01-01 04:43:14, いちじょうだに: ミックミ, ミックミ, ミックミー.
+
+    The castle's own cells come from the live card list of the same castle
+    (g1874): its sprite stands over x=208-232 of the first two slots.
+    """
+    castle = parse(read_png(ROOT / 'g1874-ch8-card-select-occluded-name.png'))
     screen = measured_loaded_sortie(('ミックミー',) * 3)
-    replace_cell(screen, 47, 208, hidden)
-    replace_cell(screen, 63, 208, hidden)
+    for line in castle.lines:
+        for x, ch in line.cells:
+            if line.y in (47, 63, 79) and x >= 192 and ch == UNKNOWN:
+                replace_cell(screen, line.y, x, UNKNOWN)
+    assert [dict(line.cells)[208] for line in screen.lines if line.y in (47, 63, 79)] == [UNKNOWN, UNKNOWN, 'ー']
     assert policy._sortie_inventory(screen) is None
     assert policy._sortie_inventory(screen, occluded=OCCLUDED) == ['ミックミー'] * 3
+
+
+def test_an_absent_name_end_is_not_a_hidden_one():
+    screen = measured_loaded_sortie(('ミックミー',))
+    replace_cell(screen, 47, 208, None)
+    assert policy._sortie_inventory(screen, occluded=OCCLUDED) is None
 
 
 def test_hidden_name_ends_count_against_the_same_bound():

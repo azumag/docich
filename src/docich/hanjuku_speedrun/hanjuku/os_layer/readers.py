@@ -1081,7 +1081,8 @@ def _slot_card(row, occluded):
     ミックミ, the departure was approved blind and ゼウス fought two generals with
     three unused cards on him (g2025 2027-01-01 04:43:14). As in the card list
     (``_card_with_hidden_stock``), four glyphs or more that begin exactly one
-    card name are that card when nothing legible stands in the rest of it.
+    card name are that card when every glyph left of it is UNKNOWN: drawn over,
+    not absent (a name still being written stays unread).
     """
     spans = TextLine(0, tuple((x, ch) for x, ch in row if x >= 176)).spans()
     if len(spans) != 1 or spans[0][0] != 176:
@@ -1090,7 +1091,10 @@ def _slot_card(row, occluded):
     if name in ALL_CARD_NAMES or not occluded or len(name) < 4:
         return name if name in ALL_CARD_NAMES else None
     found = [other for other in ALL_CARD_NAMES if other.startswith(name)]
-    return found[0] if len(found) == 1 else None
+    cells = dict(row)
+    if len(found) != 1 or any(cells.get(176 + 8 * i) != UNKNOWN for i in range(len(name), len(found[0]))):
+        return None
+    return found[0]
 
 
 def _sortie_inventory(screen, *, occluded=0):
