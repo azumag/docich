@@ -902,17 +902,22 @@ class TestNethackCoordinatorAdapter(unittest.TestCase):
         )
         self.assertEqual(marker["outcome"], "suspended")
 
+    def test_corridor_below_the_message_row_is_not_an_extended_prompt(self):
+        self.assertFalse(nethack_adapter._is_extended_command_prompt("\n#####\n |.@|\n"))
+        self.assertTrue(nethack_adapter._is_extended_command_prompt("# S\n |.@|\n"))
+
     def test_extended_command_that_never_closes_gets_bounded_input(self):
         adapter = self.adapter()
         tmux = self._extended_prompt_tmux(closes=False)
         adapter.tmux = tmux
 
-        with self.assertRaises(ReadinessTimeoutError):
-            adapter.request_round_boundary(str(uuid.uuid4()), time.monotonic() + 2.0, None)
+        with mock.patch("docich.adapters.nethack.time.sleep", return_value=None):
+            with self.assertRaises(ReadinessTimeoutError):
+                adapter.request_round_boundary(str(uuid.uuid4()), time.monotonic() + 1.0, None)
 
         sent = [call[2] for call in tmux.calls if call[0] == "send_keys"]
         self.assertEqual(sent.count(["S"]), 1)
-        self.assertLessEqual(
+        self.assertEqual(
             sent.count(["Escape"]), 1 + nethack_adapter._EXTENDED_PROMPT_MAX_ESCAPES
         )
         self.assertFalse((self.spec.runtime_dir / nethack_adapter.BOUNDARY_RESULT_FILENAME).exists())
