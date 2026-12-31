@@ -55,6 +55,7 @@ const expression = `(() => {
       // Pillarbox space is part of the broadcast viewport, not page content.
       // Keep it black so dark game screens do not show white side bars.
       style.textContent = [
+        "html { background-color: black !important; }",
         "body { margin: 0 !important; overflow: hidden !important; background-color: black !important; }",
         "body > *:not(.emscripten_border):not(#hsp3dishFontCanvas):not(#hsp3dishFontDiv) { display: none !important; }",
         ".emscripten_border { border: 0 !important; margin: 0 !important; background-color: black !important; }",
@@ -88,6 +89,24 @@ const expression = `(() => {
         };
         attachObserver();
         window.addEventListener("load", attachObserver, { once: true });
+      }
+      if ("MutationObserver" in window) {
+        // HSP/wasm startup can rewrite the backing width/height after the
+        // timed fitting passes.  Attribute observation reapplies the reviewed
+        // backing size at that reset point; fitCanvas writes only on mismatch,
+        // so this observer cannot recurse through its own correction.
+        const attributeObserver = new MutationObserver(fitCanvas);
+        const attachAttributeObserver = () => {
+          const canvas = document.getElementById("canvas");
+          if (canvas) {
+            attributeObserver.observe(canvas, {
+              attributes: true,
+              attributeFilter: ["width", "height"],
+            });
+          }
+        };
+        attachAttributeObserver();
+        window.addEventListener("load", attachAttributeObserver, { once: true });
       }
       for (const delay of [100, 500, 1500, 4000]) {
         window.setTimeout(fitCanvas, delay);
