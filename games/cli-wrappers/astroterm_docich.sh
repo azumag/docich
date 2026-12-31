@@ -18,6 +18,8 @@ fi
 ASTROTERM_BIN="${ASTROTERM_BIN:-astroterm}"
 MAX_MATCHES="${ASTROTERM_MAX_MATCHES:-${DOCICH_TARGET_MATCHES:-3}}"
 SCENE_SECONDS="${ASTROTERM_SCENE_SECONDS:-15}"
+STATE_DIR="${DOCICH_STATE_DIR:-$ROOT/run}"
+ROTATION_FILE="$STATE_DIR/astroterm_location_rotation"
 
 case "$MAX_MATCHES" in
   ''|*[!0-9]*|0*) echo "ASTROTERM_MAX_MATCHES must be a positive integer" >&2; exit 2 ;;
@@ -25,7 +27,7 @@ esac
 case "$SCENE_SECONDS" in
   ''|*[!0-9]*|0*) echo "ASTROTERM_SCENE_SECONDS must be a positive integer" >&2; exit 2 ;;
 esac
-mkdir -p "$(dirname "$SCORELOG")" 2>/dev/null || true
+mkdir -p "$(dirname "$SCORELOG")" "$STATE_DIR" 2>/dev/null || true
 
 game_pid=0
 sleep_pid=0
@@ -36,17 +38,31 @@ cleanup() {
 trap 'cleanup; exit 143' HUP INT TERM
 
 record_scene() {
-  mkdir -p "$(dirname "$SCORELOG")" 2>/dev/null || true
+  mkdir -p "$(dirname "$SCORELOG")" "$STATE_DIR" 2>/dev/null || true
   printf '{"ts":%s,"game":"astroterm","score":0,"source":"wrapper"}\n' "$(date +%s)" >>"$SCORELOG" 2>/dev/null || true
 }
 
+# The normal corner shows only three scenes, but six locations are configured.
+# Without a persisted offset every firing repeated the same first three and the
+# remaining half of the planetarium tour was unreachable.  Keep one tiny counter
+# in the state directory; corruption only resets the tour because the file has
+# no gameplay or security meaning.  The list itself interleaves hemispheres and
+# continents so both halves of the cycle are geographically varied.
+start_index=0
+if [ -r "$ROTATION_FILE" ]; then
+  IFS= read -r saved_index <"$ROTATION_FILE" || saved_index=""
+  case "$saved_index" in
+    [0-5]) start_index="$saved_index" ;;
+  esac
+fi
+
 matches=0
 while [ "$matches" -lt "$MAX_MATCHES" ]; do
-  case $((matches % 6)) in
+  case $(( (start_index + matches) % 6 )) in
     0) LAT="35.6762"; LON="139.6503" ;;   # Tokyo
-    1) LAT="1.3521";  LON="103.8198" ;;   # Singapore
+    1) LAT="51.5074"; LON="-0.1278" ;;    # London
     2) LAT="-33.8688"; LON="151.2093" ;;  # Sydney
-    3) LAT="51.5074"; LON="-0.1278" ;;    # London
+    3) LAT="1.3521";  LON="103.8198" ;;   # Singapore
     4) LAT="40.7128"; LON="-74.0060" ;;   # New York
     *) LAT="30.0444"; LON="31.2357" ;;    # Cairo
   esac
@@ -72,5 +88,13 @@ while [ "$matches" -lt "$MAX_MATCHES" ]; do
   wait "$sleep_pid" 2>/dev/null || true
   sleep_pid=0
 done
+
+next_index=$(( (start_index + matches) % 6 ))
+rotation_tmp="$ROTATION_FILE.$$"
+if printf '%s\n' "$next_index" >"$rotation_tmp" 2>/dev/null; then
+  mv -f "$rotation_tmp" "$ROTATION_FILE" 2>/dev/null || rm -f "$rotation_tmp" 2>/dev/null
+else
+  rm -f "$rotation_tmp" 2>/dev/null || true
+fi
 trap - HUP INT TERM
 exit 0

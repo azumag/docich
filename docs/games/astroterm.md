@@ -30,7 +30,7 @@ Ubuntu 24.04の標準aptリポジトリには含まれていないため、環�
 --color --constellations --grid --unicode --speed 10000 --fps 64
 ```
 
-地点は東京・シンガポール・シドニー・ロンドン・ニューヨーク・カイロを順に巡回します。
+地点は東京・ロンドン・シドニー・シンガポール・ニューヨーク・カイロを順に巡回します。既定3シーンでも6地点へ到達できるよう、次回開始位置は `<state_dir>/astroterm_location_rotation` に保持した巡回位置から再開します。
 各シーン終了時に `<state_dir>/scores/astroterm.jsonl` へ記録を1行追記します
 （プラネタリウムのためスコアは0固定）。
 
