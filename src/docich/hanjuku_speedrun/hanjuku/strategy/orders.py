@@ -1937,7 +1937,7 @@ def _relaunch_overdue_boss(mem):
         # latch from all sorties first; a new entry seed or decisive close is
         # what returns the stage to post_entry.
         if entered_once:
-            if mem.get('boss_no_start_stage') not in BOSS_NO_START_STAGES:
+            if mem.get('boss_no_start_stage') not in BOSS_NO_START_ENTRY_STAGES:
                 mem['boss_no_start_stage'] = _boss_no_start_stage_from_sorties(mem)
             if not closed_once or sortie.get('entry_closed_fight', True) is False:
                 note_boss_no_start_entry(mem, unmeasured=True)
