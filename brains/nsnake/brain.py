@@ -199,6 +199,17 @@ def decide(text: str, weights: dict) -> str | None:
             if (dx, dy) == (ddx, ddy):
                 ordered.append((name, nxt))
                 break
+    def free_after_move(cell) -> int:
+        move_blocked = blocked
+        if cell in foods and tail is not None and tail not in move_blocked:
+            # ``tail_passable`` is valid only for an ordinary move whose tail
+            # advances.  Eating grows the snake, so the current tail remains
+            # occupied; treating it as the exit can make a one-cell food trap
+            # look like the largest open region.
+            move_blocked = set(blocked)
+            move_blocked.add(tail)
+        return flood_free(rows, move_blocked, cell)
+
     # 餌への路が無い/危険なら、安全な隣接セルを広さ順に試す。
     scored = []
     for name, (dx, dy) in DIRS.items():
@@ -209,7 +220,7 @@ def decide(text: str, weights: dict) -> str | None:
             continue
         if cell in blocked:
             continue
-        scored.append((flood_free(rows, blocked, cell), name, cell))
+        scored.append((free_after_move(cell), name, cell))
     scored.sort(reverse=True)
     ordered.extend((name, cell) for _, name, cell in scored)
 
@@ -217,7 +228,7 @@ def decide(text: str, weights: dict) -> str | None:
     fallback = None
     fallback_space = -1
     for name, cell in ordered:
-        space = flood_free(rows, blocked, cell)
+        space = free_after_move(cell)
         if space > fallback_space:
             fallback = name
             fallback_space = space

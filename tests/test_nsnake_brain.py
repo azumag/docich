@@ -67,6 +67,21 @@ class NsnakeBrainTest(unittest.TestCase):
         _, actions = _decide(_pane(rows))
         self.assertEqual(actions[0]["keys"], ["Down"])
 
+    def test_food_move_does_not_treat_current_tail_as_escape(self):
+        # head=(3,1), food=(4,1), tail=(4,2).  The upward branch has exactly
+        # eight free cells and is safe.  The food cell is a one-cell trap after
+        # eating because growth keeps the current tail occupied; only the
+        # incorrect ordinary-move tail rule can route through it to the larger
+        # lower-right region.
+        rows = _walled_rows({
+            0: {1: " ", 2: " ", 3: " "},
+            1: {1: " ", 2: "o", 3: "@", 4: "$"},
+            2: {1: " ", 2: "o", 3: "o", 4: "o", 5: " ", 6: " ", 7: " ", 8: " ", 9: " ", 10: " "},
+            3: {1: " ", 2: " ", 3: " ", 5: " ", 6: " ", 7: " ", 8: " ", 9: " ", 10: " "},
+        })
+        _, actions = _decide(_pane(rows))
+        self.assertEqual(actions[0]["keys"], ["Up"])
+
     def test_all_small_pockets_fall_back_to_the_largest_space(self):
         rows = _walled_rows({
             1: {1: "o", 2: "@", 3: "$"},
