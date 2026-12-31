@@ -21,13 +21,14 @@ x install pokete
 
 - ドライバー: `games/pokete_auto.py`
 - 試合ループ: `games/cli-wrappers/pokete_docich.sh`
-- 保存先: `<state_dir>/pokete_save/pokete.json`（試合ごとに初期化）
+- 保存先: `<state_dir>/pokete_save/pokete.json`（進行をシーン間で持続。`POKETE_SAVE_DIR` で変更可）
 
 ドライバーは `pokete --save_dir <dir> --no_audio --no_mods` を疑似端末で起動し、
 導入済みの実ゲームへ `y`（決定・クイック攻撃）、`w/a/s/d`（移動）、`Enter`/`Space`
-（決定）のキーを外部から送信します。1シーン既定15秒、`DOCICH_TARGET_MATCHES`
-（既定3）シーン上映し、ゲーム自身が保存した `pokete.json` の所持金・捕獲数・
-経験値・プレイ時間からスコアを算出して `<state_dir>/scores/pokete.jsonl` へ記録します。
+（決定）のキーを外部から送信します。1シーン既定55秒、`DOCICH_TARGET_MATCHES`
+（既定3）シーン上映します。HP/AP/XP/所持金/捕獲状態はシーン間で持続し、
+次シーンの開始位置だけ草地へ正規化します。各シーンの増分スコアを
+`<state_dir>/scores/pokete.jsonl` へ記録します。
 ゲーム切替時は1シーン完走とスコア保存後の `Another game?` 境界を待ってから停止します。
 
 ## 手動確認

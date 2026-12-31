@@ -316,6 +316,7 @@ class TestPrepare(CliAdapterTestBase):
             "DOCICH_TARGET_MATCHES": "2",
             "POKETE_BIN": "/opt/bin/pokete",
             "POKETE_SCENE_SECONDS": "15",
+            "POKETE_SAVE_DIR": "/opt/pokete-save",
             "DOCICH_UNLISTED_SECRET": "must-not-pass",
         }
         with mock.patch.dict("os.environ", values), mock.patch(
@@ -330,6 +331,7 @@ class TestPrepare(CliAdapterTestBase):
         self.assertIn("DOCICH_TARGET_MATCHES=2", assignments)
         self.assertIn("POKETE_BIN=/opt/bin/pokete", assignments)
         self.assertIn("POKETE_SCENE_SECONDS=15", assignments)
+        self.assertIn("POKETE_SAVE_DIR=/opt/pokete-save", assignments)
         self.assertNotIn("DOCICH_UNLISTED_SECRET=must-not-pass", assignments)
 
     def test_which_resolves_command_head_to_absolute_path(self):
