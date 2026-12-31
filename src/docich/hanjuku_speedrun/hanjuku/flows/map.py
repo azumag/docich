@@ -3901,8 +3901,51 @@ def _confirm_owned_target_from_independent_reads(mem, order):
             reason='全体マップの自軍旗保留と出撃先画面の自軍屋根が独立に一致したため占領として確定する')
 
 
+def _enemy_roof_on_own_target(screen, mem, frame, order, radius) -> bool:
+    """A precise landing on a castle in our books stands on an enemy roof alone."""
+    target, s = order.get('target'), _cursor(screen)
+    if (frame is None or not screen.marker or not s or target not in _owned(mem)
+            or chart.is_boss_castle(target) or target == chart.home_castle(mem.get('chapter') or 0)
+            or not _precise_y_landing(mem, order)):
+        return False
+    near = [roof for roof in castle_roofs(frame) if len(roof.get('target') or ()) == 2
+            and all(abs(a - b) <= radius for a, b in zip(roof['target'], s))]
+    return (any(roof.get('kind') == 'enemy' and not roof.get('clipped') for roof in near)
+            and all(roof.get('kind') == 'enemy' for roof in near))
+
+
+def _back_out_of_fallen_target(mem, order):
+    """Our castle fell while somebody was being sent there.
+
+    g2025 2027-01-01 00:45:35: ジュメルズ, left empty, was taken without a fight.
+    The Y view showed its enemy flag once; every later view had the cursor on
+    the castle, which hides the flag, so the second reading never came and each
+    transfer reopened the view six times. The roof under the marker is that
+    second reading.
+    """
+    step, target = order.get('step'), order.get('target')
+    _apply_world_flags(mem, {target: 'enemy'})
+    lost = target not in _owned(mem)
+    forget_target_placement(mem, step)
+    _forget_failed_jump(mem, step)
+    _flow(mem).pop('sortie_attempt', None)
+    _plan_region(mem).setdefault('orders', {})[step] = 'failed' if lost else 'pending'
+    _plan_region(mem)['active'] = None
+    forget_picked(mem)
+    _plan_region(mem).setdefault('sortie_general', {}).pop(step, None)
+    _plan_region(mem).setdefault('order_context', {}).pop(step, None)
+    if not lost:
+        mem['world_map_due'] = True
+    _record(mem, 'target_fallen_backout', chart_step=step, target=target,
+            observed_metric={'roof': 'enemy', 'lost': lost, 'purpose': order.get('purpose')},
+            reason='自城のはずの出撃先に敵の屋根だけが見えるため、Yジャンプをくり返さず所有を改めて出撃先選択を閉じる')
+    return [pad('b')]
+
+
 def _target_owner_mismatch_response(screen, mem, order, frame, radius):
-    """Resolve or back out of an attack whose landing is visibly already ours."""
+    """Resolve or back out of a landing whose roof is not the owner expected."""
+    if _enemy_roof_on_own_target(screen, mem, frame, order, radius):
+        return _back_out_of_fallen_target(mem, order)
     if not _own_only_roof_near_marker(screen, mem, frame, order, radius):
         return None
     target = order.get('target')
