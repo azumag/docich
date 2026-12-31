@@ -678,7 +678,7 @@ def test_wikipedia_worker_extracts_articles_before_citation_links(monkeypatch):
     }))
     result = w.wikipedia_search_worker("淀川 治水", 2)
     assert result["urls"] == [
-        "https://ja.wikipedia.org/wiki/%E6%B7%80%E5%B7%9D",
+        "https://ja.wikipedia.org/w/api.php?action=query&format=json&formatversion=2&prop=extracts&explaintext=1&exintro=1&titles=%E6%B7%80%E5%B7%9D",
         "https://www.kkr.mlit.go.jp/yodogawa/know/index.html",
     ]
     assert ("tls_host", "ja.wikipedia.org") in trace
@@ -711,8 +711,66 @@ def test_wikipedia_worker_prioritizes_citations_for_host_restricted_queries(monk
     }))
     assert w.wikipedia_search_worker("site:arxiv.org/abs recent research", 2)["urls"] == [
         "https://arxiv.org/abs/2601.00001",
-        "https://en.wikipedia.org/wiki/ArXiv",
+        "https://en.wikipedia.org/w/api.php?action=query&format=json&formatversion=2&prop=extracts&explaintext=1&exintro=1&titles=ArXiv",
     ]
+
+
+def _wikipedia_extract_body(title, extract, pages=None):
+    if pages is None:
+        pages = [{"title": title, "extract": extract}]
+    return json.dumps({"query": {"pages": pages}}, ensure_ascii=False).encode()
+
+
+def test_wikipedia_extract_receipt_round_trip_uses_fixed_plaintext_api(monkeypatch):
+    url = w._wikipedia_extract_url("en.wikipedia.org", "Power inverter")
+    assert url is not None
+    body = _wikipedia_extract_body("Power inverter", "A power inverter changes DC to AC.")
+    fake_network(monkeypatch, FakeResponse(body, headers=[
+        ("Content-Type", "application/json; charset=utf-8"),
+        ("Content-Length", str(len(body))),
+    ]))
+    result = w.fetch_worker(url, 2)
+    assert result["url"] == url
+    assert result["text"] == "A power inverter changes DC to AC."
+
+
+def test_wikipedia_extract_requires_fixed_url_and_one_matching_page():
+    url = w._wikipedia_extract_url("en.wikipedia.org", "Power inverter")
+    assert url is not None
+    body = _wikipedia_extract_body("Power inverter", "Introduction text.")
+    with pytest.raises(ValueError, match="mime"):
+        w.extract_response_text("https://en.wikipedia.org/wiki/Power_inverter", body,
+                                "application/json; charset=utf-8")
+    with pytest.raises(ValueError, match="mime"):
+        w.extract_response_text(url + "&exlimit=1", body,
+                                "application/json; charset=utf-8")
+    with pytest.raises(ValueError, match="body"):
+        w.extract_response_text(url, _wikipedia_extract_body("Transformer", "Introduction text."),
+                                "application/json; charset=utf-8")
+    with pytest.raises(ValueError, match="body"):
+        w.extract_response_text(url, _wikipedia_extract_body(
+            "Power inverter", "Introduction text.",
+            pages=[{"title": "Power inverter", "extract": "Introduction text."}, {"title": "Extra"}],
+        ), "application/json; charset=utf-8")
+
+
+def test_broker_revalidates_wikipedia_extract_text(monkeypatch,tmp_path):
+    url = w._wikipedia_extract_url("ja.wikipedia.org", "淀川")
+    assert url is not None
+    text = "淀川は大阪府を流れる川です。"
+    body = _wikipedia_extract_body("淀川", text)
+    fixture_process(monkeypatch, payload={
+        "url": url,
+        "content_type": "application/json; charset=utf-8",
+        "body_b64": base64.b64encode(body).decode(),
+        "sha256": hashlib.sha256(body).hexdigest(),
+        "text": text,
+    })
+    broker = w.WebBroker(tmp_path / 's', time.monotonic() + 2)
+    broker.authorize([url])
+    receipt = broker.fetch(url)
+    assert receipt is not None
+    assert receipt.text == text
 
 
 def test_arxiv_query_transformation_removes_site_operator_and_generic_terms():
