@@ -154,7 +154,7 @@ def test_flat_live_catalog_and_financial_boundary():
         "robots", "gnurobots", "twenty48", "minesweeper", "sokoban", "connect4",
         "astroterm", "chess-tui", "pokete", "wumpus", "awkaster", "astra",
     )
-    assert text_game.target_matches_by_game == {"nsnake": 1}
+    assert text_game.target_matches_by_game == {"nsnake": 1, "pokete": 1}
     assert text_game.duration_class == "short"
     assert next(c for c in catalog if c.id == "weather").duration_class == "very_short"
     assert next(c for c in catalog if c.id == "yosou-oh").duration_class == "very_short"

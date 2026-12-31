@@ -21,9 +21,17 @@ import time
 import tty
 from pathlib import Path
 
+# The first accept selects Singleplayer.  Afterwards the driver patrols left
+# and right inside the meadow; `y` is deliberately repeated because it is both
+# Pokete's normal accept key and its quick-attack-1 hotkey, so the same input
+# is harmless in the overworld and attacks immediately in battle.  Sparse
+# Enter/Space inputs provide redundant accept presses without using menu or
+# clock hotkeys that would leave the overworld.
 KEYS = [
-    "y", "w", "w", "a", "w", "d", "s", "d", "w", "Enter",
-    "y", "w", "a", "s", "d", "y", "Space", "w", "d", "a", "s", "y",
+    "y",
+    "d", "y", "a", "y",
+    "d", "Enter", "a", "y",
+    "d", "y", "a", "Space",
 ]
 # The symbolic entries above are terminal keys, not text to type.  Sending the
 # literal letters E/n/t/e/r includes Pokete's menu hotkey `e`; the old driver
@@ -51,8 +59,13 @@ def seed_save(path: Path) -> None:
         "map": "playmap_1",
         "oldmap": "playmap_1",
         "last_center_map": "playmap_1",
-        "x": 6,
-        "y": 5,
+        # Meadow2 occupies x68-82/y9 in the middle of its grass band.  The
+        # original town spawn was more than sixty collision-prone tiles away,
+        # so the short scene ended before the random walk reached any wild
+        # encounter.  Starting inside the meadow is a legal save position and
+        # makes the autonomous episode exercise the intended core loop.
+        "x": 72,
+        "y": 9,
         "achievements": [],
         "pokes": {
             "0": {
@@ -60,6 +73,11 @@ def seed_save(path: Path) -> None:
                 "xp": 50,
                 "hp": "SKIP",
                 "ap": ["SKIP", "SKIP"],
+                # Both moves are legally known by steini at this level.  Put
+                # the damaging stone move first because the external driver's
+                # accept key is also Pokete's quick-attack-1 hotkey; the old
+                # default ordering spent that hotkey on the much weaker Tackle.
+                "attacks": ["stone_crush", "tackle"],
             }
         },
         "inv": {"poketeball": 15, "healing_potion": 1},

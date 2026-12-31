@@ -14,7 +14,11 @@ else
 fi
 POKETE_BIN="${POKETE_BIN:-pokete}"
 MAX_MATCHES="${POKETE_MAX_MATCHES:-${DOCICH_TARGET_MATCHES:-3}}"
-SCENE_SECONDS="${POKETE_SCENE_SECONDS:-15}"
+# Pokete's throw/attack animations make one battle round take several seconds.
+# The old three independent 15s scenes repeatedly reset the same save before a
+# battle could resolve.  A 55s scene gives the meadow encounter enough time to
+# reach a result; the live rotation configures one such scene for Pokete.
+SCENE_SECONDS="${POKETE_SCENE_SECONDS:-55}"
 PYTHON="${DOCICH_PYTHON:-python3}"
 SAVE_DIR="${POKETE_SAVE_DIR:-${DOCICH_STATE_DIR:-$ROOT/run}/pokete_save}"
 

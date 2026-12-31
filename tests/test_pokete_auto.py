@@ -109,6 +109,9 @@ def test_pokete_driver_sends_keys_and_reads_save(tmp_path):
     assert "\r" in sent, sent
     assert " " in sent, sent
     assert "E" not in sent and "S" not in sent, sent
+    saved = json.loads((save_dir / "pokete.json").read_text(encoding="utf-8"))
+    assert saved["x"] == 72 and saved["y"] == 9
+    assert saved["pokes"]["0"]["attacks"] == ["stone_crush", "tackle"]
     rows = [json.loads(line) for line in scorelog.read_text(encoding="utf-8").splitlines()]
     assert len(rows) == 1
     assert rows[0]["game"] == "pokete"
