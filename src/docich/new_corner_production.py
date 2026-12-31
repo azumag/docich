@@ -1062,7 +1062,14 @@ def produce_record(
                 items=bundle.items,
                 fetched_at=wall_clock(),
                 status=bundle.status,
-                theme=_cache_theme_metadata(theme),
+                # Exact-match static corners need only theme_id+queries+items;
+                # reusable package metadata is consumed solely by dynamic
+                # geography.  Static catalog domains intentionally include
+                # underscores (information_engineering/mega_infrastructure),
+                # while package metadata uses the stricter generated-geography
+                # slug grammar, so passing it here would silently discard valid
+                # static entries.
+                theme=_cache_theme_metadata(theme) if dynamic_geography else None,
             )
         live_backends = bundle.search_backends
         live_fallback_reasons = bundle.search_fallback_reasons
