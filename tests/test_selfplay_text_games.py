@@ -14,6 +14,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "games" / "text-games"))
 import connect4  # noqa: E402
+import sokoban  # noqa: E402
 import twenty48  # noqa: E402
 from minesweeper import (  # noqa: E402
     MINES,
@@ -69,6 +70,35 @@ def test_twenty48_heuristic_accepts_any_corner_orientation():
     ]
     rotated = [list(reversed(row)) for row in reversed(ordered)]
     assert twenty48.heuristic(rotated) == pytest.approx(twenty48.heuristic(ordered))
+
+
+def test_sokoban_curated_levels_are_solvable_and_broadcast_sized():
+    lengths = []
+    for lines in sokoban.LEVELS:
+        walls, goals, boxes, player = sokoban.parse_level(lines)
+        path = sokoban.solve(walls, goals, boxes, player)
+        assert path is not None
+        lengths.append(len(path))
+
+        max_row = len(lines)
+        max_col = max(len(line) for line in lines)
+        queue = [player]
+        reachable = {player}
+        for current in queue:
+            row, col = current
+            assert 0 <= row < max_row and 0 <= col < max_col
+            for dr, dc in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                nxt = (row + dr, col + dc)
+                if (
+                    -1 <= nxt[0] <= max_row
+                    and -1 <= nxt[1] <= max_col
+                    and nxt not in walls
+                    and nxt not in reachable
+                ):
+                    reachable.add(nxt)
+                    queue.append(nxt)
+    assert min(lengths) >= 20
+    assert max(lengths) <= 120
 
 
 def test_minesweeper_subset_inference_reveals_zero_difference_extra_cell():

@@ -6,33 +6,146 @@ from collections import deque
 
 from _common import parse_args, pause, record_score, render
 
+# Selected small puzzles from David W. Skinner's Microban collection
+# (copyright David W. Skinner, revised April 2000,
+# http://users.bentonrea.com/~sasquatch/sokoban/).
+# The author permits the set to be freely distributed provided proper credit
+# is preserved.  The original three ad-hoc boards were solved in six to nine
+# moves, so three wrapped matches occupied only a few seconds of the corner.
+# These selections keep the same small-grid Sokoban format but are long enough
+# for viewers to follow the solver's plan.
 LEVELS = [
+    # Microban 3
     [
+        "  ####",
+        "###  ####",
+        "#     $ #",
+        "# #  #$ #",
+        "# . .#@ #",
         "#########",
-        "#       #",
-        "#  . .  #",
-        "#  $ $  #",
-        "#   @   #",
+    ],
+    # Microban 6
+    [
+        "###### #####",
+        "#    ###   #",
+        "# $$     #@#",
+        "# $ #...   #",
+        "#   ########",
+        "#####",
+    ],
+    # Microban 8
+    [
+        "  ######",
+        "  # ..@#",
+        "  # $$ #",
+        "  ## ###",
+        "   # #",
+        "   # #",
+        "#### #",
+        "#    ##",
+        "# #   #",
+        "#   # #",
+        "###   #",
+        "  #####",
+    ],
+    # Microban 9
+    [
+        "#####",
+        "#.  ##",
+        "#@$$ #",
+        "##   #",
+        " ##  #",
+        "  ##.#",
+        "   ###",
+    ],
+    # Microban 10
+    [
+        "      #####",
+        "      #.  #",
+        "      #.# #",
+        "#######.# #",
+        "# @ $ $ $ #",
+        "# # # # ###",
         "#       #",
         "#########",
     ],
+    # Microban 11
     [
-        "#########",
-        "#   #   #",
-        "# . # . #",
-        "# $   $ #",
-        "#   @   #",
+        "  ######",
+        "  #    #",
+        "  # ##@##",
+        "### # $ #",
+        "# ..# $ #",
         "#       #",
-        "#########",
+        "#  ######",
+        "####",
     ],
+    # Microban 12
     [
-        "###########",
-        "#         #",
-        "#  . $    #",
-        "#  $ .    #",
-        "#    @    #",
-        "#         #",
-        "###########",
+        "#####",
+        "#   ##",
+        "# $  #",
+        "## $ ####",
+        " ###@.  #",
+        "  #  .# #",
+        "  #     #",
+        "  #######",
+    ],
+    # Microban 13
+    [
+        "####",
+        "#. ##",
+        "#.@ #",
+        "#. $#",
+        "##$ ###",
+        " # $  #",
+        " #    #",
+        " #  ###",
+        " ####",
+    ],
+    # Microban 17
+    [
+        "#####",
+        "# @ #",
+        "#...#",
+        "#$$$##",
+        "#    #",
+        "#    #",
+        "######",
+    ],
+    # Microban 18
+    [
+        "#######",
+        "#     #",
+        "#. .  #",
+        "# ## ##",
+        "#  $ #",
+        "###$ #",
+        "  #@ #",
+        "  #  #",
+        "  ####",
+    ],
+    # Microban 19
+    [
+        "########",
+        "#   .. #",
+        "#  @$$ #",
+        "##### ##",
+        "   #  #",
+        "   #  #",
+        "   #  #",
+        "   ####",
+    ],
+    # Microban 20
+    [
+        "#######",
+        "#     ###",
+        "#  @$$..#",
+        "#### ## #",
+        "  #     #",
+        "  #  ####",
+        "  #  #",
+        "  ####",
     ],
 ]
 
@@ -143,7 +256,12 @@ def main() -> int:
             f"Sokoban | moves={moves} pushes={pushes}",
         ))
         pause(args.delay)
-    score = max(100, 1500 - moves * 10 - pushes * 20)
+    # The old coefficients were calibrated for the former six-to-nine-move
+    # boards and put every real Microban clear at the 100-point floor.  Keep
+    # the same 1500-point scale but spread the longer curated solutions over a
+    # useful range: walking still costs less than pushing because pushes are
+    # the puzzle-solving work viewers can compare between runs.
+    score = max(100, 1500 - moves * 3 - pushes * 6)
     render(frame(
         lines, walls, goals, boxes, player,
         f"RESULT: CLEAR moves={moves} pushes={pushes} score={score}",
