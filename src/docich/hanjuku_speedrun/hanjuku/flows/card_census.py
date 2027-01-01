@@ -297,8 +297,7 @@ def overdue_waiting(mem):
         return False
     if not mem.get('chapter'):
         return False
-    if (due.get('reason') == 'unknown_priority_stock'
-            and booking.ledger_satisfied(mem)):
+    if booking.filled_without_read(mem):
         # start_step would clear the reservation without reading; nothing waits.
         return False
     if (_flow(mem).get('card_census') or _disabled(mem)
@@ -335,8 +334,7 @@ def start_step(screen, mem, frame=None):
     due = booking.due(mem)
     if due is None or _flow(mem).get('card_census') or not mem.get('chapter'):
         return None
-    if (screen.kind == 'map' and due.get('reason') in ('unknown_priority_stock', 'forget_picked')
-            and booking.ledger_satisfied(mem)):
+    if screen.kind == 'map' and booking.filled_without_read(mem):
         # A sortie/merchant panel can fill the previously unknown kinds before
         # the first free map.  The exact ledger is then enough; opening the
         # field list again would be a duplicate census, not new evidence.

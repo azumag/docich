@@ -5141,6 +5141,10 @@ def battle_end(mem, next_kind, *, defense_continues=False, actor_continues=False
                                          'enemy_hp': enemy_hp,
                                          'stalemates': sortie['road_stalemates']},
                         reason='道上の戦闘が決着なく終わったため、行軍の継続か再戦の可能性を残して回数を記録する')
+    if (step is None and cur.get('side') is None and outcome == 'loss' and ally_hp == 0
+            and not cur.get('event_duel')):
+        from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+        rta_chart.settle_defender(mem, cur.get('ally'), None, fell=True)
     # One judged battle per started battle, whatever the verdict. The gap
     # against battles_started is the set the status panel must disclose.
     _tally(mem, 'battles_judged')

@@ -75,3 +75,12 @@ def test_otherwise_the_read_stays_booked_and_overdue(reason, stock):
     mem = _due(reason, stock=stock)
     census.start_step(Screen([], (1, 1), '', kind='map'), mem)
     assert booking.due(mem)['overdue'] is True
+
+
+@pytest.mark.parametrize('first, kept', [('ledger_drift', True), ('unreadable_card_loop', True),
+                                         ('chapter_start', False)])
+def test_an_earlier_doubt_under_a_cancelled_sortie_still_gets_its_read(first, kept):
+    mem = _due(first)
+    booking.book(mem, 'forget_picked')                  # the latest reason wins the label
+    census.start_step(Screen([], (1, 1), '', kind='map'), mem)
+    assert (booking.due(mem) is not None) is kept
