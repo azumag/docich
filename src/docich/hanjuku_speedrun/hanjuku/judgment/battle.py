@@ -3292,6 +3292,19 @@ def _eggless_duel(cur) -> bool:
                 or (_front_shift(cur) or 0) <= -MELEE_FRONT_SHIFT)
 
 
+CRUSHING_LOST_TENTHS = 3        # of the HP this fight opened with
+
+
+def _losing_trade(cur) -> bool:
+    """We lost a good part of our opening HP, and a larger part than he did."""
+    hp, enemy, start, enemy_start = (cur.get(k) for k in
+                                     ('ally_hp', 'enemy_hp', 'start_ally_hp', 'start_enemy_hp'))
+    if any(type(n) is not int or n <= 0 for n in (hp, enemy, start, enemy_start)):
+        return False
+    lost, dealt = start - hp, max(0, enemy_start - enemy)
+    return lost * 10 >= start * CRUSHING_LOST_TENTHS and lost * enemy_start > dealt * start
+
+
 def _crushing_melee(cur) -> bool:
     """Far stronger than an enemy without an egg: no card is worth it.
 
@@ -3302,9 +3315,13 @@ def _crushing_melee(cur) -> bool:
 
     バタール 99x13 then spent フットバース and ファバード on ペコリーノ 88x9 (19:45):
     ファバード halved his own HP, about what the melee would have cost.
+
+    Current HP x combat alone never read "enough lost": ヴィーナス 82x12 entered
+    チリベット with one soldier, paid 82 -> 24 to パプリカ 34x4 and his seven, and
+    fell to the next defender with her egg and two cards (g2025 11:12:49).
     """
     ours, theirs = (reference.general_strength(cur.get(side)) for side in ('ally', 'enemy'))
-    return bool(ours and theirs and _eggless_duel(cur)
+    return bool(ours and theirs and _eggless_duel(cur) and not _losing_trade(cur)
                 and cur['ally_hp'] > cur['enemy_hp']
                 and cur['ally_hp'] * ours[1] * 10 >= CRUSHING_RATIO_TENTHS * cur['enemy_hp'] * theirs[1])
 
