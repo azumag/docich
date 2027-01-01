@@ -6,7 +6,8 @@ previously verified material for a static educational theme is still useful.
 It is not a freshness proof and never substitutes for search-quality failure:
 entries are written only after the normal collector succeeds, are keyed by the
 exact corner/theme/query triple, expire after 24 hours, and may be used only
-when discovery failed transiently (rate-limit or transport failure).  Fixed
+when acquisition failed transiently (rate-limit, transport failure, or loss
+of every candidate fetch).  Fixed
 themes use only that exact triple; geography-world may instead reuse one whole
 validated theme+queries+material package because its theme is generated fresh
 before search.
@@ -453,7 +454,7 @@ def take_cached_material(
     theme_id: str,
     queries: Sequence[str],
     now: float,
-) -> tuple[str, tuple[VerifiedWebMaterial, ...], int, dict[str, object] | None] | None:
+) -> tuple[str, tuple[VerifiedWebMaterial, ...], int, dict[str, object] | None, int] | None:
     """Consume one bounded fallback use for an exact static-theme match.
 
     The consecutive-use counter is incremented before returning the material.
@@ -489,6 +490,7 @@ def take_cached_material(
             tuple(updated["_items"]),
             fallback_count + 1,
             dict(metadata) if isinstance(metadata, dict) else None,
+            max(0, int(current - float(updated["fetched_at"]))),
         )
     return None
 
@@ -499,7 +501,7 @@ def take_cached_package(
     excluded_themes: Sequence[Mapping[str, str]] = (),
     now: float,
 ) -> tuple[str, tuple[VerifiedWebMaterial, ...], int, dict[str, object] | None,
-           dict[str, str], tuple[str, ...]] | None:
+           dict[str, str], tuple[str, ...], int] | None:
     """Consume one reusable verified theme+queries+material package.
 
     This is intentionally narrower than a general cache lookup: only entries
@@ -548,5 +550,6 @@ def take_cached_package(
             dict(metadata) if isinstance(metadata, dict) else None,
             dict(theme),
             tuple(str(query) for query in updated["queries"]),
+            max(0, int(current - float(updated["fetched_at"]))),
         )
     return None

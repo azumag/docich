@@ -2554,6 +2554,7 @@ def test_static_corner_material_cache_is_written_then_used_only_after_rate_limit
     assert fallback.material_cache == "hit"
     assert fallback.material_cache_reason == "search_rate_limited"
     assert fallback.material_cache_fallback_count == 1
+    assert fallback.material_cache_age_sec == 1
     # The original live backend outage remains visible even though generation succeeded.
     assert fallback.search_backends == ("wikipedia",)
     assert fallback.search_fallback_reasons == ("search_rate_limited",)
@@ -2896,7 +2897,7 @@ def test_added_static_material_cache_keeps_existing_bounds(tmp_path, corner_id, 
         (WORLD_HISTORY_ID, "industrial-revolution-britain"),
     ],
 )
-def test_added_static_material_cache_is_not_used_for_material_fetch_failure(
+def test_added_static_material_cache_is_used_for_material_fetch_failure(
         tmp_path, corner_id, theme_id):
     live = produce_record(
         corner_id, env=_env(), agents=AGENTS, generation=1,
@@ -2916,6 +2917,54 @@ def test_added_static_material_cache_is_not_used_for_material_fetch_failure(
         wall_clock=lambda: 1001.0,
         state_dir=tmp_path,
     )
+    assert result.ok
+    assert result.material_cache == "hit"
+    assert result.material_cache_reason == "material_fetch_failure"
+    assert result.material_cache_fallback_count == 1
+    assert result.material_cache_age_sec == 1
+
+
+def test_material_cache_provenance_survives_a_later_draft_failure(tmp_path):
+    theme_id = "inverter-induction-motor"
+    live = produce_record(
+        ELECTRONICS_ID, env=_env(), agents=AGENTS, generation=1,
+        theme_id=theme_id, root=ROOT,
+        collector=_collector(_bundle(items=[_cacheable_material()])),
+        generator=_generator(output=_generation_payload(ELECTRONICS_ID)),
+        wall_clock=lambda: 1000.0,
+        state_dir=tmp_path,
+    )
+    assert live.ok
+
+    fetch_failure = VerifiedWebBundle("unavailable", (), ("synthetic query",), "material_fetch_failure")
+    result = produce_record(
+        ELECTRONICS_ID, env=_env(), agents=AGENTS, generation=1,
+        theme_id=theme_id, root=ROOT,
+        collector=_collector(fetch_failure),
+        generator=_generator(output={}),
+        wall_clock=lambda: 1001.0,
+        state_dir=tmp_path,
+    )
+
+    assert result.status == "invalid_output"
+    assert result.phase == "draft"
+    assert result.material_cache == "hit"
+    assert result.material_cache_reason == "material_fetch_failure"
+    assert result.material_cache_fallback_count == 1
+    assert result.material_cache_age_sec == 1
+
+
+def test_static_material_cache_still_fails_closed_for_fetch_failure_without_cache(tmp_path):
+    fetch_failure = VerifiedWebBundle("unavailable", (), ("synthetic query",), "material_fetch_failure")
+    result = produce_record(
+        ELECTRONICS_ID, env=_env(), agents=AGENTS, generation=1,
+        theme_id="inverter-induction-motor", root=ROOT,
+        collector=_collector(fetch_failure),
+        generator=_generator(output=_generation_payload(ELECTRONICS_ID)),
+        wall_clock=lambda: 1001.0,
+        state_dir=tmp_path,
+    )
+
     assert result.status == "material_unavailable"
     assert result.reason == "material_fetch_failure"
     assert result.material_cache == ""
@@ -2946,6 +2995,7 @@ def test_geography_cache_fallback_reuses_one_integrated_package(tmp_path):
     assert fallback.material_cache == "hit"
     assert fallback.material_cache_reason == "search_rate_limited"
     assert fallback.material_cache_fallback_count == 1
+    assert fallback.material_cache_age_sec == 3
     assert fallback.record["production"]["themeId"] == themes[0]["id"]
     assert fallback.record["topic"]["title"] == themes[0]["title"]
     assert fallback.record["verifiedWebMaterial"]["queries_used"] == themes[0]["searchQueries"]

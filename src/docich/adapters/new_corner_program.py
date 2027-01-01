@@ -173,7 +173,7 @@ class NewCornerProgramViewAdapter(ProgramViewAdapter):
         self, status: str, stage: str, reason: str = "", *,
         search_backends=(), search_fallback_reasons=(), search_attempted_backends=(),
         material_cache: str = "", material_cache_reason: str = "",
-        material_cache_fallback_count: int = 0,
+        material_cache_fallback_count: int = 0, material_cache_age_sec: int = 0,
     ) -> None:
         # Observability must never change the fail-closed production result.
         try:
@@ -211,6 +211,9 @@ class NewCornerProgramViewAdapter(ProgramViewAdapter):
                     entry["material_cache_reason"] = material_cache_reason
                 if type(material_cache_fallback_count) is int and 1 <= material_cache_fallback_count <= 2:
                     entry["material_cache_fallback_count"] = material_cache_fallback_count
+                if (type(material_cache_age_sec) is int
+                        and 0 <= material_cache_age_sec <= 24 * 60 * 60):
+                    entry["material_cache_age_sec"] = material_cache_age_sec
             # schema_version 2: entries keyed by game.  The file is shared by
             # every new-corner program adapter (ai-civilization-observer and
             # research-paper as of 2026-12-20), so a single-slot write let one
@@ -234,7 +237,8 @@ class NewCornerProgramViewAdapter(ProgramViewAdapter):
                     migrated = {key: existing[key] for key in
                                 ("corner", "game", "generation", "status", "stage", "recorded_at", "reason",
                                  "search_backends", "search_fallback_reasons", "search_attempted_backends",
-                                 "material_cache", "material_cache_reason", "material_cache_fallback_count")
+                                 "material_cache", "material_cache_reason", "material_cache_fallback_count",
+                                 "material_cache_age_sec")
                                 if key in existing}
                     entries[migrated["game"]] = migrated
             entries[self.spec.game] = entry
@@ -324,6 +328,10 @@ class NewCornerProgramViewAdapter(ProgramViewAdapter):
                 search_backends=getattr(result, "search_backends", ()),
                 search_fallback_reasons=getattr(result, "search_fallback_reasons", ()),
                 search_attempted_backends=getattr(result, "search_attempted_backends", ()),
+                material_cache=getattr(result, "material_cache", ""),
+                material_cache_reason=getattr(result, "material_cache_reason", ""),
+                material_cache_fallback_count=getattr(result, "material_cache_fallback_count", 0),
+                material_cache_age_sec=getattr(result, "material_cache_age_sec", 0),
             )
             raise AdapterError(f"new-corner record unavailable ({result.status})")
         record = dict(result.record)
@@ -340,6 +348,7 @@ class NewCornerProgramViewAdapter(ProgramViewAdapter):
             material_cache=getattr(result, "material_cache", ""),
             material_cache_reason=getattr(result, "material_cache_reason", ""),
             material_cache_fallback_count=getattr(result, "material_cache_fallback_count", 0),
+            material_cache_age_sec=getattr(result, "material_cache_age_sec", 0),
         )
         return {"corner": self.corner_id, "record": record}
 
