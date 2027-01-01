@@ -838,6 +838,15 @@ SOREN_DEADLINE_HISTORY_SCAN_MAX_LINES = 1200
 
 SOREN_RESIDUAL_TIMEOUT_SECONDS = 8
 SOREN_RESIDUAL_OUTPUT_MAX_BYTES = 32768
+# The analyzer accepts multiple JSONL files.  A small newest-first completed
+# archive corpus gives the landing calibration enough samples to decompose
+# type/crowding/lane instead of depending on one active match.  The byte cap
+# keeps the read-only diagnostics probe bounded even when retention has not
+# yet compressed older histories; input order is oldest-to-newest so analyzer
+# sample rows keep their documented newest-last meaning.
+SOREN_RESIDUAL_ARCHIVE_GAME_LIMIT = 16
+SOREN_RESIDUAL_ARCHIVE_INPUT_MAX_BYTES = 12 * 1024 * 1024
+SOREN_RESIDUAL_ARCHIVE_NAME_RE = re.compile(r"[0-9]{8}_[0-9]{6}_score[0-9]+\.jsonl\Z")
 SOREN_RESIDUAL_STAT_KEYS = ("n", "mean", "median", "p90", "max")
 SOREN_RESIDUAL_OVERALL_MEASURES = ("center", "collider", "bbox", "risk_collider")
 SOREN_RESIDUAL_TYPE_MEASURES = ("center", "collider", "bbox")
@@ -1686,6 +1695,54 @@ def _project_soren_landing_residuals(data, now=None):
     return result
 
 
+def _soren_residual_history_inputs(history_dir):
+    """Return oldest-to-newest residual inputs plus fixed count/byte metadata.
+
+    ``latest.jsonl`` remains mandatory and is always last because it is the
+    active match.  Completed archives are selected newest-first subject to a
+    game count and total input byte cap, then reversed for chronological
+    analysis.  Only the exact production archive name grammar is eligible;
+    wildcard experiment files, ``jev_latest.jsonl``, symlinks to the active
+    file and malformed names are ignored.  No filenames leave this helper.
+    """
+    latest = history_dir / "latest.jsonl"
+    if not latest.is_file():
+        return [], 0, 0
+    try:
+        latest_size = max(int(latest.stat().st_size), 0)
+    except OSError:
+        latest_size = 0
+    try:
+        entries = list(history_dir.iterdir())
+    except OSError:
+        entries = []
+    candidates = []
+    for path in entries:
+        if (not SOREN_RESIDUAL_ARCHIVE_NAME_RE.fullmatch(path.name)
+                or path.is_symlink() or not path.is_file()):
+            continue
+        try:
+            if path.samefile(latest):
+                continue
+            size = max(int(path.stat().st_size), 0)
+        except OSError:
+            continue
+        candidates.append((path.name, path, size))
+    chosen = []
+    total_bytes = latest_size
+    for _name, path, size in sorted(candidates, reverse=True):
+        if len(chosen) >= SOREN_RESIDUAL_ARCHIVE_GAME_LIMIT:
+            break
+        if total_bytes + size > SOREN_RESIDUAL_ARCHIVE_INPUT_MAX_BYTES:
+            break
+        chosen.append(path)
+        total_bytes += size
+    # ``chosen`` is newest-first; reversing it makes the analyzer see the
+    # completed corpus oldest-first, with the active latest match last.
+    paths = list(reversed(chosen)) + [latest]
+    return paths, len(chosen), total_bytes
+
+
 def _collect_soren_landing_residuals(soren, now):
     """Run the reviewed residual summarizer and project fixed numeric shape only.
 
@@ -1699,7 +1756,8 @@ def _collect_soren_landing_residuals(soren, now):
     """
     root = Path(soren)
     script = root / "analyze_landing_residuals.py"
-    history = root / "game_history" / "latest.jsonl"
+    history_dir = root / "game_history"
+    history = history_dir / "latest.jsonl"
     result = {"schema_version": 1, "status": "ok"}
     if not script.is_file():
         result["status"] = "script_missing"
@@ -1707,6 +1765,10 @@ def _collect_soren_landing_residuals(soren, now):
     if not history.is_file():
         result["status"] = "history_missing"
         return result
+    history_inputs, archive_files, input_bytes = _soren_residual_history_inputs(history_dir)
+    result["history_input_files"] = len(history_inputs)
+    result["history_archive_files"] = archive_files
+    result["history_input_bytes"] = min(max(int(input_bytes), 0), 2**40)
     try:
         info = history.stat()
         result["history_bytes"] = min(max(int(info.st_size), 0), 2**40)
@@ -1718,8 +1780,9 @@ def _collect_soren_landing_residuals(soren, now):
     try:
         done = subprocess.run(
             [
-                sys.executable, str(script), str(history), "--json",
-                "--samples", str(SOREN_RESIDUAL_SAMPLE_TOTAL),
+                sys.executable, str(script),
+                *(str(path) for path in history_inputs),
+                "--json", "--samples", str(SOREN_RESIDUAL_SAMPLE_TOTAL),
             ],
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL, timeout=SOREN_RESIDUAL_TIMEOUT_SECONDS,

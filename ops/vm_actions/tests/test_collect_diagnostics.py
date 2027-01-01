@@ -152,6 +152,57 @@ def test_soren_landing_residuals_projects_only_fixed_numeric_stats(tmp_path):
     assert "p99" not in rendered
 
 
+def test_soren_residual_history_inputs_use_recent_completed_archives_in_order(tmp_path):
+    module = load_collector()
+    history = tmp_path / "game_history"
+    history.mkdir()
+    latest = history / "latest.jsonl"
+    latest.write_text("active\n", encoding="utf-8")
+    names = [
+        "20270101_000001_score0001.jsonl",
+        "20270101_000002_score0002.jsonl",
+        "20270101_000003_score0003.jsonl",
+    ]
+    for index, name in enumerate(names):
+        (history / name).write_text("x" * (20 + index), encoding="utf-8")
+    (history / "jev_latest.jsonl").write_text("ignored\n", encoding="utf-8")
+    (history / "20270101_000004_scoreabcd.jsonl").write_text("ignored\n", encoding="utf-8")
+    (history / "wildcard_parallel_job_game1_score9999.jsonl").write_text("ignored\n", encoding="utf-8")
+
+    with mock.patch.object(module, "SOREN_RESIDUAL_ARCHIVE_GAME_LIMIT", 2):
+        paths, archive_count, input_bytes = module._soren_residual_history_inputs(history)
+
+    assert paths == [history / names[1], history / names[2], latest]
+    assert archive_count == 2
+    assert input_bytes == len("active\n") + 21 + 22
+
+
+def test_soren_landing_residual_collector_passes_archive_corpus(tmp_path):
+    module = load_collector()
+    history = tmp_path / "game_history"
+    history.mkdir()
+    (history / "latest.jsonl").write_text("{}\n", encoding="utf-8")
+    for name in (
+        "20270101_000001_score0001.jsonl",
+        "20270101_000002_score0002.jsonl",
+    ):
+        (history / name).write_text("{}\n", encoding="utf-8")
+    (history / "jev_latest.jsonl").write_text("{}\n", encoding="utf-8")
+    (tmp_path / "analyze_landing_residuals.py").write_text(
+        "import json, sys\n"
+        "paths = [value for value in sys.argv[1:] if value.endswith('.jsonl')]\n"
+        "print(json.dumps({'overall': {'collider': {'n': 0}}, 'pairs': len(paths)}))\n",
+        encoding="utf-8")
+
+    output = module._collect_soren_landing_residuals(tmp_path, 1000)
+
+    assert output["status"] == "ok"
+    assert output["pairs"] == 3
+    assert output["history_input_files"] == 3
+    assert output["history_archive_files"] == 2
+    assert output["history_input_bytes"] >= output["history_bytes"]
+
+
 def test_soren_landing_residual_helper_writes_no_bytecode_or_env_leak(tmp_path):
     module = load_collector()
     (tmp_path / "game_history").mkdir()
