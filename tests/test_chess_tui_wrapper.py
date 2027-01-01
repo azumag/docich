@@ -33,14 +33,16 @@ def test_chess_tui_config_and_pgn_assets():
         "opera_game.pgn": (33, "Rd8#"),
         "immortal_game.pgn": (45, "Be7#"),
         "evergreen_game.pgn": (47, "Bxe7#"),
+        "zukertort_immortal.pgn": (65, "Qxe7"),
+        "lasker_bauer.pgn": (75, "Qxd3"),
     }
-    for name, (ply_count, mate_move) in expected.items():
+    for name, (ply_count, final_move) in expected.items():
         path = ROOT / "games" / "chess-tui" / "pgn" / name
         content = path.read_text(encoding="utf-8")
         tokens = _pgn_san_tokens(content)
         assert "[Event " in content and "[Result \"1-0\"]" in content
         assert len(tokens) == ply_count
-        assert tokens[-1] == mate_move
+        assert tokens[-1] == final_move
     for relative in (
         "src/docich/comment/sorengame_context.py",
         "scripts/comment/comment.sh",
@@ -80,6 +82,7 @@ def test_chess_tui_wrapper_auto_plays_pgn_and_records_scenes(tmp_path):
         "CHESS_TUI_SCENE_SECONDS": "1",
         "CHESS_TUI_MAX_MATCHES": "3",
         "CHESS_TUI_SCORELOG": str(scorelog),
+        "DOCICH_STATE_DIR": str(tmp_path / "state"),
     })
     result = subprocess.run(
         ["/bin/sh", str(WRAPPER)], env=env, capture_output=True, text=True, timeout=20,
@@ -93,10 +96,58 @@ def test_chess_tui_wrapper_auto_plays_pgn_and_records_scenes(tmp_path):
     assert "evergreen_game.pgn" in game_lines[2]
     sent = keys.read_text(encoding="utf-8").splitlines()
     assert any("Space" in line for line in sent)
-    assert any("+" in line for line in sent)
+    assert sum(1 for line in sent if line.endswith("+")) == 9
+    assert (tmp_path / "state" / "chess_tui_pgn_rotation").read_text(encoding="utf-8") == "3\n"
     rows = [json.loads(line) for line in scorelog.read_text(encoding="utf-8").splitlines()]
     assert len(rows) == 3
     assert all(row["game"] == "chess-tui" and row["score"] == 0 for row in rows)
+
+
+def test_chess_tui_wrapper_rotation_reaches_later_canonical_games(tmp_path):
+    calls = tmp_path / "calls"
+    keys = tmp_path / "keys"
+    state_dir = tmp_path / "state"
+    state_dir.mkdir()
+    (state_dir / "chess_tui_pgn_rotation").write_text("3\n", encoding="utf-8")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    fake_tmux = bin_dir / "tmux"
+    fake_tmux.write_text(
+        "#!/bin/sh\n"
+        f"printf '%s\\n' \"$*\" >> {str(keys)!r}\n",
+        encoding="utf-8",
+    )
+    fake_tmux.chmod(0o700)
+    fake = tmp_path / "chess-tui"
+    fake.write_text(
+        "#!/bin/sh\n"
+        f"printf '%s\\n' \"$*\" >> {str(calls)!r}\n"
+        "sleep 5\n",
+        encoding="utf-8",
+    )
+    fake.chmod(0o700)
+    env = os.environ.copy()
+    env.update({
+        "PATH": f"{bin_dir}:{env.get('PATH', '')}",
+        "CHESS_TUI_BIN": str(fake),
+        "CHESS_TUI_SCENE_SECONDS": "1",
+        "CHESS_TUI_MAX_MATCHES": "2",
+        "CHESS_TUI_SCORELOG": str(tmp_path / "scores.jsonl"),
+        "DOCICH_STATE_DIR": str(state_dir),
+        "DOCICH_ROUND_BOUNDARY_PAUSE": "0",
+        "TMUX_PANE": "%10",
+    })
+    result = subprocess.run(
+        ["/bin/sh", str(WRAPPER)], env=env, capture_output=True, text=True, timeout=15,
+    )
+    assert result.returncode == 0, result.stderr
+    game_lines = calls.read_text(encoding="utf-8").splitlines()
+    assert len(game_lines) == 2
+    assert "zukertort_immortal.pgn" in game_lines[0]
+    assert "lasker_bauer.pgn" in game_lines[1]
+    sent = keys.read_text(encoding="utf-8").splitlines()
+    assert sum(1 for line in sent if line.endswith("+")) == 12
+    assert (state_dir / "chess_tui_pgn_rotation").read_text(encoding="utf-8") == "0\n"
 
 
 def test_chess_tui_wrapper_rejects_invalid_scene_seconds(tmp_path):
