@@ -118,6 +118,7 @@ class Player:
         self.known_bats: set[int] = set()
         self.wumpus_woke = False
         self.pending_path: list[int] = []
+        self.last_shot_path: list[int] = []
         self.pending_move = 0
 
     @staticmethod
@@ -221,10 +222,29 @@ class Player:
     def observe(self, segment: str) -> None:
         woke = "MISSED" in segment or "BUMPED A WUMPUS" in segment
         if woke:
-            # Pre-wake smell evidence constraints the old position, not the
-            # post-move one.  Keep only evidence generated after this segment.
+            # A missed crooked arrow is negative evidence before the wake
+            # move.  The planner emits only tunnel-valid deterministic paths,
+            # so a path that ended in MISSED cannot have passed through the
+            # pre-move Wumpus room.  Apply that before discarding the stale
+            # smell constraints; this is the difference between a nearly
+            # empty posterior and blindly re-exploring rooms already excluded
+            # by the arrow.
+            if "MISSED" in segment:
+                self.not_wumpus.update(self.last_shot_path)
+            prewake = self.infer()["wumpus_candidates"]
+            # The wake move is exactly one Markov step: stay in place with
+            # probability 1/4 or move through one of the three tunnels with
+            # probability 1/4 each.  Pre-wake smell constraints describe the
+            # old position and must not be reused directly, but transforming
+            # their support through that one-step move preserves every room
+            # that is still reachable.  Resetting to the whole cave here made
+            # a single missed arrow erase most of the information gathered
+            # before the shot.
+            reachable = set(prewake)
+            for room in prewake:
+                reachable.update(CAVE[room])
             self.wumpus_positive.clear()
-            self.not_wumpus.clear()
+            self.not_wumpus = set(range(20)) - reachable
             self.wumpus_woke = True
         if "ZAP--SUPER BAT SNATCH" in segment and self.pending_move:
             # The room deliberately entered immediately before the bat snatch
@@ -410,6 +430,7 @@ def run_match(args) -> int:
                         player.shots += 1
                         player.arrows = max(0, player.arrows - 1)
                         player.pending_path = list(value)
+                        player.last_shot_path = list(value)
                         response = "S"
                     else:
                         response = "M"
