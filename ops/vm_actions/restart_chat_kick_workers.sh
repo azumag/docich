@@ -97,7 +97,12 @@ restart_worker() {
   }
 
   # The old process must actually exit before a replacement can be trusted.
-  for _ in $(seq 1 40); do
+  # Keep the same twenty-second ceiling as the replacement wait below.  Ten
+  # seconds was enough for an idle VM, but a heavily scheduled worker can be
+  # runnable yet not receive enough CPU to leave its sleep loop; treating that
+  # as an ignored TERM makes a healthy restart fail closed and only defers the
+  # same bounded retry to the owner-only control plane.
+  for _ in $(seq 1 80); do
     is_live_pid "$old_pid" || break
     sleep 0.25
   done
