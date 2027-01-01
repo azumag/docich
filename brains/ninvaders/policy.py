@@ -152,10 +152,20 @@ def _aim(aliens, px, py, state, level, score):
     direction = _formation_direction(aliens, state, level, score)
     min_x = min(x for x, _ in aliens)
     max_x = max(x for x, _ in aliens)
+    lane_bottom = {}
+    for x, y in aliens:
+        if x not in lane_bottom or y > lane_bottom[x]:
+            lane_bottom[x] = y
     led = [
         (_lead_x(x, y, py, direction, len(aliens), level, min_x, max_x), y)
-        for x, y in aliens
+        for x, y in lane_bottom.items()
     ]
+    # A missile cannot pass through the lowest survivor in its lane, so an
+    # upper-row alien in that same column is not yet a hittable target.  Its
+    # shorter predicted flight time can otherwise win the distance/row score
+    # and make the cannon wait in a lane whose first possible victim is the
+    # lower alien.  Target only the bottom survivor of each column while the
+    # formation speed still uses the full alien count.
     # Lower aliens are the ones that end the game; near columns are cheaper to
     # reach.  Compare the cannon against the led firing column, not the alien's
     # already stale current column.
