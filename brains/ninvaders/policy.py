@@ -62,8 +62,6 @@ def _dodge(px, py, bombs):
     return ("Right" if nx > px else "Left"), True
 
 
-
-
 def _formation_direction(aliens, state, level, score):
     """Track the horizontal direction of the invader formation for one match.
 
@@ -150,7 +148,9 @@ def decide(obs, state):
     state["ticks"] = state.get("ticks", 0) + 1
     move, dodging = _dodge(px, py, obs["bombs"])
     if not dodging:
-        move = _aim(obs["aliens"], px, py, state, obs.get("level"), obs.get("score"))
+        move = _aim(
+            obs["aliens"], px, py, state, obs.get("level"), obs.get("score")
+        )
     keys = []
     if move:
         keys.append(move)
