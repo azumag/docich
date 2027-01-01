@@ -56,6 +56,19 @@ def test_a_general_who_finds_the_house_ends_the_wait():
     assert 'expect_menu' not in mem and 'castle_verified' not in mem
 
 
+def test_our_own_errand_to_the_house_still_checks_who_arrived():
+    state = {'policy': {'chapter': 12, 'month': '9-3', 'gold': 1334, 'tick': 500,
+                        'expect_menu': True, 'expect_menu_reads': 5,
+                        'house': {'phase': 'travel', 'chapter': 12, 'age': 0, 'total': 0, 'general': 'エピィ',
+                                  'pending': [], 'seen': [], 'inspected': []}}}
+    frame = read_png(FRAMES / 'g2025-house-found-over-castle-menu.png').resized()
+    _, state = decide(frame, state)
+    seen = [r['decision'] for r in state['_records']]
+    assert 'house_found_notice' not in seen
+    assert 'expect_menu' not in state['policy']
+    assert any('派遣対象と異なる' in str(r.get('reason')) for r in state['_records'])
+
+
 def test_a_notice_still_being_written_is_waited_for():
     screen = SimpleNamespace(kind='text', hand=None, battle=None, text='エシャロットしょうぐんがあたし♥のいえを')
     assert not house_found_notice(screen)

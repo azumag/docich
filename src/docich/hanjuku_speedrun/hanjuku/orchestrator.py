@@ -2851,9 +2851,10 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
                     observed_metric={'reads': reads, 'limit': map_flow.MENU_OPEN_GRACE_READS,
                                      'hand': list(screen.hand or ()), 'text': (screen.text or '')[:48]},
                     reason='城メニュー表示待ちの上限に達したため、残っている文字盤の証拠を記録して通常の回復へ戻る')
-    if house_found_notice(screen):
+    if house_found_notice(screen) and not _flow(mem).get('house'):
         # No flow owns this page: it was held as unreadable, or closed with a B
-        # meant for a general's panel because it says しょうぐん.
+        # meant for a general's panel because it says しょうぐん. Our own errand to
+        # the house keeps it: it checks who arrived before anything is bought.
         updated.update(screen_kind=kind, no_input_streak=0, no_input_frames=[])
         for key in ('_adjusted', '_interim', '_card_scroll_input'):
             mem.pop(key, None)
