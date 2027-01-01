@@ -20,6 +20,7 @@ import uuid
 from .corner_occupancy import TERMINAL_OUTCOMES, append_terminal_observation, parse_timestamp
 from .corner_ownership import PrestartCancelled
 from .corner_catalog import (
+    corner_has_game as _corner_has_game,
     DURATION_CLASSES,
     MAX_PREDICTION_HANDOFF_SECONDS,
     MAX_PREDICTION_HOLD_WAIT_MINUTES,
@@ -85,16 +86,6 @@ TERMINAL = {"idle", "completed", "interrupted", "expired"}
 # place it would instantly stop the next run on the same file (#4226).
 STOP_REQUEST_TERMINAL_STATUSES = TERMINAL | {"failed"}
 STOP_REQUEST_SWEEP_LIMIT = 64
-
-
-def _corner_has_game(corner, game):
-    """True when a catalog row owns ``game`` directly or as a nested subgame."""
-
-    if corner.game == game:
-        return True
-    if corner.adapter in {"text_game", "kenbun"}:
-        return game in corner.games
-    return False
 
 
 # Fixed latch taxonomy (#986). The exception text is never persisted: provider

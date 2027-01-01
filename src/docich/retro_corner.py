@@ -562,12 +562,14 @@ class RetroCornerManager:
         self.tz = ZoneInfo(self.config.timezone)
         self.store = GameSwitchStore(g.state_dir)
         if coordinator is None:
+            from .corner_catalog import corner_game_matcher
             from .stream_category import commit_hook
 
             coordinator = GameSwitchCoordinator(
                 self.store,
                 lambda spec: make_coordinator_adapter(g, spec),
                 post_commit=commit_hook(g),
+                corner_owns_game=corner_game_matcher(g),
             )
         self.coordinator = coordinator
         # The production coordinator owns the post-commit category hook.

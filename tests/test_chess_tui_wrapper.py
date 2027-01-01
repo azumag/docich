@@ -161,3 +161,16 @@ def test_chess_tui_wrapper_rejects_invalid_scene_seconds(tmp_path):
         ["/bin/sh", str(WRAPPER)], env=env, capture_output=True, text=True, timeout=5,
     )
     assert result.returncode == 2
+
+
+def test_boundary_prompt_starts_at_column_zero_on_a_raw_tty():
+    """raw のまま残った端末でも "Another game?" が行末で分断されない。"""
+    helper = ROOT / "games" / "cli-wrappers" / "_run_with_driver.sh"
+    env = {**os.environ, "DOCICH_ROUND_BOUNDARY_PAUSE": "0"}
+    for argument in ("0", ""):
+        output = subprocess.run(
+            ["/bin/sh", "-c", '. "$1"; docich_wrapper_boundary_pause "$2"',
+             "sh", str(helper), argument],
+            env=env, capture_output=True, check=True, timeout=10,
+        ).stdout
+        assert b"\n\rAnother game?\n\r" in output
