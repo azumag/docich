@@ -734,8 +734,12 @@ class BrowserCoordinatorAdapter:
                     str(max(1, int(timeout * 1000))),
                 ],
                 # The helper normally ends on its own budget; the grace only
-                # covers its startup and exit.
-                timeout=timeout + HOOK_INSTALL_EXIT_GRACE_S,
+                # covers its startup and exit.  The caller budgets at most half
+                # of the outer readiness remainder for this step, so cap the
+                # grace by that helper budget: timeout+grace can then never
+                # overrun the readiness deadline even when the remaining slice
+                # is small.
+                timeout=timeout + min(HOOK_INSTALL_EXIT_GRACE_S, timeout),
                 cancel=cancel,
             )
         except OSError:
