@@ -167,6 +167,10 @@ def _manhattan(a: Cell, b: Cell) -> int:
     return abs(a[0] - b[0]) + abs(a[1] - b[1])
 
 
+def _chebyshev(a: Cell, b: Cell) -> int:
+    return max(abs(a[0] - b[0]), abs(a[1] - b[1]))
+
+
 def _simulate(robots: list[Cell], junk: set[Cell], target: Cell) -> tuple[list[Cell], int, int]:
     """One simultaneous robot step toward ``target``.
 
@@ -190,6 +194,38 @@ def _simulate(robots: list[Cell], junk: set[Cell], target: Cell) -> tuple[list[C
         else:
             survivors.append(p)
     return survivors, killed, hits
+
+
+def _stationary_wait_clears(robots: list[Cell], junk: set[Cell], target: Cell) -> bool:
+    """Whether doing nothing at ``target`` kills every remaining robot.
+
+    The one-step safety simulation is intentionally conservative: a cell
+    diagonally adjacent to a robot is not a usable escape even if waiting in
+    place is safe.  In the endgame those two questions must stay separate,
+    because the winning line is often to stand beyond a junk heap while the
+    last robot walks onto it.  Since the robots deterministically close on a
+    stationary target on both axes, this bounded replay ends in a collision,
+    a junk death, or a hit on the player; it cannot loop indefinitely.
+
+    Callers must keep this proof in the one/two-robot endgame.  With three or
+    more robots a collision can leave survivors while also creating new junk;
+    this helper deliberately does not model that extra junk because the
+    endgame cases that use it either leave one pursuer or clear both robots.
+    """
+    survivors = list(robots)
+    if not survivors:
+        return True
+    # A surviving robot's Chebyshev distance to the stationary target closes
+    # by one each turn unless it dies first, so the initial farthest distance
+    # is an exact bound for this replay on any board size.
+    max_steps = max(_chebyshev(robot, target) for robot in survivors) + 1
+    for _ in range(max_steps):
+        if not survivors:
+            return True
+        survivors, _killed, hits = _simulate(survivors, junk, target)
+        if hits:
+            return False
+    return False
 
 
 def _lure_cell(board: Board) -> Cell | None:
@@ -247,6 +283,11 @@ def _choose_move(board: Board, st: dict) -> str | None:
     robot_set = set(board.robots)
     player = board.player
     radius = int(st["danger_radius"])
+    if len(board.robots) <= 2 and _stationary_wait_clears(board.robots, junk, player):
+        # A guaranteed level clear outranks the local mobility heuristic.  In
+        # particular, a correct Chebyshev escape count is low beside a closing
+        # robot even when the robot will die on junk before reaching us.
+        return WAIT_KEY
     lure = _lure_cell(board) if len(board.robots) <= 2 else None
     lure_d0 = _manhattan(player, lure) if lure is not None else 0
     candidates: list[tuple[str, Cell]] = [(WAIT_KEY, player)]
@@ -275,7 +316,12 @@ def _choose_move(board: Board, st: dict) -> str | None:
         for dx, dy in DIRECTIONS.values():
             n = (target[0] + dx, target[1] + dy)
             if 0 <= n[0] < board.width and 0 <= n[1] < board.height and n not in junk:
-                if all(_manhattan(n, r) > 1 for r in survivors):
+                # Robots advance on both axes independently, so a diagonally
+                # adjacent survivor is one move away even though its Manhattan
+                # distance is two.  Mobility is a one-turn escape count; using
+                # Manhattan here counted those capturable diagonal cells as
+                # escapes and could steer the player toward a closing robot.
+                if all(_chebyshev(n, r) > 1 for r in survivors):
                     mob += 1
         score += st["w_mob"] * mob
         jadj = sum(
