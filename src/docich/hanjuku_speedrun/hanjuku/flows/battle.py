@@ -4285,8 +4285,10 @@ def _close_boss_entry_seed(mem, cur, screen_kind, reason, *, preserve_attack=Fal
     fight_closed = isinstance(fight, dict)
     fight_entry_ended = _boss_fight_close_ends_entry(mem, fight, screen_kind)
     if (fight_outcome is None and fight_closed and fight.get('struck_red')
-            and screen_kind in ('map', 'map_target')):
+            and (screen_kind in ('map', 'map_target') or screen_kind in ENTRY_RETURN_KINDS)):
         # The boss struck last and the army is back on the map: it still stands.
+        # The field may already be under the menu opened on its first frame
+        # (ブラウニー at クーモン, g2025 2027-01-01 16:16:06-16:16:07).
         fight_outcome = 'loss'
     fight_result = _record_boss_fight_end(mem, cur, fight_outcome)
     note_boss_no_start_entry(mem, unmeasured=fight_result not in ('win', 'loss'))
@@ -4345,7 +4347,7 @@ def note_battle_text_stale(mem, kind, panel_present):
     return cur['text_stale_n'] >= BATTLE_TEXT_STALE_MAX
 
 
-def close_stale_text_battle(mem, screen_kind):
+def close_stale_text_battle(mem, screen_kind, text=None):
     """Close a battle record whose end detection starved on pure narration.
 
     If the last measured HP already decided the fight, hand the record to
@@ -4376,6 +4378,7 @@ def close_stale_text_battle(mem, screen_kind):
                 observed_metric={'text_stale_observations': stale_n,
                                  'limit': BATTLE_TEXT_STALE_MAX,
                                  'summon_scene': bool(cur.get('summon_scene')),
+                                 'text': (text or '')[:60],
                                  'ally_hp': cur.get('ally_hp'),
                                  'enemy_hp': cur.get('enemy_hp')},
                 reason='決着HPまで観測済みの戦闘が終了演出の文体画面で上限まで続いたため、勝敗なしで閉じず battle_end の決着処理へ渡す')

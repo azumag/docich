@@ -214,6 +214,25 @@ def test_the_whole_arena_red_is_our_general_falling_not_the_boss(name):
     assert mem['boss_no_start_stage'] == 'post_entry'
 
 
+@pytest.mark.parametrize('closing', ['map', 'main_menu'])
+def test_the_red_arena_of_the_last_castle_is_a_loss_as_well(closing):
+    """g2025 2027-01-01 16:15:50-16:16:07: read as 'dialogue', closed under the field menu."""
+    frame = saved('g2025-coomon-struck-red.png')
+    assert classify(frame) == 'dialogue' and arena_struck_red(frame)
+    mem = seeded()
+    mem['tick'] = 1234
+    mem['sorties'] = {'12-B1': {'general': 'ラクレット', 'target': 'ボス', 'status': 'arrived'}}
+    see(mem, 'クーモン', 1600, ally=('ラクレット', 5))
+    see(mem, 'クーモン', 1500, ally=('ラクレット', 1))
+    _, state = decide(frame, {'policy': mem})
+    mem = state['policy']
+    assert mem['battle']['boss_fight']['struck_red'] is True
+    battle._close_boss_entry_seed(mem, mem['battle'], closing, 'test')
+    last = [r for r in mem['_records'] if r['decision'] == 'battle_result'][-1]
+    assert (last['enemy'], last['outcome']) == ('クーモン', 'loss')
+    assert mem['boss_no_start_stage'] == 'post_entry'
+
+
 def test_the_bot_hands_the_red_arena_to_the_boss_record(monkeypatch):
     state = {'policy': struck()}
     state['policy']['battle']['boss_fight'].pop('struck_red')
