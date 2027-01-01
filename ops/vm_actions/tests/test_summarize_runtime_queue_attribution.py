@@ -341,6 +341,32 @@ class QueueGiveupAttributionTests(unittest.TestCase):
                         "edge": {"center": {"n": 8, "mean": -0.5, "median": -0.686, "p90": 0.1}},
                         "center": {"center": {"n": 42, "mean": -0.4, "median": -0.499, "p90": 0.2}},
                     },
+                    "duration_ms": 1234,
+                    "dual_model": {
+                        "n": 12,
+                        "ellipse": {"n": 12, "mean": -0.2, "median": -0.1},
+                        "circle": {"n": 12, "mean": -0.1, "median": -0.05},
+                        "ellipse_median_abs": 0.2,
+                        "circle_median_abs": 0.1,
+                        "ellipse_mean_abs": 0.25,
+                        "circle_mean_abs": 0.15,
+                        "circle_closer_share": 0.667,
+                    },
+                    "calibration_validation": {
+                        "sufficient": True,
+                        "fit_n": 25,
+                        "validation_n": 25,
+                        "overall_fit_bias": -0.5135,
+                        "type_fit_bias": {"3": -0.735, "10": -0.995, "03": 99},
+                        "constant_model": {
+                            "raw": {"median": -0.5135, "mean_abs": 0.62, "median_abs": 0.51},
+                            "corrected": {"median": 0.0, "mean_abs": 0.25, "median_abs": 0.2},
+                        },
+                        "type_table_model": {
+                            "raw": {"median": -0.5135, "mean_abs": 0.62, "median_abs": 0.51},
+                            "corrected": {"median": 0.01, "mean_abs": 0.2, "median_abs": 0.15},
+                        },
+                    },
                 },
             }
         )
@@ -359,7 +385,21 @@ class QueueGiveupAttributionTests(unittest.TestCase):
         self.assertIn("soren_resid_crowd_mid_median=-0.688", summary)
         self.assertIn("soren_resid_lane_edge_n=8", summary)
         self.assertIn("soren_resid_lane_center_median=-0.499", summary)
+        self.assertIn("soren_resid_duration_ms=1234", summary)
+        self.assertIn("soren_resid_dual_n=12", summary)
+        self.assertIn("soren_resid_dual_circle_median=-0.05", summary)
+        self.assertIn("soren_resid_dual_circle_mean_abs=0.15", summary)
+        self.assertIn("soren_resid_dual_circle_closer_share=0.667", summary)
+        self.assertIn("soren_resid_calib_sufficient=1", summary)
+        self.assertIn("soren_resid_calib_fit_n=25", summary)
+        self.assertIn("soren_resid_calib_overall_fit_bias=-0.5135", summary)
+        self.assertIn("soren_resid_calib_const_corrected_median=0", summary)
+        self.assertIn("soren_resid_calib_const_corrected_mean_abs=0.25", summary)
+        self.assertIn("soren_resid_calib_typetab_corrected_mean_abs=0.2", summary)
+        self.assertIn("soren_resid_calib_type_count=2", summary)
+        self.assertIn("soren_resid_calib_type_10_bias=-0.995", summary)
         self.assertNotIn("soren_resid_type_03", summary)
+        self.assertNotIn("soren_resid_calib_type_03", summary)
 
     def test_soren_landing_residuals_fail_closed_when_not_ok(self):
         _severity, summary = attribution.render(
@@ -386,6 +426,30 @@ class QueueGiveupAttributionTests(unittest.TestCase):
         self.assertNotIn("soren_resid_pairs=", summary)
         self.assertNotIn("soren_resid_center_n=", summary)
 
+
+    def test_soren_landing_validation_rows_fail_closed_on_malformed_shape(self):
+        _severity, summary = attribution.render(
+            {
+                "schema_version": 1, "captured_at": 1_700_000_000,
+                "ai": {"queue_giveups": []},
+                "corners": {}, "storage_artifacts": {}, "bundle_storage": {},
+                "soren_landing_residuals": {
+                    "status": "ok", "pairs": 1,
+                    "overall": {"center": {"n": 1, "median": 0}},
+                    "dual_model": {"n": 2, "circle_closer_share": 2.0},
+                    "calibration_validation": {
+                        "sufficient": True, "fit_n": 1, "validation_n": 1,
+                        "overall_fit_bias": -0.5,
+                        "type_fit_bias": {"bad-key": -0.5},
+                    },
+                },
+            }
+        )
+        self.assertIn("soren_resid_dual_n=2", summary)
+        self.assertNotIn("circle_closer_share", summary)
+        self.assertIn("soren_resid_calib_present=1", summary)
+        self.assertNotIn("bad-key", summary)
+        self.assertNotIn("soren_resid_calib_type_count=", summary)
 
     def test_soren_merge_passup_missing_or_malformed_fails_closed(self):
         _severity, summary = attribution.render(

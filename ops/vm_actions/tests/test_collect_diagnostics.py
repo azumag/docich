@@ -118,6 +118,33 @@ def test_soren_landing_residuals_projects_only_fixed_numeric_stats(tmp_path):
             "unexpected-private-label": {"center": {"n": 1}},
         },
         "skipped": {"missing_prediction": 2, "observation_in_motion": 4, "future_reason": 3},
+        "dual_model": {
+            "n": 6,
+            "ellipse": {"n": 6, "mean": -0.2, "median": -0.1, "p90": 0.2,
+                        "p99": 0.3, "max": 0.4, "min": -0.5},
+            "circle": {"n": 6, "mean": -0.1, "median": -0.05, "p90": 0.1,
+                       "p99": 0.2, "max": 0.3, "min": -0.4},
+            "ellipse_median_abs": 0.2,
+            "circle_median_abs": 0.1,
+            "ellipse_mean_abs": 0.25,
+            "circle_mean_abs": 0.15,
+            "circle_closer_share": 0.667,
+        },
+        "calibration_validation": {
+            "sufficient": True,
+            "fit_n": 10,
+            "validation_n": 10,
+            "overall_fit_bias": -0.4,
+            "type_fit_bias": {"3": -0.6, "10": -0.9},
+            "constant_model": {
+                "raw": {"median": -0.5, "mean_abs": 0.6, "median_abs": 0.5},
+                "corrected": {"median": -0.1, "mean_abs": 0.3, "median_abs": 0.2},
+            },
+            "type_table_model": {
+                "raw": {"median": -0.5, "mean_abs": 0.6, "median_abs": 0.5},
+                "corrected": {"median": 0.0, "mean_abs": 0.2, "median_abs": 0.1},
+            },
+        },
         "pairs": 15,
         "samples": [{"turn": "DO-NOT-PUBLISH"}],
         "noise_notes": ["DO-NOT-PUBLISH"],
@@ -144,6 +171,13 @@ def test_soren_landing_residuals_projects_only_fixed_numeric_stats(tmp_path):
     assert output["by_crowding_truncated"] is True
     assert output["skipped"] == {
         "missing_prediction": 2, "observation_in_motion": 4, "other": 3}
+    assert output["dual_model"]["ellipse"]["median"] == -0.1
+    assert output["dual_model"]["circle_closer_share"] == 0.667
+    calibration = output["calibration_validation"]
+    assert calibration["overall_fit_bias"] == -0.4
+    assert calibration["type_fit_bias"] == {"3": -0.6, "10": -0.9}
+    assert calibration["constant_model"]["corrected"]["mean_abs"] == 0.3
+    assert calibration["type_table_model"]["corrected"]["median"] == 0.0
     rendered = json.dumps(output)
     assert "DO-NOT-PUBLISH" not in rendered
     assert "unexpected-private-label" not in rendered
@@ -231,6 +265,30 @@ def test_soren_landing_residual_type_keys_are_fail_closed_and_bounded(tmp_path):
     })
     assert payload["by_type"] == {"3": {"collider": stats}}
     assert payload["by_type_truncated"] is True
+
+
+def test_soren_landing_residual_validation_blocks_are_fail_closed():
+    module = load_collector()
+    stats = {"n": 1, "mean": 0.1, "median": 0.1, "p90": 0.1, "p99": 0.1,
+             "max": 0.1, "min": 0.1}
+    base = {"overall": {"collider": stats}, "pairs": 1}
+    payload = module._project_soren_landing_residuals({
+        **base,
+        "dual_model": {"n": 1, "ellipse": stats, "circle": stats,
+                       "ellipse_median_abs": 0.1, "circle_median_abs": 0.1,
+                       "ellipse_mean_abs": 0.1, "circle_mean_abs": 0.1,
+                       "circle_closer_share": 1.2},
+        "calibration_validation": {"sufficient": True, "fit_n": 1,
+                                   "validation_n": 1, "overall_fit_bias": -0.1,
+                                   "type_fit_bias": {"03": -0.1}},
+    })
+    assert "dual_model" not in payload
+    assert "calibration_validation" not in payload
+
+    insufficient = module._project_soren_landing_residuals({
+        **base, "calibration_validation": {"n": 3, "sufficient": False},
+    })
+    assert insufficient["calibration_validation"] == {"n": 3, "sufficient": False}
 
 
 def test_soren_landing_residuals_fail_closed_statuses(tmp_path):

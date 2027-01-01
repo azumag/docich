@@ -301,6 +301,7 @@ def soren_merge_passup_metrics(data):
 
 
 SOREN_RESIDUAL_TYPE_LIMIT = 20
+SOREN_RESIDUAL_CALIBRATION_TYPE_LIMIT = 20
 SOREN_RESIDUAL_GROUPS = (
     ("fast", "by_fast_drop", ("true", "false")),
     ("crowd", "by_crowding", ("sparse", "mid", "crowded")),
@@ -351,6 +352,124 @@ def _append_soren_residual_stats(rows, prefix, measurement):
             rows.append(f"{prefix}_{key}={number}")
 
 
+def _append_soren_residual_plain_stats(rows, prefix, stats):
+    """Append selected fixed stats where ``stats`` itself is the measurement."""
+    if not isinstance(stats, dict):
+        return
+    n = _soren_residual_count(stats.get("n"))
+    if n is None:
+        return
+    rows.append(f"{prefix}_n={n}")
+    if n == 0:
+        return
+    for key in ("median", "mean"):
+        number = _soren_residual_number(stats.get(key))
+        if number is not None:
+            rows.append(f"{prefix}_{key}={number}")
+
+
+def _soren_residual_share(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        number = float(value)
+    except (OverflowError, TypeError, ValueError):
+        return None
+    if not math.isfinite(number) or not 0.0 <= number <= 1.0:
+        return None
+    return f"{number:.4f}".rstrip("0").rstrip(".")
+
+
+def _soren_model_evaluation_numbers(value):
+    """Return fixed raw/corrected scalar pairs, or ``None`` for malformed shape."""
+    if not isinstance(value, dict):
+        return None
+    out = {}
+    for part in ("raw", "corrected"):
+        detail = value.get(part)
+        if not isinstance(detail, dict):
+            return None
+        projected = {}
+        for key in ("median", "mean_abs", "median_abs"):
+            number = _soren_residual_number(detail.get(key))
+            if number is None:
+                return None
+            projected[key] = number
+        out[part] = projected
+    return out
+
+
+def _append_soren_residual_dual_model(rows, value):
+    if not isinstance(value, dict):
+        return
+    n = _soren_residual_count(value.get("n"))
+    if n is None:
+        return
+    rows.append(f"soren_resid_dual_n={n}")
+    if n == 0:
+        return
+    _append_soren_residual_plain_stats(rows, "soren_resid_dual_ellipse", value.get("ellipse"))
+    _append_soren_residual_plain_stats(rows, "soren_resid_dual_circle", value.get("circle"))
+    for key in ("ellipse_median_abs", "circle_median_abs",
+                "ellipse_mean_abs", "circle_mean_abs"):
+        number = _soren_residual_number(value.get(key))
+        if number is not None:
+            rows.append(f"soren_resid_dual_{key}={number}")
+    share = _soren_residual_share(value.get("circle_closer_share"))
+    if share is not None:
+        rows.append(f"soren_resid_dual_circle_closer_share={share}")
+
+
+def _append_soren_residual_calibration(rows, value):
+    """Project held-out calibration verdicts without exposing raw samples."""
+    if not isinstance(value, dict):
+        return
+    sufficient = value.get("sufficient")
+    if type(sufficient) is not bool:
+        return
+    rows.append("soren_resid_calib_present=1")
+    rows.append(f"soren_resid_calib_sufficient={int(sufficient)}")
+    if not sufficient:
+        n = _soren_residual_count(value.get("n"))
+        if n is not None:
+            rows.append(f"soren_resid_calib_n={n}")
+        return
+    fit_n = _soren_residual_count(value.get("fit_n"))
+    validation_n = _soren_residual_count(value.get("validation_n"))
+    bias = _soren_residual_number(value.get("overall_fit_bias"))
+    if fit_n is None or validation_n is None or bias is None:
+        return
+    rows.extend((
+        f"soren_resid_calib_fit_n={fit_n}",
+        f"soren_resid_calib_validation_n={validation_n}",
+        f"soren_resid_calib_overall_fit_bias={bias}",
+    ))
+    constant = _soren_model_evaluation_numbers(value.get("constant_model"))
+    type_table = _soren_model_evaluation_numbers(value.get("type_table_model"))
+    if constant is not None:
+        for part, values in constant.items():
+            for key, number in values.items():
+                rows.append(f"soren_resid_calib_const_{part}_{key}={number}")
+    if type_table is not None:
+        for key, number in type_table["corrected"].items():
+            rows.append(f"soren_resid_calib_typetab_corrected_{key}={number}")
+    raw_type_bias = value.get("type_fit_bias")
+    if isinstance(raw_type_bias, dict):
+        type_rows = []
+        for key in sorted(raw_type_bias)[:SOREN_RESIDUAL_CALIBRATION_TYPE_LIMIT]:
+            if not isinstance(key, str) or not key.isdigit():
+                continue
+            number = int(key)
+            if not 1 <= number <= 99 or str(number) != key:
+                continue
+            bias_value = _soren_residual_number(raw_type_bias.get(key))
+            if bias_value is not None:
+                type_rows.append((number, bias_value))
+        rows.append(f"soren_resid_calib_type_count={len(type_rows)}")
+        for number, bias_value in type_rows:
+            rows.append(f"soren_resid_calib_type_{number}_bias={bias_value}")
+
+
 def soren_landing_residual_metrics(data):
     """Project the validated residual decomposition into bounded key/value rows."""
     section = data.get("soren_landing_residuals") if isinstance(data, dict) else None
@@ -365,6 +484,7 @@ def soren_landing_residual_metrics(data):
         ("history_input_files", 128),
         ("history_archive_files", 128),
         ("history_input_bytes", 2**40),
+        ("duration_ms", 60000),
     ):
         value = source.get(key)
         if type(value) is int and 0 <= value <= maximum:
@@ -401,6 +521,8 @@ def soren_landing_residual_metrics(data):
             _append_soren_residual_stats(
                 rows, f"soren_resid_{public}_{label}", group.get(label)
             )
+    _append_soren_residual_dual_model(rows, source.get("dual_model"))
+    _append_soren_residual_calibration(rows, source.get("calibration_validation"))
     return rows
 
 
