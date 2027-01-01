@@ -128,6 +128,30 @@ class PolicyTest(unittest.TestCase):
         self.assertEqual(hits, 0)
         self.assertEqual(killed, 2)
 
+    def test_mobility_does_not_count_diagonal_capture_cells_as_escape(self):
+        # Mobility is only a tie-breaker here, so isolate it.  Robots close
+        # king-wise: from this board the old Manhattan count made 'l' look as
+        # mobile as the south-east exit even though some of its diagonal
+        # "escapes" are already one robot move away.  The correct Chebyshev
+        # count makes 'n' the uniquely safest high-mobility move.
+        st = dict(robots.DEFAULT_STRATEGY)
+        for key in (
+            "w_collision", "w_dist", "w_near", "w_edge", "w_wait",
+            "w_junk", "w_lure", "w_approach", "w_endgame",
+        ):
+            st[key] = 0.0
+        st["w_mob"] = 100.0
+        board = robots.Board(
+            width=30,
+            height=20,
+            player=(10, 10),
+            robots=[(7, 7), (8, 9)],
+            junk=[],
+            score=None,
+            game_over=False,
+        )
+        self.assertEqual(robots._choose_move(board, st), "n")
+
     def test_lure_bonus_steers_toward_junk_path(self):
         # robot 5 cells right, junk on its pursuit line: a huge w_lure must
         # make the player hold the line (wait/h/l all keep the robot's path
@@ -137,9 +161,16 @@ class PolicyTest(unittest.TestCase):
         self.assertIn(key, (robots.WAIT_KEY, "h", "l"))
 
     def test_endgame_approach_walks_to_kill_spot(self):
-        # one robot, junk on its pursuit line: with distance terms disabled a
-        # huge w_approach must walk the player toward the beyond-junk cell
-        rows = ["                     ", "     @     *    +    ", "                     "]
+        # One robot and one junk heap, offset so waiting in place is not
+        # already a forced clear.  With distance terms disabled a huge
+        # w_approach must walk the player toward the beyond-junk kill cell.
+        rows = [
+            "                     ",
+            "     @               ",
+            "          *          ",
+            "               +     ",
+            "                     ",
+        ]
         key = self.decide(
             _pane(rows), {"w_dist": 0.0, "w_lure": 0.0, "w_approach": 100.0}
         )[0]
@@ -171,8 +202,21 @@ class PolicyTest(unittest.TestCase):
         self.assertGreaterEqual(jadj, 1)
 
     def test_strategy_none_uses_defaults(self):
-        # same collision board with w_wait disabled: wait is no longer forced
-        rows = ["    ", "    +", "@   +", "    "]
+        # Three robots are needed for this weight probe: with only the two
+        # converging robots, waiting is an exact level clear and must override
+        # even a negative w_wait.  Here the distant third robot survives, so
+        # w_wait remains a heuristic preference rather than a tactical proof.
+        rows = [
+            "                  + ",
+            "",
+            "",
+            "   +",
+            "   + @",
+            "",
+            "",
+            "",
+        ]
+        self.assertEqual(self.decide(_pane(rows), None)[0], robots.WAIT_KEY)
         key = self.decide(_pane(rows), {"w_wait": -1000.0})[0]
         self.assertNotEqual(key, robots.WAIT_KEY)
 
