@@ -32,6 +32,13 @@ CLIMAX_OPENS = CHOICE_CLOSES + 3
 CLIMAX_CLOSES = CLIMAX_OPENS + core.MAX_ACCUSE_WINDOW_DEFAULT + core.CLOSE_GRACE_SECONDS
 
 
+def test_view_transient_failure_respects_verified_frame_expiry():
+    """One bad loopback read must not erase a verified scene before the stale bound."""
+    assert "expires=performance.now()+5000" in trpg_view.HTML
+    assert "catch(_){/* expires already bounds stale votes/countdowns; one transient read failure must not erase the last verified scene. */if(performance.now()>expires)$('unavailable').hidden=false;}" in trpg_view.HTML
+    assert "setInterval(()=>{if(performance.now()>expires)$('unavailable').hidden=false;},500)" in trpg_view.HTML
+
+
 @pytest.fixture
 def setup(tmp_path):
     story = {"id": "reviewed-fixture", "title": "人間レビュー用 fixture", "genre": "both",
