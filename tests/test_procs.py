@@ -152,7 +152,7 @@ class RunCancellableTest(unittest.TestCase):
             def child_state():
                 try:
                     stat_text = Path(f"/proc/{child_pid}/stat").read_text()
-                except FileNotFoundError:
+                except (FileNotFoundError, ProcessLookupError):
                     return "missing"
                 return stat_text.rpartition(")")[2].split()[0]
 
