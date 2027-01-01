@@ -1157,14 +1157,21 @@ class NethackCoordinatorAdapter(CliCoordinatorAdapter):
                 self._boundary_wait_check(deadline, cancel)
                 self.tmux.send_keys(process_target, [" "], literal=True)
                 time.sleep(min(0.1, max(0.01, deadline - time.monotonic())))
-                try:
-                    terminal_text = self.tmux.capture_pane(process_target)
-                except Exception:
-                    # A failed probe is neither proof that the pager remains nor
-                    # proof that it cleared.  Retry within the same bounded
-                    # chain instead of dropping through to a save key that the
-                    # still-open pager would consume.
-                    continue
+                while True:
+                    self._boundary_wait_check(deadline, cancel)
+                    try:
+                        terminal_text = self.tmux.capture_pane(process_target)
+                    except Exception:
+                        # A failed probe is neither proof that the pager remains
+                        # nor proof that it cleared.  Probe again inside the
+                        # same bounded deadline, but do not spend another Space
+                        # until a captured frame positively classifies the pager
+                        # again; blind repeats could be consumed by the game or
+                        # by a yes/no prompt after the first key already cleared
+                        # the pager.
+                        time.sleep(min(0.05, max(0.01, deadline - time.monotonic())))
+                        continue
+                    break
                 if not _is_more_prompt(
                     terminal_text, cols=cli_cols(self.game), rows=cli_rows(self.game)
                 ):
