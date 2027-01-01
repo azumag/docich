@@ -36,10 +36,15 @@ LABEL = "CORNER:paper-corner-draft"
 REPAIR_LABEL = "CORNER:paper-corner-draft-repair"
 MAX_DIRECT_REQUEST_BYTES = 32768
 # A six-minute corner needs roughly two thousand Japanese characters, not the
-# generation lane's unrestricted 8192-token ceiling.  The 2560-token cap keeps
-# a verbose or reasoning-heavy reply from spending the whole bounded preflight
-# budget before the schema validator can even see it.
-DRAFT_TOKEN_CAP = 2560
+# generation lane's unrestricted 8192-token ceiling.  The prompt's own upper
+# guidance is higher once every field is counted: 350 summary characters plus
+# eight 260-character fields plus six 40-character targets is 2670 characters
+# before JSON syntax.  A 2560-token cap could therefore truncate even a reply
+# that stayed inside the requested presentation length, especially for a
+# Japanese-heavy token stream.  4096 keeps the bounded-preflight guard while
+# leaving enough headroom for a complete schema object; the validator and
+# deterministic length repair still enforce the real size contract.
+DRAFT_TOKEN_CAP = 4096
 MAX_REPAIR_INVALID_OUTPUT_BYTES = 8192
 MAX_REPAIR_EXCERPT_BYTES = 1536
 # The adapter decides how much of the shared preflight budget remains.  This

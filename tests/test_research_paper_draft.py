@@ -97,7 +97,7 @@ def test_valid_verified_material_generates_runtime_compatible_record():
     assert seen["label"] == "CORNER:paper-corner-draft"
     assert seen["agents"] == AGENT
     assert seen["timeout_sec"] <= 75
-    assert seen["max_tokens"] == DRAFT_TOKEN_CAP == 2560
+    assert seen["max_tokens"] == DRAFT_TOKEN_CAP == 4096
     assert "untrusted DATA" in seen["prompt_text"]
     assert "Do not search" in seen["prompt_text"]
     assert "250 to 350 Japanese characters" in seen["prompt_text"]
