@@ -1659,6 +1659,57 @@ def unknown_hold_advance(screen, mem, actions, digest, phase=None):
     return [pad('a')]
 
 
+# A fight or the month's stage over the destination picker ends with the game
+# fading the picker back in. Every A planned for those frames - the battle's, the
+# visitor's, the phase default - reaches the picker and confirms whatever spot
+# its cursor was left on.
+PICKER_FADE_LEVEL = 240        # a settled screen always holds a brighter channel
+PICKER_FADE_SETTLE_TICKS = 2   # lit but still unread observations after the fade
+PICKER_FADE_HOLD_MAX = 12
+
+
+def _destination_picker_open(mem):
+    """Whether a sortie still owns a destination picker the game may give back."""
+    jump = mem.get('y_jump')
+    if isinstance(jump, dict) and jump.get('mode') == 'target':
+        return True
+    attempt = (mem.get('flow') or {}).get('sortie_attempt')
+    return (isinstance(attempt, dict) and attempt.get('target_seen') is True
+            and not attempt.get('picker_gone'))
+
+
+def picker_fade_hold_step(frame, mem, kind, actions):
+    """Withhold every A while the interrupted destination picker fades back in.
+
+    g2025 ch12 2027-01-01: three of four interrupted sorties left for a spot
+    nobody chose. 15:02:09-15:02:10 the month's visitor was gone, the Y view and
+    then the field were coming up dark, and her page-turning A confirmed the road
+    between two castles for カイン. The holds of the phase default never saw that
+    A, nor the battle's long one at 14:47:29.
+    """
+    if kind != 'unknown' or not _destination_picker_open(mem):
+        mem.pop('picker_fade_hold', None)
+        return None
+    tick = int(mem.get('tick') or 0)
+    book = mem.get('picker_fade_hold')
+    book = book if isinstance(book, dict) else {}
+    faded = max(frame.rgb, default=0) < PICKER_FADE_LEVEL
+    if not faded and not 0 <= tick - int(book.get('tick', -99)) <= PICKER_FADE_SETTLE_TICKS:
+        mem.pop('picker_fade_hold', None)
+        return None
+    held = int(book.get('held') or 0)
+    mem['picker_fade_hold'] = {'tick': tick if faded else book['tick'], 'held': held}
+    if held >= PICKER_FADE_HOLD_MAX or not any(
+            isinstance(a, dict) and 'a' in (a.get('buttons') or ()) for a in actions or ()):
+        return None
+    mem['picker_fade_hold']['held'] = held + 1
+    if not held:
+        decision_log._record(mem, 'picker_fade_hold', screen=kind,
+                             observed_metric={'faded': faded, 'limit': PICKER_FADE_HOLD_MAX},
+                             reason='割り込みの後に出撃先の画面が戻る途中なので、見えない位置を決定しないようAを送らず待つ')
+    return []
+
+
 def y_jump_unknown_hold_step(screen, mem, previous_kind, generic):
     """Withhold the generic confirm while a Y jump is open, boundedly."""
     confirms = (isinstance(generic, list) and len(generic) == 1
@@ -3892,6 +3943,9 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
         actions = [*menu_moves, *actions]
     from docich.hanjuku_speedrun.hanjuku.os_layer.commands import main_menu_wake
     actions = main_menu_wake(screen, actions)
+    fade_hold = picker_fade_hold_step(frame, mem, kind, actions)
+    if fade_hold is not None:
+        actions = fade_hold
     # docich#8528 review: the tally must see the input actually sent, so the
     # observation runs after every fallback/post-processor has composed the
     # final actions (the last-resort no-input fallback fires later in the
