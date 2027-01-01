@@ -58,3 +58,11 @@ def test_fewer_soldiers_do_not_reopen_the_list_for_it(cards, cur, looked):
     rules._card_damage_recheck_resources(mem, mem['battle'])
     assert mem['battle']['survival']['exhausted'] is not looked
     assert any(r['decision'] == 'battle_card_damage_recheck' for r in mem['_records']) is looked
+
+
+@pytest.mark.parametrize('kit, held', [([CARD], False), ([CARD, 'グリンボー'], True), ([], False)])
+def test_a_wounded_opening_does_not_look_for_it_either(monkeypatch, kit, held):
+    monkeypatch.setattr(rules, '_confirmed_carried_kit', lambda _mem, _cur: list(kit))
+    monkeypatch.setattr(rules, '_carried_kit', lambda _mem, _cur: None)
+    mem = _memory(ally_hp=30, start_ally_hp=30)
+    assert rules._opening_cards_held(mem, mem['battle']) is held

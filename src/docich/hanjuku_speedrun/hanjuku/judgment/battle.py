@@ -3564,7 +3564,8 @@ def _opening_cards_held(mem, cur):
     """
     if cur.get('planned_cards'):
         return True
-    return bool(_confirmed_carried_kit(mem, cur) or _carried_kit(mem, cur))
+    kit = _confirmed_carried_kit(mem, cur) or _carried_kit(mem, cur) or ()
+    return any(_monster_only_eggless_card_allowed(mem, cur, card) for card in kit)
 
 
 def _opening_resource_menu(mem, cur):
