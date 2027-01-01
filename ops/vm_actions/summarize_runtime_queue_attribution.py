@@ -361,6 +361,14 @@ def soren_landing_residual_metrics(data):
         f"soren_resid_present={int(present)}",
         f"soren_resid_status_ok={int(status_ok)}",
     ]
+    for key, maximum in (
+        ("history_input_files", 128),
+        ("history_archive_files", 128),
+        ("history_input_bytes", 2**40),
+    ):
+        value = source.get(key)
+        if type(value) is int and 0 <= value <= maximum:
+            rows.append(f"soren_resid_{key}={value}")
     if not status_ok:
         return rows
     pairs = _soren_residual_count(source.get("pairs"))
