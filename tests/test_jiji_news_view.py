@@ -80,6 +80,10 @@ def test_html_shell_has_stage_scaling_corner_name_and_polling():
     assert "setInterval(refresh,1000)" in html
     assert "FALLBACK_SECONDS" in html
     assert "active_slide_index" in html
+    assert "lastGood=data" in html
+    assert "syncError=true" in html
+    assert "render(lastGood)" in html
+    assert "同期再試行中" in html
 
 
 def test_api_returns_payload_and_progress_active_index(tmp_path):
