@@ -454,6 +454,55 @@ class QueueGiveupAttributionTests(unittest.TestCase):
         self.assertNotIn("bad-key", summary)
         self.assertIn("soren_resid_calib_type_count=0", summary)
 
+    def test_soren_residual_number_normalizes_negative_zero(self):
+        self.assertEqual(attribution._soren_residual_number(-0.00001), "0")
+        self.assertEqual(attribution._soren_residual_number(-0.0), "0")
+
+    def test_soren_landing_validation_omits_present_when_required_counts_are_malformed(self):
+        _severity, summary = attribution.render(
+            {
+                "status": "ok",
+                "workers": {},
+                "queues": {"queue_giveups_15m": 0},
+                "ai": {"recent_events": []},
+                "improvement": {},
+                "corners": {}, "storage_artifacts": {}, "bundle_storage": {},
+                "soren_landing_residuals": {
+                    "status": "ok", "pairs": 1,
+                    "calibration_validation": {
+                        "sufficient": True, "fit_n": 1,
+                        "overall_fit_bias": -0.5,
+                    },
+                },
+            }
+        )
+        self.assertNotIn("soren_resid_calib_present=", summary)
+        self.assertNotIn("soren_resid_calib_sufficient=", summary)
+
+    def test_invalid_calibration_type_keys_do_not_consume_the_projection_limit(self):
+        type_bias = {f"{number:02d}": -0.1 for number in range(1, 21)}
+        type_bias["3"] = -0.5
+        _severity, summary = attribution.render(
+            {
+                "status": "ok",
+                "workers": {},
+                "queues": {"queue_giveups_15m": 0},
+                "ai": {"recent_events": []},
+                "improvement": {},
+                "corners": {}, "storage_artifacts": {}, "bundle_storage": {},
+                "soren_landing_residuals": {
+                    "status": "ok", "pairs": 1,
+                    "calibration_validation": {
+                        "sufficient": True, "fit_n": 1, "validation_n": 1,
+                        "overall_fit_bias": -0.5,
+                        "type_fit_bias": type_bias,
+                    },
+                },
+            }
+        )
+        self.assertIn("soren_resid_calib_type_count=1", summary)
+        self.assertIn("soren_resid_calib_type_3_bias=-0.5", summary)
+
     def test_soren_merge_passup_missing_or_malformed_fails_closed(self):
         _severity, summary = attribution.render(
             {
