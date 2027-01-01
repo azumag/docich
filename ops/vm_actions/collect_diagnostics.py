@@ -14200,6 +14200,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2573-speedrun-grey-card-row",
             "hanjuku-chart-v2574-speedrun-sent-departure",
             "hanjuku-chart-v2575-speedrun-house-notice",
+            "hanjuku-chart-v2576-speedrun-boss-loss-record",
             "hanjuku-chart-v2476-speedrun-align-keeps-visual-proof",
             "hanjuku-chart-v2477-speedrun-critical-tier-unify",
             "hanjuku-chart-v2478-speedrun-egg-empty-visibility",
