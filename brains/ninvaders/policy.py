@@ -68,7 +68,9 @@ def _formation_direction(aliens, state, level, score):
     The trusted parser sees individual alien centres.  A small translation of
     the whole set is therefore enough to infer direction without knowing the
     upstream phase counter.  Killed aliens only reduce overlap; a level/score
-    reset discards the stale formation entirely.
+    reset discards the stale formation entirely.  The fastest upstream cadence
+    can move five columns during one 0.1s policy tick, so the ±6 column window
+    keeps that fastest translation plus a small capture-timing margin visible.
     """
     current = sorted(x for x, _ in aliens)
     previous = state.get("alien_cols")
@@ -80,7 +82,7 @@ def _formation_direction(aliens, state, level, score):
         best_shift = 0
         best_overlap = -1
         current_set = set(current)
-        for shift in range(-4, 5):
+        for shift in range(-6, 7):
             overlap = sum(1 for x in previous if x + shift in current_set)
             if overlap > best_overlap or (
                 overlap == best_overlap and abs(shift) < abs(best_shift)
@@ -239,7 +241,7 @@ def _bonus_target_xs(obs, state):
     return out or None
 
 
-def _aim(aliens, px, py, state, level, score, preferred_xs=None):
+def _aim(aliens, px, py, state, level, score, preferred_xs=None, direction=None):
     """(move, aligned) against the target's led firing column.
 
     A missed shot costs the whole climb of the one missile the game allows in
@@ -250,10 +252,14 @@ def _aim(aliens, px, py, state, level, score, preferred_xs=None):
     withholds fire while a bomb dodge is moving the cannon, both because the
     measured lane would be left before the key batch ends and because an
     interleaved non-move key resets the upstream turbo movement state.
+    ``direction`` is optional because direct unit tests exercise this helper
+    alone; the production caller passes the direction already updated for the
+    current frame so dodge ticks do not create a translation-tracking gap.
     """
     if not aliens:
         return None, False
-    direction = _formation_direction(aliens, state, level, score)
+    if direction is None:
+        direction = _formation_direction(aliens, state, level, score)
     min_x = min(x for x, _ in aliens)
     max_x = max(x for x, _ in aliens)
     lane_bottom = {}
@@ -294,12 +300,21 @@ def decide(obs, state):
         return []
     px, py = player
     state["ticks"] = state.get("ticks", 0) + 1
+    direction = None
+    if obs["aliens"]:
+        # Keep the translation track alive while dodging.  Otherwise several
+        # avoidance ticks can move the formation beyond the matching window,
+        # making the next aiming tick infer the opposite direction or lose the
+        # edge-reversal phase exactly when the formation is fastest.
+        direction = _formation_direction(
+            obs["aliens"], state, obs.get("level"), obs.get("score")
+        )
     move, dodging = _dodge(px, py, obs["bombs"])
     aligned = False
     if not dodging:
         move, aligned = _aim(
             obs["aliens"], px, py, state, obs.get("level"), obs.get("score"),
-            preferred_xs=_bonus_target_xs(obs, state),
+            preferred_xs=_bonus_target_xs(obs, state), direction=direction,
         )
     keys = []
     if move:

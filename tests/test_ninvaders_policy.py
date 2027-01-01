@@ -98,6 +98,21 @@ def test_direction_tracking_uses_translation_inside_one_match():
     assert P._formation_direction([[10, 2], [13, 2], [16, 2]], state, 1, 10) == -1
 
 
+def test_direction_tracking_accepts_the_fastest_tick_translation():
+    state = {}
+    P._formation_direction([[20, 2], [23, 2], [26, 2]], state, 1, 0)
+    assert P._formation_direction([[15, 2], [18, 2], [21, 2]], state, 1, 10) == -1
+
+
+def test_direction_tracking_continues_while_dodging():
+    state = {}
+    first = [[20, 2], [23, 2], [26, 2]]
+    second = [[15, 2], [18, 2], [21, 2]]
+    P.decide(obs(aliens=first), state)
+    P.decide(obs(aliens=second, bombs=[[40, 17]]), state)
+    assert state["alien_direction"] == -1
+
+
 def test_currently_aligned_alien_is_not_enough_when_led_lane_moves():
     # One surviving alien moves much faster than a full formation.  Its
     # predicted arrival column is far to the right, so the cannon walks there
