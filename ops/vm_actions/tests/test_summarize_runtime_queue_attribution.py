@@ -317,6 +317,9 @@ class QueueGiveupAttributionTests(unittest.TestCase):
                 "bundle_storage": {},
                 "soren_landing_residuals": {
                     "status": "ok",
+                    "history_input_files": 5,
+                    "history_archive_files": 4,
+                    "history_input_bytes": 123456,
                     "pairs": 50,
                     "overall": {
                         "center": {"n": 50, "mean": -0.4, "median": -0.5135, "p90": 0.615},
@@ -344,6 +347,9 @@ class QueueGiveupAttributionTests(unittest.TestCase):
         self.assertIn("soren_resid_present=1", summary)
         self.assertIn("soren_resid_status_ok=1", summary)
         self.assertIn("soren_resid_pairs=50", summary)
+        self.assertIn("soren_resid_history_input_files=5", summary)
+        self.assertIn("soren_resid_history_archive_files=4", summary)
+        self.assertIn("soren_resid_history_input_bytes=123456", summary)
         self.assertIn("soren_resid_center_n=50", summary)
         self.assertIn("soren_resid_center_median=-0.5135", summary)
         self.assertIn("soren_resid_type_count=2", summary)
@@ -368,6 +374,7 @@ class QueueGiveupAttributionTests(unittest.TestCase):
                 "bundle_storage": {},
                 "soren_landing_residuals": {
                     "status": "timeout",
+                    "history_input_files": 3,
                     "pairs": 999,
                     "overall": {"center": {"n": 999, "median": 999}},
                 },
@@ -375,6 +382,7 @@ class QueueGiveupAttributionTests(unittest.TestCase):
         )
         self.assertIn("soren_resid_present=1", summary)
         self.assertIn("soren_resid_status_ok=0", summary)
+        self.assertIn("soren_resid_history_input_files=3", summary)
         self.assertNotIn("soren_resid_pairs=", summary)
         self.assertNotIn("soren_resid_center_n=", summary)
 
