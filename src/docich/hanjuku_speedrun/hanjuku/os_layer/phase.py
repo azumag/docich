@@ -104,8 +104,18 @@ def arena_struck_red(frame: Frame) -> bool:
     are red. The real stage is red at its side curtains only: its centre
     measured 0.02 at most over 20 saved stages, the struck arena 1.0
     (g2025 2027-01-01 13:33:05 and 13:47:22).
+
+    ボイルド's floor keeps its dark pattern lines, so only 0.73 of it is red: the
+    general he struck down at HP 9 was booked as a win over him at HP 1999
+    (17:01:55). Nothing but red and near black is left there (1.0), while a
+    castle's red carpet (0.70-0.74) and the title eyecatch (0.83) keep other
+    colours (0.72-0.87 with the black counted).
     """
-    return frame.fraction((112, 64, 184, 140), lambda r, g, b: r > 50 and r > g * 3 and r > b * 3) > .9
+    def red(r, g, b):
+        return r > 50 and r > g * 3 and r > b * 3
+    box = (112, 64, 184, 140)
+    return (frame.fraction(box, red) > .6
+            and frame.fraction(box, lambda r, g, b: max(r, g, b) <= 50 or red(r, g, b)) > .95)
 
 
 def classify(frame: Frame) -> str:
