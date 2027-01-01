@@ -94,6 +94,15 @@ def test_vulnerable_digit_ghost_is_chased_not_avoided(tmp_path):
     assert decide(text, tmp_path)[0]["keys"] == ["Down"]
 
 
+def test_level_one_initial_vulnerable_colon_ghost_is_chased(tmp_path):
+    # pacman.c adds the remaining integer timer to ASCII '0'.  The level-1
+    # power-up starts at 10 seconds, so the rendered ghost is ':' rather than
+    # a digit; missing that glyph loses the highest-value pursuit target.
+    text = pane(["", "  C.", "   ", "  :"])
+    write_map(tmp_path, {(2, 1), (3, 1), (2, 2), (2, 3)})
+    assert decide(text, tmp_path)[0]["keys"] == ["Down"]
+
+
 def test_unreachable_vulnerable_ghost_does_not_suppress_food(tmp_path):
     # The digit ghost is isolated from Pacman's corridor (as a ghost-house
     # interior can be).  Pellet collection must continue instead of waiting
