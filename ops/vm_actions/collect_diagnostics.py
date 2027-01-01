@@ -14410,6 +14410,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2582-speedrun-boss-entry-opens",
             "hanjuku-chart-v2583-speedrun-direct-capture",
             "hanjuku-chart-v2584-speedrun-empty-kit-refill",
+            "hanjuku-chart-v2585-speedrun-roof-reach",
             "hanjuku-chart-v2476-speedrun-align-keeps-visual-proof",
             "hanjuku-chart-v2477-speedrun-critical-tier-unify",
             "hanjuku-chart-v2478-speedrun-egg-empty-visibility",

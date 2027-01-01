@@ -1339,6 +1339,7 @@ SELECT_EVERY = 40              # observations between hero-castle SELECTs
 CH9_CAMP_CURSOR_PX = 24        # world px a Y view cursor may sit from the camp it opened on
 
 ALIGN_RADIUS = 28              # screen px: a roof this close to the cursor after a Y jump
+PRECISE_ALIGN_RADIUS = 40      # the same after a jump onto the castle's own cell: no two castles are within 90
 ALIGN_TOL = 3                  # cursor-to-roof-target distance that selects the castle
 ALIGN_LIMIT = 3                # aligning steps before the jump is redone
 ALIGN_STALL = 2                # same-place corrections before the servo gives up
@@ -1446,13 +1447,16 @@ def _align_observation(cursor, kinds, outcome, roofs):
             'roofs': seen[:ALIGN_OBSERVED_ROOFS]}
 
 
-def _align_on_roof(screen, mem, frame, kinds, key):
+def _align_on_roof(screen, mem, frame, kinds, key, reach=ALIGN_RADIUS):
     """Walk the cursor onto the nearest roof of the expected kind, on screen.
 
     After a Y jump the cursor lands 0-9 px from the castle. Trusting the
     world estimate there dropped into roof-voting and the inland search
     (g421 14:45: source_not_under_cursor -> SELECT -> 20+ minutes of
     wandering). The roof in view is the ground truth: steer by its offset.
+    ``reach`` beyond ``ALIGN_RADIUS`` takes the one whole roof in that range when
+    none is nearer: the marker stopped 31 px above our アルマムーン, and the same
+    jump was made six times for 24 s (g2059 2027-01-02 06:05:08).
     Returns 'on', a list of pad actions, or None (no such roof / too long).
     What it saw is left in ``mem['_align_observation']``.
     """
@@ -1485,6 +1489,10 @@ def _align_on_roof(screen, mem, frame, kinds, key):
     near = [(abs(r['target'][0] - s[0]) + abs(r['target'][1] - s[1]), r) for r in roofs
             if r['kind'] in kinds and abs(r['target'][0] - s[0]) <= ALIGN_RADIUS
             and abs(r['target'][1] - s[1]) <= ALIGN_RADIUS]
+    if not near and reach > ALIGN_RADIUS:
+        around = [r for r in roofs if abs(r['target'][0] - s[0]) <= reach and abs(r['target'][1] - s[1]) <= reach]
+        if len(around) == 1 and around[0]['kind'] in kinds and around[0].get('clipped') is False:
+            near = [(0, around[0])]
     if not near:
         _clear_align()
         _observe('no_near')
