@@ -62,6 +62,8 @@ def _due(reason, *, stock=None, month='3-4'):
 @pytest.mark.parametrize('reason', ['unknown_priority_stock', 'forget_picked'])
 def test_a_filled_ledger_withdraws_the_read_in_the_month_it_was_cut(reason):
     mem = _due(reason)
+    booking.due(mem)['overdue'] = True
+    assert census.overdue_waiting(mem) is False
     assert census.start_step(Screen([], (1, 1), '', kind='map'), mem) is None
     assert booking.due(mem) is None
     assert [r['decision'] for r in mem['_records']] == ['card_census_skipped']

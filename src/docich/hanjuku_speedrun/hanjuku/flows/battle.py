@@ -36,7 +36,7 @@ from docich.hanjuku_speedrun.hanjuku.strategy import final_boss as final_boss_fo
 from docich.hanjuku_speedrun.hanjuku.strategy.kit import _is_boss_order
 from docich.hanjuku_speedrun.hanjuku.strategy.bargains import held, note_cards_returned
 from docich.hanjuku_speedrun.hanjuku.strategy.execution import bound_fields, departure_binding_unverified, departure_binding_verified, execution_cards_unverified as _execution_cards_unverified
-from docich.hanjuku_speedrun.hanjuku.strategy.orders import LONG_MARCH_TICKS, SITE_LATE_ENTRY_TICKS, _bind_sortie, clear_sortie_launch_priority, drop_retired_step_context, _garrison_move, _match_sortie, _match_sortie_record, _order_for_step, _tactics, _wayside_march, note_boss_no_start_entry
+from docich.hanjuku_speedrun.hanjuku.strategy.orders import LONG_MARCH_TICKS, SITE_LATE_ENTRY_TICKS, _bind_sortie, clear_sortie_launch_priority, drop_retired_step_context, _garrison_move, _match_sortie, _match_sortie_record, _order_for_step, _tactics, _wayside_march, moves_of, note_boss_no_start_entry, settle_fallen_mover
 
 
 def _verified_panel_bound_fields(order, mem):
@@ -4733,7 +4733,12 @@ def battle_end(mem, next_kind, *, defense_continues=False, actor_continues=False
     if outcome == 'loss' and castle and cur.get('side') == 'defense':
         from docich.hanjuku_speedrun.hanjuku.strategy.orders import note_fallen_defender
         note_fallen_defender(mem, cur.get('ally'), castle)
-    if outcome == 'loss' and (cur.get('side') == 'attack' or defense_continues or defense_retained or actor_continues) and cur.get('ally'):
+    fallen_mover = (outcome == 'loss' and ally_hp == 0 and cur.get('step') is None
+                    and cur.get('side') is None and not cur.get('event_duel')
+                    and cur.get('enemy') != 'だいじん' and bool(moves_of(mem, cur.get('ally'))))
+    if (outcome == 'loss' and cur.get('ally')
+            and (cur.get('side') == 'attack' or defense_continues or defense_retained
+                 or actor_continues or fallen_mover)):
         general = cur['ally']
         for source in list(_world(mem).get('garrison') or {}):
             _garrison_move(mem, general, source=source, searched=True)
@@ -5141,10 +5146,8 @@ def battle_end(mem, next_kind, *, defense_continues=False, actor_continues=False
                                          'enemy_hp': enemy_hp,
                                          'stalemates': sortie['road_stalemates']},
                         reason='道上の戦闘が決着なく終わったため、行軍の継続か再戦の可能性を残して回数を記録する')
-    if (step is None and cur.get('side') is None and outcome == 'loss' and ally_hp == 0
-            and not cur.get('event_duel')):
-        from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
-        rta_chart.settle_defender(mem, cur.get('ally'), None, fell=True)
+    if fallen_mover:
+        settle_fallen_mover(mem, cur['ally'])
     # One judged battle per started battle, whatever the verdict. The gap
     # against battles_started is the set the status panel must disclose.
     _tally(mem, 'battles_judged')

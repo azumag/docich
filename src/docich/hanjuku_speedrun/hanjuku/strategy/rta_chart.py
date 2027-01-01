@@ -319,16 +319,11 @@ def settle_defender(mem, general, castle, *, fell=False):
     ``fell``: he lost it, so the castle may be gone too. g2025 2027-01-01
     07:10:54: バタール reached シマウ, fell in its defence and stayed "marching"
     there until the march limit gave up on him 15 minutes later.
-
-    ``castle`` is None when he fell somewhere nobody named: パプリカ, moving to
-    メガパタ, met ヘラ and lost his last HP at 06:22:11, yet he stayed
-    "marching" until the limit at 06:33:56 (g2059 2027-01-02). A move into our own
-    castle is not bound to a road battle, so ``battle_end`` calls this instead.
     """
     from docich.hanjuku_speedrun.hanjuku.state.regions import plan as _plan, world as _world
     from docich.hanjuku_speedrun.hanjuku.strategy import orders, routes
-    if (not active(mem) or not isinstance(general, str)
-            or not (fell or (castle and castle in orders._owned(mem)))):
+    if (not active(mem) or not isinstance(general, str) or not castle
+            or not (fell or castle in orders._owned(mem))):
         return
     if fell:
         routes.forget_inbound(mem, general)
@@ -347,11 +342,6 @@ def settle_defender(mem, general, castle, *, fell=False):
             if _plan(mem).get('active') == step:
                 _plan(mem)['active'] = None
             orders.clear_sortie_launch_priority(mem, step)
-        if fell and not castle:
-            _record(mem, 'sortie_fallen_settled', chart_step=step, general=general,
-                    observed_metric={'target': sortie.get('target'), 'source': sortie.get('source')},
-                    reason='城の名が出ない戦闘でHPが0になった将軍はもう歩いていないため、自城への移動の記録を終える')
-            continue
         _record(mem, 'sortie_defender_settled', chart_step=step, general=general, castle=castle,
                 observed_metric={'target': sortie.get('target'), 'source': sortie.get('source'),
                                  **({'fell': True} if fell else {})},

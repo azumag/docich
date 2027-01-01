@@ -148,7 +148,7 @@ def filled_without_read(mem):
         return False
     reasons = booked.get('reasons')
     answered = MISSING_KIND_REASONS + DROPPED_LEDGER_REASONS
-    if isinstance(reasons, list) and any(reason not in answered for reason in reasons):
+    if not isinstance(reasons, list) or any(reason not in answered for reason in reasons):
         return False
     return ledger_satisfied(mem)
 

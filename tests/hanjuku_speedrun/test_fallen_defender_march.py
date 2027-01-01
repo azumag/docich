@@ -81,9 +81,12 @@ def test_the_winner_is_settled_as_before():
     assert STEP not in mem['world']['sorties']
 
 
-def _road(**battle):
+def _road(purpose='move', **battle):
     """パプリカ, sent to our own メガパタ, meets ヘラ with no message on screen (g2059, v2587)."""
     mem = _mem()
+    mem['world']['garrison'] = {'ナッテ': ['バタール', 'どうし']}              # the launch was not confirmed yet
+    mem['plan']['general_override'] = {STEP: 'バタール'}
+    mem['world']['sorties'][STEP]['purpose'] = purpose
     mem['battle'].update({'castle': None, 'side': None, 'context': 'unclassified', **battle})
     B.battle_end(mem, 'map')
     return mem, [r['decision'] for r in mem['_records']]
@@ -94,13 +97,16 @@ def test_a_mover_who_falls_where_nobody_named_a_castle_stops_marching():
     assert decisions.count('sortie_fallen_settled') == 1
     assert list(mem['world']['sorties']) == [OTHER]
     assert list(mem['world']['launched_orders']) == [OTHER]
-    assert list(mem['plan']['orders']) == [OTHER]
+    assert mem['plan']['orders'] == {STEP: 'failed', OTHER: 'launched'}     # reopened, it would name him again
+    assert STEP not in (mem['plan'].get('general_override') or {})
+    assert 'バタール' not in mem['world']['garrison']['ナッテ'] and 'バタール' in mem['world']['general_location_unknown']
     assert list(mem['rta_marches']) == ['ココット']
     assert 'シマウ' in mem['captured']
 
 
-@pytest.mark.parametrize('battle', [{'ally_hp': 12, 'enemy_hp': 0}, {'ally_hp': 12}, {'event_duel': True}])
-def test_a_mover_who_may_still_walk_keeps_his_march(battle):
+@pytest.mark.parametrize('battle', [{'ally_hp': 12, 'enemy_hp': 0}, {'ally_hp': 12}, {'event_duel': True},
+                                    {'enemy': 'だいじん'}, {'purpose': 'attack'}])
+def test_any_other_end_leaves_the_march_to_its_own_rules(battle):
     mem, decisions = _road(**battle)
     assert 'sortie_fallen_settled' not in decisions
     assert STEP in mem['world']['sorties']
