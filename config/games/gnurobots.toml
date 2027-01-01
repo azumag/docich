@@ -23,7 +23,7 @@ enabled = false  # ゲームが resolver script で自走するため per-move a
 # レトロコーナー用の自己完結宣言と開始時チャット投稿文。
 [corner]
 self_play = true
-intro = "GNU Robotsは敵ロボットから逃げながら自機を操る古典プログラミングゲームです。改善済み戦略が自動プレイし、ロボットを岩や残骸にぶつけて消していきます。"
+intro = "GNU Robotsは敵ロボットを避けながら自機を操る古典プログラミングゲームです。マップを読む改善済み戦略が自動プレイし、食料でエネルギーを保ちながら賞品を集めます。"
 
 [retro_corner]
 unattended = true

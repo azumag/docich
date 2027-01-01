@@ -83,6 +83,11 @@ def test_live_rolling_games():
     assert gnurobots.raw["corner"]["self_play"] is True
     assert gnurobots.raw["cli"]["command"] == "/bin/sh games/gnurobots/gnurobots_docich.sh"
     assert gnurobots.raw["retro_corner"]["requires"] == ["/usr/local/bin/gnurobots"]
+    # GNU Robots has no rock/debris collision mechanic; the viewer-facing
+    # intro must describe its actual food/energy/prize loop rather than the
+    # similarly named BSD robots game.
+    assert "岩や残骸" not in gnurobots.raw["corner"]["intro"]
+    assert "賞品" in gnurobots.raw["corner"]["intro"]
     for name in ("twenty48", "minesweeper", "sokoban", "connect4"):
         loaded = load_game(g, name)
         assert not loaded.agent.enabled
