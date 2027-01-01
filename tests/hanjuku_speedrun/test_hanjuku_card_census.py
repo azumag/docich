@@ -633,6 +633,15 @@ def test_an_overdue_census_outranks_launch_probe_verification_but_not_a_live_pic
     waits = [r for r in fresh['_records'] if r['decision'] == 'card_census_wait']
     assert waits and waits[0]['observed_metric']['blockers'] == ['launch_probe', 'sortie_launch_pending']
 
+    # g2025 ch11 2027-01-01: booked in 8-3, every 8-4 map carried a fresh probe
+    # and the read only started after ``card_census_overdue`` in 8-5. The month
+    # after the booking already outranks the proof, before the limit is hit.
+    carried = launch_mem('1-5')
+    assert census_flow.start_step(map_screen(), carried) == [pad('x')]
+    assert not [r for r in carried['_records'] if r['decision'] == 'card_census_overdue']
+    carried_picker = launch_mem('1-5', active=True)
+    assert census_flow.start_step(map_screen(), carried_picker) is None
+
     # Older than a month: verification residue no longer starves the read.
     overdue = launch_mem('1-4')
     assert census_flow.start_step(map_screen(), overdue) == [pad('x')]

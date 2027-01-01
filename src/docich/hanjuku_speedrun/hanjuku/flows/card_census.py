@@ -141,9 +141,24 @@ def _launch_probe_busy(mem, probes) -> bool:
     return False
 
 
-def _census_overdue(mem):
+def _census_outranks_launch_proof(mem):
+    """The reservation has already lost a whole month's field play.
+
+    Launch probes only verify a departure that is already committed.  While
+    waves follow each other one fresh probe is always alive, so waiting for
+    ``overdue`` (two measured months) before outranking them made every such
+    reservation reach ``card_census_overdue`` first (g2025 ch11: booked 8-3,
+    still unread at 8-5).  From the month after the booking the read takes the
+    first map that no input procedure owns.
+    """
     due = booking.due(mem)
-    return isinstance(due, dict) and due.get('overdue') is True
+    if not isinstance(due, dict):
+        return False
+    if due.get('overdue') is True:
+        return True
+    booked = booking.month_index(due.get('month'))
+    now = booking.month_index(mem.get('month'))
+    return booked is not None and now is not None and now > booked
 
 
 def _launch_precommit_active(mem, step):
@@ -164,7 +179,7 @@ def _launch_precommit_active(mem, step):
 def _busy(mem):
     """Keys of procedures that are in flight right now."""
     busy = []
-    overdue = _census_overdue(mem)
+    outranks = _census_outranks_launch_proof(mem)
     for key in BUSY_KEYS:
         # ``launch_probe`` is declared as chapter scope in KEY_OWNERSHIP, but
         # the map flow keeps its live surveys in FlowSession. Reading the
@@ -177,10 +192,10 @@ def _busy(mem):
                 busy.append(key)
         elif key == 'launch_probe':
             # Launch probes are verification evidence, not picker input. A
-            # reservation already older than a month outranks that recurring
+            # reservation carried into a later month outranks that recurring
             # verification work; otherwise continuous waves always leave one
             # fresh probe and the read never starts (g1906 ch5).
-            if not overdue and _launch_probe_busy(mem, value):
+            if not outranks and _launch_probe_busy(mem, value):
                 busy.append(key)
         elif value:
             busy.append(key)
@@ -190,7 +205,7 @@ def _busy(mem):
     # start-to-launch window that the sortie_attempt/departure keys miss.
     from docich.hanjuku_speedrun.hanjuku.strategy.orders import active_sortie_launch_priority
     launch_step = active_sortie_launch_priority(mem)
-    if launch_step and (not overdue or _launch_precommit_active(mem, launch_step)):
+    if launch_step and (not outranks or _launch_precommit_active(mem, launch_step)):
         busy.append('sortie_launch_pending')
     return busy
 
