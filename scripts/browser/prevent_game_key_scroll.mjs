@@ -6,10 +6,14 @@
 // control itself remains on the normal X11 input path.
 
 const [portText, expectedUrl, fitGameCanvasText, preventGameKeyScrollText, canvasBackingWidthText, canvasBackingHeightText] = process.argv.slice(2);
+// The first two arguments identify the page; the feature flags and optional
+// backing override are independent opt-ins.  Treat omitted optional values as
+// disabled/zero instead of Number(undefined) -> NaN, so older callers fail or
+// succeed for the page probe itself rather than for argument-shape drift.
 const fitGameCanvas = fitGameCanvasText === "1";
 const preventGameKeyScroll = preventGameKeyScrollText === "1";
-const canvasBackingWidth = Number(canvasBackingWidthText);
-const canvasBackingHeight = Number(canvasBackingHeightText);
+const canvasBackingWidth = Number(canvasBackingWidthText ?? "0");
+const canvasBackingHeight = Number(canvasBackingHeightText ?? "0");
 const port = Number(portText);
 if (!Number.isInteger(port) || port < 1 || port > 65535 || !expectedUrl
   || !Number.isInteger(canvasBackingWidth) || canvasBackingWidth < 0
