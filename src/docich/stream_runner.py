@@ -275,8 +275,6 @@ def run_ffmpeg_once(
                 "pulse_server": audio_watchdog["pulse_server"],  # type: ignore[index]
                 "source": config["pulse_source"],
             }
-        atomic_write_json(status_file, base_state)
-
         stopping = False
         monitor_state: dict[str, object] = {
             "stopping": False,
@@ -296,24 +294,30 @@ def run_ffmpeg_once(
 
         previous_term = signal.signal(signal.SIGTERM, stop_child)
         previous_int = signal.signal(signal.SIGINT, stop_child)
+        # The status row is the public proof that the runner is ready for an
+        # operator stop.  Publishing it before installing the handlers made
+        # that proof lie for a short startup window: a stop that arrived in
+        # between still used the default SIGTERM action and killed the runner
+        # before the FFmpeg close path could run.
         monitor_thread: threading.Thread | None = None
-        if (
-            mode == "live"
-            and reconnect is not None
-            and reconnect["enabled"]
-            and reconnect["twitch_channel"]
-        ):
-            monitor_thread = start_reconnect_monitor(
-                reconnect, child, monitor_state, probe=twitch_probe, sleep=sleep
-            )
         audio_thread: threading.Thread | None = None
-        if watchdog_active:
-            audio_thread = start_audio_capture_monitor(
-                config, audio_watchdog, child, monitor_state, probe=audio_probe, sleep=sleep  # type: ignore[arg-type]
-            )
         batch: list[str] = []
         latest: dict[str, object] = {}
         try:
+            atomic_write_json(status_file, base_state)
+            if (
+                mode == "live"
+                and reconnect is not None
+                and reconnect["enabled"]
+                and reconnect["twitch_channel"]
+            ):
+                monitor_thread = start_reconnect_monitor(
+                    reconnect, child, monitor_state, probe=twitch_probe, sleep=sleep
+                )
+            if watchdog_active:
+                audio_thread = start_audio_capture_monitor(
+                    config, audio_watchdog, child, monitor_state, probe=audio_probe, sleep=sleep  # type: ignore[arg-type]
+                )
             assert child.stdout is not None
             for line in child.stdout:
                 batch.append(line)

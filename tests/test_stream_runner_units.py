@@ -146,6 +146,57 @@ def config_for(state_dir):
     return cfg
 
 
+class ImmediateChild:
+    pid = 4242
+
+    def __init__(self):
+        self.stdin = io.StringIO()
+        self.stdout = io.StringIO("")
+
+    def wait(self):
+        return 0
+
+    def poll(self):
+        return 0
+
+    def send_signal(self, _sig):
+        pass
+
+    def kill(self):
+        pass
+
+
+class RunOnceSignalOrderingTest(unittest.TestCase):
+    def test_initial_status_is_published_after_the_sigterm_handler(self):
+        # Operator stop discovery starts from the public status row.  That row
+        # must therefore never appear while SIGTERM would still use the default
+        # action; otherwise a fast stop can kill the supervisor before it asks
+        # FFmpeg to close the stream.
+        with tempfile.TemporaryDirectory(prefix="stream-runonce-") as raw:
+            state = Path(raw)
+            config = config_for(state)
+            config["log_file"] = str(state / "runner.log")
+            seen_handlers = []
+            real_atomic_write = run.atomic_write_json
+
+            def atomic_write_spy(path, payload):
+                seen_handlers.append(signal.getsignal(signal.SIGTERM))
+                real_atomic_write(path, payload)
+
+            run.atomic_write_json = atomic_write_spy
+            try:
+                outcome = run.run_ffmpeg_once(
+                    config, {}, ["ffmpeg"], mode="record", reconnect=None,
+                    popen=lambda *args, **kwargs: ImmediateChild(),
+                )
+            finally:
+                run.atomic_write_json = real_atomic_write
+            self.assertEqual(outcome.exit_code, 0)
+            self.assertGreaterEqual(len(seen_handlers), 1)
+            self.assertIsNot(seen_handlers[0], signal.SIG_DFL)
+            self.assertIs(signal.getsignal(signal.SIGTERM), signal.SIG_DFL)
+
+
 class StopOwnershipTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(prefix="stream-stop-")
