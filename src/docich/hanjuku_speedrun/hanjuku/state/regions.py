@@ -88,6 +88,7 @@ KEY_OWNERSHIP = {
     # --- 出撃/帰還が読む PlanState ---
     'orders':           {'region': PLAN, 'lifetime': 'chapter', 'migrated': True},
     'active':           {'region': PLAN, 'lifetime': 'chapter', 'migrated': True},
+    'order_origin':     {'region': PLAN, 'lifetime': 'chapter', 'migrated': True},  # 実行中の指示を始めた時の出撃元 {step, source}
     'order_context':    {'region': PLAN, 'lifetime': 'chapter', 'migrated': True},
     'sortie_general':   {'region': PLAN, 'lifetime': 'chapter', 'migrated': True},
     'chart_plan':       {'region': PLAN, 'lifetime': 'chapter', 'migrated': True},

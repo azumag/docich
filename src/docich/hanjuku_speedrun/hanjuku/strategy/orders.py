@@ -1330,13 +1330,14 @@ def _order_for_step(mem, step):
     order = next((o for o in _orders(mem) if o['step'] == step), None)
     if order is None:
         order = next((o for o in chart.orders(mem.get('chapter') or 0) if o['step'] == step), None)
-        if (order is not None and isinstance(sent, dict) and sent.get('source')
-                and (_plan_region(mem).get('orders') or {}).get(step) == 'pending'):
-            # next_order starts this retry from the castle it was sent from. The
+        origin = _plan_region(mem).get('order_origin') or {}
+        if (order is not None and origin.get('step') == step == _plan_region(mem).get('active')
+                and isinstance(origin.get('source'), str)):
+            # next_order may start a retry from the castle it was sent from. The
             # chart's own castle named the list opened there: ビクトリア's read as
             # ネクスドリア's and ミヒラギアン's, with the hero in both (g2059
             # 2027-01-02 08:01:17, 08:05:29; g2025 2026-12-31 22:42:01).
-            order = {**order, 'source': sent['source']}
+            order = {**order, 'source': origin['source']}
     return _with_hero_hub_permission(mem, order or sent)
 
 

@@ -2,24 +2,26 @@
 import pytest
 
 from docich.hanjuku_speedrun import hanjuku_chart as chart
-from docich.hanjuku_speedrun.hanjuku.flows import deploy
+from docich.hanjuku_speedrun.hanjuku.flows import deploy, map as map_flow
+from docich.hanjuku_speedrun.hanjuku.os_layer.screen import Screen
 from docich.hanjuku_speedrun.hanjuku.os_layer.world import NAME
 from docich.hanjuku_speedrun.hanjuku.strategy import orders
 
 ROW = next(o for o in chart.orders(4) if o['step'] == '4-B2')
 
 
-def state(*, status='pending', plan=('アルマムーン', 'ネクスドリア')):
+def state(source='ビクトリア', *, active='4-B2', step='4-B2'):
     """ラビオリ left ビクトリア for 南東 and fell; an adopted plan does not list the kings."""
-    adopted = {'step': 'A:6be8769f:J3', 'general': 'ラズベリー', 'source': plan[0], 'target': plan[1],
-               'cards': [], 'after': None}
+    adopted = {'step': 'A:6be8769f:J3', 'general': 'ラズベリー', 'source': 'アルマムーン',
+               'target': 'ネクスドリア', 'cards': [], 'after': None}
     return {'chapter': 4, 'tick': 100, 'captured': ['ビクトリア', 'ネクスドリア', 'ミヒラギアン'],
-            'plan': {'chart_plan': {'orders': [adopted]}, 'orders': {'4-B2': status}, 'active': '4-B2'},
+            'plan': {'chart_plan': {'orders': [adopted]}, 'orders': {'4-B2': 'pending'}, 'active': active,
+                     'order_origin': {'step': step, 'source': source}},
             'world': {'garrison': {}, 'launched_orders': {
                 '4-B2': {**ROW, 'general': 'ラビオリ', 'source': 'ビクトリア'}}}}
 
 
-def test_the_retry_keeps_the_castle_it_starts_from():
+def test_the_running_order_keeps_the_castle_it_started_from():
     order = orders._order_for_step(state(), '4-B2')
     assert ROW['source'] == 'ネクスドリア'
     assert order['source'] == 'ビクトリア'
@@ -34,11 +36,22 @@ def test_the_opened_list_is_recorded_for_that_castle(monkeypatch):
     assert mem['world']['garrison'] == {'ビクトリア': [NAME, 'キール']}
 
 
-@pytest.mark.parametrize('change', ['failed', 'unsent', 'listed'])
-def test_other_orders_keep_the_charts_castle(change):
-    mem = state(status='failed' if change == 'failed' else 'pending')
-    if change == 'unsent':
-        mem['world']['launched_orders'] = {}
-    if change == 'listed':
-        mem['plan']['chart_plan'] = None
-    assert orders._order_for_step(mem, '4-B2')['source'] == 'ネクスドリア'
+@pytest.mark.parametrize('over', [{'source': 'ネクスドリア'}, {'active': None}, {'step': '4-B1'}, {'source': None}])
+def test_an_order_the_chart_started_keeps_the_charts_castle(over):
+    """The earlier departure alone is no reason: next_order may have passed over the retry."""
+    assert orders._order_for_step(state(**over), '4-B2')['source'] == 'ネクスドリア'
+
+
+@pytest.mark.parametrize('general,castle', [('ラビオリ', 'ビクトリア'), (NAME, 'ネクスドリア')])
+def test_the_map_notes_the_castle_next_order_chose(monkeypatch, general, castle):
+    """The retry and the chart's own row share a step; whichever starts names the castle."""
+    mem = state(active=None)
+    mem['plan'].pop('order_origin')
+    mem['cursor'] = [520, 880]
+    monkeypatch.setattr(map_flow, 'next_order', lambda *_: {**ROW, 'general': general, 'source': castle})
+    monkeypatch.setattr(map_flow, '_world_map_wanted', lambda _mem: False)
+    monkeypatch.setattr(map_flow, '_off_chart', lambda _mem: None)
+    monkeypatch.setattr(map_flow, '_measured_goal', lambda *_: None)
+    map_flow.map_step(Screen(lines=[], hand=None, text='', kind='map', cursor=(140, 120)), mem, None)
+    assert mem['plan']['active'] == '4-B2'
+    assert orders._order_for_step(mem, '4-B2')['source'] == castle
