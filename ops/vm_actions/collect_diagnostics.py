@@ -882,6 +882,7 @@ SOREN_MERGE_PASSUP_GAME_LIMIT = 32
 SOREN_MERGE_PASSUP_MAX_COUNT = 10_000_000
 SOREN_MERGE_PASSUP_REASON_MAX = 8
 SOREN_MERGE_PASSUP_REASON_RE = re.compile(r"[A-Z0-9_]{1,64}\Z")
+SOREN_MERGE_PASSUP_HISTORY_RE = re.compile(r"[0-9]{8}_[0-9]{6}_score[0-9]+\.jsonl\Z")
 SOREN_MERGE_PASSUP_BANDS = ("early(<20)", "mid(20-59)", "late(60+)")
 
 
@@ -2039,7 +2040,11 @@ def _collect_soren_merge_passup(soren, now):
     newest_mtime = None
     try:
         for child in history.iterdir():
-            if child.suffix != ".jsonl":
+            # latest.jsonl and other live spools are not part of the helper's
+            # completed-game corpus.  Counting them here made an empty archive
+            # look non-empty and turned the helper's legitimate zero-corpus
+            # result into a misleading exec_failed diagnostic.
+            if not SOREN_MERGE_PASSUP_HISTORY_RE.fullmatch(child.name):
                 continue
             try:
                 info = child.stat()

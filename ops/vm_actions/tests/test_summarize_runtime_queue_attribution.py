@@ -470,6 +470,15 @@ class QueueGiveupAttributionTests(unittest.TestCase):
                     "history_files": 4,
                     "history_age_sec": 30 * 86400 + 9,
                     "duration_ms": 999999,
+                    "bands": {
+                        "early(<20)": {
+                            "turns": 100,
+                            "direct_avail": 50,
+                            "passup": 20,
+                            "direct_avail_pct": 50.0,
+                            "passup_pct": 40.0,
+                        },
+                    },
                 },
             }
         )
@@ -480,6 +489,11 @@ class QueueGiveupAttributionTests(unittest.TestCase):
         self.assertIn("soren_merge_passup_history_age_sec=2592000", summary)
         self.assertIn("soren_merge_passup_history_age_capped=1", summary)
         self.assertIn("soren_merge_passup_duration_ms=60000", summary)
+        self.assertIn("soren_merge_passup_early_turns=0", summary)
+        self.assertIn("soren_merge_passup_early_direct_avail=0", summary)
+        self.assertIn("soren_merge_passup_early_passup=0", summary)
+        self.assertIn("soren_merge_passup_early_direct_avail_pct10=0", summary)
+        self.assertIn("soren_merge_passup_early_passup_pct10=0", summary)
         self.assertNotIn("soren_merge_passup_reason_", summary)
 
 
