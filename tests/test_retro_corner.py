@@ -3801,10 +3801,10 @@ intro = "トイレへGOをお送りします。"
         from docich.resolver.robots import DEFAULT_STRATEGY
 
         previous = dict(DEFAULT_STRATEGY)
-        previous["w_collision"] = 10.0
+        previous["w_dist"] = 10.0
         previous["teleport_when_trapped"] = True
         current = dict(previous)
-        current["w_collision"] = 20.0
+        current["w_dist"] = 20.0
         current["teleport_when_trapped"] = False
 
         current_path = strategy_path(self.g.state_dir, "robots")
@@ -3824,7 +3824,7 @@ intro = "トイレへGOをお送りします。"
         (own_history / "20260101.json").write_text(json.dumps(previous), encoding="utf-8")
 
         message = describe_strategy_change(self.g.state_dir, "robots")
-        self.assertIn("w_collision 10.0→20.0", message)
+        self.assertIn("w_dist 10.0→20.0", message)
         self.assertIn("teleport_when_trapped 有効→無効", message)
         self.assertNotIn("前回と同じ戦略", message)
 
