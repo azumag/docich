@@ -4,26 +4,17 @@ _RADIO_DOCICH_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
 # --- AIスパム判定 ---
 _news_spam_verdict_token() {
-	local verdict="${1:-}" normalized compact token
+	local verdict="${1:-}" normalized token_count token
 	normalized=$(printf '%s' "$verdict" | tr '[:lower:]' '[:upper:]')
-	compact=$(printf '%s' "$normalized" | tr -d '[:space:]')
-	if [ "$compact" = "SPAM" ] || [ "$compact" = "NEWS" ]; then
-		printf '%s\n' "$compact"
-		return 0
-	fi
-	# 補助フィルタなので、厳密な全文一致だけを求めて主力モデルへ落とすより、
-	# 先頭の独立した判定語だけを構造化出力の修復として受け付ける。説明文を
-	# 後続へ許すのは先頭トークンが SPAM/NEWS のときだけで、文中に出た語や
-	# 「NEWSです」のような接頭一致は判定に使わない。validator と呼び出し側は
-	# 必ず同じ canonical token を使う。片方だけ修復すると、説明付きの SPAM を
-	# UNKNOWN(PASS) へ変えてしまいフィルタを弱める。
-	token=$(printf '%s' "$normalized" | awk 'NF {
-		value = $1
-		sub(/^[[:punct:]]+/, "", value)
-		sub(/[[:punct:]]+$/, "", value)
-		print value
-		exit
-	}')
+	# モデルへは1語だけを要求しているため、説明文つき出力を先頭語だけで
+	# 判定へ使わない。`NEWS? No, actually SPAM` のような否定・訂正を含む
+	# 文章は逆の意味になり得るので、句読点だけを端から外した単一トークン
+	# 以外は修復せず validator 失敗として扱う。validator と呼び出し側は
+	# 必ず同じ canonical token を使う。
+	token_count=$(printf '%s' "$normalized" | wc -w | tr -d '[:space:]')
+	[ "$token_count" = "1" ] || return 1
+	token=$(printf '%s' "$normalized" | awk 'NF { print $1; exit }')
+	token=$(printf '%s' "$token" | sed 's/^[[:punct:]]*//; s/[[:punct:]]*$//')
 	case "$token" in
 	SPAM | NEWS)
 		printf '%s\n' "$token"

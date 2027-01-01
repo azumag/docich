@@ -212,7 +212,7 @@ def test_jiji_falls_back_to_research_when_search_finds_nothing(tmp_path):
     assert "research" in out["research.log"]
 
 
-def test_spam_verdict_repairs_only_a_leading_bounded_token():
+def test_spam_verdict_accepts_only_a_single_bounded_token():
     script = r'''
 source "$1"
 check() {
@@ -221,13 +221,16 @@ check() {
 check 'NEWS' exact
 check 'spam' lowercase
 check 'NEWS because the article is timely' explained
+check 'NEWS? No, actually SPAM' contradiction
+check 'N E W S' splitletters
 check 'SPAM.' punctuated
-check $' NEWS\nsecond line' spaced
+check $' NEWS\n' spaced
+check $' NEWS\nsecond line' secondline
 check 'NEWSです' prefixjp
 check '記事はNEWS' embedded
 check 'UNKNOWN' unknown
 check '' empty
-printf 'canonical=%s\n' "$(_news_spam_verdict_token 'SPAM because it is an advertisement')"
+printf 'canonical=%s\n' "$(_news_spam_verdict_token 'SPAM.')"
 (
   set -e
   invalid=$(_news_spam_verdict_token 'UNKNOWN' || true)
@@ -242,9 +245,12 @@ printf 'canonical=%s\n' "$(_news_spam_verdict_token 'SPAM because it is an adver
     assert result.stdout.splitlines() == [
         "exact=accept",
         "lowercase=accept",
-        "explained=accept",
+        "explained=reject",
+        "contradiction=reject",
+        "splitletters=reject",
         "punctuated=accept",
         "spaced=accept",
+        "secondline=reject",
         "prefixjp=reject",
         "embedded=reject",
         "unknown=reject",
