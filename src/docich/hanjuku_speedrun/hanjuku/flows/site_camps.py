@@ -18,7 +18,7 @@ from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
 KEY = 'site_camp_visit'
 READ_LIMIT = 80          # field observations one trip may take
 RETRY_TICKS = 200        # after a trip that recalled nobody
-SPARE_WAIT_TICKS = 150   # a new trip lets generals who can march leave first, this long at most
+SPARE_WAIT_TICKS = 150   # a trip lets generals who can march leave first, this long at most
 
 _BUSY = ('battle', 'castle_jump', 'general_jump', 'y_jump', 'expect_menu', 'picked',
          'world_map_pending', 'egg_battle')
@@ -127,17 +127,24 @@ def step(screen, mem, frame):
     if not isinstance(state, dict) or state.get('chapter') != 4:
         state = mem[KEY] = {'chapter': 4, 'done': {}}
     trip = state.get('trip')
+    if (trip is not None and not trip.get('recall') and not trip.get('waited')
+            and _spare_general(mem)):
+        # Recruits joined or a march came home after the trip began: they leave
+        # first (g2059 08:48:43, the month's first 40 free seconds went to the
+        # old trip and two defenses followed before anybody could march).
+        state.pop('trip')
+        trip = None
     if trip is None:
         site = _due_site(mem, state['done'])
         if site is None:
             state.pop('due_since', None)
             return None
         tick = int(mem.get('tick') or 0)
-        if (_spare_general(mem)
-                and tick - state.setdefault('due_since', tick) < SPARE_WAIT_TICKS):
+        spare = _spare_general(mem)
+        if spare and tick - state.setdefault('due_since', tick) < SPARE_WAIT_TICKS:
             return None
         state.pop('due_since', None)
-        trip = state['trip'] = {'site': site, 'reads': 0}
+        trip = state['trip'] = {'site': site, 'reads': 0, **({'waited': True} if spare else {})}
         _record(mem, 'site_camp_visit', castle=site,
                 observed_metric={'camp': mem['season_sites'][site].get('camp'),
                                  'cursor': mem.get('cursor')},

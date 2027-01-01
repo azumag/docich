@@ -123,6 +123,18 @@ def test_generals_who_can_march_leave_before_the_trip_but_only_for_a_while(field
     assert site_camps.step(MAP, mem, FRAME) == field['move']
 
 
+def test_recruits_who_join_during_a_trip_leave_first(field):
+    # g2059 2027-01-02 08:48:43: a trip begun before the month kept the field.
+    mem = memory()
+    assert site_camps.step(MAP, mem, FRAME) == field['move']
+    mem['recruit_verification'] = {'placement': 'unclassified'}
+    assert site_camps.step(MAP, mem, FRAME) is None
+    assert not site_camps.on_trip(mem)
+    mem['tick'] += site_camps.SPARE_WAIT_TICKS
+    assert site_camps.step(MAP, mem, FRAME) == field['move']
+    assert site_camps.step(MAP, mem, FRAME) == field['move']     # waited once, not again
+
+
 def test_the_hero_and_one_guard_do_not_hold_the_trip(field):
     mem = {**memory(), 'world': {'garrison': {'ビクトリア': ['どうし', 'エピィ'], 'アルカ': ['ココット']}}}
     assert site_camps.step(MAP, mem, FRAME) == field['move']
