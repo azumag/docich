@@ -233,6 +233,47 @@ def _prompt(metadata: Mapping[str, object], bundle: VerifiedWebBundle) -> str:
     return value
 
 
+def _length_repaired_generated_text(value: object, *, maximum: int) -> str:
+    """Generated text with deterministic length repair and strict safety checks.
+
+    Direct-API models regularly overshoot presentation length budgets even
+    when the draft is otherwise usable.  As in the generic new-corner draft
+    contract, overflow is cut at the last sentence boundary inside the budget
+    (or hard-cut when no boundary exists) instead of discarding the whole
+    corner.  URL rejection happens before truncation so a citation or unsafe
+    link cannot be laundered by removing its tail; exact keys, types, control
+    characters outside ordinary whitespace, empty output, and target-count
+    limits remain strict.
+    """
+    if not isinstance(value, str):
+        raise ValueError("invalid_output")
+    text = " ".join(value.split())
+    if contains_http_url(text):
+        raise ValueError("invalid_output")
+    if len(text) > maximum:
+        window = text[:maximum]
+        boundary = max((window.rfind(mark) for mark in "。！？.!?"), default=-1)
+        text = window[:boundary + 1] if boundary > 0 else window
+    return _text(text, maximum=maximum)
+
+
+def _generated_targets(value: object) -> list[str]:
+    if not isinstance(value, (list, tuple)) or not 1 <= len(value) <= MAX_APPLICATION_TARGETS:
+        raise ValueError("invalid_output")
+    result: list[str] = []
+    for item in value:
+        if not isinstance(item, str):
+            raise ValueError("invalid_output")
+        if not item.strip():
+            continue
+        text = _length_repaired_generated_text(item, maximum=160)
+        if text not in result:
+            result.append(text)
+    if not result:
+        raise ValueError("invalid_output")
+    return result
+
+
 def _generated_from_data(data) -> dict[str, object]:
     if not isinstance(data, dict) or set(data) != set(GENERATED_KEYS):
         raise ValueError("invalid_output")
@@ -240,16 +281,8 @@ def _generated_from_data(data) -> dict[str, object]:
     result: dict[str, object] = {}
     for key in GENERATED_KEYS[:-1]:
         maximum = 700 if key == "thirtySecondSummary" else 1600
-        value = _text(data[key], maximum=maximum)
-        if contains_http_url(value):
-            raise ValueError("invalid_output")
-        result[key] = value
-    targets = _text_list(
-        data["applicationTargets"], limit=MAX_APPLICATION_TARGETS, maximum=160
-    )
-    if any(contains_http_url(target) for target in targets):
-        raise ValueError("invalid_output")
-    result["applicationTargets"] = targets
+        result[key] = _length_repaired_generated_text(data[key], maximum=maximum)
+    result["applicationTargets"] = _generated_targets(data["applicationTargets"])
     return result
 
 

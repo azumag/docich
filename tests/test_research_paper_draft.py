@@ -150,6 +150,39 @@ def test_opencode_chain_is_rejected_before_generation():
     assert result.status == "invalid_config"
 
 
+def test_overlong_generated_strings_are_clamped_at_sentence_boundaries():
+    payload = json.loads(generated_output())
+    payload["thirtySecondSummary"] = "あ" * 650 + "。" + "い" * 120
+    payload["applicationTargets"][0] = "う" * 150 + "。" + "え" * 30
+    result = generate_record(
+        metadata(), bundle(), agents=AGENT, env=enabled_env(),
+        generator=lambda *a, **k: DispatchResult(0, json.dumps(payload, ensure_ascii=False), AGENT),
+    )
+    assert result.ok
+    assert result.record["paper"]["thirtySecondSummary"] == "あ" * 650 + "。"
+    assert result.record["paper"]["applicationTargets"][0] == "う" * 150 + "。"
+
+
+def test_overlong_generated_output_cannot_launder_a_url_by_truncation():
+    payload = json.loads(generated_output())
+    payload["thirtySecondSummary"] = "あ" * 650 + " https://unverified.example.org/claim " + "い" * 120
+    result = generate_record(
+        metadata(), bundle(), agents=AGENT, env=enabled_env(),
+        generator=lambda *a, **k: DispatchResult(0, json.dumps(payload, ensure_ascii=False), AGENT),
+    )
+    assert result.status == "invalid_output"
+
+
+def test_application_target_count_limit_remains_strict():
+    payload = json.loads(generated_output())
+    payload["applicationTargets"] = [f"target{index}" for index in range(7)]
+    result = generate_record(
+        metadata(), bundle(), agents=AGENT, env=enabled_env(),
+        generator=lambda *a, **k: DispatchResult(0, json.dumps(payload, ensure_ascii=False), AGENT),
+    )
+    assert result.status == "invalid_output"
+
+
 def test_generated_output_cannot_add_urls_or_unknown_fields():
     payload = json.loads(generated_output())
     payload["novelty"] += " https://unverified.example.org/claim"
