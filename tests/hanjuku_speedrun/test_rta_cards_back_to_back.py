@@ -89,6 +89,18 @@ def test_the_page_of_a_dropped_egg_is_closed_with_b_down(monkeypatch):
     assert rta_battle.effect_frame_input(SimpleNamespace(kind='text', text='しまった'), mem, 'dialogue') is None
 
 
+def test_a_worn_general_uses_her_egg_after_the_enemys_was_dropped(monkeypatch):
+    """g2059 2027-01-02 ch2: ヴィーナス (14, four eggs) fell to セミヨン (36) right after this page."""
+    def fight(**over):
+        return state(monkeypatch, ['イッテツーン'], ['イッテツーン'], ally='ヴィーナス', enemy='セミヨン',
+                     hp=14, foe=36, chapter=2, enemy_egg_drop_confirmed=True, **over)
+    page = SimpleNamespace(kind='text', text='どうやらセミヨンは\nタマゴを おとしてしまったようだ!!')
+    actions = rta_battle.effect_frame_input(page, fight(), 'dialogue')
+    assert [a.get('buttons') for a in actions] == [['a'], None, ['b']] and actions[-1]['until'] == 'command'
+    _, cur, seen = look(fight(), 'box-open')
+    assert cur['egg_selected'] and 'battle_survival_select' in seen
+
+
 def test_the_charts_own_card_is_left_to_its_proof_in_the_list(monkeypatch):
     mem = state(monkeypatch, ['ブラッキー', 'クースカン'], ['ブラッキー'])
     mem['battle']['card_flow']['tactic_id'] = 'rta:マフィン:ブラッキー'

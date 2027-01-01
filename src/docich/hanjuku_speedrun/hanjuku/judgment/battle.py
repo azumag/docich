@@ -3099,15 +3099,19 @@ def _even_melee_after_egg_drop(cur):
 
     g1841 2026-12-24 09:46: ココット 24x8 vs ヘスティア 25x9 spent her egg right
     after グリンボー had dropped the enemy's, only for being 1 HP behind at the
-    start. The hero (game over), defences (the castle) and bosses are excluded.
+    start. The hero (game over), defences (the castle) and bosses are excluded,
+    and so is a general at half the enemy's HP or less: HP is measured against
+    the start of this fight, and ヴィーナス came in worn. Her 14 against 36 passed
+    for even, and she fell with four eggs left (g2059 2027-01-02).
     """
-    hp, start = cur.get('ally_hp'), cur.get('start_ally_hp')
+    hp, start, enemy = cur.get('ally_hp'), cur.get('start_ally_hp'), cur.get('enemy_hp')
     if (cur.get('enemy_egg_drop_confirmed') is not True or cur.get('side') == 'defense'
             or cur.get('ally') in (NAME, 'しゅじんこう')
             or cur.get('enemy') in chart.BOSSES.values() or cur.get('enemy') in reference.BOSS_GENERALS
             or cur.get('card_damage_rescue_needed') or _summon_class_enemy(cur)
             or type(hp) is not int or type(start) is not int
-            or hp * 10 <= start * EARLY_RESOURCE_RESCUE_REMAINING_TENTHS):
+            or hp * 10 <= start * EARLY_RESOURCE_RESCUE_REMAINING_TENTHS
+            or (type(enemy) is int and hp * 2 <= enemy)):
         return False
     balance = _melee_balance(cur)
     ours, theirs = balance['ally_melee_score'], balance['enemy_melee_score']
