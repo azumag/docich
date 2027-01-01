@@ -3677,6 +3677,7 @@ def map_step(screen: Screen, mem, frame):
                         reason='同一砦・同一目的の出撃取消し直後で状態署名が変わっていないため再要求を延期する')
             return []
         _plan_region(mem)['active'] = order['step']
+        _plan_region(mem)['order_origin'] = {'step': order['step'], 'source': order.get('source')}
         mem['picked'] = []
         # The bounded inventory search belongs to this attempt, not the
         # order forever. A cancelled attempt must not exhaust every retry.
