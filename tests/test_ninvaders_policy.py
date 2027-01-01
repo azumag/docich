@@ -29,8 +29,10 @@ def obs(**kw):
     return base
 
 
-def test_fires_when_no_missile_is_in_flight():
-    assert "Space" in P.decide(obs(), {})
+def test_fires_when_no_missile_is_in_flight_and_led_lane_is_aligned():
+    # A level-1 55-alien formation is led four columns to the right on the
+    # first observed tick, so current column 36 is already the firing lane.
+    assert "Space" in P.decide(obs(aliens=[[36, 8]] * 55), {})
 
 
 def test_does_not_fire_while_own_missile_is_flying():
@@ -57,9 +59,10 @@ def test_dodge_goes_the_way_that_leaves_the_bomb_column():
 
 def test_far_or_distant_bombs_are_ignored():
     # Keep targeting out of this dodge-threshold assertion: an alien's led
-    # future position may require movement even when no bomb does.
-    assert P.decide(obs(bombs=[[70, 17]], aliens=[]), {}) == ["Space"]
-    assert P.decide(obs(bombs=[[40, 2]], aliens=[]), {}) == ["Space"]  # ~24 ticks away
+    # future position may require movement even when no bomb does.  With no
+    # alien left there is also no useful firing lane.
+    assert P.decide(obs(bombs=[[70, 17]], aliens=[]), {}) == []
+    assert P.decide(obs(bombs=[[40, 2]], aliens=[]), {}) == []  # ~24 ticks away
 
 
 def test_no_fire_from_directly_under_a_barrier():
@@ -93,6 +96,33 @@ def test_direction_tracking_uses_translation_inside_one_match():
     P._formation_direction([[10, 2], [13, 2], [16, 2]], state, 1, 0)
     assert P._formation_direction([[11, 2], [14, 2], [17, 2]], state, 1, 0) == 1
     assert P._formation_direction([[10, 2], [13, 2], [16, 2]], state, 1, 10) == -1
+
+
+def test_currently_aligned_alien_is_not_enough_when_led_lane_moves():
+    # One surviving alien moves much faster than a full formation.  Its
+    # predicted arrival column is far to the right, so the cannon walks there
+    # instead of wasting the single in-flight missile on the stale column.
+    keys = P.decide(obs(player=[40, 22], aliens=[[40, 8]]), {})
+    assert "Right" in keys and "Space" not in keys
+
+
+def test_dodging_suppresses_fire_while_leaving_an_aligned_lane():
+    keys = P.decide(obs(bombs=[[40, 17]], aliens=[[36, 8]] * 55), {})
+    assert "Space" not in keys
+    assert ("Left" in keys) != ("Right" in keys)
+
+
+def test_upper_alien_in_an_occupied_lane_is_not_a_hittable_target():
+    # With ten aliens the level-1 formation moves one column every three
+    # upstream ticks.  From player column 18 the upper alien at (6, 6) is led
+    # into column 17, while the lower blocker at (6, 8) is led only to column
+    # 15.  The upper alien cannot be hit before the lower one, so the cannon
+    # must keep walking toward the lower alien's lane instead of firing at the
+    # unreachable upper row.  The far back row keeps the same formation speed
+    # and edge-reflection bounds without using duplicate fixture positions.
+    aliens = [[6, 6], [6, 8]] + [[x, 2] for x in (42, 45, 48, 51, 54, 57, 60, 63)]
+    keys = P.decide(obs(player=[18, 22], aliens=aliens), {})
+    assert "Left" in keys and "Space" not in keys
 
 
 def test_led_target_can_already_be_aligned_when_current_alien_is_not():

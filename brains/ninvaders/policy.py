@@ -136,22 +136,43 @@ def _lead_x(x, y, py, direction, alien_count, level, min_x, max_x):
 
 
 def _aim(aliens, px, py, state, level, score):
+    """(move, aligned) against the target's led firing column.
+
+    A missed shot costs the whole climb of the one missile the game allows in
+    flight.  ``aligned`` therefore means the cannon is already in the lane where
+    the selected alien is predicted to arrive, not merely that some alien is
+    visible above the cannon.  The caller fires only in that state; shooting
+    while still walking to the lane would usually waste the missile.  It also
+    withholds fire while a bomb dodge is moving the cannon, both because the
+    measured lane would be left before the key batch ends and because an
+    interleaved non-move key resets the upstream turbo movement state.
+    """
     if not aliens:
-        return None
+        return None, False
     direction = _formation_direction(aliens, state, level, score)
     min_x = min(x for x, _ in aliens)
     max_x = max(x for x, _ in aliens)
+    lane_bottom = {}
+    for x, y in aliens:
+        if x not in lane_bottom or y > lane_bottom[x]:
+            lane_bottom[x] = y
     led = [
         (_lead_x(x, y, py, direction, len(aliens), level, min_x, max_x), y)
-        for x, y in aliens
+        for x, y in lane_bottom.items()
     ]
+    # A missile cannot pass through the lowest survivor in its lane, so an
+    # upper-row alien in that same column is not yet a hittable target.  Its
+    # shorter predicted flight time can otherwise win the distance/row score
+    # and make the cannon wait in a lane whose first possible victim is the
+    # lower alien.  Target only the bottom survivor of each column while the
+    # formation speed still uses the full alien count.
     # Lower aliens are the ones that end the game; near columns are cheaper to
     # reach.  Compare the cannon against the led firing column, not the alien's
     # already stale current column.
     tx, _ = min(led, key=lambda a: abs(a[0] - px) - 0.75 * a[1])
     if abs(tx - px) <= 1:
-        return None
-    return "Right" if tx > px else "Left"
+        return None, True
+    return ("Right" if tx > px else "Left"), False
 
 
 def _blocked_by_barrier(barriers, px, py):
@@ -165,13 +186,18 @@ def decide(obs, state):
     px, py = player
     state["ticks"] = state.get("ticks", 0) + 1
     move, dodging = _dodge(px, py, obs["bombs"])
+    aligned = False
     if not dodging:
-        move = _aim(
+        move, aligned = _aim(
             obs["aliens"], px, py, state, obs.get("level"), obs.get("score")
         )
     keys = []
     if move:
         keys.append(move)
-    if not obs["missiles"] and not _blocked_by_barrier(obs["barriers"], px, py):
+    if (
+        aligned
+        and not obs["missiles"]
+        and not _blocked_by_barrier(obs["barriers"], px, py)
+    ):
         keys.append("Space")
     return keys
