@@ -160,6 +160,8 @@ class RestartActiveMarketPaperWorkersTests(unittest.TestCase):
         self.assertIn("workflow_run.event == 'push'", text)
         self.assertIn("workflow_run.conclusion == 'success'", text)
         self.assertIn("workflow_run.head_branch == 'main'", text)
+        self.assertIn("workflow_run.actor.id == 158243242", text)
+        self.assertIn("github.triggering_actor == 'devin-ai-integration[bot]'", text)
         self.assertIn("group: market-paper-runtime-reload-${{ github.repository }}", text)
         self.assertIn("restart_active_market_paper_workers.sh", text)
         self.assertNotIn("systemctl --user enable", text)

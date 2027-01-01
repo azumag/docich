@@ -22,10 +22,14 @@ jobs:
       github.event.workflow_run.event == 'push' &&
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.head_branch == 'main' &&
-      github.event.workflow_run.actor.id == 9018513 &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      ((github.event.workflow_run.actor.id == 9018513 &&
+        github.actor_id == 9018513 &&
+        github.triggering_actor == 'azumag') ||
+       (github.event.workflow_run.actor.id == 158243242 &&
+        github.actor_id == 158243242 &&
+        github.triggering_actor == 'devin-ai-integration[bot]')) &&
       github.repository == 'azumag/docich' &&
-      github.actor_id == 9018513 &&
-      github.triggering_actor == 'azumag' &&
       github.ref == 'refs/heads/main' &&
       github.ref_protected == true
     environment: vm-operations
