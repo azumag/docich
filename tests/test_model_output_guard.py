@@ -74,6 +74,41 @@ class ModelOutputGuardTests(unittest.TestCase):
             "===SAFE_SCRIPT===\n放送する完成原稿です。\n===ISSUES===\nなし",
         )
 
+    def test_radio_envelope_drops_work_note_preamble(self) -> None:
+        source = """材料を確認します。
+ON_AIR_SCRIPT_START
+こんばんは。完成した放送原稿です。
+
+===SUMMARY===
+科学,宇宙
+"""
+        self.assertEqual(
+            extract_final_text(source),
+            "ON_AIR_SCRIPT_START\nこんばんは。完成した放送原稿です。\n\n===SUMMARY===\n科学,宇宙",
+        )
+
+    def test_radio_envelope_uses_last_marker_like_the_parser(self) -> None:
+        source = """ON_AIR_SCRIPT_START
+検索経過だけを書いた不完全な前置きです。
+ON_AIR_SCRIPT_START
+こちらが完成原稿です。
+===SUMMARY===
+本題,要約
+"""
+        self.assertEqual(
+            extract_final_text(source),
+            "ON_AIR_SCRIPT_START\nこちらが完成原稿です。\n===SUMMARY===\n本題,要約",
+        )
+
+    def test_radio_envelope_still_rejects_tool_protocol_inside_script(self) -> None:
+        source = """材料を確認します。
+ON_AIR_SCRIPT_START
+<tool_call>
+検索コマンド
+</tool_call>
+"""
+        self.assertEqual(extract_final_text(source), "")
+
     def test_malformed_tool_protocol_does_not_leak_trailing_text(self) -> None:
         source = "<tool_call>\n検索コマンド\n完成したように見える文です。"
         self.assertEqual(extract_final_text(source), "")

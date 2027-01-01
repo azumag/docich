@@ -88,6 +88,27 @@ WORK_NOTE_RE = re.compile(
 )
 SEPARATOR_RE = re.compile(r"(?m)^\s*---+\s*$")
 FINAL_CHANNEL_RE = re.compile(r"(?im)^\s*(?:final|assistant_response)\s*$")
+# `lib/radio_parser.py` が正式に認める on-air 境界。parser 側は最後の
+# 完全一致行を境界としてそれ以前の検索・思考・ツール進行を捨てるため、
+# guard も同じ境界を先に復元する。ここで復元しないと、最初の非空行が
+# 「検索します」等の work-note であるだけで `_safe_candidate` が envelope
+# 全体を空へ落とし、parser の救済ロジックまで到達しない。
+RADIO_SCRIPT_MARKERS = frozenset(
+    {"ON_AIR_SCRIPT_START", "===ON_AIR_SCRIPT===", "ON_AIR_SCRIPT==="}
+)
+
+
+def _extract_radio_envelope(value: str) -> str | None:
+    """正式な radio 境界の最後の出現以降を返す。無ければ None。"""
+    lines = value.replace("\r", "").splitlines()
+    positions = [
+        index for index, line in enumerate(lines) if line.strip() in RADIO_SCRIPT_MARKERS
+    ]
+    if not positions:
+        return None
+    # 最後の境界を使うのは parser と同じ契約である。前半に混入した誤った
+    # マーカーや検索 narration を個別に解釈せず、on-air 境界の定義へ寄せる。
+    return "\n".join(lines[positions[-1] :]).strip()
 
 
 def _strip_reasoning_blocks(value: str) -> str:
@@ -192,6 +213,16 @@ def extract_final_text(raw: str) -> str:
             )
             envelope = _trim_cli_noise(lines[index] + "\n" + envelope_rest)
             return "" if UNSAFE_PROTOCOL_RE.search(envelope) else envelope
+
+    # Radio has an even stronger boundary than a generic final container:
+    # the parser defines the last ON_AIR marker as the start of speakable
+    # output.  Restore that envelope before work-note rejection so legitimate
+    # search narration preceding it cannot erase the completed script.  The
+    # extracted envelope still passes through `_safe_candidate`, therefore
+    # tool-call/protocol leaks inside the script remain fatal.
+    radio_envelope = _extract_radio_envelope(text)
+    if radio_envelope is not None:
+        return _safe_candidate(radio_envelope)
 
     # Prefer explicit final-channel containers when the backend supplies them.
     explicit = list(EXPLICIT_FINAL_RE.finditer(text))
