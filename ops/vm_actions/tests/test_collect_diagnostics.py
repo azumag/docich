@@ -211,6 +211,40 @@ def test_soren_residual_history_inputs_use_recent_completed_archives_in_order(tm
     assert input_bytes == len("active\n") + 21 + 22
 
 
+def test_soren_residual_latest_symlink_is_not_an_input(tmp_path):
+    module = load_collector()
+    history = tmp_path / "game_history"
+    history.mkdir()
+    target = tmp_path / "target.jsonl"
+    target.write_text("active\n", encoding="utf-8")
+    (history / "latest.jsonl").symlink_to(target)
+
+    paths, archive_count, input_bytes = module._soren_residual_history_inputs(history)
+
+    assert paths == []
+    assert archive_count == 0
+    assert input_bytes == 0
+
+
+def test_soren_landing_residual_empty_inputs_never_use_analyzer_default(tmp_path):
+    module = load_collector()
+    history = tmp_path / "game_history"
+    history.mkdir()
+    (history / "latest.jsonl").write_text("{}\n", encoding="utf-8")
+    (tmp_path / "analyze_landing_residuals.py").write_text(
+        "import json\nprint(json.dumps({'overall': {'collider': {'n': 0}}, 'pairs': 99}))\n",
+        encoding="utf-8")
+
+    with (
+        mock.patch.object(module, "_soren_residual_history_inputs", return_value=([], 0, 0)),
+        mock.patch.object(module.subprocess, "run", side_effect=AssertionError("must not run")),
+    ):
+        output = module._collect_soren_landing_residuals(tmp_path, 1000)
+
+    assert output["status"] == "history_missing"
+    assert "history_input_files" not in output
+
+
 def test_soren_landing_residual_collector_passes_archive_corpus(tmp_path):
     module = load_collector()
     history = tmp_path / "game_history"
