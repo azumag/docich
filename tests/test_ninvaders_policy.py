@@ -104,6 +104,19 @@ def test_direction_tracking_accepts_the_fastest_tick_translation():
     assert P._formation_direction([[15, 2], [18, 2], [21, 2]], state, 1, 10) == -1
 
 
+def test_missing_score_does_not_reset_direction_to_default_right():
+    state = {}
+    P._formation_direction([[20, 2], [23, 2], [26, 2]], state, 1, 100)
+    assert P._formation_direction([[21, 2], [24, 2], [27, 2]], state, 1, 110) == 1
+    assert P._formation_direction([[20, 2], [23, 2], [26, 2]], state, 1, 120) == -1
+    assert P._formation_direction([[19, 2], [22, 2], [25, 2]], state, 1, None) == -1
+
+
+def test_parser_edge_noise_does_not_create_a_zero_distance_lead():
+    assert P._lead_x(10, 22, 22, 1, 55, 1, -1, 40) == 10
+    assert P._lead_x(10, 22, 22, 1, 55, 1, 10, 80) == 10
+
+
 def test_direction_tracking_continues_while_dodging():
     state = {}
     first = [[20, 2], [23, 2], [26, 2]]

@@ -71,12 +71,29 @@ def _formation_direction(aliens, state, level, score):
     reset discards the stale formation entirely.  The fastest upstream cadence
     can move five columns during one 0.1s policy tick, so the ±6 column window
     keeps that fastest translation plus a small capture-timing margin visible.
+    A temporarily missing score is not a new-match signal: resetting direction
+    on every such frame would repeatedly turn the cannon back to the default
+    rightward lead even though the formation itself is still being tracked.
     """
     current = sorted(x for x, _ in aliens)
     previous = state.get("alien_cols")
     direction = state.get("alien_direction", 1)
+    score_value = (
+        score if isinstance(score, int) and not isinstance(score, bool) else None
+    )
+    previous_score = state.get("score")
+    previous_score_value = (
+        previous_score
+        if isinstance(previous_score, int) and not isinstance(previous_score, bool)
+        else None
+    )
+    score_reset = (
+        score_value is not None
+        and previous_score_value is not None
+        and score_value < previous_score_value
+    )
     if (not current or not previous or state.get("level") != level
-            or not isinstance(score, int) or score < state.get("score", 0)):
+            or score_reset):
         direction = 1
     else:
         best_shift = 0
@@ -96,7 +113,8 @@ def _formation_direction(aliens, state, level, score):
     state["alien_cols"] = current
     state["alien_direction"] = direction
     state["level"] = level
-    state["score"] = score if isinstance(score, int) else 0
+    if score_value is not None:
+        state["score"] = score_value
     return direction
 
 
@@ -120,6 +138,12 @@ def _lead_x(x, y, py, direction, alien_count, level, min_x, max_x):
     flight_seconds = max(0.0, (py - y) / 25.0)
     period_seconds = (weite + 1) / 50.0
     distance = direction * flight_seconds / period_seconds
+    # Parser noise can place the visible survivor bounds just outside the two
+    # physical reflection columns.  Using those raw bounds would put the
+    # triangular wave's zero-distance start outside its interval and create a
+    # spurious lead even for a horizontally stationary formation.
+    min_x = max(1, min_x)
+    max_x = min(76, max_x)
     left = 1 - min_x
     right = 76 - max_x
     width = right - left
