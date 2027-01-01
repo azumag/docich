@@ -364,7 +364,8 @@ async function load(){
   document.getElementById('caveat').textContent=data.caveatFooter||'';
   updateSpeech(data.activeFrame);
   showUnavailable(false);render(data,page);
- }catch(_){showUnavailable(true);document.getElementById('frame-kind').textContent='内容を再確認中';}
+  return true;
+ }catch(_){showUnavailable(true);document.getElementById('frame-kind').textContent='内容を再確認中';return false;}
 }
 async function pollActive(){
  if(!data||polling)return;polling=true;
@@ -387,7 +388,14 @@ function schedule(){
  timer=setInterval(()=>{if(!data||activeOwned)return;page=(page+1)%data.frames.length;render(data,page);},__PAGE_SECONDS__*1000);
  setInterval(pollActive,1000);pollActive();
 }
-load().then(schedule);
+async function boot(){
+ // Frames are fixed for the life of one generated corner, so one verified
+ // load is enough.  Retry a transient startup loopback failure instead of
+ // losing the whole slot before the steady-state active-frame poller exists.
+ if(await load()){schedule();return;}
+ setTimeout(boot,2000);
+}
+boot();
 </script></html>'''.replace("__PAGE_SECONDS__", str(PAGE_SECONDS))
 
 
