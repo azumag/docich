@@ -33,6 +33,45 @@ class TestFindWindow(TestCase):
             self.assertIsNone(XKit(":99").find_window("docich-present", timeout=0.25))
 
 
+class TestPlaceUndecorated(TestCase):
+    def _window(self, *, obeys=True):
+        state = {"frame": (5, 5, 28, 5), "rect": [5, 90, 960, 540], "calls": []}
+
+        def run(cmd, **_kwargs):
+            out = ""
+            state["calls"].append(cmd)
+            if cmd[0] == "xprop":
+                out = "_NET_FRAME_EXTENTS(CARDINAL) = " + ", ".join(map(str, state["frame"]))
+            elif cmd[1] == "getwindowgeometry":
+                out = "WINDOW=77\nX={}\nY={}\nWIDTH={}\nHEIGHT={}\nSCREEN=0\n".format(*state["rect"])
+            elif cmd[1] == "windowmove":
+                state["rect"][:2] = map(int, cmd[3:])
+            elif cmd[1] == "windowsize":
+                state["rect"][2:] = map(int, cmd[3:])
+            elif cmd[1] == "-c" and obeys:
+                state["frame"] = (0, 0, 0, 0)
+                state["rect"][1] = 62
+            return SimpleNamespace(returncode=0, stdout=out)
+
+        return state, mock.patch("docich.xkit.procs.run_cancellable", side_effect=run)
+
+    def test_removes_frame_then_restores_exact_rectangle(self):
+        state, patch = self._window()
+        with patch:
+            self.assertTrue(XKit(":99").place_undecorated("77", 0, 90, 960, 540))
+        self.assertEqual(state["frame"], (0, 0, 0, 0))
+        self.assertEqual(state["rect"], [0, 90, 960, 540])
+        self.assertFalse(any("--sync" in call for call in state["calls"]))
+
+    def test_reports_failure_when_the_frame_stays(self):
+        state, patch = self._window(obeys=False)
+        with patch:
+            self.assertFalse(
+                XKit(":99").place_undecorated("77", 0, 90, 960, 540, timeout=0.3)
+            )
+        self.assertFalse(any("windowmove" in call for call in state["calls"]))
+
+
 class TestDisplayReady(TestCase):
     def test_display_probe_is_bounded(self):
         result = SimpleNamespace(returncode=0, stdout="", stderr="")

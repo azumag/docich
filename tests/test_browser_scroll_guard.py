@@ -1,10 +1,16 @@
 """Static contract for the loopback DevTools browser scroll guard."""
 
+import base64
 import glob
+import hashlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
+import threading
+import time
 
 import pytest
 
@@ -56,3 +62,126 @@ def test_scroll_reset_follows_prevent_game_key_scroll_opt_in():
     text = SCRIPT.read_text()
     assert '  if (PREVENT_GAME_KEY_SCROLL) {\n    window.addEventListener("load", () => window.scrollTo(0, 0), { once: true });' in text
     assert text.count('window.addEventListener("load", () => window.scrollTo(0, 0), { once: true });') == 1
+
+
+class _FakeDevTools:
+    """Minimal loopback DevTools: /json plus one Runtime.evaluate per socket."""
+
+    def __init__(self, answers, delay_s=0.0):
+        self.answers = list(answers)
+        self.delay_s = delay_s
+        self.expressions = []
+        outer = self
+
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, *_args):
+                pass
+
+            def do_GET(self):
+                if self.path == "/json":
+                    port = self.server.server_address[1]
+                    body = json.dumps([{
+                        "type": "page", "url": "https://game.invalid/main.html",
+                        "webSocketDebuggerUrl": f"ws://127.0.0.1:{port}/page",
+                    }]).encode()
+                    self.send_response(200)
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
+                key = self.headers["Sec-WebSocket-Key"]
+                accept = base64.b64encode(hashlib.sha1(
+                    (key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()
+                ).digest()).decode()
+                self.send_response(101)
+                self.send_header("Upgrade", "websocket")
+                self.send_header("Connection", "Upgrade")
+                self.send_header("Sec-WebSocket-Accept", accept)
+                self.end_headers()
+                self.close_connection = True
+                outer.expressions.append(json.loads(self._read_frame())["params"]["expression"])
+                answer = outer.answers.pop(0) if len(outer.answers) > 1 else outer.answers[0]
+                time.sleep(outer.delay_s)
+                reply = json.dumps({"id": 1, "result": {"result": {"value": answer}}}).encode()
+                self.wfile.write(bytes([0x81, len(reply)]) + reply)
+                self.wfile.flush()
+                self.rfile.read(1)  # keep the socket until the client closes it
+
+            def _read_frame(self):
+                size = self.rfile.read(2)[1] & 0x7F
+                if size == 126:
+                    size = int.from_bytes(self.rfile.read(2), "big")
+                elif size == 127:
+                    size = int.from_bytes(self.rfile.read(8), "big")
+                mask = self.rfile.read(4)
+                data = self.rfile.read(size)
+                return bytes(b ^ mask[i % 4] for i, b in enumerate(data))
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server.daemon_threads = True
+        self.server.block_on_close = False
+        self.port = self.server.server_address[1]
+
+    def __enter__(self):
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        return self
+
+    def __exit__(self, *_exc):
+        self.server.shutdown()
+        self.server.server_close()
+
+    def install(self, node, budget_ms):
+        return subprocess.run(
+            [node, str(SCRIPT), str(self.port), "https://game.invalid/main.html",
+             "1", "1", "640", "420", str(budget_ms)],
+            capture_output=True, text=True, timeout=30,
+        ).returncode
+
+
+def _require_node():
+    node = _node()
+    if node is None:
+        pytest.skip("node runtime unavailable")
+    return node
+
+
+def test_install_retries_until_the_page_confirms_the_hook():
+    with _FakeDevTools([False, False, True]) as devtools:
+        assert devtools.install(_require_node(), 20000) == 0
+        assert len(devtools.expressions) == 3
+
+
+def test_install_survives_an_answer_slower_than_the_old_slice():
+    # The page main thread was still busy when the 0.4s slice expired on air.
+    with _FakeDevTools([True], delay_s=1.0) as devtools:
+        assert devtools.install(_require_node(), 20000) == 0
+
+
+def test_install_fails_within_its_budget_when_never_confirmed():
+    with _FakeDevTools([False]) as devtools:
+        assert devtools.install(_require_node(), 1000) == 1
+
+
+@pytest.mark.parametrize("href", ["about:blank", "https://game.invalid/main.html"])
+def test_hook_is_not_confirmed_without_target_document_and_canvas(href):
+    node = _require_node()
+    with _FakeDevTools([True]) as devtools:
+        assert devtools.install(node, 20000) == 0
+        expression = devtools.expressions[0]
+    stub = """
+    globalThis.location = { href: HREF };
+    globalThis.HTMLCanvasElement = class {};
+    globalThis.history = {};
+    globalThis.window = { addEventListener() {}, scrollTo() {}, setTimeout() {} };
+    globalThis.document = {
+      getElementById: () => null, createElement: () => ({}),
+      documentElement: { appendChild() {} },
+    };
+    """.replace("HREF", json.dumps(href))
+    result = subprocess.run(
+        [node, "-e", stub + "console.log((0, eval)(" + json.dumps(expression) + "))"],
+        capture_output=True, text=True, timeout=15,
+    )
+    assert result.stdout.strip() == "false", result.stderr

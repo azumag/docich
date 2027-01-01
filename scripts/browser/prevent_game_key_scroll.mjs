@@ -5,7 +5,7 @@
 // this boundary.  The helper is intentionally small because browser-game
 // control itself remains on the normal X11 input path.
 
-const [portText, expectedUrl, fitGameCanvasText, preventGameKeyScrollText, canvasBackingWidthText, canvasBackingHeightText] = process.argv.slice(2);
+const [portText, expectedUrl, fitGameCanvasText, preventGameKeyScrollText, canvasBackingWidthText, canvasBackingHeightText, budgetMsText] = process.argv.slice(2);
 // The first two arguments identify the page; the feature flags and optional
 // backing override are independent opt-ins.  Treat omitted optional values as
 // disabled/zero instead of Number(undefined) -> NaN, so older callers fail or
@@ -14,14 +14,23 @@ const fitGameCanvas = fitGameCanvasText === "1";
 const preventGameKeyScroll = preventGameKeyScrollText === "1";
 const canvasBackingWidth = Number(canvasBackingWidthText ?? "0");
 const canvasBackingHeight = Number(canvasBackingHeightText ?? "0");
+// The page may still be navigating or compiling wasm, so attempts repeat until
+// this total budget ends.  Each attempt is bounded separately.
+const budgetMs = Number(budgetMsText ?? "2500");
+const ATTEMPT_TIMEOUT_MS = 3000;
+const RETRY_DELAY_MS = 200;
 const port = Number(portText);
 if (!Number.isInteger(port) || port < 1 || port > 65535 || !expectedUrl
   || !Number.isInteger(canvasBackingWidth) || canvasBackingWidth < 0
-  || !Number.isInteger(canvasBackingHeight) || canvasBackingHeight < 0) {
+  || !Number.isInteger(canvasBackingHeight) || canvasBackingHeight < 0
+  || !Number.isInteger(budgetMs) || budgetMs < 1 || budgetMs > 60000) {
   process.exit(2);
 }
 
 const expression = `(() => {
+  // DevTools can list the target URL before that document is committed.  A
+  // hook placed in the outgoing document would vanish, so report a retry.
+  if (!location.href.includes(${JSON.stringify(expectedUrl)})) return false;
   const FIT_GAME_CANVAS = ${fitGameCanvas ? "true" : "false"};
   const PREVENT_GAME_KEY_SCROLL = ${preventGameKeyScroll ? "true" : "false"};
   const CANVAS_BACKING_WIDTH = ${canvasBackingWidth};
@@ -120,18 +129,21 @@ const expression = `(() => {
       window.__docichGameCanvasFit = true;
     }
     fitCanvas();
+    const fitted = document.getElementById("canvas");
+    return fitted instanceof HTMLCanvasElement
+      && fitted.style.width !== "" && fitted.style.height !== ""
+      && (CANVAS_BACKING_WIDTH === 0 || fitted.width === CANVAS_BACKING_WIDTH)
+      && (CANVAS_BACKING_HEIGHT === 0 || fitted.height === CANVAS_BACKING_HEIGHT);
   }
   return true;
 })()`;
 
-function fail() {
-  process.exit(1);
-}
-
 function evaluateExpression(wsUrl) {
   return new Promise((resolve) => {
     const ws = new WebSocket(wsUrl);
+    const timer = setTimeout(() => finish(false), ATTEMPT_TIMEOUT_MS);
     const finish = (value) => {
+      clearTimeout(timer);
       try { ws.close(); } catch {}
       resolve(value);
     };
@@ -157,23 +169,28 @@ function evaluateExpression(wsUrl) {
   });
 }
 
-const timeout = setTimeout(fail, 2500);
-try {
-  const response = await fetch(`http://127.0.0.1:${port}/json`);
-  if (!response.ok) fail();
-  const pages = await response.json();
-  const page = Array.isArray(pages)
-    ? pages.find((entry) => entry && entry.type === "page" && String(entry.url || "").includes(expectedUrl))
-    : undefined;
-  if (!page || typeof page.webSocketDebuggerUrl !== "string") fail();
-
-  // This deliberately applies only to the already open document.  A full
-  // renderer reload is outside the normal corner contract; the upstream page
-  // fix remains the durable reload guard.
-  const ok = await evaluateExpression(page.webSocketDebuggerUrl);
-  clearTimeout(timeout);
-  process.exit(ok ? 0 : 1);
-} catch {
-  clearTimeout(timeout);
-  fail();
+async function attempt() {
+  try {
+    const response = await fetch(`http://127.0.0.1:${port}/json`, {
+      signal: AbortSignal.timeout(ATTEMPT_TIMEOUT_MS),
+    });
+    if (!response.ok) return false;
+    const pages = await response.json();
+    const page = Array.isArray(pages)
+      ? pages.find((entry) => entry && entry.type === "page" && String(entry.url || "").includes(expectedUrl))
+      : undefined;
+    if (!page || typeof page.webSocketDebuggerUrl !== "string") return false;
+    // This deliberately applies only to the already open document.  A full
+    // renderer reload is outside the normal corner contract; the upstream page
+    // fix remains the durable reload guard.
+    return await evaluateExpression(page.webSocketDebuggerUrl);
+  } catch {
+    return false;
+  }
 }
+
+setTimeout(() => process.exit(1), budgetMs);
+while (!(await attempt())) {
+  await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS));
+}
+process.exit(0);

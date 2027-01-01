@@ -145,6 +145,61 @@ class XKit:
             check=True,
         )
 
+    def place_undecorated(
+        self, window_id: str, x: int, y: int, width: int, height: int,
+        *, timeout: float = 5.0, cancel=None,
+    ) -> bool:
+        """Drop the WM frame and place the client area on an exact rectangle.
+
+        Returns True only after reading back a frameless window at the
+        requested rectangle.  ``--sync`` is avoided on purpose: xdotool waits
+        for a change and would hang when the window is already in place.
+        """
+        # Shares the one typed-hint writer that Xfwm4 is known to accept.
+        from .presentation import MOTIF_HINTS_SCRIPT
+
+        deadline = time.monotonic() + timeout
+
+        def call(cmd: list[str]):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or (cancel is not None and cancel.is_set()):
+                return None
+            return procs.run_cancellable(
+                cmd, timeout=min(3.0, remaining), cancel=cancel, env_extra=self._env()
+            )
+
+        def frameless() -> bool:
+            result = call(["xprop", "-id", window_id, "_NET_FRAME_EXTENTS"])
+            if result is None or result.returncode != 0:
+                return False
+            extents = re.search(r"=\s*(\d+),\s*(\d+),\s*(\d+),\s*(\d+)", result.stdout)
+            # No property at all means no window manager frame.
+            return extents is None or not any(int(value) for value in extents.groups())
+
+        def in_place() -> bool:
+            result = call(["xdotool", "getwindowgeometry", "--shell", window_id])
+            if result is None or result.returncode != 0:
+                return False
+            values = dict(re.findall(r"^(X|Y|WIDTH|HEIGHT)=(-?\d+)$", result.stdout, re.M))
+            return values == {
+                "X": str(x), "Y": str(y), "WIDTH": str(width), "HEIGHT": str(height),
+            }
+
+        while True:
+            if not frameless():
+                call([sys.executable, "-c", MOTIF_HINTS_SCRIPT, str(int(window_id, 0))])
+            elif in_place():
+                return True
+            else:
+                # Move only once the frame is gone: a still-decorated window
+                # would be shifted by its frame extents.
+                call(["xdotool", "windowmove", window_id, str(x), str(y)])
+                call(["xdotool", "windowsize", window_id, str(width), str(height)])
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or (cancel is not None and cancel.is_set()):
+                return False
+            time.sleep(min(0.1, remaining))
+
     def keydown(self, keys: list[str]) -> None:
         procs.run(["xdotool", "keydown", "--delay", "0", *keys], env_extra=self._env())
 

@@ -6,13 +6,15 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from docich.procs import OutputLimitExceeded, run_bounded_output, user_bus_env  # noqa: E402
+from docich.procs import OutputLimitExceeded, run_bounded_output, run_cancellable, user_bus_env  # noqa: E402
 
 
 class UserBusEnvTest(unittest.TestCase):
@@ -97,6 +99,40 @@ class BoundedOutputTest(unittest.TestCase):
                 max_output_bytes=1,
                 timeout=True,
             )
+
+
+class RunCancellableTest(unittest.TestCase):
+    def test_returns_code_and_stdout(self):
+        result = run_cancellable([sys.executable, "-c", "print('ok'); raise SystemExit(3)"], timeout=30)
+        self.assertEqual((result.returncode, result.stdout), (3, "ok\n"))
+
+    def _assert_stops_quickly(self, *, timeout, cancel=None):
+        spawned = []
+        real_popen = subprocess.Popen
+
+        def popen(*args, **kwargs):
+            spawned.append(real_popen(*args, **kwargs))
+            return spawned[-1]
+
+        started = time.monotonic()
+        with mock.patch("docich.procs.subprocess.Popen", side_effect=popen):
+            result = run_cancellable(
+                [sys.executable, "-c", "import time; time.sleep(60)"],
+                timeout=timeout, cancel=cancel,
+            )
+        self.assertIsNone(result)
+        self.assertLess(time.monotonic() - started, 10)
+        self.assertIsNotNone(spawned[0].returncode)  # killed and reaped
+
+    def test_timeout_kills_the_child(self):
+        self._assert_stops_quickly(timeout=0.2)
+
+    def test_cancel_kills_the_child_before_its_timeout(self):
+        cancel = threading.Event()
+        timer = threading.Timer(0.2, cancel.set)
+        timer.start()
+        self.addCleanup(timer.cancel)
+        self._assert_stops_quickly(timeout=50, cancel=cancel)
 
 
 if __name__ == "__main__":
