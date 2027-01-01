@@ -2652,6 +2652,151 @@ def _live_geography_theme(tmp_path, index, at):
     return theme, material
 
 
+@pytest.mark.parametrize(
+    ("corner_id", "theme_id"),
+    [
+        (ELECTRONICS_ID, "inverter-induction-motor"),
+        (WORLD_HISTORY_ID, "industrial-revolution-britain"),
+    ],
+)
+def test_added_static_corner_material_cache_is_written_then_used_after_rate_limit(
+        tmp_path, corner_id, theme_id):
+    material = _cacheable_material(
+        url=f"https://education.example/verified/{theme_id}",
+        excerpt=f"Verified educational excerpt for {theme_id}.",
+    )
+    live = produce_record(
+        corner_id, env=_env(), agents=AGENTS, generation=1,
+        theme_id=theme_id, root=ROOT,
+        collector=_collector(_bundle(items=[material])),
+        generator=_generator(output=_generation_payload(corner_id)),
+        wall_clock=lambda: 1000.0,
+        state_dir=tmp_path,
+    )
+    assert live.ok and live.material_cache == ""
+    assert (tmp_path / "new_corner_material_cache.json").is_file()
+
+    fallback = produce_record(
+        corner_id, env=_env(), agents=AGENTS, generation=1,
+        theme_id=theme_id, root=ROOT,
+        collector=_collector(_rate_limited_bundle()),
+        generator=_generator(output=_generation_payload(corner_id)),
+        wall_clock=lambda: 1001.0,
+        state_dir=tmp_path,
+    )
+    assert fallback.ok
+    assert fallback.material_cache == "hit"
+    assert fallback.material_cache_reason == "search_rate_limited"
+    assert fallback.material_cache_fallback_count == 1
+    assert fallback.record["verifiedWebMaterial"]["items"][0]["excerpt"] == material.excerpt
+
+
+@pytest.mark.parametrize(
+    ("corner_id", "theme_id"),
+    [
+        (ELECTRONICS_ID, "inverter-induction-motor"),
+        (WORLD_HISTORY_ID, "industrial-revolution-britain"),
+    ],
+)
+def test_added_static_material_cache_keeps_existing_bounds(tmp_path, corner_id, theme_id):
+    material = _cacheable_material(
+        url=f"https://education.example/verified/{theme_id}",
+        excerpt=f"Verified educational excerpt for {theme_id}.",
+    )
+
+    def live(state_dir, at=1000.0):
+        result = produce_record(
+            corner_id, env=_env(), agents=AGENTS, generation=1,
+            theme_id=theme_id, root=ROOT,
+            collector=_collector(_bundle(items=[material])),
+            generator=_generator(output=_generation_payload(corner_id)),
+            wall_clock=lambda: at,
+            state_dir=state_dir,
+        )
+        assert result.ok
+
+    count_dir = tmp_path / "count"
+    count_dir.mkdir()
+    live(count_dir)
+    bounded = []
+    for step in (1, 2, 3):
+        bounded.append(produce_record(
+            corner_id, env=_env(), agents=AGENTS, generation=1,
+            theme_id=theme_id, root=ROOT,
+            collector=_collector(_rate_limited_bundle()),
+            generator=_generator(output=_generation_payload(corner_id)),
+            wall_clock=lambda: 1000.0 + step,
+            state_dir=count_dir,
+        ))
+    assert [result.ok for result in bounded] == [True, True, False]
+    assert [result.material_cache_fallback_count for result in bounded[:2]] == [1, 2]
+    assert bounded[2].reason == "search_rate_limited"
+
+    expiry_dir = tmp_path / "expiry"
+    expiry_dir.mkdir()
+    live(expiry_dir)
+    expired = produce_record(
+        corner_id, env=_env(), agents=AGENTS, generation=1,
+        theme_id=theme_id, root=ROOT,
+        collector=_collector(_rate_limited_bundle()),
+        generator=_generator(output=_generation_payload(corner_id)),
+        wall_clock=lambda: 1000.0 + 24 * 60 * 60,
+        state_dir=expiry_dir,
+    )
+    assert expired.status == "material_unavailable"
+    assert expired.material_cache == ""
+
+    mismatch_dir = tmp_path / "mismatch"
+    mismatch_dir.mkdir()
+    live(mismatch_dir)
+    other_theme = next(
+        row["id"] for row in list_theme_candidates(corner_id, root=ROOT)
+        if row["id"] != theme_id
+    )
+    mismatch = produce_record(
+        corner_id, env=_env(), agents=AGENTS, generation=2,
+        theme_id=other_theme, root=ROOT,
+        collector=_collector(_rate_limited_bundle()),
+        generator=_generator(output=_generation_payload(corner_id)),
+        wall_clock=lambda: 1001.0,
+        state_dir=mismatch_dir,
+    )
+    assert mismatch.status == "material_unavailable"
+    assert mismatch.material_cache == ""
+
+
+@pytest.mark.parametrize(
+    ("corner_id", "theme_id"),
+    [
+        (ELECTRONICS_ID, "inverter-induction-motor"),
+        (WORLD_HISTORY_ID, "industrial-revolution-britain"),
+    ],
+)
+def test_added_static_material_cache_is_not_used_for_material_fetch_failure(
+        tmp_path, corner_id, theme_id):
+    live = produce_record(
+        corner_id, env=_env(), agents=AGENTS, generation=1,
+        theme_id=theme_id, root=ROOT,
+        collector=_collector(_bundle(items=[_cacheable_material()])),
+        generator=_generator(output=_generation_payload(corner_id)),
+        wall_clock=lambda: 1000.0,
+        state_dir=tmp_path,
+    )
+    assert live.ok
+    fetch_failure = VerifiedWebBundle("unavailable", (), ("synthetic query",), "material_fetch_failure")
+    result = produce_record(
+        corner_id, env=_env(), agents=AGENTS, generation=1,
+        theme_id=theme_id, root=ROOT,
+        collector=_collector(fetch_failure),
+        generator=_generator(output=_generation_payload(corner_id)),
+        wall_clock=lambda: 1001.0,
+        state_dir=tmp_path,
+    )
+    assert result.status == "material_unavailable"
+    assert result.reason == "material_fetch_failure"
+    assert result.material_cache == ""
+
+
 def test_geography_cache_fallback_reuses_one_integrated_package(tmp_path):
     themes = []
     materials = []
