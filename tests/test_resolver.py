@@ -449,7 +449,7 @@ class GnurobotsResolverTest(unittest.TestCase):
             live.write_text("(old)\n", encoding="utf-8")
             g = SimpleNamespace(state_dir=Path(td) / "state")
             with mock.patch.object(improve, "GNUROBOTS_RESOLVER", str(live)), \
-                 mock.patch.object(improve, "evaluate_gnurobots", return_value={"mean_score": 0, "matches": []}) as evaluate:
+                 mock.patch.object(improve, "evaluate_gnurobots", return_value={"mean_score": 0, "matches": [], "played": 1}) as evaluate:
                 improve.improve_once(g, "gnurobots", matches=1, candidates=0, seed=1)
         self.assertEqual(evaluate.call_args.kwargs.get("script_text"), "(old)\n")
 
@@ -470,9 +470,35 @@ class GnurobotsResolverTest(unittest.TestCase):
             with mock.patch.object(improve, "GNUROBOTS_RESOLVER", str(live)), \
                  mock.patch.object(improve.gnurobots_resolver, "render", side_effect=fake_render), \
                  mock.patch.object(improve, "perturb", side_effect=candidates), \
-                 mock.patch.object(improve, "evaluate_gnurobots", return_value={"mean_score": 0, "matches": []}) as evaluate:
+                 mock.patch.object(improve, "evaluate_gnurobots", return_value={"mean_score": 0, "matches": [], "played": 1}) as evaluate:
                 improve.improve_once(g, "gnurobots", matches=1, candidates=2, seed=1)
         self.assertEqual(evaluate.call_count, 2)
+
+    def test_improve_once_does_not_cache_zero_played_gnurobots_evaluations(self):
+        from docich.resolver import improve
+
+        def fake_render(strategy, *, map_text=None):
+            return "(stop)\n"
+
+        evaluations = [
+            {"mean_score": 0, "matches": [], "played": 1},
+            {"mean_score": 0, "matches": [], "played": 0},
+            {"mean_score": 0, "matches": [], "played": 1},
+        ]
+        with tempfile.TemporaryDirectory() as td:
+            live = Path(td) / "live.scm"
+            live.write_text("(old)\n", encoding="utf-8")
+            g = SimpleNamespace(state_dir=Path(td) / "state")
+            candidates = [
+                dict(improve.gnurobots_resolver.DEFAULT_STRATEGY, food_urgency=401.0),
+                dict(improve.gnurobots_resolver.DEFAULT_STRATEGY, food_urgency=402.0),
+            ]
+            with mock.patch.object(improve, "GNUROBOTS_RESOLVER", str(live)), \
+                 mock.patch.object(improve.gnurobots_resolver, "render", side_effect=fake_render), \
+                 mock.patch.object(improve, "perturb", side_effect=candidates), \
+                 mock.patch.object(improve, "evaluate_gnurobots", side_effect=evaluations) as evaluate:
+                improve.improve_once(g, "gnurobots", matches=1, candidates=2, seed=1)
+        self.assertEqual(evaluate.call_count, 3)
 
     def test_read_strategy_for_game_uses_game_defaults(self):
         import tempfile
