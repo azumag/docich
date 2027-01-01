@@ -202,6 +202,24 @@ GOLD_OUTLINE_SHARE = 50    # percent of gold pixels touching the outline colour
 GOLD_BASE_BELOW = 14       # selecting cell's top above the gold's bottom edge, px
 
 
+# The tall blue crystals of chapter 12's field share the enemy roof's blue. Two
+# lighter blues cover their facets (72 and 52 px of a whole 14x27 crystal) and
+# none of the 49 enemy roofs in the saved screens has a pixel of either.
+CRYSTAL_FACETS = ((98, 133, 238), (148, 198, 255))
+CRYSTAL_TOLERANCE = 8
+CRYSTAL_FACET_MIN = 12
+
+
+def _is_crystal(frame, x0, y0, x1, y1):
+    counts = [0, 0]
+    for y in range(y0, y1 + 1):
+        for x in range(x0, x1 + 1):
+            pixel = frame.pixel(x, y)
+            for i, facet in enumerate(CRYSTAL_FACETS):
+                counts[i] += _slate_near(pixel, facet, CRYSTAL_TOLERANCE)
+    return min(counts) >= CRYSTAL_FACET_MIN
+
+
 def _roof_kind(r, g, b):
     if r <= 50 and 80 <= g <= 120 and 120 <= b <= 160:
         return 'enemy'
@@ -268,6 +286,8 @@ def _colour_roofs(frame: Frame, exclude=None) -> list[dict]:
         if slate_roof:
             slate.append((x0, y0, x1, y1))
             continue
+        if kind == 'enemy' and _is_crystal(frame, x0, y0, x1, y1):
+            continue                # a field ornament, not a castle
         clipped = x0 <= 1 or y0 <= 1 or x1 >= frame.width - 2 or y1 >= frame.height - 2
         out.append({'kind': kind, 'box': (x0, y0, x1, y1), 'clipped': clipped,
                     # Cursor top-left that selects this castle.
