@@ -14007,6 +14007,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2559-speedrun-hero-not-held-by-refusal",
             "hanjuku-chart-v2560-speedrun-fallen-defender-march",
             "hanjuku-chart-v2561-speedrun-own-battles-not-counted",
+            "hanjuku-chart-v2562-speedrun-companion-wait-army-out",
             "hanjuku-chart-v2476-speedrun-align-keeps-visual-proof",
             "hanjuku-chart-v2477-speedrun-critical-tier-unify",
             "hanjuku-chart-v2478-speedrun-egg-empty-visibility",

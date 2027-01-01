@@ -896,6 +896,19 @@ BOSS_COMPANION_SOURCE_PAUSE_LIMIT = 400  # at most this much of a wait is spent 
 BOSS_COMPANION_SOURCE_WAIT_TICKS = 200   # ~5 min: then continue to the bounded deploy flow
 
 
+def _army_out_at_moving_boss(mem) -> bool:
+    """Chapter 9: generals are still on the way to the boss that walks the island.
+
+    They take about fifty minutes to meet him, so nobody is left to come to the
+    last castle. Each march ends by its own limit, which bounds this too.
+    """
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    return bool(rta_chart.active(mem) and chart.corridor(mem.get('chapter') or 0) and any(
+        isinstance(row, dict) and row.get('status') == 'en_route'
+        and chart.is_boss_castle(row.get('target') or row.get('planned_target'))
+        for row in _sorties(mem).values()))
+
+
 def _boss_companion_source_wait_expired(mem, order):
     """Bound the planner's wait for an eligible boss companion at the source.
 
@@ -909,6 +922,12 @@ def _boss_companion_source_wait_expired(mem, order):
     if expired.get(step) is True:
         return True
     wait = mem.setdefault('boss_companion_source_wait', {})
+    if _army_out_at_moving_boss(mem):
+        # g2025 2027-01-01 09:00:48: the bound ran out in the boss battle with
+        # everybody out, only to open an empty イデ！. The wait starts after them.
+        wait.pop(step, None)
+        (mem.get('boss_companion_source_pause') or {}).pop(step, None)
+        return False
     started = wait.get(step)
     now = int(mem.get('tick') or 0)
     if type(started) is not int:
