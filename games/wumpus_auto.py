@@ -280,20 +280,32 @@ class Player:
         else:
             self.not_wumpus.update(neighbors)
 
-    def _best_arrow_path(self, targets: set[int]) -> tuple[int, list[int]]:
+    def _best_arrow_path(
+        self, targets: set[int], avoid: set[int] | None = None
+    ) -> tuple[int, list[int]]:
         """Simple valid arrow path covering as many target rooms as possible.
 
         Paths avoid the player's room and repeated rooms.  That keeps the
         deterministic arrow from hitting the player and also satisfies the
-        game's rejection of immediately crooked A-B-A trajectories.
+        game's rejection of immediately crooked A-B-A trajectories.  ``avoid``
+        is only a tie-breaker: a missed arrow proves that its pre-move target
+        was outside the previous deterministic path, so among equally broad
+        candidates the next probe should prefer the rooms not already covered.
+        The woken Wumpus can move back into an avoided room, therefore these
+        rooms remain valid targets rather than hard exclusions.
         """
+        avoid = avoid or set()
+        best_key: tuple[int, int, int] | None = None
         best_cover = 0
         best_path: list[int] = []
 
         def visit(room: int, path: list[int], seen: set[int]) -> None:
-            nonlocal best_cover, best_path
+            nonlocal best_key, best_cover, best_path
             cover = len(set(path) & targets)
-            if cover > best_cover or (cover == best_cover and len(path) < len(best_path)):
+            overlap = len(set(path) & avoid)
+            key = (cover, -overlap, -len(path))
+            if best_key is None or key > best_key:
+                best_key = key
                 best_cover = cover
                 best_path = list(path)
             if len(path) >= 5:
@@ -389,7 +401,9 @@ class Player:
         adjacent_wumpus = bool(set(CAVE[self.room]) & wumpus_candidates)
         if (self.arrows > 0 and self.shots < SPECULATIVE_PROBE_LIMIT and frontier
                 and best_pressure > 0.0 and not adjacent_wumpus):
-            cover, path = self._best_arrow_path(wumpus_candidates)
+            cover, path = self._best_arrow_path(
+                wumpus_candidates, avoid=set(self.last_shot_path)
+            )
             # A safe retreat does not help when every unvisited frontier room
             # carries at least this much hazard pressure: it only delays the
             # same gamble.  The summed marginals are a bounded pressure
