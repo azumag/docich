@@ -103,7 +103,7 @@ function render(data){
  }
  document.getElementById('turn').textContent=data.turn==='black'?'視聴者(黒)':data.turn==='white'?'AI(白)':'-';
  document.getElementById('moves').textContent=data.movesPlayed!=null?String(data.movesPlayed):'-';
- document.getElementById('yourturn').textContent=data.yourTurn===true?'手番です':data.yourTurn===false?':AIの手番':'-';
+ document.getElementById('yourturn').textContent=data.yourTurn===true?'手番です':data.yourTurn===false?'AIの手番':'-';
  document.getElementById('scoreline').textContent=data.scores?('黒 '+data.scores.black+' − '+data.scores.white+' 白'):'';
  const result=document.getElementById('result');
  if(data.outcome){result.classList.add('on');document.getElementById('outcome').textContent={viewer_win:'視聴者の勝ち',ai_win:'AI(docich brain)の勝ち',draw:'引き分け',aborted:'中断',timeout:'タイムアウト'}[data.outcome]||data.outcome;

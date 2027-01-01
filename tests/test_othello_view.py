@@ -42,6 +42,11 @@ def test_japanese_page_declares_notranslate_markers():
     assert japanese_page_markers_missing(ov.HTML) == []
 
 
+def test_ai_turn_label_has_no_stray_leading_colon():
+    assert "data.yourTurn===false?'AIの手番'" in ov.HTML
+    assert "data.yourTurn===false?':AIの手番'" not in ov.HTML
+
+
 def test_control_url_validation_is_fail_closed():
     assert ov.validate_control_url("http://127.0.0.1:8800/room/snapshot")
     assert ov.validate_control_url("https://othello.example.workers.dev/room/snapshot")
