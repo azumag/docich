@@ -46,6 +46,9 @@ def test_awkaster_config_and_vendored_source():
     assert "stuckFrames >= 30" in source
     assert "pathIdx = pathIdx - back + 1" in source
     assert "function retreat_progress" in source
+    assert "distSP(monsterIdx, nx, ny) < 0.51" in source
+    assert "avoidProbeX = nx" in source
+    assert "worldMap(avoidProbeX, ny) == 0" in source
     assert "function clearShotFrom" in source
     assert "distPP(posX, posY, tx, ty) >= 1.2" in source
     assert "progress -= 0.5" in source
@@ -60,6 +63,69 @@ def test_awkaster_config_and_vendored_source():
     assert "AWKASTER_SEED" in source
     assert "AWKASTER_SCORELOG" in source
     assert (ROOT / "games" / "awkaster" / "LICENSE").is_file()
+
+
+@pytest.mark.skipif(shutil.which("gawk") is None, reason="gawk not installed")
+def test_retreat_progress_rejects_a_destination_inside_another_monster(tmp_path):
+    source = (ROOT / "games" / "awkaster" / "awkaster.awk").read_text(encoding="utf-8")
+    retreat = _awk_function(source, "retreat_progress")
+    script = tmp_path / "retreat_case.awk"
+    script.write_text(
+        "function worldMap(x, y) { return 0 }\n"
+        "function distPP(x1, y1, x2, y2) { return sqrt((x1 - x2) * (x1 - x2) + (y1 - y2) * (y1 - y2)) }\n"
+        "function distSP(i, x, y) { return distPP(sprite[i][\"posX\"], sprite[i][\"posY\"], x, y) }\n"
+        "function clearShotFrom(px, py, tx, ty) { return 1 }\n"
+        + retreat
+        + "\nBEGIN {\n"
+        + "  MOVF_KEY = \"w\"; MOVB_KEY = \"s\"; MOVL_KEY = \"a\"; MOVR_KEY = \"d\"\n"
+        + "  posX = 10; posY = 10; dirX = 1; dirY = 0; moveSpeed = 0.8\n"
+        + "  sprite[1][\"type\"] = \"monster\"; sprite[1][\"posX\"] = 9.2; sprite[1][\"posY\"] = 10\n"
+        + "  print retreat_progress(MOVB_KEY, 12, 10)\n"
+        + "  delete sprite[1]\n"
+        + "  print (retreat_progress(MOVB_KEY, 12, 10) > 0.7)\n"
+        + "}\n",
+        encoding="utf-8",
+    )
+    result = subprocess.run(
+        ["gawk", "-f", str(script)], capture_output=True, text=True, timeout=5,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip().splitlines() == ["-1", "1"]
+
+
+@pytest.mark.skipif(shutil.which("gawk") is None, reason="gawk not installed")
+def test_avoidance_does_not_clear_into_a_diagonal_wall(tmp_path):
+    source = (ROOT / "games" / "awkaster" / "awkaster.awk").read_text(encoding="utf-8")
+    functions = "".join(
+        _awk_function(source, name) + "\n"
+        for name in (
+            "distSP", "distPP", "inPosition", "clearShotFrom", "clearShot",
+            "quick_turn_left", "quick_turn_right", "retreat_progress", "autoplay_key",
+        )
+    )
+    script = tmp_path / "avoid_case.awk"
+    script.write_text(
+        "function worldMap(x, y) {\n"
+        "  if (x == 10.8 && y == 10) return 0\n"
+        "  if (x == 10.8 && y == 10.8) return 1\n"
+        "  return 0\n"
+        "}\n"
+        + functions
+        + "\nBEGIN {\n"
+        + "  MOVF_KEY = \"w\"; MOVB_KEY = \"s\"; MOVL_KEY = \"a\"; MOVR_KEY = \"d\"\n"
+        + "  ROTL_KEY = \"q\"; ROTR_KEY = \"e\"; UWIN_KEY = \"u\"; EXIT_KEY = \"x\"; FIRE_KEY = \" \"\n"
+        + "  moves = 1; frames = 0; reloadTimeLeft = 0\n"
+        + "  posX = 10; posY = 10; dirX = 0.8; dirY = 0.8; moveSpeed = 1; rotSpeed = 0.1\n"
+        + "  avoidTurn = 1; avoidClearFrames = 0\n"
+        + "  print autoplay_key(), avoidTurn, avoidClearFrames\n"
+        + "}\n",
+        encoding="utf-8",
+    )
+    result = subprocess.run(
+        ["gawk", "-f", str(script)], capture_output=True, text=True, timeout=5,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip().split() == ["Q", "1", "0"]
 
 
 @pytest.mark.skipif(shutil.which("gawk") is None, reason="gawk not installed")
