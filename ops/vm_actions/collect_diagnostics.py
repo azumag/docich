@@ -14269,6 +14269,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2579-speedrun-form-felled",
             "hanjuku-chart-v2580-speedrun-boiled-red-arena",
             "hanjuku-chart-v2581-speedrun-cards-back-to-back",
+            "hanjuku-chart-v2582-speedrun-boss-entry-opens",
             "hanjuku-chart-v2476-speedrun-align-keeps-visual-proof",
             "hanjuku-chart-v2477-speedrun-critical-tier-unify",
             "hanjuku-chart-v2478-speedrun-egg-empty-visibility",

@@ -288,6 +288,22 @@ def _note_boss_appeared(mem):
                 else 'ボス城の出現が章内ラッチまたは測定セルで確かなので、城を奪われてもボス攻撃を続ける')
 
 
+def note_boss_entered(mem):
+    """An army entered the boss castle, so the castle is on the map.
+
+    The ドクロ is read only on the whole map, and that is not opened while the
+    armies march. g2025 2026-12-31 chapter 5: four armies fought だいまおう from
+    73.9 min on, the ドクロ was read at 94.9, and until then ten castles kept
+    their only general at home: twenty minutes without a sortie, with the boss
+    at 768 HP. The game's own entry message is the stronger proof.
+    """
+    chapter = mem.get('chapter')
+    if chapter in BOSS_APPEARS and rules(chapter) and mem.get('rta_boss_open') != chapter:
+        mem['rta_boss_open'] = chapter
+        _record(mem, 'rta_boss_entered', observed_metric={'captured': len(mem.get('captured') or ())},
+                reason='ボス城への突入文を読んだので、ドクロを読めていなくてもボス城は出現済みとして攻撃を続ける')
+
+
 def note_shopped(mem):
     if rules(mem.get('chapter')):
         mem['rta_shopped'] = mem.get('chapter')
