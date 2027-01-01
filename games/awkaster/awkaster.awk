@@ -415,14 +415,35 @@ function inPosition(){
   return 0
 }
 
-function moveSprite(n, speed) {
+function moveSprite(n, speed,   newPosX, newPosY, moved) {
   newPosX = sprite[n]["posX"]+sprite[n]["dirX"]*speed
   newPosY = sprite[n]["posY"]+sprite[n]["dirY"]*speed
-  if(worldMap(newPosX,sprite[n]["posY"]) == 0)
+  moved = 0
+  if(worldMap(newPosX,sprite[n]["posY"]) == 0) {
     sprite[n]["posX"] = newPosX
-  if(worldMap(sprite[n]["posX"],newPosY) == 0)
+    moved = 1
+  }
+  if(worldMap(sprite[n]["posX"],newPosY) == 0) {
     sprite[n]["posY"] = newPosY
-  return (worldMap(newPosX,newPosY) == 0)
+    moved = 1
+  }
+  # The endpoint being open is not proof that this step moved.  A diagonal
+  # step into an inside corner can have both axis components blocked while
+  # the untouched endpoint happens to be open; the old return value then kept
+  # a permanently frozen bullet alive.  Movement succeeded only when at least
+  # one collision-resolved axis advanced.
+  return moved
+}
+
+function moveBullet(n) {
+  # Keep the upstream bullet speed at 1.2 tiles/frame, but apply it in two
+  # half steps.  A single 1.2-tile axis-separated step can jump into a corner
+  # configuration where both axes look blocked even though the centerline is
+  # in open space.  The smaller steps let the normal wall-slide rule carry
+  # the bullet through that corner without changing its per-frame speed.
+  if (!moveSprite(n, 0.6))
+    return 0
+  return moveSprite(n, 0.6)
 }
 
 function compareSprites(i1, v1, i2, v2){
@@ -496,7 +517,7 @@ function retreat_progress(key, tx, ty,   mx, my, nx, ny, px, py) {
   return distPP(px, py, tx, ty) - distPP(posX, posY, tx, ty)
 }
 
-function autoplay_key(   dx, dy, dist, cross, dot, nx, ny, i, angle, bestDist, bestAngle, bestCross, bestX, bestY, retreatKey, retreatIdx, retreatProgress, bestRetreatKey, bestRetreatProgress, curTileX, curTileY, back) {
+function autoplay_key(   dx, dy, dist, cross, dot, nx, ny, i, angle, bestDist, bestAngle, bestCross, bestX, bestY, retreatKey, retreatIdx, retreatProgress, bestRetreatKey, bestRetreatProgress, curTileX, curTileY, back, chaseX, chaseY, chaseProbeX, mobileThreat) {
   autoRot = rotSpeed
   if (moves == 0 && inPosition())
     return UWIN_KEY
@@ -524,7 +545,27 @@ function autoplay_key(   dx, dy, dist, cross, dot, nx, ny, i, angle, bestDist, b
       dx = sprite[i]["posX"] - posX
       dy = sprite[i]["posY"] - posY
       dist = sqrt(dx*dx + dy*dy)
-      if (dist < 3 && dist < bestDist && clearShot(sprite[i]["posX"], sprite[i]["posY"])) {
+      # A monster can be visible through an inside corner yet physically unable
+      # to chase out of that corner.  Its movement uses the same axis-separated
+      # collision rule as every sprite, so probe the exact half-tile chase step
+      # here.  Ignoring an unreachable monster beyond two tiles prevents the
+      # driver from spending the whole round firing at a permanent wall jam.
+      # Keep every monster inside two tiles dangerous: even a wedged body still
+      # hurts the player on contact and must affect defensive movement.
+      mobileThreat = 1
+      if (dist > 0) {
+        chaseX = (posX - sprite[i]["posX"]) / dist * 0.5
+        chaseY = (posY - sprite[i]["posY"]) / dist * 0.5
+        chaseProbeX = sprite[i]["posX"]
+        mobileThreat = 0
+        if (worldMap(sprite[i]["posX"] + chaseX, sprite[i]["posY"]) == 0) {
+          chaseProbeX += chaseX
+          mobileThreat = 1
+        }
+        if (worldMap(chaseProbeX, sprite[i]["posY"] + chaseY) == 0)
+          mobileThreat = 1
+      }
+      if (dist < 3 && (dist < 2 || mobileThreat) && dist < bestDist && clearShot(sprite[i]["posX"], sprite[i]["posY"])) {
         bestDist = dist
         dot = dirX*dx + dirY*dy
         cross = dirX*dy - dirY*dx
@@ -962,7 +1003,7 @@ function main()
           }
         }
         if(i in sprite)
-          if(!moveSprite(i, 1.2))
+          if(!moveBullet(i))
             delete sprite[i]
       }
     }
