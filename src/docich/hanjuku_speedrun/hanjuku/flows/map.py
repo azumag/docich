@@ -23,7 +23,7 @@ from docich.hanjuku_speedrun.hanjuku.strategy.bargains import forget_picked
 from docich.hanjuku_speedrun.hanjuku.state.recall_phases import RecallStage, recall_owner_state
 from docich.hanjuku_speedrun.hanjuku.flows.recall import MENU_HOLD_LIMIT, MOVE_MODE_STAGES, RECALL_LIMIT, _hold_after_picker, _recall_dispatch_step, _request_recall, is_awaiting_dispatch, RELAY_MENU_WAIT, _relay_target, _y_route_step, rebind_recall_goal_from_view, relay_from_picker, camp_recall_step
 from docich.hanjuku_speedrun.hanjuku.os_layer.commands import VISIBLE_LIST_BATCH_MAX, VISIBLE_LIST_RELEASE_MS, castle_list_batch, main_menu_choose, menu_to, pad, roster_list_batch
-from docich.hanjuku_speedrun.hanjuku.os_layer.navigation import ALIGN_RADIUS, Y_JUMP_LIMIT, Y_JUMP_OFFSET, Y_JUMP_TOL, _align_on_roof, _drop_stale_y_jump, _start_y_jump, _forget_failed_jump, _want_y_jump, _y_jump_step, _cell_pair, boss_probe_cell, forget_target_placement, nav_step, target_roof_walk_evidence, y_jump_landing_cell, y_jump_unreachable
+from docich.hanjuku_speedrun.hanjuku.os_layer.navigation import ALIGN_RADIUS, PRECISE_ALIGN_RADIUS, Y_JUMP_LIMIT, Y_JUMP_OFFSET, Y_JUMP_TOL, _align_on_roof, _drop_stale_y_jump, _start_y_jump, _forget_failed_jump, _want_y_jump, _y_jump_step, _cell_pair, boss_probe_cell, forget_target_placement, nav_step, target_roof_walk_evidence, y_jump_landing_cell, y_jump_unreachable
 from docich.hanjuku_speedrun.hanjuku.os_layer.readers import STATUS_NAMES, UNDER_CURSOR_PX, WORLD_MAP_OFFSET, _canonical_general, _cursor, _options, _roof_under_cursor, season_sites, world_cursor, world_flags, world_markers
 from docich.hanjuku_speedrun.hanjuku.os_layer.world import CAPTURE_READ_DELAY, NAME, _apply_season_sites, _apply_skull_boss, _apply_world_flags, _hero_castle, _note_attack_successor_capture, _owned, observed_cursor_cell, update_world
 from docich.hanjuku_speedrun.hanjuku.strategy import goals
@@ -4397,7 +4397,8 @@ def target_step(screen: Screen, mem, frame):
             aligned = 'on'                        # the tower has no own/enemy roof
         else:
             kinds = ('own',) if reinforce or order['target'] in _owned(mem) else ('enemy',)
-            aligned = _align_on_roof(screen, mem, frame, kinds, f"{order['step']}:target")
+            aligned = _align_on_roof(screen, mem, frame, kinds, f"{order['step']}:target",
+                                     PRECISE_ALIGN_RADIUS if _precise_y_landing(mem, order) else ALIGN_RADIUS)
         if aligned == 'on':
             mem.pop('near_goal', None)
             mem['cursor'], mem['uncertain'] = list(goal), False
