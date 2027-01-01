@@ -248,7 +248,8 @@ def _length_repaired_generated_text(value: object, *, maximum: int) -> str:
     if not isinstance(value, str):
         raise ValueError("invalid_output")
     text = " ".join(value.split())
-    if contains_http_url(text) or any(ord(ch) < 32 or ord(ch) == 127 for ch in text):
+    if (not text or contains_http_url(text)
+            or any(ord(ch) < 32 or ord(ch) == 127 for ch in text)):
         raise ValueError("invalid_output")
     if len(text) > maximum:
         window = text[:maximum]
@@ -264,8 +265,6 @@ def _generated_targets(value: object) -> list[str]:
     for item in value:
         if not isinstance(item, str):
             raise ValueError("invalid_output")
-        if not item.strip():
-            continue
         text = _length_repaired_generated_text(item, maximum=160)
         if text not in result:
             result.append(text)
