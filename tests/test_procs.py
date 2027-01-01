@@ -134,6 +134,42 @@ class RunCancellableTest(unittest.TestCase):
         self.addCleanup(timer.cancel)
         self._assert_stops_quickly(timeout=50, cancel=cancel)
 
+    def test_timeout_kills_the_whole_process_group(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pid_file = Path(tmp) / "child.pid"
+            script = (
+                "import subprocess,sys,time,pathlib;"
+                f"child=subprocess.Popen([sys.executable,'-c','import time;time.sleep(60)']);"
+                f"pathlib.Path({str(pid_file)!r}).write_text(str(child.pid));"
+                "time.sleep(60)"
+            )
+            result = run_cancellable(
+                [sys.executable, "-c", script], timeout=0.5,
+            )
+            self.assertIsNone(result)
+            child_pid = int(pid_file.read_text())
+
+            def child_state():
+                try:
+                    stat_text = Path(f"/proc/{child_pid}/stat").read_text()
+                except FileNotFoundError:
+                    return "missing"
+                return stat_text.rpartition(")")[2].split()[0]
+
+            for _ in range(40):
+                if child_state() in ("missing", "Z"):
+                    break
+                time.sleep(0.05)
+            self.assertIn(child_state(), ("missing", "Z"))
+
+    def test_invalid_utf8_output_is_replaced_not_raised(self):
+        result = run_cancellable(
+            [sys.executable, "-c", "import os; os.write(1, b'bad:\\xff\\n')"],
+            timeout=5,
+        )
+        self.assertEqual(result.returncode, 0)
+        self.assertIn("bad:", result.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

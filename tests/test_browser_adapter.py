@@ -217,11 +217,32 @@ class TestCommandBuild(BrowserAdapterTestBase):
             adapter._install_game_key_scroll_guard("https://example.invalid/game", 1.0)
         cmd = run.call_args.args[0]
         self.assertEqual(cmd[-5:], ["1", "0", "640", "420", "1000"])
+        self.assertLessEqual(run.call_args.kwargs["timeout"], 2.0)
         # The state file must follow the coordinator's exact runtime_dir,
         # because that is the runtime identity the fenced screenshot agent reads.
         hook_state = adapter.spec.runtime_dir / browser.BROWSER_HOOK_STATE_FILE
         self.assertTrue(hook_state.is_file())
         self.assertIn('"fit_game_canvas":true', hook_state.read_text(encoding="utf-8"))
+
+    def test_scroll_guard_exit_grace_stays_within_small_readiness_slice(self):
+        ctx = self._make_ctx(browser_raw={
+            "url": "https://example.invalid/game",
+            "fit_game_canvas": True,
+            "canvas_backing_size": [640, 420],
+        })
+        adapter = object.__new__(browser.BrowserCoordinatorAdapter)
+        adapter.game = ctx.game
+        adapter.spec = mock.Mock(
+            generation=3,
+            runtime_id="g3-abcdef",
+            runtime_dir=self.repo_root / "runtimes" / "g3-abcdef",
+        )
+        completed = mock.Mock(returncode=0)
+        with mock.patch.object(browser.procs, "which", return_value="/usr/bin/node"), \
+                mock.patch.object(browser.procs, "run_cancellable", return_value=completed) as run:
+            adapter._install_game_key_scroll_guard("https://example.invalid/game", 0.4)
+        self.assertEqual(run.call_args.args[0][-1], "400")
+        self.assertLessEqual(run.call_args.kwargs["timeout"], 0.8)
 
     def test_fit_game_canvas_helper_script_preserves_injected_expression(self):
         script = (

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import signal
 import subprocess
 import threading
 import time
@@ -181,7 +182,13 @@ def run_cancellable(
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
         text=True,
+        # Bounded adapter probes may be shelling out to helper programs whose
+        # output encoding we do not control.  Replacement is safer than a
+        # Unicode failure that bypasses cancellation cleanup.
+        errors="replace",
+        start_new_session=True,
     )
+    completed = False
     try:
         while True:
             if cancel is not None and cancel.is_set():
@@ -193,10 +200,25 @@ def run_cancellable(
                 stdout, _ = process.communicate(timeout=min(poll_s, remaining))
             except subprocess.TimeoutExpired:
                 continue
-            return subprocess.CompletedProcess(cmd, process.returncode, stdout, "")
+            result = subprocess.CompletedProcess(cmd, process.returncode, stdout, "")
+            completed = True
+            return result
     finally:
-        if process.poll() is None:
-            process.kill()
+        if not completed:
+            # Helpers are intentionally isolated in their own process group:
+            # a timed-out or cancelled hook must not leave a shell/node child
+            # behind merely because the immediate leader was killed or exited
+            # just before cleanup.  The group id remains valid while any group
+            # member survives, so this also covers that leader-exit race.
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            except PermissionError:
+                if process.poll() is None:
+                    process.kill()
+            if process.poll() is None:
+                process.kill()
             process.communicate()
 
 
