@@ -14202,6 +14202,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2575-speedrun-house-notice",
             "hanjuku-chart-v2576-speedrun-boss-loss-record",
             "hanjuku-chart-v2577-speedrun-crystal-not-roof",
+            "hanjuku-chart-v2578-speedrun-no-search-for-the-fallen",
             "hanjuku-chart-v2476-speedrun-align-keeps-visual-proof",
             "hanjuku-chart-v2477-speedrun-critical-tier-unify",
             "hanjuku-chart-v2478-speedrun-egg-empty-visibility",

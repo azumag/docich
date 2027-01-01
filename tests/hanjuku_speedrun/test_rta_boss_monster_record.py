@@ -7,6 +7,7 @@ from docich.hanjuku_speedrun import hanjuku_commentary as commentary
 from docich.hanjuku_speedrun.hanjuku.flows import battle
 from docich.hanjuku_speedrun.hanjuku.os_layer.phase import arena_struck_red, classify
 from docich.hanjuku_speedrun.hanjuku.orchestrator import decide
+from docich.hanjuku_speedrun.hanjuku.flows import map as map_flow
 from docich.hanjuku_speedrun.hanjuku.os_layer.pixels import read_png
 from docich.hanjuku_speedrun.hanjuku.os_layer.screen import parse
 from docich.hanjuku_speedrun.hanjuku.os_layer.screen import EggRow, Screen
@@ -231,6 +232,23 @@ def test_the_red_arena_of_the_last_castle_is_a_loss_as_well(closing):
     last = [r for r in mem['_records'] if r['decision'] == 'battle_result'][-1]
     assert (last['enemy'], last['outcome']) == ('クーモン', 'loss')
     assert mem['boss_no_start_stage'] == 'post_entry'
+    # He is off the list: nobody looks for his camp once the march is overdue.
+    sortie = _sorties(mem)['12-B1']
+    assert sortie['fell'] is True
+    sortie['status'] = 'overdue'
+    assert map_flow.general_jump_candidate(mem) is None
+
+
+def test_a_general_whose_boss_fight_ended_unread_is_still_looked_for():
+    mem = seeded()
+    mem['tick'] = 1234
+    mem['sorties'] = {'12-B1': {'general': 'ラクレット', 'target': 'ボス', 'status': 'arrived'}}
+    see(mem, 'クーモン', 1600, ally=('ラクレット', 27))
+    battle._close_boss_entry_seed(mem, mem['battle'], 'map', 'test')
+    sortie = _sorties(mem)['12-B1']
+    assert 'fell' not in sortie
+    sortie['status'] = 'overdue'
+    assert map_flow.general_jump_candidate(mem) == ('12-B1', 'ラクレット')
 
 
 def test_the_bot_hands_the_red_arena_to_the_boss_record(monkeypatch):
