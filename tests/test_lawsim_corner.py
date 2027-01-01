@@ -1071,3 +1071,10 @@ def test_lawsim_view_polls_progress_without_a_fixed_page_timer():
     # The city canvas animation remains independent and keeps running while the
     # frame pointer waits for narration completion.
     assert "setInterval(sceneTick,100)" in HTML
+
+
+def test_lawsim_view_keeps_verified_frame_during_transient_sync_failure():
+    assert "let syncError=false" in HTML
+    assert "const recovered=syncError;\n  syncError=false;" in HTML
+    assert "}else if(recovered){\n   render(data,page);" in HTML
+    assert "syncError=data!==null;\n  showUnavailable(!syncError);" in HTML

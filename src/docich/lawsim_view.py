@@ -560,7 +560,7 @@ function render(data,index){
  updateCity(data,index);
  showUnavailable(false);
 }
-let data=null;let page=0;let timer=null;
+let data=null;let page=0;let timer=null;let syncError=false;
 function progressIndex(payload){
  const progress=payload&&payload.progress;
  if(!progress||!data)return null;
@@ -583,16 +583,27 @@ async function poll(){
   goalTag.hidden=false;
   document.getElementById('caveat').textContent=data.caveatFooter;
   const next=progressIndex(payload);
+  const recovered=syncError;
+  syncError=false;
   if(!hadData){
    page=next===null?0:next;
    render(data,page);
   }else if(next!==null&&next!==page){
    page=next;
    render(data,page);
+  }else if(recovered){
+   render(data,page);
   }else{
    showUnavailable(false);
   }
- }catch(_){showUnavailable(true);document.getElementById('frame-kind').textContent='会議記録を再確認中';}
+ }catch(_){
+  // The frames themselves are fixed for the life of one session.  Keep a
+  // verified frame visible through one loopback failure; only the small kind
+  // label says that synchronization is being retried.
+  syncError=data!==null;
+  showUnavailable(!syncError);
+  document.getElementById('frame-kind').textContent='会議記録を再確認中';
+ }
 }
 setInterval(poll,1000);
 poll();
