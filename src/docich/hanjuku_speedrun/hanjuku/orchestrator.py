@@ -1804,11 +1804,13 @@ def month_stage_page(screen):
 
     Its header is dated but has no chapter number. The castle menu and its
     panels draw no header, and the field's own panels always draw the chapter.
+    The stage's red curtain is required as well: one unread chapter digit would
+    otherwise make a field panel look like the stage.
     """
     from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
     header = screen.header or {}
     return (rta_chart.enabled() and screen.kind == 'text' and screen.hand is None
-            and screen.battle is None and bool(screen.text)
+            and screen.battle is None and bool(screen.text) and bool(screen.red_curtain_scene)
             and header.get('month') is not None and header.get('chapter') is None)
 
 
@@ -2765,8 +2767,11 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
     # input (g1874 2026-12-26 13:36:06-13:36:13).
     # The month's stage ends it too: the clock turned on the same A, and its
     # dialogue waited out the whole grace (g2025 2027-01-01 09:32:01, 09:49:25).
+    month_opened = bool(mem.get('expect_menu')) and month_stage_page(screen)
+    if month_opened:
+        mem.pop('castle_verified',None)   # the awaited castle never opened
     if (kind in {'castle_menu','general_list'} or kind in map_flow.BATTLE_INTERRUPT_KINDS
-            or (mem.get('expect_menu') and month_stage_page(screen))):
+            or month_opened):
         mem.pop('expect_menu',None)
         mem.pop('expect_menu_reads',None)
         mem.pop('expect_menu_count_tick',None)
