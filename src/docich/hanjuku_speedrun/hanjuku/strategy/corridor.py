@@ -267,6 +267,7 @@ def _attackers_marching(mem, target) -> int:
     for step, sortie in _sorties(mem).items():
         if (not isinstance(sortie, dict) or type(sortie.get('tick')) is not int
                 or _sortie_move_purpose(mem, step, sortie) or sortie.get('status') not in MARCHING
+                or sortie.get('destination_unseen') is True
                 or not 0 <= now - sortie['tick'] < max(SORTIE_BUSY_TICKS, _arrival_limit(mem, sortie))):
             continue
         pair = _pair(step)

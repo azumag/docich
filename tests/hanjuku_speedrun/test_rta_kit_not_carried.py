@@ -51,3 +51,31 @@ def test_an_attack_or_a_spent_card_keeps_the_kit(change):
     mem = memory(**change)
     p.okunote_step(menu(), mem)
     assert 'battle_kit_not_carried' not in names(mem)
+
+
+def test_the_sorties_own_record_does_not_bring_the_kit_back():
+    """g2025 2027-01-01 15:14:16 ch12: the kit was planned again a second later."""
+    from docich.hanjuku_speedrun.hanjuku.flows.battle import _leftover_cards
+    step = 'A:1de39a5e:Mdc7137'
+    kit = ['イッテツーン', 'グリンボー', 'グリンボー']
+    launch = {'general': 'キール', 'cards': list(kit), 'source': 'アルマムーン', 'tick': 1}
+    mem = memory(ally='キール', enemy='シェーブル', start_ally_hp=65, ally_hp=65,
+                 start_enemy_hp=27, enemy_hp=27, step=step, planned_cards=list(kit))
+    mem['world'] = {'launched_orders': {step: dict(launch)},
+                    'sorties': {step: {'general': 'キール', 'status': 'arrived', 'tick': 1}}}
+    assert _leftover_cards(mem, mem['battle'])
+    p.okunote_step(menu(), mem)
+    assert mem['battle']['cards_empty_observed'] is True
+    assert _leftover_cards(mem, mem['battle']) == []
+
+
+def test_an_unseen_departure_is_no_corridor_attacker():
+    from docich.hanjuku_speedrun.hanjuku.strategy import corridor
+    sortie = {'general': 'キール', 'status': 'en_route', 'tick': 10, 'purpose': 'attack',
+              'target': 'ナッテ', 'source': 'シマウ'}
+    step = corridor.PREFIX + 'シマウ>ナッテ:1'       # the step id names the target too
+    mem = {'chapter': 9, 'tick': 20, 'world': {'sorties': {step: sortie}}}
+    assert corridor._attackers_marching(mem, 'ナッテ') == 1
+    sortie.update(target=None, planned_target='ナッテ', destination_unseen=True)
+    mem['world']['launched_orders'] = {step: {'target': 'ナッテ', 'purpose': 'attack'}}
+    assert corridor._attackers_marching(mem, 'ナッテ') == 0

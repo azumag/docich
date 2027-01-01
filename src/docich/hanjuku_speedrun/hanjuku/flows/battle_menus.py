@@ -4044,6 +4044,9 @@ def _drop_kit_left_at_the_gate(screen, mem, cur):
     plan = cur.get('egg_plan')
     if isinstance(plan, dict):
         plan['cards'] = []
+    # The sortie's own record still lists the kit: キール 2027-01-01 15:14:17 went
+    # back for its cards a second later, and his defeat counted them as unused.
+    _mark_cards_empty(mem, cur, screen, 'battle_menu_grey_card_row')
 
 
 def okunote_step(screen, mem):
