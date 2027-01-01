@@ -17,7 +17,8 @@ keeps owning the display until the owner flag is flipped per the ledger
   ...), `SOREN_SHARED_OVERLAY_ATTACH=1` only verifies
   `/tmp/.X11-unix/X${DISP#:}` exists (no Xvfb/WM start, no name/display
   kills), stale pidfiles are deleted as metadata only, and the stacking loop
-  keeps `^Shared overlay` below / `^docich-present` above.
+  (`lib/shared_overlay_stacking.sh`) keeps `^Shared overlay` below /
+  `^docich-present` above, with the yield PiP above the presenter.
 - `overlays/shared_overlay.mjs` — CLI entrypoint (browser + HTTP server).
 - `overlays/shared_overlay_server.mjs` — loopback HTTP surface and readiness
   state (`/healthz`, `/__soren_overlay/broadcast/state`, surface routes).

@@ -7,6 +7,7 @@
 - **補遺（2026-12-27、時事ニュース PiP）**: owner 指示「時事ニュースコーナーは PiP のソ連ゲームを 144x のサイズで右上端に表示してほしい」により、§5.4 の (b) フルスクリーン系のうち jiji-news（adapter=jiji_news、game=jiji-news-view）を `FULLSCREEN_PIP_ADAPTERS` として PiP 表示対象にした。view 側の右上端（stage 座標 x>=744,y<=120、1280x720 の 256x144@(992,16) に相当）を `jiji_news_view` の予約枠（セーフエリア）として確保し、PiP は catalog の `top_right` プリセット `256x144@(992,16)`（sidebar スロット上段帯）に置く。フルスクリーン系では予約枠に一致する**明示** `pip_rect` のみを受理し、既定矩形へのフォールバックはしない（予約していない領域を隠さない）。切替 target は `jiji-news-view` でコーナー id `jiji-news` とずれるため、soren91 と同じく yield 状態の `game` キーで drain/stop スキップを照合する。
 - **補遺（2026-12-27、AI探偵ミステリー PiP）**: owner 指示「AI探偵ミステリーも PiP 144 で右上端に表示」により、mystery（adapter=mystery、game=mystery-view）も同じ仕組みで `FULLSCREEN_PIP_ADAPTERS` へ追加した。`mystery_view` の右上端（stage 座標 x>=744,y<=120）を予約枠として確保し（ヘッダ右タグ・参加情報・事件行を帯の手前、ボード系を帯の下に開始）、PiP は同じく `top_right` プリセット `256x144@(992,16)` に置く。切替 target `mystery-view` への drain/stop スキップ照合も `game` キー経由で同じ。
 - **補遺（2027-01-01、text-game の即時切替）**: `text-game` は1コーナーが複数ゲームを持ち、切替 target が `chess-tui` 等の個別ゲーム名になる。yield 状態の `corner` / `game`（ともに `text-game`）とは一致しないため、drain/stop スキップの照合に catalog の所属判定（`games`）を加えた。照合できないと、PiP へ縮めた後に試合終了を待ち、中央が黒画面になる。
+- **補遺（2027-01-01、全画面コーナーで PiP が隠れる不具合）**: 共通オーバーレイの stacking ループが presenter へ `above` を付けると、全画面の mystery では `256x144@(992,16)` の PiP が presenter の下に隠れていた（同じ全画面の jiji-news も同じ構成）。ループは PiP が presenter より下にあるときだけ raise し、フォーカスを元の窓へ戻す。
 
 ## 1. 解く問題
 

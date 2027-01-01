@@ -45,6 +45,8 @@ production VM の配信ディスプレイ `:99` について、**read-only の�
    連動した start/stop は行わない。
 2. overlay のウィンドウは **X スタックの最下層**に固定する（`_NET_WM_STATE_BELOW` を再表明）。
    `docich-present-*` は `above` を維持する。
+   yield 中のソ連ゲーム PiP（`above` を持つゲーム窓）は presenter よりさらに上に置く
+   （2027-01-01。`lib/shared_overlay_stacking.sh`。全画面コーナーで PiP が隠れるため）。
 3. ゲーム／presenter のウィンドウは overlay より上に載る。**ゲーム矩形はゲームが所有**し、
    overlay はゲームが覆わない領域（共通レール）だけを埋める。
 4. **ピクセル透過（透明化）は採用しない**。§0 の表示制約により不可であり、

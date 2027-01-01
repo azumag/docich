@@ -50,6 +50,9 @@ case "$OWNER" in
 		;;
 esac
 
+# shellcheck source=/dev/null
+source "$ROOT/lib/shared_overlay_stacking.sh" || exit 1
+
 cd "$RUNTIME_REPO" || exit 1
 
 export SOREN_SHARED_OVERLAY_PORT="${SOREN_SHARED_OVERLAY_PORT:-8092}"
@@ -116,14 +119,12 @@ NODE_PID=$!
 # rectangle; the shared overlay only fills what no game window covers, so the
 # common rails stay visible around a region-sized presenter and a fullscreen
 # game page stays fully visible (it carries its own rails while it is up).
+# lib/shared_overlay_stacking.sh also keeps the yield PiP above a fullscreen
+# presenter (ADR 0009).
 (
+	export DISPLAY="$DISP"
 	while :; do
-		for wid in $(DISPLAY="$DISP" xdotool search --name "^Shared overlay" 2>/dev/null); do
-			DISPLAY="$DISP" wmctrl -i -r "$wid" -b add,below 2>/dev/null || true
-		done
-		for wid in $(DISPLAY="$DISP" xdotool search --name "^docich-present" 2>/dev/null); do
-			DISPLAY="$DISP" wmctrl -i -r "$wid" -b add,above 2>/dev/null || true
-		done
+		shared_overlay_restack_once
 		sleep 5
 	done
 ) &
