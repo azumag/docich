@@ -3370,11 +3370,11 @@ def battle_menu_step(screen: Screen, mem):
         return [pad('b')]       # the chart's fight never opens an egg of its own
     if rta_battle.chain_goes_on(mem, cur):
         rta_battle.reopen_in_box(cur)
-    elif rta_battle.cards_go_on(mem, cur):
+    _labels = {word for _, _, word in _options(screen)}
+    if _labels & {'きりふだ', 'たまごをつかう'} and rta_battle.cards_go_on(mem, cur):
         rta_battle.adopt_box_after_card(screen, mem, cur)
         cur = mem.get('battle') or {}
         flow = cur.get('card_flow')
-    _labels = {word for _, _, word in _options(screen)}
     if _card_put_him_in_a_plain_box(cur, flow, _labels):
         _confirm_card_effect(mem, cur, flow,
                              observed={'evidence': 'plain_command_box_after_card', 'labels': sorted(_labels)},

@@ -196,6 +196,7 @@ def cards_go_on(mem, cur):
     flow = cur.get('card_flow') if isinstance(cur, dict) else None
     if (not rta_chart.enabled() or not isinstance(flow, dict) or flow.get('stage') != 'announce'
             or flow.get('selection_planned') is not True or flow.get('announce_retried')
+            or str(flow.get('tactic_id')).startswith('rta:')    # the chart proves its own card in the list
             or cur.get('side') == 'defense' or cur.get('event_duel')
             or cur.get('egg_battle') or mem.get('egg_battle') or cur.get('card_summon_observed')
             or any(type(cur.get(key)) is not int or cur[key] <= 0 for key in ('ally_hp', 'enemy_hp'))
@@ -244,7 +245,11 @@ def adopt_box_after_card(screen, mem, cur):
     cur['box_after_card'] = True
     panel = Battle(cur['enemy'], cur['enemy_hp'], cur['ally'], cur['ally_hp'],
                    enemy_egg=cur.get('enemy_panel_egg_seen'), ally_egg=cur.get('ally_panel_egg_seen'))
+    drop = cur.get('last_ally_hp_drop')
     battle_flow.battle_step(replace(screen, kind='battle', battle=panel), mem)
+    cur.pop('command_open_pending', None)       # the box is open already
+    if drop is not None:
+        cur['last_ally_hp_drop'] = drop         # the same panel again is not a blow of 0
 
 
 def effect_hold():

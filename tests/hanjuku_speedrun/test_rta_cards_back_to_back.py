@@ -87,3 +87,35 @@ def test_the_page_of_a_dropped_egg_is_closed_with_b_down(monkeypatch):
     actions = rta_battle.effect_frame_input(page, mem, 'dialogue')
     assert [a.get('buttons') for a in actions] == [['a'], None, ['b']] and actions[-1]['until'] == 'command'
     assert rta_battle.effect_frame_input(SimpleNamespace(kind='text', text='しまった'), mem, 'dialogue') is None
+
+
+def test_the_charts_own_card_is_left_to_its_proof_in_the_list(monkeypatch):
+    mem = state(monkeypatch, ['ブラッキー', 'クースカン'], ['ブラッキー'])
+    mem['battle']['card_flow']['tactic_id'] = 'rta:マフィン:ブラッキー'
+    assert not rta_battle.cards_go_on(mem, mem['battle'])
+
+
+def test_a_box_without_cards_or_egg_is_not_adopted(monkeypatch):
+    """A card can leave こうげき and たいきゃく only: the usual flow books that box."""
+    mem = state(monkeypatch, ['ブラッキー', 'クースカン'], ['ブラッキー'])
+    monkeypatch.setattr(battle_menus, '_options', lambda _screen: [(184, 31, 'こうげき'), (184, 47, 'たいきゃく')])
+    monkeypatch.setattr(rta_battle, 'adopt_box_after_card', lambda *_: pytest.fail('adopted'))
+    look(mem, 'box-open')
+
+
+def test_the_blow_before_the_card_is_remembered(monkeypatch):
+    mem = state(monkeypatch, ['ブラッキー', 'クースカン'], ['ブラッキー'], last_ally_hp_drop=9)
+    assert look(mem, 'box-open')[1]['last_ally_hp_drop'] == 9
+
+
+@pytest.mark.parametrize('over', [{'cards_empty_observed': True}, {'card_row_grey': True},
+                                  {'survival': {'cards_exhausted': True}}, {'ally': 'どうし'}, {}])
+def test_cards_go_first_in_the_box_only_while_they_can_be_used(monkeypatch, over):
+    mem = state(monkeypatch, ['ブラッキー', 'クースカン'], ['ブラッキー'], start_ally_hp=71, box_after_card=True)
+    mem['battle'].update(over)
+    assert rules._unhurt_with_cards(mem, mem['battle']) is (not over)
+
+
+def test_the_running_fight_ends_the_boxs_order(monkeypatch):
+    mem = state(monkeypatch, ['ブラッキー', 'クースカン'], ['ブラッキー'], box_after_card=True)
+    assert 'box_after_card' not in look(mem, 'panel-back')[1]
