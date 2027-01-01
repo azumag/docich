@@ -59,7 +59,7 @@ def test_a_general_who_finds_the_house_ends_the_wait():
 def test_our_own_errand_to_the_house_still_checks_who_arrived():
     state = {'policy': {'chapter': 12, 'month': '9-3', 'gold': 1334, 'tick': 500,
                         'expect_menu': True, 'expect_menu_reads': 5,
-                        'house': {'phase': 'travel', 'chapter': 12, 'age': 0, 'total': 0, 'general': 'エピィ',
+                        'house': {'phase': 'travel', 'chapter': 12, 'age': 0, 'total': 0, 'general': 'ゼウス',
                                   'pending': [], 'seen': [], 'inspected': []}}}
     frame = read_png(FRAMES / 'g2025-house-found-over-castle-menu.png').resized()
     _, state = decide(frame, state)
