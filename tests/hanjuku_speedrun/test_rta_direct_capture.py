@@ -1,4 +1,5 @@
 """The picture that answers a short press is read without starting ffmpeg."""
+from contextlib import nullcontext
 from types import SimpleNamespace
 
 import pytest
@@ -84,6 +85,46 @@ def test_a_failed_write_falls_back(monkeypatch, tmp_path):
     monkeypatch.setattr(retroarch, 'capture_window', broken)
     adapter._act(Action(type='pad', buttons=['a'], hold_ms=67))
     assert not adapter._captured_after_press(NATIVE, tmp_path / 'latest.png')
+
+
+def test_a_hold_until_the_command_box_keeps_ffmpeg(monkeypatch, tmp_path):
+    adapter, _log, _clock = _adapter(monkeypatch)
+    monkeypatch.setattr(retroarch, 'hold_until_command', lambda *_: 4000)
+    adapter._act(Action(type='pad', buttons=['a'], hold_ms=67))
+    adapter._act(Action(type='pad', buttons=['a'], hold_ms=500, until='command'), NATIVE)
+    assert not adapter._captured_after_press(NATIVE, tmp_path / 'latest.png')
+
+
+@pytest.mark.parametrize('answer, direct', [(True, True), (False, False)])
+def test_observe_uses_the_direct_picture_or_ffmpeg(monkeypatch, tmp_path, answer, direct):
+    adapter, log, _clock = _adapter(monkeypatch, answer=answer)
+    retroarch.time.time = lambda: 1.0
+    latest, shots, read = tmp_path / 'screenshots' / 'latest.png', [], []
+    source = SimpleNamespace(screenshot=lambda *args, **options: shots.append((args, options)) or latest)
+    hotload = SimpleNamespace(enabled=lambda _game: True, runtime_identity=lambda _fence: {},
+                              observe=lambda *_args, **_options: {'phase': 'field'})
+    frame = SimpleNamespace(resized=lambda: 'frame')
+    modules = SimpleNamespace(read_png=lambda path: read.append(path) or frame, consider=lambda *_a, **_k: None)
+    adapter.ctx.g = SimpleNamespace(display=None)
+    adapter.ctx.fence = SimpleNamespace(generation=1)
+    adapter.ctx.state = SimpleNamespace(screenshots_dir=tmp_path)
+    adapter.ctx.game.title = 'speedrun'
+    for name, value in {'_check_fence': lambda: None, '_runtime_dir': lambda: tmp_path,
+                        '_honor_autosave': lambda _dir: None, '_source': lambda: (source, NATIVE)}.items():
+        monkeypatch.setattr(adapter, name, value)
+    monkeypatch.setattr(retroarch, 'hotload', lambda _game: hotload)
+    monkeypatch.setattr(retroarch, 'module', lambda _game, _name: modules)
+    monkeypatch.setattr(retroarch, 'input_gate', lambda *_: nullcontext())
+    monkeypatch.setattr(retroarch, 'send_ra_cmd', lambda *_args, **_options: 'GET_STATUS PLAYING x')
+    adapter._act(Action(type='pad', buttons=['a'], hold_ms=67))
+    first = adapter.observe()
+    assert first.screenshot == str(latest) and read == [latest]
+    assert log[-1] == (':7', '42', 2, 2, latest)
+    ffmpeg = ((latest, 2, 2), {'window_id': '42', 'low_latency': True})
+    assert shots == ([] if direct else [ffmpeg])
+    # The next reading answers no press, so it never tries the direct way.
+    adapter.observe()
+    assert shots[-1] == ffmpeg and sum(isinstance(x[0], str) and x[0] == ':7' for x in log) == 1
 
 
 def test_the_png_is_what_the_reader_decodes(monkeypatch, tmp_path):

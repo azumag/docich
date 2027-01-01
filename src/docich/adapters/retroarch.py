@@ -46,8 +46,8 @@ FAST_FORWARD_HOLD_MS = 1000
 FAST_FORWARD_TAIL_MS = 1000
 RELEASE_GAP_S = 0.05        # three frames: a new press must be seen as one
 # Speedrun: the picture after a short press is taken this long after the release.
-# Starting ffmpeg used to provide that delay by accident (it read the pixels about
-# 115-240 ms after its start), then spent another 50-100 ms on writing and exiting.
+# Starting ffmpeg used to provide that delay by accident: it read the pixels 131 ms
+# (fastest) to 245 ms (median) after its start, then spent more time on exiting.
 SETTLE_AFTER_RELEASE_S = 0.15
 NETWORK_PORT_RANGE = 1000
 RA_READY_POLL_S = 0.5

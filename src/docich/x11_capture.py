@@ -1,7 +1,7 @@
 """Read one X window into a PNG without starting a process.
 
-Measured on the production VM (2027-01-01, load 13): the ffmpeg capture of the
-299x224 game window takes about 205 ms, this one about 5 ms. XCB is used instead
+Measured on the production VM (2027-01-01, load 13): the median ffmpeg capture of
+a 299x224 window took 205-348 ms, this one 3-7 ms. XCB is used instead
 of Xlib because it reports errors as return values; Xlib ends the process.
 """
 from __future__ import annotations
@@ -65,7 +65,10 @@ def read_window(display: str, window_id: int, width: int, height: int,
             left = deadline - time.monotonic()
             if left <= 0 or xcb.xcb_connection_has_error(connection):
                 return None
-            select.select([xcb.xcb_get_file_descriptor(connection)], [], [], left)
+            try:
+                select.select([xcb.xcb_get_file_descriptor(connection)], [], [], left)
+            except (OSError, ValueError):       # a closed or out-of-range descriptor
+                return None
         if not reply.value:
             libc.free(error)
             return None
