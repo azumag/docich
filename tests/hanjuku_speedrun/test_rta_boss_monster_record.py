@@ -372,3 +372,43 @@ def test_the_clear_reflection_names_the_last_boss(tmp_path):
         {'policy': {'chapter': 12, 'final_boss_form': {'form': 'ボイルド', 'hp': 29}}}))
     text = commentary.clear_reflection_body(tmp_path)
     assert 'ラクレット将軍がボイルドを打ち破っています' in text
+
+
+def _batoura_beats_coomon():
+    """g2025 2027-01-01 16:45:16-16:45:27: the last blow, then the defeat stage."""
+    frame = saved('g2025-coomon-defeat-stage.png')
+    assert classify(frame) == 'concert' and not arena_struck_red(frame)
+    mem = seeded()
+    mem['tick'] = 1234
+    mem['sorties'] = {'12-B1': {'general': 'ラクレット', 'target': 'ボス', 'status': 'arrived'}}
+    see(mem, 'クーモン', 300, ally=('ラクレット', 55))
+    see(mem, 'クーモン', 1, ally=('ラクレット', 1))
+    _, state = decide(frame, {'policy': mem})
+    return state['policy']
+
+
+def test_a_form_that_fell_is_a_win_though_the_next_one_never_showed_its_menu():
+    mem = _batoura_beats_coomon()
+    assert mem['battle']['boss_fight']['enemy'] == 'クーモン'      # the entry goes on
+    battle._close_boss_entry_seed(mem, mem['battle'], 'map_target', 'test')
+    last = [r for r in mem['_records'] if r['decision'] == 'battle_result'][-1]
+    assert (last['enemy'], last['outcome']) == ('クーモン', 'win')
+    sortie = _sorties(mem)['12-B1']
+    assert sortie['entry_closed_tick'] == mem['tick'] and 'fell' not in sortie
+
+
+def test_the_next_form_striking_him_down_keeps_the_win_and_the_fall():
+    mem = _batoura_beats_coomon()
+    battle.observe_boss_monster(Screen([], None, '', kind='unknown'), mem, struck_red=True)
+    battle._close_boss_entry_seed(mem, mem['battle'], 'map', 'test')
+    last = [r for r in mem['_records'] if r['decision'] == 'battle_result'][-1]
+    assert (last['enemy'], last['outcome']) == ('クーモン', 'win')
+    assert _sorties(mem)['12-B1']['fell'] is True
+
+
+def test_the_same_form_back_on_the_menu_had_not_fallen():
+    mem = _batoura_beats_coomon()
+    see(mem, 'クーモン', 1, ally=('ラクレット', 1))
+    battle._close_boss_entry_seed(mem, mem['battle'], 'map', 'test')
+    last = [r for r in mem['_records'] if r['decision'] == 'battle_result'][-1]
+    assert last['outcome'] == 'unclassified'

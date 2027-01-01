@@ -3116,7 +3116,7 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
     if actions is None:
         actions = battle_menus_flow.egg_chant_step(screen, mem)
     if actions is None:
-        actions = battle_menus_flow.defender_egg_pending_step(screen, mem)
+        actions = battle_menus_flow.defender_egg_pending_step(screen, mem, phase=phase)
     if actions is None:
         actions = battle_menus_flow.command_open_pending_step(screen, mem)
     if actions is None and not card_list:

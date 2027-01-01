@@ -3779,7 +3779,13 @@ def _okunote_effect_dialogue(screen):
                         for _, _, word in rows))
 
 
-def defender_egg_pending_step(screen, mem):
+# Observations of an empty message box after the effect's lines were read: the
+# armies return and the fight goes on by itself. Measured 9 of them in 6 s
+# (g2025 2027-01-01 16:48:57-16:49:03); the bound only guards a stopped screen.
+OKUNOTE_EFFECT_PLAY_LIMIT = 30
+
+
+def defender_egg_pending_step(screen, mem, phase=None):
     """Keep the selected rescue route across menus and incomplete frames."""
     cur = mem.get('battle') or {}
     probe = _disabled_defense_pending(screen, mem, cur)
@@ -3795,6 +3801,7 @@ def defender_egg_pending_step(screen, mem):
         # 2026-12-22, g1754) and the fast forward never ran again.
         for g in guards:
             g.pop('close_pending', None)
+            g.pop('effect_play_ticks', None)
     elif okunote.candidate_chosen(mem, cur):
         if _okunote_effect_dialogue(screen):
             # The choice is made, so this is its effect or the lines after it.
@@ -3803,6 +3810,7 @@ def defender_egg_pending_step(screen, mem):
             for g in guards:
                 g.pop('close_pending', None)
                 g.pop('unread_ticks', None)
+                g['effect_play_ticks'] = 0
             if cur.get('egg_battle'):
                 _summon_scene(mem)  # a resumed battle may have lost the pace latch
             return [hold_a(BATTLE_TEXT_HOLD_A_FRAMES)]
@@ -3810,6 +3818,12 @@ def defender_egg_pending_step(screen, mem):
             return [pad('b')]
         effect_guard = next((g for g in guards
                              if g.get('stage') == 'selected' and not g.get('exhausted')), None)
+        played = effect_guard.get('effect_play_ticks') if effect_guard is not None else None
+        if (screen.kind == 'unknown' and phase == 'dialogue' and type(played) is int
+                and played < OKUNOTE_EFFECT_PLAY_LIMIT):
+            # The list is long closed: this is the effect, not an unread choice.
+            effect_guard['effect_play_ticks'] = played + 1
+            return [{'type': 'wait', 'ms': 50}]
         if effect_guard is not None:
             effect_guard['unread_ticks'] = effect_guard.get('unread_ticks', 0) + 1
             if effect_guard['unread_ticks'] <= 8:
