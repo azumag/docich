@@ -1194,6 +1194,11 @@ class NethackCoordinatorAdapter(CliCoordinatorAdapter):
         # is non-destructive at the map prompt; if it cannot normalize the UI,
         # the absence of a verified fresh save below makes the operation fail closed.
         self.tmux.send_keys(process_target, ["Escape"], literal=False)
+        # The first capture must not race the terminal update.  A stale row
+        # still showing typed text would make the loop spend one Escape merely
+        # reproducing the edit already performed above, then require another
+        # Escape to close the now-empty ``#`` entry.
+        time.sleep(min(0.1, max(0.01, deadline - time.monotonic())))
         # Escape only empties a half-typed ``#`` entry; the entry remains open
         # until another Escape.  Verify the message row before spending ``S``:
         # otherwise the first save key is text input and the recovery below has
