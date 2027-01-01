@@ -571,20 +571,30 @@ class AutoRecovery:
         game = owner.get("game")
         if not isinstance(game, str) or active.get("game") != game:
             return False
-        # ``previous``/``starting``/``restored`` are lifecycle snapshots of a
-        # runtime that is deliberately not the current execute owner.  They use
-        # the same four-field proof shape precisely so rollback can restore
-        # them, so accepting every ``*_runtime_identity`` key makes an old
-        # runtime prove that the overdue current runtime is still active.
-        # Only corner-owned current identities may participate in this proof.
-        lifecycle_snapshots = {
-            "previous_runtime_identity",
-            "starting_runtime_identity",
-            "restored_runtime_identity",
+        # ``previous``/``starting``/``restored``/``restore_source`` are lifecycle
+        # snapshots of a runtime that is deliberately not the current execute
+        # owner.  They use the same four-field proof shape precisely so rollback
+        # can restore them, so accepting every ``*_runtime_identity`` key makes
+        # an old runtime prove that the overdue current runtime is still active.
+        # Keep this as an allowlist rather than a denylist: every current-owner
+        # key is written by a reviewed corner module, while newly introduced
+        # lifecycle metadata must fail closed until its role is reviewed here.
+        current_identity_keys = {
+            "runtime_identity",
+            "doushi_runtime_identity",
+            "jiji_news_runtime_identity",
+            "lawsim_runtime_identity",
+            "mystery_runtime_identity",
+            "new_corner_runtime_identity",
+            "puyo_program_runtime_identity",
+            "trpg_program_runtime_identity",
+            "view_runtime_identity",
+            "watch_streak_runtime_identity",
+            "weather_runtime_identity",
+            "yoso_runtime_identity",
         }
         for key, value in owner.items():
-            if (key.endswith("_runtime_identity")
-                    and key not in lifecycle_snapshots
+            if (key in current_identity_keys
                     and self._runtime_identity_matches(value, active)):
                 return True
         runtime_id = owner.get("rotation_runtime_id")
