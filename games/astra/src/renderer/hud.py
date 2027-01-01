@@ -165,14 +165,46 @@ class HUD:
             kmh = int(abs(vehicle_ctrl.speed) * 3.6)
             nitro_bars = "█" * int(vehicle_ctrl.nitro_meter / 10.0)
             v_name = vehicle_ctrl.current_vehicle.vtype.value if vehicle_ctrl.current_vehicle else "CAR"
-            bot_left = f" 🏎 [{v_name}] {kmh:3d} KM/H │ NITRO: [{nitro_bars:<10}]"
-            bot_right = "[W] Accel │ [S] Brake │ [A/D] Steer │ [Shift+W] Nitro │ [L] Lights │ [H] Horn │ [G] Radio │ [F] Exit "
+            full_left = f" 🏎 [{v_name}] {kmh:3d} KM/H │ NITRO: [{nitro_bars:<10}]"
+            compact_left = f" DRV [{v_name}] {kmh}KM/H │ NITRO:[{nitro_bars:<10}]"
+            telemetry_options = (full_left, compact_left)
+            control_options = (
+                "[W] Accel │ [S] Brake │ [A/D] Steer │ [Shift+W] Nitro │ [L] Lights │ [H] Horn │ [G] Radio │ [F] Exit ",
+                "[W/S] Drive [A/D] Steer [Shift] Nitro [F] Exit ",
+                "[W/S] Drive [A/D] Steer [F] Exit ",
+                "[W/S] [A/D] [F] ",
+            )
         else:
             speed_gauge = "█" * int(min(10, (camera.move_speed * (camera.sprint_mult if camera.is_jumping or camera.bob_amount > 0 else 1.0))))
-            beam_str = "BEAM:ON" if self.flashlight_on else "BEAM:OFF"
             wet_pct = int(weather.wetness * 100)
-            bot_left = f" POS: X:{camera.pos.x:4.1f} Y:{camera.pos.y:4.1f} │ SEED: #{city_map.seed} │ SPEED: [{speed_gauge:<10}] │ WET:{wet_pct}%"
-            bot_right = "[WASD] Move │ [Drag] Look │ [E] Talk │ [F] Drive │ [G] Radio │ [M] Map │ [B] Beam │ [Esc] Quit "
+            full_left = f" POS: X:{camera.pos.x:4.1f} Y:{camera.pos.y:4.1f} │ SEED: #{city_map.seed} │ SPEED: [{speed_gauge:<10}] │ WET:{wet_pct}%"
+            compact_left = f" POS X:{camera.pos.x:.1f} Y:{camera.pos.y:.1f} │ #{city_map.seed} │ SPD:[{speed_gauge:<10}] │ WET:{wet_pct}%"
+            telemetry_options = (full_left, compact_left)
+            control_options = (
+                "[WASD] Move │ [Drag] Look │ [E] Talk │ [F] Drive │ [G] Radio │ [M] Map │ [B] Beam │ [Esc] Quit ",
+                "[WASD] Move [E] Talk [F] Drive [M] Map [B] Beam ",
+                "[WASD] [E] [F] [M] [B] ",
+                "[WASD] [E] [F] ",
+            )
+
+        # The broadcast viewport is only 80 cells wide, while the original
+        # walking help alone is 95 cells.  Drawing that help unconditionally
+        # consumed the whole bottom row and erased every telemetry cell.  Pick
+        # the most detailed telemetry first, then the most detailed control
+        # legend that still fits beside it.  This keeps position/speed visible
+        # in the production viewport but preserves the complete interactive
+        # legend on wide terminals.
+        bot_left = telemetry_options[-1]
+        bot_right = control_options[-1]
+        for left_candidate in telemetry_options:
+            for right_candidate in control_options:
+                if len(left_candidate) + 1 + len(right_candidate) <= w:
+                    bot_left = left_candidate
+                    bot_right = right_candidate
+                    break
+            else:
+                continue
+            break
 
         # Draw Bottom Bar background
         for x in range(w):
