@@ -2,6 +2,7 @@
 import pytest
 
 from docich.hanjuku_speedrun import hanjuku_chart as chart
+from docich.hanjuku_speedrun.hanjuku import orchestrator
 from docich.hanjuku_speedrun.hanjuku.flows import deploy, map as map_flow
 from docich.hanjuku_speedrun.hanjuku.os_layer.screen import Screen
 from docich.hanjuku_speedrun.hanjuku.os_layer.world import NAME
@@ -36,7 +37,7 @@ def test_the_opened_list_is_recorded_for_that_castle(monkeypatch):
     assert mem['world']['garrison'] == {'ビクトリア': [NAME, 'キール']}
 
 
-@pytest.mark.parametrize('over', [{'source': 'ネクスドリア'}, {'active': None}, {'step': '4-B1'}, {'source': None}])
+@pytest.mark.parametrize('over', [{'source': 'ネクスドリア'}, {'active': None}, {'step': '4-B1'}, {'source': None}, {'source': ''}])
 def test_an_order_the_chart_started_keeps_the_charts_castle(over):
     """The earlier departure alone is no reason: next_order may have passed over the retry."""
     assert orders._order_for_step(state(**over), '4-B2')['source'] == 'ネクスドリア'
@@ -55,3 +56,17 @@ def test_the_map_notes_the_castle_next_order_chose(monkeypatch, general, castle)
     map_flow.map_step(Screen(lines=[], hand=None, text='', kind='map', cursor=(140, 120)), mem, None)
     assert mem['plan']['active'] == '4-B2'
     assert orders._order_for_step(mem, '4-B2')['source'] == castle
+
+
+def test_a_plan_started_on_the_field_forgets_the_earlier_retry(monkeypatch):
+    """plan_starved_rearm starts the same step from the plan's castle; the plan may then be replaced."""
+    mem = state(active=None)
+    mem['plan']['chart_plan'] = {'source': 'mechanical', 'orders': [dict(ROW)]}
+    for name, answer in (('_ready', True), ('_source_list_open', True), ('_retake_reserved', False),
+                         ('_source_spare_missing', False)):
+        monkeypatch.setattr(orders, name, lambda *_a, _answer=answer, **_k: _answer)
+    monkeypatch.setattr(orders, '_owned', lambda _mem: {c for c in chart.castles(4) if not chart.is_boss_castle(c)})
+    assert orchestrator.plan_starved_rearm(mem, 'field', 'map') is True
+    assert mem['plan']['active'] == '4-B2'
+    mem['plan']['chart_plan'] = state()['plan']['chart_plan']
+    assert orders._order_for_step(mem, '4-B2')['source'] == 'ネクスドリア'

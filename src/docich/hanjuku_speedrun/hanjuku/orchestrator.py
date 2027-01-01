@@ -1043,6 +1043,7 @@ def plan_starved_rearm(mem, phase, kind):
                              or order_mod._source_spare_missing(full, mem, allow_probe=True))):
                     continue
                 plan['active'] = step
+                plan['order_origin'] = {'step': step, 'source': full.get('source')}
                 decision_log._record(mem, 'plan_map_activate', screen=kind, phase=phase,
                                      chart_step=step,
                                      reason='機械ボス計画の先頭手順をフィールドで active にして出撃へ渡す')
