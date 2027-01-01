@@ -460,7 +460,8 @@ def take_cached_material(
     The consecutive-use counter is incremented before returning the material.
     If that write cannot be persisted, no cache entry is returned: otherwise a
     crash loop could repeat the same stale material indefinitely and hide a
-    backend outage.  ``None`` means unavailable/rejected, never an exception.
+    backend outage.  The final tuple element is the entry's whole-second age.
+    ``None`` means unavailable/rejected, never an exception.
     """
     path = cache_path(state_dir)
     clean_queries = _queries(list(queries))
@@ -508,7 +509,8 @@ def take_cached_package(
     with validated theme metadata qualify, TTL/hash/count rejection is the
     same as exact fallback, and callers provide recent broadcast themes to
     avoid an immediate repeat.  Entries are newest-first, so the first valid
-    candidate is the freshest verified package.
+    candidate is the freshest verified package.  The final tuple element is
+    the package's whole-second age.
     """
     path = cache_path(state_dir)
     current = _finite_time(now)

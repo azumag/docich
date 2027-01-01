@@ -180,6 +180,9 @@ class ResearchPaperProgramViewAdapter(NewCornerProgramViewAdapter):
         cache_queries = tuple(" ".join(query.split()) for query in queries)
 
         def cached_primary():
+            # Reuse only one fully bounded arXiv package after the live path
+            # has already failed; cache metadata is revalidated before it can
+            # bypass the primary fetcher.
             cached = take_cached_material(
                 self.g.state_dir,
                 corner_id=CORNER_ID,
