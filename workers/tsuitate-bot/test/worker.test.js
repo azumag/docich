@@ -1055,11 +1055,11 @@ test("viewer check and consecutive foul feedback reach the shared brain", async 
     let reply = await post(initial, { binding });
     const attempts = [];
     // v14: 王手が確定している間は可視の玉脱出を先に試し、応手（ブロック・捕獲）は
-    // その後に残る。9手で応手を尽くす。
+    // その後に残る。v53では桂馬の後方を露出へ数えないため、この合成局面では5手目に応手へ進む。
     for (let ply = 1; ply <= 9; ply += 1) {
       const move = (await reply.json()).move;
       if (ply === 1) assert.ok(move.endsWith("OU"), "the first check response is a visible escape");
-      if (ply === 4) assert.ok(!move.endsWith("OU"), "a blocking response is still reachable");
+      if (ply === 5) assert.ok(!move.endsWith("OU"), "a blocking response is still reachable");
       assert.ok(!attempts.includes(move));
       attempts.push(move);
       reply = await post({ ...initial, requestId: `check-${color}-${ply}`, basePly: ply - 1, ply,

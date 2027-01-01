@@ -1,7 +1,7 @@
 /** Site-independent, visible-information-only Tsuitate move selection. */
 // Keep src/docich/tsuitate_brain_changelog.json contiguous: the broadcast
 // corner speaks only complete reviewed version-to-version strategy summaries.
-export const BRAIN_VERSION = "tsuitate-brain-v52";
+export const BRAIN_VERSION = "tsuitate-brain-v53";
 const ROLES = new Set(["P", "L", "N", "S", "G", "B", "R", "K", "+P", "+L", "+N", "+S", "+B", "+R"]);
 const HAND_ROLES = ["P", "L", "N", "S", "G", "B", "R"];
 const HAND_LIMITS = { P: 18, L: 4, N: 4, S: 4, G: 4, B: 2, R: 2 };
@@ -379,7 +379,15 @@ function escapeExposure(observation, king, destination) {
       count += weight(key);
     }
   }
-  for (const [dx, dy] of [...ORTHOGONALS, ...DIAGONALS, [-1, -2], [1, -2], [-1, 2], [1, 2]]) {
+  for (const [dx, dy] of [...ORTHOGONALS, ...DIAGONALS]) {
+    const x = tf + dx;
+    const y = tr + dy;
+    const key = square(x, y);
+    if (inBounds(x, y) && recentEnemy.has(key)) count += weight(key) * evidenceWeight(key);
+    else if (inBounds(x, y) && !own.has(key)) count += weight(key);
+  }
+  const knightForward = observation.color === "b" ? 1 : -1;
+  for (const [dx, dy] of [[-1, -2 * knightForward], [1, -2 * knightForward]]) {
     const x = tf + dx;
     const y = tr + dy;
     const key = square(x, y);
@@ -1167,6 +1175,17 @@ export function chooseMove(rawObservation, { profile = LINEAR_PROFILE, seed = ""
       } else if (!keepOriginalResponse) {
         selected = selectFrom(fallbackPool);
       }
+    }
+  }
+  if (!legacy && observation.inCheck === true && observation.attemptBudget === 1
+      && selected.role !== "K" && selected.usi[1] !== "*" && checkContext) {
+    const destination = selected.usi.slice(2, 4);
+    const evidenceAge = recaptureAge.get(destination);
+    const vacatedEvidence = vacatedKingRayEvidenceRisk(observation, selected.usi.slice(0, 2), destination);
+    if (evidenceAge !== undefined && evidenceAge <= RECAPTURE_AGE_LIMIT && vacatedEvidence > 0) {
+      const kingAlternative = scored.find((candidate) => candidate.role === "K"
+        && candidate.usi.slice(2, 4) === destination);
+      if (kingAlternative) selected = kingAlternative;
     }
   }
   if (!legacy && observation.inCheck === true && observation.attemptBudget === 1

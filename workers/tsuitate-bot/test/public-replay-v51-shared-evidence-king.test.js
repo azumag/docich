@@ -56,7 +56,7 @@ const optionsFor = (foulMoves) => ({
 });
 
 test("v51 uses a stale strongest evidence origin for a first final king response", () => {
-  assert.equal(BRAIN_VERSION, "tsuitate-brain-v52");
+  assert.equal(BRAIN_VERSION, "tsuitate-brain-v53");
   const penultimate = chooseMove({ ...terminalState, attemptBudget: 2 }, optionsFor([]));
   assert.equal(penultimate.usi, "7g8g");
   const finalDecision = chooseMove(terminalState, optionsFor([]));

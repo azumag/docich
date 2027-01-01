@@ -332,7 +332,7 @@ const marginOptions = optionsWithProfile({
 });
 
 test("v52 rescues exposed terminal king fallbacks across the widened coverage boundary", () => {
-  assert.equal(BRAIN_VERSION, "tsuitate-brain-v52");
+  assert.equal(BRAIN_VERSION, "tsuitate-brain-v53");
   assert.equal(chooseMove(slackState, slackOptions).usi, "5i5h");
   assert.equal(chooseMove(marginState, marginOptions).usi, "6i5h");
 });
