@@ -24,6 +24,7 @@ from docich.trading.ohlcv_store import (
     trading_ohlcv_db_path,
 )
 from docich.trading.worker import (
+    BOOK_TOP_ROTATION_S,
     _book_top_rotation_symbol,
     _fetch_book_top_sample,
     _sample_book_top_rotation,
@@ -583,6 +584,25 @@ def test_book_top_sampler_skips_duplicate_and_low_budget_without_fetch():
         remaining_budget_s=0,
     )
     assert low_budget["status"] == "skipped_budget"
+    assert gateway.depth_calls == []
+
+
+def test_book_top_sampler_throttle_preserves_the_first_outcome():
+    gateway = _FlatWorkerGateway()
+    rotation = _sample_book_top_rotation(
+        gateway,
+        ["BTC/JPY"],
+        observation_now_fn=lambda: WORKER_NOW,
+        book_top_store=None,
+        remaining_budget_s=120,
+        previous_rotation={
+            "rotation_slot": int(WORKER_NOW // float(BOOK_TOP_ROTATION_S)),
+            "status": "throttled",
+            "previous_status": "unavailable",
+        },
+    )
+    assert rotation["status"] == "throttled"
+    assert rotation["previous_status"] == "unavailable"
     assert gateway.depth_calls == []
 
 
