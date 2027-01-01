@@ -27,7 +27,8 @@ def speedrun(monkeypatch):
 def _memory(monkeypatch, order, *, chapter=3, stock=None, others=(), **extra):
     monkeypatch.setattr(deploy, '_order', lambda mem: order)
     orders = [order, *others]
-    return {'chapter': chapter, 'tick': 1, 'variant': 'chart_adjusted', 'captured': [], '_records': [],
+    return {'chapter': chapter, 'tick': 1, 'variant': 'chart_adjusted', '_records': [],
+            'captured': ['グリン', 'コラダイン', 'アバロン'],       # an order from a castle we do not hold is cancelled
             'orders': {o['step']: 'pending' for o in orders}, 'active': order['step'],
             'sortie_general': {order['step']: GENERAL}, 'picked': [],
             'card_stock': {'グリンボー': 0} if stock is None else stock,
