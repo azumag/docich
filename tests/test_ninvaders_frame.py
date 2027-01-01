@@ -85,3 +85,73 @@ def test_policy_view_is_json_serializable_lists():
     view = F.obs_for_policy(F.parse(load("play_missile")))
     assert json.loads(json.dumps(view))["missiles"] == [[2, 21]]
     assert isinstance(view["player"], list)
+
+
+def test_level2_sparse_frame_recovers_the_rigid_formation_grid():
+    obs = F.parse(load("play_level2_sparse"))
+    rows = {}
+    for x, y in obs["aliens"]:
+        rows.setdefault(y, []).append(x)
+    assert len(obs["aliens"]) == 43
+    assert rows[1] == [37, 40, 43, 46, 49, 52, 55, 58, 61, 64]
+    assert rows[7] == [37, 40, 46, 49, 52, 55, 58, 61, 64]
+    assert rows[9] == [52, 58, 61, 64]
+
+
+def test_level3_internal_space_sprites_are_not_double_counted():
+    lines = [" " * 80 for _ in range(24)]
+    lines[3] = " " * 36 + "o oo o"  # adjacent width-3 'o o' sprites
+    lines[22] = "          /-^-\\"
+    lines[23] = "Level: 03 Score: 0000000 Lives: /-\\ /-\\"
+    obs = F.parse("\n".join(lines))
+    assert [a for a in obs["aliens"] if a[1] == 3] == [(37, 3), (40, 3)]
+
+
+def test_shot_overwrite_preserves_the_blocking_alien_position():
+    lines = [" " * 80 for _ in range(24)]
+    lines[3] = " " * 36 + "o:o"
+    lines[22] = "          /-^-\\"
+    lines[23] = "Level: 02 Score: 0000000 Lives: /-\\ /-\\"
+    obs = F.parse("\n".join(lines))
+    assert (37, 3) in obs["aliens"]
+    assert obs["bombs"] == [(37, 3)]
+
+
+def test_ufo_does_not_change_the_inferred_formation_residue():
+    lines = [" " * 80 for _ in range(24)]
+    lines[0] = " " * 26 + "<o o>"
+    lines[3] = " ,^,"
+    lines[22] = "          /-^-\\"
+    lines[23] = "Level: 01 Score: 0000000 Lives: /-\\ /-\\"
+    obs = F.parse("\n".join(lines))
+    assert obs["ufo"] == (28, 0)
+    assert (2, 3) in obs["aliens"]
+
+
+def test_width_three_green_alien_near_the_top_is_not_mistaken_for_ufo():
+    lines = [" " * 80 for _ in range(24)]
+    lines[2] = " " * 36 + "<o><o>"
+    lines[22] = "          /-^-\\"
+    lines[23] = "Level: 02 Score: 0000000 Lives: /-\\ /-\\"
+    obs = F.parse("\n".join(lines))
+    assert obs["ufo"] is None
+    assert [a for a in obs["aliens"] if a[1] == 2] == [(37, 2), (40, 2)]
+
+
+def test_every_upstream_animation_sprite_is_recognized():
+    for sprite in sorted(F.ALIEN_SPRITES):
+        lines = [" " * 80 for _ in range(24)]
+        lines[3] = " " * 10 + sprite
+        lines[22] = "          /-^-\\"
+        lines[23] = "Level: 01 Score: 0000000 Lives: /-\\ /-\\"
+        obs = F.parse("\n".join(lines))
+        assert (11, 3) in obs["aliens"], sprite
+
+
+def test_capture_trimmed_trailing_space_is_restored_for_level3_sprite():
+    lines = [" " * 80 for _ in range(24)]
+    lines[3] = (" " * 36 + "oo ").rstrip()
+    lines[22] = "          /-^-\\"
+    lines[23] = "Level: 03 Score: 0000000 Lives: /-\\ /-\\"
+    obs = F.parse("\n".join(lines))
+    assert (37, 3) in obs["aliens"]

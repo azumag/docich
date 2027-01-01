@@ -9,8 +9,11 @@ polling) — they are NOT the ones the first bot assumed:
 * ``#``  destructible barriers (own missiles fired from under one are wasted).
 * ``/-^-\\`` the cannon (5 wide, ``^`` is the centre) on the row above the
          status line; the status line is ``Level: NN Score: NNNNNNN Lives: ...``.
-* aliens are 3 chars wide and animate between two frames
-  (``,^,``/``.-.``, ``_O-``/``-O_``, ``-o-``/``/o\\``).
+* aliens are 3 chars wide and animate between two frames.  The sprite set
+  depends on level: rows use ``,^,``/``.-.``, ``_O-``/``-O_``,
+  ``-o-``/``/o\\`` at level 1, ``o=o``/``o-o``, ``<O>``/``<o>``,
+  ``_x_``/``-x-`` at level 2, and ``*^*``/``o^o``, ``\\_/``/``/~\\``,
+  ``o o``/``oo `` at level 3.
 * a match ends with a "GAME OVER" screen drawn as giant ``#`` block letters
   (rows ~7-17, ~2 s, the status line stays) and then returns to the title
   screen (``Press SPACE to start``).  The literal text "Game Over" never
@@ -28,10 +31,11 @@ ROWS = 24
 TITLE_MARK = "Press SPACE to start"
 CANNON = "/-^-\\"
 STATUS_RE = re.compile(r"Level:\s*(\d+)\s+Score:\s*(\d+)")
-UFO_RE = re.compile(r"<[ o]{2,4}>")
-ALIEN_CHARS = frozenset(",^._-/\\Oo")
-
-
+UFO_RE = re.compile(r"<[ o]{3}>")
+ALIEN_SPRITES = frozenset((
+    ",^,", "_O-", "-o-", "o=o", "<O>", "_x_", "*^*", "\\_/", "o o",
+    ".-.", "-O_", "/o\\", "o-o", "<o>", "-x-", "o^o", "/~\\", "oo ",
+))
 BANNER_MIN_HASHES = 15  # '#' cells above row 15; barriers never sit that high
 
 
@@ -57,37 +61,64 @@ def _status_row(lines: list[str]) -> int | None:
     return None
 
 
-def _absorb_shots(line: str) -> str:
-    """A bomb/missile drawn inside an alien glyph must not split the alien."""
-    chars = list(line)
-    for x, ch in enumerate(chars):
-        if ch in ":!":
-            left = line[x - 1] if x > 0 else " "
-            right = line[x + 1] if x + 1 < len(line) else " "
-            if left in ALIEN_CHARS or right in ALIEN_CHARS:
-                chars[x] = "O"
-    return "".join(chars)
+def _sprite_hit_kind(line: str, centre: int) -> str | None:
+    """Return exact/shot for a width-three alien sprite centred at ``centre``.
+
+    Adjacent aliens are drawn with no separating space, so a contiguous-run
+    parser cannot recover column positions once some columns are missing.
+    Matching the fixed width-three sprites preserves the exact grid position.
+    A bomb or our missile can overwrite one cell of a live sprite; accept that
+    single-cell overwrite as a hit so the alien still blocks the firing lane.
+    """
+    start = centre - 1
+    if start < 0 or start + 3 > len(line):
+        return None
+    window = line[start:start + 3]
+    if window in ALIEN_SPRITES:
+        return "exact"
+    for sprite in ALIEN_SPRITES:
+        mismatches = [i for i in range(3) if window[i] != sprite[i]]
+        if len(mismatches) == 1 and window[mismatches[0]] in ":!":
+            return "shot"
+    return None
 
 
-def _alien_runs(line: str, y: int) -> list[tuple[int, int]]:
-    line = _absorb_shots(line)
-    out: list[tuple[int, int]] = []
-    x = 0
-    n = len(line)
-    while x < n:
-        if line[x] in ALIEN_CHARS:
-            start = x
-            while x < n and line[x] in ALIEN_CHARS:
-                x += 1
-            length = x - start
-            if length >= 2:
-                count = max(1, round(length / 3))
-                for k in range(count):
-                    cx = start + int((k + 0.5) * length / count)
-                    out.append((cx, y))
-        else:
-            x += 1
-    return out
+def _formation_residue(lines: list[str]) -> int | None:
+    """Infer the shared x modulo-3 residue of the rigid alien formation.
+
+    Exact sprites are cheap and unambiguous enough to seed the grid.  Only when
+    every visible alien is shot-damaged (a rare end-of-wave case) do we fall
+    back to the slower one-cell-overwrite match for residue inference.
+    """
+    counts = [0, 0, 0]
+    for line in lines:
+        for centre in range(1, len(line) - 1):
+            start = centre - 1
+            if line[start:start + 3] in ALIEN_SPRITES:
+                counts[centre % 3] += 1
+    best = max(range(3), key=counts.__getitem__)
+    if counts[best]:
+        return best
+
+    counts = [0, 0, 0]
+    for line in lines:
+        for centre in range(1, len(line) - 1):
+            if _sprite_hit_kind(line, centre) is not None:
+                counts[centre % 3] += 1
+    best = max(range(3), key=counts.__getitem__)
+    if counts[best]:
+        return best
+    return None
+
+
+def _alien_runs(line: str, y: int, residue: int | None) -> list[tuple[int, int]]:
+    if residue is None:
+        return []
+    return [
+        (centre, y)
+        for centre in range(1, len(line) - 1)
+        if centre % 3 == residue and _sprite_hit_kind(line, centre) is not None
+    ]
 
 
 def parse(text: str, tick: int = 0) -> dict:
@@ -101,7 +132,7 @@ def parse(text: str, tick: int = 0) -> dict:
     if not isinstance(text, str):
         return obs
     try:
-        lines = text.splitlines()
+        lines = [line[:COLS].ljust(COLS) for line in text.splitlines()]
         status_y = _status_row(lines)
         if status_y is not None:
             m = STATUS_RE.search(lines[status_y])
@@ -129,13 +160,17 @@ def parse(text: str, tick: int = 0) -> dict:
                 elif ch == "#" and len(obs["barriers"]) < 400:
                     obs["barriers"].append((x, y))
         alien_stop = player[1] if player else limit
+        alien_lines = []
         for y in range(alien_stop):
             line = lines[y]
             m = UFO_RE.search(line) if y <= 2 else None
             if m:
                 obs["ufo"] = (m.start() + 2, y)
                 line = line[: m.start()] + " " * (m.end() - m.start()) + line[m.end():]
-            obs["aliens"].extend(_alien_runs(line, y))
+            alien_lines.append(line)
+        residue = _formation_residue(alien_lines)
+        for y, line in enumerate(alien_lines):
+            obs["aliens"].extend(_alien_runs(line, y, residue))
     except Exception:  # noqa: BLE001 - parsing must never break the play loop
         pass
     return obs
