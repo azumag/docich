@@ -122,6 +122,10 @@ Observed sources (all read-only):
     summarizer, revalidated to fixed aggregate counts/statistics only; boards,
     samples, turn ids, stderr, paths and free-form analyzer output never leave
     the VM.
+  - one bounded read-only execution of the deployed merge pass-up summarizer,
+    revalidated to fixed aggregate counts/rates and uppercase decision-tag
+    distribution only; turn rows, boards, filenames, stderr, paths and raw
+    decision text never leave the VM.
   - the shared comment/audio queue the corners also gate on
     (${COMMENT_QUEUE_DIR:-tmp/.comment_queue}): only comment_*.txt /
     comment_*.playing counts, a fixed reason enum and the oldest item's age.
@@ -305,7 +309,7 @@ _HARD_DROP_ORDER = ("corners", "ai", "workers", "nethack_history",
 _HARD_KEEP = ("meta", "prediction", "lawsim", "severity_triggers",
               "worker_severity_summary", "ab_rejection_streak", "improvement",
               "ab_experiment", "soren_deadline_audit", "soren_landing_residuals",
-              "opencode_retention", "opencode_session_file",
+              "soren_merge_passup", "opencode_retention", "opencode_session_file",
               "twitch_oauth", "kick_oauth", "tracked_drift",
               "direct_overlay_implementation",
               "direct_overlay_runtime_implementation", "stream_title_day",
@@ -862,6 +866,13 @@ SOREN_RESIDUAL_SAMPLE_ROW_CHARS = 30
 # weakening that sanitizer.
 SOREN_RESIDUAL_SAMPLE_ROWS_PER_CHUNK = 16
 SOREN_RESIDUAL_DIGIT_ENCODE = str.maketrans("0123456789", "ABCDEFGHIJ")
+SOREN_MERGE_PASSUP_TIMEOUT_SECONDS = 8
+SOREN_MERGE_PASSUP_OUTPUT_MAX_BYTES = 16384
+SOREN_MERGE_PASSUP_GAME_LIMIT = 32
+SOREN_MERGE_PASSUP_MAX_COUNT = 10_000_000
+SOREN_MERGE_PASSUP_REASON_MAX = 8
+SOREN_MERGE_PASSUP_REASON_RE = re.compile(r"[A-Z0-9_]{1,64}\Z")
+SOREN_MERGE_PASSUP_BANDS = ("early(<20)", "mid(20-59)", "late(60+)")
 
 
 def _read_jsonl_tail_lines(path, max_bytes, max_lines):
@@ -1739,6 +1750,174 @@ def _collect_soren_landing_residuals(soren, now):
         result["status"] = "invalid_output"
         return result
     projected = _project_soren_landing_residuals(raw, now)
+    if projected is None:
+        result["status"] = "invalid_output"
+        return result
+    result.update(projected)
+    return result
+
+
+def _soren_merge_passup_count(value):
+    if type(value) is not int or not 0 <= value <= SOREN_MERGE_PASSUP_MAX_COUNT:
+        return None
+    return value
+
+
+def _soren_merge_passup_rate(numerator, denominator):
+    return round(100.0 * numerator / denominator, 1) if denominator else 0.0
+
+
+def _project_soren_merge_passup(data):
+    """Revalidate the helper's aggregate JSON into fixed numeric/tag shape.
+
+    The helper is reviewed and read-only, but its output is still treated as
+    untrusted boundary data. Counts must be bounded integers with internally
+    consistent denominators; reason keys survive only as short uppercase tag
+    names, never as free-form decision text.
+    """
+    if not isinstance(data, dict):
+        return None
+    count_keys = ("games", "turns", "direct_avail", "passup", "weaker_choice", "pocket_suspect")
+    counts = {}
+    for key in count_keys:
+        value = _soren_merge_passup_count(data.get(key))
+        if value is None:
+            return None
+        counts[key] = value
+    if (
+        counts["direct_avail"] > counts["turns"]
+        or counts["passup"] > counts["direct_avail"]
+        or counts["weaker_choice"] > counts["direct_avail"]
+        or counts["passup"] + counts["weaker_choice"] > counts["direct_avail"]
+        or counts["pocket_suspect"] > counts["turns"]
+    ):
+        return None
+
+    raw_bands = data.get("bands")
+    if not isinstance(raw_bands, dict):
+        return None
+    bands = {}
+    for band_name in SOREN_MERGE_PASSUP_BANDS:
+        raw_band = raw_bands.get(band_name)
+        if raw_band is None:
+            raw_band = {}
+        if not isinstance(raw_band, dict):
+            return None
+        band = {}
+        for key in ("turns", "direct_avail", "passup"):
+            value = _soren_merge_passup_count(raw_band.get(key, 0))
+            if value is None:
+                return None
+            band[key] = value
+        if (
+            band["direct_avail"] > band["turns"]
+            or band["passup"] > band["direct_avail"]
+        ):
+            return None
+        band["direct_avail_pct"] = _soren_merge_passup_rate(band["direct_avail"], band["turns"])
+        band["passup_pct"] = _soren_merge_passup_rate(band["passup"], band["direct_avail"])
+        bands[band_name] = band
+
+    raw_reasons = data.get("passup_reasons")
+    if not isinstance(raw_reasons, dict):
+        return None
+    reasons = []
+    invalid_reasons = 0
+    for tag, count in raw_reasons.items():
+        bounded_count = _soren_merge_passup_count(count)
+        if not isinstance(tag, str) or not SOREN_MERGE_PASSUP_REASON_RE.fullmatch(tag) or bounded_count is None:
+            invalid_reasons += 1
+            continue
+        reasons.append({"tag": tag, "count": bounded_count})
+    reasons.sort(key=lambda item: (-item["count"], item["tag"]))
+    truncated = len(reasons) > SOREN_MERGE_PASSUP_REASON_MAX
+    reasons = reasons[:SOREN_MERGE_PASSUP_REASON_MAX]
+
+    return {
+        **counts,
+        "direct_avail_pct": _soren_merge_passup_rate(counts["direct_avail"], counts["turns"]),
+        "passup_pct": _soren_merge_passup_rate(counts["passup"], counts["direct_avail"]),
+        "weaker_choice_pct": _soren_merge_passup_rate(counts["weaker_choice"], counts["direct_avail"]),
+        "pocket_suspect_pct": _soren_merge_passup_rate(counts["pocket_suspect"], counts["turns"]),
+        "bands": bands,
+        "passup_reasons": reasons,
+        "passup_reasons_truncated": truncated,
+        "passup_reasons_invalid": invalid_reasons,
+    }
+
+
+def _collect_soren_merge_passup(soren, now):
+    """Run the deployed pass-up summarizer and emit only fixed aggregates."""
+    root = Path(soren)
+    script = root / "tools" / "measure_merge_passup.py"
+    history = root / "game_history"
+    result = {"schema_version": 1, "status": "ok"}
+    if not script.is_file():
+        result["status"] = "script_missing"
+        return result
+    if not history.is_dir():
+        result["status"] = "history_missing"
+        return result
+    history_files = 0
+    newest_mtime = None
+    try:
+        for child in history.iterdir():
+            if child.suffix != ".jsonl":
+                continue
+            try:
+                info = child.stat()
+            except OSError:
+                continue
+            if not stat.S_ISREG(info.st_mode):
+                continue
+            history_files += 1
+            newest_mtime = info.st_mtime if newest_mtime is None else max(newest_mtime, info.st_mtime)
+    except OSError:
+        result["status"] = "history_unreadable"
+        return result
+    result["history_files"] = min(history_files, SOREN_MERGE_PASSUP_MAX_COUNT)
+    if newest_mtime is not None and newest_mtime <= now:
+        result["history_age_sec"] = min(max(int(now - newest_mtime), 0), 30 * 86400)
+    if history_files == 0:
+        result["status"] = "history_empty"
+        return result
+
+    started = time.monotonic()
+    try:
+        done = subprocess.run(
+            [
+                sys.executable, str(script), "--corpus", str(history),
+                "--completed-only", "--limit", str(SOREN_MERGE_PASSUP_GAME_LIMIT), "--json",
+            ],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL, timeout=SOREN_MERGE_PASSUP_TIMEOUT_SECONDS,
+            check=False, cwd="/tmp",
+            # The helper stays read-only and receives no production environment.
+            env={
+                "PATH": "/usr/local/bin:/usr/bin:/bin",
+                "LANG": "C.UTF-8",
+                "PYTHONDONTWRITEBYTECODE": "1",
+            })
+    except subprocess.TimeoutExpired:
+        result["status"] = "timeout"
+        return result
+    except (OSError, subprocess.SubprocessError):
+        result["status"] = "exec_failed"
+        return result
+    finally:
+        result["duration_ms"] = min(int((time.monotonic() - started) * 1000), 60000)
+    if done.returncode != 0:
+        result["status"] = "exec_failed"
+        return result
+    if len(done.stdout) > SOREN_MERGE_PASSUP_OUTPUT_MAX_BYTES:
+        result["status"] = "output_too_large"
+        return result
+    try:
+        raw = json.loads(done.stdout.decode("utf-8"))
+    except (UnicodeError, ValueError):
+        result["status"] = "invalid_output"
+        return result
+    projected = _project_soren_merge_passup(raw)
     if projected is None:
         result["status"] = "invalid_output"
         return result
@@ -26786,6 +26965,7 @@ def main(argv):
         "opencode_retention": opencode_retention,
         "soren_deadline_audit": _collect_soren_deadline_audit(soren, now),
         "soren_landing_residuals": _collect_soren_landing_residuals(soren, now),
+        "soren_merge_passup": _collect_soren_merge_passup(soren, now),
         "opencode_session_file": _collect_opencode_session_file(soren, now),
         "storage_artifacts": _collect_tmp_shared_objects(now),
         "soren91_drop_profile": _collect_soren91_drop_profile(soren),

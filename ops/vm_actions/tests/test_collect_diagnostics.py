@@ -204,6 +204,107 @@ def test_soren_landing_residuals_fail_closed_statuses(tmp_path):
     assert timeout["status"] == "timeout"
 
 
+def test_soren_merge_passup_projects_fixed_counts_rates_and_tags(tmp_path):
+    module = load_collector()
+    (tmp_path / "tools").mkdir()
+    (tmp_path / "game_history").mkdir()
+    history_file = tmp_path / "game_history" / "20270101_000000_score0100.jsonl"
+    history_file.write_text("{}\n", encoding="utf-8")
+    os.utime(history_file, (500, 500))
+    payload = {
+        "games": 2,
+        "turns": 10,
+        "direct_avail": 5,
+        "passup": 2,
+        "weaker_choice": 1,
+        "pocket_suspect": 1,
+        "bands": {
+            "early(<20)": {"turns": 4, "direct_avail": 2, "passup": 1},
+            "mid(20-59)": {"turns": 4, "direct_avail": 2, "passup": 1},
+            "late(60+)": {"turns": 2, "direct_avail": 1, "passup": 0},
+        },
+        "passup_reasons": {
+            "HEIGHT_CONTROL": 3,
+            "DEADLINE_GUARD": 2,
+            "lowercase-free-text-DO-NOT-PUBLISH": 99,
+        },
+        "raw_rows": "DO-NOT-PUBLISH",
+    }
+    (tmp_path / "tools" / "measure_merge_passup.py").write_text(
+        "import json, sys\n"
+        "assert '--completed-only' in sys.argv and '--limit' in sys.argv\n"
+        "print(json.dumps(" + repr(payload) + "))\n", encoding="utf-8")
+    output = module._collect_soren_merge_passup(tmp_path, 1000)
+    assert "soren_merge_passup" in module._HARD_KEEP
+    assert output["status"] == "ok"
+    assert output["games"] == 2
+    assert output["turns"] == 10
+    assert output["direct_avail"] == 5
+    assert output["direct_avail_pct"] == 50.0
+    assert output["passup_pct"] == 40.0
+    assert output["weaker_choice_pct"] == 20.0
+    assert output["pocket_suspect_pct"] == 10.0
+    assert output["bands"]["early(<20)"] == {
+        "turns": 4, "direct_avail": 2, "passup": 1,
+        "direct_avail_pct": 50.0, "passup_pct": 50.0,
+    }
+    assert output["passup_reasons"] == [
+        {"tag": "HEIGHT_CONTROL", "count": 3},
+        {"tag": "DEADLINE_GUARD", "count": 2},
+    ]
+    assert output["passup_reasons_invalid"] == 1
+    assert output["history_files"] == 1
+    assert output["history_age_sec"] == 500
+    rendered = json.dumps(output)
+    assert "DO-NOT-PUBLISH" not in rendered
+    assert "raw_rows" not in rendered
+
+
+def test_soren_merge_passup_fail_closed_statuses(tmp_path):
+    module = load_collector()
+    missing = module._collect_soren_merge_passup(tmp_path, 1000)
+    assert missing["status"] == "script_missing"
+
+    (tmp_path / "tools").mkdir()
+    script = tmp_path / "tools" / "measure_merge_passup.py"
+    script.write_text("print('{}')\n", encoding="utf-8")
+    missing_history = module._collect_soren_merge_passup(tmp_path, 1000)
+    assert missing_history["status"] == "history_missing"
+
+    (tmp_path / "game_history").mkdir()
+    empty_history = module._collect_soren_merge_passup(tmp_path, 1000)
+    assert empty_history["status"] == "history_empty"
+
+    (tmp_path / "game_history" / "latest.jsonl").write_text("{}\n", encoding="utf-8")
+    invalid = module._collect_soren_merge_passup(tmp_path, 1000)
+    assert invalid["status"] == "invalid_output"
+    assert "duration_ms" in invalid
+
+    script.write_text("import time\ntime.sleep(2)\n", encoding="utf-8")
+    with mock.patch.object(module, "SOREN_MERGE_PASSUP_TIMEOUT_SECONDS", 0.1):
+        timeout = module._collect_soren_merge_passup(tmp_path, 1000)
+    assert timeout["status"] == "timeout"
+
+
+def test_soren_merge_passup_rejects_inconsistent_counts(tmp_path):
+    module = load_collector()
+    base = {
+        "games": 1,
+        "turns": 2,
+        "direct_avail": 1,
+        "passup": 1,
+        "weaker_choice": 0,
+        "pocket_suspect": 0,
+        "bands": {},
+        "passup_reasons": {},
+    }
+    assert module._project_soren_merge_passup(base) is not None
+    bad = dict(base, passup=2)
+    assert module._project_soren_merge_passup(bad) is None
+    bad = dict(base, bands={"early(<20)": {"turns": 1, "direct_avail": 2, "passup": 0}})
+    assert module._project_soren_merge_passup(bad) is None
+
+
 def test_soren_game_projection_is_bounded_and_read_only(tmp_path):
     module = load_collector()
     (tmp_path / "tmp/state").mkdir(parents=True)
