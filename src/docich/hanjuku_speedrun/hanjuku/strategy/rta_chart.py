@@ -694,6 +694,18 @@ def _castles_done(mem) -> bool:
             and not any(not chart.is_boss_castle(c) and c not in held for c in chart.castles(4)))
 
 
+def _nobody_to_send(mem) -> bool:
+    """Every castle of ours is known to hold no more than the guard it keeps."""
+    from docich.hanjuku_speedrun.hanjuku.state.regions import world as _world
+    from docich.hanjuku_speedrun.hanjuku.strategy import replan, routes
+    garrison, away = _world(mem).get('garrison') or {}, _away(mem)
+    for castle in replan._owned(mem) & set(chart.castles(mem.get('chapter') or 0)):
+        free = set(replan._known_residents(mem, garrison, castle) or ()) - away
+        if len(free) > routes.source_keep(mem, castle) and free - {chart.HERO}:
+            return False
+    return True
+
+
 def arrivals_unread(mem, castle) -> int:
     """How many generals last sent to this castle should stand there unlisted."""
     from docich.hanjuku_speedrun.hanjuku.state.regions import world as _world
@@ -793,6 +805,13 @@ def hands_off(mem, order) -> bool:
         # one general known in each castle while 主人公 and リースリング had arrived
         # unread, and the reads waited for two armies on another road.
         if order.get('roster_probe') is True and _castles_done(mem):
+            return False
+        # The same with a castle still to take: 主人公 had reached ビクトリア, where
+        # アルテミス could leave once he was seen there. One march on another road
+        # held that read for five minutes, every other castle down to its guard
+        # (g2059 2027-01-02 07:39:08-07:44:49).
+        if (order.get('roster_probe') is True and mem.get('chapter') == 4
+                and arrivals_unread(mem, order.get('source')) and _nobody_to_send(mem)):
             return False
         # The one list that shows who can march next never waits: chapter 5 had
         # the read planned and refused for 1400 observations, with one march

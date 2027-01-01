@@ -32,6 +32,20 @@ def test_the_party_remembers_that_the_save_advanced_the_chapter(monkeypatch):
     assert starter._enter_next_chapter_after_save(mem) is False      # one save, one chapter
 
 
+@pytest.mark.parametrize('saved, chapter, reads', [(True, 4, None), (False, 3, campaign.CHAPTER_NUMBER_READS)])
+def test_from_the_save_through_the_party_to_the_first_map(monkeypatch, saved, chapter, reads):
+    blank = Screen(lines=[], text='', kind='text', hand=None)
+    mem = {'chapter': 3, 'tick': 100, **({'chapter_end_save': {'chapter': 3, 'tick': 99}} if saved else {})}
+    with monkeypatch.context() as picker:
+        picker.setattr(starter, '_chapter_boss_finished', lambda *_a: True)
+        picker.setattr(starter, 'kind', lambda _screen: 'picker')
+        picker.setattr(starter, 'rows', lambda *_a, **_k: None)
+        starter.step(blank, mem, None)
+    mem['starter_party'].update(confirm_sent=True, selected=['アルテミス'])
+    starter.step(blank, mem, None)
+    assert (mem['chapter'], mem.get('chapter_number_unread')) == (chapter, reads)
+
+
 def _order():
     return {'step': 'A:1:M1', 'source': HOME, 'target': 'ビクトリア', 'cards': [], 'note': '', 'after': ()}
 
