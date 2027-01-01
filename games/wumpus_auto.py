@@ -94,9 +94,9 @@ def read_until_prompt(master: int, timeout: float = 5.0) -> str:
 class Player:
     """Cautious Wumpus player using exact static-hazard constraints.
 
-    Each warning is a disjunctive constraint: at least one neighbouring room
-    contains the corresponding hazard, and a repeated warning raises that lower
-    bound to two, while absence of the warning proves
+    Each warning is a disjunctive constraint: exactly one neighbouring room
+    contains the corresponding hazard, and a repeated warning raises that exact
+    count to two, while absence of the warning proves
     every neighbour clear for that hazard.  With only twenty rooms and two
     pits/bats, exhaustive pair enumeration is small and avoids the older
     set-union approximation, which confused "possibly one of these rooms"
@@ -128,7 +128,7 @@ class Player:
         excluded: set[int],
         required: set[int] | None = None,
     ) -> list[tuple[int, int]]:
-        """Exact two-object placements satisfying the minimum-count constraints."""
+        """Exact two-object placements satisfying the exact-count constraints."""
         required = required or set()
         if len(required) > 2:
             return []
@@ -139,7 +139,7 @@ class Player:
                 continue
             if pairset & negative or pairset & excluded:
                 continue
-            if all(len(pairset & constraint) >= count for constraint, count in positive):
+            if all(len(pairset & constraint) == count for constraint, count in positive):
                 out.append(pair)
         return out
 

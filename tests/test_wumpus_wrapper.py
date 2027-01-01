@@ -45,6 +45,18 @@ def test_wumpus_double_draft_requires_two_adjacent_pits():
     assert all(set(pair) <= neighbors for pair in pairs)
 
 
+def test_wumpus_single_draft_is_an_exact_adjacent_pit_count():
+    player = wumpus_auto.Player()
+    player.observe(
+        "I FEEL A DRAFT\nYOU ARE IN ROOM 1\n"
+        "TUNNELS LEAD TO 2 5 8\n"
+    )
+    neighbors = set(wumpus_auto.CAVE[0])
+    pairs = player.infer()["pit_pairs"]
+    assert pairs
+    assert all(len(set(pair) & neighbors) == 1 for pair in pairs)
+
+
 def test_wumpus_bat_snatch_marks_the_entered_room_as_a_bat():
     player = wumpus_auto.Player()
     player.pending_move = 2
