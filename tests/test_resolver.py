@@ -135,10 +135,7 @@ class PolicyTest(unittest.TestCase):
         # "escapes" are already one robot move away.  The correct Chebyshev
         # count makes 'n' the uniquely safest high-mobility move.
         st = dict(robots.DEFAULT_STRATEGY)
-        for key in (
-            "w_collision", "w_dist", "w_near", "w_edge", "w_wait",
-            "w_junk", "w_lure", "w_approach", "w_endgame",
-        ):
+        for key in ("w_dist", "w_near", "w_edge", "w_wait", "w_junk"):
             st[key] = 0.0
         st["w_mob"] = 100.0
         board = robots.Board(
@@ -152,29 +149,39 @@ class PolicyTest(unittest.TestCase):
         )
         self.assertEqual(robots._choose_move(board, st), "n")
 
-    def test_lure_bonus_steers_toward_junk_path(self):
-        # robot 5 cells right, junk on its pursuit line: a huge w_lure must
-        # make the player hold the line (wait/h/l all keep the robot's path
-        # through the junk); any off-line move would lose the lure bonus
-        rows = ["              ", "     @   * +  ", "              "]
-        key = self.decide(_pane(rows), {"w_lure": 1000.0})[0]
-        self.assertIn(key, (robots.WAIT_KEY, "h", "l"))
+    def test_future_value_finds_multi_turn_clear(self):
+        # These three robots do not collide on the first turn.  They converge
+        # in order along the pursuit path toward (4, 5), and the finite
+        # search can therefore prove a wave clear instead of relying on the
+        # retired straight-line junk-ray heuristic.
+        st = dict(robots.DEFAULT_STRATEGY)
+        value = robots._future_value(
+            [(0, 0), (1, 1), (2, 1)], set(), (4, 5), 3, st, 8, 6
+        )
+        self.assertGreaterEqual(value, robots.CLEAR_VALUE)
 
-    def test_endgame_approach_walks_to_kill_spot(self):
-        # One robot and one junk heap, offset so waiting in place is not
-        # already a forced clear.  With distance terms disabled a huge
-        # w_approach must walk the player toward the beyond-junk kill cell.
-        rows = [
-            "                     ",
-            "     @               ",
-            "          *          ",
-            "               +     ",
-            "                     ",
-        ]
-        key = self.decide(
-            _pane(rows), {"w_dist": 0.0, "w_lure": 0.0, "w_approach": 100.0}
-        )[0]
-        self.assertEqual(key, "l")
+    def test_simulate_detail_carries_new_junk_forward(self):
+        # In this line the first two robots collide on turn 3 at (4, 4).  The
+        # third does not arrive until turn 4; it survives only if the replay
+        # forgets that the collision created junk, so the detailed transition
+        # must carry that new heap into the next turn.
+        robots_now = [(0, 0), (1, 1), (2, 1)]
+        junk = set()
+        target = (4, 5)
+        for _ in range(3):
+            robots_now, _killed, killed_cells, hits = robots._simulate_detail(
+                robots_now, junk, target
+            )
+            self.assertEqual(hits, 0)
+            junk |= killed_cells
+        self.assertEqual(robots_now, [(3, 3)])
+        self.assertEqual(junk, {(4, 4)})
+        survivors, killed, killed_cells, hits = robots._simulate_detail(
+            robots_now, junk, target
+        )
+        self.assertEqual(
+            (survivors, killed, killed_cells, hits), ([], 1, {(4, 4)}, 0)
+        )
 
     def test_endgame_wait_commits_on_kill_spot(self):
         # player already on the kill spot (robot 3 away, junk between):
@@ -477,7 +484,7 @@ class GnurobotsResolverTest(unittest.TestCase):
             self.assertEqual(st["food_urgency"], 400.0)
             self.assertNotIn("w_collision", st)  # robots既定は混入しない
             st2 = read_strategy_for_game("robots", Path(td) / "missing.json")
-            self.assertIn("w_collision", st2)
+            self.assertIn("w_dist", st2)
 
 
 class PerturbTest(unittest.TestCase):

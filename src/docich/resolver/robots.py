@@ -13,8 +13,8 @@ Rules implemented (bsdgames robots):
   (``t``).  ``w`` is bsdgames' "wait for end" fast-forward and is fatal
   unless the level clears exactly on that turn: the resolver never sends
   it (verified empirically on the production pane, 2026-09-05).
-- Every turn each robot ``+`` simultaneously moves one cell toward the
-  player (both axes independently).
+- Every turn each live robot ``+`` moves one cell toward the player
+  (both axes independently).
 - A robot stepping onto a robot or onto junk ``*`` dies into junk (score).
 - A robot stepping onto the player kills the player (match over).
 - Junk is impassable for the player and stepping onto a robot's cell is
@@ -44,21 +44,35 @@ DIRECTIONS: dict[str, Cell] = {
 }
 
 DEFAULT_STRATEGY: dict[str, "float | bool"] = {
-    "w_collision": 40.0,  # score per robot removed by a forced collision
     "w_dist": 5.0,        # score per cell of nearest-robot distance
     "w_near": 8.0,        # penalty per robot within danger_radius
     "danger_radius": 2.0,
     "w_mob": 2.5,         # score per safe escape option after the move
     "w_edge": 3.0,        # penalty per missing border cell of clearance
     "w_wait": 0.5,        # tie-break bonus for waiting (robots collide on their own)
-    "w_junk": 2.0,        # score per junk cell adjacent to the landing cell (lure)
-    "w_lure": 15.0,       # score when a robot's 3-step pursuit path crosses junk
-    "w_approach": 4.0,    # score per cell closed toward the endgame kill spot
-    "w_endgame": 12.0,    # commit bonus for standing on the kill spot (<=2 robots)
+    "w_junk": 2.0,        # score per permanent junk cell adjacent at the horizon
     "teleport_when_trapped": True,
 }
 
 WAIT_KEY = "."  # single-turn wait ('w' is the fatal wait-for-end fast-forward)
+
+# bsdgames awards exactly 10 points per robot (ROB_SCORE in robots.h).  The
+# retired one-ply policy used a larger heuristic collision weight because it
+# could not see beyond the next turn; the multi-turn lookahead below must
+# instead use the game's real reward units, or it overpays for a collision
+# that leaves the player in a dead corridor just outside the search horizon.
+ROBOT_SCORE = 10.0
+# Clearing a wave has no immediate score bonus, but it unlocks every later
+# wave.  Even the next wave is worth 100-400 points in robot kills, and later
+# waves compound that opportunity, so a forced clear is worth more than the
+# robots remaining in the current wave.  The depth-dependent term prefers the
+# shorter of two forced clears.  Depth 3 is the measured production trade-off:
+# it is deep enough to see collision set-ups and corridors that become fatal
+# after the first move, while staying near or below an eighth of the 800ms
+# production decision interval even in crowded fixed-seed headless positions.
+LOOKAHEAD_DEPTH = 3
+CLEAR_VALUE = 500.0
+CLEAR_SPEED_VALUE = 50.0
 
 _ROW_RE = re.compile(r"^\|(.*?)\|")
 _SCORE_RE = re.compile(r"\bScore:\s*(\d+)")
@@ -171,12 +185,21 @@ def _chebyshev(a: Cell, b: Cell) -> int:
     return max(abs(a[0] - b[0]), abs(a[1] - b[1]))
 
 
-def _simulate(robots: list[Cell], junk: set[Cell], target: Cell) -> tuple[list[Cell], int, int]:
-    """One simultaneous robot step toward ``target``.
+def _simulate_detail(
+    robots: list[Cell], junk: set[Cell], target: Cell
+) -> tuple[list[Cell], int, set[Cell], int]:
+    """One simultaneous robot step, including the cells that become junk.
 
-    Returns (surviving robot positions, robots killed by collisions or junk,
-    robots that land on ``target``).  Robots landing on ``target`` hit the
-    player: they are lethal, never scored as collision kills.
+    Upstream resolves robots in its internal array order as each one moves,
+    but the pane exposes only occupied cells and not that order.  The search
+    therefore uses the order-independent simultaneous aggregation shown here;
+    fixed-seed matches below measure the resulting policy rather than claiming
+    a byte-for-byte replay of upstream internals.  A third robot stepping
+    into a cell where two robots collide on that same turn dies as well, and
+    all such occupied collision cells become impassable junk before the next
+    player move.  The lookahead needs those cells: reusing the pre-turn junk
+    set would let a simulated robot walk through a heap that was created one
+    turn earlier.
     """
     counts: dict[Cell, int] = {}
     hits = 0
@@ -188,11 +211,24 @@ def _simulate(robots: list[Cell], junk: set[Cell], target: Cell) -> tuple[list[C
         counts[p] = counts.get(p, 0) + 1
     survivors: list[Cell] = []
     killed = 0
+    killed_cells: set[Cell] = set()
     for p, n in counts.items():
         if n >= 2 or p in junk:
             killed += n
+            killed_cells.add(p)
         else:
             survivors.append(p)
+    return survivors, killed, killed_cells, hits
+
+
+def _simulate(robots: list[Cell], junk: set[Cell], target: Cell) -> tuple[list[Cell], int, int]:
+    """One simultaneous robot step toward ``target``.
+
+    Returns (surviving robot positions, robots killed by collisions or junk,
+    robots that land on ``target``).  Robots landing on ``target`` hit the
+    player: they are lethal, never scored as collision kills.
+    """
+    survivors, killed, _killed_cells, hits = _simulate_detail(robots, junk, target)
     return survivors, killed, hits
 
 
@@ -228,119 +264,120 @@ def _stationary_wait_clears(robots: list[Cell], junk: set[Cell], target: Cell) -
     return False
 
 
-def _lure_cell(board: Board) -> Cell | None:
-    """The endgame kill spot: the cell just beyond a junk heap on a robot's
-    pursuit ray.
+def _transitions(
+    robots: list[Cell], junk: set[Cell], player: Cell, width: int, height: int
+) -> list[tuple[str, Cell, list[Cell], int, set[Cell]]]:
+    """Legal player moves and their modeled post-turn states.
 
-    Standing there and waiting makes the approaching robot step onto the
-    junk (its next step toward us is the junk cell itself).  With one or two
-    robots left this is the only reliable way to finish a level: parallel
-    pursuers never collide with each other, so the level cannot clear by
-    dodging alone.
+    The upstream game rejects a move onto an occupied cell and then advances
+    every robot one king-step toward the chosen player cell.  It is turn-based,
+    so wall-clock input latency does not belong in the model: the policy below
+    is a small depth-limited search over these modeled transitions.
     """
-    junk = set(board.junk)
-    robots = set(board.robots)
-    best: Cell | None = None
-    best_d: int | None = None
-    for r in board.robots:
-        for j in board.junk:
-            c = (j[0] + _sign(j[0] - r[0]), j[1] + _sign(j[1] - r[1]))
-            if not (0 <= c[0] < board.width and 0 <= c[1] < board.height):
-                continue
-            if c in junk or c in robots:
-                continue
-            d = _manhattan(board.player, c)
-            if best_d is None or d < best_d:
-                best, best_d = c, d
+    robot_set = set(robots)
+    out: list[tuple[str, Cell, list[Cell], int, set[Cell]]] = []
+    for key, (dx, dy) in [(WAIT_KEY, (0, 0))] + list(DIRECTIONS.items()):
+        target = (player[0] + dx, player[1] + dy)
+        if not (0 <= target[0] < width and 0 <= target[1] < height):
+            continue
+        if target in junk or target in robot_set:
+            continue
+        survivors, killed, killed_cells, hits = _simulate_detail(robots, junk, target)
+        if hits:
+            continue
+        out.append((key, target, survivors, killed, junk | killed_cells))
+    return out
+
+
+def _leaf_value(
+    robots: list[Cell], junk: set[Cell], player: Cell, st: dict, width: int, height: int
+) -> float:
+    """Static safety value used only at the fixed search horizon.
+
+    Modeled kills and forced clears are scored by the search itself.  The leaf
+    therefore carries only positional information the horizon cannot see:
+    distance from the nearest pursuer, crowding, and the number of king-wise
+    escape cells that no surviving robot can capture immediately.  Junk
+    adjacency remains useful beyond the horizon because heaps are permanent
+    terrain even when no robot reaches them inside three turns.  The older
+    straight-ray lure bonus is deliberately absent here: robots move by
+    independently closing x/y distance rather than following a geometric ray,
+    and exact fixed-seed comparisons did not sustain that approximation.
+    """
+    if not robots:
+        return CLEAR_VALUE
+    dmin = min(_manhattan(player, r) for r in robots)
+    nclose = sum(1 for r in robots if _manhattan(player, r) <= int(st["danger_radius"]))
+    mob = 0
+    for dx, dy in DIRECTIONS.values():
+        n = (player[0] + dx, player[1] + dy)
+        if 0 <= n[0] < width and 0 <= n[1] < height and n not in junk:
+            if all(_chebyshev(n, r) > 1 for r in robots):
+                mob += 1
+    clear = min(player[0], width - 1 - player[0], player[1], height - 1 - player[1])
+    value = st["w_dist"] * dmin - st["w_near"] * nclose + st["w_mob"] * mob
+    if clear < 2:
+        value -= st["w_edge"] * (2 - clear)
+    value += st["w_junk"] * sum(
+        1
+        for dx, dy in DIRECTIONS.values()
+        if (player[0] + dx, player[1] + dy) in junk
+    )
+    return value
+
+
+def _future_value(
+    robots: list[Cell], junk: set[Cell], player: Cell, depth: int, st: dict, width: int, height: int
+) -> float:
+    """Finite-horizon value of a modeled deterministic pursuit state."""
+    if not robots:
+        # ``depth`` is remaining budget, so a line that clears one turn earlier
+        # keeps the larger value.  This matters because a slower clear gives
+        # the post-horizon static evaluator no chance to prefer the safer line.
+        return CLEAR_VALUE + CLEAR_SPEED_VALUE * depth
+    if depth <= 0:
+        return _leaf_value(robots, junk, player, st, width, height)
+    best: float | None = None
+    for _key, target, survivors, killed, next_junk in _transitions(
+        robots, junk, player, width, height
+    ):
+        value = ROBOT_SCORE * killed + _future_value(
+            survivors, next_junk, target, depth - 1, st, width, height
+        )
+        if best is None or value > best:
+            best = value
+    if best is None:
+        # Every continuation is lethal inside the horizon.  Keep the value
+        # finite only so the root can compare otherwise identical dead lines;
+        # this remains a movement score rather than a teleport trigger because
+        # curses robot collision order is not recoverable from the pane.
+        return -10000.0
     return best
-
-
-def _lure_bonus(robots: list[Cell], junk: set[Cell], target: Cell, w_lure: float, horizon: int = 3) -> float:
-    """Reward positions whose pursuit path leads robots onto junk.
-
-    Two robots never collide with each other (parallel pursuit at constant
-    separation), so the endgame depends on luring them onto junk heaps.  For
-    each robot, walk up to ``horizon`` pursuit steps toward ``target``; the
-    first step that lands on junk scores (earlier = better).  A robot that
-    would reach the player itself within the horizon scores nothing (the
-    per-turn safety checks own that case).
-    """
-    bonus = 0.0
-    for r in robots:
-        p = r
-        for step in range(1, horizon + 1):
-            p = _step_toward(p, target)
-            if p == target:
-                break
-            if p in junk:
-                bonus += w_lure * (horizon - step + 1) / horizon
-                break
-    return bonus
 
 
 def _choose_move(board: Board, st: dict) -> str | None:
     junk = set(board.junk)
-    robot_set = set(board.robots)
     player = board.player
-    radius = int(st["danger_radius"])
     if len(board.robots) <= 2 and _stationary_wait_clears(board.robots, junk, player):
-        # A guaranteed level clear outranks the local mobility heuristic.  In
-        # particular, a correct Chebyshev escape count is low beside a closing
-        # robot even when the robot will die on junk before reaching us.
+        # A guaranteed level clear outranks the finite search.  This proof is
+        # not depth-limited, so it also handles a final robot that is still
+        # farther away than the three-turn lookahead.
         return WAIT_KEY
-    lure = _lure_cell(board) if len(board.robots) <= 2 else None
-    lure_d0 = _manhattan(player, lure) if lure is not None else 0
-    candidates: list[tuple[str, Cell]] = [(WAIT_KEY, player)]
-    for key, (dx, dy) in DIRECTIONS.items():
-        candidates.append((key, (player[0] + dx, player[1] + dy)))
+
     best_key: str | None = None
     best_score = float("-inf")
-    for key, target in candidates:
-        if not (0 <= target[0] < board.width and 0 <= target[1] < board.height):
-            continue
-        if target in junk or target in robot_set:
-            continue
-        survivors, killed, hits = _simulate(board.robots, junk, target)
-        if hits:
-            continue  # a robot steps onto this cell next turn: suicide
-        score = st["w_collision"] * killed
-        if survivors:
-            dmin = min(_manhattan(target, r) for r in survivors)
-            nclose = sum(1 for r in survivors if _manhattan(target, r) <= radius)
-        else:
-            dmin = 99
-            nclose = 0
-        score += st["w_dist"] * dmin
-        score -= st["w_near"] * nclose
-        mob = 0
-        for dx, dy in DIRECTIONS.values():
-            n = (target[0] + dx, target[1] + dy)
-            if 0 <= n[0] < board.width and 0 <= n[1] < board.height and n not in junk:
-                # Robots advance on both axes independently, so a diagonally
-                # adjacent survivor is one move away even though its Manhattan
-                # distance is two.  Mobility is a one-turn escape count; using
-                # Manhattan here counted those capturable diagonal cells as
-                # escapes and could steer the player toward a closing robot.
-                if all(_chebyshev(n, r) > 1 for r in survivors):
-                    mob += 1
-        score += st["w_mob"] * mob
-        jadj = sum(
-            1
-            for dx, dy in DIRECTIONS.values()
-            if (target[0] + dx, target[1] + dy) in junk
+    for key, target, survivors, killed, next_junk in _transitions(
+        board.robots, junk, player, board.width, board.height
+    ):
+        score = ROBOT_SCORE * killed + _future_value(
+            survivors,
+            next_junk,
+            target,
+            LOOKAHEAD_DEPTH - 1,
+            st,
+            board.width,
+            board.height,
         )
-        score += st["w_junk"] * jadj
-        score += _lure_bonus(board.robots, junk, target, st["w_lure"])
-        if lure is not None:
-            lure_d = _manhattan(target, lure)
-            score += st["w_approach"] * (lure_d0 - lure_d)
-            if lure_d == 0:
-                score += st["w_endgame"]
-        clear = min(
-            target[0], board.width - 1 - target[0], target[1], board.height - 1 - target[1]
-        )
-        if clear < 2:
-            score -= st["w_edge"] * (2 - clear)
         if key == WAIT_KEY:
             score += st["w_wait"]
         if score > best_score:
