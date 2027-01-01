@@ -97,7 +97,8 @@ def test_the_name_is_recorded_once_and_the_start_hp_is_the_first_reading(monkeyp
 
 @pytest.mark.parametrize('panel', [('ジェラート', 49, 'カシュー', 20), ('ジェラート', 0, 'ブリオッシュ', 20),
                                    ('ジェラート', 999, 'ブリオッシュ', 20), ('ブリオッシュ', 20, 'ブリオッシュ', 20),
-                                   ('ラビットサタン', 49, 'ブリオッシュ', 20)])
+                                   ('ラビットサタン', 49, 'ブリオッシュ', 20),
+                                   ('せいめいたい', 400, 'ブリオッシュ', 20), ('クイーン', 60, 'ブリオッシュ', 20)])
 def test_another_general_or_a_misread_is_not_taken_for_this_fight(monkeypatch, panel):
     mem, _ = meet(monkeypatch)
     assert adopt(mem, panel, panel, panel) == [None] * 3

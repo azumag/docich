@@ -2178,6 +2178,7 @@ def _adopted_enemy_panel(mem, cur, b):
     seen = cur.pop('enemy_panel_seen', None)
     maximum = general_max_hp(b.enemy)
     if (maximum is None or b.enemy_hp > maximum or b.ally != cur.get('ally') or b.enemy == b.ally
+            or b.enemy in reference.BOSS_GENERALS
             or b.enemy == chart.BOSSES.get(mem.get('chapter') or 0)):   # a boss has his own entry evidence
         return None
     if not isinstance(seen, list) or seen[0] != b.enemy:
@@ -2191,12 +2192,13 @@ def _adopted_enemy_panel(mem, cur, b):
     cur.pop('enemy_panel_pending', None)
     cur['enemy'], cur['start_enemy_hp'], cur['enemy_hp'] = b.enemy, seen[1], b.enemy_hp
     # What the opening decides by the enemy's name was skipped while it was unread.
-    _bind_substitute_defender(mem, cur, b)
+    if b.ally_hp > 0:
+        _bind_substitute_defender(mem, cur, b)
     if cur.get('event_duel') is not True:
-        cur['planned_cards'] = _planned_battle_cards(mem, cur, b.enemy) or cur.get('planned_cards') or []
+        cur['planned_cards'] = _planned_battle_cards(mem, cur, b.enemy)
     _record(mem, 'battle_summon_enemy_named', **_battle_labels(cur), ally=b.ally, enemy=b.enemy,
             castle=cur.get('castle'), side=cur.get('side'),
-            observed_metric={'enemy_hp': b.enemy_hp, 'ally_hp': b.ally_hp},
+            observed_metric={'start_enemy_hp': seen[1], 'enemy_hp': b.enemy_hp, 'ally_hp': b.ally_hp},
             reason='召喚戦のメニューから開いた戦闘記録に、召喚獣が倒れた後のパネルで読めた敵将の名前とHPを入れる')
     return True
 
