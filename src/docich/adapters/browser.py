@@ -38,6 +38,12 @@ DEVTOOLS_BASE_PORT = 9222
 DEVTOOLS_PORT_RANGE = 1000
 READY_POLL_S = 0.4
 READY_IO_TIMEOUT_S = 0.1  # coordinator cancel grace (0.5s) より十分短い I/O slice
+# Starting Node plus one CDP round trip on a page that is still compiling wasm
+# routinely exceeds the readiness poll slice on the loaded production host, so
+# the helper retries inside its own budget and is killed on cancel.
+HOOK_INSTALL_BUDGET_S = 15.0
+HOOK_INSTALL_EXIT_GRACE_S = 1.0
+WINDOW_PLACE_BUDGET_S = 8.0
 RUNTIME_OWNED_FLAGS = ("--user-data-dir", "--remote-debugging-port")
 # The page hook is installed by the coordinator process, while the screenshot
 # brain runs in the separate agent process.  This small runtime-local record is
@@ -681,7 +687,9 @@ class BrowserCoordinatorAdapter:
             data = json.loads(response.read().decode("utf-8", errors="replace"))
         return data if isinstance(data, list) else []
 
-    def _install_game_key_scroll_guard(self, expected_url: str, timeout: float) -> bool:
+    def _install_game_key_scroll_guard(
+        self, expected_url: str, timeout: float, cancel=None
+    ) -> bool:
         """Install the fixed key-scroll guard through loopback DevTools.
 
         Gameplay input deliberately remains on the X11 path.  This one-time
@@ -711,8 +719,9 @@ class BrowserCoordinatorAdapter:
             print("docich: 警告: browser key scroll guard を install できません", file=sys.stderr)
             return False
         backing_size = _canvas_backing_size(raw) or (0, 0)
+        started = time.monotonic()
         try:
-            result = procs.run(
+            result = procs.run_cancellable(
                 [
                     node,
                     str(script),
@@ -722,16 +731,59 @@ class BrowserCoordinatorAdapter:
                     "1" if raw.get("prevent_game_key_scroll", False) is True else "0",
                     str(backing_size[0]),
                     str(backing_size[1]),
+                    str(max(1, int(timeout * 1000))),
                 ],
-                timeout=timeout,
+                # The helper normally ends on its own budget; the grace only
+                # covers its startup and exit.
+                timeout=timeout + HOOK_INSTALL_EXIT_GRACE_S,
+                cancel=cancel,
             )
-        except (OSError, TimeoutExpired):
+        except OSError:
             result = None
         if result is None or result.returncode != 0:
-            print("docich: 警告: browser key scroll guard を install できません", file=sys.stderr)
+            code = "timeout" if result is None else result.returncode
+            print(
+                "docich: 警告: browser key scroll guard を install できません "
+                f"(exit={code}, elapsed={time.monotonic() - started:.1f}s)",
+                file=sys.stderr,
+            )
             return False
         _write_browser_hook_state(self.spec.runtime_dir, self.spec, fit_game_canvas)
         return True
+
+    def _place_viewport_window(self, timeout: float, cancel=None) -> bool:
+        """Remove the WM frame so the page fills exactly the broadcast viewport.
+
+        An app-mode window is an ordinary window, so Xfwm4 adds a title bar
+        that covers the banner above the viewport and shifts the page away from
+        the rectangle that screen-reading brains assume.  Best effort.
+        """
+        if browser_raw(self.game).get("use_viewport", False) is not True:
+            return False
+        pattern = browser_raw(self.game).get("window_pattern", DEFAULT_WINDOW_PATTERN)
+        deadline = time.monotonic() + timeout
+        try:
+            while not (cancel is not None and cancel.is_set()):
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                # The title appears only once the page has loaded.
+                window_id = self.xkit.find_window(pattern, timeout=min(0.3, remaining))
+                if window_id is None:
+                    time.sleep(min(0.1, remaining))
+                    continue
+                if self.xkit.place_undecorated(
+                    window_id,
+                    *browser_window_rect(self.g, self.game),
+                    timeout=max(0.0, deadline - time.monotonic()),
+                    cancel=cancel,
+                ):
+                    return True
+                break
+        except (OSError, ValueError) as exc:
+            print(f"docich: 警告: browser window 配置エラー: {type(exc).__name__}", file=sys.stderr)
+        print("docich: 警告: browser window の枠を除去・配置できません", file=sys.stderr)
+        return False
 
     def _probe_expected_url(self, deadline: float, cancel) -> None:
         expected = str(browser_raw(self.game).get("url") or "")
@@ -750,12 +802,17 @@ class BrowserCoordinatorAdapter:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     raise ReadinessTimeoutError(timeout_message)
-                # One local Node/CDP round trip is normally well under 100ms.
-                # Keep even this one-time install inside the coordinator cancel
-                # grace instead of adding an unbounded synchronous subprocess.
+                # Both steps are presentation-only and best effort: leave at
+                # least half of the remaining request budget to the switch.
                 self._install_game_key_scroll_guard(
-                    expected, min(READY_POLL_S, max(0.05, remaining))
+                    expected, min(HOOK_INSTALL_BUDGET_S, remaining / 2), cancel
                 )
+                self._place_viewport_window(
+                    min(WINDOW_PLACE_BUDGET_S, max(0.0, deadline - time.monotonic()) / 2),
+                    cancel,
+                )
+                if cancel is not None and cancel.is_set():
+                    raise ReadinessTimeoutError("adapter call はcancelされました")
                 return
             self._poll_wait(deadline, cancel, timeout_message)
 

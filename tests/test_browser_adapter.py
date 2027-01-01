@@ -213,10 +213,10 @@ class TestCommandBuild(BrowserAdapterTestBase):
         )
         completed = mock.Mock(returncode=0)
         with mock.patch.object(browser.procs, "which", return_value="/usr/bin/node"), \
-                mock.patch.object(browser.procs, "run", return_value=completed) as run:
+                mock.patch.object(browser.procs, "run_cancellable", return_value=completed) as run:
             adapter._install_game_key_scroll_guard("https://example.invalid/game", 1.0)
         cmd = run.call_args.args[0]
-        self.assertEqual(cmd[-4:], ["1", "0", "640", "420"])
+        self.assertEqual(cmd[-5:], ["1", "0", "640", "420", "1000"])
         # The state file must follow the coordinator's exact runtime_dir,
         # because that is the runtime identity the fenced screenshot agent reads.
         hook_state = adapter.spec.runtime_dir / browser.BROWSER_HOOK_STATE_FILE

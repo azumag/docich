@@ -287,7 +287,7 @@ class TestReadiness(BrowserCoordinatorTestBase):
             return_value=[{"url": "http://127.0.0.1:8080/"}],
         ), mock.patch(
             "docich.adapters.browser.procs.which", return_value="/usr/bin/node"
-        ), mock.patch("docich.adapters.browser.procs.run") as run:
+        ), mock.patch("docich.adapters.browser.procs.run_cancellable") as run:
             run.return_value.returncode = 0
             self.adapter.readiness(time.monotonic() + 5, None)
         argv = run.call_args.args[0]
@@ -297,7 +297,11 @@ class TestReadiness(BrowserCoordinatorTestBase):
         self.assertEqual(argv[3], "http://127.0.0.1:8080")
         self.assertEqual(argv[4], "0")
         self.assertEqual(argv[5], "1")
-        self.assertLessEqual(run.call_args.kwargs["timeout"], browser.READY_POLL_S)
+        # A 0.4s slice lost the hook on the loaded production host; the helper
+        # now owns a seconds-long budget that stays within half the deadline.
+        self.assertGreater(run.call_args.kwargs["timeout"], browser.READY_POLL_S)
+        self.assertLessEqual(int(argv[8]), 2500)
+        self.assertGreater(int(argv[8]), 1000)
 
     def test_readiness_fit_canvas_does_not_implicitly_enable_key_scroll_guard(self):
         self._ready_window()
@@ -308,7 +312,7 @@ class TestReadiness(BrowserCoordinatorTestBase):
             return_value=[{"url": "http://127.0.0.1:8080/"}],
         ), mock.patch(
             "docich.adapters.browser.procs.which", return_value="/usr/bin/node"
-        ), mock.patch("docich.adapters.browser.procs.run") as run:
+        ), mock.patch("docich.adapters.browser.procs.run_cancellable") as run:
             run.return_value.returncode = 0
             self.adapter.readiness(time.monotonic() + 5, None)
         argv = run.call_args.args[0]
@@ -327,7 +331,7 @@ class TestReadiness(BrowserCoordinatorTestBase):
             return_value=[{"url": "http://127.0.0.1:8080/"}],
         ), mock.patch(
             "docich.adapters.browser.procs.which", return_value="/usr/bin/node"
-        ), mock.patch("docich.adapters.browser.procs.run") as run:
+        ), mock.patch("docich.adapters.browser.procs.run_cancellable") as run:
             run.return_value.returncode = 1
             self.adapter.readiness(time.monotonic() + 5, None)
         hook_state = self.spec.runtime_dir / browser.BROWSER_HOOK_STATE_FILE
@@ -338,9 +342,61 @@ class TestReadiness(BrowserCoordinatorTestBase):
         with mock.patch.object(
             self.adapter, "_devtools_pages",
             return_value=[{"url": "http://127.0.0.1:8080/"}],
-        ), mock.patch("docich.adapters.browser.procs.run") as run:
+        ), mock.patch("docich.adapters.browser.procs.run_cancellable") as run:
             self.adapter.readiness(time.monotonic() + 5, None)
         run.assert_not_called()
+
+    def test_readiness_cancel_during_hook_install_raises(self):
+        self._ready_window()
+        self.adapter.game.raw["browser"]["fit_game_canvas"] = True
+        cancel = threading.Event()
+
+        def cancelled(*_args, **kwargs):
+            self.assertIs(kwargs["cancel"], cancel)
+            cancel.set()
+            return None
+
+        with mock.patch.object(
+            self.adapter, "_devtools_pages",
+            return_value=[{"url": "http://127.0.0.1:8080/"}],
+        ), mock.patch(
+            "docich.adapters.browser.procs.which", return_value="/usr/bin/node"
+        ), mock.patch(
+            "docich.adapters.browser.procs.run_cancellable", side_effect=cancelled
+        ), self.assertRaises(ReadinessTimeoutError):
+            self.adapter.readiness(time.monotonic() + 5, cancel)
+        hook_state = self.spec.runtime_dir / browser.BROWSER_HOOK_STATE_FILE
+        self.assertIn('"fit_game_canvas":false', hook_state.read_text(encoding="utf-8"))
+
+    def _readiness_with_pages(self):
+        self._ready_window()
+        with mock.patch.object(
+            self.adapter, "_devtools_pages",
+            return_value=[{"url": "http://127.0.0.1:8080/"}],
+        ):
+            self.adapter.readiness(time.monotonic() + 5, None)
+
+    def test_readiness_places_viewport_window_without_frame(self):
+        self.adapter.game.raw["browser"]["use_viewport"] = True
+        d = self.g.display
+        d.viewport_x, d.viewport_y, d.viewport_width, d.viewport_height = 0, 90, 960, 540
+        self.xkit.find_window.side_effect = [None, "77"]
+        self.xkit.place_undecorated.return_value = True
+        self._readiness_with_pages()
+        self.assertEqual(self.xkit.place_undecorated.call_args.args, ("77", 0, 90, 960, 540))
+
+    def test_readiness_window_placement_failure_is_best_effort(self):
+        self.adapter.game.raw["browser"]["use_viewport"] = True
+        d = self.g.display
+        d.viewport_x, d.viewport_y, d.viewport_width, d.viewport_height = 0, 90, 960, 540
+        self.xkit.find_window.return_value = "77"
+        self.xkit.place_undecorated.return_value = False
+        self._readiness_with_pages()
+        self.xkit.place_undecorated.assert_called_once()
+
+    def test_readiness_leaves_non_viewport_window_alone(self):
+        self._readiness_with_pages()
+        self.xkit.place_undecorated.assert_not_called()
 
     def test_readiness_missing_window_fails(self):
         with mock.patch.object(self.adapter, "_devtools_pages", return_value=[]):

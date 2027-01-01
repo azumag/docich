@@ -5,6 +5,7 @@ import os
 import shutil
 import subprocess
 import threading
+import time
 from pathlib import Path
 
 EXTRA_PATH_DIRS = ("/usr/games", "/usr/local/games")
@@ -156,6 +157,47 @@ def run_bounded_output(
             process.wait()
         if reader.ident is not None:
             reader.join(timeout=1)
+
+
+def run_cancellable(
+    cmd: list[str],
+    *,
+    timeout: float,
+    cancel: threading.Event | None = None,
+    env_extra: dict | None = None,
+    poll_s: float = 0.1,
+) -> subprocess.CompletedProcess | None:
+    """Run a small-output command, returning None on timeout or cancellation.
+
+    Coordinator adapter calls must react to ``cancel`` within a short grace
+    period, which a plain ``run(timeout=...)`` lasting seconds cannot do.  The
+    child is always killed and reaped before this returns.
+    """
+    deadline = time.monotonic() + timeout
+    process = subprocess.Popen(
+        cmd,
+        env=_build_env(env_extra, False),
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+    )
+    try:
+        while True:
+            if cancel is not None and cancel.is_set():
+                return None
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return None
+            try:
+                stdout, _ = process.communicate(timeout=min(poll_s, remaining))
+            except subprocess.TimeoutExpired:
+                continue
+            return subprocess.CompletedProcess(cmd, process.returncode, stdout, "")
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.communicate()
 
 
 def which(name: str) -> str | None:
