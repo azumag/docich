@@ -2827,6 +2827,74 @@ class StorageSummaryTests(unittest.TestCase):
         self.assertIn("retention_attempt_readable=0", context)
         self.assertIn("retention_attempt_reason=unknown", context)
 
+    def test_storage_reclaim_renders_fixed_stage_status(self):
+        leaf = {"present": True, "scan_complete": True, "count": 1, "allocated_bytes": 10}
+        breakdown = {"version": 2}
+        for category in summary.TREE_CATEGORIES + summary.V2_TREE_CATEGORIES:
+            breakdown[category] = leaf
+        data = {
+            "storage_breakdown": breakdown,
+            "storage_reclaim_staged": {
+                "status": "ok",
+                "present": True,
+                "readable": True,
+                "apply": True,
+                "age_sec": 123,
+                "stale": False,
+                "stages": {
+                    "journal_vacuum": {"result": "failed", "reason": "sudo_denied"},
+                    "sys_tmp_test_artifacts": {"result": "ok", "reason": "none"},
+                },
+            },
+        }
+        available, _incomplete, context = summary.render(data)
+        self.assertEqual(available, 1)
+        self.assertIn("storage_reclaim_status=ok", context)
+        self.assertIn("storage_reclaim_present=1", context)
+        self.assertIn("storage_reclaim_readable=1", context)
+        self.assertIn("storage_reclaim_apply=1", context)
+        self.assertIn("storage_reclaim_age_sec=123", context)
+        self.assertIn("storage_reclaim_stale=0", context)
+        self.assertIn("storage_reclaim_journal_vacuum=failed", context)
+        self.assertIn("storage_reclaim_journal_vacuum_reason=sudo_denied", context)
+        self.assertIn("storage_reclaim_sys_tmp_test_artifacts=ok", context)
+        self.assertIn("storage_reclaim_sys_tmp_test_artifacts_reason=none", context)
+        self.assertIn("storage_reclaim_apt_clean=unknown", context)
+
+    def test_storage_reclaim_unknown_values_fail_closed(self):
+        leaf = {"present": True, "scan_complete": True, "count": 1, "allocated_bytes": 10}
+        breakdown = {"version": 2}
+        for category in summary.TREE_CATEGORIES + summary.V2_TREE_CATEGORIES:
+            breakdown[category] = leaf
+        data = {
+            "storage_breakdown": breakdown,
+            "storage_reclaim_staged": {
+                "status": "ok;rm -rf /",
+                "present": True,
+                "readable": True,
+                "apply": "yes",
+                "age_sec": -1,
+                "stale": True,
+                "stages": {
+                    "journal_vacuum": {"result": "ok\nsecret", "reason": "/etc/passwd"},
+                },
+            },
+        }
+        _available, _incomplete, context = summary.render(data)
+        self.assertIn("storage_reclaim_status=unknown", context)
+        self.assertIn("storage_reclaim_apply=unknown", context)
+        self.assertIn("storage_reclaim_age_sec=0", context)
+        self.assertIn("storage_reclaim_journal_vacuum=unknown", context)
+        self.assertIn("storage_reclaim_journal_vacuum_reason=unknown", context)
+        self.assertNotIn("secret", context)
+        self.assertNotIn("/etc/passwd", context)
+
+        data.pop("storage_reclaim_staged")
+        _a, _i, context = summary.render(data)
+        self.assertIn("storage_reclaim_status=unknown", context)
+        self.assertIn("storage_reclaim_present=0", context)
+        self.assertIn("storage_reclaim_journal_vacuum=unknown", context)
+
     def test_session_file_retention_renders_fixed_fields_only(self):
         leaf = {"present": True, "scan_complete": True, "count": 1, "allocated_bytes": 10}
         breakdown = {"version": 2}

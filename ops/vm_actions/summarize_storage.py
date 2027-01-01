@@ -100,6 +100,25 @@ RUN_SOREN_LIVE_CATEGORIES = (
     "docich_run_soren_live_profiles",
 )
 
+# Staged host reclaim evidence (azumag/docich#6851) is already reduced by the
+# collector to this closed vocabulary. Repeating the validation here keeps the
+# public alert fixed-shape even if this summarizer is pointed at a handcrafted
+# diagnostics fixture instead of collector output.
+STORAGE_RECLAIM_STAGES = (
+    "journal_vacuum",
+    "apt_clean",
+    "snap_disabled",
+    "snapd_cache",
+    "docker_prune",
+    "logrotate_install",
+    "logrotate_run",
+    "sys_tmp_test_artifacts",
+)
+STORAGE_RECLAIM_RESULTS = frozenset({"ok", "failed"})
+STORAGE_RECLAIM_REASONS = frozenset({
+    "none", "sudo_denied", "command_failed", "not_present", "skipped",
+})
+
 # Fixed recursive /tmp shape families (azumag/docich#6851). Shape names are a
 # closed vocabulary, and only the five largest non-empty families are rendered
 # so the identity-free alert context stays bounded.
@@ -1126,6 +1145,35 @@ def render(data):
         "retention_timer_enabled="
         + ("enabled" if enabled is True else "disabled" if enabled is False else "unknown")
     )
+
+    reclaim = data.get("storage_reclaim_staged")
+    reclaim = reclaim if isinstance(reclaim, dict) else {}
+    reclaim_status = reclaim.get("status")
+    if reclaim_status not in {"missing", "unreadable", "invalid", "ok"}:
+        reclaim_status = "unknown"
+    parts.append(f"storage_reclaim_status={reclaim_status}")
+    parts.append(f"storage_reclaim_present={int(reclaim.get('present') is True)}")
+    parts.append(f"storage_reclaim_readable={int(reclaim.get('readable') is True)}")
+    reclaim_apply = reclaim.get("apply")
+    parts.append(
+        "storage_reclaim_apply="
+        + ("1" if reclaim_apply is True else "0" if reclaim_apply is False else "unknown")
+    )
+    parts.append(f"storage_reclaim_age_sec={_uint(reclaim, 'age_sec')}")
+    parts.append(f"storage_reclaim_stale={int(reclaim.get('stale') is True)}")
+    reclaim_stages = reclaim.get("stages")
+    reclaim_stages = reclaim_stages if isinstance(reclaim_stages, dict) else {}
+    for stage in STORAGE_RECLAIM_STAGES:
+        item = reclaim_stages.get(stage)
+        item = item if isinstance(item, dict) else {}
+        result = item.get("result")
+        if result not in STORAGE_RECLAIM_RESULTS:
+            result = "unknown"
+        reason = item.get("reason")
+        if reason not in STORAGE_RECLAIM_REASONS:
+            reason = "unknown"
+        parts.append(f"storage_reclaim_{stage}={result}")
+        parts.append(f"storage_reclaim_{stage}_reason={reason}")
 
     # File-stage retention (azumag/docich#3140). Only fixed enums and numbers
     # are rendered; the helper's plan paths never reach diagnostics.
