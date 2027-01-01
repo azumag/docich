@@ -116,20 +116,21 @@ def _enter_next_chapter_after_save(mem):
     armed = mem.get('chapter_end_save')
     chapter = mem.get('chapter')
     if not isinstance(armed, dict):
-        return
+        return False
     if type(chapter) is not int:
         mem.pop('chapter_end_save', None)
-        return
+        return False
     tick, now = armed.get('tick'), mem.get('tick')
     if (armed.get('chapter') != chapter or not _chapter_boss_finished(mem, chapter)
             or type(tick) is not int or type(now) is not int
             or not 0 <= now - tick <= CHAPTER_END_SAVE_WINDOW):
         mem.pop('chapter_end_save', None)
-        return
+        return False
     mem.pop('chapter_end_save', None)
     from docich.hanjuku_speedrun.hanjuku.strategy.campaign import _enter_chapter
     _enter_chapter(mem, chapter + 1, evidence='chapter_end_save_party',
                    reason='章末セーブの確認直後に先発隊の選択が始まったため次章を確定し、前章の座標・出撃・購入状態を初期化')
+    return True
 
 
 def _navigation(mem, episode, move, label, hand, selected, *, screen=None):
@@ -222,8 +223,7 @@ def step(screen, mem, frame):
     from docich.hanjuku_speedrun.hanjuku.os_layer.commands import menu_to, pad
     from docich.hanjuku_speedrun.hanjuku.os_layer.screen import find_hand
     seen = kind(screen)
-    if seen is not None:
-        _enter_next_chapter_after_save(mem)
+    entered = seen is not None and _enter_next_chapter_after_save(mem)
     episode = mem.get('starter_party')
     if episode and (episode.get('run_identity') != mem.get('_run_identity')
                     or episode.get('chapter') != mem.get('chapter')):
@@ -244,12 +244,14 @@ def step(screen, mem, frame):
             # one chapter-4 site sortie start after the chapter-end save and
             # before the next chapter was measured (g1163 2026-11-09 04:04).
             from docich.hanjuku_speedrun.hanjuku.strategy import campaign
-            campaign.finish_chapter(mem)
+            campaign.finish_chapter(mem, number_known=episode.get('entered') is True)
         return None
     identity = mem.get('_run_identity')
     if not episode or episode.get('run_identity') != identity or episode.get('chapter') != mem.get('chapter'):
         episode = mem['starter_party'] = {'run_identity': identity, 'chapter': mem.get('chapter'),
                                         'selected': [], 'attempts': {}, 'waits': 0}
+        if entered:
+            episode['entered'] = True      # the save already proved this chapter's number
     lower = rows(screen, selected=True)
     upper = rows(screen)
     selected = [w for _, _, w in lower] if lower is not None else None
