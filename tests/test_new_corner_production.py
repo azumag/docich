@@ -1656,6 +1656,16 @@ def test_view_serves_the_offline_basemap_and_map_markup(served):
     assert "unpkg.com" not in html and "cdn.jsdelivr" not in html
 
 
+def test_view_retries_initial_load_until_first_verified_payload(served):
+    _, port, _ = served
+    status, html = _get(port, "/broadcast")
+    assert status == 200
+    assert "async function boot()" in html
+    assert "if(await load()){schedule();return;}" in html
+    assert "setTimeout(boot,2000);" in html
+    assert "load().then(schedule);" not in html
+
+
 def test_view_api_exposes_a_valid_manager_active_frame(tmp_path):
     path = tmp_path / "record.json"
     path.write_bytes(_stored_body())
