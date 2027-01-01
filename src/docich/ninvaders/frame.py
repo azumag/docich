@@ -76,6 +76,8 @@ def _sprite_hit_kind(line: str, centre: int) -> str | None:
     window = line[start:start + 3]
     if window in ALIEN_SPRITES:
         return "exact"
+    if window == "   ":
+        return None
     for sprite in ALIEN_SPRITES:
         mismatches = [i for i in range(3) if window[i] != sprite[i]]
         if len(mismatches) == 1 and window[mismatches[0]] in ":!":
