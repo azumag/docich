@@ -176,6 +176,55 @@ def test_the_terminal_final_boss_defeat_stage_with_the_attacker_at_zero_is_a_los
                          ('battle_result', 'ボイルド', 'loss', 15)]
 
 
+def eggmama_struck():
+    """g2025 2027-01-01 13:33:04-05: the same page, first in the arena, then on red."""
+    mem = seeded(chapter=11)
+    mem['tick'] = 1234
+    mem['sorties'] = {'11-B1': {'general': 'ラクレット', 'target': 'ボス', 'status': 'arrived'}}
+    see(mem, 'エッグママ', 2145, ally=('ラクレット', 39))
+    see(mem, 'エッグママ', 1945, ally=('ラクレット', 1))
+    phases = []
+    for name in ('g2025-eggmama-attack-line.png', 'g2025-eggmama-attack-line-red.png'):
+        frame = read_png(Path(__file__).resolve().parents[1] / 'fixtures/hanjuku' / name)
+        phases.append(classify(frame))
+        battle.observe_boss_monster(parse(frame, phase=phases[-1]), mem, phase=phases[-1])
+    assert phases == ['dialogue', 'concert']
+    return mem
+
+
+def test_the_boss_attack_that_turns_the_screen_red_is_not_its_defeat():
+    mem = eggmama_struck()
+    assert mem.get('battle')
+    # The page is cleared while the backdrop is still red.
+    battle.observe_boss_monster(Screen([], None, '', kind='text'), mem, phase='concert')
+    assert rows(mem) == [('battle_start', 'エッグママ', None, 2145)]
+    battle.battle_end(mem, 'map')
+    battle.battle_end(mem, 'map')
+    assert not mem.get('battle')
+    assert rows(mem)[-1] == ('battle_result', 'エッグママ', 'loss', 1945)
+    assert _sorties(mem)['11-B1']['entry_closed_tick'] == 1234
+    assert mem['boss_no_start_stage'] == 'post_entry'
+
+
+def test_a_fight_that_goes_on_after_the_red_attack_forgets_it():
+    mem = eggmama_struck()
+    see(mem, 'エッグママ', 40, ally=('ラクレット', 1))
+    battle.observe_boss_monster(Screen([], None, '', kind='text'), mem, phase='concert')
+    assert rows(mem)[-1] == ('battle_result', 'エッグママ', 'win', 0)
+
+
+def test_the_named_defeat_line_still_wins_after_a_red_attack():
+    mem = eggmama_struck()
+    battle.observe_boss_monster(Screen([], None, 'エッグママ「ああ……', kind='text'), mem, phase='concert')
+    assert rows(mem)[-1] == ('battle_result', 'エッグママ', 'win', 0)
+
+
+def test_a_red_attack_closed_without_the_map_stays_undecided():
+    mem = eggmama_struck()
+    battle._close_boss_entry_seed(mem, mem['battle'], 'text', 'test')
+    assert rows(mem)[-1] == ('battle_result', 'エッグママ', 'unclassified', 1945)
+
+
 def test_the_dated_month_stage_is_not_the_boss_defeat_stage():
     mem = seeded()
     see(mem, 'ボイルド', 15, ally=('ラクレット', 13))

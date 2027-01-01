@@ -4114,6 +4114,27 @@ def _pop_boss_entry_hold_for(mem, general):
     return False
 
 
+def _boss_attack_line_on_red(screen, fight, phase):
+    """Whether this red stage is the boss's own attack, not its defeat.
+
+    エッグママ speaks in the arena and the same page then turns red while it
+    strikes the general (g2025 2027-01-01 13:33:05, 1945 HP left): read as the
+    defeat stage, two lost fights were recorded as wins. The line first drawn
+    on the ordinary backdrop proves it, until the HP panel is read again.
+    """
+    if not isinstance(fight, dict) or screen.kind != 'text' or screen.header:
+        return False
+    text = (screen.text or '').strip()
+    if phase != 'concert':
+        if text:
+            fight['arena_line'] = text
+        return False
+    line = fight.get('arena_line') or ''
+    if len(line) >= 4 and text.startswith(line):
+        fight['attack_line'] = True
+    return bool(fight.get('attack_line'))
+
+
 def observe_boss_monster(screen, mem, phase=None):
     """Keep the fight record of a boss that is met on the summon menu only.
 
@@ -4128,9 +4149,10 @@ def observe_boss_monster(screen, mem, phase=None):
     if not rta_chart.enabled() or mem.get('chapter') == 4 or not _is_boss_entry_seed(cur):
         return
     fight = cur.get('boss_fight')
+    red_attack = _boss_attack_line_on_red(screen, fight, phase)
     if (isinstance(fight, dict) and screen.kind == 'text' and not screen.header
             and _boss_fight_close_ends_entry(mem, fight, screen.kind)
-            and (phase == 'concert'
+            and ((phase == 'concert' and not red_attack)
                  or (screen.text or '').lstrip().startswith(f"{fight['enemy']}「"))):
         # The last blow never draws HP 0 (v2333); the boss's defeat stage
         # (red curtain dialogue) follows the attack. Closing here keeps the
@@ -4173,6 +4195,9 @@ def observe_boss_monster(screen, mem, phase=None):
     fight['enemy_hp'] = foe.hp
     if type(own) is int:
         fight['ally_hp'] = own
+    # The fight went on: what was said before this panel decides nothing.
+    fight.pop('arena_line', None)
+    fight.pop('attack_line', None)
 
 
 def _record_boss_fight_end(mem, cur, outcome=None):
@@ -4230,6 +4255,10 @@ def _close_boss_entry_seed(mem, cur, screen_kind, reason, *, preserve_attack=Fal
     fight = cur.get('boss_fight') if isinstance(cur, dict) else None
     fight_closed = isinstance(fight, dict)
     fight_entry_ended = _boss_fight_close_ends_entry(mem, fight, screen_kind)
+    if (fight_outcome is None and fight_closed and fight.get('attack_line')
+            and screen_kind in ('map', 'map_target')):
+        # The boss struck last and the army is back on the map: it still stands.
+        fight_outcome = 'loss'
     fight_result = _record_boss_fight_end(mem, cur, fight_outcome)
     note_boss_no_start_entry(mem, unmeasured=fight_result not in ('win', 'loss'))
     mem['battle_seen'] = None
