@@ -33,6 +33,10 @@ def test_awkaster_config_and_vendored_source():
     assert "pathIdx = pathIdx - back + 1" in source
     assert "function retreat_progress" in source
     assert "retreatKey = moveKeys[retreatIdx]" in source
+    assert "function moveBullet" in source
+    assert "moveSprite(n, 0.6)" in source
+    assert "mobileThreat" in source
+    assert "dist < 2 || mobileThreat" in source
     assert "frames >= 1000" in source
     assert "AWKASTER_SEED" in source
     assert "AWKASTER_SCORELOG" in source
