@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from docich.hanjuku_speedrun import hanjuku_chart as chart
 from docich.hanjuku_speedrun.hanjuku.decision_log import _record
-from docich.hanjuku_speedrun.hanjuku.os_layer.world import NAME, SEASON_CAMP_MIN
+from docich.hanjuku_speedrun.hanjuku.os_layer.world import NAME, SEASON_CAMP_MIN, _owned
 from docich.hanjuku_speedrun.hanjuku.state.regions import flow as _flow, plan as _plan_region, world as _world
 from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
 
@@ -47,9 +47,11 @@ def dispatch_waits(mem):
     winners of two kings camped for 24 more minutes (a0007, 2026-12-31).
     """
     from docich.hanjuku_speedrun.hanjuku.strategy import orders
-    return (orders.order_dispatch_starved(mem)
-            and any(orders.order_start_blocker(order, mem) is None
-                    for order in orders._pending_dispatch_orders(mem)))
+    if not orders.order_dispatch_starved(mem):
+        return False
+    owned = _owned(mem) & set(chart.castles(mem.get('chapter') or 0))
+    return any(orders.order_start_blocker(order, mem, owned=owned) is None
+               for order in orders._pending_dispatch_orders(mem))
 
 
 def _spare_general(mem):

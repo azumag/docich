@@ -4,6 +4,7 @@ from types import SimpleNamespace
 import pytest
 
 from docich.hanjuku_speedrun import hanjuku_chart as chart
+from docich.hanjuku_speedrun.hanjuku.flows import map as map_flow
 from docich.hanjuku_speedrun.hanjuku.flows import recall, site_camps
 from docich.hanjuku_speedrun.hanjuku.os_layer import navigation, readers
 from docich.hanjuku_speedrun.hanjuku.os_layer.commands import pad
@@ -184,25 +185,75 @@ def test_a_recall_begun_by_another_flow_ends_the_trip(field):
     assert 'trip' not in mem[site_camps.KEY]
 
 
-OWNED = ['アルカ', 'フヌイヌム', 'ビクトリア', 'ネクスドリア']
+OWNED = ['アルカ', 'アルマムーン', 'ネクスドリア', 'ビクトリア', 'フヌイヌム']
+PICKER = Screen([], None, '', kind='map_target', marker=(118, 100))
+VIEW = Screen([], None, '', kind='world_map')
 
 
-@pytest.mark.parametrize('chapter,owned,goal', [
-    (4, OWNED, 'アルマムーン'),                    # the home castle opens the view
-    (11, None, None),                              # a cliff splits the chapter: unchanged
-])
-def test_a_tent_with_nothing_measured_opens_the_whole_map(monkeypatch, chapter, owned, goal):
-    # g2059 2027-01-02 08:48:59: A was pressed on the tent and nobody moved.
+class Picture:
+    """A distinct frame per observation; the readers are stubbed."""
+
+    def __init__(self, serial=0):
+        self.serial = serial
+
+    def digest(self):
+        return f'frame-{self.serial}'
+
+
+@pytest.fixture
+def at_tent(monkeypatch):
+    """いどう was chosen at a tent with no roof in view and nothing measured."""
     monkeypatch.setenv('DOCICH_HANJUKU_RTA_CHART', '1')
     monkeypatch.setattr(recall, 'castle_roofs', lambda *_a, **_k: [])
-    monkeypatch.setattr(recall, '_recall_goal', lambda mem: None)
     monkeypatch.setattr(recall, '_cliff_detour_step', lambda *_a: None)
-    owned = owned or list(chart.castles(chapter))[:3]
-    mem = {'chapter': chapter, 'tick': 100, '_records': [],
-           'captured': [*owned, 'アルマムーン']}
-    _flow(mem)['recall'] = {'stage': 'dest', 'steps': 1, 'target': [124, 96]}
-    actions = recall._camp_recall_step(
-        Screen([], None, '', kind='map_target', marker=(118, 100)), mem, None)
-    assert actions == [pad('y' if goal else 'a')]
-    assert (mem.get('y_jump') or {}).get('goal') == goal
-    assert _flow(mem)['recall'].get('goal') == goal
+
+    def build(chapter=4, owned=OWNED, **state):
+        mem = {'chapter': chapter, 'tick': 100, '_records': [], 'captured': list(owned)}
+        _flow(mem)['recall'] = {'stage': 'dest', 'steps': 1, 'target': [124, 96], **state}
+        return mem
+    return build
+
+
+def view_at(monkeypatch, cell):
+    ox, oy = navigation.Y_JUMP_OFFSET[4]
+    monkeypatch.setattr(navigation, 'world_cursor',
+                        lambda *_a, **_k: cell and (cell[0] / 8 + ox, cell[1] / 8 + oy))
+    monkeypatch.setattr(navigation, 'world_flags', lambda *_a, **_k: {})
+
+
+def test_a_tent_with_nothing_measured_goes_to_the_castle_nearest_to_it(monkeypatch, at_tent):
+    # g2059 2027-01-02 08:48:59: A was pressed on the tent and nobody moved.
+    mem = at_tent()
+    assert orders._recall_goal(mem) is None
+    assert recall._camp_recall_step(PICKER, mem, None) == [pad('y')]
+    assert mem['y_jump']['goal'] == 'アルマムーン'            # only opens the view
+    view_at(monkeypatch, (880, 168))                          # the tent below 四季王城(北東)
+    map_flow.world_map_step(VIEW, mem, Picture(1))
+    assert mem['y_jump']['goal'] == _flow(mem)['recall']['goal'] == 'フヌイヌム'
+    view_at(monkeypatch, chart.castles(4)['フヌイヌム'])
+    assert map_flow.world_map_step(VIEW, mem, Picture(2)) == [pad('a')]
+    assert recall._camp_recall_step(PICKER, mem, None) == [pad('a')]
+    done = _flow(mem)['recall']
+    assert done['stage'] == 'await_dispatch' and done['goal'] == 'フヌイヌム'
+
+
+def test_a_view_that_closes_unread_is_opened_once_more_and_names_no_castle(at_tent):
+    mem = at_tent()
+    for _ in range(recall.PROVISIONAL_VIEW_LIMIT):
+        assert recall._camp_recall_step(PICKER, mem, None) == [pad('y')]
+        assert mem['y_jumps']['RECALL:target'] == 1           # the next view is read like the first
+        mem.pop('y_jump')                                     # closed before the cursor was read
+    assert recall._camp_recall_step(PICKER, mem, None) == [pad('a')]
+    done = _flow(mem)['recall']
+    assert done['stage'] == 'await_dispatch' and done['goal'] is None
+    assert not mem.get('roster_read_due')
+
+
+@pytest.mark.parametrize('chapter,owned,state', [
+    (11, ['アルマムーン', 'ジャンセニア'], {}),               # a cliff splits the chapter
+    *[(4, OWNED, {key: True}) for key in ('picker_resumed', 'cliff_detour', 'hero')],
+])
+def test_recalls_the_view_cannot_aim_get_no_provisional_castle(at_tent, chapter, owned, state):
+    mem = at_tent(chapter, owned, **state)
+    assert recall._provisional_goal(mem, _flow(mem)['recall']) is None
+    assert _flow(mem)['recall'].get('goal') is None
