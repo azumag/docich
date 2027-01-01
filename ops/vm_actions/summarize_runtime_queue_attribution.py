@@ -253,6 +253,17 @@ def soren_merge_passup_metrics(data):
     if type(raw_age) is int and raw_age >= 0:
         metrics["history_age_sec"] = min(raw_age, SOREN_MERGE_PASSUP_AGE_CAP_SEC)
         metrics["history_age_capped"] = int(raw_age > SOREN_MERGE_PASSUP_AGE_CAP_SEC)
+    for _raw_name, public_name in SOREN_MERGE_PASSUP_BANDS:
+        metrics["bands"][public_name] = {
+            "turns": 0,
+            "direct_avail": 0,
+            "passup": 0,
+            "direct_avail_pct10": 0,
+            "passup_pct10": 0,
+        }
+    if not status_ok:
+        return metrics
+
     raw_bands = source.get("bands")
     for raw_name, public_name in SOREN_MERGE_PASSUP_BANDS:
         band = raw_bands.get(raw_name) if isinstance(raw_bands, dict) else None
@@ -264,9 +275,6 @@ def soren_merge_passup_metrics(data):
             "direct_avail_pct10": _soren_passup_rate10(band, "direct_avail_pct"),
             "passup_pct10": _soren_passup_rate10(band, "passup_pct"),
         }
-    if not status_ok:
-        return metrics
-
     for key in ("games", "turns", "direct_avail", "passup", "weaker_choice", "pocket_suspect"):
         metrics[key] = _soren_passup_count(source, key)
     for source_key, public_key in (

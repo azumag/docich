@@ -385,6 +385,11 @@ def test_soren_merge_passup_fail_closed_statuses(tmp_path):
     assert empty_history["status"] == "history_empty"
 
     (tmp_path / "game_history" / "latest.jsonl").write_text("{}\n", encoding="utf-8")
+    live_spool_only = module._collect_soren_merge_passup(tmp_path, 1000)
+    assert live_spool_only["status"] == "history_empty"
+    assert live_spool_only["history_files"] == 0
+
+    (tmp_path / "game_history" / "20270101_000000_score0100.jsonl").write_text("{}\n", encoding="utf-8")
     invalid = module._collect_soren_merge_passup(tmp_path, 1000)
     assert invalid["status"] == "invalid_output"
     assert "duration_ms" in invalid
