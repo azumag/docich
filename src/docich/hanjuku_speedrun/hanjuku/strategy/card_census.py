@@ -130,6 +130,29 @@ def ledger_satisfied(mem):
     return True
 
 
+#: Bookings that only ask for kinds nobody has counted yet.
+MISSING_KIND_REASONS = ('unknown_priority_stock', 'forget_picked')
+#: Bookings made when the ledger was dropped: whatever fills it later is fresh.
+DROPPED_LEDGER_REASONS = ('chapter_start', 'runtime_generation', 'game_over')
+
+
+def filled_without_read(mem):
+    """Whether other panels have already answered everything the booking asks.
+
+    ``reason`` is the latest one only: a cancelled sortie's ``forget_picked``
+    lands on top of a ``ledger_drift`` booking, and a full ledger does not
+    answer the drift. So an earlier reason that doubts a kept ledger holds the read.
+    """
+    booked = due(mem)
+    if booked is None or booked.get('reason') not in MISSING_KIND_REASONS:
+        return False
+    reasons = booked.get('reasons')
+    answered = MISSING_KIND_REASONS + DROPPED_LEDGER_REASONS
+    if not isinstance(reasons, list) or any(reason not in answered for reason in reasons):
+        return False
+    return ledger_satisfied(mem)
+
+
 def book(mem, reason, *, month=None, tick=None):
     """Reserve a full read. Keeps the earliest booked month for ``overdue``.
 

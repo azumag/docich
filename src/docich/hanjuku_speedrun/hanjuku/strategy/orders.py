@@ -1717,6 +1717,40 @@ def withdraw_fallen_departure(mem, step, general, castle):
             reason='出発の決定を送る前に出撃元の守備戦で敗れたため、出撃を行軍中として残さず取り下げる')
 
 
+def moves_of(mem, general):
+    """His unfinished moves into our own castles, which no road battle is bound to."""
+    launched = _world(mem).get('launched_orders') or {}
+    return [step for step, sortie in _sorties(mem).items()
+            if isinstance(sortie, dict) and general and sortie.get('general') == general
+            and sortie.get('status') in ('en_route', 'launched_unconfirmed')
+            and (sortie.get('purpose') or (launched.get(step) or {}).get('purpose')) == 'move']
+
+
+def settle_fallen_mover(mem, general):
+    """End the moves of a general who fell in a battle that named no castle.
+
+    ``_battle_context`` binds no march into our own castle, so ``battle_end``
+    could not see that the man who fell was one: パプリカ, moving to メガパタ, lost
+    his last HP to ヘラ at 06:22:11 and stayed "marching" until the limit at
+    06:33:56 (g2059 2027-01-02). The order is closed, not reopened: reopened, it
+    would name the dead man again. The caller has dropped him from the garrisons.
+    """
+    for step in moves_of(mem, general):
+        sortie = _sorties(mem).pop(step)
+        (_world(mem).get('launched_orders') or {}).pop(step, None)
+        (_flow(mem).get('launch_probe') or {}).pop(step, None)
+        clear_sortie_launch_priority(mem, step)
+        if _plan_region(mem).get('active') == step:
+            _plan_region(mem)['active'] = None
+        _mark_order_failed(mem, step)
+        _record(mem, 'sortie_fallen_settled', chart_step=step, general=general,
+                observed_metric={'target': sortie.get('target'), 'source': sortie.get('source')},
+                reason='城の名が出ない戦闘でHPが0になった将軍はもう歩いていないため、自城への移動の記録と指示を終える')
+    marches = mem.get('rta_marches')
+    if isinstance(marches, dict):
+        marches.pop(general, None)
+
+
 def fell_at_source(mem, general, castle):
     """Whether the general has just fallen defending the castle he was to leave."""
     now = int(mem.get('tick') or 0)

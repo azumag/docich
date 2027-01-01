@@ -1266,7 +1266,7 @@ def _y_jump_step(mem, frame):
             mem['y_jump_target_confirmed'] = {'step': jump['step'], 'tick': mem.get('tick')}
             _forget_cliff_up(mem, jump['step'])      # the marker is on the castle again
         mem['near_goal'] = {'step': jump['step'], 'goal': jump['goal'], 'mode': jump['mode']}
-        (mem.get('align_steps') or {}).pop(f"{jump['step']}:{jump['mode']}", None)
+        forget_alignment(mem, f"{jump['step']}:{jump['mode']}")
         mem.pop('menu_miss', None)            # a fresh placement, not the missed cell
         mem.pop('menu_hold', None)
         mem['cursor'] = [gx, gy]
@@ -1447,6 +1447,20 @@ def _align_observation(cursor, kinds, outcome, roofs):
             'roofs': seen[:ALIGN_OBSERVED_ROOFS]}
 
 
+def forget_alignment(mem, key):
+    """A new landing starts a new alignment: its steps, offset and stalls.
+
+    The offset and the stall count outlived the jump. Battles cut in after the
+    first correction on イーピヨル twice, each new jump landed on the same pixel,
+    and the third landing failed as a stall before it walked at all
+    (g2059 2027-01-02 06:32:50).
+    """
+    for name in ('align_steps', 'align_offset', 'align_stall'):
+        tracker = mem.get(name)
+        if isinstance(tracker, dict):
+            tracker.pop(key, None)
+
+
 def _align_on_roof(screen, mem, frame, kinds, key, reach=ALIGN_RADIUS):
     """Walk the cursor onto the nearest roof of the expected kind, on screen.
 
@@ -1464,10 +1478,7 @@ def _align_on_roof(screen, mem, frame, kinds, key, reach=ALIGN_RADIUS):
     mem.pop('_align_observation', None)
 
     def _clear_align():
-        for name in ('align_steps', 'align_offset', 'align_stall'):
-            tracker = mem.get(name)
-            if isinstance(tracker, dict):
-                tracker.pop(key, None)
+        forget_alignment(mem, key)
 
     s = _cursor(screen)
     roofs = []
