@@ -135,7 +135,111 @@ def _lead_x(x, y, py, direction, alien_count, level, min_x, max_x):
     return max(0, min(77, int(round(future))))
 
 
-def _aim(aliens, px, py, state, level, score):
+# Alien scores in units of 50 points.  The upstream scoring rule grants one
+# extra life only when the total score is exactly divisible by 6000 (120 of
+# these units); because a whole wave is worth 140 units, careful ordering can
+# hit that exact boundary at least once in essentially every wave.
+BONUS_PERIOD_UNITS = 120
+BOTTOM_TO_TOP_VALUES = (2, 2, 3, 3, 4)
+EMPTY_COLUMN = 5
+
+
+def _column_suffixes(obs):
+    """Column-stage counts inferred from the number of survivors per lane.
+
+    Aliens in a formation column share x exactly and can only be hit from the
+    bottom row upward.  The original bottom-to-top score sequence is always
+    blue/blue/green/green/red (2/2/3/3/4 in units of 50 points), so the number
+    of surviving aliens in a lane identifies its next scoring stage without
+    depending on level-specific sprite art.  This also keeps the policy robust
+    when a bomb glyph temporarily overlaps alien artwork.
+    """
+    columns = {}
+    for x, _y in obs.get("aliens") or []:
+        columns[x] = columns.get(x, 0) + 1
+    counts = [0] * 6
+    target_x_by_stage = {}
+    for x, survivors in columns.items():
+        if not 1 <= survivors <= 5:
+            return None
+        stage = 5 - survivors
+        counts[stage] += 1
+        target_x_by_stage.setdefault(stage, set()).add(x)
+    return tuple(counts), target_x_by_stage
+
+
+def _bonus_stages(counts, score):
+    """Choose which exposed column stage gives the most exact 6000-point hits.
+
+    There are only six column suffixes, so the exact dynamic program over the
+    ten-column state vector has at most 3003 states per score residue.  The
+    objective first maximizes exact extra-life hits remaining in the wave and
+    then reaches the first such hit in as few shots as possible.  Score and
+    alien values are both exact multiples of 50, making the modular state
+    small and exact.
+    """
+    if not isinstance(score, int) or score < 0 or score % 50:
+        return None
+    residue = (score // 50) % BONUS_PERIOD_UNITS
+    memo = {}
+
+    def solve(state, r):
+        key = (state, r)
+        if key in memo:
+            return memo[key]
+        best_rank = None
+        best_stages = []
+        best_hits = 999
+        for stage in range(EMPTY_COLUMN):
+            if not state[stage]:
+                continue
+            value = BOTTOM_TO_TOP_VALUES[stage]
+            nr = (r + value) % BONUS_PERIOD_UNITS
+            exact = 1 if nr == 0 else 0
+            nxt = list(state)
+            nxt[stage] -= 1
+            nxt[stage + 1] += 1
+            future = solve(tuple(nxt), nr)
+            bonuses = exact + future[0]
+            shots = 1 if exact else (1 + future[1] if future[0] else 999)
+            rank = (bonuses, -shots)
+            if best_rank is None or rank > best_rank:
+                best_rank = rank
+                best_stages = [stage]
+                best_hits = shots
+            elif rank == best_rank:
+                best_stages.append(stage)
+                best_hits = min(best_hits, shots)
+        if best_rank is None:
+            best_rank = (0, -999)
+        result = (best_rank[0], best_hits, tuple(best_stages))
+        memo[key] = result
+        return result
+
+    return solve(tuple(counts), residue)[2]
+
+
+def _bonus_target_xs(obs, state):
+    parsed = _column_suffixes(obs)
+    if parsed is None:
+        return None
+    counts, target_x_by_stage = parsed
+    cache_key = (counts, obs.get("score"))
+    if state.get("bonus_cache_key") == cache_key:
+        stages = state.get("bonus_cache_stages")
+    else:
+        stages = _bonus_stages(counts, obs.get("score"))
+        state["bonus_cache_key"] = cache_key
+        state["bonus_cache_stages"] = stages
+    if not stages:
+        return None
+    out = set()
+    for stage in stages:
+        out.update(target_x_by_stage.get(stage) or ())
+    return out or None
+
+
+def _aim(aliens, px, py, state, level, score, preferred_xs=None):
     """(move, aligned) against the target's led firing column.
 
     A missed shot costs the whole climb of the one missile the game allows in
@@ -156,9 +260,14 @@ def _aim(aliens, px, py, state, level, score):
     for x, y in aliens:
         if x not in lane_bottom or y > lane_bottom[x]:
             lane_bottom[x] = y
+    aim_bottom = lane_bottom
+    if preferred_xs:
+        preferred = {x: y for x, y in lane_bottom.items() if x in preferred_xs}
+        if preferred:
+            aim_bottom = preferred
     led = [
         (_lead_x(x, y, py, direction, len(aliens), level, min_x, max_x), y)
-        for x, y in lane_bottom.items()
+        for x, y in aim_bottom.items()
     ]
     # A missile cannot pass through the lowest survivor in its lane, so an
     # upper-row alien in that same column is not yet a hittable target.  Its
@@ -189,7 +298,8 @@ def decide(obs, state):
     aligned = False
     if not dodging:
         move, aligned = _aim(
-            obs["aliens"], px, py, state, obs.get("level"), obs.get("score")
+            obs["aliens"], px, py, state, obs.get("level"), obs.get("score"),
+            preferred_xs=_bonus_target_xs(obs, state),
         )
     keys = []
     if move:
