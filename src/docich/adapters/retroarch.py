@@ -27,6 +27,7 @@ from ..netcmd import send_ra_cmd
 from ..retroarch_boundary import (BOUNDARY_FILE, MANUAL_SAVE_FILE, checkpoint_digest, identity,
                                  input_gate, matches, read_record, require_input_open)
 from ..naming import runtime_directory
+from ..x11_capture import capture as capture_window
 from ..xkit import XKit
 from ..tmux import SESSION, Tmux, TmuxOwnership
 from .base import Adapter, AdapterError, Observation
@@ -44,6 +45,10 @@ HANJUKU_MIRROR_FRAMERATE = 15
 FAST_FORWARD_HOLD_MS = 1000
 FAST_FORWARD_TAIL_MS = 1000
 RELEASE_GAP_S = 0.05        # three frames: a new press must be seen as one
+# Speedrun: the picture after a short press is taken this long after the release.
+# Starting ffmpeg used to provide that delay by accident (it read the pixels about
+# 115-240 ms after its start), then spent another 50-100 ms on writing and exiting.
+SETTLE_AFTER_RELEASE_S = 0.15
 NETWORK_PORT_RANGE = 1000
 RA_READY_POLL_S = 0.5
 RA_READY_IO_TIMEOUT_S = 0.1
@@ -387,7 +392,9 @@ class RetroArchAdapter(Adapter):
         # decode and terminal evidence with actual pad input for this runtime.
         with (input_gate(runtime_dir, time.monotonic() + 15) if scripted else nullcontext()):
             source, native = self._source()
-            if native:
+            if native and scripted and self._captured_after_press(native, out_path):
+                result = out_path
+            elif native:
                 result = source.screenshot(out_path, native["width"], native["height"],
                                            window_id=native["window"],
                                            **({'low_latency': True} if scripted else {}))
@@ -422,6 +429,27 @@ class RetroArchAdapter(Adapter):
             screenshot=str(result),
             meta=meta,
         )
+
+    def _note_short_press(self, action) -> None:
+        if self.ctx.game.name == SPEEDRUN and action.hold_ms < FAST_FORWARD_HOLD_MS:
+            self._released_at = time.monotonic()
+
+    def _captured_after_press(self, native, out_path) -> bool:
+        """Take the picture that answers a short press without starting ffmpeg.
+
+        Only the speedrun, and only right after a tap: readings that wait for an
+        animation keep their pace, because several holds count observations.
+        """
+        released, self._released_at = getattr(self, "_released_at", None), None
+        if released is None:
+            return False
+        time.sleep(max(0.0, released + SETTLE_AFTER_RELEASE_S - time.monotonic()))
+        try:
+            return capture_window(native["display"], native["window"],
+                                  native["width"], native["height"], out_path)
+        except (OSError, ValueError) as exc:
+            print(f"docich: 警告: 画面の直接取得に失敗しました: {exc}", file=sys.stderr)
+            return False
 
     def _ensure_focus(self) -> None:
         if self._window_id is None:
@@ -495,6 +523,7 @@ class RetroArchAdapter(Adapter):
         # for the other half of every cycle (g1841 2026-12-24).
         waiting = (action.type == "pad" and set(action.buttons) == {"l", "r"}
                    and self.ctx.game.name == SPEEDRUN)
+        self._released_at = None
         held, self._background_hold = getattr(self, "_background_hold", None), None
         if held is not None:
             held, held_buttons = held
@@ -528,6 +557,7 @@ class RetroArchAdapter(Adapter):
                 time.sleep(action.hold_ms / 1000)
                 return
             self.ctx.xkit.tap(keys, action.hold_ms)
+            self._note_short_press(action)
             return
         if action.type == "tap_seq":
             if action.keys or not action.buttons:
@@ -540,6 +570,7 @@ class RetroArchAdapter(Adapter):
                 keys.append(buttons[button_name][1])
             self._ensure_focus()
             self.ctx.xkit.tap_seq(keys, action.hold_ms, action.gap_ms, action.count)
+            self._note_short_press(action)
             return
         if action.type == "key":
             self._ensure_focus()
