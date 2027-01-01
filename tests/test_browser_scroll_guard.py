@@ -36,6 +36,22 @@ def test_scroll_guard_script_syntax_and_usage_are_bounded():
     assert usage.stderr == ""
 
 
+def test_scroll_guard_optional_arguments_default_to_disabled():
+    node = _node()
+    if node is None:
+        pytest.skip("node runtime unavailable")
+    # Port 1 is normally closed.  The assertion is not about the probe result
+    # (always failure here); it proves the two-argument legacy shape passes
+    # argument validation instead of exiting 2 through Number(undefined)=NaN.
+    probe = subprocess.run(
+        [node, str(SCRIPT), "1", "docich-test.invalid"],
+        capture_output=True, text=True, timeout=5,
+    )
+    assert probe.returncode == 1
+    assert probe.stdout == ""
+    assert probe.stderr == ""
+
+
 def test_scroll_reset_follows_prevent_game_key_scroll_opt_in():
     text = SCRIPT.read_text()
     assert '  if (PREVENT_GAME_KEY_SCROLL) {\n    window.addEventListener("load", () => window.scrollTo(0, 0), { once: true });' in text
