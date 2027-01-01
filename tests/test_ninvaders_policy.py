@@ -112,6 +112,19 @@ def test_dodging_suppresses_fire_while_leaving_an_aligned_lane():
     assert ("Left" in keys) != ("Right" in keys)
 
 
+def test_upper_alien_in_an_occupied_lane_is_not_a_hittable_target():
+    # With ten aliens the level-1 formation moves one column every three
+    # upstream ticks.  From player column 18 the upper alien at (6, 6) is led
+    # into column 17, while the lower blocker at (6, 8) is led only to column
+    # 15.  The upper alien cannot be hit before the lower one, so the cannon
+    # must keep walking toward the lower alien's lane instead of firing at the
+    # unreachable upper row.  The far back row keeps the same formation speed
+    # and edge-reflection bounds without using duplicate fixture positions.
+    aliens = [[6, 6], [6, 8]] + [[x, 2] for x in (42, 45, 48, 51, 54, 57, 60, 63)]
+    keys = P.decide(obs(player=[18, 22], aliens=aliens), {})
+    assert "Left" in keys and "Space" not in keys
+
+
 def test_led_target_can_already_be_aligned_when_current_alien_is_not():
     # Duplicated positions are unrealistic individually but keep the count at
     # the level-1 formation size, which determines the upstream movement period.
