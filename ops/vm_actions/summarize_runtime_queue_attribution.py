@@ -25,6 +25,7 @@ labels, providers, models, errors, paths, prompts, credentials and free-form
 blocker values are never printed.
 """
 import json
+import math
 import sys
 
 from summarize_runtime import (
@@ -116,6 +117,37 @@ IMPROVEMENT_BLOCKERS = (
     "unknown",
 )
 IMPROVEMENT_AGE_CAP_SEC = 86400
+SOREN_MERGE_PASSUP_BANDS = (
+    ("early(<20)", "early"),
+    ("mid(20-59)", "mid"),
+    ("late(60+)", "late"),
+)
+# Atomic public strategy tags from soviet_now strategy_helpers/reason_tags.py.
+# They are source-controlled machine labels, not generated text.  The runtime
+# alert contract can publish them only as fixed key names; unknown or legacy
+# composite labels stay aggregated under ``unknown`` and never appear in the
+# public body.
+SOREN_MERGE_PASSUP_REASON_TAGS = (
+    "ABOVE_COVERED", "ABOVE_OPEN", "ANCHOR_LANE_SEED_CONTACT",
+    "ANCHOR_SECOND_T13_CONTACT_SHOT", "AVOID_BLOCK_NEXTNEXT",
+    "AVOID_BLOCK_REACTIVE_PAIR", "BESIDE", "CHAIN_MERGE", "CLUSTER_SETUP",
+    "CROSSES_DEADLINE", "CROSSING", "DANGER", "DEADLINE_GUARD", "DESPERATE",
+    "DIRECT_MERGE", "EARLY_MERGE", "FALLBACK", "FAR_MERGE", "HEIGHT_CONTROL",
+    "HIGH_LAYER", "HIGH_TOWER", "HOLD", "IMMEDIATE_MERGE", "LARGE_DIRECT",
+    "MEDIUM_TOWER", "MERGE_OPPORTUNITY", "MINIMAL_CROSS", "NEAR_MERGE",
+    "NO_MERGE", "NO_VALID", "OPEN_TWIN", "PENALTY", "PROBABLE_MERGE_CONTACT",
+    "REACTIVE_MERGE", "REACTIVE_PAIRS", "REACTIVE_PAIR_GAP_BLOCK",
+    "RUNTIME_DEADLINE_SAFETY_OVERRIDE", "RUSSIA_PHASE_BOARD_COMPRESSION",
+    "RUSSIA_PHASE_IMMEDIATE_MERGE_PRIORITY", "RUSSIA_PHASE_T14_MERGE_PRIORITY",
+    "RUSSIA_RESOURCE", "SAFE_LANDING", "SAME_COUNTRY", "SAME_TYPE_SEED_CONTACT",
+    "SAME_TYPE_STACK", "SAME_TYPE_WASTED_DEADLINE", "SEAT_LANE",
+    "SECOND_RUSSIA_CHAIN_LANE", "SECOND_RUSSIA_T12_LADDER",
+    "SECOND_RUSSIA_T12_PAIR_LOCK", "SOVIET_T15_CONTACT_SHOT",
+    "SURFACE_DIVERSITY", "T12_CHAIN_LANE_GUIDANCE", "T12_PAIR_COVER_AVOID",
+    "UKRAINE_PAIR", "VISIBLE_SAME_COUNTRY_CONTACT_SHOT",
+)
+SOREN_MERGE_PASSUP_COUNT_MAX = 10_000_000
+SOREN_MERGE_PASSUP_AGE_CAP_SEC = 30 * 86400
 PAPER_IMPROVE_ACTIVE_STATUSES = frozenset({"queued", "running"})
 PAPER_IMPROVE_STALE_SEC = 1800
 
@@ -162,6 +194,109 @@ def _improvement_metrics(data):
         f"improvement_blocked_by_{blocker}={int(blocker in blockers)}"
         for blocker in IMPROVEMENT_BLOCKERS
     )
+    return metrics
+
+
+def _soren_passup_count(mapping, name):
+    value = mapping.get(name, 0) if isinstance(mapping, dict) else 0
+    if type(value) is int and 0 <= value <= SOREN_MERGE_PASSUP_COUNT_MAX:
+        return value
+    return 0
+
+
+def _soren_passup_rate10(mapping, name):
+    # Public runtime alerts use integer counts/booleans.  The collector emits
+    # one-decimal percentages, so project them as deci-percent integers
+    # (50.0% -> 500) instead of introducing a floating-point value shape.
+    value = mapping.get(name, 0) if isinstance(mapping, dict) else 0
+    if type(value) in (int, float) and math.isfinite(value) and 0 <= value <= 100:
+        return int(round(float(value) * 10))
+    return 0
+
+
+def soren_merge_passup_metrics(data):
+    """Project the fixed merge pass-up aggregate into counts/booleans only.
+
+    Reason tags are already constrained by the collector, but this public
+    boundary applies the stricter source-controlled atomic-tag allowlist.
+    Legacy composite/free-form labels are aggregated as ``unknown`` so no new
+    strategy string can accidentally become a public key or value.
+    """
+    merge_passup = data.get("soren_merge_passup") if isinstance(data, dict) else None
+    present = isinstance(merge_passup, dict)
+    source = merge_passup if present else {}
+    status_ok = present and source.get("status") == "ok"
+    metrics = {
+        "present": int(present),
+        "status_ok": int(status_ok),
+        "history_files": _soren_passup_count(source, "history_files"),
+        "duration_ms": min(_soren_passup_count(source, "duration_ms"), 60000),
+        "games": 0,
+        "turns": 0,
+        "direct_avail": 0,
+        "direct_avail_pct10": 0,
+        "passup": 0,
+        "passup_pct10": 0,
+        "weaker_choice": 0,
+        "weaker_choice_pct10": 0,
+        "pocket_suspect": 0,
+        "pocket_suspect_pct10": 0,
+        "history_age_sec": 0,
+        "history_age_capped": 0,
+        "reasons_truncated": 0,
+        "reasons_invalid": 0,
+        "reason_unknown": 0,
+        "bands": {},
+        "reasons": {},
+    }
+    raw_age = source.get("history_age_sec")
+    if type(raw_age) is int and raw_age >= 0:
+        metrics["history_age_sec"] = min(raw_age, SOREN_MERGE_PASSUP_AGE_CAP_SEC)
+        metrics["history_age_capped"] = int(raw_age > SOREN_MERGE_PASSUP_AGE_CAP_SEC)
+    raw_bands = source.get("bands")
+    for raw_name, public_name in SOREN_MERGE_PASSUP_BANDS:
+        band = raw_bands.get(raw_name) if isinstance(raw_bands, dict) else None
+        band = band if isinstance(band, dict) else {}
+        metrics["bands"][public_name] = {
+            "turns": _soren_passup_count(band, "turns"),
+            "direct_avail": _soren_passup_count(band, "direct_avail"),
+            "passup": _soren_passup_count(band, "passup"),
+            "direct_avail_pct10": _soren_passup_rate10(band, "direct_avail_pct"),
+            "passup_pct10": _soren_passup_rate10(band, "passup_pct"),
+        }
+    if not status_ok:
+        return metrics
+
+    for key in ("games", "turns", "direct_avail", "passup", "weaker_choice", "pocket_suspect"):
+        metrics[key] = _soren_passup_count(source, key)
+    for source_key, public_key in (
+        ("direct_avail_pct", "direct_avail_pct10"),
+        ("passup_pct", "passup_pct10"),
+        ("weaker_choice_pct", "weaker_choice_pct10"),
+        ("pocket_suspect_pct", "pocket_suspect_pct10"),
+    ):
+        metrics[public_key] = _soren_passup_rate10(source, source_key)
+    metrics["reasons_truncated"] = int(source.get("passup_reasons_truncated") is True)
+    metrics["reasons_invalid"] = _soren_passup_count(source, "passup_reasons_invalid")
+
+    allowed = set(SOREN_MERGE_PASSUP_REASON_TAGS)
+    reasons = {tag.lower(): 0 for tag in SOREN_MERGE_PASSUP_REASON_TAGS}
+    unknown = 0
+    raw_reasons = source.get("passup_reasons")
+    if isinstance(raw_reasons, list):
+        for item in raw_reasons:
+            if not isinstance(item, dict):
+                continue
+            tag = item.get("tag")
+            count = item.get("count")
+            if type(count) is not int or not 0 <= count <= SOREN_MERGE_PASSUP_COUNT_MAX:
+                continue
+            if isinstance(tag, str) and tag in allowed:
+                reasons[tag.lower()] += count
+            else:
+                unknown += count
+    metrics["reasons"] = reasons
+    metrics["reason_unknown"] = unknown
     return metrics
 
 
@@ -679,6 +814,26 @@ def render(data):
         summary += f",ai_radio_corr_improvement_overlap_{key}={value}"
     for basis in ("none", "current", "last"):
         summary += f",ai_radio_corr_improvement_basis_{basis}={int(radio_corr['basis'] == basis)}"
+    merge_passup = soren_merge_passup_metrics(data)
+    summary += f",soren_merge_passup_present={merge_passup['present']}"
+    summary += f",soren_merge_passup_status_ok={merge_passup['status_ok']}"
+    for key in (
+        "games", "turns", "direct_avail", "passup", "weaker_choice", "pocket_suspect",
+        "history_files", "history_age_sec", "duration_ms", "reasons_invalid",
+    ):
+        summary += f",soren_merge_passup_{key}={merge_passup[key]}"
+    for key in ("direct_avail_pct10", "passup_pct10", "weaker_choice_pct10", "pocket_suspect_pct10"):
+        summary += f",soren_merge_passup_{key}={merge_passup[key]}"
+    summary += f",soren_merge_passup_history_age_capped={merge_passup['history_age_capped']}"
+    summary += f",soren_merge_passup_reasons_truncated={merge_passup['reasons_truncated']}"
+    for band, row in merge_passup["bands"].items():
+        for key in ("turns", "direct_avail", "passup", "direct_avail_pct10", "passup_pct10"):
+            summary += f",soren_merge_passup_{band}_{key}={row[key]}"
+    for tag, count in merge_passup["reasons"].items():
+        if count:
+            summary += f",soren_merge_passup_reason_{tag}={count}"
+    if merge_passup["reason_unknown"]:
+        summary += f",soren_merge_passup_reason_unknown={merge_passup['reason_unknown']}"
     summary += "," + ",".join(_improvement_metrics(data))
     summary += f",corner_paper_improve_stale={_paper_improve_stale(data)}"
     counts, consistent, exact = attribute_queue_giveups(data)
