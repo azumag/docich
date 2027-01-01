@@ -98,15 +98,17 @@ def _formation_direction(aliens, state, level, score):
     return direction
 
 
-def _lead_x(x, y, py, direction, alien_count, level):
+def _lead_x(x, y, py, direction, alien_count, level, min_x, max_x):
     """Column where this alien should be when a newly fired missile arrives.
 
     Upstream runs at 50 timer ticks/s.  The player missile advances one row
     every two ticks (25 rows/s), while the formation moves one column every
     ``weite + 1`` ticks with the same integer ``weite`` recurrence as the real
-    game.  Edge reversal is intentionally approximated by clamping: away from
-    the edges this removes the systematic multi-column lag; near an edge the
-    shot is still aimed at the outer lane rather than beyond the screen.
+    game.  Real frames show that the outermost alien centres reach columns 1
+    and 76 exactly before the formation reverses.  Reflect the shared formation
+    shift inside those bounds instead of clamping each alien independently:
+    near an edge, a shot fired for a multi-row climb can arrive after the
+    formation has already turned back toward the centre.
     """
     level = level if isinstance(level, int) and level > 0 else 1
     shipnum = max(1, alien_count)
@@ -115,7 +117,21 @@ def _lead_x(x, y, py, direction, alien_count, level):
         weite = 0
     flight_seconds = max(0.0, (py - y) / 25.0)
     period_seconds = (weite + 1) / 50.0
-    future = x + direction * flight_seconds / period_seconds
+    distance = direction * flight_seconds / period_seconds
+    left = 1 - min_x
+    right = 76 - max_x
+    width = right - left
+    if width <= 0:
+        shift = 0
+    else:
+        # Fold the travelled distance into a triangular wave over the shift
+        # interval [left, right].  Starting at shift zero keeps the mid-field
+        # case identical to the unreflected lead calculation.
+        start = -left
+        period = width * 2
+        phase = (start + distance) % period
+        shift = (phase if phase <= width else period - phase) + left
+    future = x + shift
     return max(0, min(77, int(round(future))))
 
 
@@ -123,8 +139,10 @@ def _aim(aliens, px, py, state, level, score):
     if not aliens:
         return None
     direction = _formation_direction(aliens, state, level, score)
+    min_x = min(x for x, _ in aliens)
+    max_x = max(x for x, _ in aliens)
     led = [
-        (_lead_x(x, y, py, direction, len(aliens), level), y)
+        (_lead_x(x, y, py, direction, len(aliens), level, min_x, max_x), y)
         for x, y in aliens
     ]
     # Lower aliens are the ones that end the game; near columns are cheaper to

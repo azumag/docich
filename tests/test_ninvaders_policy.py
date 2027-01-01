@@ -76,8 +76,16 @@ def test_full_formation_is_led_by_missile_flight_time():
     # Level 1 starts with 55 aliens.  Upstream moves that formation one column
     # every 7 timer ticks (0.14s), while a missile needs 0.56s to climb 14
     # rows: the aim point is therefore four columns ahead.
-    assert P._lead_x(20, 8, 22, 1, 55, 1) == 24
-    assert P._lead_x(20, 8, 22, -1, 55, 1) == 16
+    assert P._lead_x(20, 8, 22, 1, 55, 1, 10, 40) == 24
+    assert P._lead_x(20, 8, 22, -1, 55, 1, 10, 40) == 16
+
+
+def test_edge_reversal_is_reflected_instead_of_clamped():
+    # Real frames reach outer centres 1 and 76 exactly.  A level-1 missile
+    # climbing 14 rows covers four formation columns; starting at either edge,
+    # those four columns are all on the post-reversal path back inward.
+    assert P._lead_x(70, 8, 22, 1, 55, 1, 40, 76) == 66
+    assert P._lead_x(7, 8, 22, -1, 55, 1, 1, 37) == 11
 
 
 def test_direction_tracking_uses_translation_inside_one_match():
