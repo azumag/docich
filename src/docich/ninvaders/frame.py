@@ -99,16 +99,20 @@ def _formation_residue(lines: list[str]) -> int | None:
             if line[start:start + 3] in ALIEN_SPRITES:
                 counts[centre % 3] += 1
     best = max(range(3), key=counts.__getitem__)
-    if counts[best]:
+    if counts[best] and counts.count(counts[best]) == 1:
         return best
 
-    counts = [0, 0, 0]
+    # Adjacent ``o o``/``oo `` sprites can form one exact-looking window across
+    # their boundary.  When that artifact ties with the true grid (or when the
+    # only true sprites are shot-damaged), use one-cell-overwrite matches as a
+    # tie-break instead of letting residue zero win by tuple ordering.
+    hit_counts = [0, 0, 0]
     for line in lines:
         for centre in range(1, len(line) - 1):
             if _sprite_hit_kind(line, centre) is not None:
-                counts[centre % 3] += 1
-    best = max(range(3), key=counts.__getitem__)
-    if counts[best]:
+                hit_counts[centre % 3] += 1
+    best = max(range(3), key=lambda r: (counts[r], hit_counts[r]))
+    if hit_counts[best]:
         return best
     return None
 
