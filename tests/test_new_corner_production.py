@@ -191,6 +191,22 @@ def test_adapter_is_flag_gated_and_uses_the_catalog_duration(tmp_path, monkeypat
         NewCornerManager(g, CORNER_ID, duration_minutes=MAX_DURATION_MINUTES + 1)
 
 
+def test_default_coordinator_receives_the_kenbun_game_matcher(tmp_path):
+    g = _global(
+        tmp_path,
+        '[corner_rotation]\n'
+        'corners=[{id="kenbun",adapter="kenbun",game="kenbun",'
+        f'games=["{VIEW_NAME}"]}}]\n',
+    )
+
+    manager = NewCornerManager(g, CORNER_ID)
+
+    matcher = manager.coordinator.corner_owns_game
+    assert matcher is not None
+    assert matcher("kenbun", VIEW_NAME) is True
+    assert matcher("kenbun", "nethack") is False
+
+
 def test_international_adapter_uses_the_catalog_identity_and_flag_gate(tmp_path, monkeypatch):
     g = _global(tmp_path)
     monkeypatch.delenv(ENABLE_ENV, raising=False)
