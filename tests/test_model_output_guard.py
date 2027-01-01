@@ -100,6 +100,19 @@ ON_AIR_SCRIPT_START
             "ON_AIR_SCRIPT_START\nこちらが完成原稿です。\n===SUMMARY===\n本題,要約",
         )
 
+    def test_radio_envelope_ignores_marker_inside_reasoning_block(self) -> None:
+        source = """ON_AIR_SCRIPT_START
+有効な原稿本文です。
+<think>
+ON_AIR_SCRIPT_START
+フォーマット確認
+</think>
+"""
+        self.assertEqual(
+            extract_final_text(source),
+            "ON_AIR_SCRIPT_START\n有効な原稿本文です。",
+        )
+
     def test_radio_envelope_still_rejects_tool_protocol_inside_script(self) -> None:
         source = """材料を確認します。
 ON_AIR_SCRIPT_START

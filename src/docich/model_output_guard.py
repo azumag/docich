@@ -220,7 +220,11 @@ def extract_final_text(raw: str) -> str:
     # search narration preceding it cannot erase the completed script.  The
     # extracted envelope still passes through `_safe_candidate`, therefore
     # tool-call/protocol leaks inside the script remain fatal.
-    radio_envelope = _extract_radio_envelope(text)
+    # A routed model can repeat the ON_AIR marker inside a reasoning block.
+    # Strip paired reasoning before selecting the last marker; otherwise the
+    # marker inside `<think>` wins and `_safe_candidate` deletes the completed
+    # script together with the reasoning tail.
+    radio_envelope = _extract_radio_envelope(_strip_reasoning_blocks(text))
     if radio_envelope is not None:
         return _safe_candidate(radio_envelope)
 
