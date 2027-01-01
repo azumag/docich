@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Self-playing Sokoban terminal game with a bounded BFS solver."""
+"""Self-playing Sokoban terminal game with a bounded weighted solver."""
 from __future__ import annotations
 
-from collections import deque
+import heapq
+from itertools import count
 
 from _common import parse_args, pause, record_score, render
 
@@ -177,35 +178,55 @@ def solve(walls, goals, boxes, player, limit=200000):
     start = (player, boxes)
     if boxes <= goals:
         return []
-    queue = deque([start])
+    # The published score charges three points for every input step and six
+    # additional points when that step pushes a box.  Plain breadth-first
+    # search therefore optimizes the wrong objective: a push action really
+    # costs three times as much as walking one step (3+6 versus 3), not the
+    # same amount.  Dijkstra search with that 1:3 ratio keeps the same
+    # complete state space but minimizes the quantity the match actually
+    # reports.  Costs are positive integers, so no heuristic or admissibility
+    # assumption is needed for exactness.
+    distances = {start: 0}
     parent: dict[tuple[tuple[int, int], frozenset[tuple[int, int]]], tuple] = {start: (None, "")}
-    seen = {start}
-    while queue and len(seen) < limit:
-        current_player, current_boxes = queue.popleft()
+    insertion_order = count()
+    heap = [(0, next(insertion_order), player, boxes)]
+    while heap:
+        cost, _order, current_player, current_boxes = heapq.heappop(heap)
+        current_state = (current_player, current_boxes)
+        if cost != distances.get(current_state):
+            continue
+        if current_boxes <= goals:
+            path = []
+            cursor = current_state
+            while parent[cursor][0] is not None:
+                prev, move = parent[cursor]
+                path.append(move)
+                cursor = prev
+            return list(reversed(path))
         for dr, dc, label in DIRECTIONS:
             nxt = (current_player[0] + dr, current_player[1] + dc)
             if nxt in walls:
                 continue
             new_boxes = current_boxes
-            if nxt in current_boxes:
+            pushed = nxt in current_boxes
+            if pushed:
                 beyond = (nxt[0] + dr, nxt[1] + dc)
                 if beyond in walls or beyond in current_boxes:
                     continue
                 new_boxes = frozenset((current_boxes - {nxt}) | {beyond})
             state = (nxt, new_boxes)
-            if state in seen:
+            # The cap bounds newly discovered states, not the already queued
+            # frontier.  A goal enqueued just before the cap is still a valid
+            # solution and must be allowed to reach the front of the heap.
+            if state not in distances and len(distances) >= limit:
                 continue
-            seen.add(state)
-            parent[state] = ((current_player, current_boxes), label)
-            if new_boxes <= goals:
-                path = []
-                cursor = state
-                while parent[cursor][0] is not None:
-                    prev, move = parent[cursor]
-                    path.append(move)
-                    cursor = prev
-                return list(reversed(path))
-            queue.append(state)
+            new_cost = cost + (3 if pushed else 1)
+            old_cost = distances.get(state)
+            if old_cost is not None and new_cost >= old_cost:
+                continue
+            distances[state] = new_cost
+            parent[state] = (current_state, label)
+            heapq.heappush(heap, (new_cost, next(insertion_order), nxt, new_boxes))
     return None
 
 

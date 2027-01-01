@@ -169,6 +169,31 @@ def test_sokoban_curated_levels_are_solvable_and_broadcast_sized():
     assert max(lengths) <= 120
 
 
+def test_sokoban_solver_weights_pushes_like_match_score():
+    # Microban 11 has a shortest-step solution that spends two avoidable
+    # pushes.  Because a push is also a step, its total marginal score cost
+    # is three times a walking step (3+6 versus 3), so the solver must prefer
+    # the higher-scoring route that reaches goals in the same number of steps
+    # with only 16 pushes.
+    lines = sokoban.LEVELS[5]
+    walls, goals, boxes, player = sokoban.parse_level(lines)
+    path = sokoban.solve(walls, goals, boxes, player)
+    assert path is not None
+    directions = {label: (dr, dc) for dr, dc, label in sokoban.DIRECTIONS}
+    pushes = 0
+    for move in path:
+        dr, dc = directions[move]
+        nxt = (player[0] + dr, player[1] + dc)
+        if nxt in boxes:
+            beyond = (nxt[0] + dr, nxt[1] + dc)
+            boxes = frozenset((boxes - {nxt}) | {beyond})
+            pushes += 1
+        player = nxt
+    assert boxes <= goals
+    assert pushes <= 16
+    assert 1500 - len(path) * 3 - pushes * 6 >= 1170
+
+
 def test_minesweeper_opening_is_zero_for_fixed_center_start():
     for seed in range(100):
         board = Board(seed)
