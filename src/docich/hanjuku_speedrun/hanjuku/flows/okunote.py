@@ -177,7 +177,7 @@ def summon_monster_panel(screen, cur):
     # A current general-panel proof exists for this battle's generals: keep the
     # old unread/validation path instead of treating the panel as a summon pair.
     proof = cur.get('summon_general_reading')
-    if (isinstance(proof, dict)
+    if (isinstance(proof, dict) and cur.get('enemy')
             and proof.get('ally') == cur.get('ally')
             and proof.get('enemy') == cur.get('enemy')):
         return None

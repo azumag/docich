@@ -7,6 +7,8 @@ from docich.hanjuku_speedrun.hanjuku import orchestrator as O
 from docich.hanjuku_speedrun.hanjuku.flows.map import settle_unseen_departures_from_roster
 from docich.hanjuku_speedrun.hanjuku.os_layer.pixels import Frame, read_png
 from docich.hanjuku_speedrun.hanjuku.strategy import routes
+from docich.hanjuku_speedrun.hanjuku.strategy.orders import _relaunch_overdue_march, _sortie_reserved_target
+from docich.hanjuku_speedrun.hanjuku.strategy.replan import _inbound_defenders
 
 FIXTURES = Path(__file__).resolve().parents[1] / 'fixtures/hanjuku'
 STEP = 'A:1:M1'
@@ -102,11 +104,30 @@ def test_a_general_gone_from_the_whole_list_is_no_longer_waited_for():
     state = routes.hero_hub_sequence(mem, {HOME, HUB})
     assert (state['pending'], state['confirmed'], state['failed']) == ([], [], ['シフォン'])
     sortie = mem['world']['sorties'][STEP]
-    assert sortie['status'] == 'overdue' and sortie.get('planned_target') is None
+    assert (sortie['status'], sortie['planned_target']) == ('en_route', HUB)      # an entry there still finds him
     assert mem['plan']['orders'][STEP] == 'failed'
-    assert 'シフォン' in mem['world']['general_location_unknown']
+    assert not routes.unread_dispatches(mem, HUB) and not routes.unconfirmed_move_count(mem, HUB)
+    assert _inbound_defenders(mem, HUB) == (0, 0) and _sortie_reserved_target(mem, STEP, sortie) is None
     mem['world']['garrison'][HUB] = ['シュガー', 'シフォン']       # the hub's own list shows him after all
     assert routes.hero_hub_sequence(mem, {HOME, HUB})['confirmed'] == ['シフォン']
+
+
+def test_his_deadline_asks_where_he_stands():
+    mem, roster = waiting_for_the_escort()
+    settle_unseen_departures_from_roster(mem, HOME, roster)
+    mem['tick'] = 20000
+    _relaunch_overdue_march(mem)
+    assert mem['world']['sorties'][STEP]['status'] == 'overdue'
+    assert 'シフォン' in mem['world']['general_location_unknown']
+    decisions = [r['decision'] for r in mem['_records']]
+    assert 'sortie_march_withdrawn_settled' in decisions and 'sortie_march_overdue_settled' not in decisions
+
+
+def test_a_boss_march_keeps_its_own_rules():
+    mem, roster = waiting_for_the_escort()
+    mem['world']['sorties'][STEP]['planned_target'] = 'ボス'
+    settle_unseen_departures_from_roster(mem, HOME, roster)
+    assert mem['world']['sorties'][STEP]['status'] == 'launched_unconfirmed'
 
 
 @pytest.mark.parametrize('sent,castle,extra', [(True, HOME, []), (False, HUB, []), (False, HOME, ['シフォン'])])

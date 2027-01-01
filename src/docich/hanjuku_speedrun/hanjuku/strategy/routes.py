@@ -1043,7 +1043,7 @@ def _moves_into(mem, castle):
     """
     now = int(mem.get('tick') or 0)
     for step, sortie in _sorties(mem).items():
-        if not isinstance(sortie, dict):
+        if not isinstance(sortie, dict) or sortie.get('destination_unseen') is True:
             continue
         order = (_world(mem).get('launched_orders') or {}).get(step) or {}
         purpose = order.get('purpose') or sortie.get('purpose')
