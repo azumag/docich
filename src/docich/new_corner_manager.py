@@ -125,12 +125,18 @@ class NewCornerManager:
         self.store = GameSwitchStore(g.state_dir)
         if coordinator is None:
             from .adapters import make_coordinator_adapter
+            from .corner_catalog import corner_game_matcher
             from .stream_category import commit_hook
 
             coordinator = GameSwitchCoordinator(
                 self.store,
                 lambda spec: make_coordinator_adapter(g, spec),
                 post_commit=commit_hook(g),
+                # Kenbun corners switch to their concrete ``*-view`` game,
+                # not to the catalog row id.  Without the ownership matcher a
+                # yield-active sorengame would be drained as if this were an
+                # unrelated manual corner once such a row becomes eligible.
+                corner_owns_game=corner_game_matcher(g),
             )
         self.coordinator = coordinator
 
