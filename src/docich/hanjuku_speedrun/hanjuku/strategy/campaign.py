@@ -80,17 +80,22 @@ def _enter_chapter(mem, chapter, *, reason, evidence=None):
             reason=reason)
 
 
-def finish_chapter(mem, *, reason='starter party departed for the next chapter'):
+def finish_chapter(mem, *, reason='starter party departed for the next chapter', number_known=False):
     """Clear the finished chapter's execution state before the next is measured.
 
     The starter party appears only between chapters. Keeping the old orders let
     a chapter-4 site sortie start after the chapter-end save (g1163 2026-11-09
     04:04, two minutes before the chapter was observed). The new chapter number
     is still measured later; this only drops what cannot run any more.
+
+    ``number_known``: the chapter-end save had advanced the chapter before this
+    party was picked, so there is no number left to read. Chapters 2 to 5 opened
+    and closed the X menu twice for it, 10 s each (g2059 2027-01-02 07:04:30).
     """
     _reset_chapter_scope(mem)
     mem['chapter_transition_pending'] = True
-    mem['chapter_number_unread'] = CHAPTER_NUMBER_READS
+    if not number_known:
+        mem['chapter_number_unread'] = CHAPTER_NUMBER_READS
     _record(mem, 'chapter_scope_cleared',
             observed_metric={'chapter': mem.get('chapter')}, reason=reason)
 
