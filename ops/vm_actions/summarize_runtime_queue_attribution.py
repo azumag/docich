@@ -300,6 +300,102 @@ def soren_merge_passup_metrics(data):
     return metrics
 
 
+SOREN_RESIDUAL_TYPE_LIMIT = 20
+SOREN_RESIDUAL_GROUPS = (
+    ("fast", "by_fast_drop", ("true", "false")),
+    ("crowd", "by_crowding", ("sparse", "mid", "crowded")),
+    ("lane", "by_lane", ("edge", "center")),
+)
+
+
+def _soren_residual_number(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        number = float(value)
+    except (OverflowError, TypeError, ValueError):
+        return None
+    if not math.isfinite(number) or abs(number) > 1000.0:
+        return None
+    return f"{number:.4f}".rstrip("0").rstrip(".")
+
+
+def _soren_residual_count(value):
+    return value if type(value) is int and 0 <= value <= 1_000_000 else None
+
+
+def _append_soren_residual_stats(rows, prefix, measurement):
+    """Append fixed center-residual n/mean/median/p90 rows for one group.
+
+    All inputs come from the collector's numeric-only projection, but this is
+    the public artifact boundary.  Re-checking fixed key names, count bounds
+    and finite small numbers here prevents an unexpected analyzer shape from
+    becoming free-form artifact content.  Only center residuals are emitted:
+    they are the calibration input for landing-center error, while collider and
+    bbox residuals are diagnostic context rather than the v787 design input.
+    """
+    if not isinstance(measurement, dict):
+        return
+    center = measurement.get("center")
+    if not isinstance(center, dict):
+        return
+    n = _soren_residual_count(center.get("n"))
+    if n is None:
+        return
+    rows.append(f"{prefix}_n={n}")
+    if n == 0:
+        return
+    for key in ("mean", "median", "p90"):
+        number = _soren_residual_number(center.get(key))
+        if number is not None:
+            rows.append(f"{prefix}_{key}={number}")
+
+
+def soren_landing_residual_metrics(data):
+    """Project the validated residual decomposition into bounded key/value rows."""
+    section = data.get("soren_landing_residuals") if isinstance(data, dict) else None
+    present = isinstance(section, dict)
+    source = section if present else {}
+    status_ok = present and source.get("status") == "ok"
+    rows = [
+        f"soren_resid_present={int(present)}",
+        f"soren_resid_status_ok={int(status_ok)}",
+    ]
+    if not status_ok:
+        return rows
+    pairs = _soren_residual_count(source.get("pairs"))
+    rows.append(f"soren_resid_pairs={pairs if pairs is not None else 0}")
+    overall = source.get("overall")
+    if isinstance(overall, dict):
+        _append_soren_residual_stats(rows, "soren_resid_center", overall)
+
+    by_type = source.get("by_type")
+    type_names = []
+    if isinstance(by_type, dict):
+        for name in by_type:
+            if not isinstance(name, str) or not name.isdigit():
+                continue
+            number = int(name)
+            if 1 <= number <= 99 and str(number) == name:
+                type_names.append(number)
+    type_names = sorted(type_names)[:SOREN_RESIDUAL_TYPE_LIMIT]
+    rows.append(f"soren_resid_type_count={len(type_names)}")
+    for number in type_names:
+        _append_soren_residual_stats(
+            rows, f"soren_resid_type_{number}", by_type.get(str(number))
+        )
+
+    for public, source_key, labels in SOREN_RESIDUAL_GROUPS:
+        group = source.get(source_key)
+        if not isinstance(group, dict):
+            continue
+        for label in labels:
+            _append_soren_residual_stats(
+                rows, f"soren_resid_{public}_{label}", group.get(label)
+            )
+    return rows
+
+
 def _paper_improve_stale(data):
     """Return a fixed stale flag for PAPER improve metadata only.
 
@@ -834,6 +930,7 @@ def render(data):
             summary += f",soren_merge_passup_reason_{tag}={count}"
     if merge_passup["reason_unknown"]:
         summary += f",soren_merge_passup_reason_unknown={merge_passup['reason_unknown']}"
+    summary += "," + ",".join(soren_landing_residual_metrics(data))
     summary += "," + ",".join(_improvement_metrics(data))
     summary += f",corner_paper_improve_stale={_paper_improve_stale(data)}"
     counts, consistent, exact = attribute_queue_giveups(data)
