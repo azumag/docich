@@ -23,7 +23,7 @@ from docich.trading.ohlcv_store import (
     ohlcv_db_path,
     trading_ohlcv_db_path,
 )
-from docich.trading.worker import run_worker_cycle
+from docich.trading.worker import _book_top_rotation_symbol, _sample_book_top_rotation, run_worker_cycle
 
 D = Decimal
 DAY = "2026-12-01"
@@ -475,3 +475,109 @@ def test_worker_cycle_survives_book_top_record_failure(tmp_path):
         )
     assert result.worker_state == "paper_worker_idle"
     assert (g.state_dir / "trading" / "status.json").is_file()
+
+
+
+def _flat_frame(symbol: str) -> MarketFrame:
+    timestamps = tuple(WORKER_NOW - (23 - index) * 300 for index in range(24))
+    return MarketFrame(
+        symbol=symbol,
+        timeframe_seconds=300,
+        timestamps=timestamps,
+        closes=tuple(D("100") for _ in range(24)),
+        volumes=tuple(D("1") for _ in range(24)),
+    )
+
+
+class _FlatWorkerGateway:
+    max_workers = 1
+
+    def __init__(self, *, depth_error: bool = False):
+        self.depth_calls: list[tuple[tuple[str, ...], int]] = []
+        self.depth_error = depth_error
+
+    def discover_markets(self):
+        return {"BTC/JPY": _market("BTC/JPY")}
+
+    def fetch_market_frames(self, symbols, *, timeframe, limit, now):
+        symbol = list(symbols)[0]
+        return {symbol: _flat_frame(symbol)}
+
+    def fetch_depth_books(self, symbols, *, now, limit=20):
+        self.depth_calls.append((tuple(symbols), int(limit)))
+        if self.depth_error:
+            raise ValueError("depth unavailable")
+        symbol = list(symbols)[0]
+        return {symbol: _book(symbol)}
+
+
+def test_book_top_rotation_symbol_uses_wall_clock_slot():
+    symbols = ["ETH/JPY", "BTC/JPY"]
+    assert _book_top_rotation_symbol(symbols, now=0) == "BTC/JPY"
+    assert _book_top_rotation_symbol(symbols, now=60) == "ETH/JPY"
+    assert _book_top_rotation_symbol(symbols, now=120) == "BTC/JPY"
+    assert _book_top_rotation_symbol([], now=0) is None
+
+
+def test_worker_cycle_samples_book_top_without_trade_signal(tmp_path):
+    g = _global(tmp_path)
+    gateway = _FlatWorkerGateway()
+    result = run_worker_cycle(
+        g,
+        gateway=gateway,
+        cycle_index=1,
+        now=WORKER_NOW,
+        observation_now_fn=lambda: WORKER_NOW,
+    )
+    assert result.worker_state == "paper_worker_idle"
+    assert gateway.depth_calls == [(('BTC/JPY',), 1)]
+    status = json.loads((g.state_dir / "trading" / "status.json").read_text(encoding="utf-8"))
+    rotation = status["worker_summary"]["book_top_rotation"]
+    assert rotation["status"] == "sampled"
+    assert rotation["symbol"] == "BTC/JPY"
+    bucket = int(WORKER_NOW * 1000) // BAR_MS * BAR_MS
+    with OhlcvStore(ohlcv_db_path(g.state_dir)) as store:
+        assert store.book_top("BTC/JPY", bucket) is not None
+
+
+def test_worker_cycle_book_top_sampler_failure_is_observability_only(tmp_path):
+    g = _global(tmp_path)
+    gateway = _FlatWorkerGateway(depth_error=True)
+    result = run_worker_cycle(
+        g,
+        gateway=gateway,
+        cycle_index=1,
+        now=WORKER_NOW,
+        observation_now_fn=lambda: WORKER_NOW,
+    )
+    assert result.worker_state == "paper_worker_idle"
+    assert result.error_codes == ()
+    status = json.loads((g.state_dir / "trading" / "status.json").read_text(encoding="utf-8"))
+    rotation = status["worker_summary"]["book_top_rotation"]
+    assert rotation["status"] == "unavailable"
+    assert rotation["symbol"] == "BTC/JPY"
+
+
+def test_book_top_sampler_skips_duplicate_and_low_budget_without_fetch():
+    gateway = _FlatWorkerGateway()
+    duplicate = _sample_book_top_rotation(
+        gateway,
+        ["BTC/JPY"],
+        now=WORKER_NOW,
+        observation_now_fn=lambda: WORKER_NOW,
+        book_top_store=None,
+        remaining_budget_s=120,
+        attempted_symbols={"BTC/JPY"},
+    )
+    assert duplicate["status"] == "already_attempted"
+    assert gateway.depth_calls == []
+    low_budget = _sample_book_top_rotation(
+        gateway,
+        ["BTC/JPY"],
+        now=WORKER_NOW,
+        observation_now_fn=lambda: WORKER_NOW,
+        book_top_store=object(),
+        remaining_budget_s=0,
+    )
+    assert low_budget["status"] == "skipped_budget"
+    assert gateway.depth_calls == []

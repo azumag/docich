@@ -61,6 +61,12 @@ FETCH_TIMEOUT_S = 10
 # coverage and the loop sleep clamps at zero instead of compounding delays.
 # Budgets bound a single cycle's fetches; they never gate trading decisions.
 CYCLE_BUDGET_S = 120
+# One rotating depth sample per minute gives every pair a trade-independent
+# top-of-book observation about once per universe rotation.  The sampler is
+# deliberately small: 43 symbols means one extra public depth request per cycle
+# and roughly one sample per symbol per 43 minutes at the production interval.
+BOOK_TOP_ROTATION_S = 60
+BOOK_TOP_ROTATION_MIN_REMAINING_S = 15
 
 
 @dataclass(frozen=True)
@@ -478,6 +484,7 @@ def _fetch_cycle_books(
     now: float,
     limit: int = BOOK_LIMIT,
     book_top_store: OhlcvStore | None = None,
+    attempted_symbols: set[str] | None = None,
 ) -> dict[str, object]:
     """Fetch one executable book per symbol, isolating each symbol's failure.
 
@@ -494,6 +501,8 @@ def _fetch_cycle_books(
     if not callable(fetch):
         return {}
     def fetch_one(symbol: str):
+        if attempted_symbols is not None:
+            attempted_symbols.add(str(symbol))
         try:
             batch = fetch([symbol], now=now, limit=limit)
         except Exception:
@@ -519,6 +528,86 @@ def _fetch_cycle_books(
     books = {symbol: book for symbol, book in rows if book is not None}
     _record_book_top_samples(book_top_store, books)
     return books
+
+
+def _fetch_book_top_sample(
+    gateway: Any,
+    symbol: str,
+    *,
+    now: float,
+    book_top_store: OhlcvStore | None,
+) -> dict[str, object]:
+    """Fetch one top-of-book sample, preferring the lighter top-of-book shape."""
+    fetch = getattr(gateway, "fetch_top_books", None)
+    if not callable(fetch):
+        fetch = getattr(gateway, "fetch_depth_books", None)
+    if not callable(fetch):
+        return {}
+    try:
+        batch = fetch([symbol], now=now, limit=1)
+    except Exception:
+        return {}
+    if not isinstance(batch, dict):
+        return {}
+    book = batch.get(symbol)
+    if book is None or getattr(book, "symbol", symbol) != symbol:
+        return {}
+    books = {symbol: book}
+    _record_book_top_samples(book_top_store, books)
+    return books
+
+
+def _book_top_rotation_symbol(symbols, *, now: float, interval_s: float = BOOK_TOP_ROTATION_S) -> str | None:
+    """Choose one symbol by wall-clock minute, independent of trading activity."""
+    ordered = sorted({str(symbol) for symbol in symbols if str(symbol).strip()})
+    if not ordered or interval_s <= 0:
+        return None
+    slot = int(float(now) // float(interval_s))
+    return ordered[slot % len(ordered)]
+
+
+def _sample_book_top_rotation(
+    gateway: Any,
+    symbols,
+    *,
+    now: float,
+    observation_now_fn,
+    book_top_store: OhlcvStore | None,
+    remaining_budget_s: float,
+    attempted_symbols: set[str] | None = None,
+) -> dict[str, object]:
+    """Persist one best-effort trade-independent spread sample.
+
+    Rotation deliberately continues even for inactive/waiting-candidate slots.
+    Their opportunistic fill-time evidence can stop exactly when spread evidence
+    is most needed, so this sampler keeps a small unbiased time series instead.
+    Failures are reported in status but never degrade or alter trading.
+    """
+    symbol = _book_top_rotation_symbol(symbols, now=now)
+    payload: dict[str, object] = {
+        "rotation_seconds": BOOK_TOP_ROTATION_S,
+        "symbol": symbol,
+    }
+    if symbol is None:
+        payload["status"] = "empty"
+        return payload
+    if attempted_symbols is not None and symbol in attempted_symbols:
+        payload["status"] = "already_attempted"
+        return payload
+    if book_top_store is None:
+        payload["status"] = "store_unavailable"
+        return payload
+    if remaining_budget_s < BOOK_TOP_ROTATION_MIN_REMAINING_S:
+        payload["status"] = "skipped_budget"
+        return payload
+    books = _fetch_book_top_sample(
+        gateway,
+        symbol,
+        now=float(observation_now_fn()),
+        book_top_store=book_top_store,
+    )
+    payload["status"] = "sampled" if symbol in books else "unavailable"
+    return payload
 
 
 def _maker_trigger(order, frame, book) -> str | None:
@@ -676,6 +765,7 @@ def run_worker_cycle(
 
         ordered = _rotation_order([str(symbol) for symbol in markets], cycle_index)
         fetch_deadline = float(monotonic_fn()) + CYCLE_BUDGET_S
+        book_attempted_symbols: set[str] = set()
         frames: dict[str, MarketFrame] = {}
         freshness: dict[str, dict[str, object]] = {}
         frame_error_count = 0
@@ -824,7 +914,8 @@ def run_worker_cycle(
                 maker_broker = PaperBroker(ledger, markets=markets)
                 resting_books = _fetch_cycle_books(
                     gateway, sorted({order.decision.symbol for order in open_resting}),
-                    now=decision_now, book_top_store=book_top_store)
+                    now=decision_now, book_top_store=book_top_store,
+                    attempted_symbols=book_attempted_symbols)
                 for order in open_resting:
                     symbol = order.decision.symbol
                     if decision_now >= order.expires_at:
@@ -886,6 +977,7 @@ def run_worker_cycle(
             held_books = _fetch_cycle_books(
                 gateway, sorted(cost_basis), now=decision_now,
                 book_top_store=book_top_store,
+                attempted_symbols=book_attempted_symbols,
             ) if cost_basis else {}
             exit_opportunities = () if unknown_exit_policy else scan_exit_opportunities(
                 frames, common_basis, now=decision_now,
@@ -944,6 +1036,7 @@ def run_worker_cycle(
                         [decision.symbol],
                         now=decision_now,
                         book_top_store=book_top_store,
+                        attempted_symbols=book_attempted_symbols,
                     ))
                 try:
                     return _executable_buy(
@@ -980,6 +1073,7 @@ def run_worker_cycle(
                  if item.side == "sell" and item.symbol not in books],
                 now=decision_now,
                 book_top_store=book_top_store,
+                attempted_symbols=book_attempted_symbols,
             ))
             checked_entry_gate = False
             # Realized losses become known on exits. Recheck before any buys,
@@ -1092,6 +1186,15 @@ def run_worker_cycle(
                 observation_now_fn=observation_now_fn, book_top_store=book_top_store,
             )
             errors.extend(arbitrage_errors)
+        book_top_rotation = _sample_book_top_rotation(
+            gateway,
+            markets.keys(),
+            now=now,
+            observation_now_fn=observation_now_fn,
+            book_top_store=book_top_store,
+            remaining_budget_s=fetch_deadline - float(monotonic_fn()),
+            attempted_symbols=book_attempted_symbols,
+        )
         rejected_codes = [item.reason_code for item in selection.rejected]
         skipped_codes = rejected_codes + [item.reason_code for item in allocation.skipped]
         skipped_codes.extend(fill_skip_codes)
@@ -1159,6 +1262,7 @@ def run_worker_cycle(
             "experiment_status": experiment_step.status,
             "experiment_reason_code": experiment_step.reason_code,
             "experiment_entries_allowed": experiment_step.entries_allowed,
+            "book_top_rotation": book_top_rotation,
             # The experiment_* trio above describes the common slot only. Once
             # symbols move to dedicated slots these counts say how many there
             # are and how many symbols the common slot still trades.

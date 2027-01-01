@@ -105,7 +105,7 @@ CREATE TABLE IF NOT EXISTS book_top_5m (
 
 ### 1.5 過去スプレッド補完データ
 
-- OHLCV だけでは過去の板が分からないため、worker は各サイクルで取得済みの板から `book_top_5m` を記録し始める。
+- OHLCV だけでは過去の板が分からないため、worker は各サイクルで取引のために取得済みの板に加え、取引シグナルへ条件付けられない rotating sample からも `book_top_5m` を記録する。
 - 記録は 5 分足の開始時刻 `ts_ms` へ集約し、その足内に観測した最良気配スプレッドの `median` / `max` / `samples` を保存する。板全体は保存しない。
 - 既存 worker の取得間隔では 1 足 1 観測になりうる。その場合でも `samples=1` で記録し、精度が低いことは代用スプレッド側の保守性で扱う。
 - `book_top_5m` はゲート有効化前から継続して溜める。過去データは遡れないため、記録開始前は 1.6 のフォールバックを使う。
@@ -122,6 +122,8 @@ CREATE TABLE IF NOT EXISTS book_top_5m (
 これは実運用の流動性ゲートと同じ方向へ保守的にするためで、売りは抑止しない。
 
 2026-12-27 追補：`book_top_5m` は連続 sampler ではなく opportunistic evidence なので、直近30日の行数が200行未満なら少数観測だけで流動性があるとは扱わない。1〜199行では `max(book_top_5m の75パーセンタイル, 固定20bps, replay期間内 paper fill の75パーセンタイル)` を `book_top_5m_sparse` として使い、広いbook観測をpaper fillで隠さない。paper fillは `filled_at` が銘柄ごとの最終完全bar確定時刻より前のものだけを使い、固定されたreplay期間の後に起きた約定で過去窓の判定を動かさない。200行以上なら従来どおりbookの75パーセンタイルを使い、bookが無い場合だけpaper fillへfallbackする。
+
+2027-01-01 追補：通常PAPER worker は cycle あたり1銘柄だけ、wall-clock分で銘柄を巡回する小さな top-of-book sampler を持つ。43銘柄では約43分に1観測のペースで、waiting-candidate やentry停止中の銘柄にも取引へ条件付けられない時系列を足す。samplerの失敗はstatusの `worker_summary.book_top_rotation` に残すだけで取引判断・error_codesへ影響させない。導入前の記録は opportunistic evidence のままなので、上記の sparse 判定は引き続き必要である。
 
 ## 2. 対象期間と検証用期間（IS / OOS）
 
@@ -346,7 +348,7 @@ CREATE TABLE IF NOT EXISTS book_top_5m (
 ## 11. 未確認事項
 
 - bitbank/ccxt の過去 90 日分の 5 分足が、全対象銘柄で安定して 288 本/日取得できるか。銘柄によって上場日・欠損が異なる可能性がある。
-- `book_top_5m` の現行観測頻度で、75 パーセンタイルの代用スプレッドが実スプレッドをどの程度代表できるか。
+- rotating sampler導入後の `book_top_5m` で、75 パーセンタイルの代用スプレッドが実スプレッドをどの程度代表できるか。
 - 過去実験最大 20 件について、実験 spec・銘柄・有効期間を現在の状態ファイルだけから完全に再構成できるか。
 - `paper_fills.cost_context.spread_bps` がどの程度の件数・期間に存在するか。v4 の maker fill では入口買いに v3 ほどの spread 情報が無い可能性がある。
 - 1 案 120 秒の上限が、銘柄数の多い共通スロット 74 日分で十分か。実測後にボトルネックをプロファイルする。
