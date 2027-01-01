@@ -209,8 +209,12 @@ class ReloadPollWorkerTests(unittest.TestCase):
     def test_workflow_fixed_reviewed_owner_main_post_deploy_path(self):
         text = WORKFLOW.read_text()
         for required in ("workflow_run.event == 'push'", "workflow_run.conclusion == 'success'",
-                         "workflow_run.head_branch == 'main'", 'workflow_run.actor.id == 9018513',
-                         'github.actor_id == 9018513', "github.triggering_actor == 'azumag'",
+                         "workflow_run.head_branch == 'main'",
+                         'workflow_run.head_repository.full_name == github.repository',
+                         'workflow_run.actor.id == 9018513', 'github.actor_id == 9018513',
+                         "github.triggering_actor == 'azumag'",
+                         'workflow_run.actor.id == 158243242', 'github.actor_id == 158243242',
+                         "github.triggering_actor == 'devin-ai-integration[bot]'",
                          "github.repository == 'azumag/docich'", "github.ref == 'refs/heads/main'",
                          'github.ref_protected == true', 'environment: vm-operations',
                          'group: market-paper-runtime-reload-${{ github.repository }}', 'cancel-in-progress: false',
