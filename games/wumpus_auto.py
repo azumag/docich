@@ -366,6 +366,42 @@ class Player:
             # with this bounded probe than with certainty-only shooting.
             if cover == len(wumpus_candidates) or (len(wumpus_candidates) <= 4 and cover >= 2):
                 return ("S", path)
+        frontier = self._frontier_paths(info)
+        wumpus_probability = {
+            room: (1.0 / len(wumpus_candidates) if room in wumpus_candidates else 0.0)
+            for room in range(20)
+        } if wumpus_candidates else {room: 1.0 for room in range(20)}
+        best_pressure = min(
+            (
+                info["pit_probability"].get(room, 1.0)
+                + info["bat_probability"].get(room, 1.0)
+                + wumpus_probability.get(room, 1.0)
+                for room in frontier
+            ),
+            default=0.0,
+        )
+        adjacent_wumpus = bool(set(CAVE[self.room]) & wumpus_candidates)
+        if (self.arrows > 0 and self.shots == 0 and frontier
+                and best_pressure >= 0.5 and not adjacent_wumpus):
+            cover, path = self._best_arrow_path(wumpus_candidates)
+            # A safe retreat does not help when every unvisited frontier room
+            # carries at least this much hazard pressure: it only delays the
+            # same gamble.  The summed marginals are a bounded pressure
+            # heuristic rather than an exact joint probability, because bat
+            # displacement is costly even when it is not immediately fatal.
+            # In that trapped opening, one speculative arrow is
+            # safer than it first looks.  Because no Wumpus candidate is
+            # adjacent to the player, a miss cannot move the woken Wumpus
+            # into the player's room in its single tunnel step.  The arrow
+            # either wins immediately or makes its deterministic path
+            # negative pre-move evidence.  Restrict this to the first arrow:
+            # repeated probing can consume all five arrows while the static
+            # pits and bats continue to block exactly the same frontier.
+            # Three covered candidates is the minimum worthwhile hit density
+            # for a speculative shot; narrower candidate sets are already
+            # handled by the deterministic probe rule above.
+            if cover >= 3:
+                return ("S", path)
         step = self._frontier_choice(info)
         if step is not None:
             return ("M", step)
