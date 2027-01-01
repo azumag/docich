@@ -458,3 +458,25 @@ def test_the_cape_line_is_never_the_defeat_stage():
     battle.observe_boss_monster(line, mem, phase='concert')
     battle._close_boss_entry_seed(mem, mem['battle'], 'map', 'test')
     assert [r for r in mem['_records'] if r['decision'] == 'battle_result'][-1]['outcome'] == 'loss'
+
+
+def test_boiled_striking_down_a_general_is_not_a_win_over_him():
+    """g2025 2027-01-01 17:01:46-17:01:55: アクアビット HP 9, ボイルド HP 1999."""
+    frame = saved('g2025-boiled-struck-red.png')
+    assert classify(frame) == 'concert' and arena_struck_red(frame)
+    mem = seeded()
+    mem['tick'] = 1234
+    mem['sorties'] = {'12-B1': {'general': 'ラクレット', 'target': 'ボス', 'status': 'arrived'}}
+    see(mem, 'ボイルド', 1999, ally=('ラクレット', 9))
+    _, state = decide(frame, {'policy': mem})
+    mem = state['policy']
+    assert not [r for r in mem['_records'] if r['decision'] == 'battle_result']
+    battle._close_boss_entry_seed(mem, mem['battle'], 'map', 'test')
+    last = [r for r in mem['_records'] if r['decision'] == 'battle_result'][-1]
+    assert (last['enemy'], last['outcome']) == ('ボイルド', 'loss')
+
+
+@pytest.mark.parametrize('name', ['g684-artemis-dark-elf.png', 'g719-unicorn-5268.png',
+                                  'g2025-opening-eyecatch-red.png', 'g700-fake-hero-defeated-cue.png'])
+def test_a_red_carpet_or_eyecatch_is_not_a_struck_arena(name):
+    assert not arena_struck_red(saved(name))
