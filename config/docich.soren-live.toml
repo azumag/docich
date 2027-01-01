@@ -83,7 +83,10 @@ prediction_handoff_seconds = 0
 # 定期tickは canonical `docich-corner-rotation.timer`（移行期間は
 # `docich-retro-corner.timer` が同unitへのalias）が毎分実行する。
 corners = [
-  { id = "text-game", adapter = "text_game", duration_class = "short", game = "text-game", games = ["ninvaders", "nsnake", "bastet", "moon-buggy", "pacman4console", "robots", "gnurobots", "twenty48", "minesweeper", "sokoban", "connect4", "astroterm", "chess-tui", "pokete", "wumpus", "awkaster", "astra"], target_matches_by_game = { nsnake = 1, pokete = 1 } },
+  # 2048 は深度探索後も1試合2分級になり、3試合では実測7分級へ達する。
+  # 短時間枠の占有で後続コーナーを押し出さないよう2試合へ制限し、1試合だけへ
+  # 短くしすぎず放映時間も5分級へ保つ。
+  { id = "text-game", adapter = "text_game", duration_class = "short", game = "text-game", games = ["ninvaders", "nsnake", "bastet", "moon-buggy", "pacman4console", "robots", "gnurobots", "twenty48", "minesweeper", "sokoban", "connect4", "astroterm", "chess-tui", "pokete", "wumpus", "awkaster", "astra"], target_matches_by_game = { nsnake = 1, twenty48 = 2, pokete = 1 } },
   { id = "nethack", adapter = "nethack", duration_class = "long", game = "nethack" },
   # ROM本体は著作権物のためGit追跡外。自己吸い出しROMはVMにのみ配置し、
   # ROM/core/実行環境が揃ったVMでだけ適格性検査を通過して抽選される。
