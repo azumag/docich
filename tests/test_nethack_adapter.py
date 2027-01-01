@@ -902,6 +902,42 @@ class TestNethackCoordinatorAdapter(unittest.TestCase):
         )
         self.assertEqual(marker["outcome"], "suspended")
 
+    def test_first_extended_prompt_capture_waits_for_escape_echo(self):
+        adapter = self.adapter()
+        rows = "\n |.@|\nDlvl:3 $:11 HP:30(34) Pw:8(8) AC:6 Xp:3 T:1972\n"
+        tmux = FakeTmux(self.spec, self.save_dir)
+        entry = " S" + "#" * 76
+        visible_entry = entry
+        original = tmux.send_keys
+
+        def capture(target):
+            tmux.calls.append(("capture_pane", target))
+            return ("" if visible_entry is None else "#" + visible_entry) + rows
+
+        def send(target, keys, literal=False):
+            nonlocal entry
+            if keys == ["S"] and entry is None:
+                original(target, keys, literal)
+                return
+            tmux.calls.append(("send_keys", target, list(keys), literal))
+            if entry is not None and keys == ["Escape"]:
+                entry = None if entry == "" else ""
+
+        def sleep_for_terminal_echo(_seconds):
+            nonlocal visible_entry
+            visible_entry = entry
+
+        tmux.capture_pane = capture
+        tmux.send_keys = send
+        with mock.patch(
+            "docich.adapters.nethack.time.sleep", side_effect=sleep_for_terminal_echo
+        ):
+            adapter.tmux = tmux
+            adapter.request_round_boundary(str(uuid.uuid4()), time.monotonic() + 3.0, None)
+
+        sent = [call[2] for call in tmux.calls if call[0] == "send_keys"]
+        self.assertEqual(sent, [["Escape"], ["Escape"], ["S"]])
+
     def test_corridor_below_the_message_row_is_not_an_extended_prompt(self):
         self.assertFalse(nethack_adapter._is_extended_command_prompt("\n#####\n |.@|\n"))
         self.assertTrue(nethack_adapter._is_extended_command_prompt("# S\n |.@|\n"))
