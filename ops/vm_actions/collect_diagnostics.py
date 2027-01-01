@@ -14415,6 +14415,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2587-speedrun-fresh-landing",
             "hanjuku-chart-v2588-speedrun-chapter-open",
             "hanjuku-chart-v2589-speedrun-arrival-read",
+            "hanjuku-chart-v2590-speedrun-egg-after-drop",
             "hanjuku-chart-v2476-speedrun-align-keeps-visual-proof",
             "hanjuku-chart-v2477-speedrun-critical-tier-unify",
             "hanjuku-chart-v2478-speedrun-egg-empty-visibility",
