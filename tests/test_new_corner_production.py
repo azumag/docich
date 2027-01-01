@@ -355,11 +355,26 @@ def _bundle(status="ok", items=None):
     )
 
 
+def _formula_entries_payload():
+    return [{
+        "formula": "p_sat(T) = p_ambient",
+        "whatItExplains": "沸騰が飽和蒸気圧と周囲圧力の一致で起きることを示す。",
+        "symbolDefinitions": "p_satは飽和蒸気圧、Tは温度、p_ambientは周囲圧力。",
+        "units": "圧力はPa、温度はKで表す。",
+        "validityRange": "液相と気相が平衡にある範囲で使う近似である。",
+        "numericExample": "周囲圧力0.70 atmなら沸点は約90℃になる。",
+        "plainRestatement": "まわりの圧力が低いほど、水は低い温度で沸く。",
+        "diagramReference": "蒸気圧曲線と周囲圧力線の交点を示す概略図。",
+    }]
+
+
 def _generation_payload(corner_id=CORNER_ID):
     payload = {key: ("項目 " + key) for key in generated_keys(corner_id)}
     if corner_id == CORNER_ID:
         fixture = load_corner_fixture(CORNER_ID)
         payload["mapSpec"] = fixture["topic"]["mapSpec"]
+    if "formulaEntries" in payload:
+        payload["formulaEntries"] = _formula_entries_payload()
     return payload
 
 
@@ -660,12 +675,62 @@ def test_physics_produced_record_passes_the_same_contract_as_the_fixture():
     assert topic["citationKeepUrl"] is True
     assert topic["segmentLabels"] == ["fact", "analysis", "forecast"]
     assert topic["todaysQuestion"] == "項目 todaysQuestion"
+    assert topic["formulaEntries"] == _formula_entries_payload()
     entry = validate_record(record, PHYSICS_ID)
     assert entry["corner"] == PHYSICS_ID and entry["totalFrames"] == 9
 
     fixture = load_corner_fixture(PHYSICS_ID)
     fixture_entry = validate_record(fixture, PHYSICS_ID)
     assert fixture_entry["corner"] == PHYSICS_ID
+
+
+def test_physics_draft_prompt_declares_the_bounded_formula_entry_schema():
+    prompts = []
+
+    def generate(_g, *, label, agents, prompt_text, timeout_sec=None, env=None, validator=None):
+        prompts.append((label, prompt_text))
+        if label == "CORNER:new-corner-theme":
+            return DispatchResult(returncode=0, output=json.dumps(_theme_payload()))
+        return DispatchResult(returncode=0, output=json.dumps(_generation_payload(PHYSICS_ID)))
+
+    result = produce_record(
+        PHYSICS_ID, env=_env(), agents=AGENTS,
+        collector=_collector(_bundle()), generator=generate, clock=lambda: 1000.0,
+    )
+
+    assert result.status == "ok"
+    draft_prompt = dict(prompts)["CORNER:new-corner-draft"]
+    for required in (
+        "formulaEntries is an array of 1 to 4 objects",
+        "formula, whatItExplains, symbolDefinitions, units, validityRange, numericExample, plainRestatement, diagramReference",
+        "plain ASCII notation",
+    ):
+        assert required in draft_prompt
+
+
+def test_physics_formula_entries_reject_a_missing_contract_key_as_wrong_type():
+    invalid_entry = dict(_formula_entries_payload()[0])
+    invalid_entry.pop("units")
+    invalid = json.dumps(
+        {**_generation_payload(PHYSICS_ID), "formulaEntries": [invalid_entry]},
+        ensure_ascii=False,
+    )
+
+    def generate(_g, *, label, agents, prompt_text, timeout_sec=None, env=None, validator=None):
+        if label == "CORNER:new-corner-theme":
+            return DispatchResult(returncode=0, output=json.dumps(_theme_payload()))
+        if label == "CORNER:new-corner-draft":
+            assert validator(invalid) is False
+            return DispatchResult(returncode=0, output=invalid)
+        return DispatchResult(returncode=1, output="")
+
+    result = produce_record(
+        PHYSICS_ID, env=_env(), agents=AGENTS,
+        collector=_collector(_bundle()), generator=generate, clock=lambda: 1000.0,
+    )
+
+    assert result.status == "invalid_output"
+    assert result.reason == "wrong_type"
 
 
 @pytest.mark.parametrize(("corner_id", "view_name", "first_theme"), ADDITIONAL_CORNERS)
@@ -1047,6 +1112,37 @@ def test_draft_prompt_requires_compact_array_items_and_uncertainty_fallback():
         "one short explicit Japanese uncertainty statement instead of padding",
     ):
         assert required in draft_prompt
+
+
+def test_repair_prompt_explains_json_parse_error_without_model_text():
+    invalid = '{"region": "壊れたJSON",'
+    repair_prompts = []
+
+    def generate(_g, *, label, agents, prompt_text, timeout_sec=None, env=None, validator=None):
+        if label == "CORNER:new-corner-theme":
+            return DispatchResult(returncode=0, output=json.dumps(_theme_payload()))
+        if label == "CORNER:new-corner-draft":
+            assert validator(invalid) is False
+            return DispatchResult(returncode=0, output=invalid)
+        assert label == REPAIR_LABEL
+        repair_prompts.append(prompt_text)
+        output = json.dumps(_generation_payload(), ensure_ascii=False)
+        assert validator(output) is True
+        return DispatchResult(returncode=0, output=output)
+
+    result = produce_record(
+        CORNER_ID, env=_env(), agents=AGENTS,
+        collector=_collector(), generator=generate, clock=lambda: 1000.0,
+    )
+
+    assert result.status == "ok"
+    assert len(repair_prompts) == 1
+    for required in (
+        "json_parse_error",
+        "complete syntactically valid JSON object",
+        "Escape quotes, backslashes, and control characters",
+    ):
+        assert required in repair_prompts[0]
 
 
 def test_repair_prompt_explains_invalid_text_limits():

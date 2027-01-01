@@ -72,6 +72,7 @@ MAX_GENERATED_ITEMS = 8
 MAX_GENERATED_PROMPT_ITEMS = 6
 MAX_GENERATED_STRING_CHARS = 1600
 MAX_GENERATED_ITEM_CHARS = 200
+MAX_FORMULA_ENTRIES = 4
 MAX_SOURCE_URLS = 8
 MAX_REPAIR_INVALID_OUTPUT_BYTES = 8192
 MAX_REPAIR_EXCERPT_BYTES = 1536
@@ -596,13 +597,29 @@ def _map_spec_rule(keys: Sequence[str]) -> str:
     )
 
 
-def _draft_shape_rule() -> str:
+FORMULA_ENTRY_KEYS = (
+    "formula",
+    "whatItExplains",
+    "symbolDefinitions",
+    "units",
+    "validityRange",
+    "numericExample",
+    "plainRestatement",
+    "diagramReference",
+)
+
+
+def _draft_shape_rule(keys: Sequence[str]) -> str:
+    object_exceptions = "the explicitly specified mapSpec object"
+    if "formulaEntries" in keys:
+        object_exceptions += " and formulaEntries objects"
     return (
         " Each value must be either a non-empty string of at most "
         f"{MAX_GENERATED_STRING_CHARS} characters or an array of 1 to "
         f"{MAX_GENERATED_PROMPT_ITEMS} unique non-empty strings, each at most "
-        f"{MAX_GENERATED_ITEM_CHARS} characters; no nested objects except the "
-        "explicitly specified mapSpec object. Use an array only for naturally "
+        f"{MAX_GENERATED_ITEM_CHARS} characters; no nested objects except "
+        + object_exceptions
+        + ". Use an array only for naturally "
         "list-valued keys. Keep strings compact enough for a six-minute "
         "broadcast paragraph rather than an essay, and keep array items as "
         "short atomic labels or phrases rather than explanatory sentences. "
@@ -612,7 +629,27 @@ def _draft_shape_rule() -> str:
     )
 
 
+def _formula_entries_rule(keys: Sequence[str]) -> str:
+    if "formulaEntries" not in keys:
+        return ""
+    return (
+        " formulaEntries is an array of 1 to "
+        f"{MAX_FORMULA_ENTRIES} objects. Each object has exactly these keys: "
+        + ", ".join(FORMULA_ENTRY_KEYS)
+        + ". Every value in each formulaEntries object is a non-empty string "
+        f"of at most {MAX_GENERATED_ITEM_CHARS} characters, with no URLs. "
+        "Keep each formula compact; do not use LaTeX markup that requires "
+        "backslash escapes when plain ASCII notation can carry the meaning."
+    )
+
+
 _REPAIR_REASON_RULES = {
+    "json_parse_error": (
+        "Return one complete syntactically valid JSON object. Escape quotes, "
+        "backslashes, and control characters inside strings; prefer plain "
+        "ASCII formula notation over LaTeX commands."
+    ),
+    "no_json": "Return the JSON object itself, with no commentary or Markdown fence.",
     "invalid_text": (
         "Every string must be non-empty and at most "
         f"{MAX_GENERATED_STRING_CHARS} characters; every array item must be "
@@ -630,8 +667,8 @@ _REPAIR_REASON_RULES = {
         "by the caller."
     ),
     "wrong_type": (
-        "Every value must be a string or an array of strings; only mapSpec may "
-        "be an object."
+        "Every value must be a string or an array of strings; only mapSpec and "
+        "the entries inside a required formulaEntries array may be objects."
     ),
     "missing_keys": "Include every key in requiredKeys exactly once.",
     "extra_keys": "Remove every key that is not in requiredKeys.",
@@ -667,7 +704,8 @@ def _prompt(corner_id: str, theme: Mapping[str, object],
         "Return exactly one JSON object with exactly these keys: "
         + ", ".join(keys)
         + "."
-        + _draft_shape_rule()
+        + _draft_shape_rule(keys)
+        + _formula_entries_rule(keys)
         + map_spec_rule
         + " The response itself must be that object: no wrapper key such as `draft` or `result`, no extra key, "
         "no missing key, and no duplicate key. Check the exact key set before returning. "
@@ -733,7 +771,8 @@ def _repair_prompt(corner_id: str, theme: Mapping[str, object],
         "Return exactly one JSON object with exactly these keys: "
         + ", ".join(keys)
         + "."
-        + _draft_shape_rule()
+        + _draft_shape_rule(keys)
+        + _formula_entries_rule(keys)
         + (f" Fix the validation failure: {failure_rule}" if failure_rule else "")
         + _map_spec_rule(keys)
         + " The response itself must be that object: no wrapper key such as `draft` or `result`, no extra key, "
@@ -759,6 +798,27 @@ def _pairs(items):
     return result
 
 
+def _formula_entries(value: object) -> list[dict[str, str]]:
+    """Bounded per-formula contract entries for physics/math drafts.
+
+    Unlike ordinary generated arrays, this input-contract field is a list of
+    objects.  Accepting only strings here made compliant physics/math drafts
+    unrepresentable; accepting arbitrary objects would remove the bounded
+    schema that keeps generation and diagnostics safe.
+    """
+    if not isinstance(value, (list, tuple)) or not 1 <= len(value) <= MAX_FORMULA_ENTRIES:
+        raise ValueError("invalid_output")
+    entries: list[dict[str, str]] = []
+    for item in value:
+        if not isinstance(item, dict) or set(item) != set(FORMULA_ENTRY_KEYS):
+            raise ValueError("invalid_output")
+        entry: dict[str, str] = {}
+        for key in FORMULA_ENTRY_KEYS:
+            entry[key] = _generated_text(item[key], maximum=MAX_GENERATED_ITEM_CHARS)
+        entries.append(entry)
+    return entries
+
+
 def _generated_from_data(data, keys: Sequence[str]) -> dict[str, object]:
     if not isinstance(data, dict) or set(data) != set(keys):
         raise ValueError("invalid_output")
@@ -771,6 +831,8 @@ def _generated_from_data(data, keys: Sequence[str]) -> dict[str, object]:
                 result[key] = validate_map_spec(value)
             except (CornerRuntimeError, TypeError, ValueError) as exc:
                 raise ValueError("invalid_output") from exc
+        elif key == "formulaEntries":
+            result[key] = _formula_entries(value)
         elif isinstance(value, str):
             text = _generated_text(value, maximum=MAX_GENERATED_STRING_CHARS)
             if contains_http_url(text):
@@ -856,6 +918,22 @@ def _invalid_output_reason(raw: object, keys: Sequence[str]) -> str:
                     validate_map_spec(value)
                 except (CornerRuntimeError, TypeError, ValueError):
                     return "invalid_map_spec"
+            elif key == "formulaEntries":
+                if not isinstance(value, (list, tuple)) or not 1 <= len(value) <= MAX_FORMULA_ENTRIES:
+                    return "invalid_items"
+                for item in value:
+                    if not isinstance(item, dict) or set(item) != set(FORMULA_ENTRY_KEYS):
+                        return "wrong_type"
+                    for entry_key in FORMULA_ENTRY_KEYS:
+                        entry_value = item[entry_key]
+                        if not isinstance(entry_value, str):
+                            return "wrong_type"
+                        if contains_http_url(entry_value):
+                            return "unsafe_url"
+                        try:
+                            _generated_text(entry_value, maximum=MAX_GENERATED_ITEM_CHARS)
+                        except (TypeError, UnicodeError, ValueError):
+                            return "invalid_text"
             elif isinstance(value, str):
                 # URLs are a content violation independent of length: check the
                 # raw value before the length-sensitive normalization can raise.
