@@ -31,6 +31,10 @@ CHAPTER_SCOPE_KEYS = tuple(sorted(
 
 
 
+# X presses spent on reading the next chapter's number on its first free maps.
+CHAPTER_NUMBER_READS = 2
+
+
 def _reset_chapter_scope(mem):
     """Drop the route/plan state that belongs to one measured chapter."""
     # The cards themselves go along to the next chapter: the last ledger plans
@@ -86,6 +90,7 @@ def finish_chapter(mem, *, reason='starter party departed for the next chapter')
     """
     _reset_chapter_scope(mem)
     mem['chapter_transition_pending'] = True
+    mem['chapter_number_unread'] = CHAPTER_NUMBER_READS
     _record(mem, 'chapter_scope_cleared',
             observed_metric={'chapter': mem.get('chapter')}, reason=reason)
 

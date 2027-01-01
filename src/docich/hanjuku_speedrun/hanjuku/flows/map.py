@@ -3375,6 +3375,26 @@ def note_reanchor_followup(screen, mem, actions):
             reason=why)
 
 
+def _read_chapter_number(screen, mem):
+    """Open the X menu on the next chapter's first map: its header has the number.
+
+    Until the number is read, the finished chapter's map and plan are in force.
+    The Y survey then matched nothing and was closed, and the chapter was only
+    read when the next order happened to open X (g2025 2027-01-01 09:25:53 and
+    11:11:04, about seven seconds each). Bounded: a dropped X is pressed once
+    more, then the ordinary flow goes on.
+    """
+    left = mem.get('chapter_number_unread')
+    if (type(left) is not int or left <= 0 or not rta_chart.enabled()
+            or screen.kind != 'map' or screen.marker or not _cursor(screen)):
+        return None
+    mem['chapter_number_unread'] = left - 1
+    _record(mem, 'chapter_number_open', screen=screen.kind,
+            observed_metric={'previous_chapter': mem.get('chapter'), 'left': left - 1},
+            reason='次の章のマップに着いたため、前章の地図で調べる前にXメニューの見出しで章番号を読む')
+    return [pad('x')]
+
+
 def map_step(screen: Screen, mem, frame):
     # Did this module really run? The give-up logs 199 records in twenty minutes
     # while the probe added in v419 never appeared, so the running module may be
@@ -3389,6 +3409,9 @@ def map_step(screen: Screen, mem, frame):
         # with `nav_last` null). Counted, not recorded, so it stays cheap.
         _tally(mem, 'map_no_cursor')
     _watch_cursor_still(mem)
+    number = _read_chapter_number(screen, mem)
+    if number is not None:
+        return number
     if mem.pop('y_anchor_due', False) and not mem.get('menu_miss'):
         # A menu-miss hold already has its own bounded Y-jump escape; only a
         # plain frozen cursor asks for the Y view here.
