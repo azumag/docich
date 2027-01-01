@@ -4046,7 +4046,11 @@ def _drop_kit_left_at_the_gate(screen, mem, cur):
         plan['cards'] = []
     # The sortie's own record still lists the kit: キール 2027-01-01 15:14:17 went
     # back for its cards a second later, and his defeat counted them as unused.
-    _mark_cards_empty(mem, cur, screen, 'battle_menu_grey_card_row')
+    # A card already picked here was carried, and the empty ledger would book it
+    # as spent, so that fight keeps its open question.
+    if not any(cur.get(key) for key in (
+            'cards_selected', 'cards_unclassified', 'card_pending_confirm')):
+        _mark_cards_empty(mem, cur, screen, 'battle_menu_grey_card_row')
 
 
 def okunote_step(screen, mem):

@@ -79,3 +79,13 @@ def test_an_unseen_departure_is_no_corridor_attacker():
     sortie.update(target=None, planned_target='ナッテ', destination_unseen=True)
     mem['world']['launched_orders'] = {step: {'target': 'ナッテ', 'purpose': 'attack'}}
     assert corridor._attackers_marching(mem, 'ナッテ') == 0
+
+
+@pytest.mark.parametrize('open_question', [
+    {'cards_selected': ['ハリケーン']}, {'cards_unclassified': ['ハリケーン']}])
+def test_an_unsettled_card_is_not_booked_as_spent(open_question):
+    mem = memory(**open_question)
+    p.okunote_step(menu(), mem)
+    assert not mem['battle'].get('cards_empty_observed')
+    assert mem['battle']['cards_used'] == []
+    assert 'battle_card_empty_reconcile' not in names(mem)
