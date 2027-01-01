@@ -101,7 +101,9 @@ def test_valid_verified_material_generates_runtime_compatible_record():
     assert "untrusted DATA" in seen["prompt_text"]
     assert "Do not search" in seen["prompt_text"]
     assert "250 to 350 Japanese characters" in seen["prompt_text"]
-    assert "schema maxima are safety ceilings" in seen["prompt_text"]
+    assert "thirtySecondSummary is at most 700 characters" in seen["prompt_text"]
+    assert "every other string field is at most 1600 characters" in seen["prompt_text"]
+    assert "applicationTargets contains 1 to 6 entries" in seen["prompt_text"]
 
     overlay = render_overlay(record)
     assert overlay["title"] == metadata()["title"]
@@ -146,6 +148,39 @@ def test_opencode_chain_is_rejected_before_generation():
         generator=lambda *a, **k: (_ for _ in ()).throw(AssertionError("generation")),
     )
     assert result.status == "invalid_config"
+
+
+def test_overlong_generated_strings_are_clamped_at_sentence_boundaries():
+    payload = json.loads(generated_output())
+    payload["thirtySecondSummary"] = "あ" * 650 + "。" + "い" * 120
+    payload["applicationTargets"][0] = "う" * 150 + "。" + "え" * 30
+    result = generate_record(
+        metadata(), bundle(), agents=AGENT, env=enabled_env(),
+        generator=lambda *a, **k: DispatchResult(0, json.dumps(payload, ensure_ascii=False), AGENT),
+    )
+    assert result.ok
+    assert result.record["paper"]["thirtySecondSummary"] == "あ" * 650 + "。"
+    assert result.record["paper"]["applicationTargets"][0] == "う" * 150 + "。"
+
+
+def test_overlong_generated_output_cannot_launder_a_url_by_truncation():
+    payload = json.loads(generated_output())
+    payload["thirtySecondSummary"] = "あ" * 650 + " https://unverified.example.org/claim " + "い" * 120
+    result = generate_record(
+        metadata(), bundle(), agents=AGENT, env=enabled_env(),
+        generator=lambda *a, **k: DispatchResult(0, json.dumps(payload, ensure_ascii=False), AGENT),
+    )
+    assert result.status == "invalid_output"
+
+
+def test_application_target_count_limit_remains_strict():
+    payload = json.loads(generated_output())
+    payload["applicationTargets"] = [f"target{index}" for index in range(7)]
+    result = generate_record(
+        metadata(), bundle(), agents=AGENT, env=enabled_env(),
+        generator=lambda *a, **k: DispatchResult(0, json.dumps(payload, ensure_ascii=False), AGENT),
+    )
+    assert result.status == "invalid_output"
 
 
 def test_generated_output_cannot_add_urls_or_unknown_fields():
@@ -233,6 +268,9 @@ def test_schema_invalid_output_gets_one_bounded_repair_attempt():
     ]
     assert "invalidDraft" in calls[1]["prompt_text"]
     assert "no wrapper key" in calls[1]["prompt_text"]
+    assert "thirtySecondSummary is at most 700 characters" in calls[1]["prompt_text"]
+    assert "every applicationTargets entry is at most 160 characters" in calls[1]["prompt_text"]
+    assert "shorten it instead of adding new facts" in calls[1]["prompt_text"]
     assert [call["max_tokens"] for call in calls] == [DRAFT_TOKEN_CAP, DRAFT_TOKEN_CAP]
 
 
