@@ -80,6 +80,21 @@ class NinvadersBrainTest(unittest.TestCase):
         # residue instead of the open invader lane.
         self.assertEqual(self.keys(_pane(33)), ["Right", "Space"])
 
+    def test_one_column_gap_is_not_crossed_when_no_lane_is_open(self):
+        # The only invader lane (x=10) and the current firing lane (x=11) are
+        # both blocked.  Sliding one column left does not create an open shot;
+        # it only leaves the same bunker-cutting problem one cell over.
+        grid = [list("".ljust(80)) for _ in range(24)]
+        grid[5][10] = "O"
+        grid[16][10] = "#"
+        grid[16][11] = "#"
+        ship = list("/-^-\\")
+        for i, ch in enumerate(ship):
+            grid[PLAYER_ROW][11 - 2 + i] = ch
+        grid[23] = list("                 Level: 01 Score: 0000000 Lives: /-\\".ljust(80))
+        text = "\n".join("".join(row).rstrip() for row in grid)
+        self.assertEqual(self.keys(text), ["Space"])
+
     def test_blocked_alien_column_still_draws_fire_when_no_lane_is_open(self):
         grid = [list("".ljust(80)) for _ in range(24)]
         for i, ch in enumerate("-O-"):
