@@ -155,3 +155,12 @@ def test_capture_trimmed_trailing_space_is_restored_for_level3_sprite():
     lines[23] = "Level: 03 Score: 0000000 Lives: /-\\ /-\\"
     obs = F.parse("\n".join(lines))
     assert (37, 3) in obs["aliens"]
+
+
+def test_shot_damaged_internal_space_sprite_breaks_boundary_residue_tie():
+    lines = [" " * 80 for _ in range(24)]
+    lines[3] = " " * 36 + "o:oo o"
+    lines[22] = "          /-^-\\"
+    lines[23] = "Level: 03 Score: 0000000 Lives: /-\\ /-\\"
+    obs = F.parse("\n".join(lines))
+    assert [a for a in obs["aliens"] if a[1] == 3] == [(37, 3), (40, 3)]
