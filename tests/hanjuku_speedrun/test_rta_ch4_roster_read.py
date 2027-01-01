@@ -42,7 +42,26 @@ def test_the_read_does_not_wait_for_armies_on_another_road():
     probe = {**_probe(mem), 'step': 'A:1:M9'}
     assert orders._ready(probe, mem)
     mem['captured'] = [c for c in mem['captured'] if c != 'フヌイヌム']
-    assert rta_chart.hands_off(mem, probe)          # a castle is still the enemy's: as before
+    # A castle is still the enemy's: it waits while somebody can be sent at it.
+    mem['world']['garrison'] = {**ALONE, 'アルカ': ['アルテミス', 'ペコリーノ']}
+    assert rta_chart.hands_off(mem, probe)
+
+
+def test_the_hero_is_looked_for_while_nobody_else_can_be_sent():
+    """g2059 2027-01-02 07:39:08: アルテミス could leave ビクトリア once he was seen there."""
+    mem = _mem()
+    mem['captured'] = [c for c in mem['captured'] if c != 'フヌイヌム']
+    world = mem['world']
+    world['garrison'] = {c: names for c, names in ALONE.items() if c != 'フヌイヌム'}
+    world['general_location_unknown'] = ['どうし']
+    world['launched_orders'] = {'A:1:M1': {'general': 'どうし', 'target': 'ビクトリア', 'purpose': 'move',
+                                           'departure_binding': {'confirm_tick': 12325}}}
+    read = {'step': 'I:1:1', 'general': '—', 'source': 'ビクトリア', 'target': 'フヌイヌム', 'purpose': 'attack',
+            'cards': [], 'after': None, 'source_probe': True, 'roster_probe': True, 'note': ''}
+    assert not rta_chart.hands_off(mem, read)
+    assert rta_chart.hands_off(mem, {**read, 'source': 'アルカ'})        # nobody new was sent there
+    world['garrison_tick']['ビクトリア'] = 12900
+    assert rta_chart.hands_off(mem, read)                               # read since: nothing to learn
 
 
 def test_a_list_just_read_is_not_opened_again():
