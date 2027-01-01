@@ -2943,7 +2943,8 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
     battle_flow.observe_entry_return(screen, mem)
     battle_flow.observe_season_king_panel(screen, mem)
     battle_flow.observe_boss_monster(screen, mem, phase=phase,
-                                     struck_red=bool((mem.get('battle') or {}).get('boss_fight'))
+                                     struck_red=phase in ('concert', 'dialogue')
+                                     and bool((mem.get('battle') or {}).get('boss_fight'))
                                      and arena_struck_red(frame))
     # A spinning reel can be unreadable between full glyphs. Such a frame
     # must not refill its bounded stop allowance or lose proven slot mode.

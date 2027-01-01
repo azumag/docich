@@ -233,6 +233,15 @@ def test_the_red_arena_of_the_last_castle_is_a_loss_as_well(closing):
     assert mem['boss_no_start_stage'] == 'post_entry'
 
 
+def test_a_red_screen_outside_the_arena_is_not_our_general_falling():
+    frame = saved('g2025-opening-eyecatch-red.png')
+    assert classify(frame) == 'event' and arena_struck_red(frame)
+    mem = struck()
+    mem['battle']['boss_fight'].pop('struck_red')
+    _, state = decide(frame, {'policy': mem})
+    assert 'struck_red' not in ((state['policy'].get('battle') or {}).get('boss_fight') or {})
+
+
 def test_the_bot_hands_the_red_arena_to_the_boss_record(monkeypatch):
     state = {'policy': struck()}
     state['policy']['battle']['boss_fight'].pop('struck_red')
