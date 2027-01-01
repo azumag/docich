@@ -1861,6 +1861,12 @@ def _card_damage_recheck_resources(mem, cur):
     signature = _card_damage_key(mem, cur)
     if blocked.get('key') == signature:
         return
+    cards = blocked.get('cards') or []
+    if cards and not any(_monster_only_eggless_card_allowed(mem, cur, card) for card in cards):
+        # Only the target refuses these cards, so fewer soldiers or HP change
+        # nothing. バグストーム was looked at five times against エシャロット
+        # while the army melted unpressed (g2059 2027-01-02 06:15:57).
+        return
     exhausted = _card_damage_probe_exhausted(cur)
     if exhausted:
         # The count/HP budget stops further probing.  At that boundary a

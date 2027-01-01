@@ -3073,6 +3073,8 @@ def battle_step(screen: Screen, mem):
         if (tactic.get('boss_only')
                 and not _boss_tactics_allowed(mem, cur)):
             continue          # do not spend the boss kit in an unmeasured road fight
+        if not _monster_only_eggless_card_allowed(mem, cur, tactic['card']):
+            continue          # no menu for a card this target refuses (g2059 2027-01-02 06:15:43)
         strong_evidence = None
         if tactic.get('strong_only'):
             # Owner 2026-11-04: 切り札はピンチの救済ではなく、状況を有利にする
