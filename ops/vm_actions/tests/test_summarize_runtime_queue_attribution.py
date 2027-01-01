@@ -430,8 +430,11 @@ class QueueGiveupAttributionTests(unittest.TestCase):
     def test_soren_landing_validation_rows_fail_closed_on_malformed_shape(self):
         _severity, summary = attribution.render(
             {
-                "schema_version": 1, "captured_at": 1_700_000_000,
-                "ai": {"queue_giveups": []},
+                "status": "ok",
+                "workers": {},
+                "queues": {"queue_giveups_15m": 0},
+                "ai": {"recent_events": []},
+                "improvement": {},
                 "corners": {}, "storage_artifacts": {}, "bundle_storage": {},
                 "soren_landing_residuals": {
                     "status": "ok", "pairs": 1,
@@ -449,7 +452,7 @@ class QueueGiveupAttributionTests(unittest.TestCase):
         self.assertNotIn("circle_closer_share", summary)
         self.assertIn("soren_resid_calib_present=1", summary)
         self.assertNotIn("bad-key", summary)
-        self.assertNotIn("soren_resid_calib_type_count=", summary)
+        self.assertIn("soren_resid_calib_type_count=0", summary)
 
     def test_soren_merge_passup_missing_or_malformed_fails_closed(self):
         _severity, summary = attribution.render(
