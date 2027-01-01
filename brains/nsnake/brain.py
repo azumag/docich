@@ -199,16 +199,20 @@ def decide(text: str, weights: dict) -> str | None:
             if (dx, dy) == (ddx, ddy):
                 ordered.append((name, nxt))
                 break
+    free_space_cache = {}
+
     def free_after_move(cell) -> int:
-        move_blocked = blocked
-        if cell in foods and tail is not None and tail not in move_blocked:
-            # ``tail_passable`` is valid only for an ordinary move whose tail
-            # advances.  Eating grows the snake, so the current tail remains
-            # occupied; treating it as the exit can make a one-cell food trap
-            # look like the largest open region.
-            move_blocked = set(blocked)
-            move_blocked.add(tail)
-        return flood_free(rows, move_blocked, cell)
+        if cell not in free_space_cache:
+            move_blocked = blocked
+            if cell in foods and tail is not None and tail not in move_blocked:
+                # ``tail_passable`` is valid only for an ordinary move whose tail
+                # advances.  Eating grows the snake, so the current tail remains
+                # occupied; treating it as the exit can make a one-cell food trap
+                # look like the largest open region.
+                move_blocked = set(blocked)
+                move_blocked.add(tail)
+            free_space_cache[cell] = flood_free(rows, move_blocked, cell)
+        return free_space_cache[cell]
 
     # 餌への路が無い/危険なら、安全な隣接セルを広さ順に試す。
     scored = []
