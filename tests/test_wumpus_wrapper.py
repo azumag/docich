@@ -113,6 +113,39 @@ def test_wumpus_shoots_a_simple_path_covering_every_wumpus_candidate():
     assert len(path) == len(set(path))
 
 
+def test_wumpus_uses_first_arrow_as_probe_when_frontier_is_trapped():
+    player = wumpus_auto.Player()
+    player.observe(
+        "I FEEL A DRAFT\nI FEEL A DRAFT\nYOU ARE IN ROOM 1\n"
+        "TUNNELS LEAD TO 2 5 8\n"
+    )
+    kind, path = player.choose()
+    assert kind == "S"
+    assert 3 <= len(path) <= 5
+    assert player.room not in path
+
+
+def test_wumpus_speculative_probe_keeps_two_arrows_in_reserve():
+    player = wumpus_auto.Player()
+    player.observe(
+        "I FEEL A DRAFT\nI FEEL A DRAFT\nYOU ARE IN ROOM 1\n"
+        "TUNNELS LEAD TO 2 5 8\n"
+    )
+    player.shots = wumpus_auto.SPECULATIVE_PROBE_LIMIT - 1
+    kind, _value = player.choose()
+    assert kind == "S"
+    player.shots = wumpus_auto.SPECULATIVE_PROBE_LIMIT
+    kind, _value = player.choose()
+    assert kind == "M"
+
+
+def test_wumpus_does_not_probe_when_frontier_is_proven_safe():
+    player = wumpus_auto.Player()
+    player.observe("YOU ARE IN ROOM 1\nTUNNELS LEAD TO 2 5 8\n")
+    kind, _value = player.choose()
+    assert kind == "M"
+
+
 def test_wumpus_max_turns_stops_instead_of_sending_invalid_quit(tmp_path):
     fake = tmp_path / "wumpus-stall"
     fake.write_text(
