@@ -22,7 +22,7 @@ from docich.hanjuku_speedrun.hanjuku.strategy import campaign, card_census as ca
 from docich.hanjuku_speedrun.hanjuku.os_layer import readers
 from docich.hanjuku_speedrun.hanjuku.os_layer.commands import BATTLE_TEXT_HOLD_A_FRAMES, hold_a, hold_battle_open
 from docich.hanjuku_speedrun.hanjuku.os_layer.navigation import observe_jump_foreground
-from docich.hanjuku_speedrun.hanjuku.os_layer.phase import classify, shop_exit_confirmation
+from docich.hanjuku_speedrun.hanjuku.os_layer.phase import arena_struck_red, classify, shop_exit_confirmation
 from docich.hanjuku_speedrun.hanjuku.version import BOT_VERSION
 from docich.hanjuku_speedrun.hanjuku.state.regions import flow as _flow, owned_value, world as _world
 from docich.hanjuku_speedrun.hanjuku.os_layer.world import SORTIE_BUSY_TICKS
@@ -2865,7 +2865,8 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
         mem.pop('monster_own_choice', None)
     battle_flow.observe_entry_return(screen, mem)
     battle_flow.observe_season_king_panel(screen, mem)
-    battle_flow.observe_boss_monster(screen, mem, phase=phase)
+    battle_flow.observe_boss_monster(screen, mem, phase=phase,
+                                     struck_red=phase == 'concert' and arena_struck_red(frame))
     # A spinning reel can be unreadable between full glyphs. Such a frame
     # must not refill its bounded stop allowance or lose proven slot mode.
     slot_drawing = ((mem.get('egg_choice') or {}).get('mode') in ('slot', 'rising')
