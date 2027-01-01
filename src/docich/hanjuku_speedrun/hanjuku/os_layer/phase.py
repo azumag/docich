@@ -97,6 +97,17 @@ def _battle_panel_border(frame: Frame) -> bool:
     return frame.fraction((8, 170, 9, 206), dark) > .5
 
 
+def arena_struck_red(frame: Frame) -> bool:
+    """The whole arena turns red while a general is struck down.
+
+    ``classify`` reads it as 'concert' when a page is open, because both edges
+    are red. The real stage is red at its side curtains only: its centre
+    measured 0.02 at most over 20 saved stages, the struck arena 1.0
+    (g2025 2027-01-01 13:33:05 and 13:47:22).
+    """
+    return frame.fraction((112, 64, 184, 140), lambda r, g, b: r > 50 and r > g * 3 and r > b * 3) > .9
+
+
 def classify(frame: Frame) -> str:
     f=frame
     if is_title(f):

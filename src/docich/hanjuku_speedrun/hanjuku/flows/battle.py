@@ -2154,12 +2154,53 @@ def adopt_summon_menu(screen, mem):
     b = Battle(foe.name if foe else None, foe.hp if foe else None, name, hp)
     cur = _open_battle_record(mem, b, None)
     cur['enemy_hp'], cur['ally_hp'], cur['ally_hp_positive_seen'] = b.enemy_hp, hp, True
+    if b.enemy is None:
+        cur['enemy_panel_pending'] = True
     _record(mem, 'battle_summon_menu_adopted', **_battle_labels(cur), ally=name, enemy=b.enemy,
             castle=cur.get('castle'), side=cur.get('side'),
             observed_metric={'ally_hp': hp, 'monster': enemies[0].name, 'monster_hp': enemies[0].hp,
                              'planned_cards': list(cur.get('planned_cards') or ())},
             reason='戦闘パネルを一度も読めないまま敵が召喚したため、召喚戦のメニューの将軍名から戦闘記録を開く')
     return cur
+
+
+def _adopted_enemy_panel(mem, cur, b):
+    """Name the opponent of a summon-menu record from the first panel after it.
+
+    g2025 2027-01-01 13:34:20: the monster fell and フェデリーニ's panel showed
+    ジェラート 49 to 4. The record had no enemy name, so every panel looked like
+    another fight: his HP, his defeat and his last card were all ignored, and he
+    stayed on the march list. Two identical readings, as for any opening.
+    Returns None when this is not such a panel, else whether it was adopted.
+    """
+    if not cur.get('enemy_panel_pending') or cur.get('enemy') is not None:
+        return None
+    seen = cur.pop('enemy_panel_seen', None)
+    maximum = general_max_hp(b.enemy)
+    if (maximum is None or b.enemy_hp > maximum or b.ally != cur.get('ally') or b.enemy == b.ally
+            or b.enemy in reference.BOSS_GENERALS
+            or b.enemy == chart.BOSSES.get(mem.get('chapter') or 0)):   # a boss has his own entry evidence
+        return None
+    if not isinstance(seen, list) or seen[0] != b.enemy:
+        if b.enemy_hp <= 0:
+            return None      # a general steps forward above zero HP
+        cur['enemy_panel_seen'] = [b.enemy, b.enemy_hp]
+        return False
+    observe_chapter_general(mem, b.enemy)
+    if mem.get('battle') is not cur:
+        return False         # the chapter advanced and took the old record with it
+    cur.pop('enemy_panel_pending', None)
+    cur['enemy'], cur['start_enemy_hp'], cur['enemy_hp'] = b.enemy, seen[1], b.enemy_hp
+    # What the opening decides by the enemy's name was skipped while it was unread.
+    if b.ally_hp > 0:
+        _bind_substitute_defender(mem, cur, b)
+    if cur.get('event_duel') is not True:
+        cur['planned_cards'] = _planned_battle_cards(mem, cur, b.enemy)
+    _record(mem, 'battle_summon_enemy_named', **_battle_labels(cur), ally=b.ally, enemy=b.enemy,
+            castle=cur.get('castle'), side=cur.get('side'),
+            observed_metric={'start_enemy_hp': seen[1], 'enemy_hp': b.enemy_hp, 'ally_hp': b.ally_hp},
+            reason='召喚戦のメニューから開いた戦闘記録に、召喚獣が倒れた後のパネルで読めた敵将の名前とHPを入れる')
+    return True
 
 
 OPENING_MENU_TICKS = 5
@@ -2388,6 +2429,7 @@ def battle_step(screen: Screen, mem):
             mem['battle'].pop('unlocated_successor_seen', None)
             mem['battle'].pop('unlocated_zero_candidate', None)
             mem['battle'].pop('finished_replacement_seen', None)
+            mem['battle'].pop('enemy_panel_seen', None)
             return _unreadable_battle_frame(screen, mem, mem['battle'])
         return []  # partial panel must not replace the last clear HP/context
     # The measured battle foreground supersedes any castle-menu open that was
@@ -2430,6 +2472,9 @@ def battle_step(screen: Screen, mem):
                 cur.pop('card_pending_confirm', None)
             elif tick - int(pending.get('tick') or 0) > 12:
                 cur.pop('card_pending_confirm', None)   # no drop seen: keep it unclassified
+    if cur and _adopted_enemy_panel(mem, cur, b) is False:
+        cur['away'] = 0
+        return []            # wait for the second identical reading
     if cur and (b.enemy, b.ally) != (cur['enemy'], cur['ally']):
         if not (_entered_battle_successor(mem, cur, b) or _defender_successor(mem, cur, b)
                 or _attack_defender_successor(mem, cur, b) or _unlocated_successor(mem, cur, b)):
@@ -4114,28 +4159,7 @@ def _pop_boss_entry_hold_for(mem, general):
     return False
 
 
-def _boss_attack_line_on_red(screen, fight, phase):
-    """Whether this red stage is the boss's own attack, not its defeat.
-
-    エッグママ speaks in the arena and the same page then turns red while it
-    strikes the general (g2025 2027-01-01 13:33:05, 1945 HP left): read as the
-    defeat stage, two lost fights were recorded as wins. The line first drawn
-    on the ordinary backdrop proves it, until the HP panel is read again.
-    """
-    if not isinstance(fight, dict) or screen.kind != 'text' or screen.header:
-        return False
-    text = (screen.text or '').strip()
-    if phase != 'concert':
-        if text:
-            fight['arena_line'] = text
-        return False
-    line = fight.get('arena_line') or ''
-    if len(line) >= 4 and text.startswith(line):
-        fight['attack_line'] = True
-    return bool(fight.get('attack_line'))
-
-
-def observe_boss_monster(screen, mem, phase=None):
+def observe_boss_monster(screen, mem, phase=None, struck_red=False):
     """Keep the fight record of a boss that is met on the summon menu only.
 
     From chapter 5 on the boss is a monster: no two-general panel is ever
@@ -4149,10 +4173,13 @@ def observe_boss_monster(screen, mem, phase=None):
     if not rta_chart.enabled() or mem.get('chapter') == 4 or not _is_boss_entry_seed(cur):
         return
     fight = cur.get('boss_fight')
-    red_attack = _boss_attack_line_on_red(screen, fight, phase)
+    if isinstance(fight, dict) and struck_red:
+        # The whole arena red is our general being struck down, not the boss's
+        # defeat stage (エッグママ, g2025 2027-01-01: four losses booked as wins).
+        fight['struck_red'] = True
     if (isinstance(fight, dict) and screen.kind == 'text' and not screen.header
             and _boss_fight_close_ends_entry(mem, fight, screen.kind)
-            and ((phase == 'concert' and not red_attack)
+            and ((phase == 'concert' and not struck_red)
                  or (screen.text or '').lstrip().startswith(f"{fight['enemy']}「"))):
         # The last blow never draws HP 0 (v2333); the boss's defeat stage
         # (red curtain dialogue) follows the attack. Closing here keeps the
@@ -4195,9 +4222,8 @@ def observe_boss_monster(screen, mem, phase=None):
     fight['enemy_hp'] = foe.hp
     if type(own) is int:
         fight['ally_hp'] = own
-    # The fight went on: what was said before this panel decides nothing.
-    fight.pop('arena_line', None)
-    fight.pop('attack_line', None)
+    # The fight went on: nobody fell before this panel.
+    fight.pop('struck_red', None)
 
 
 def _record_boss_fight_end(mem, cur, outcome=None):
@@ -4255,7 +4281,7 @@ def _close_boss_entry_seed(mem, cur, screen_kind, reason, *, preserve_attack=Fal
     fight = cur.get('boss_fight') if isinstance(cur, dict) else None
     fight_closed = isinstance(fight, dict)
     fight_entry_ended = _boss_fight_close_ends_entry(mem, fight, screen_kind)
-    if (fight_outcome is None and fight_closed and fight.get('attack_line')
+    if (fight_outcome is None and fight_closed and fight.get('struck_red')
             and screen_kind in ('map', 'map_target')):
         # The boss struck last and the army is back on the map: it still stands.
         fight_outcome = 'loss'
