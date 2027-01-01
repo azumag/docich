@@ -245,6 +245,43 @@ class SysTmpArtifactReclaimTests(unittest.TestCase):
         self.assertEqual(Path(str(already) + '.gz').read_bytes(), b'existing')
         self.assertEqual(summary['compress']['errors'], 2)
 
+    def test_sys_tmp_parent_mtime_is_not_restored_for_loose_files(self):
+        loose = self.write_file('audit-6307.jsonl')
+        old_ns = 1_300_000_000_000_000_000
+        os.utime(self.sys_tmp, ns=(old_ns, old_ns))
+
+        summary = self.run_helper([loose], apply=True)
+
+        self.assertEqual(summary['compress']['files'], 1)
+        self.assertNotEqual(self.sys_tmp.stat().st_mtime_ns, old_ns)
+
+    def test_parent_replacement_does_not_receive_original_mtime(self):
+        eval_file = self.write_file('tsuitate-exp/result.json')
+        parent = eval_file.parent
+        moved = self.sys_tmp / 'tsuitate-exp-moved'
+        old_time = time.time() - 4 * 86400
+        os.utime(parent, (old_time, old_time))
+        original_ns = parent.stat().st_mtime_ns
+
+        def replace_parent(*_args, **_kwargs):
+            os.rename(parent, moved)
+            parent.mkdir()
+            replacement_time = time.time() - 86400
+            os.utime(parent, (replacement_time, replacement_time))
+            marker = moved / 'mutation-marker'
+            marker.write_text('x')
+            marker.unlink()
+            return mock.Mock(returncode=0)
+
+        with mock.patch.object(helper.subprocess, 'run', side_effect=replace_parent):
+            helper._compress_candidate(
+                self.canonical(eval_file), self.owner, self.sys_tmp,
+            )
+
+        replacement_ns = parent.stat().st_mtime_ns
+        self.assertNotEqual(replacement_ns, original_ns)
+        self.assertEqual(moved.stat().st_mtime_ns, original_ns)
+
     def test_scan_failure_is_fail_closed(self):
         direct = self.sys_tmp / 'vmops-gw-old'
         direct.mkdir()
