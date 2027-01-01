@@ -304,6 +304,81 @@ class QueueGiveupAttributionTests(unittest.TestCase):
         self.assertIn("soren_merge_passup_reason_unknown=7", summary)
         self.assertNotIn("SECRET_RUNTIME_DETAIL", summary)
 
+    def test_render_projects_soren_landing_residual_breakdown(self):
+        _severity, summary = attribution.render(
+            {
+                "status": "ok",
+                "workers": {},
+                "queues": {"queue_giveups_15m": 0},
+                "ai": {"recent_events": []},
+                "improvement": {},
+                "corners": {},
+                "storage_artifacts": {},
+                "bundle_storage": {},
+                "soren_landing_residuals": {
+                    "status": "ok",
+                    "pairs": 50,
+                    "overall": {
+                        "center": {"n": 50, "mean": -0.4, "median": -0.5135, "p90": 0.615},
+                    },
+                    "by_type": {
+                        "3": {"center": {"n": 7, "mean": -0.6, "median": -0.735, "p90": 0.615}},
+                        "10": {"center": {"n": 5, "mean": -0.7, "median": -0.995, "p90": -0.155}},
+                        "03": {"center": {"n": 99, "mean": 9, "median": 9, "p90": 9}},
+                    },
+                    "by_fast_drop": {
+                        "false": {"center": {"n": 50, "mean": -0.4, "median": -0.5135, "p90": 0.615}},
+                    },
+                    "by_crowding": {
+                        "sparse": {"center": {"n": 16, "mean": -0.3, "median": -0.355, "p90": 0.615}},
+                        "mid": {"center": {"n": 25, "mean": -0.5, "median": -0.688, "p90": -0.256}},
+                        "crowded": {"center": {"n": 9, "mean": -0.4, "median": -0.489, "p90": -0.255}},
+                    },
+                    "by_lane": {
+                        "edge": {"center": {"n": 8, "mean": -0.5, "median": -0.686, "p90": 0.1}},
+                        "center": {"center": {"n": 42, "mean": -0.4, "median": -0.499, "p90": 0.2}},
+                    },
+                },
+            }
+        )
+        self.assertIn("soren_resid_present=1", summary)
+        self.assertIn("soren_resid_status_ok=1", summary)
+        self.assertIn("soren_resid_pairs=50", summary)
+        self.assertIn("soren_resid_center_n=50", summary)
+        self.assertIn("soren_resid_center_median=-0.5135", summary)
+        self.assertIn("soren_resid_type_count=2", summary)
+        self.assertIn("soren_resid_type_3_median=-0.735", summary)
+        self.assertIn("soren_resid_type_10_p90=-0.155", summary)
+        self.assertIn("soren_resid_fast_false_n=50", summary)
+        self.assertIn("soren_resid_crowd_mid_median=-0.688", summary)
+        self.assertIn("soren_resid_lane_edge_n=8", summary)
+        self.assertIn("soren_resid_lane_center_median=-0.499", summary)
+        self.assertNotIn("soren_resid_type_03", summary)
+
+    def test_soren_landing_residuals_fail_closed_when_not_ok(self):
+        _severity, summary = attribution.render(
+            {
+                "status": "ok",
+                "workers": {},
+                "queues": {"queue_giveups_15m": 0},
+                "ai": {"recent_events": []},
+                "improvement": {},
+                "corners": {},
+                "storage_artifacts": {},
+                "bundle_storage": {},
+                "soren_landing_residuals": {
+                    "status": "timeout",
+                    "pairs": 999,
+                    "overall": {"center": {"n": 999, "median": 999}},
+                },
+            }
+        )
+        self.assertIn("soren_resid_present=1", summary)
+        self.assertIn("soren_resid_status_ok=0", summary)
+        self.assertNotIn("soren_resid_pairs=", summary)
+        self.assertNotIn("soren_resid_center_n=", summary)
+
+
     def test_soren_merge_passup_missing_or_malformed_fails_closed(self):
         _severity, summary = attribution.render(
             {
