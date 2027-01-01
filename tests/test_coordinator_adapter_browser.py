@@ -314,10 +314,14 @@ class TestReadiness(BrowserCoordinatorTestBase):
         argv = run.call_args.args[0]
         self.assertEqual(argv[4], "1")
         self.assertEqual(argv[5], "0")
+        hook_state = self.spec.runtime_dir / browser.BROWSER_HOOK_STATE_FILE
+        self.assertIn('"fit_game_canvas":true', hook_state.read_text(encoding="utf-8"))
 
     def test_readiness_scroll_guard_helper_failure_is_best_effort(self):
         self._ready_window()
         self.adapter.game.raw["browser"]["prevent_game_key_scroll"] = True
+        self.adapter.game.raw["browser"]["fit_game_canvas"] = True
+        browser._write_browser_hook_state(self.spec.runtime_dir, self.spec, True)
         with mock.patch.object(
             self.adapter, "_devtools_pages",
             return_value=[{"url": "http://127.0.0.1:8080/"}],
@@ -326,6 +330,8 @@ class TestReadiness(BrowserCoordinatorTestBase):
         ), mock.patch("docich.adapters.browser.procs.run") as run:
             run.return_value.returncode = 1
             self.adapter.readiness(time.monotonic() + 5, None)
+        hook_state = self.spec.runtime_dir / browser.BROWSER_HOOK_STATE_FILE
+        self.assertIn('"fit_game_canvas":false', hook_state.read_text(encoding="utf-8"))
 
     def test_readiness_scroll_guard_is_disabled_by_default(self):
         self._ready_window()

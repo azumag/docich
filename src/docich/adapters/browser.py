@@ -21,7 +21,13 @@ from subprocess import TimeoutExpired
 from .. import procs
 from ..actions import Action
 from ..broadcast_view import BROADCAST_TRANSLATE_ARGS
-from ..game_switch import DeadlineExceededError, ReadinessTimeoutError, RuntimeSpec
+from ..game_switch import (
+    DeadlineExceededError,
+    ReadinessTimeoutError,
+    RuntimeSpec,
+    atomic_write_json,
+    runtime_directory,
+)
 from ..tmux import SESSION, Tmux, TmuxOwnership
 from ..xkit import XKit
 from .base import Adapter, AdapterError, Observation
@@ -33,6 +39,11 @@ DEVTOOLS_PORT_RANGE = 1000
 READY_POLL_S = 0.4
 READY_IO_TIMEOUT_S = 0.1  # coordinator cancel grace (0.5s) より十分短い I/O slice
 RUNTIME_OWNED_FLAGS = ("--user-data-dir", "--remote-debugging-port")
+# The page hook is installed by the coordinator process, while the screenshot
+# brain runs in the separate agent process.  This small runtime-local record is
+# the handoff between them; it contains only installation state and identity,
+# never page data or browser credentials.
+BROWSER_HOOK_STATE_FILE = "browser-hook-state.json"
 # xdotool spends a few milliseconds per key pulse executing the keydown/keyup
 # commands in addition to the requested sleep grid.  Four milliseconds is the
 # median per-pulse overhead measured on the software-rendered browser-game
@@ -296,6 +307,31 @@ def browser_devtools_port(generation: int) -> int:
     return DEVTOOLS_BASE_PORT + (generation % DEVTOOLS_PORT_RANGE)
 
 
+def _browser_hook_state_path(runtime_dir: Path) -> Path:
+    return runtime_dir / BROWSER_HOOK_STATE_FILE
+
+
+def _write_browser_hook_state(runtime_dir: Path, spec: RuntimeSpec, fit_game_canvas: bool) -> None:
+    """Publish hook-install state for the separate screenshot agent.
+
+    The record is best-effort because gameplay input must not depend on this
+    observation-side handoff.  Absence or a write failure means the brain uses
+    the unfitted-canvas geometry, which is the safe fallback when the hook did
+    not provably install.
+    """
+    try:
+        atomic_write_json(
+            _browser_hook_state_path(runtime_dir),
+            {
+                "runtime_id": spec.runtime_id,
+                "generation": spec.generation,
+                "fit_game_canvas": fit_game_canvas,
+            },
+        )
+    except OSError:
+        pass
+
+
 def _docich_bin() -> str:
     return str(Path(__file__).resolve().parents[3] / "bin" / "docich")
 
@@ -333,6 +369,29 @@ class BrowserAdapter(Adapter):
             self.ctx.g, self.ctx.game, self._profile_dir(), binary=self._binary
         )
 
+    def _fit_game_canvas_hook_active(self, raw: dict) -> bool:
+        """Whether the coordinator proved that this runtime's fit hook installed."""
+        if raw.get("fit_game_canvas", False) is not True:
+            return False
+        fence = self.ctx.fence
+        runtime_id = getattr(fence, "runtime_id", None)
+        generation = getattr(fence, "generation", None)
+        if not isinstance(runtime_id, str) or not runtime_id or type(generation) is not int:
+            return False
+        try:
+            path = _browser_hook_state_path(runtime_directory(self.ctx.g.state_dir, runtime_id))
+            if path.stat().st_size > 4096:
+                return False
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return False
+        return (
+            isinstance(data, dict)
+            and data.get("runtime_id") == runtime_id
+            and data.get("generation") == generation
+            and data.get("fit_game_canvas") is True
+        )
+
     def observe(self) -> Observation:
         self._check_fence()
         d = self.ctx.g.display
@@ -352,11 +411,12 @@ class BrowserAdapter(Adapter):
                 "width": window_width,
                 "height": window_height,
             }
-            if raw.get("fit_game_canvas", False) is True:
-                # The capture hook scales the page canvas after launch.  Screen-reading
-                # brains need this dimensionless flag to reconstruct logical canvas
-                # coordinates; the alternative of inferring scale from pixels is
-                # ambiguous while the game is animating.
+            if self._fit_game_canvas_hook_active(raw):
+                # The capture hook scales the page canvas after launch, but only
+                # after the coordinator's CDP injection succeeds.  Publishing the
+                # requested configuration here without that proof made the brain
+                # use fitted-canvas inverse geometry even when Node/CDP injection
+                # had failed and the page still used its original fixed canvas.
                 meta["browser_fit_game_canvas"] = True
         return Observation(
             game=self.ctx.game.name,
@@ -621,7 +681,7 @@ class BrowserCoordinatorAdapter:
             data = json.loads(response.read().decode("utf-8", errors="replace"))
         return data if isinstance(data, list) else []
 
-    def _install_game_key_scroll_guard(self, expected_url: str, timeout: float) -> None:
+    def _install_game_key_scroll_guard(self, expected_url: str, timeout: float) -> bool:
         """Install the fixed key-scroll guard through loopback DevTools.
 
         Gameplay input deliberately remains on the X11 path.  This one-time
@@ -632,11 +692,16 @@ class BrowserCoordinatorAdapter:
         fail closed.
         """
         raw = browser_raw(self.game)
+        fit_game_canvas = raw.get("fit_game_canvas", False) is True
         if (
             raw.get("prevent_game_key_scroll", False) is not True
-            and raw.get("fit_game_canvas", False) is not True
+            and not fit_game_canvas
         ):
-            return
+            return False
+        # Retries within one runtime must not inherit a stale success record:
+        # a helper failure after an earlier success would otherwise keep the
+        # screenshot brain on the wrong coordinate model indefinitely.
+        _write_browser_hook_state(self.spec.runtime_dir, self.spec, False)
         node = procs.which("node")
         script = (
             Path(__file__).resolve().parents[3]
@@ -644,7 +709,7 @@ class BrowserCoordinatorAdapter:
         )
         if node is None or not script.is_file():
             print("docich: 警告: browser key scroll guard を install できません", file=sys.stderr)
-            return
+            return False
         backing_size = _canvas_backing_size(raw) or (0, 0)
         try:
             result = procs.run(
@@ -653,7 +718,7 @@ class BrowserCoordinatorAdapter:
                     str(script),
                     str(self._debug_port()),
                     expected_url,
-                    "1" if raw.get("fit_game_canvas", False) is True else "0",
+                    "1" if fit_game_canvas else "0",
                     "1" if raw.get("prevent_game_key_scroll", False) is True else "0",
                     str(backing_size[0]),
                     str(backing_size[1]),
@@ -664,6 +729,9 @@ class BrowserCoordinatorAdapter:
             result = None
         if result is None or result.returncode != 0:
             print("docich: 警告: browser key scroll guard を install できません", file=sys.stderr)
+            return False
+        _write_browser_hook_state(self.spec.runtime_dir, self.spec, fit_game_canvas)
+        return True
 
     def _probe_expected_url(self, deadline: float, cancel) -> None:
         expected = str(browser_raw(self.game).get("url") or "")
