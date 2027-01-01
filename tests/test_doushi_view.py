@@ -183,6 +183,13 @@ process.stdout.write(JSON.stringify(pages));
     assert all(len(page) == 10 and page[-1][0] == "10" for page in pages)
 
 
+def test_view_retries_initial_load_until_first_verified_ranking():
+    assert "async function boot()" in HTML
+    assert "if(await load()){schedule();return;}" in HTML
+    assert "setTimeout(boot,2000);" in HTML
+    assert "load().then(schedule);" not in HTML
+
+
 @pytest.mark.parametrize("body", [
     b"",
     b"{broken",
