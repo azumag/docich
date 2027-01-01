@@ -4864,7 +4864,7 @@ def _note_sortie_launch(mem, row):
     _month_sorties(mem)['launches'] = int(_month_sorties(mem).get('launches') or 0) + 1
 
 
-def confirm_sortie_launch_from_field(mem, *, general, step=None, evidence=None, enemy=None):
+def confirm_sortie_launch_from_field(mem, *, general, step=None, evidence=None, enemy=None, reason=None):
     """Settle a launch probe from a measured field encounter/battle.
 
     A field encounter can happen only while the named general is outside his
@@ -4920,7 +4920,7 @@ def confirm_sortie_launch_from_field(mem, *, general, step=None, evidence=None, 
     if orders.get(step) == 'launched_unconfirmed':
         orders[step] = 'launched'
         _sortie_resume_outcome(mem, step, 'established',
-            reason='実フィールド遭遇・戦闘で出撃成立が確認できたため、割り込み再開の帰結を成立として記録')
+            reason=reason or '実フィールド遭遇・戦闘で出撃成立が確認できたため、割り込み再開の帰結を成立として記録')
     if already:
         return False
     _note_sortie_launch(mem, sortie if sortie.get('purpose') else snapshot)
@@ -4933,7 +4933,7 @@ def confirm_sortie_launch_from_field(mem, *, general, step=None, evidence=None, 
                              'probe_blind': bool(probe.get('blind')),
                              'probe_kept': bool(probe.get('kept')),
                              'probe_reads': probe.get('reads')},
-            reason='将軍がフィールドで敵と遭遇した実測があるため、出撃未確定のままにせず発射成立を確認')
+            reason=reason or '将軍がフィールドで敵と遭遇した実測があるため、出撃未確定のままにせず発射成立を確認')
     return True
 
 
@@ -5032,6 +5032,12 @@ def settle_unseen_departures_from_roster(mem, castle, generals):
     the plan sends somebody else. The march stays on the road with his cards: an
     entry or a fight still finds it, and its deadline asks where he stands.
     A boss march keeps its own launch and deadline rules.
+
+    When our own A went out on the placed cursor, the absence says it was taken:
+    he marches to the planned castle. g2025 ch12 2027-01-01: セルリアク left for
+    ブラックランド at 15:21:10 under a castle attack and was missing from the whole
+    list at 15:28:35, yet stayed "maybe launched" until the deadline gave him up
+    at 15:44:19, 89 s before ブラックランド's list showed him.
     """
     from docich.hanjuku_speedrun.hanjuku.strategy.orders import _mark_order_failed
     now = int(mem.get('tick') or 0)
@@ -5039,18 +5045,24 @@ def settle_unseen_departures_from_roster(mem, castle, generals):
     for step, sortie in list(_sorties(mem).items()):
         if (not isinstance(sortie, dict) or sortie.get('status') != 'launched_unconfirmed'
                 or status.get(step) != 'launched_unconfirmed'
-                or sortie.get('departure_input_sent') is not False or sortie.get('target') is not None
+                or type(sortie.get('departure_input_sent')) is not bool or sortie.get('target') is not None
                 or sortie.get('source') != castle or not sortie.get('general')
                 or chart.is_boss_castle(sortie.get('planned_target'))
                 or type(sortie.get('tick')) is not int or sortie['tick'] >= now
                 or sortie['general'] in generals):
             continue
         general = sortie['general']
+        if (_flow(mem).get('sortie_attempt') or {}).get('step') == step:
+            _flow(mem).pop('sortie_attempt', None)
+        if sortie['departure_input_sent']:
+            if sortie.get('planned_target') and confirm_sortie_launch_from_field(
+                    mem, general=general, step=step, evidence='source_roster_absent',
+                    reason='目的の城で決定のAを送った後に割り込まれ、出撃元の全員の一覧に本人がいないため、計画した城へ出撃したと確認'):
+                sortie['target'] = sortie['planned_target']
+            continue
         transition_sortie_status(sortie, SortieStatus.EN_ROUTE, reason='source_roster_absent', strict=True)
         sortie.update(launch_confirmed=True, destination_unseen=True)
         _mark_order_failed(mem, step)
-        if (_flow(mem).get('sortie_attempt') or {}).get('step') == step:
-            _flow(mem).pop('sortie_attempt', None)
         _record(mem, 'unseen_departure_settled', chart_step=step, general=general,
                 observed_metric={'castle': castle, 'planned_target': sortie.get('planned_target'),
                                  'roster': list(generals)[:12]},
