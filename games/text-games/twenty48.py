@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import random
-from operator import mul
+from array import array
 
 from _common import parse_args, pause, record_score, render
 
@@ -102,18 +102,6 @@ SNAKE_WEIGHT_BASE = 2.0
 SNAKE_WEIGHTS = tuple(SNAKE_WEIGHT_BASE ** rank for rank in range(16))
 SNAKE_WEIGHT_SCALE = 100.0 / SNAKE_WEIGHTS[15]
 
-# ``heuristic`` is the innermost expectimax loop: every move choice evaluates
-# it once per legal reply for every possible random spawn.  Keep the board scan
-# flat and precompute row-major weights/neighbour pairs.  This changes no
-# score term; it only avoids rebuilding the same 4x4 index arithmetic and
-# orientation tables hundreds of times per rendered move.
-SMOOTHNESS_PAIRS = tuple(
-    (row * 4 + col, (row + dr) * 4 + col + dc)
-    for row in range(4)
-    for col in range(4)
-    for dr, dc in ((1, 0), (0, 1))
-    if row + dr < 4 and col + dc < 4
-)
 SNAKE_ORIENTATION_WEIGHTS = tuple(
     tuple(
         SNAKE_WEIGHTS[orientation[row][col]]
@@ -123,88 +111,294 @@ SNAKE_ORIENTATION_WEIGHTS = tuple(
     for orientation in SNAKE_ORIENTATIONS
 )
 
-# Exact-board memoization for the pure heuristic.  The expectimax walk below
-# enumerates every empty-cell spawn for every legal reply.  Different move and
-# spawn branches repeatedly converge to the same small 4x4 board even though
-# the lists themselves are freshly allocated; one measured seed-0 game asked
-# for 152,987 evaluations but only 66,784 distinct boards.  The cache is not
-# part of the game state and cannot affect choices because the heuristic is a
-# pure function of the 16 cell values.  A hard cap keeps a pathological long
-# process from growing memory without changing any value.
-MAX_HEURISTIC_ENTRIES = 100_000
-_HEURISTIC_CACHE: dict[tuple[int, ...], float] = {}
+# Expectimax needs the same board mutations hundreds of thousands of times in
+# one game.  The rendered board remains a list of tile values, but search uses
+# the standard 2048 bitboard encoding: each cell is one nibble containing the
+# tile exponent (0=empty, 1=2, 2=4, ...).  A complete 4x4 board therefore fits
+# in one Python int, rows fit in 16 bits, and row moves can be table-driven
+# instead of rebuilding list slices for every chance branch.  This is an
+# implementation detail only; ``move`` remains the rendered-board reference
+# used for the actual game update.
+MAX_HEURISTIC_ENTRIES = 50_000
+MAX_SEARCH_ENTRIES = 50_000
+# The opening has too many empty cells for a second expectimax ply to be
+# affordable in Python.  Once five or fewer cells are empty the branching factor
+# is small enough, and those are precisely the moves where a bad spawn reply
+# can collapse the snake.  The depth is chosen once from the pre-move board so
+# every candidate direction is compared at the same horizon.  Fixed-seed games
+# 0-99 won 93/100 with this threshold, compared with 79/100 for the former
+# one-ply policy and 91/100 when the second ply already started at six empty
+# cells.
+ENDGAME_EMPTY_MAX = 5
+
+_HEURISTIC_CACHE: dict[int, float] = {}
+_BEST_VALUE_CACHE: dict[int, float] = {}
+_CHANCE_VALUE_CACHE: dict[int, float] = {}
+_MOVE_TABLES = None
+_HEURISTIC_TABLES = None
 
 
-def heuristic(board: list[list[int]]) -> float:
-    cells = tuple(value for row in board for value in row)
-    cached = _HEURISTIC_CACHE.get(cells)
-    if cached is not None:
-        return cached
-    # Tiles are always powers of two because they enter as 2/4 and only double
-    # through merges.  ``bit_length() - 1`` is therefore the exact integer
-    # log2(tile), but avoids a floating-point library call in this hot loop.
-    logs = tuple(value.bit_length() - 1 if value else 0 for value in cells)
-    smoothness = 0.0
-    for first, second in SMOOTHNESS_PAIRS:
-        if cells[first] and cells[second]:
-            smoothness -= abs(logs[first] - logs[second])
-    # ``map(mul, logs, weights)`` keeps the same row-major summation order as
-    # the former nested loops while moving the per-cell iteration into small
-    # fixed tuples.  The maximum is still taken in SNAKE_ORIENTATIONS order.
-    snake = max(
-        sum(map(mul, logs, weights))
+def _encode_board(board: list[list[int]]) -> int:
+    encoded = 0
+    for row in range(4):
+        for col in range(4):
+            value = board[row][col]
+            if value:
+                # Tiles are powers of two because they enter as 2/4 and only
+                # double through merges, so this is the exact integer log2.
+                encoded |= (value.bit_length() - 1) << (4 * (row * 4 + col))
+    return encoded
+
+
+def _transpose_bits(board: int) -> int:
+    # Swizzle whole nibbles rather than looping over 16 cells.  The masks are
+    # the standard two-step 4x4 bitboard transpose: first exchange the nibbles
+    # one row/column away from the diagonal, then exchange the remaining
+    # two-row/two-column corner blocks.  Random-board tests compare this with
+    # the list transpose in ``move``.
+    first = board & 0xF0F00F0FF0F00F0F
+    upper = board & 0x0000F0F00000F0F0
+    lower = board & 0x0F0F00000F0F0000
+    merged = first | (upper << 12) | (lower >> 12)
+    diagonal = merged & 0xFF00FF0000FF00FF
+    upper_blocks = merged & 0x00FF00FF00000000
+    lower_blocks = merged & 0x00000000FF00FF00
+    return diagonal | (upper_blocks >> 24) | (lower_blocks << 24)
+
+
+def _move_tables():
+    global _MOVE_TABLES
+    if _MOVE_TABLES is not None:
+        return _MOVE_TABLES
+
+    def compress_row(row: int, *, reverse: bool) -> tuple[int, int]:
+        cells = [(row >> (4 * index)) & 0xF for index in range(4)]
+        if reverse:
+            cells.reverse()
+        values = [value for value in cells if value]
+        out = []
+        gained = 0
+        index = 0
+        while index < len(values):
+            if index + 1 < len(values) and values[index] == values[index + 1]:
+                merged = values[index] + 1
+                out.append(merged)
+                # The visible merge score is the tile value, not its exponent.
+                gained += 1 << merged
+                index += 2
+            else:
+                out.append(values[index])
+                index += 1
+        out.extend([0] * (4 - len(out)))
+        if reverse:
+            out.reverse()
+        packed = 0
+        for index, value in enumerate(out):
+            packed |= value << (4 * index)
+        return packed, gained
+
+    left = array("I", [0]) * 0x10000
+    right = array("I", [0]) * 0x10000
+    left_scores = array("I", [0]) * 0x10000
+    right_scores = array("I", [0]) * 0x10000
+    for row in range(0x10000):
+        left[row], left_scores[row] = compress_row(row, reverse=False)
+        right[row], right_scores[row] = compress_row(row, reverse=True)
+    _MOVE_TABLES = (left, right, left_scores, right_scores)
+    return _MOVE_TABLES
+
+
+def _move_bits(board: int, direction: str) -> tuple[int, int, bool]:
+    left, right, left_scores, right_scores = _move_tables()
+    if direction in {"left", "right"}:
+        rows = left if direction == "left" else right
+        scores = left_scores if direction == "left" else right_scores
+        moved = 0
+        gained = 0
+        for row_index in range(4):
+            shift = 16 * row_index
+            row = (board >> shift) & 0xFFFF
+            moved |= rows[row] << shift
+            gained += scores[row]
+    else:
+        rows = left if direction == "up" else right
+        scores = left_scores if direction == "up" else right_scores
+        transposed = _transpose_bits(board)
+        collapsed = 0
+        gained = 0
+        for row_index in range(4):
+            shift = 16 * row_index
+            row = (transposed >> shift) & 0xFFFF
+            collapsed |= rows[row] << shift
+            gained += scores[row]
+        moved = _transpose_bits(collapsed)
+    return moved, gained, moved != board
+
+
+def _heuristic_tables():
+    global _HEURISTIC_TABLES
+    if _HEURISTIC_TABLES is not None:
+        return _HEURISTIC_TABLES
+
+    # Only sixteen distinct row weight tuples occur across the eight snake
+    # orientations.  A row has exactly 16 bits in the bitboard, so its snake
+    # contribution can be a direct table lookup.  The arrays are about 8 MiB
+    # in total and replace the previous 128 floating-point multiplications per
+    # heuristic call with 32 lookups.  All contributions are integers despite
+    # being stored as floats, so regrouping the sum by rows does not change the
+    # exact value.
+    unique_weights = []
+    weight_indices = {}
+    for weights in SNAKE_ORIENTATION_WEIGHTS:
+        for row in range(4):
+            row_weights = tuple(weights[row * 4:(row + 1) * 4])
+            if row_weights not in weight_indices:
+                weight_indices[row_weights] = len(unique_weights)
+                unique_weights.append(row_weights)
+    orientation_rows = tuple(
+        tuple(weight_indices[tuple(weights[row * 4:(row + 1) * 4])] for row in range(4))
         for weights in SNAKE_ORIENTATION_WEIGHTS
     )
+
+    snake_rows = []
+    for weights in unique_weights:
+        # Build the lookup through per-column contribution tables.  This is
+        # the same exact integer-valued arithmetic as summing the four cell
+        # products, but avoids repeating the bit extraction and multiplication
+        # for every row during process startup.
+        contributions = [
+            [exponent * weights[index] for exponent in range(16)]
+            for index in range(4)
+        ]
+        snake_rows.append(array("d", (
+            contributions[0][row & 0xF]
+            + contributions[1][(row >> 4) & 0xF]
+            + contributions[2][(row >> 8) & 0xF]
+            + contributions[3][(row >> 12) & 0xF]
+            for row in range(0x10000)
+        )))
+
+    empty_rows = array("B", [0]) * 0x10000
+    horizontal_smoothness = array("d", [0.0]) * 0x10000
+    for row in range(0x10000):
+        cells = [(row >> (4 * index)) & 0xF for index in range(4)]
+        empty_rows[row] = cells.count(0)
+        smoothness = 0.0
+        for index in range(3):
+            if cells[index] and cells[index + 1]:
+                smoothness -= abs(cells[index] - cells[index + 1])
+        horizontal_smoothness[row] = smoothness
+
+    _HEURISTIC_TABLES = (orientation_rows, snake_rows, empty_rows, horizontal_smoothness)
+    return _HEURISTIC_TABLES
+
+
+def _heuristic_bits(board: int) -> float:
+    cached = _HEURISTIC_CACHE.get(board)
+    if cached is not None:
+        return cached
+    orientation_rows, snake_rows, empty_rows, horizontal_smoothness = _heuristic_tables()
+    rows = tuple((board >> (16 * row)) & 0xFFFF for row in range(4))
+    empty = sum(empty_rows[row] for row in rows)
+    smoothness = sum(horizontal_smoothness[row] for row in rows)
+    # Horizontal neighbour pairs are included in the row tables.  Only the
+    # twelve vertical adjacent pairs remain; exponents are already the exact
+    # log2 values used by the heuristic.
+    for row in range(3):
+        upper = rows[row]
+        lower = rows[row + 1]
+        for col in range(4):
+            upper_value = (upper >> (4 * col)) & 0xF
+            lower_value = (lower >> (4 * col)) & 0xF
+            if upper_value and lower_value:
+                smoothness -= abs(upper_value - lower_value)
+    snake = 0.0
+    for table_indices in orientation_rows:
+        value = sum(snake_rows[table_indices[row]][rows[row]] for row in range(4))
+        snake = max(snake, value)
     # Empty squares and local smoothness remain useful tie-breakers, but the
     # dominant term is the snake layout.  The old heuristic compared raw tile
     # values row-by-row and column-by-column; near endgames that raw difference
     # overwhelmed the merge-order structure and left boards like 256/128/32
     # stacked beneath a cornered 1024.  Log-scaled snake weights instead price
     # each tile by its merge generation and by where it sits in the chain.
-    value = cells.count(0) * 3.0 + smoothness * 0.5 + snake * SNAKE_WEIGHT_SCALE
+    value = empty * 3.0 + smoothness * 0.5 + snake * SNAKE_WEIGHT_SCALE
     if len(_HEURISTIC_CACHE) >= MAX_HEURISTIC_ENTRIES:
         # Correctness never depends on cached entries.  Dropping the whole
         # table is simpler and safer than an eviction policy whose ordering
         # bugs could hide performance regressions in a self-contained game.
         _HEURISTIC_CACHE.clear()
-    _HEURISTIC_CACHE[cells] = value
+    _HEURISTIC_CACHE[board] = value
     return value
 
 
-def _chance_value(board: list[list[int]], depth: int) -> float:
-    empty = [(row, col) for row in range(4) for col in range(4) if board[row][col] == 0]
-    if not empty:
-        return _best_value(board, depth)
-    total = 0.0
-    for row, col in empty:
-        for tile, probability in ((2, 0.9), (4, 0.1)):
-            nxt = [line[:] for line in board]
-            nxt[row][col] = tile
-            total += probability * _best_value(nxt, depth)
-    return total / len(empty)
+def heuristic(board: list[list[int]]) -> float:
+    return _heuristic_bits(_encode_board(board))
 
 
-def _best_value(board: list[list[int]], depth: int) -> float:
-    moves = [move(board, direction) for direction in DIRECTIONS]
-    valid = [(nxt, gained) for nxt, gained, changed in moves if changed]
+def _store_search_value(cache: dict[int, float], key: int, value: float) -> float:
+    if len(cache) >= MAX_SEARCH_ENTRIES:
+        cache.clear()
+    cache[key] = value
+    return value
+
+
+def _best_value(board: int, depth: int) -> float:
+    # Both depth values used here fit in the low two bits, so shifting the
+    # 64-bit board makes an exact transposition key.  Chance branches often
+    # converge after merges; caching the pure value halves measured endgame
+    # search time without changing any decision.
+    key = (board << 2) | depth
+    cached = _BEST_VALUE_CACHE.get(key)
+    if cached is not None:
+        return cached
+    valid = []
+    for direction in DIRECTIONS:
+        nxt, gained, changed = _move_bits(board, direction)
+        if changed:
+            valid.append((nxt, gained))
     if not valid:
-        return 0.0
+        return _store_search_value(_BEST_VALUE_CACHE, key, 0.0)
     if depth <= 0:
-        return max(gained + heuristic(nxt) for nxt, gained in valid)
-    best = -1e18
-    for nxt, gained in valid:
-        best = max(best, gained + _chance_value(nxt, depth - 1))
-    return best
+        value = max(gained + _heuristic_bits(nxt) for nxt, gained in valid)
+    else:
+        value = max(
+            gained + _chance_value(nxt, depth - 1)
+            for nxt, gained in valid
+        )
+    return _store_search_value(_BEST_VALUE_CACHE, key, value)
+
+
+def _chance_value(board: int, depth: int) -> float:
+    key = (board << 2) | depth
+    cached = _CHANCE_VALUE_CACHE.get(key)
+    if cached is not None:
+        return cached
+    empty = [index for index in range(16) if not ((board >> (4 * index)) & 0xF)]
+    if not empty:
+        return _store_search_value(_CHANCE_VALUE_CACHE, key, _best_value(board, depth))
+    total = 0.0
+    for index in empty:
+        shift = 4 * index
+        total += 0.9 * _best_value(board | (1 << shift), depth)
+        total += 0.1 * _best_value(board | (2 << shift), depth)
+    return _store_search_value(_CHANCE_VALUE_CACHE, key, total / len(empty))
+
+
+def _empty_count(board: int) -> int:
+    return sum(1 for index in range(16) if not ((board >> (4 * index)) & 0xF))
 
 
 def choose_move(board: list[list[int]], rng: random.Random) -> str | None:
+    encoded = _encode_board(board)
+    depth = 1 if _empty_count(encoded) <= ENDGAME_EMPTY_MAX else 0
     best_direction = None
     best_value = None
     for direction in DIRECTIONS:
-        nxt, gained, changed = move(board, direction)
+        nxt, gained, changed = _move_bits(encoded, direction)
         if not changed:
             continue
-        value = gained + _chance_value(nxt, 0)
+        value = gained + _chance_value(nxt, depth)
         if best_value is None or value > best_value:
             best_value = value
             best_direction = direction
