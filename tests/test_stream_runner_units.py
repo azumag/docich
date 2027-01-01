@@ -177,6 +177,7 @@ class RunOnceSignalOrderingTest(unittest.TestCase):
             config = config_for(state)
             config["log_file"] = str(state / "runner.log")
             seen_handlers = []
+            inherited_handler = signal.getsignal(signal.SIGTERM)
             real_atomic_write = run.atomic_write_json
 
             def atomic_write_spy(path, payload):
@@ -193,8 +194,15 @@ class RunOnceSignalOrderingTest(unittest.TestCase):
                 run.atomic_write_json = real_atomic_write
             self.assertEqual(outcome.exit_code, 0)
             self.assertGreaterEqual(len(seen_handlers), 1)
+            # The CI shard runner itself may install a SIGTERM handler before
+            # pytest imports this test.  The ordering contract is therefore
+            # not "the process started with SIG_DFL"; it is that the public
+            # status row is written only while run_ffmpeg_once's own graceful
+            # stop handler is installed, and that the exact inherited handler
+            # is restored afterwards.
             self.assertIsNot(seen_handlers[0], signal.SIG_DFL)
-            self.assertIs(signal.getsignal(signal.SIGTERM), signal.SIG_DFL)
+            self.assertIsNot(seen_handlers[0], inherited_handler)
+            self.assertIs(signal.getsignal(signal.SIGTERM), inherited_handler)
 
 
 class StopOwnershipTest(unittest.TestCase):
