@@ -52,27 +52,33 @@ record_scene() {
 
 # A firing normally contains three scenes.  With only the original three seeds
 # every firing therefore repeated the same three procedurally generated cities.
-# Six seeds plus a persisted half-cycle offset give the next firing a different
-# city set while preserving the established first set for continuity.  The
+# Twelve seeds plus a persisted tour offset spread later firings over distinct
+# city layouts while preserving the established first set for continuity.  The
 # counter is non-gameplay state: a corrupt or missing value simply restarts at
 # the first city rather than blocking the corner.
 start_index=0
 if [ -r "$ROTATION_FILE" ]; then
   IFS= read -r saved_index <"$ROTATION_FILE" || saved_index=""
   case "$saved_index" in
-    [0-5]) start_index="$saved_index" ;;
+    0|[1-9]|1[01]) start_index="$saved_index" ;;
   esac
 fi
 
 matches=0
 while [ "$matches" -lt "$MAX_MATCHES" ]; do
-  case $(( (start_index + matches) % 6 )) in
+  case $(( (start_index + matches) % 12 )) in
     0) SEED="5" ;;
     1) SEED="42" ;;
     2) SEED="101" ;;
     3) SEED="7" ;;
     4) SEED="23" ;;
-    *) SEED="256" ;;
+    5) SEED="256" ;;
+    6) SEED="11" ;;
+    7) SEED="19" ;;
+    8) SEED="37" ;;
+    9) SEED="73" ;;
+    10) SEED="89" ;;
+    *) SEED="127" ;;
   esac
   # Preserve the tmux pane stdin explicitly (see _run_with_driver.sh).
   exec 9<&0
@@ -92,7 +98,7 @@ while [ "$matches" -lt "$MAX_MATCHES" ]; do
   # the outer loop reaches its normal exit.  Persist the tour position at this
   # boundary; otherwise every terminated firing restarts from the same city or
   # sky location even though it already consumed broadcast time.
-  save_rotation $(( (start_index + matches) % 6 ))
+  save_rotation $(( (start_index + matches) % 12 ))
   docich_wrapper_boundary_pause 0
   [ "$matches" -lt "$MAX_MATCHES" ] || break
   docich_wrapper_clear_boundary
@@ -102,6 +108,6 @@ while [ "$matches" -lt "$MAX_MATCHES" ]; do
   sleep_pid=0
 done
 
-save_rotation $(( (start_index + matches) % 6 ))
+save_rotation $(( (start_index + matches) % 12 ))
 trap - HUP INT TERM
 exit 0

@@ -100,6 +100,38 @@ def test_astroterm_interruption_keeps_completed_scene_rotation(tmp_path):
     assert (state_dir / "astroterm_location_rotation").read_text(encoding="utf-8") == "1\n"
 
 
+def test_astroterm_rotation_extends_beyond_legacy_six_locations(tmp_path):
+    calls = tmp_path / "calls"
+    fake = tmp_path / "astroterm"
+    fake.write_text(
+        "#!/bin/sh\n"
+        f"printf '%s\\n' \"$*\" >> {str(calls)!r}\n"
+        "sleep 5\n",
+        encoding="utf-8",
+    )
+    fake.chmod(0o700)
+    env = os.environ.copy()
+    state_dir = tmp_path / "state"
+    state_dir.mkdir()
+    (state_dir / "astroterm_location_rotation").write_text("6\n", encoding="utf-8")
+    env.update({
+        "ASTROTERM_BIN": str(fake),
+        "ASTROTERM_SCENE_SECONDS": "1",
+        "ASTROTERM_MAX_MATCHES": "2",
+        "ASTROTERM_SCORELOG": str(tmp_path / "scores.jsonl"),
+        "DOCICH_STATE_DIR": str(state_dir),
+    })
+    result = subprocess.run(
+        ["/bin/sh", str(WRAPPER)], env=env, capture_output=True, text=True, timeout=20,
+    )
+    assert result.returncode == 0, result.stderr
+    lines = calls.read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 2
+    assert "-22.9068" in lines[0] and "-43.1729" in lines[0]
+    assert "64.1466" in lines[1] and "-21.9426" in lines[1]
+    assert (state_dir / "astroterm_location_rotation").read_text(encoding="utf-8") == "8\n"
+
+
 def test_astroterm_wrapper_rejects_invalid_scene_seconds(tmp_path):
     env = os.environ.copy()
     env.update({
