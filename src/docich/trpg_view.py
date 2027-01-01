@@ -37,7 +37,7 @@ items.forEach((text,i)=>{const el=document.createElement('div');el.className='ch
 const total=Object.values(d.votes).reduce((a,b)=>a+b,0);
 $('status').textContent=climax?'犯人だと思う人を、コメントで番号か名前で送信（例: 1）/ 提出 '+d.accusations+'件':d.phase==='CHOICE'?(d.poll_active?'Twitch投票受付中（コメントで番号を送ってもOK）':'コメントで番号を送って投票（例: 1）/ 参加 '+d.participants+'人'):d.phase==='SCENE'?'このあと投票を受け付けます':d.phase==='RESOLVE'?(total?'投票の多かった行動で進みます':'投票がなかったので 1 で進みます'):'';
 $('answer').textContent=d.answer?'正解: '+d.answer+' / '+d.trick+' / 的中 '+d.correct_count+'人':'';expires=performance.now()+5000;$('unavailable').hidden=true;
-}catch(_){$('unavailable').hidden=false;}}
+}catch(_){/* expires already bounds stale votes/countdowns; one transient read failure must not erase the last verified scene. */if(performance.now()>expires)$('unavailable').hidden=false;}}
 setInterval(()=>{if(performance.now()>expires)$('unavailable').hidden=false;},500);setInterval(poll,1000);poll();
 </script></html>'''
 
