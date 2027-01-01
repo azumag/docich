@@ -965,6 +965,36 @@ def _rewrite_exhausted_fixed_kit(mem, order):
     return True
 
 
+def _fill_empty_kit(mem, order):
+    """Write the kit of an order planned empty when the list shows what it lacked.
+
+    A plan writes each castle order's cards once, from the ledger of that moment.
+    コリアンダー's was written just after the last グリンボー left, and eight seconds
+    later シャルドネ's three were back on the list. タピオカ's was written while the
+    count was unknown after an interrupted launch, and two lay on the list. Both
+    left with nothing (g2059 2027-01-02 05:53:50, 05:54:52). A kit that was
+    written, dropped or spent is not written a second time.
+    """
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    step = order.get('step')
+    overrides = _plan_region(mem).get('card_override') or {}
+    if (not step or mem.get('picked') or order.get('cards') or step in overrides
+            or (mem.get('card_drop') or {}).get(step) or (mem.get('kit_spent') or {}).get(step)):
+        return False
+    kit = rta_chart.kit_now(mem, order, _order_general(order, mem))
+    if not kit:
+        return False
+    _plan_region(mem).setdefault('card_override', {})[step] = kit
+    _clear_deploy_holds(mem, order)
+    _record(mem, 'card_kit_rewritten', **_deploy_context(order, mem),
+            observed_metric={'planned': [], 'cards': kit,
+                             'stock': {c: n for c, n in (mem.get('card_stock') or {}).items()
+                                       if type(n) is int and n > 0},
+                             'evidence': 'stock_seen_after_plan'},
+            reason='計画した時に無いか枚数不明だった札が一覧に見えるため、空だった携行予定を決め直す')
+    return True
+
+
 def _card_proven_absent(card, inventory, *, bottom=False):
     """The readable panel proves this card is out of stock, not scrolled off.
 
@@ -4512,7 +4542,8 @@ def deploy_step(screen: Screen, mem, *, frame=None):
                     wanted.remove(card)
         strong = (mem.get('strong_card_kit') or {}).get(order['step'])
         if not wanted:
-            if fixed and not picked and _rewrite_exhausted_fixed_kit(mem, order):
+            if fixed and not picked and (_rewrite_exhausted_fixed_kit(mem, order)
+                                         or _fill_empty_kit(mem, order)):
                 return []
             return _deploy_input(screen, mem, order, [pad('b')], '予定切り札の選択入力後に携行確認へ進む')
         # Pick what is on screen first: a full 4-row panel scrolls, and a card

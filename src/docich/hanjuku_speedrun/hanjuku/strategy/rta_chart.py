@@ -1074,6 +1074,33 @@ def _bare(mem, sends, rest) -> list:
     return out
 
 
+def kit_now(mem, order, general) -> list:
+    """The kit this castle order's plan would write from the stock just read.
+
+    A chart rule's order gets its own written cards, so one written without cards
+    stays empty. A side order gets ``_bare``'s, less what the plan's other waiting
+    castle orders carry; the boss's cards are kept back either way.
+    """
+    from docich.hanjuku_speedrun.hanjuku.state.regions import plan as _plan_region
+    target = order.get('target')
+    if order.get('purpose') == 'move' or chart.is_boss_castle(target):
+        return []
+    mem = {**mem, 'card_bought_unseen': {}}
+    if rule_order(order):
+        name = re.match(r'チャート(\d+-[^:]+):', str(order.get('note') or ''))
+        cards = next((wish['cards'] for rule in rules(mem.get('chapter')) or ()
+                      if name is not None and rule['id'] == name[1] for wish in rule.get('send', ())
+                      if wish['target'] == target and wish.get('purpose') != 'move'
+                      and wish['general'] in (ANY, general)), ())
+        return _castle_kit(mem, cards, general, target) if cards else []
+    region = _plan_region(mem)
+    states = region.get('orders') or {}
+    waiting = [other for other in (region.get('chart_plan') or {}).get('orders') or ()
+               if other.get('step') != order.get('step') and states.get(other.get('step')) == 'pending'
+               and not chart.is_boss_castle(other.get('target'))]
+    return _bare(mem, waiting, [{**order, 'general': general}])[0].get('cards') or []
+
+
 def _egg_defender(mem, target):
     """The egg holder last met at this castle, or the one who opens the chapter there."""
     from docich.hanjuku_speedrun.hanjuku.state.regions import world as _world
