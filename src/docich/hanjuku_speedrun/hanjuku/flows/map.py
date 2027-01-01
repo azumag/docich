@@ -5032,20 +5032,52 @@ def settle_unseen_departures_from_roster(mem, castle, generals):
     the plan sends somebody else. The march stays on the road with his cards: an
     entry or a fight still finds it, and its deadline asks where he stands.
     A boss march keeps its own launch and deadline rules.
+
+    When our own A went out on the placed cursor, the absence says it was taken:
+    he marches to the planned castle. g2025 ch12 2027-01-01: セルリアク left for
+    ブラックランド at 15:21:10 under a castle attack and was missing from the whole
+    list at 15:28:35, yet stayed "maybe launched" until the deadline gave him up
+    at 15:44:19, 89 s before ブラックランド's list showed him. A general who fell in
+    that attack, or whose own panel has placed him since, is absent for another
+    reason and keeps the open record.
     """
-    from docich.hanjuku_speedrun.hanjuku.strategy.orders import _mark_order_failed
+    from docich.hanjuku_speedrun.hanjuku.strategy.orders import _mark_order_failed, _observed_march_end
     now = int(mem.get('tick') or 0)
     status = _plan_region(mem).get('orders') or {}
     for step, sortie in list(_sorties(mem).items()):
         if (not isinstance(sortie, dict) or sortie.get('status') != 'launched_unconfirmed'
                 or status.get(step) != 'launched_unconfirmed'
-                or sortie.get('departure_input_sent') is not False or sortie.get('target') is not None
+                or type(sortie.get('departure_input_sent')) is not bool or sortie.get('target') is not None
                 or sortie.get('source') != castle or not sortie.get('general')
                 or chart.is_boss_castle(sortie.get('planned_target'))
                 or type(sortie.get('tick')) is not int or sortie['tick'] >= now
                 or sortie['general'] in generals):
             continue
         general = sortie['general']
+        if sortie['departure_input_sent']:
+            target = sortie.get('planned_target')
+            elsewhere = any(other is not sortie and isinstance(other, dict) and other.get('general') == general
+                            and other.get('status') in ('en_route', 'launched_unconfirmed')
+                            for other in _sorties(mem).values())
+            if (not target or elsewhere or fell_at_source(mem, general, castle)
+                    or general in (_world(mem).get('general_location_unknown') or ())
+                    or _observed_march_end(mem, sortie, sortie['tick'])):
+                continue
+            transition_sortie_status(sortie, SortieStatus.EN_ROUTE, reason='source_roster_absent', strict=True)
+            sortie.update(launch_confirmed=True, target=target)
+            status[step] = 'launched'
+            if (_flow(mem).get('sortie_attempt') or {}).get('step') == step:
+                _flow(mem).pop('sortie_attempt', None)
+            (_flow(mem).get('launch_miss') or {}).pop(step, None)
+            clear_sortie_launch_priority(mem, step)
+            reason = '目的の城で決定のAを送った後に割り込まれ、出撃元の全員の一覧に本人がいないため、計画した城へ出撃したと確認'
+            _sortie_resume_outcome(mem, step, 'established', reason=reason)
+            _note_sortie_launch(mem, sortie)
+            _record(mem, 'sortie_launch_confirmed', chart_step=step, general=general,
+                    observed_metric={'castle': castle, 'evidence': 'source_roster_absent', 'target': target,
+                                     'purpose': sortie.get('purpose'), 'roster': list(generals)[:12]},
+                    reason=reason)
+            continue
         transition_sortie_status(sortie, SortieStatus.EN_ROUTE, reason='source_roster_absent', strict=True)
         sortie.update(launch_confirmed=True, destination_unseen=True)
         _mark_order_failed(mem, step)

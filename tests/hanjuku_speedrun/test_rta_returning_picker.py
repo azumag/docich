@@ -7,7 +7,7 @@ from docich.hanjuku_speedrun.hanjuku import orchestrator as O
 from docich.hanjuku_speedrun.hanjuku.flows.map import settle_unseen_departures_from_roster
 from docich.hanjuku_speedrun.hanjuku.os_layer.pixels import Frame, read_png
 from docich.hanjuku_speedrun.hanjuku.strategy import routes
-from docich.hanjuku_speedrun.hanjuku.strategy.orders import _relaunch_overdue_march, _sortie_reserved_target
+from docich.hanjuku_speedrun.hanjuku.strategy.orders import _relaunch_overdue_march, _settle_listed_arrivals, _sortie_reserved_target
 from docich.hanjuku_speedrun.hanjuku.strategy.replan import _inbound_defenders
 
 FIXTURES = Path(__file__).resolve().parents[1] / 'fixtures/hanjuku'
@@ -130,8 +130,53 @@ def test_a_boss_march_keeps_its_own_rules():
     assert mem['world']['sorties'][STEP]['status'] == 'launched_unconfirmed'
 
 
-@pytest.mark.parametrize('sent,castle,extra', [(True, HOME, []), (False, HUB, []), (False, HOME, ['シフォン'])])
-def test_a_sent_departure_another_castle_or_a_general_at_home_changes_nothing(sent, castle, extra):
+def test_a_sent_departure_gone_from_the_whole_list_marches_to_its_castle():
+    """g2025 2027-01-01 15:21-15:45: セルリアク stood in ブラックランド, recorded as maybe launched."""
+    mem, roster = waiting_for_the_escort(sent=True)
+    settle_unseen_departures_from_roster(mem, HOME, roster)
+    sortie = mem['world']['sorties'][STEP]
+    assert (sortie['status'], sortie['target'], sortie['launch_confirmed']) == ('en_route', HUB, True)
+    assert not sortie.get('destination_unseen')
+    assert mem['plan']['orders'][STEP] == 'launched'
+    assert [s for s, _ in routes.unread_dispatches(mem, HUB)] == [STEP]      # the hub's list is asked for him
+    mem['tick'] = 700
+    _settle_listed_arrivals(mem, HUB, ['シュガー', 'シフォン'])
+    assert sortie['status'] == 'arrived' and mem['plan']['orders'][STEP] == 'done'
+
+
+def test_a_sent_attack_gone_from_the_whole_list_is_launched_once():
+    mem, roster = waiting_for_the_escort(sent=True)
+    sortie = mem['world']['sorties'][STEP]
+    for row in (sortie, mem['world']['launched_orders'][STEP]):
+        row['purpose'] = 'attack'
+    sortie['planned_target'] = mem['world']['launched_orders'][STEP]['target'] = 'ディランダ'
+    for _ in range(2):
+        settle_unseen_departures_from_roster(mem, HOME, roster)
+    assert (sortie['status'], sortie['target']) == ('en_route', 'ディランダ')
+    assert [r['decision'] for r in mem['_records']].count('sortie_launch_confirmed') == 1
+
+
+@pytest.mark.parametrize('known', ['fallen', 'unknown', 'castle', 'another march'])
+def test_a_general_absent_for_another_reason_is_not_put_on_the_road(known):
+    mem, roster = waiting_for_the_escort(sent=True)
+    if known == 'fallen':
+        mem['fallen_defenders'] = [['シフォン', HOME, 590]]
+    elif known == 'unknown':
+        mem['world']['general_location_unknown'] = ['シフォン']
+    elif known == 'castle':
+        mem['general_statuses'] = {'statuses': {'シフォン': {
+            'location_observed': True, 'location': 'castle', 'tick': 500}}}
+    else:
+        mem['world']['sorties']['A:2:M2'] = {'general': 'シフォン', 'status': 'en_route', 'tick': 400,
+                                             'source': HUB, 'target': HOME}
+    settle_unseen_departures_from_roster(mem, HOME, roster)
+    assert mem['world']['sorties'][STEP]['status'] == 'launched_unconfirmed'
+    assert mem['plan']['orders'][STEP] == 'launched_unconfirmed'
+
+
+@pytest.mark.parametrize('sent,castle,extra', [(True, HUB, []), (True, HOME, ['シフォン']),
+                                               (False, HUB, []), (False, HOME, ['シフォン'])])
+def test_another_castle_or_a_general_at_home_changes_nothing(sent, castle, extra):
     mem, roster = waiting_for_the_escort(sent=sent)
     settle_unseen_departures_from_roster(mem, castle, roster + extra)
     assert mem['world']['sorties'][STEP]['status'] == 'launched_unconfirmed'
