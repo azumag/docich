@@ -1813,35 +1813,42 @@ def _project_soren_landing_residuals(data, now=None):
 def _soren_residual_history_inputs(history_dir):
     """Return oldest-to-newest residual inputs plus fixed count/byte metadata.
 
-    ``latest.jsonl`` remains mandatory and is always last because it is the
-    active match.  Completed archives are selected newest-first subject to a
-    game count and total input byte cap, then reversed for chronological
-    analysis.  Only the exact production archive name grammar is eligible;
+    ``latest.jsonl`` remains mandatory, must itself be a regular file, and is
+    always last because it is the active match.  Completed archives are
+    selected newest-first subject to a game count and total input byte cap,
+    then reversed for chronological analysis.  Only the exact production
+    archive name grammar is eligible;
     wildcard experiment files, ``jev_latest.jsonl``, symlinks to the active
     file and malformed names are ignored.  No filenames leave this helper.
     """
     latest = history_dir / "latest.jsonl"
-    if not latest.is_file():
-        return [], 0, 0
     try:
-        latest_size = max(int(latest.stat().st_size), 0)
+        latest_stat = os.lstat(latest)
     except OSError:
-        latest_size = 0
+        return [], 0, 0
+    if not stat.S_ISREG(latest_stat.st_mode):
+        return [], 0, 0
+    latest_size = max(int(latest_stat.st_size), 0)
     try:
         entries = list(history_dir.iterdir())
     except OSError:
         entries = []
     candidates = []
     for path in entries:
-        if (not SOREN_RESIDUAL_ARCHIVE_NAME_RE.fullmatch(path.name)
-                or path.is_symlink() or not path.is_file()):
+        if not SOREN_RESIDUAL_ARCHIVE_NAME_RE.fullmatch(path.name):
+            continue
+        try:
+            path_stat = os.lstat(path)
+        except OSError:
+            continue
+        if not stat.S_ISREG(path_stat.st_mode):
             continue
         try:
             if path.samefile(latest):
                 continue
-            size = max(int(path.stat().st_size), 0)
         except OSError:
             continue
+        size = max(int(path_stat.st_size), 0)
         candidates.append((path.name, path, size))
     chosen = []
     total_bytes = latest_size
@@ -1877,10 +1884,22 @@ def _collect_soren_landing_residuals(soren, now):
     if not script.is_file():
         result["status"] = "script_missing"
         return result
-    if not history.is_file():
+    try:
+        history_stat = os.lstat(history)
+    except OSError:
+        result["status"] = "history_missing"
+        return result
+    if not stat.S_ISREG(history_stat.st_mode):
         result["status"] = "history_missing"
         return result
     history_inputs, archive_files, input_bytes = _soren_residual_history_inputs(history_dir)
+    if not history_inputs:
+        # The analyzer's zero-argument form falls back to its compile-time
+        # DEFAULT_HISTORY.  Never invoke that shape from production
+        # diagnostics: a latest file disappearing between the two lstat calls
+        # must be a missing-input result, not a silent read of another corpus.
+        result["status"] = "history_missing"
+        return result
     result["history_input_files"] = len(history_inputs)
     result["history_archive_files"] = archive_files
     result["history_input_bytes"] = min(max(int(input_bytes), 0), 2**40)
