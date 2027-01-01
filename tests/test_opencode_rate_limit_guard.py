@@ -83,7 +83,12 @@ class GuardTests(unittest.TestCase):
             def syncing_popen(*args, **kwargs):
                 process = original_popen(*args, **kwargs)
                 deadline = time.monotonic() + 2
-                while not pid_file.exists() and time.monotonic() < deadline:
+                while time.monotonic() < deadline:
+                    # Path.write_text creates an empty file before the child
+                    # finishes writing into it.  Wait for content so the test
+                    # never races the child's own write on a loaded CI shard.
+                    if pid_file.exists() and pid_file.read_text():
+                        break
                     time.sleep(0.01)
                 return process
             module.selectors.DefaultSelector = BrokenSelector
