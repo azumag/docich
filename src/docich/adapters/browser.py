@@ -44,6 +44,9 @@ READY_IO_TIMEOUT_S = 0.1  # coordinator cancel grace (0.5s) より十分短い I
 HOOK_INSTALL_BUDGET_S = 15.0
 HOOK_INSTALL_EXIT_GRACE_S = 1.0
 WINDOW_PLACE_BUDGET_S = 8.0
+VIEWPORT_VERIFY_INTERVAL_S = 10.0
+VIEWPORT_REPAIR_TIMEOUT_S = 0.5
+VIEWPORT_REPAIR_MAX_BACKOFF_S = 60.0
 RUNTIME_OWNED_FLAGS = ("--user-data-dir", "--remote-debugging-port")
 # The page hook is installed by the coordinator process, while the screenshot
 # brain runs in the separate agent process.  This small runtime-local record is
@@ -349,6 +352,8 @@ class BrowserAdapter(Adapter):
         super().__init__(ctx)
         self._binary: str | None = None
         self._background_taps: dict[tuple, tuple[list[str], object, float]] = {}
+        self._next_viewport_verify_at = time.monotonic() + VIEWPORT_VERIFY_INTERVAL_S
+        self._viewport_repair_backoff_s = 0.0
 
     def _browser_raw(self) -> dict:
         return browser_raw(self.ctx.game)
@@ -398,12 +403,56 @@ class BrowserAdapter(Adapter):
             and data.get("fit_game_canvas") is True
         )
 
+    def _maintain_viewport_window(self, raw: dict) -> None:
+        """Re-apply the reviewed viewport rectangle when the WM leaves it.
+
+        Startup placement is deliberately best effort so a window-manager hiccup
+        cannot block the game switch.  That non-blocking contract also means a
+        failed placement otherwise persists for the whole corner: screen-reading
+        brains then crop the full-display capture with the configured rectangle
+        while Chrome is actually somewhere else.  Re-verify only every ten
+        seconds; the common already-placed path is one window lookup plus the
+        two readbacks inside ``place_undecorated``.  A failed repair backs off so
+        an unplaceable window cannot consume the short gameplay observation loop.
+        Presentation repair is best effort and must never fail observation.
+        """
+        if raw.get("use_viewport") is not True:
+            return
+        now = time.monotonic()
+        if now < self._next_viewport_verify_at:
+            return
+        self._next_viewport_verify_at = now + VIEWPORT_VERIFY_INTERVAL_S
+        pattern = raw.get("window_pattern", DEFAULT_WINDOW_PATTERN)
+        try:
+            window_id = self.ctx.xkit.find_window(pattern)
+            if window_id is None:
+                return
+            placed = self.ctx.xkit.place_undecorated(
+                window_id,
+                *browser_window_rect(self.ctx.g, self.ctx.game),
+                timeout=VIEWPORT_REPAIR_TIMEOUT_S,
+            )
+        except Exception:
+            placed = False
+        if placed:
+            self._viewport_repair_backoff_s = 0.0
+            return
+        if self._viewport_repair_backoff_s <= 0:
+            self._viewport_repair_backoff_s = 2.0
+        else:
+            self._viewport_repair_backoff_s = min(
+                VIEWPORT_REPAIR_MAX_BACKOFF_S,
+                self._viewport_repair_backoff_s * 2,
+            )
+        self._next_viewport_verify_at = now + self._viewport_repair_backoff_s
+
     def observe(self) -> Observation:
         self._check_fence()
         d = self.ctx.g.display
         out_path = self.ctx.state.screenshots_dir / "latest.png"
-        result = self.ctx.xkit.screenshot(out_path, d.width, d.height)
         raw = self._browser_raw()
+        self._maintain_viewport_window(raw)
+        result = self.ctx.xkit.screenshot(out_path, d.width, d.height)
         meta = {}
         if raw.get("use_viewport") is True or raw.get("fit_game_canvas", False) is True:
             # Viewport placement and fitted-canvas scaling both require exact

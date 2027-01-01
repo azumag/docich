@@ -71,6 +71,10 @@ class FakeXKit:
         self.calls.append(("screenshot", str(out_path), width, height))
         return out_path
 
+    def place_undecorated(self, window_id, x, y, width, height, *, timeout=5.0, cancel=None):
+        self.calls.append(("place_undecorated", window_id, x, y, width, height, timeout))
+        return True
+
 
 class BrowserAdapterTestBase(unittest.TestCase):
     def setUp(self):
@@ -322,6 +326,34 @@ class TestCommandBuild(BrowserAdapterTestBase):
         self.assertEqual(observation.meta, {
             "browser_window": {"x": 0, "y": 90, "width": 960, "height": 540},
         })
+
+    def test_viewport_observation_reverifies_placement_after_interval(self):
+        self.g.display.viewport_x = 0
+        self.g.display.viewport_y = 90
+        self.g.display.viewport_width = 960
+        self.g.display.viewport_height = 540
+        xkit = FakeXKit()
+        ctx = self._make_ctx(browser_raw={
+            "url": "https://example.invalid/game",
+            "binary": "/usr/bin/chromium",
+            "use_viewport": True,
+            "window_pattern": "game-window",
+        }, xkit=xkit)
+        adapter = browser.BrowserAdapter(ctx)
+        adapter.observe()
+        self.assertNotIn("place_undecorated", [call[0] for call in xkit.calls])
+        adapter._next_viewport_verify_at = 0.0
+        adapter.observe()
+        placements = [call for call in xkit.calls if call[0] == "place_undecorated"]
+        self.assertEqual(placements, [(
+            "place_undecorated", "0xabc", 0, 90, 960, 540,
+            browser.VIEWPORT_REPAIR_TIMEOUT_S,
+        )])
+        adapter.observe()
+        self.assertEqual(
+            len([call for call in xkit.calls if call[0] == "place_undecorated"]),
+            1,
+        )
 
     def test_viewport_observation_marks_fitted_game_canvas_only_after_hook_install(self):
         self.g.display.viewport_x = 0
