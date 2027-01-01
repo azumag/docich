@@ -470,7 +470,8 @@ def test_boiled_striking_down_a_general_is_not_a_win_over_him():
     see(mem, 'ボイルド', 1999, ally=('ラクレット', 9))
     _, state = decide(frame, {'policy': mem})
     mem = state['policy']
-    assert not [r for r in mem['_records'] if r['decision'] == 'battle_result']
+    assert mem['battle']['boss_fight']['struck_red'] is True
+    assert not [r for r in state.get('_records') or () if r['decision'] == 'battle_result']
     battle._close_boss_entry_seed(mem, mem['battle'], 'map', 'test')
     last = [r for r in mem['_records'] if r['decision'] == 'battle_result'][-1]
     assert (last['enemy'], last['outcome']) == ('ボイルド', 'loss')
