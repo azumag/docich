@@ -307,6 +307,7 @@ KEY_OWNERSHIP = {
     'campaign_step_phantom_seen': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # phantom出撃を現versionで観測し始めたtick
     'cards_capped': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # カード上限の戦略記録
     'cards_restocked_log': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # 補充済み切り札記録の重複抑止
+    'chapter_number_unread': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # 次章の章番号を読むために残っているXの回数
     'chapter_transition_pending': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # finish_chapterで立ち次章突入で消費される遷移フラグ
     'chart_adjust': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # チャート補正計画
     'chart_adjust_signature': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # 適用済みチャート補正の署名(章地図に紐付く)
