@@ -527,7 +527,12 @@ class TestRealTmuxShellFirstSession(unittest.TestCase):
     def _birth_target(self):
         names = self.tmux.list_windows()
         self.assertEqual(len(names), 1)
-        return f"{self.session}:{names[0]}"
+        # The sole window is auto-renamed as the launch shell changes its
+        # foreground process.  A name resolved here can therefore disappear
+        # between list-windows and the next tmux call on a loaded CI runner.
+        # These tests assert singleton window/pane shape explicitly, so target
+        # the stable session and let tmux resolve its active pane each time.
+        return self.session
 
     def _wait_for(self, expected, timeout=5.0):
         deadline = time.monotonic() + timeout
