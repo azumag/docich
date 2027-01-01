@@ -677,6 +677,15 @@ def observe_card_announce_text(screen: Screen, mem) -> bool:
     # limit, retried, and booked unclassified while the general took hits).
     panel = getattr(screen, 'battle', None)
     if (screen.kind == 'battle' and panel is not None
+            and (panel.ally, panel.enemy) != (cur.get('ally'), cur.get('enemy'))):
+        # g2025 ch11 2027-01-01 12:32:53: a soldier covered the first glyph of
+        # ラクレット, the panel read クレット, and the return was not recognised.
+        # キャロット sent nothing at HP 10 and was at 0 on the next look.
+        from docich.hanjuku_speedrun.hanjuku.flows import battle as battle_flow
+        seen, unresolved = battle_flow._read_through_occlusion(mem, panel)
+        if not unresolved:
+            panel = seen
+    if (screen.kind == 'battle' and panel is not None
             and (panel.ally, panel.enemy) == (cur.get('ally'), cur.get('enemy'))
             and type(panel.ally_hp) is int and type(panel.enemy_hp) is int
             and panel.ally_hp > 0 and panel.enemy_hp > 0):

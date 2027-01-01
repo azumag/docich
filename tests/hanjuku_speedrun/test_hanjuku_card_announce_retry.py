@@ -386,3 +386,26 @@ def test_other_battle_panel_does_not_confirm_announce():
                    battle=Battle('別の敵', 30, mem['battle']['ally'], 22))
     assert observe_card_announce_text(other, mem) is False
     assert mem['battle'].get('card_flow') is not None
+
+
+def test_a_partly_hidden_enemy_name_still_confirms_the_combat_return():
+    """g2025 ch11 2027-01-01 12:32:53 キャロット (アエンタール): a soldier covered
+    the ラ of ラクレット, the return was not recognised, and the HP 10 frame sent
+    nothing although the egg and クースカン were left."""
+    from pathlib import Path
+    from docich.hanjuku_speedrun.hanjuku.flows.battle_menus import observe_card_announce_text
+    from docich.hanjuku_speedrun.hanjuku_pixels import read_png
+    from docich.hanjuku_speedrun.hanjuku_screen import parse
+
+    fixture = (Path(__file__).resolve().parents[1] / 'fixtures' / 'hanjuku'
+               / 'g2025-card-return-hidden-enemy-name.png')
+    screen = parse(read_png(fixture).resized())
+    assert screen.battle.enemy == 'クレット'
+    mem = _announce_mem('フットバース')
+    mem['battle'].update(ally='キャロット', enemy='ラクレット', ally_hp=30, enemy_hp=36)
+    assert observe_card_announce_text(screen, mem) is True
+    assert _effect_confirmed(mem)['observed_metric']['evidence'] == 'combat_return_after_announce'
+    # A hidden name that does not fit the open record is still another fight.
+    other = _announce_mem('フットバース')
+    other['battle'].update(ally='キャロット', enemy='ポワソン', ally_hp=30, enemy_hp=36)
+    assert observe_card_announce_text(screen, other) is False

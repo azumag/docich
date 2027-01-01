@@ -14192,6 +14192,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2565-speedrun-losing-trade-opens-cards",
             "hanjuku-chart-v2566-speedrun-census-from-next-month",
             "hanjuku-chart-v2567-speedrun-okunote-lost-down",
+            "hanjuku-chart-v2568-speedrun-hidden-name-card-return",
             "hanjuku-chart-v2476-speedrun-align-keeps-visual-proof",
             "hanjuku-chart-v2477-speedrun-critical-tier-unify",
             "hanjuku-chart-v2478-speedrun-egg-empty-visibility",
