@@ -125,6 +125,16 @@ def test_wumpus_uses_first_arrow_as_probe_when_frontier_is_trapped():
     assert player.room not in path
 
 
+def test_wumpus_arrow_path_tiebreaks_away_from_previous_missed_path():
+    player = wumpus_auto.Player()
+    player.room = 0
+    targets = set(range(20)) - {0, 1, 4, 7}
+    _cover, first = player._best_arrow_path(targets)
+    cover, second = player._best_arrow_path(targets, avoid=set(first))
+    assert cover >= 3
+    assert len(set(second) & set(first)) < len(set(first))
+
+
 def test_wumpus_speculative_probe_keeps_two_arrows_in_reserve():
     player = wumpus_auto.Player()
     player.observe(
