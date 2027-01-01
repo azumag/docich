@@ -248,6 +248,11 @@ def _wikipedia_extract_text(url: str, body: bytes) -> str:
     pageid = None
     if len(raw_pageids) == 1 and raw_pageids[0].isascii() and raw_pageids[0].isdigit():
         pageid = int(raw_pageids[0])
+        # Receipts are URL-shaped evidence, not merely evidence for the same
+        # numeric page.  A non-canonical spelling such as a leading zero is a
+        # different URL and must not acquire the canonical receipt's trust.
+        if raw_pageids[0] != str(pageid):
+            pageid = None
     if (set(params) != WIKIPEDIA_EXTRACT_QUERY_KEYS
             or any(params.get(key) != value for key, value in expected.items())
             or pageid is None or not 1 <= pageid < 2**63):

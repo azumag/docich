@@ -193,6 +193,16 @@ def test_application_target_count_limit_remains_strict():
     assert result.status == "invalid_output"
 
 
+def test_blank_application_target_entry_is_invalid_output():
+    payload = json.loads(generated_output())
+    payload["applicationTargets"].append("  \t  ")
+    result = generate_record(
+        metadata(), bundle(), agents=AGENT, env=enabled_env(),
+        generator=lambda *a, **k: DispatchResult(0, json.dumps(payload, ensure_ascii=False), AGENT),
+    )
+    assert result.status == "invalid_output"
+
+
 def test_generated_output_cannot_add_urls_or_unknown_fields():
     payload = json.loads(generated_output())
     payload["novelty"] += " https://unverified.example.org/claim"

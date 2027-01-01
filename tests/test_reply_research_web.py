@@ -755,6 +755,9 @@ def test_wikipedia_extract_requires_fixed_url_and_one_matching_page():
     with pytest.raises(ValueError, match="mime"):
         w.extract_response_text(url + "&exlimit=1", body,
                                 "application/json; charset=utf-8")
+    with pytest.raises(ValueError, match="mime"):
+        w.extract_response_text(url.replace("pageids=123", "pageids=0123"), body,
+                                "application/json; charset=utf-8")
     with pytest.raises(ValueError, match="body"):
         w.extract_response_text(url, _wikipedia_extract_body(
             "Power inverter", "Introduction text.", pageid=124),
