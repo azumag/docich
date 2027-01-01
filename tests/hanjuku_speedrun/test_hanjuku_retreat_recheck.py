@@ -482,7 +482,7 @@ def test_a_fight_over_the_picker_keeps_the_return_but_not_the_input(monkeypatch)
     from docich.hanjuku_speedrun import hanjuku_screen
     mem = memory(); named_menu(mem)
     monkeypatch.setattr(hanjuku_screen, 'parse', lambda *_a, **_k: Screen([], None, '', kind='battle'))
-    monkeypatch.setattr(p, 'defender_egg_pending_step', lambda *_a: [p.pad('b')])
+    monkeypatch.setattr(p, 'defender_egg_pending_step', lambda *_a, **_k: [p.pad('b')])
     actions, updated = decide(FRAME, {'policy': mem}, run_identity=ID)
     assert actions == [p.pad('b')]
     policy = updated['policy']
@@ -499,7 +499,7 @@ def test_foreground_preemption_invalidates_status_before_other_policy_input(monk
     p.camp_recall_step(parse(status('ゼウス', main=False, hp=6)), mem, FRAME)
     assert _recall_owner(mem)['stage'] != 'dest'
     monkeypatch.setattr(hanjuku_screen, 'parse', lambda *_a, **_k: Screen([], None, '', kind='battle'))
-    monkeypatch.setattr(p, 'defender_egg_pending_step', lambda *_a: [p.pad('b')])
+    monkeypatch.setattr(p, 'defender_egg_pending_step', lambda *_a, **_k: [p.pad('b')])
     actions, updated = decide(FRAME, {'policy': mem}, run_identity=ID)
     assert actions == [p.pad('b')]
     assert not (updated['policy'].get('flow') or {}).get('recall')

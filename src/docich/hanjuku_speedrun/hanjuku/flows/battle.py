@@ -4162,6 +4162,12 @@ def _pop_boss_entry_hold_for(mem, general):
     return False
 
 
+# スーモン swallows the general into his cape whatever his HP, and the arena stays
+# its own colour: マンゴスチン at HP 85, バトウラ and セルリアク were gone after this
+# line with no result (g2025 2027-01-01 16:45:42, 16:51:10 and 16:51:45).
+CAPE_LINES = re.compile('わがげんわくのくうかんへ|のせいめいりょくがマントのなか')
+
+
 def observe_boss_monster(screen, mem, phase=None, struck_red=False):
     """Keep the fight record of a boss that is met on the summon menu only.
 
@@ -4176,14 +4182,26 @@ def observe_boss_monster(screen, mem, phase=None, struck_red=False):
     if not rta_chart.enabled() or mem.get('chapter') == 4 or not _is_boss_entry_seed(cur):
         return
     fight = cur.get('boss_fight')
-    if isinstance(fight, dict) and struck_red:
+    swallowed = (screen.kind == 'text' and not screen.header
+                 and CAPE_LINES.search(re.sub(r'\s', '', screen.text or '')) is not None)
+    if isinstance(fight, dict) and (struck_red or swallowed):
         # The whole arena red is our general being struck down, not the boss's
         # defeat stage (エッグママ, g2025 2027-01-01: four losses booked as wins).
         fight['struck_red'] = True
-    if (isinstance(fight, dict) and screen.kind == 'text' and not screen.header
-            and _boss_fight_close_ends_entry(mem, fight, screen.kind)
-            and ((phase == 'concert' and not struck_red)
-                 or (screen.text or '').lstrip().startswith(f"{fight['enemy']}「"))):
+    defeat_stage = (isinstance(fight, dict) and screen.kind == 'text' and not screen.header
+                    and not swallowed
+                    and ((phase == 'concert' and not struck_red)
+                         or (screen.text or '').lstrip().startswith(f"{fight['enemy']}「")))
+    if defeat_stage and not _boss_fight_close_ends_entry(mem, fight, screen.kind):
+        # An earlier form of the last boss fell and the next one comes at once.
+        # Its menu may never open: スーモン answered クーモン's fall by beating
+        # バトウラ with the first move, and the win was booked as undecided
+        # (g2025 2027-01-01 16:45:27-16:45:55).
+        # Booked once: a later stage page must not clear the next form's blow.
+        if fight.get('ally_hp') != 0 and not fight.get('form_felled'):
+            fight['form_felled'] = True
+            fight.pop('struck_red', None)
+    elif defeat_stage:
         # The last blow never draws HP 0 (v2333); the boss's defeat stage
         # (red curtain dialogue) follows the attack. Closing here keeps the
         # record from lingering through the ending narration until the
@@ -4227,6 +4245,7 @@ def observe_boss_monster(screen, mem, phase=None, struck_red=False):
         fight['ally_hp'] = own
     # The fight went on: nobody fell before this panel.
     fight.pop('struck_red', None)
+    fight.pop('form_felled', None)
 
 
 def _record_boss_fight_end(mem, cur, outcome=None):
@@ -4298,6 +4317,10 @@ def _close_boss_entry_seed(mem, cur, screen_kind, reason, *, preserve_attack=Fal
         # The field may already be under the menu opened on its first frame
         # (ブラウニー at クーモン, g2025 2027-01-01 16:16:06-16:16:07).
         fight_outcome = 'loss'
+    struck_down = fight_outcome == 'loss'
+    if fight_closed and fight.get('form_felled') and fight_outcome in (None, 'loss'):
+        # The form on record was beaten; whoever struck him down was the next.
+        fight_outcome = 'win'
     fight_result = _record_boss_fight_end(mem, cur, fight_outcome)
     note_boss_no_start_entry(mem, unmeasured=fight_result not in ('win', 'loss'))
     mem['battle_seen'] = None
@@ -4311,7 +4334,7 @@ def _close_boss_entry_seed(mem, cur, screen_kind, reason, *, preserve_attack=Fal
         # The army is back on the map without a readable result: the boss order
         # is re-sent after a short grace instead of the whole march limit.
         _mark_arrived_boss_entry_closed(mem, cur.get('ally'), measured=fight_closed,
-                                        fell=fight_result == 'loss')
+                                        fell=struck_down or fight_result == 'loss')
     if not preserve_attack:
         _plan_region(mem)['attack'] = None
     _record(mem, 'boss_battle_seed_closed', **_battle_labels(cur),
