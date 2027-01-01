@@ -303,15 +303,23 @@ def improve_once(
                 if script_text is not None
                 else gnurobots_resolver.render(strategy, map_text=_gnurobots_map_text())
             )
-            if script not in gnu_eval_cache:
-                gnu_eval_cache[script] = evaluate_gnurobots(
-                    strategy,
-                    matches,
-                    guard=guard,
-                    session_hook=session_hook,
-                    script_text=script,
-                )
-            return gnu_eval_cache[script]
+            if script in gnu_eval_cache:
+                return gnu_eval_cache[script]
+            result = evaluate_gnurobots(
+                strategy,
+                matches,
+                guard=guard,
+                session_hook=session_hook,
+                script_text=script,
+            )
+            # A zero-played evaluation means every match failed before a score
+            # could be observed, usually through startup/session interference.
+            # That is transient evidence, not a measurement of the script;
+            # caching it would poison every behaviorally identical candidate in
+            # the rest of this improvement cycle.
+            if result.get("played", 0) > 0:
+                gnu_eval_cache[script] = result
+            return result
 
         # Measure the incumbent script actually used by the match wrapper, not
         # necessarily a fresh render of ``base``.  After a resolver implementation
