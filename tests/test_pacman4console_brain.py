@@ -37,10 +37,14 @@ def decide(text, tmp_path):
     return out["actions"]
 
 
-def write_map(tmp_path, walkable):
+def write_map(tmp_path, walkable, doors=()):
     levels = tmp_path / "levels"
     levels.mkdir(exist_ok=True)
-    cells = ["0" if (x, y) in walkable else "1" for y in range(29) for x in range(28)]
+    cells = [
+        "4" if (x, y) in doors else "0" if (x, y) in walkable else "1"
+        for y in range(29)
+        for x in range(28)
+    ]
     (levels / "level01.dat").write_text(" ".join(cells + ["1"]))
 
 
@@ -54,6 +58,16 @@ def test_invisible_walls_and_empty_corridor(tmp_path):
     # Reachable food is below, through a previously eaten (blank) corridor.
     text = pane(["", " C .", "", " ."])
     write_map(tmp_path, {(1, 1), (1, 2), (1, 3), (3, 1)})
+    assert decide(text, tmp_path)[0]["keys"] == ["Down"]
+
+
+def test_ghost_crossing_house_door_does_not_discard_map(tmp_path):
+    # Map value 4 is the ghost-house door: ghosts may occupy it while leaving,
+    # but Pacman may not enter it.  Treating that normal ghost frame as a map
+    # mismatch discards every invisible empty corridor and can leave the brain
+    # unable to route through the passage at (1,2) below.
+    text = pane(["", " C  &", "", " ."])
+    write_map(tmp_path, {(1, 1), (1, 2), (1, 3)}, doors={(4, 1)})
     assert decide(text, tmp_path)[0]["keys"] == ["Down"]
 
 

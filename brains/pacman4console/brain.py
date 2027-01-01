@@ -47,7 +47,7 @@ def load_weights() -> dict:
     return weights
 
 
-def load_map(level: int) -> set | None:
+def _read_map_cells(level: int) -> list[int] | None:
     if not 1 <= level <= 9:
         return None
     try:
@@ -59,7 +59,36 @@ def load_map(level: int) -> set | None:
         return None
     if any(not 0 <= v <= 9 for v in cells[:-1]):
         return None
-    return {(i % WIDTH, i // WIDTH) for i, v in enumerate(cells[:-1]) if v not in (1, 4)}
+    return cells[:-1]
+
+
+def _walkable_cells(cells: list[int], *, include_ghost_door: bool) -> set:
+    def passable(value: int) -> bool:
+        if value == 1:
+            return False
+        # pacman.c gives value 4 two different meanings by actor: it is a wall
+        # for Pacman (GetInput/MovePacman reject it) but ordinary floor for the
+        # ghosts (MoveGhosts rejects only value 1).  Keeping the door out of the
+        # ghost graph would both misclassify a ghost crossing it as corrupt
+        # input and hide the first step of a ghost leaving the house.
+        return include_ghost_door or value != 4
+
+    return {
+        (i % WIDTH, i // WIDTH)
+        for i, v in enumerate(cells)
+        if passable(v)
+    }
+
+
+def load_actor_maps(level: int) -> tuple[set, set] | None:
+    """Return the validated (Pacman, ghost) walkability graphs for a level."""
+    cells = _read_map_cells(level)
+    if cells is None:
+        return None
+    return (
+        _walkable_cells(cells, include_ghost_door=False),
+        _walkable_cells(cells, include_ghost_door=True),
+    )
 
 
 def neighbours(cell):
@@ -105,15 +134,27 @@ def decide(text: str, weights: dict) -> str | None:
         return None
     head = heads[0]
     visible = food | ghosts | set(vulnerable_ghosts) | {head}
-    walkable = load_map(int(level[1]))
-    if walkable is None or not visible <= walkable:
+    actor_maps = load_actor_maps(int(level[1]))
+    if actor_maps is None:
+        walkable = ghost_walkable = None
+    else:
+        walkable, ghost_walkable = actor_maps
+    pacman_visible = food | {head}
+    ghost_visible = ghosts | set(vulnerable_ghosts)
+    if (walkable is None or ghost_walkable is None
+            or not pacman_visible <= walkable
+            or not ghost_visible <= ghost_walkable):
         # Missing/mismatched map: do not infer corridors through invisible walls.
+        # Validate the two actors against their own graphs; in particular a
+        # ghost crossing the house door (map value 4) is a normal frame even
+        # though Pacman can never enter that cell.
         walkable = visible
+        ghost_walkable = visible
     radius = int(max(0, min(4, weights["ghost_radius"])))
     danger = set(ghosts)
     frontier = set(ghosts)
     for _ in range(radius):
-        frontier = {n for c in frontier for _, n in neighbours(c) if n in walkable} - danger
+        frontier = {n for c in frontier for _, n in neighbours(c) if n in ghost_walkable} - danger
         danger.update(frontier)
 
     def route(blocked, targets):
