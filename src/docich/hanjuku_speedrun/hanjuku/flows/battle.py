@@ -4242,7 +4242,13 @@ def _record_boss_fight_end(mem, cur, outcome=None):
     return outcome
 
 
-def _mark_arrived_boss_entry_closed(mem, general, *, step=None, measured=True):
+def _mark_arrived_boss_entry_closed(mem, general, *, step=None, measured=True, fell=False):
+    """Book that his entry at the boss is over; ``fell``: the boss struck him down.
+
+    A dead general has no camp: the general list was read for クミン and
+    ビシソワーズ, 42 rows and 13 s each, after they had fallen at クーモン
+    (g2025 2027-01-01 16:21:45 and 16:26:12).
+    """
     for key, sortie in _sorties(mem).items():
         if step is not None and key != step:
             continue
@@ -4254,6 +4260,8 @@ def _mark_arrived_boss_entry_closed(mem, general, *, step=None, measured=True):
                 sortie['entry_closed_fight'] = True
             else:
                 sortie.setdefault('entry_closed_fight', False)
+            if fell:
+                sortie['fell'] = True
 
 
 def _boss_fight_close_ends_entry(mem, fight, screen_kind):
@@ -4302,7 +4310,8 @@ def _close_boss_entry_seed(mem, cur, screen_kind, reason, *, preserve_attack=Fal
         _forget_boss_entry(mem, cur.get('ally'))
         # The army is back on the map without a readable result: the boss order
         # is re-sent after a short grace instead of the whole march limit.
-        _mark_arrived_boss_entry_closed(mem, cur.get('ally'), measured=fight_closed)
+        _mark_arrived_boss_entry_closed(mem, cur.get('ally'), measured=fight_closed,
+                                        fell=fight_result == 'loss')
     if not preserve_attack:
         _plan_region(mem)['attack'] = None
     _record(mem, 'boss_battle_seed_closed', **_battle_labels(cur),
