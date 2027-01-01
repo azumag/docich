@@ -2,6 +2,7 @@
 Virtual Screen Buffer and optimized TrueColor ANSI escape generator for Astra 3D.
 """
 
+import unicodedata
 from typing import List, Tuple, Optional
 
 
@@ -14,6 +15,33 @@ ASCII_TRANSLATION = {
     '█': '#', '▲': '^', '►': '>', '▼': 'v', '◄': '<',
     '★': '*', '♣': '&', '⚓': 'o', '⚡': '*', '💬': '"', '📐': '#',
 }
+
+# The virtual buffer is a fixed grid of terminal cells.  Emoji and other
+# full-width glyphs therefore cannot be stored verbatim even in TrueColor mode:
+# the terminal advances two columns for them while the grid advances only one,
+# and every later HUD cell on that row shifts right (or spills past the right
+# edge).  The broadcast HUD uses the three icons below; keep their meanings
+# with single-cell substitutes instead of adding a wcwidth dependency, which
+# would violate the engine's zero-dependency terminal contract.
+WIDTH_ONE_TRANSLATION = {
+    '📻': 'R',
+    '🏎': 'V',
+    '💬': '!',
+}
+_ZERO_WIDTH_CATEGORIES = {'Mn', 'Me', 'Cf'}
+
+
+def _is_zero_width(ch: str) -> bool:
+    return unicodedata.combining(ch) != 0 or unicodedata.category(ch) in _ZERO_WIDTH_CATEGORIES
+
+
+def _is_wide_cell(ch: str) -> bool:
+    # East Asian width covers BMP full-width symbols such as ⚡.  Non-BMP
+    # pictographs are width-dependent in Unicode data (for example 🏎 is
+    # classified narrow despite being rendered as an emoji in terminals), so
+    # the supplementary-plane fallback treats unmapped pictographs as unsafe
+    # for a one-cell grid as well.
+    return unicodedata.east_asian_width(ch) in {'W', 'F'} or ord(ch) >= 0x1F000
 
 
 class Pixel:
@@ -69,7 +97,26 @@ class ScreenBuffer:
                 p.bg = bg
 
     def _glyph(self, ch: str) -> str:
-        """Transliterates non-ASCII glyphs when running in monochrome ASCII mode."""
+        """Return a glyph that occupies exactly one terminal cell."""
+        if len(ch) != 1:
+            return '?' if ch else ' '
+        if _is_wide_cell(ch):
+            if not self.use_color and ch in ASCII_TRANSLATION:
+                # Monochrome output already had reviewed ASCII substitutes for
+                # symbols such as ⚓ and 💬.  Keep those exact substitutions;
+                # the width-one display names below are for the colored HUD,
+                # where the raw glyph used to escape the fixed grid.
+                return ASCII_TRANSLATION[ch]
+            narrow = WIDTH_ONE_TRANSLATION.get(ch, ASCII_TRANSLATION.get(ch, '?'))
+            if _is_wide_cell(narrow) or _is_zero_width(narrow) or len(narrow) != 1:
+                return '?'
+            return narrow
+        if _is_zero_width(ch):
+            # A combining mark or format control cannot stand alone in the fixed
+            # grid.  draw_string skips them before cursor advancement; direct
+            # single-pixel writes use a blank rather than emitting a control
+            # codepoint into the terminal stream.
+            return ' '
         if self.use_color or ch.isascii():
             return ch
         return ASCII_TRANSLATION.get(ch, '?')
@@ -98,15 +145,22 @@ class ScreenBuffer:
         fg: Optional[Tuple[int, int, int]] = (255, 255, 255),
         bg: Optional[Tuple[int, int, int]] = None
     ):
-        for i, ch in enumerate(text):
-            px = x + i
-            if 0 <= px < self.width and 0 <= y < self.height:
-                p = self.pixels[y][px]
+        pen_x = x
+        for ch in text:
+            # Combining marks and variation selectors modify the previous glyph
+            # and advance no terminal column.  Dropping them here keeps the
+            # fixed grid aligned with what the terminal displays; the wide base
+            # glyphs themselves are narrowed by _glyph().
+            if _is_zero_width(ch):
+                continue
+            if 0 <= pen_x < self.width and 0 <= y < self.height:
+                p = self.pixels[y][pen_x]
                 p.char = self._glyph(ch)
                 if fg is not None:
                     p.fg = fg
                 if bg is not None:
                     p.bg = bg
+            pen_x += 1
 
     def draw_box(
         self,
