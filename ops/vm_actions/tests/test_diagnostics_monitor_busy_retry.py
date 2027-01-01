@@ -82,6 +82,19 @@ class DiagnosticsMonitorBusyRetryContractTest(unittest.TestCase):
         self.assertIn("echo 'alert=1'", self.headroom)
         self.assertIn("echo 'severity=warn'", self.storage)
 
+    def test_storage_monitor_uploads_the_same_bounded_runtime_summary(self):
+        self.assertIn('tee "$RUNNER_TEMP/runtime-health-summary.txt" >> "$GITHUB_OUTPUT"', self.storage)
+        self.assertIn('tee -a "$RUNNER_TEMP/runtime-health-summary.txt" >> "$GITHUB_OUTPUT"', self.storage)
+        self.assertIn('name: vm-runtime-health-summary', self.storage)
+        self.assertIn('path: ${{ runner.temp }}/runtime-health-summary.txt', self.storage)
+        self.assertIn('retention-days: 1', self.storage)
+        self.assertIn('continue-on-error: true', self.storage)
+        self.assertIn('if-no-files-found: error', self.storage)
+        self.assertLess(
+            self.storage.index('name: Upload bounded runtime summary'),
+            self.storage.index('name: Print bounded retro evidence projection'),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

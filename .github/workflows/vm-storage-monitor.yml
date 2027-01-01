@@ -153,19 +153,43 @@ jobs:
             if [[ "$reason" == 'gateway_busy' || "$reason" == 'checkout_source_unavailable' ]]; then
               deploy_race=1
             fi
-            echo 'severity=warn' >> "$GITHUB_OUTPUT"
-            echo 'summary=diagnostics_unavailable=1' >> "$GITHUB_OUTPUT"
-            echo 'worker_context=unavailable=1' >> "$GITHUB_OUTPUT"
-            echo "diagnostics_reason=$reason" >> "$GITHUB_OUTPUT"
-            echo "deploy_race=$deploy_race" >> "$GITHUB_OUTPUT"
+            # Keep the same bounded key/value shape in a small artifact even
+            # when the probe fails. Runtime health issues exist only while
+            # WARN/CRITICAL persists, so consumers need this stable surface to
+            # follow fixed operational metrics without waiting for an alert.
+            {
+              echo 'severity=warn'
+              echo 'summary=diagnostics_unavailable=1'
+              echo 'worker_context=unavailable=1'
+              echo "diagnostics_reason=$reason"
+              echo "deploy_race=$deploy_race"
+            } | tee "$RUNNER_TEMP/runtime-health-summary.txt" >> "$GITHUB_OUTPUT"
             echo "::warning::Production diagnostics probe is unavailable (reason=${reason})."
             exit 0
           fi
-          echo 'deploy_race=0' >> "$GITHUB_OUTPUT"
-          echo 'diagnostics_reason=none' >> "$GITHUB_OUTPUT"
+          {
+            echo 'deploy_race=0'
+            echo 'diagnostics_reason=none'
+          } | tee "$RUNNER_TEMP/runtime-health-summary.txt" >> "$GITHUB_OUTPUT"
           printf '%s\n' "$diagnostics_json" > "$RUNNER_TEMP/runtime-diagnostics.json"
-          python3 ops/vm_actions/summarize_runtime_queue_attribution.py "$RUNNER_TEMP/runtime-diagnostics.json" >> "$GITHUB_OUTPUT"
-          python3 ops/vm_actions/summarize_worker_state.py "$RUNNER_TEMP/runtime-diagnostics.json" >> "$GITHUB_OUTPUT"
+          # The summary scripts emit only fixed counts, booleans and allowlisted
+          # category keys. Mirroring those exact lines into the artifact makes
+          # the 30-minute projection readable while runtime health is OK and no
+          # alert issue is open; it is not a new trust boundary.
+          python3 ops/vm_actions/summarize_runtime_queue_attribution.py "$RUNNER_TEMP/runtime-diagnostics.json" | tee -a "$RUNNER_TEMP/runtime-health-summary.txt" >> "$GITHUB_OUTPUT"
+          python3 ops/vm_actions/summarize_worker_state.py "$RUNNER_TEMP/runtime-diagnostics.json" | tee -a "$RUNNER_TEMP/runtime-health-summary.txt" >> "$GITHUB_OUTPUT"
+
+      - name: Upload bounded runtime summary
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        # This artifact is a convenience projection, not the health monitor
+        # itself; an artifact-service outage must not suppress storage or
+        # runtime alerting later in the job.
+        continue-on-error: true
+        with:
+          name: vm-runtime-health-summary
+          path: ${{ runner.temp }}/runtime-health-summary.txt
+          retention-days: 1
+          if-no-files-found: error
 
       - name: Print bounded retro evidence projection
         run: |
