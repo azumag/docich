@@ -6161,6 +6161,8 @@ def _unhurt_with_cards(mem, battle):
     against シュガー 49 opened the egg with ゼンマイン and ハリケーン unused). A
     successor fight that starts below max HP is not unhurt. The hero keeps the
     egg first: his defeat ends the game.
+    The same holds, hurt or not, in the box a held B opened as the last card's
+    effect ended: no blow falls while it is open (owner 2027-01-01).
     The card gate asks ``_dying_with_egg`` through ``_score_pressure``, which
     asks this again: the inner question gets the answer without the exception
     (RecursionError 2026-12-25, up to 13 observations a run without an input).
@@ -6174,10 +6176,12 @@ def _unhurt_with_cards(mem, battle):
             or battle.get('cards_empty_observed') or not _card_usable_here(battle)):
         return False
     hp, start = battle.get('ally_hp'), battle.get('start_ally_hp')
-    if type(hp) is not int or type(start) is not int or hp < start or battle.get('card_hp_unread'):
+    in_box = battle.get('box_after_card') is True
+    if (type(hp) is not int or type(start) is not int or hp < start and not in_box
+            or battle.get('card_hp_unread')):
         return False
     maximum = general_max_hp(battle.get('ally'))
-    if type(maximum) is int and hp < maximum:
+    if type(maximum) is int and hp < maximum and not in_box:
         return False
     rescue = battle.get('survival') or {}
     if rescue.get('cards_exhausted') or int(rescue.get('cards_checked') or 0) >= 3:

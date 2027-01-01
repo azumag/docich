@@ -8,13 +8,16 @@ measured not to touch the enemy's own egg conditions. The data is ``FIGHTS`` in
 """
 from __future__ import annotations
 
+import re
 from collections import Counter
+from dataclasses import replace
 
 from docich.hanjuku_speedrun import hanjuku_chart as chart, hanjuku_reference as reference
 from docich.hanjuku_speedrun.hanjuku_egg_reference import GENERAL_EGGS
 from docich.hanjuku_speedrun.hanjuku.decision_log import _record
-from docich.hanjuku_speedrun.hanjuku.judgment.battle import _battle_context, _begin_card_flow, _card_selection_copy_entries, _card_use_unclassified, _confirm_card_effect, _confirmed_carried_kit
+from docich.hanjuku_speedrun.hanjuku.judgment.battle import _battle_context, _begin_card_flow, _card_damage_context, _card_selection_copy_entries, _card_use_unclassified, _confirm_card_effect, _confirmed_carried_kit, _egg_drop_evidence, _own_egg_positive, _survival_needed
 from docich.hanjuku_speedrun.hanjuku.os_layer.commands import pad
+from docich.hanjuku_speedrun.hanjuku.os_layer.screen import Battle
 from docich.hanjuku_speedrun.hanjuku.os_layer.world import NAME
 from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
 from docich.hanjuku_speedrun.hanjuku.strategy.kit import _is_boss_order
@@ -181,6 +184,74 @@ def chain_goes_on(mem, cur):
     return bool(row and _next_card(mem, cur, row))
 
 
+def cards_go_on(mem, cur):
+    """A card's effect is playing in an ordinary fight and its command box is due again.
+
+    A alone hurried the effect past the end of the pause, and the armies met
+    before the next look: ゼウス (19 of 85) and ブレッツェル (14 of 71) fell with
+    their egg unused (g2025 2026-12-31 23:12:33 and 2027-01-01 11:26:55). Owner
+    2027-01-01: hold B, play the cards one after another, and use the egg when
+    they are gone and the enemy still stands.
+    """
+    flow = cur.get('card_flow') if isinstance(cur, dict) else None
+    if (not rta_chart.enabled() or not isinstance(flow, dict) or flow.get('stage') != 'announce'
+            or flow.get('selection_planned') is not True or flow.get('announce_retried')
+            or str(flow.get('tactic_id')).startswith('rta:')    # the chart proves its own card in the list
+            or cur.get('side') == 'defense' or cur.get('event_duel')
+            or cur.get('egg_battle') or mem.get('egg_battle') or cur.get('card_summon_observed')
+            or any(type(cur.get(key)) is not int or cur[key] <= 0 for key in ('ally_hp', 'enemy_hp'))
+            or entry(mem, cur) is not None):
+        return False
+    from docich.hanjuku_speedrun.hanjuku.flows import battle as battle_flow
+    least = reference.card_damage_estimate(flow.get('card'), **_card_damage_context(mem, cur)).get('damage_lower_bound')
+    if type(least) is int and least >= cur['enemy_hp']:
+        return False                    # it ends the fight: no box will open
+    return bool(battle_flow._carried_cards_left(mem, cur)
+                or (not cur.get('egg_selected') and _own_egg_positive(mem, cur) and _survival_needed(cur)))
+
+
+def card_effect_input(mem, cur):
+    """The input while an ordinary card's effect plays, or None for the plain hurry."""
+    if not cards_go_on(mem, cur):
+        return None
+    if (cur.get('enemy_egg_drop_confirmed') is not True
+            and (_egg_drop_evidence(cur, cur['card_flow']['card']) or {}).get('drops')):
+        return None                     # the egg-drop page comes first and waits for A
+    return effect_hold()
+
+
+def effect_frame_input(screen, mem, phase):
+    """The same hold over an effect frame without the card's name, or its egg-drop page.
+
+    The page is closed with A, and B is down as the fight returns.
+    """
+    cur = mem.get('battle')
+    if screen.kind == 'unknown' and phase == 'event':       # a fade to the map is 'transition'
+        return card_effect_input(mem, cur)
+    if (screen.kind != 'text' or 'タマゴをおとしてしまったようだ' not in re.sub(r'\s', '', screen.text or '')
+            or not cards_go_on(mem, cur)):
+        return None
+    return [pad('a'), {'type': 'wait', 'ms': WAIT_MS},
+            {**pad('b', EFFECT_HOLD_FRAMES), 'until': 'command'}]
+
+
+def adopt_box_after_card(screen, mem, cur):
+    """Judge the next step on the last panel, in the box the held B opened."""
+    from docich.hanjuku_speedrun.hanjuku.flows import battle as battle_flow
+    _confirm_card_effect(mem, cur, cur['card_flow'],
+                         observed={'evidence': 'command_box_after_effect'},
+                         expected='切り札の演出の後にコマンド欄が開くこと',
+                         reason='切り札の演出が終わり、押し続けたBでぶつかる前にコマンド欄が開いたため、使用を確定して次の札へ進む')
+    cur['box_after_card'] = True
+    panel = Battle(cur['enemy'], cur['enemy_hp'], cur['ally'], cur['ally_hp'],
+                   enemy_egg=cur.get('enemy_panel_egg_seen'), ally_egg=cur.get('ally_panel_egg_seen'))
+    drop = cur.get('last_ally_hp_drop')
+    battle_flow.battle_step(replace(screen, kind='battle', battle=panel), mem)
+    cur.pop('command_open_pending', None)       # the box is open already
+    if drop is not None:
+        cur['last_ally_hp_drop'] = drop         # the same panel again is not a blow of 0
+
+
 def effect_hold():
     """A and B stay down together until the command box is open.
 
@@ -195,7 +266,7 @@ def effect_hold():
 
 def covered_panel(mem, cur):
     """B for a fight whose HP panel is covered right after the effect, or None."""
-    if (not chain_goes_on(mem, cur) or cur['card_flow'].get('announce_ticks', 0) < 1
+    if (not (chain_goes_on(mem, cur) or cards_go_on(mem, cur)) or cur['card_flow'].get('announce_ticks', 0) < 1
             or cur['card_flow'].get('covered_looks', 0) >= COVERED_LOOKS):
         return None
     cur['card_flow']['covered_looks'] = cur['card_flow'].get('covered_looks', 0) + 1
