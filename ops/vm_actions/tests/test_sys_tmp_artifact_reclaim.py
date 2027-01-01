@@ -3,6 +3,7 @@ import importlib.util
 import json
 import os
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -148,6 +149,9 @@ class SysTmpArtifactReclaimTests(unittest.TestCase):
         loose = self.write_file('vmops-49613626485.log')
         evidence = self.write_file('decisions-6306r-previous.json')
         eval_file = self.write_file('tsuitate-exp/result.json')
+        eval_dir = eval_file.parent
+        old_eval_dir_time = time.time() - 4 * 86400
+        os.utime(eval_dir, (old_eval_dir_time, old_eval_dir_time))
 
         summary = self.run_helper([loose, evidence, eval_file], apply=True)
 
@@ -161,6 +165,7 @@ class SysTmpArtifactReclaimTests(unittest.TestCase):
         self.assertEqual(summary['compress']['input_bytes'], 210000)
         self.assertGreater(summary['compress']['output_bytes'], 0)
         self.assertLess(summary['compress']['output_bytes'], 210000)
+        self.assertLessEqual(abs(eval_dir.stat().st_mtime - old_eval_dir_time), 1)
 
     def test_invalid_scan_output_is_fail_closed_without_touching_valid_entries(self):
         invalid = self.sys_tmp / 'other-worktree'
