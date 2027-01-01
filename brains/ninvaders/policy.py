@@ -78,12 +78,19 @@ def _formation_direction(aliens, state, level, score):
     current = sorted(x for x, _ in aliens)
     previous = state.get("alien_cols")
     direction = state.get("alien_direction", 1)
-    score_value = score if type(score) is int else None
+    score_value = (
+        score if isinstance(score, int) and not isinstance(score, bool) else None
+    )
     previous_score = state.get("score")
+    previous_score_value = (
+        previous_score
+        if isinstance(previous_score, int) and not isinstance(previous_score, bool)
+        else None
+    )
     score_reset = (
         score_value is not None
-        and type(previous_score) is int
-        and score_value < previous_score
+        and previous_score_value is not None
+        and score_value < previous_score_value
     )
     if (not current or not previous or state.get("level") != level
             or score_reset):
