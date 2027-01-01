@@ -149,11 +149,13 @@ def decide(text: str, weights: dict) -> list[str]:
             open_cols = cols - parsed["bunker_cols"]
             pool = open_cols or cols
             target = min(pool, key=lambda c: (abs(c - px), c))
-            # The one-column deadzone is only safe when the player's own firing
-            # column is open.  If bunker residue blocks that column, a shot from
-            # the current x can never reach the adjacent open lane, so even a
-            # one-step correction is worth the turn.
-            blocked_fire_lane = px in parsed["bunker_cols"]
+            # The one-column deadzone is only unsafe when the player's own firing
+            # column is blocked but the target lane is open: a shot from the
+            # current x can never reach that adjacent lane, so even a one-step
+            # correction is worth the turn.  When every lane is blocked the
+            # fallback target is blocked too; moving one column does not open
+            # the shot and can oscillate across a single-column gap.
+            blocked_fire_lane = px in parsed["bunker_cols"] and target in open_cols
             if target < px and (target < px - 1 or blocked_fire_lane):
                 move = "Left"
             elif target > px and (target > px + 1 or blocked_fire_lane):
