@@ -33,6 +33,7 @@ class TestNsnakeAgentConfig(unittest.TestCase):
         self.assertTrue(self.game.agent.enabled)
         self.assertEqual(self.game.agent.brain, "command")
         self.assertEqual(self.game.agent.command, ["python3", "brains/nsnake/brain.py"])
+        self.assertEqual(self.game.agent.interval_ms, 250)
 
     def test_brain_builds_and_answers_direction_from_pane_text(self):
         from docich.adapters.base import Observation

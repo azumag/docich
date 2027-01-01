@@ -29,7 +29,10 @@ font_size = 18
 enabled = true
 brain = "command"
 command = ["python3", "brains/nsnake/brain.py"]
-interval_ms = 500
+# nSnake speed 3 advances one cell every 500ms.  Polling only once per cell
+# leaves the key phase free to drift, so a turn can be applied one cell late;
+# polling twice per cell bounds that lag while the stdlib brain stays cheap.
+interval_ms = 250
 
 # テキストベースゲームコーナーでは wrapper が無人完走できるため、per-move agent なし
 # でも選択可能。brain を付けても self_play のまま (どちらでも完走する)。
