@@ -119,10 +119,18 @@ async function load(){
   const data=await response.json();
   if(data.ok!==true||!Array.isArray(data.by_count)||!Array.isArray(data.popular_cards))throw new Error('invalid');
   payload=data;showUnavailable(false);render(payload,page);
- }catch(_){showUnavailable(true);document.getElementById('state').textContent='ランキングを再確認中';}
+  return true;
+ }catch(_){showUnavailable(true);document.getElementById('state').textContent='ランキングを再確認中';return false;}
 }
 function schedule(){if(timer)clearInterval(timer);timer=setInterval(()=>{page=(page+1)%PAGES.length;if(payload)render(payload,page);},__PAGE_SECONDS__*1000);}
-load().then(schedule);
+async function boot(){
+ // Ranking data is fixed for the corner, so one successful load is enough.
+ // A transient loopback failure at startup must not condemn the whole slot to
+ // the unavailable screen; retry without overlapping requests until verified.
+ if(await load()){schedule();return;}
+ setTimeout(boot,2000);
+}
+boot();
 </script></html>'''.replace("__PAGE_SECONDS__", str(PAGE_SECONDS))
 
 
