@@ -38,7 +38,10 @@ def test_does_not_fire_while_own_missile_is_flying():
 
 
 def test_own_missile_above_the_cannon_is_never_dodged():
-    keys = P.decide(obs(missiles=[[40, 20]], aliens=[[40, 8]]), {})
+    # No aliens here: the led aim may legitimately reposition the cannon while
+    # its own missile is in flight, so that independent behaviour must not
+    # hide whether ``!`` itself is mistaken for an incoming bomb.
+    keys = P.decide(obs(missiles=[[40, 20]], aliens=[]), {})
     assert "Left" not in keys and "Right" not in keys
 
 
@@ -53,8 +56,10 @@ def test_dodge_goes_the_way_that_leaves_the_bomb_column():
 
 
 def test_far_or_distant_bombs_are_ignored():
-    assert P.decide(obs(bombs=[[70, 17]], aliens=[[40, 8]]), {}) == ["Space"]
-    assert P.decide(obs(bombs=[[40, 2]], aliens=[[40, 8]]), {}) == ["Space"]  # ~24 ticks away
+    # Keep targeting out of this dodge-threshold assertion: an alien's led
+    # future position may require movement even when no bomb does.
+    assert P.decide(obs(bombs=[[70, 17]], aliens=[]), {}) == ["Space"]
+    assert P.decide(obs(bombs=[[40, 2]], aliens=[]), {}) == ["Space"]  # ~24 ticks away
 
 
 def test_no_fire_from_directly_under_a_barrier():
@@ -65,6 +70,28 @@ def test_no_fire_from_directly_under_a_barrier():
 def test_aims_toward_the_target_alien():
     keys = P.decide(obs(player=[10, 22], aliens=[[50, 8]]), {})
     assert "Right" in keys and "Left" not in keys
+
+
+def test_full_formation_is_led_by_missile_flight_time():
+    # Level 1 starts with 55 aliens.  Upstream moves that formation one column
+    # every 7 timer ticks (0.14s), while a missile needs 0.56s to climb 14
+    # rows: the aim point is therefore four columns ahead.
+    assert P._lead_x(20, 8, 22, 1, 55, 1) == 24
+    assert P._lead_x(20, 8, 22, -1, 55, 1) == 16
+
+
+def test_direction_tracking_uses_translation_inside_one_match():
+    state = {}
+    P._formation_direction([[10, 2], [13, 2], [16, 2]], state, 1, 0)
+    assert P._formation_direction([[11, 2], [14, 2], [17, 2]], state, 1, 0) == 1
+    assert P._formation_direction([[10, 2], [13, 2], [16, 2]], state, 1, 10) == -1
+
+
+def test_led_target_can_already_be_aligned_when_current_alien_is_not():
+    # Duplicated positions are unrealistic individually but keep the count at
+    # the level-1 formation size, which determines the upstream movement period.
+    keys = P.decide(obs(player=[40, 22], aliens=[[35, 8]] * 55), {})
+    assert keys == ["Space"]
 
 
 def test_exploding_cannon_sends_nothing():

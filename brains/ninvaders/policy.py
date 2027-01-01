@@ -62,11 +62,75 @@ def _dodge(px, py, bombs):
     return ("Right" if nx > px else "Left"), True
 
 
-def _aim(aliens, px):
+def _formation_direction(aliens, state, level, score):
+    """Track the horizontal direction of the invader formation for one match.
+
+    The trusted parser sees individual alien centres.  A small translation of
+    the whole set is therefore enough to infer direction without knowing the
+    upstream phase counter.  Killed aliens only reduce overlap; a level/score
+    reset discards the stale formation entirely.
+    """
+    current = sorted(x for x, _ in aliens)
+    previous = state.get("alien_cols")
+    direction = state.get("alien_direction", 1)
+    if (not current or not previous or state.get("level") != level
+            or not isinstance(score, int) or score < state.get("score", 0)):
+        direction = 1
+    else:
+        best_shift = 0
+        best_overlap = -1
+        current_set = set(current)
+        for shift in range(-4, 5):
+            overlap = sum(1 for x in previous if x + shift in current_set)
+            if overlap > best_overlap or (
+                overlap == best_overlap and abs(shift) < abs(best_shift)
+            ):
+                best_shift = shift
+                best_overlap = overlap
+        if best_shift > 0:
+            direction = 1
+        elif best_shift < 0:
+            direction = -1
+    state["alien_cols"] = current
+    state["alien_direction"] = direction
+    state["level"] = level
+    state["score"] = score if isinstance(score, int) else 0
+    return direction
+
+
+def _lead_x(x, y, py, direction, alien_count, level):
+    """Column where this alien should be when a newly fired missile arrives.
+
+    Upstream runs at 50 timer ticks/s.  The player missile advances one row
+    every two ticks (25 rows/s), while the formation moves one column every
+    ``weite + 1`` ticks with the same integer ``weite`` recurrence as the real
+    game.  Edge reversal is intentionally approximated by clamping: away from
+    the edges this removes the systematic multi-column lag; near an edge the
+    shot is still aimed at the outer lane rather than beyond the screen.
+    """
+    level = level if isinstance(level, int) and level > 0 else 1
+    shipnum = max(1, alien_count)
+    weite = int((shipnum + 10 - level * 5 + 5) / 10)
+    if weite < 0:
+        weite = 0
+    flight_seconds = max(0.0, (py - y) / 25.0)
+    period_seconds = (weite + 1) / 50.0
+    future = x + direction * flight_seconds / period_seconds
+    return max(0, min(77, int(round(future))))
+
+
+def _aim(aliens, px, py, state, level, score):
     if not aliens:
         return None
-    # lower aliens are the ones that end the game; near columns are cheaper to reach
-    tx, _ = min(aliens, key=lambda a: abs(a[0] - px) - 0.75 * a[1])
+    direction = _formation_direction(aliens, state, level, score)
+    led = [
+        (_lead_x(x, y, py, direction, len(aliens), level), y)
+        for x, y in aliens
+    ]
+    # Lower aliens are the ones that end the game; near columns are cheaper to
+    # reach.  Compare the cannon against the led firing column, not the alien's
+    # already stale current column.
+    tx, _ = min(led, key=lambda a: abs(a[0] - px) - 0.75 * a[1])
     if abs(tx - px) <= 1:
         return None
     return "Right" if tx > px else "Left"
@@ -84,7 +148,9 @@ def decide(obs, state):
     state["ticks"] = state.get("ticks", 0) + 1
     move, dodging = _dodge(px, py, obs["bombs"])
     if not dodging:
-        move = _aim(obs["aliens"], px)
+        move = _aim(
+            obs["aliens"], px, py, state, obs.get("level"), obs.get("score")
+        )
     keys = []
     if move:
         keys.append(move)
