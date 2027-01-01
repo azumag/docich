@@ -1799,6 +1799,19 @@ def menu_open_grace_active(mem):
             and int(mem.get('expect_menu_reads') or 0) < map_flow.MENU_OPEN_GRACE_READS)
 
 
+def month_stage_page(screen):
+    """True on a dialogue page of the 月イチ stage.
+
+    Its header is dated but has no chapter number. The castle menu and its
+    panels draw no header, and the field's own panels always draw the chapter.
+    """
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    header = screen.header or {}
+    return (rta_chart.enabled() and screen.kind == 'text' and screen.hand is None
+            and screen.battle is None and bool(screen.text)
+            and header.get('month') is not None and header.get('chapter') is None)
+
+
 STATUS_PANEL_LABELS = ('ステータス', 'てきぜんいん', 'ぜんいん', 'しょうぐん')
 STATUS_PANEL_HOLD_LIMIT = 3
 
@@ -2750,7 +2763,10 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
     # A battle message over the field ends the wait for a castle menu as well:
     # its scene used to be counted as the menu's opening frames and got no
     # input (g1874 2026-12-26 13:36:06-13:36:13).
-    if kind in {'castle_menu','general_list'} or kind in map_flow.BATTLE_INTERRUPT_KINDS:
+    # The month's stage ends it too: the clock turned on the same A, and its
+    # dialogue waited out the whole grace (g2025 2027-01-01 09:32:01, 09:49:25).
+    if (kind in {'castle_menu','general_list'} or kind in map_flow.BATTLE_INTERRUPT_KINDS
+            or (mem.get('expect_menu') and month_stage_page(screen))):
         mem.pop('expect_menu',None)
         mem.pop('expect_menu_reads',None)
         mem.pop('expect_menu_count_tick',None)
