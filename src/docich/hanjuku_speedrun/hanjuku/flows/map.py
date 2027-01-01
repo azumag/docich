@@ -5021,6 +5021,42 @@ def settle_withdrawn_launches_from_roster(mem, castle, generals):
                         else '取り下げた出撃の将軍が出撃元の一覧にいないため、出発済みとして行先の到着確認へ回す'))
 
 
+def settle_unseen_departures_from_roster(mem, castle, generals):
+    """Close an interrupted departure whose general has left the whole list.
+
+    The destination was never confirmed by us, so he is out there but not on the
+    way to the planned castle. g2025 ch12 2027-01-01: シフォン and ロックフォール were
+    missing from アルマムーン's whole list at 14:58:03 and from their targets' at
+    15:02, while the record kept "maybe launched": the hero waited for シフォン as
+    his escort, and both targets counted as being reinforced. The order closes so
+    the plan sends somebody else. The march stays on the road with his cards: an
+    entry or a fight still finds it, and its deadline asks where he stands.
+    A boss march keeps its own launch and deadline rules.
+    """
+    from docich.hanjuku_speedrun.hanjuku.strategy.orders import _mark_order_failed
+    now = int(mem.get('tick') or 0)
+    status = _plan_region(mem).get('orders') or {}
+    for step, sortie in list(_sorties(mem).items()):
+        if (not isinstance(sortie, dict) or sortie.get('status') != 'launched_unconfirmed'
+                or status.get(step) != 'launched_unconfirmed'
+                or sortie.get('departure_input_sent') is not False or sortie.get('target') is not None
+                or sortie.get('source') != castle or not sortie.get('general')
+                or chart.is_boss_castle(sortie.get('planned_target'))
+                or type(sortie.get('tick')) is not int or sortie['tick'] >= now
+                or sortie['general'] in generals):
+            continue
+        general = sortie['general']
+        transition_sortie_status(sortie, SortieStatus.EN_ROUTE, reason='source_roster_absent', strict=True)
+        sortie.update(launch_confirmed=True, destination_unseen=True)
+        _mark_order_failed(mem, step)
+        if (_flow(mem).get('sortie_attempt') or {}).get('step') == step:
+            _flow(mem).pop('sortie_attempt', None)
+        _record(mem, 'unseen_departure_settled', chart_step=step, general=general,
+                observed_metric={'castle': castle, 'planned_target': sortie.get('planned_target'),
+                                 'roster': list(generals)[:12]},
+                reason='出撃元の全員の一覧にいないため出発済みだが、行先を決めた画面を見ていないので、計画の目標への増援や護衛には数えず、代わりの出撃を計画する')
+
+
 def _rollback_unverified_launch(mem, step, probe, markers, reason=None):
     """A committed departure produced no unit marker: return it to pending.
 

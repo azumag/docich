@@ -1051,14 +1051,15 @@ def _remember_general_for_summon(mem, cur, name, hp):
     from docich.hanjuku_speedrun.hanjuku.os_layer.roster import run_identity
     identity = run_identity(mem.get('_run_identity'))
     full = mem.get('hero_max_hp') if name == NAME else general_max_hp(name)
-    if (identity is None or name != cur.get('ally') or not cur.get('enemy')
+    if (identity is None or name != cur.get('ally')
+            or not (cur.get('enemy') or cur.get('enemy_panel_pending'))   # opened from the summon menu
             or type(hp) is not int or type(full) is not int or not 0 < hp <= full):
         cur.pop('summon_general_reading', None)
         return
     from docich.hanjuku_speedrun.hanjuku.os_layer.roster import observed_member
     observed_member(mem, [name])
     cur['summon_general_reading'] = {
-        'identity': dict(identity), 'ally': name, 'enemy': cur['enemy'],
+        'identity': dict(identity), 'ally': name, 'enemy': cur.get('enemy'),
         'hp': hp, 'max_hp': full}
 
 
@@ -2190,6 +2191,8 @@ def _adopted_enemy_panel(mem, cur, b):
     if mem.get('battle') is not cur:
         return False         # the chapter advanced and took the old record with it
     cur.pop('enemy_panel_pending', None)
+    for key in ('okunote_attempt', 'okunote_flow', 'okunote_summon_preempt', 'summon_general_reading'):
+        cur.pop(key, None)       # bound to the unnamed fight, which ended with the monster
     cur['enemy'], cur['start_enemy_hp'], cur['enemy_hp'] = b.enemy, seen[1], b.enemy_hp
     # What the opening decides by the enemy's name was skipped while it was unread.
     if b.ally_hp > 0:

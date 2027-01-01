@@ -471,6 +471,7 @@ KEY_OWNERSHIP = {
     'general_jump_skip': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 同上スキップ
     'general_jump_budget': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 将軍横断ジャンプ総予算
     # 月替わりで行の作り直しをしても消さない、step別の最終開始tick (開始順の公平化)
+    'picker_fade_hold': {'region': FLOW, 'lifetime': 'procedure', 'migrated': False},  # 出撃先の画面が戻る途中の待ち
     'boss_door_tries': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},
     'general_jump_last_starts': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},
     'general_jump_last': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 同上直近の失敗分類とtick

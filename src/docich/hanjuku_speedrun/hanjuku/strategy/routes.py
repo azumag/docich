@@ -501,7 +501,10 @@ def hero_hub_sequence(mem, owned=None, *, candidates=()):
         sorties = _matching_sequence_sorties(mem, home, hub, general)
         latest = sorties[-1] if sorties else {}
         latest_status = latest.get('status') if isinstance(latest, dict) else None
-        negative_sortie = latest_status in negative
+        # He left, but for a spot nobody saw him sent to: no escort until the
+        # hub's own list shows him (g2025 ch12 2027-01-01 シフォン).
+        unseen = latest.get('destination_unseen') is True and general not in hub_roster
+        negative_sortie = latest_status in negative or unseen
         positive = (general in hub_roster or order_positive
                     or latest_status in positive_sortie)
         unconfirmed = (order_unconfirmed or latest_status == 'launched_unconfirmed')
@@ -1040,7 +1043,7 @@ def _moves_into(mem, castle):
     """
     now = int(mem.get('tick') or 0)
     for step, sortie in _sorties(mem).items():
-        if not isinstance(sortie, dict):
+        if not isinstance(sortie, dict) or sortie.get('destination_unseen') is True:
             continue
         order = (_world(mem).get('launched_orders') or {}).get(step) or {}
         purpose = order.get('purpose') or sortie.get('purpose')

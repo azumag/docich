@@ -158,22 +158,25 @@ def test_the_hold_never_applies_to_a_readable_world_map(kind_frame):
 
 
 # #2971: g1075 13:12:29-13:13:08, an arrival battle opened mid-jump and holds
-# 2-4 landed on its draws. Only a run that starts at the map or the view holds.
+# 2-4 landed on its draws. Only a run that starts at the map or the view holds
+# the jump's own budget. v2572: the view itself fading back in after the
+# interruption is dark, and an A there confirmed a spot nobody chose (g2025
+# 2027-01-01 15:02:09), so ``picker_fade_hold`` withholds it instead.
 @pytest.mark.parametrize('previous', ['attack_started', 'battle', 'battle_menu', 'text'])
-def test_an_unreadable_frame_after_an_interrupting_screen_keeps_its_default(previous):
+def test_an_unreadable_frame_after_an_interrupting_screen_spends_no_jump_hold(previous):
     state = jump_state()
     state['screen_kind'] = previous
     actions, state = decide(read_png(FADE), state)
-    assert actions == [pad('a')]
+    assert actions == [] and 'picker_fade_hold' in decisions(state)
     assert 'y_jump_unknown_hold' not in decisions(state)
     assert 'unknown_holds' not in state['policy']['y_jump']
 
 
-def test_an_unreadable_run_that_began_after_a_battle_is_not_held():
+def test_an_unreadable_run_that_began_after_a_battle_spends_no_jump_hold():
     state = jump_state()
     state['screen_kind'] = 'unknown'          # previous unknown was not held
     actions, state = decide(read_png(FADE), state)
-    assert actions == [pad('a')]
+    assert actions == [] and 'picker_fade_hold' in decisions(state)
     assert 'y_jump_unknown_hold' not in decisions(state)
 
 
@@ -184,7 +187,7 @@ def test_a_battle_between_two_view_runs_does_not_carry_the_episode():
     state['screen_kind'] = 'battle'
     state['policy']['tick'] += 1               # one battle observation in between
     actions, state = decide(frame, state)
-    assert actions == [pad('a')]
+    assert actions == [] and 'picker_fade_hold' in decisions(state)
     assert 'y_jump_unknown_hold' not in decisions(state)
     assert state['policy']['y_jump']['unknown_holds'] == 1
 

@@ -14196,6 +14196,8 @@ def _project_corner_state(data):
             "hanjuku-chart-v2569-speedrun-boss-red-attack-line",
             "hanjuku-chart-v2570-speedrun-summon-enemy-named",
             "hanjuku-chart-v2571-speedrun-arena-struck-red",
+            "hanjuku-chart-v2572-speedrun-returning-picker",
+            "hanjuku-chart-v2573-speedrun-grey-card-row",
             "hanjuku-chart-v2476-speedrun-align-keeps-visual-proof",
             "hanjuku-chart-v2477-speedrun-critical-tier-unify",
             "hanjuku-chart-v2478-speedrun-egg-empty-visibility",

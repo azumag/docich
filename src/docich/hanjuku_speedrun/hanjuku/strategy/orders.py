@@ -2312,8 +2312,9 @@ def _relaunch_overdue_march(mem):
             withdrawn_owned_target = bool(
                 isinstance(target, str) and target in _owned(mem)
                 and purpose in ('attack', 'retake'))
+            unseen = sortie.get('destination_unseen') is True     # its order closed with the roster
             if ((status.get(step) == 'failed' and sortie.get('settled_target_owned'))
-                    or withdrawn_owned_target):
+                    or withdrawn_owned_target or unseen):
                 # The order was already withdrawn (its target became ours) but
                 # the march record stayed to track the general still out there
                 # (test_boss_phase_idle). Ageing out is expected, not a pending
@@ -2323,7 +2324,8 @@ def _relaunch_overdue_march(mem):
                 # version before the marker existed).
                 _record(mem, 'sortie_march_withdrawn_settled', chart_step=step,
                         observed_metric=observed,
-                        reason='目標が自軍になって取り下げた行軍記録が期限を過ぎたため、所在の再確認に回して片付ける')
+                        reason=('行き先を見ていない行軍が期限を過ぎたため、所在の再確認に回して片付ける' if unseen else
+                                '目標が自軍になって取り下げた行軍記録が期限を過ぎたため、所在の再確認に回して片付ける'))
             else:
                 _record(mem, 'sortie_march_overdue_settled', chart_step=step,
                         observed_metric=observed,
@@ -4178,6 +4180,8 @@ def _distance(chapter, a, b) -> int:
 def _sortie_reserved_target(mem, step, sortie):
     if sortie.get('target'):
         return sortie['target']
+    if sortie.get('destination_unseen') is True:
+        return None     # he left, but nobody saw him sent there
     order = ((_world(mem).get('launched_orders') or {}).get(step) or {})
     if sortie.get('status') == 'launched_unconfirmed':
         # Reserve the intended destination without claiming observed arrival.

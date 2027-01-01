@@ -1533,7 +1533,8 @@ def _inbound_defenders(mem, castle, heading=()):
     names = names if isinstance(names, list) else ()
     marching = arrived = 0
     for step, sortie in (world.get('sorties') or {}).items():
-        if not isinstance(sortie, dict) or type(sortie.get('tick')) is not int:
+        if (not isinstance(sortie, dict) or type(sortie.get('tick')) is not int
+                or sortie.get('destination_unseen') is True):
             continue
         order = (world.get('launched_orders') or {}).get(step) or {}
         target = sortie.get('target') or sortie.get('planned_target') or order.get('target')
@@ -4052,6 +4053,7 @@ def interim_candidates(mem, allow_sole=False) -> dict:
             heads = [s.get('target') or s.get('planned_target')
                      for s in (_world(mem).get('sorties') or {}).values()
                      if isinstance(s, dict) and s.get('purpose') == 'retake'
+                     and s.get('destination_unseen') is not True
                      and s.get('status') in ('en_route', 'launched_unconfirmed')
                      and type(s.get('tick')) is int
                      and 0 <= int(mem.get('tick') or 0) - s['tick'] < SORTIE_BUSY_TICKS]
