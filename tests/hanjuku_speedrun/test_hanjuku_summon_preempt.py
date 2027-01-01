@@ -5,13 +5,18 @@ An observed enemy summon with our egg spent and no usable cards opens the
 command menu boundedly and selects おくのて. Synthetic state, not evidence of
 live inputs.
 """
+from pathlib import Path
+
 import pytest
 
 from docich.hanjuku_speedrun import hanjuku_policy as p
 from docich.hanjuku_speedrun.hanjuku.flows import okunote
 from docich.hanjuku_speedrun.hanjuku_egg_reference import general_max_hp
 from docich.hanjuku_speedrun.hanjuku_font import TextLine
-from docich.hanjuku_speedrun.hanjuku_screen import Battle, Screen
+from docich.hanjuku_speedrun.hanjuku_pixels import read_png
+from docich.hanjuku_speedrun.hanjuku_screen import Battle, Screen, parse
+
+FIXTURES = Path(__file__).resolve().parents[1] / 'fixtures' / 'hanjuku'
 
 
 def memory(*, chapter=1, enemy='リーキ', enemy_hp=30, ally='トレビス', ally_hp=66,
@@ -383,6 +388,27 @@ def test_an_unread_okunote_box_is_reread_before_the_attack():
                                ys=(176, 208), cursor=208)
     assert p.egg_battle_step(readable, mem) == [p.pad('a')]
     assert mem['battle']['okunote_summon_preempt']['selected']
+
+
+def test_a_lost_down_is_resent_instead_of_giving_up_the_okunote():
+    """g2025 ch11 2027-01-01 12:28:31 グレナデン (タタール defense): four downs
+    left the hand on the grey きりふだ row, and the route waited three looks and
+    gave up although おくのて was two rows below."""
+    screen = parse(read_png(FIXTURES / 'g2025-okunote-scroll-short-box.png').resized())
+    assert [word for _, _, word in p._options(screen)] == ['もうこうげき']
+    mem = egg_fight_memory(ally='グレナデン', enemy='クミン', ally_hp=81)
+    battle = mem['battle']
+    battle['summon_enemy_hp'] = 524
+    battle['okunote_summon_preempt'] = {'opens': 1, 'downs': p.DEFENDER_SUMMON_SCROLL_LIMIT}
+    # One look may still be a redraw; the settled box gets the press back.
+    assert p.egg_battle_step(screen, mem) == [{'type': 'wait', 'ms': 50}]
+    assert p.egg_battle_step(screen, mem) == [p.pad('down')]
+    # A box that never moves stays bounded and returns to the attack.
+    for _ in range(20):
+        p.egg_battle_step(screen, mem)
+    assert sum(r['decision'] == 'battle_okunote_summon_lost_down'
+               for r in mem['_records']) == 4
+    assert battle['okunote_summon_preempt']['exhausted']
 
 
 def test_a_zombie_summon_does_not_rearm_the_okunote():

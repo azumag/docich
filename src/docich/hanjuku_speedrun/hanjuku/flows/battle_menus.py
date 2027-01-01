@@ -5466,6 +5466,10 @@ SUMMON_SCROLL_LIVE_REARM_TICKS = 8
 SUMMON_SCROLL_LIVE_REARM_LIMIT = 12
 # An unread cursor / a one-row redraw is not proof that おくのて is absent.
 SUMMON_SCROLL_UNREAD_WAITS = 3
+# The box has six rows (こうげき / もうこうげき / たまごをつかう / きりふだ /
+# たいきゃく / おくのて). The game can drop one press of a batched pair; each
+# dropped press is re-sent at most this often within one scroll.
+SUMMON_SCROLL_LOST_DOWNS = 4
 
 
 def _live_defense_summon(battle):
@@ -5514,7 +5518,7 @@ def _summon_scroll_rearm(mem, battle, guard):
     now = int(mem.get('tick') or 0)
     if type(since) is not int or now - since < gap:
         return False
-    guard.update(exhausted=False, downs=0, stage='scroll_rearm', unread_waits=0,
+    guard.update(exhausted=False, downs=0, stage='scroll_rearm', unread_waits=0, lost_downs=0,
                  rearms=rearms + 1, exhausted_tick=0, exhausted_reason=None)
     _record(mem, 'battle_okunote_summon_rearm', **_battle_labels(battle),
             observed_metric={'rearms': rearms + 1, 'limit': limit,
@@ -5627,6 +5631,19 @@ def _defender_summon_egg_menu(screen, mem, battle):
     # route off and attacked with the summon still alive. Re-read first, then
     # give the turn back only from a readable box.
     waits = int(guard.get('unread_waits') or 0)
+    lost = int(guard.get('lost_downs') or 0)
+    if (waits and labels == ['もうこうげき'] and lost < SUMMON_SCROLL_LOST_DOWNS):
+        # g2025 ch11 2027-01-01 12:28:31: four downs left the hand on the grey
+        # きりふだ row. もうこうげき on top without こうげき proves the box moved
+        # only one row, so おくのて is still two rows below: a press was lost,
+        # and waiting on a settled box can never show the row.
+        guard['lost_downs'] = lost + 1
+        guard['unread_waits'] = 0
+        _record(mem, 'battle_okunote_summon_lost_down', **_battle_labels(battle),
+                observed_metric={'visible': labels, 'down_attempts': downs,
+                                 'resent': lost + 1, 'limit': SUMMON_SCROLL_LOST_DOWNS},
+                reason='欄が1行しか送れておらず下の行が残っているため、抜けた下入力を1回だけ送り直す')
+        return [pad('down')]
     if ((screen.menu_cursor is None or len(labels) < 2)
             and waits < SUMMON_SCROLL_UNREAD_WAITS):
         guard['unread_waits'] = waits + 1
