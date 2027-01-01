@@ -173,6 +173,16 @@ def test_overlong_generated_output_cannot_launder_a_url_by_truncation():
     assert result.status == "invalid_output"
 
 
+def test_overlong_generated_output_cannot_launder_a_control_character_by_truncation():
+    payload = json.loads(generated_output())
+    payload["thirtySecondSummary"] = "あ" * 700 + "\x00"
+    result = generate_record(
+        metadata(), bundle(), agents=AGENT, env=enabled_env(),
+        generator=lambda *a, **k: DispatchResult(0, json.dumps(payload, ensure_ascii=False), AGENT),
+    )
+    assert result.status == "invalid_output"
+
+
 def test_application_target_count_limit_remains_strict():
     payload = json.loads(generated_output())
     payload["applicationTargets"] = [f"target{index}" for index in range(7)]

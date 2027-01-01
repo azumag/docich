@@ -248,7 +248,7 @@ def _length_repaired_generated_text(value: object, *, maximum: int) -> str:
     if not isinstance(value, str):
         raise ValueError("invalid_output")
     text = " ".join(value.split())
-    if contains_http_url(text):
+    if contains_http_url(text) or any(ord(ch) < 32 or ord(ch) == 127 for ch in text):
         raise ValueError("invalid_output")
     if len(text) > maximum:
         window = text[:maximum]
