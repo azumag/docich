@@ -120,6 +120,45 @@ def test_twenty48_heuristic_accepts_any_corner_orientation():
     assert twenty48.heuristic(rotated) == pytest.approx(twenty48.heuristic(ordered))
 
 
+def test_twenty48_bitboard_moves_match_the_rendered_board_reference():
+    rng = random.Random(2048)
+    tiles = (0, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024)
+    for _ in range(100):
+        board = [[rng.choice(tiles) for _col in range(4)] for _row in range(4)]
+        encoded = twenty48._encode_board(board)
+        assert encoded.bit_length() <= 64
+        for direction in twenty48.DIRECTIONS:
+            reference, reference_gained, reference_changed = twenty48.move(board, direction)
+            moved, gained, changed = twenty48._move_bits(encoded, direction)
+            assert (gained, changed) == (reference_gained, reference_changed)
+            assert moved == twenty48._encode_board(reference)
+
+
+def test_twenty48_endgame_depth_is_uniform_across_candidate_moves(monkeypatch):
+    captured_depths = []
+
+    def fake_move(board, direction):
+        return 1, 0, True
+
+    def fake_chance(board, depth):
+        captured_depths.append(depth)
+        return 0.0
+
+    monkeypatch.setattr(twenty48, "_move_bits", fake_move)
+    monkeypatch.setattr(twenty48, "_chance_value", fake_chance)
+
+    open_board = [[0] * 4 for _ in range(4)]
+    twenty48.choose_move(open_board, random.Random(0))
+    assert captured_depths == [0, 0, 0, 0]
+
+    captured_depths.clear()
+    endgame_board = [[0] * 4 for _ in range(4)]
+    for index in range(11):
+        endgame_board[index // 4][index % 4] = 2
+    twenty48.choose_move(endgame_board, random.Random(0))
+    assert captured_depths == [1, 1, 1, 1]
+
+
 def test_twenty48_heuristic_cache_reuses_exact_board_key():
     board = [
         [2, 0, 4, 8],
@@ -412,9 +451,13 @@ def test_wrapper_caps_matches_and_uses_state_dir_scorelog(tmp_path, game):
         "DOCICH_SELFPLAY_RESTART_DELAY": "0",
         "DOCICH_SELFPLAY_MAX_MATCHES": "2",
     })
+    # twenty48 uses a deeper endgame search and therefore has a legitimate
+    # double-digit CPU cost for two complete matches.  Keep the hang guard
+    # bounded without making ordinary CI variance look like a deadlock.
     result = subprocess.run(
         ["/bin/sh", str(WRAPPER), game],
-        env=env, capture_output=True, text=True, timeout=30,
+        env=env, capture_output=True, text=True,
+        timeout=60 if game == "twenty48" else 30,
     )
     assert result.returncode == 0, result.stderr
     assert "Another game?" in result.stdout
