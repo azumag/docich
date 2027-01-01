@@ -58,15 +58,15 @@ def road_battle(monkeypatch, *names):
                                       'status': 'en_route', 'purpose': 'attack', 'tick': 60}}}}}
     records = []
     for name in names:
-        _, state = decide(read_png(FIXTURES / f'g2025-adopted-{name}.png'), state)
+        _, state = decide(read_png(FIXTURES / f'g2025-{name}.png'), state)
         records += state['policy'].pop('_records', None) or []
     return state['policy'], records
 
 
 def test_the_panel_after_the_summon_names_the_enemy_and_his_hp(monkeypatch):
-    mem, _ = road_battle(monkeypatch, 'summon-menu', 'enemy-panel')
+    mem, _ = road_battle(monkeypatch, 'adopted-summon-menu', 'adopted-enemy-panel')
     assert mem['battle']['enemy'] is None          # one reading is not enough
-    mem, _ = road_battle(monkeypatch, 'summon-menu', 'enemy-panel', 'enemy-panel')
+    mem, _ = road_battle(monkeypatch, 'adopted-summon-menu', 'adopted-enemy-panel', 'adopted-enemy-panel')
     battle = mem['battle']
     assert (battle['enemy'], battle['enemy_hp'], battle['ally_hp']) == ('ジェラート', 49, 4)
     assert battle['start_enemy_hp'] == 49
@@ -74,8 +74,8 @@ def test_the_panel_after_the_summon_names_the_enemy_and_his_hp(monkeypatch):
 
 
 def test_the_general_who_fell_after_the_summon_leaves_the_march(monkeypatch):
-    mem, _ = road_battle(monkeypatch, 'summon-menu', 'enemy-panel', 'enemy-defeat',
-                         'enemy-defeat', 'enemy-map', 'enemy-map')
+    mem, _ = road_battle(monkeypatch, 'adopted-summon-menu', 'adopted-enemy-panel', 'adopted-enemy-defeat',
+                         'adopted-enemy-defeat', 'ch11-first-map', 'ch11-first-map')
     assert not mem.get('battle')
     sortie = mem['world']['sorties'].get('A:1') or {}
     assert sortie.get('status') != 'en_route'
