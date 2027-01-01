@@ -11,6 +11,20 @@ ROOT = Path(__file__).resolve().parents[1]
 WRAPPER = ROOT / "games" / "cli-wrappers" / "awkaster_docich.sh"
 
 
+def _awk_function(source: str, name: str) -> str:
+    start = source.index(f"function {name}(")
+    opening = source.index("{", start)
+    depth = 0
+    for pos in range(opening, len(source)):
+        if source[pos] == "{":
+            depth += 1
+        elif source[pos] == "}":
+            depth -= 1
+            if depth == 0:
+                return source[start:pos + 1]
+    raise AssertionError(f"unterminated awk function: {name}")
+
+
 def test_awkaster_config_and_vendored_source():
     text = (ROOT / "config" / "games" / "awkaster.toml").read_text(encoding="utf-8")
     assert 'command = "/bin/sh games/cli-wrappers/awkaster_docich.sh"' in text
@@ -40,10 +54,43 @@ def test_awkaster_config_and_vendored_source():
     assert "moveSprite(n, 0.6)" in source
     assert "mobileThreat" in source
     assert "dist < 2 || mobileThreat" in source
+    assert "if (chaseX != 0 && worldMap" in source
+    assert "if (chaseY != 0 && worldMap" in source
     assert "frames >= 1000" in source
     assert "AWKASTER_SEED" in source
     assert "AWKASTER_SCORELOG" in source
     assert (ROOT / "games" / "awkaster" / "LICENSE").is_file()
+
+
+@pytest.mark.skipif(shutil.which("gawk") is None, reason="gawk not installed")
+def test_movesprite_reports_zero_when_an_orthogonal_step_is_blocked(tmp_path):
+    source = (ROOT / "games" / "awkaster" / "awkaster.awk").read_text(encoding="utf-8")
+    move_sprite = _awk_function(source, "moveSprite")
+    script = tmp_path / "move_sprite_case.awk"
+    script.write_text(
+        "function worldMap(y, x) {\n"
+        "  if (y == 10.5 && x == 2.2) return 0\n"
+        "  if (y == 10.5 && x == 1.6) return 1\n"
+        "  return 0\n"
+        "}\n"
+        + move_sprite
+        + "\nBEGIN {\n"
+        + "  sprite[1][\"posX\"] = 10.5; sprite[1][\"posY\"] = 2.2\n"
+        + "  sprite[1][\"dirX\"] = 0; sprite[1][\"dirY\"] = -1\n"
+        + "  print moveSprite(1, 0.6), sprite[1][\"posX\"], sprite[1][\"posY\"]\n"
+        + "  sprite[2][\"posX\"] = 10.5; sprite[2][\"posY\"] = 2.2\n"
+        + "  sprite[2][\"dirX\"] = 1; sprite[2][\"dirY\"] = 0\n"
+        + "  print moveSprite(2, 0.6), sprite[2][\"posX\"], sprite[2][\"posY\"]\n"
+        + "}\n",
+        encoding="utf-8",
+    )
+    result = subprocess.run(
+        ["gawk", "-f", str(script)], capture_output=True, text=True, timeout=5,
+    )
+    assert result.returncode == 0, result.stderr
+    lines = result.stdout.strip().splitlines()
+    assert lines[0].split() == ["0", "10.5", "2.2"]
+    assert lines[1].split() == ["1", "11.1", "2.2"]
 
 
 def test_awkaster_wrapper_runs_matches_and_records_scores(tmp_path):

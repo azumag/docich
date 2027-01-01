@@ -419,11 +419,11 @@ function moveSprite(n, speed,   newPosX, newPosY, moved) {
   newPosX = sprite[n]["posX"]+sprite[n]["dirX"]*speed
   newPosY = sprite[n]["posY"]+sprite[n]["dirY"]*speed
   moved = 0
-  if(worldMap(newPosX,sprite[n]["posY"]) == 0) {
+  if(newPosX != sprite[n]["posX"] && worldMap(newPosX,sprite[n]["posY"]) == 0) {
     sprite[n]["posX"] = newPosX
     moved = 1
   }
-  if(worldMap(sprite[n]["posX"],newPosY) == 0) {
+  if(newPosY != sprite[n]["posY"] && worldMap(sprite[n]["posX"],newPosY) == 0) {
     sprite[n]["posY"] = newPosY
     moved = 1
   }
@@ -574,11 +574,11 @@ function autoplay_key(   dx, dy, dist, cross, dot, nx, ny, i, angle, bestDist, b
         chaseY = (posY - sprite[i]["posY"]) / dist * 0.5
         chaseProbeX = sprite[i]["posX"]
         mobileThreat = 0
-        if (worldMap(sprite[i]["posX"] + chaseX, sprite[i]["posY"]) == 0) {
+        if (chaseX != 0 && worldMap(sprite[i]["posX"] + chaseX, sprite[i]["posY"]) == 0) {
           chaseProbeX += chaseX
           mobileThreat = 1
         }
-        if (worldMap(chaseProbeX, sprite[i]["posY"] + chaseY) == 0)
+        if (chaseY != 0 && worldMap(chaseProbeX, sprite[i]["posY"] + chaseY) == 0)
           mobileThreat = 1
       }
       if (dist < 3 && (dist < 2 || mobileThreat) && dist < bestDist && clearShot(sprite[i]["posX"], sprite[i]["posY"])) {
