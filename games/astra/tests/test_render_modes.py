@@ -24,6 +24,22 @@ class TestAsciiMonoMode(unittest.TestCase):
         buf.set_pixel(0, 0, "★")
         self.assertEqual(buf.pixels[0][0].char, "★")
 
+    def test_color_mode_narrows_terminal_wide_hud_icons(self):
+        """Emoji-width HUD icons cannot occupy two terminal cells in the fixed grid."""
+        buf = ScreenBuffer(width=20, height=4, use_color=True)
+        buf.draw_string(0, 0, "📻FM 🏎 💬")
+        self.assertEqual("".join(p.char for p in buf.pixels[0][:7]), "RFM V !")
+        buf.set_pixel(0, 1, "😀")
+        self.assertEqual(buf.pixels[1][0].char, "?")
+
+    def test_zero_width_marks_do_not_consume_grid_cells(self):
+        """Variation selectors follow terminal width instead of Python string length."""
+        buf = ScreenBuffer(width=20, height=4, use_color=True)
+        buf.draw_string(0, 0, "A\ufe0fB")
+        self.assertEqual(buf.pixels[0][0].char, "A")
+        self.assertEqual(buf.pixels[0][1].char, "B")
+        self.assertEqual(buf.pixels[0][2].char, " ")
+
     def test_full_frame_mono_render_is_ascii_only(self):
         """A complete monochrome frame contains zero non-ASCII characters and zero color codes."""
         g = Game(width=64, height=24)
