@@ -1153,12 +1153,6 @@ def produce_record(
         live_fallback_reasons = bundle.search_fallback_reasons
         live_attempted_backends = bundle.search_attempted_backends
 
-    if dynamic_geography:
-        try:
-            _mark_theme_used(state_dir, theme)
-        except _ThemeFailure as exc:
-            return ProductionResult(exc.status, phase="theme")
-
     try:
         prompt = _prompt(corner_id, theme, bundle)
     except (TypeError, UnicodeError, ValueError):
@@ -1263,6 +1257,11 @@ def produce_record(
         validate_record(record, corner_id)
     except (CornerRuntimeError, TypeError, ValueError, KeyError):
         return ProductionResult("invalid_record", phase="record")
+    if dynamic_geography:
+        try:
+            _mark_theme_used(state_dir, theme)
+        except _ThemeFailure as exc:
+            return ProductionResult(exc.status, phase="theme")
     return ProductionResult(
         "ok", record,
         search_backends=live_backends,

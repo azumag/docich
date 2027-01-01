@@ -866,6 +866,18 @@ def test_dynamic_theme_generation_feeds_search_queries_and_history(tmp_path):
                         "title": "マラッカ海峡と物流の要衝"}]
 
 
+def test_dynamic_theme_history_is_not_written_for_a_failed_draft(tmp_path):
+    result = produce_record(
+        CORNER_ID, env=_env(), agents=AGENTS,
+        collector=_collector(), generator=_generator(output={}), clock=lambda: 1000.0,
+        state_dir=tmp_path,
+    )
+
+    assert result.status == "invalid_output"
+    assert result.phase == "draft"
+    assert not (tmp_path / "geography_world_theme_history.json").exists()
+
+
 def test_dynamic_theme_retries_a_duplicate_once(tmp_path):
     duplicate = _theme_payload(id="panama-canal-corridor", title="パナマ運河と両洋の結節")
     (tmp_path / "geography_world_theme_history.json").write_text(
