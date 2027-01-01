@@ -53,7 +53,8 @@ _SLUG_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 # every unlisted new corner intentionally remain live-only even when their
 # topics are usually stable.
 MATERIAL_CACHE_CORNERS = frozenset({
-    "engineering", "geography-world", "mega-infrastructure", "research-paper",
+    "electronics", "engineering", "geography-world", "mega-infrastructure",
+    "research-paper", "world-history",
 })
 
 
