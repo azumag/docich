@@ -326,7 +326,8 @@ def _soren_residual_number(value):
         return None
     if not math.isfinite(number) or abs(number) > 1000.0:
         return None
-    return f"{number:.4f}".rstrip("0").rstrip(".")
+    formatted = f"{number:.4f}".rstrip("0").rstrip(".")
+    return "0" if formatted == "-0" else formatted
 
 
 def _soren_residual_count(value):
@@ -435,9 +436,9 @@ def _append_soren_residual_calibration(rows, value):
     sufficient = value.get("sufficient")
     if type(sufficient) is not bool:
         return
-    rows.append("soren_resid_calib_present=1")
-    rows.append(f"soren_resid_calib_sufficient={int(sufficient)}")
     if not sufficient:
+        rows.append("soren_resid_calib_present=1")
+        rows.append("soren_resid_calib_sufficient=0")
         n = _soren_residual_count(value.get("n"))
         if n is not None:
             rows.append(f"soren_resid_calib_n={n}")
@@ -447,6 +448,8 @@ def _append_soren_residual_calibration(rows, value):
     bias = _soren_residual_number(value.get("overall_fit_bias"))
     if fit_n is None or validation_n is None or bias is None:
         return
+    rows.append("soren_resid_calib_present=1")
+    rows.append("soren_resid_calib_sufficient=1")
     rows.extend((
         f"soren_resid_calib_fit_n={fit_n}",
         f"soren_resid_calib_validation_n={validation_n}",
@@ -464,7 +467,7 @@ def _append_soren_residual_calibration(rows, value):
     raw_type_bias = value.get("type_fit_bias")
     if isinstance(raw_type_bias, dict):
         type_rows = []
-        for key in sorted(raw_type_bias)[:SOREN_RESIDUAL_CALIBRATION_TYPE_LIMIT]:
+        for key in sorted(raw_type_bias):
             if not isinstance(key, str) or not key.isdigit():
                 continue
             number = int(key)
@@ -473,6 +476,7 @@ def _append_soren_residual_calibration(rows, value):
             bias_value = _soren_residual_number(raw_type_bias.get(key))
             if bias_value is not None:
                 type_rows.append((number, bias_value))
+        type_rows = sorted(type_rows)[:SOREN_RESIDUAL_CALIBRATION_TYPE_LIMIT]
         rows.append(f"soren_resid_calib_type_count={len(type_rows)}")
         for number, bias_value in type_rows:
             rows.append(f"soren_resid_calib_type_{number}_bias={bias_value}")
