@@ -256,6 +256,14 @@ def test_overflowing_columns_auto_scroll_and_unchanged_polls_skip_render():
     assert "JSON.stringify(data)" in html and "lastSignature" in html
 
 
+def test_transient_poll_failure_is_bounded_by_the_last_verified_payload():
+    html = mystery_view.HTML
+    assert "let lastSignature='';let lastGoodAt=0;" in html
+    assert "if(signature===lastSignature){\n   lastGoodAt=performance.now();\n   el('unavailable').hidden=true;" in html
+    assert "render(data);\n  lastSignature=signature;\n  lastGoodAt=performance.now();" in html
+    assert "if(!lastGoodAt||performance.now()-lastGoodAt>5000)el('unavailable').hidden=false;" in html
+
+
 def test_revealed_payload_carries_the_explanation_sections(tmp_path):
     path = payload_path(tmp_path)
     payload = _payload(tmp_path, revealed=True)

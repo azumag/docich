@@ -355,18 +355,29 @@ setInterval(()=>{
   else if(n.scrollTop>=max){n.scrollTop=max;st.dir=-1;st.pauseUntil=now+1500;}
  }
 },80);
-let lastSignature='';
+let lastSignature='';let lastGoodAt=0;
 async function poll(){
  try{
   const response=await fetch('/api/mystery',{cache:'no-store',signal:AbortSignal.timeout(2500)});
   if(!response.ok)throw new Error('unavailable');
   const data=await response.json();
   if(data.ok!==true||!data.case)throw new Error('invalid');
+  // Reachability is proven only after a verified render, or when the payload
+  // still matches the last verified render.  Keep the live board through one
+  // loopback failure, then bound stale evidence at five seconds so a real
+  // outage still fails closed.
   const signature=JSON.stringify(data);
-  if(signature===lastSignature)return;
-  lastSignature=signature;
+  if(signature===lastSignature){
+   lastGoodAt=performance.now();
+   el('unavailable').hidden=true;
+   return;
+  }
   render(data);
- }catch(_){el('unavailable').hidden=false;}
+  lastSignature=signature;
+  lastGoodAt=performance.now();
+ }catch(_){
+  if(!lastGoodAt||performance.now()-lastGoodAt>5000)el('unavailable').hidden=false;
+ }
 }
 poll();setInterval(poll,2000);
 </script></html>'''
