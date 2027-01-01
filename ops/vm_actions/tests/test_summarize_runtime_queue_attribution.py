@@ -244,5 +244,94 @@ class QueueGiveupAttributionTests(unittest.TestCase):
         self.assertEqual(metrics["scheduler"]["playback_blocker_mask"], 0)
 
 
+    def test_render_projects_soren_merge_passup_fixed_shape(self):
+        severity, summary = attribution.render(
+            {
+                "status": "warn",
+                "workers": {},
+                "queues": {"queue_giveups_15m": 0},
+                "ai": {"recent_events": []},
+                "improvement": {},
+                "corners": {},
+                "storage_artifacts": {},
+                "bundle_storage": {},
+                "soren_merge_passup": {
+                    "status": "ok",
+                    "games": 2,
+                    "turns": 10,
+                    "direct_avail": 5,
+                    "direct_avail_pct": 50.0,
+                    "passup": 2,
+                    "passup_pct": 40.0,
+                    "weaker_choice": 1,
+                    "weaker_choice_pct": 20.0,
+                    "pocket_suspect": 1,
+                    "pocket_suspect_pct": 10.0,
+                    "history_files": 3,
+                    "history_age_sec": 123,
+                    "duration_ms": 12,
+                    "passup_reasons_truncated": True,
+                    "passup_reasons_invalid": 1,
+                    "bands": {
+                        "early(<20)": {"turns": 4, "direct_avail": 2, "passup": 1,
+                                       "direct_avail_pct": 50.0, "passup_pct": 50.0},
+                        "mid(20-59)": {"turns": 4, "direct_avail": 2, "passup": 1,
+                                       "direct_avail_pct": 50.0, "passup_pct": 50.0},
+                        "late(60+)": {"turns": 2, "direct_avail": 1, "passup": 0,
+                                      "direct_avail_pct": 50.0, "passup_pct": 0.0},
+                    },
+                    "passup_reasons": [
+                        {"tag": "HEIGHT_CONTROL", "count": 3},
+                        {"tag": "DEADLINE_GUARD", "count": 2},
+                        {"tag": "SECRET_RUNTIME_DETAIL", "count": 7},
+                    ],
+                },
+            }
+        )
+        self.assertEqual(severity, "warn")
+        self.assertIn("soren_merge_passup_present=1", summary)
+        self.assertIn("soren_merge_passup_status_ok=1", summary)
+        self.assertIn("soren_merge_passup_games=2", summary)
+        self.assertIn("soren_merge_passup_direct_avail_pct10=500", summary)
+        self.assertIn("soren_merge_passup_passup_pct10=400", summary)
+        self.assertIn("soren_merge_passup_weaker_choice_pct10=200", summary)
+        self.assertIn("soren_merge_passup_pocket_suspect_pct10=100", summary)
+        self.assertIn("soren_merge_passup_early_passup_pct10=500", summary)
+        self.assertIn("soren_merge_passup_mid_turns=4", summary)
+        self.assertIn("soren_merge_passup_late_passup=0", summary)
+        self.assertIn("soren_merge_passup_reason_height_control=3", summary)
+        self.assertIn("soren_merge_passup_reason_deadline_guard=2", summary)
+        self.assertIn("soren_merge_passup_reason_unknown=7", summary)
+        self.assertNotIn("SECRET_RUNTIME_DETAIL", summary)
+
+    def test_soren_merge_passup_missing_or_malformed_fails_closed(self):
+        _severity, summary = attribution.render(
+            {
+                "status": "ok",
+                "workers": {},
+                "queues": {"queue_giveups_15m": 0},
+                "ai": {"recent_events": []},
+                "improvement": {},
+                "corners": {},
+                "storage_artifacts": {},
+                "bundle_storage": {},
+                "soren_merge_passup": {
+                    "status": "timeout",
+                    "history_files": 4,
+                    "history_age_sec": 30 * 86400 + 9,
+                    "duration_ms": 999999,
+                },
+            }
+        )
+        self.assertIn("soren_merge_passup_present=1", summary)
+        self.assertIn("soren_merge_passup_status_ok=0", summary)
+        self.assertIn("soren_merge_passup_games=0", summary)
+        self.assertIn("soren_merge_passup_history_files=4", summary)
+        self.assertIn("soren_merge_passup_history_age_sec=2592000", summary)
+        self.assertIn("soren_merge_passup_history_age_capped=1", summary)
+        self.assertIn("soren_merge_passup_duration_ms=60000", summary)
+        self.assertNotIn("soren_merge_passup_reason_", summary)
+
+
 if __name__ == "__main__":
     unittest.main()
