@@ -5635,6 +5635,8 @@ def message_step(screen: Screen, mem):
     boss_entry = re.fullmatch(r'([^\ufffd\s]+)しょうぐんがボスじょうにせめこんだ!!', text)
     if boss_entry:
         general = boss_entry.group(1)
+        from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+        rta_chart.note_boss_entered(mem)
         _close_replaced_boss_battle(mem, general)
         boss_cell = _boss_entry_cell(mem, general)
         current = _plan_region(mem).get('attack') or {}

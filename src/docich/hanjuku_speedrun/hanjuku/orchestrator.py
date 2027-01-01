@@ -2326,7 +2326,17 @@ def decide(frame: Frame, state: dict, *, adjusted: dict | None = None,
             _memory=memory)
     from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
     if isinstance(updated.get('policy'), dict):
-        rta_chart.observe(updated['policy'], updated.get('_records') or ())
+        # This runs after the step handed its records over, so what it records
+        # itself has to follow them: ``rta_boss_appeared`` never reached a log
+        # in five runs, although the flag it reports had been set.
+        policy = updated['policy']
+        held = policy.pop('_records', None)
+        rta_chart.observe(policy, updated.get('_records') or ())
+        late = policy.pop('_records', None)
+        if held is not None:
+            policy['_records'] = held
+        if late:
+            updated['_records'] = [*(updated.get('_records') or ()), *late]
     return actions, updated
 
 
