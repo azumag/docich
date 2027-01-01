@@ -186,7 +186,7 @@ def _landed(monkeypatch, order=RETAKE, *, roof=(100, 100), aligned='on', near_go
     install_target_doubles(monkeypatch, near_goal=near_goal)
     seen = []
     monkeypatch.setattr(m, '_order', lambda mem: dict(order))
-    monkeypatch.setattr(m, '_align_on_roof', lambda s, mem, f, kinds, key: seen.append(kinds) or aligned)
+    monkeypatch.setattr(m, '_align_on_roof', lambda s, mem, f, kinds, key, *_: seen.append(kinds) or aligned)
     monkeypatch.setattr(m, 'castle_roofs', lambda _f: [{'kind': 'own', 'target': roof, 'clipped': False}])
     monkeypatch.setattr(m, 'departure_snapshot', lambda *_a: {})
     monkeypatch.setattr(m, '_deploy_context', lambda *_a, **_k: {'general': 'ゼウス'})
