@@ -20,6 +20,7 @@ import twenty48  # noqa: E402
 from minesweeper import (  # noqa: E402
     MINES,
     SIZE,
+    START_CELL,
     Board,
     _enumerate_component,
     certain_move_from_constraints,
@@ -166,6 +167,19 @@ def test_sokoban_curated_levels_are_solvable_and_broadcast_sized():
                     queue.append(nxt)
     assert min(lengths) >= 20
     assert max(lengths) <= 120
+
+
+def test_minesweeper_opening_is_zero_for_fixed_center_start():
+    for seed in range(100):
+        board = Board(seed)
+        opening_safe = {START_CELL} | set(board.neighbors(START_CELL))
+        assert len(board.mines) == MINES
+        assert not board.mines & opening_safe
+        board.reveal(START_CELL)
+        # A zero opening exposes the center and all eight neighbours even
+        # before any larger blank-region cascade reaches further cells.
+        assert len(board.revealed) >= 9
+        assert not board.hit
 
 
 def test_minesweeper_subset_inference_reveals_zero_difference_extra_cell():

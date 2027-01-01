@@ -11,6 +11,7 @@ from _common import parse_args, pause, record_score, render
 
 SIZE = 9
 MINES = 10
+START_CELL = (SIZE // 2, SIZE // 2)
 
 
 def certain_move_from_constraints(
@@ -333,8 +334,20 @@ class Board:
         self.revealed: set[tuple[int, int]] = set()
         self.flagged: set[tuple[int, int]] = set()
         self.hit = False
-        start = (SIZE // 2, SIZE // 2)
-        candidates = [(r, c) for r in range(SIZE) for c in range(SIZE) if (r, c) != start]
+        # The auto-player always opens at the fixed center.  Modern
+        # Minesweeper implementations commonly make that first click a zero
+        # opening, not merely non-fatal: without it, a lone center number
+        # leaves almost every background cell equally likely and the second
+        # move is a mostly information-free coin flip.  Excluding the center
+        # neighbourhood preserves the same 9x9/10 rules after the opening
+        # while ensuring that every broadcast match starts with usable clues.
+        opening_safe = {START_CELL} | set(self.neighbors(START_CELL))
+        candidates = [
+            (r, c)
+            for r in range(SIZE)
+            for c in range(SIZE)
+            if (r, c) not in opening_safe
+        ]
         self.mines = set(self.rng.sample(candidates, MINES))
 
     def neighbors(self, cell: tuple[int, int]) -> list[tuple[int, int]]:
@@ -506,7 +519,7 @@ def main() -> int:
     board = Board(args.seed)
     actions = 0
     render(frame(board, "START"))
-    board.reveal((SIZE // 2, SIZE // 2))
+    board.reveal(START_CELL)
     while not board.hit and not board.won() and actions < 160:
         step = board.step()
         if step is None:
