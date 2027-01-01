@@ -169,6 +169,26 @@ def prediction_handoff_seconds(g) -> float:
         "prediction_handoff_seconds", DEFAULT_PREDICTION_HANDOFF_SECONDS))
 
 
+def corner_has_game(corner, game):
+    """True when a catalog row owns ``game`` directly or as a nested subgame."""
+
+    if corner.game == game:
+        return True
+    if corner.adapter in {"text_game", "kenbun"}:
+        return game in corner.games
+    return False
+
+
+def corner_game_matcher(g):
+    """Return ``(corner_id, game) -> bool`` backed by the configured catalog."""
+
+    def owns(corner_id: str, game: str) -> bool:
+        return any(corner.id == corner_id and corner_has_game(corner, game)
+                   for corner in load_catalog(g))
+
+    return owns
+
+
 def load_catalog(g) -> tuple[Corner, ...]:
     # Adapter names are an execution API, never a scheduler's selection policy.
     from .corner_adapters import ADAPTERS

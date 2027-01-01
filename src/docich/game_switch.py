@@ -2056,8 +2056,12 @@ class GameSwitchCoordinator:
         round_reacquire_timeout_s: float = ROUND_REACQUIRE_TIMEOUT_S,
         event_log: EventLog | None = None,
         post_commit: Callable[[str], None] | None = None,
+        corner_owns_game: Callable[[str, str], bool] | None = None,
     ):
         self.store = store
+        # (corner id, game) -> catalog 上の所属。text-game のように1コーナーが
+        # 複数ゲームを持つ場合の yield 照合に使う。None なら完全一致のみ。
+        self.corner_owns_game = corner_owns_game
         self.adapter_factory = adapter_factory
         self.crash_hook = crash_hook
         # Called with the committed game name right after a successful
@@ -4706,7 +4710,8 @@ class GameSwitchCoordinator:
                 )
             boundary_method = getattr(old_adapter, "request_round_boundary", None)
             boundary_required = self._round_boundary_required(old_adapter)
-            yield_skip = self._yield_skip_for_old_active(old_active, target)
+            yield_skip = self._yield_skip_for_old_active(
+                old_active, target, self.corner_owns_game)
             if yield_skip:
                 # ADR 0009 段階4: broadcast yield 活性時は drain を待たず即座に
                 # 配信面を明け渡し、sorengame の停止も行わない（バックグラウンド
@@ -5024,7 +5029,11 @@ class GameSwitchCoordinator:
         return self._probe_alive(adapter, deadline) is False
 
     @staticmethod
-    def _yield_skip_for_old_active(old_active: object, target: str | None = None) -> bool:
+    def _yield_skip_for_old_active(
+        old_active: object,
+        target: str | None = None,
+        corner_owns_game: Callable[[str, str], bool] | None = None,
+    ) -> bool:
         """ADR 0009 段階4: yield 活性かつ旧 active が sorengame なら drain/停止をスキップ。
 
         既定 OFF（yield ファイル不在）・fail-closed（読めなければ False）。
@@ -5040,8 +5049,10 @@ class GameSwitchCoordinator:
 
         コーナー id とゲーム名が一致するコーナー（hanjuku-hero 等）では
         ``state["corner"] == target`` がそのまま成立する。text-game のように
-        複数サブゲームを持つコーナーでは平面の target が個別ゲーム名になる
-        ため一致せず、スキップは発火しない（通常の drain/stop へ倒れる安全側）。
+        複数サブゲームを持つコーナーでは target が個別ゲーム名になるため、
+        ``corner_owns_game``（catalog の所属判定）で照合する。照合せずに drain へ
+        倒すと、先に PiP へ縮んだ sorengame の試合終了まで中央が黒画面になる
+        （2027-01-01 に chess-tui で約5分）。
         """
         if not isinstance(old_active, dict) or old_active.get("game") != "sorengame":
             return False
@@ -5061,11 +5072,15 @@ class GameSwitchCoordinator:
             # 照合する（旧 control script が game を残さない場合は corner 一致
             # のみに倒れる安全側）。
             game = state.get("game")
-            if (not isinstance(target, str) or not target
-                    or (corner != target
-                        and not (isinstance(game, str) and game == target))):
+            if not isinstance(target, str) or not target:
                 return False
-            return True
+            if corner == target or (isinstance(game, str) and game == target):
+                return True
+            return bool(
+                corner_owns_game is not None
+                and isinstance(corner, str) and corner
+                and corner_owns_game(corner, target) is True
+            )
         except Exception:
             return False
 

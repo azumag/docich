@@ -328,3 +328,75 @@ class TestYieldSkipHelper:
         monkeypatch.delenv("SOREN_YIELD_MODE_ENABLED", raising=False)
         old_active = {"game": "sorengame", "generation": 1}
         assert GameSwitchCoordinator._yield_skip_for_old_active(old_active, "weather-view") is False
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class TestNestedCornerGames:
+    """text-game: 切替先は個別ゲーム名、yield 状態は親コーナー名になる。"""
+
+    OLD = {"game": "sorengame", "generation": 1}
+
+    @pytest.fixture(autouse=True)
+    def _text_game_yield(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("BROADCAST_YIELD_STATE_FILE", _write_yield_state(
+            tmp_path, corner="text-game", game="text-game"))
+        monkeypatch.setenv("SOREN_YIELD_MODE_ENABLED", "1")
+
+    @staticmethod
+    def _production():
+        from docich.config import load_global
+        return load_global(ROOT, ROOT / "config" / "docich.soren-live.toml")
+
+    def test_subgame_switch_is_immediate_and_soren_can_return(self, tmp_path):
+        from docich.corner_catalog import corner_game_matcher
+        trackers = {}
+        coord = _make_coordinator(tmp_path, trackers)
+        coord.corner_owns_game = corner_game_matcher(self._production())
+        assert coord.start("sorengame", request_id=str(uuid.uuid4())).status == "succeeded"
+        soren = trackers["sorengame"]
+        assert coord.switch("chess-tui", request_id=str(uuid.uuid4())).status == "succeeded"
+        assert not soren.drain_called
+        assert not soren.stop_agent_called
+        assert not soren.cleanup_called
+        assert soren.live
+        assert coord.switch("sorengame", request_id=str(uuid.uuid4())).status == "succeeded"
+
+    def test_unowned_target_still_drains(self):
+        from docich.corner_catalog import corner_game_matcher
+        owns = corner_game_matcher(self._production())
+        skip = GameSwitchCoordinator._yield_skip_for_old_active
+        assert skip(self.OLD, "nethack", owns) is False
+        assert skip(self.OLD, "chess-tui") is False
+
+    def test_matcher_failure_still_drains(self):
+        def broken(_corner, _game):
+            raise ValueError("catalog unavailable")
+        assert GameSwitchCoordinator._yield_skip_for_old_active(
+            self.OLD, "chess-tui", broken) is False
+
+    def test_production_coordinators_are_wired(self):
+        from docich.cli import _coordinator
+        from docich.retro_corner import RetroCornerManager
+        g = self._production()
+        for coordinator in (RetroCornerManager(g).coordinator, _coordinator(g)):
+            assert coordinator.corner_owns_game("text-game", "chess-tui") is True
+            assert coordinator.corner_owns_game("text-game", "nethack") is False
+
+    def test_every_yielding_corner_matches_all_its_games(self, tmp_path):
+        from docich.corner_catalog import corner_game_matcher, load_catalog
+        from docich.yield_mode import YieldConfig, decide_corner_yield
+        g = self._production()
+        owns = corner_game_matcher(g)
+        config = YieldConfig.from_env({"SOREN_YIELD_MODE_ENABLED": "1"})
+        checked = []
+        for corner in load_catalog(g):
+            if not decide_corner_yield(corner.id, config, adapter=corner.adapter).yields:
+                continue
+            _write_yield_state(tmp_path, corner=corner.id, game=corner.game)
+            for game in corner.games or (corner.game,):
+                assert GameSwitchCoordinator._yield_skip_for_old_active(
+                    self.OLD, game, owns) is True, (corner.id, game)
+                checked.append(game)
+        assert "chess-tui" in checked

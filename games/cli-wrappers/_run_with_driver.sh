@@ -72,11 +72,15 @@ _docich_wrapper_stop_tree() {
 # runtime; the current match's scorelog record is already durable by the time
 # callers invoke this.  Keep the prompt visible briefly in a tmux pane so the
 # 0.5s boundary poll can observe it; non-tmux test runs do not need to wait.
+#
+# A TUI stopped by a signal can leave the tty raw (no NL -> CRNL), so a bare
+# newline keeps the old column and the prompt wraps mid-word; the adapter then
+# never sees it. Return to column 0 explicitly on every line.
 docich_wrapper_boundary_pause() {
   if [ -n "${1:-}" ]; then
-    printf '\nAnother game?\nScore: %s\n' "$1"
+    printf '\n\rAnother game?\n\rScore: %s\n\r' "$1"
   else
-    printf '\nAnother game?\n'
+    printf '\n\rAnother game?\n\r'
   fi
   pause="${DOCICH_ROUND_BOUNDARY_PAUSE:-}"
   if [ -z "$pause" ]; then

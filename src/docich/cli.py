@@ -722,6 +722,7 @@ def cmd_down(g: GlobalConfig, *, request_id: str | None = None, timeout_s: float
 
 
 def _coordinator(g: GlobalConfig) -> GameSwitchCoordinator:
+    from .corner_catalog import corner_game_matcher
     from .stream_category import commit_hook
 
     store = GameSwitchStore(g.state_dir)
@@ -729,6 +730,7 @@ def _coordinator(g: GlobalConfig) -> GameSwitchCoordinator:
         store,
         lambda spec: make_coordinator_adapter(g, spec),
         post_commit=commit_hook(g),
+        corner_owns_game=corner_game_matcher(g),
     )
 
 
