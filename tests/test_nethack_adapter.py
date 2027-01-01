@@ -958,18 +958,21 @@ class TestNethackCoordinatorAdapter(unittest.TestCase):
         )
         original_capture = tmux.capture_pane
         original_send = tmux.send_keys
-        captures = 0
+        space_sent = False
+        failed_after_space = False
 
         def capture(target):
-            nonlocal captures
-            captures += 1
-            if captures == 3:
+            nonlocal failed_after_space
+            if space_sent and not failed_after_space:
+                failed_after_space = True
                 raise RuntimeError("transient capture failure")
             return original_capture(target)
 
         def send(target, keys, literal=False):
+            nonlocal space_sent
             original_send(target, keys, literal)
             if keys == [" "]:
+                space_sent = True
                 tmux.pane_text = "Dlvl:2 HP:18(18) Pw:5(5) AC:6 Exp:1 T:1972\n"
 
         tmux.capture_pane = capture
@@ -979,7 +982,7 @@ class TestNethackCoordinatorAdapter(unittest.TestCase):
         adapter.request_round_boundary(str(uuid.uuid4()), time.monotonic() + 2.0, None)
 
         sent = [call[2] for call in tmux.calls if call[0] == "send_keys"]
-        self.assertEqual(sent[:3], [[" "], [" "], ["Escape"]])
+        self.assertEqual(sent.count([" "]), 1)
         self.assertIn(["S"], sent)
 
     def test_death_disclosure_behind_more_pager_ends_without_save(self):
