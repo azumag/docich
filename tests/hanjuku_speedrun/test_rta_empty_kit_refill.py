@@ -32,7 +32,7 @@ def _memory(monkeypatch, order, *, chapter=3, stock=None, others=(), **extra):
             'sortie_general': {order['step']: GENERAL}, 'picked': [],
             'card_stock': {'グリンボー': 0} if stock is None else stock,
             'card_zero_at_start': {'step': order['step'], 'cards': ['グリンボー', 'イッテツーン']},
-            'plan': {'chart_plan': {'orders': orders}}, **extra}
+            'plan': {'chart_plan': {'orders': orders}, 'card_override': extra.pop('card_override', {})}, **extra}
 
 
 def _look(mem):
@@ -60,10 +60,9 @@ def test_the_cards_on_the_live_list_are_taken(monkeypatch, order, stock):
 
 
 @pytest.mark.parametrize('order, extra', [
-    # The chart sends ゼウス to グリン without cards on purpose.
-    ({**RULE, 'target': 'グリン', 'note': 'チャート3-open: ゼウスでグリンへ'}, {}),
     (SIDE, {'chapter': 1}),                                                     # its rules name every card
     (SIDE, {'others': ({**WAITING, 'cards': ['グリンボー'] * 3},)}),             # they are the next order's
+    (SIDE, {'others': (WAITING,), 'card_override': {WAITING['step']: ['グリンボー'] * 3}}),
     (SIDE, {'card_drop': {SIDE['step']: ['グリンボー']}}),
     (SIDE, {'kit_spent': {SIDE['step']: ['グリンボー']}}),
 ])
@@ -82,7 +81,21 @@ def test_a_waiting_order_keeps_only_its_own_cards(monkeypatch):
     ({**SIDE, 'purpose': 'move'}, {'グリンボー': 3}),
     ({**SIDE, 'roster_probe': True}, {'グリンボー': 3}),
     ({**SIDE, 'target': 'ボス'}, {'グリンボー': 3}),
-    (SIDE, {'クースカン': 2, 'ゼンマイン': 1}),              # the boss's
+    (SIDE, {'クースカン': 2, 'ゼンマイン': 1}),              # not cards a side order takes
+    (RULE, {}),                                            # nothing has been read yet
 ])
-def test_moves_list_reads_the_boss_and_his_cards_are_not_touched(monkeypatch, order, stock):
+def test_moves_list_reads_the_boss_and_an_unread_stock_get_nothing(monkeypatch, order, stock):
     assert rta_chart.kit_now(_memory(monkeypatch, order, stock=stock), order, GENERAL) == []
+
+
+def test_a_rule_gives_its_own_line_and_no_cards_where_it_says_none(monkeypatch):
+    stock = {'グリンボー': 3, 'イッテツーン': 3}
+
+    def kit(chapter, source, target, rule):
+        order = {**SIDE, 'general': 'ゼウス', 'source': source, 'target': target, 'purpose': 'attack',
+                 'note': f'チャート{rule}: ゼウスで{target}へ'}
+        return rta_chart.kit_now(_memory(monkeypatch, order, chapter=chapter, stock=stock), order, 'ゼウス')
+    assert kit(3, 'アルマムーン', 'グリン', '3-open') == []
+    # Two lines of one rule go to the same castle; only ゼウス's from ゴーメン has a card.
+    assert kit(1, 'カストーラ', 'スペンソニア', '1-advance') == []
+    assert kit(1, 'ゴーメン', 'スペンソニア', '1-advance') == ['イッテツーン']

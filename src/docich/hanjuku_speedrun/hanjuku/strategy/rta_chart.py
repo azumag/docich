@@ -1086,16 +1086,20 @@ def kit_now(mem, order, general) -> list:
     if order.get('purpose') == 'move' or chart.is_boss_castle(target):
         return []
     mem = {**mem, 'card_bought_unseen': {}}
+    if not any(count > 0 for count in _stock(mem).values()):
+        return []           # an unread ledger would hand out the rule's cards as written
     if rule_order(order):
         name = re.match(r'チャート(\d+-[^:]+):', str(order.get('note') or ''))
         cards = next((wish['cards'] for rule in rules(mem.get('chapter')) or ()
                       if name is not None and rule['id'] == name[1] for wish in rule.get('send', ())
                       if wish['target'] == target and wish.get('purpose') != 'move'
-                      and wish['general'] in (ANY, general)), ())
+                      and wish['general'] in (ANY, general)
+                      and wish['source'] in (ANY, order.get('source'))), ())
         return _castle_kit(mem, cards, general, target) if cards else []
     region = _plan_region(mem)
-    states = region.get('orders') or {}
-    waiting = [other for other in (region.get('chart_plan') or {}).get('orders') or ()
+    states, overrides = region.get('orders') or {}, region.get('card_override') or {}
+    waiting = [{**other, 'cards': overrides.get(other.get('step')) or other.get('cards')}
+               for other in (region.get('chart_plan') or {}).get('orders') or ()
                if other.get('step') != order.get('step') and states.get(other.get('step')) == 'pending'
                and not chart.is_boss_castle(other.get('target'))]
     return _bare(mem, waiting, [{**order, 'general': general}])[0].get('cards') or []
