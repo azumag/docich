@@ -180,6 +180,9 @@ class ProductionResult:
     material_cache: str = ""
     material_cache_reason: str = ""
     material_cache_fallback_count: int = 0
+    # Age of the verified cache entry in whole seconds.  This is operational
+    # provenance only; a hit is never presented as a fresh live fetch.
+    material_cache_age_sec: int = 0
 
     @property
     def ok(self) -> bool:
@@ -1076,21 +1079,24 @@ def produce_record(
     material_cache = ""
     material_cache_reason = ""
     material_cache_fallback_count = 0
+    material_cache_age_sec = 0
     if not isinstance(bundle, VerifiedWebBundle) or not bundle.ok:
         reason = bundle.failure_reason if isinstance(bundle, VerifiedWebBundle) else ""
         live_backends = getattr(bundle, "search_backends", ())
         live_fallback_reasons = getattr(bundle, "search_fallback_reasons", ())
         live_attempted_backends = getattr(bundle, "search_attempted_backends", ())
         cached = None
-        # Rate limiting/provider transport loss is transient and can outlast a
+        # Rate limiting, provider transport loss, and loss of every candidate
+        # fetch are transient external acquisition failures that can outlast a
         # rotation window.  Static educational themes may reuse previously
         # verified material for a bounded number of consecutive attempts:
         # fixed themes exact-match their triple, while dynamic geography reuses
         # one intact theme+queries+material package.  Empty/rejected search
         # results still fail closed because a cache must not mask a
-        # quality-contract problem.
+        # quality-contract problem; rejected fresh candidates never alter the
+        # already verified cached entry.
         if (corner_id in MATERIAL_CACHE_CORNERS
-                and reason in {"search_rate_limited", "search_transport_failure"}):
+                and reason in {"search_rate_limited", "search_transport_failure", "material_fetch_failure"}):
             if dynamic_geography:
                 # Geography generates a fresh candidate before search.  On a
                 # transient search outage that candidate is discarded rather
@@ -1106,10 +1112,13 @@ def produce_record(
                 )
                 if cached_package is not None:
                     (cached_status, cached_items, material_cache_fallback_count,
-                     _metadata, cached_theme, cached_queries) = cached_package
+                     _metadata, cached_theme, cached_queries, material_cache_age_sec) = cached_package
                     theme = {**cached_theme, "searchQueries": list(cached_queries)}
                     queries = cached_queries
-                    cached = (cached_status, cached_items, material_cache_fallback_count, _metadata)
+                    cached = (
+                        cached_status, cached_items, material_cache_fallback_count,
+                        _metadata, material_cache_age_sec,
+                    )
             else:
                 cached = take_cached_material(
                     state_dir,
@@ -1126,7 +1135,8 @@ def produce_record(
                 search_attempted_backends=live_attempted_backends,
             )
         if not dynamic_geography:
-            cached_status, cached_items, material_cache_fallback_count, _metadata = cached
+            (cached_status, cached_items, material_cache_fallback_count,
+             _metadata, material_cache_age_sec) = cached
         bundle = VerifiedWebBundle(cached_status, cached_items, queries)
         material_cache = "hit"
         material_cache_reason = reason
@@ -1153,13 +1163,23 @@ def produce_record(
         live_fallback_reasons = bundle.search_fallback_reasons
         live_attempted_backends = bundle.search_attempted_backends
 
+    def cache_kwargs():
+        if material_cache != "hit":
+            return {}
+        return {
+            "material_cache": material_cache,
+            "material_cache_reason": material_cache_reason,
+            "material_cache_fallback_count": material_cache_fallback_count,
+            "material_cache_age_sec": material_cache_age_sec,
+        }
+
     try:
         prompt = _prompt(corner_id, theme, bundle)
     except (TypeError, UnicodeError, ValueError):
-        return ProductionResult("input_limit", phase="draft")
+        return ProductionResult("input_limit", phase="draft", **cache_kwargs())
 
     if deadline - clock() <= 0:
-        return ProductionResult("timeout", phase="draft")
+        return ProductionResult("timeout", phase="draft", **cache_kwargs())
     keys = generated_keys(corner_id)
     validator, validation = _schema_validation(lambda output: _generated(output, keys))
     remaining = deadline - clock()
@@ -1185,11 +1205,11 @@ def produce_record(
             validator=validator,
         )
     except (TypeError, UnicodeError, ValueError):
-        return ProductionResult("invalid_output", phase="draft")
+        return ProductionResult("invalid_output", phase="draft", **cache_kwargs())
     except Exception:
-        return ProductionResult("generation_failed", phase="draft")
+        return ProductionResult("generation_failed", phase="draft", **cache_kwargs())
     if clock() >= deadline:
-        return ProductionResult("timeout", phase="draft")
+        return ProductionResult("timeout", phase="draft", **cache_kwargs())
     if type(result) is DispatchResult and result.ok:
         generated = parse_generated(result.output)
         if generated is None:
@@ -1222,7 +1242,7 @@ def produce_record(
                     validator=repair_validator,
                 )
                 if clock() >= deadline:
-                    return ProductionResult("timeout", phase="draft")
+                    return ProductionResult("timeout", phase="draft", **cache_kwargs())
                 if type(repair_result) is DispatchResult and repair_result.ok:
                     generated = parse_generated(repair_result.output)
                     if generated is None:
@@ -1240,28 +1260,29 @@ def produce_record(
 
     if generated is None:
         if clock() >= deadline:
-            return ProductionResult("timeout", phase="draft")
+            return ProductionResult("timeout", phase="draft", **cache_kwargs())
         return ProductionResult(
             "invalid_output" if schema_invalid else "generation_failed",
             phase="draft",
             reason=(invalid_reason if invalid_reason in INVALID_OUTPUT_REASONS else "invalid_output"),
+            **cache_kwargs(),
         )
     if clock() >= deadline:
-        return ProductionResult("timeout", phase="draft")
+        return ProductionResult("timeout", phase="draft", **cache_kwargs())
 
     try:
         record = _record(corner_id, theme, generated, bundle)
     except (KeyError, TypeError, UnicodeError, ValueError):
-        return ProductionResult("invalid_input", phase="record")
+        return ProductionResult("invalid_input", phase="record", **cache_kwargs())
     try:
         validate_record(record, corner_id)
     except (CornerRuntimeError, TypeError, ValueError, KeyError):
-        return ProductionResult("invalid_record", phase="record")
+        return ProductionResult("invalid_record", phase="record", **cache_kwargs())
     if dynamic_geography:
         try:
             _mark_theme_used(state_dir, theme)
         except _ThemeFailure as exc:
-            return ProductionResult(exc.status, phase="theme")
+            return ProductionResult(exc.status, phase="theme", **cache_kwargs())
     return ProductionResult(
         "ok", record,
         search_backends=live_backends,
@@ -1270,4 +1291,5 @@ def produce_record(
         material_cache=material_cache,
         material_cache_reason=material_cache_reason,
         material_cache_fallback_count=material_cache_fallback_count,
+        material_cache_age_sec=material_cache_age_sec,
     )

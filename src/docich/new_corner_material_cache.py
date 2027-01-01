@@ -6,7 +6,8 @@ previously verified material for a static educational theme is still useful.
 It is not a freshness proof and never substitutes for search-quality failure:
 entries are written only after the normal collector succeeds, are keyed by the
 exact corner/theme/query triple, expire after 24 hours, and may be used only
-when discovery failed transiently (rate-limit or transport failure).  Fixed
+when acquisition failed transiently (rate-limit, transport failure, or loss
+of every candidate fetch).  Fixed
 themes use only that exact triple; geography-world may instead reuse one whole
 validated theme+queries+material package because its theme is generated fresh
 before search.
@@ -453,13 +454,14 @@ def take_cached_material(
     theme_id: str,
     queries: Sequence[str],
     now: float,
-) -> tuple[str, tuple[VerifiedWebMaterial, ...], int, dict[str, object] | None] | None:
+) -> tuple[str, tuple[VerifiedWebMaterial, ...], int, dict[str, object] | None, int] | None:
     """Consume one bounded fallback use for an exact static-theme match.
 
     The consecutive-use counter is incremented before returning the material.
     If that write cannot be persisted, no cache entry is returned: otherwise a
     crash loop could repeat the same stale material indefinitely and hide a
-    backend outage.  ``None`` means unavailable/rejected, never an exception.
+    backend outage.  The final tuple element is the entry's whole-second age.
+    ``None`` means unavailable/rejected, never an exception.
     """
     path = cache_path(state_dir)
     clean_queries = _queries(list(queries))
@@ -489,6 +491,7 @@ def take_cached_material(
             tuple(updated["_items"]),
             fallback_count + 1,
             dict(metadata) if isinstance(metadata, dict) else None,
+            max(0, int(current - float(updated["fetched_at"]))),
         )
     return None
 
@@ -499,14 +502,15 @@ def take_cached_package(
     excluded_themes: Sequence[Mapping[str, str]] = (),
     now: float,
 ) -> tuple[str, tuple[VerifiedWebMaterial, ...], int, dict[str, object] | None,
-           dict[str, str], tuple[str, ...]] | None:
+           dict[str, str], tuple[str, ...], int] | None:
     """Consume one reusable verified theme+queries+material package.
 
     This is intentionally narrower than a general cache lookup: only entries
     with validated theme metadata qualify, TTL/hash/count rejection is the
     same as exact fallback, and callers provide recent broadcast themes to
     avoid an immediate repeat.  Entries are newest-first, so the first valid
-    candidate is the freshest verified package.
+    candidate is the freshest verified package.  The final tuple element is
+    the package's whole-second age.
     """
     path = cache_path(state_dir)
     current = _finite_time(now)
@@ -548,5 +552,6 @@ def take_cached_package(
             dict(metadata) if isinstance(metadata, dict) else None,
             dict(theme),
             tuple(str(query) for query in updated["queries"]),
+            max(0, int(current - float(updated["fetched_at"]))),
         )
     return None

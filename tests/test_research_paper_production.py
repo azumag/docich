@@ -478,6 +478,7 @@ def test_primary_failure_is_recorded_at_the_primary_stage(tmp_path, monkeypatch)
     evidence = json.loads(adapter.prepare_state_path.read_text(encoding="utf-8"))
     evidence = evidence["entries"][VIEW_NAME]
     assert evidence["status"] == "material_unavailable" and evidence["stage"] == "primary"
+    assert evidence["reason"] == "material_fetch_failure"
 
 
 @pytest.fixture(autouse=True)
@@ -933,9 +934,70 @@ def test_research_paper_cache_is_written_then_used_for_rate_limited_discovery(tm
     assert evidence["material_cache"] == "hit"
     assert evidence["material_cache_reason"] == "search_rate_limited"
     assert evidence["material_cache_fallback_count"] == 1
+    assert "material_cache_age_sec" in evidence
     assert evidence["search_backends"] == ["arxiv"]
     assert evidence["search_fallback_reasons"] == ["search_rate_limited"]
     assert evidence["search_attempted_backends"] == ["exa", "arxiv"]
+
+
+def test_research_paper_cache_is_used_when_every_primary_fetch_fails(tmp_path, monkeypatch):
+    import docich.adapters.research_paper_program as program
+
+    metadata, bundle = _cache_test_inputs()
+    candidate = SimpleNamespace(url="https://arxiv.org/abs/2610.12345")
+    now = [1000.0]
+    monkeypatch.setattr(program, "time", lambda: now[0])
+    monkeypatch.setattr(program, "discover_candidates", lambda queries, *, env, timeout_sec: SimpleNamespace(
+        ok=True,
+        candidates=(candidate,),
+        queries_used=tuple(queries),
+        search_backends=("arxiv",),
+        search_fallback_reasons=(),
+        search_attempted_backends=("arxiv",),
+    ))
+    monkeypatch.setattr(program, "fetch_primary_paper", lambda *args, **kwargs: SimpleNamespace(
+        ok=True, status="ok", metadata=metadata, bundle=bundle,
+    ))
+    monkeypatch.setattr(program, "generate_record", lambda *args, **kwargs: SimpleNamespace(
+        ok=True, record=_fixture_record(),
+    ))
+    adapter = ResearchPaperProgramViewAdapter(
+        _global(tmp_path), _spec(tmp_path, generation=9, runtime_id="g9-cache0001")
+    )
+    assert adapter.build_session_payload()["corner"] == CORNER_ID
+
+    now[0] = 1001.0
+    monkeypatch.setattr(program, "fetch_primary_paper", lambda *args, **kwargs: SimpleNamespace(
+        ok=False, status="unavailable", metadata=None, bundle=None,
+    ))
+    fallback_adapter = ResearchPaperProgramViewAdapter(
+        _global(tmp_path), _spec(tmp_path, generation=10, runtime_id="ga-cache0002")
+    )
+    payload = fallback_adapter.build_session_payload()
+
+    assert payload["corner"] == CORNER_ID
+    evidence = json.loads(fallback_adapter.prepare_state_path.read_text(encoding="utf-8"))["entries"][VIEW_NAME]
+    assert evidence["status"] == "ok"
+    assert evidence["material_cache"] == "hit"
+    assert evidence["material_cache_reason"] == "material_fetch_failure"
+    assert evidence["material_cache_fallback_count"] == 1
+    assert evidence["material_cache_age_sec"] == 1
+
+    now[0] = 1002.0
+    monkeypatch.setattr(program, "generate_record", lambda *args, **kwargs: SimpleNamespace(
+        ok=False, status="invalid_output", reason="invalid_text", record=None,
+    ))
+    draft_failure_adapter = ResearchPaperProgramViewAdapter(
+        _global(tmp_path), _spec(tmp_path, generation=11, runtime_id="gb-cache0003")
+    )
+    with pytest.raises(AdapterError, match="draft unavailable"):
+        draft_failure_adapter.build_session_payload()
+    evidence = json.loads(draft_failure_adapter.prepare_state_path.read_text(encoding="utf-8"))["entries"][VIEW_NAME]
+    assert evidence["status"] == "invalid_output"
+    assert evidence["material_cache"] == "hit"
+    assert evidence["material_cache_reason"] == "material_fetch_failure"
+    assert evidence["material_cache_fallback_count"] == 2
+    assert evidence["material_cache_age_sec"] == 2
 
 
 def test_research_paper_cache_corruption_cannot_widen_the_arxiv_primary_contract(tmp_path, monkeypatch):

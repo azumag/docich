@@ -172,11 +172,40 @@ class ResearchPaperProgramViewAdapter(NewCornerProgramViewAdapter):
         material_cache = ""
         material_cache_reason = ""
         material_cache_fallback_count = 0
+        material_cache_age_sec = 0
         # Cache keys use the normalized configured query set.  A rate-limited
         # discovery can stop before ``queries_used`` contains every planned
         # query; keying that partial attempt would make the exact static-topic
         # cache unreachable precisely when fallback is needed.
         cache_queries = tuple(" ".join(query.split()) for query in queries)
+
+        def cached_primary():
+            # Reuse only one fully bounded arXiv package after the live path
+            # has already failed; cache metadata is revalidated before it can
+            # bypass the primary fetcher.
+            cached = take_cached_material(
+                self.g.state_dir,
+                corner_id=CORNER_ID,
+                theme_id="config",
+                queries=cache_queries,
+                now=time(),
+            )
+            if cached is None:
+                return None
+            cached_status, cached_items, cached_count, cached_metadata, cached_age = cached
+            cached_metadata = _cached_primary_metadata(cached_metadata, cached_items)
+            if cached_metadata is None:
+                return None
+            return (
+                PrimaryPaperResult(
+                    "ok",
+                    cached_metadata,
+                    VerifiedWebBundle(cached_status, cached_items, cache_queries),
+                ),
+                cached_count,
+                cached_age,
+            )
+
         for round_index in range(DISCOVERY_ROUNDS):
             if round_index:
                 sleep(DISCOVERY_RETRY_DELAY_S)
@@ -232,25 +261,11 @@ class ResearchPaperProgramViewAdapter(NewCornerProgramViewAdapter):
                 if discovery is not None and status not in {"disabled", "invalid_config", "invalid_input"}:
                     reason = _discovery_failure_reason(discovery)
                 if reason in {"search_rate_limited", "search_transport_failure"}:
-                    cached = take_cached_material(
-                        self.g.state_dir,
-                        corner_id=CORNER_ID,
-                        theme_id="config",
-                        queries=cache_queries,
-                        now=time(),
-                    )
-                    if cached is not None:
-                        cached_status, cached_items, cached_count, cached_metadata = cached
-                        cached_metadata = _cached_primary_metadata(cached_metadata, cached_items)
-                        if cached_metadata is not None:
-                            primary = PrimaryPaperResult(
-                                "ok",
-                                cached_metadata,
-                                VerifiedWebBundle(cached_status, cached_items, cache_queries),
-                            )
-                            material_cache = "hit"
-                            material_cache_reason = reason
-                            material_cache_fallback_count = cached_count
+                    cache_result = cached_primary()
+                    if cache_result is not None:
+                        primary, material_cache_fallback_count, material_cache_age_sec = cache_result
+                        material_cache = "hit"
+                        material_cache_reason = reason
                 if primary is None:
                     self._write_prepare_evidence(
                         evidence_status, "discovery", reason,
@@ -261,8 +276,15 @@ class ResearchPaperProgramViewAdapter(NewCornerProgramViewAdapter):
                     raise AdapterError(
                         f"research-paper discovery unavailable ({status}; discovery_rounds={rounds})"
                     )
+            if primary is None and primary_status == "unavailable":
+                cache_result = cached_primary()
+                if cache_result is not None:
+                    primary, material_cache_fallback_count, material_cache_age_sec = cache_result
+                    material_cache = "hit"
+                    material_cache_reason = "material_fetch_failure"
             if primary is None:
-                self._write_prepare_evidence("material_unavailable", "primary")
+                reason = "material_fetch_failure" if primary_status == "unavailable" else ""
+                self._write_prepare_evidence("material_unavailable", "primary", reason)
                 raise AdapterError(
                     f"research-paper primary source unavailable ({primary_status}; "
                     f"discovery_rounds={rounds}; fetch_attempts={fetch_attempts})"
@@ -285,7 +307,13 @@ class ResearchPaperProgramViewAdapter(NewCornerProgramViewAdapter):
             # A generation that cannot finish inside preflight is a guaranteed
             # timeout.  Refuse before invoking the paid chain so a slow search
             # does not convert the same failure into avoidable provider spend.
-            self._write_prepare_evidence("timeout", "draft")
+            self._write_prepare_evidence(
+                "timeout", "draft",
+                material_cache=material_cache,
+                material_cache_reason=material_cache_reason,
+                material_cache_fallback_count=material_cache_fallback_count,
+                material_cache_age_sec=material_cache_age_sec,
+            )
             raise AdapterError("research-paper draft unavailable (timeout)")
         draft = generate_record(
             primary.metadata,
@@ -297,7 +325,13 @@ class ResearchPaperProgramViewAdapter(NewCornerProgramViewAdapter):
         if not draft.ok or draft.record is None:
             status = _prepare_status(draft.status)
             stage = "config" if status in {"disabled", "invalid_config"} else "draft"
-            self._write_prepare_evidence(status, stage, getattr(draft, "reason", ""))
+            self._write_prepare_evidence(
+                status, stage, getattr(draft, "reason", ""),
+                material_cache=material_cache,
+                material_cache_reason=material_cache_reason,
+                material_cache_fallback_count=material_cache_fallback_count,
+                material_cache_age_sec=material_cache_age_sec,
+            )
             raise AdapterError(f"research-paper draft unavailable ({draft.status})")
 
         record = dict(draft.record)
@@ -310,7 +344,13 @@ class ResearchPaperProgramViewAdapter(NewCornerProgramViewAdapter):
         try:
             validate_record(record, CORNER_ID)
         except (CornerRuntimeError, TypeError, ValueError, KeyError):
-            self._write_prepare_evidence("invalid_record", "validation")
+            self._write_prepare_evidence(
+                "invalid_record", "validation",
+                material_cache=material_cache,
+                material_cache_reason=material_cache_reason,
+                material_cache_fallback_count=material_cache_fallback_count,
+                material_cache_age_sec=material_cache_age_sec,
+            )
             raise AdapterError("research-paper record failed the runtime contract") from None
         self._write_prepare_evidence(
             "ok", "production",
@@ -320,6 +360,7 @@ class ResearchPaperProgramViewAdapter(NewCornerProgramViewAdapter):
             material_cache=material_cache,
             material_cache_reason=material_cache_reason,
             material_cache_fallback_count=material_cache_fallback_count,
+            material_cache_age_sec=material_cache_age_sec,
         )
         return {"corner": CORNER_ID, "record": record}
 
