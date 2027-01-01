@@ -531,9 +531,12 @@ class GnurobotsResolverTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             st = read_strategy_for_game("gnurobots", Path(td) / "missing.json")
             self.assertEqual(st["food_urgency"], 400.0)
-            self.assertNotIn("w_collision", st)  # robots既定は混入しない
+            # ``w_collision`` was retired, so checking only that key would not
+            # prove game isolation.  Use the live robots-only weight instead.
+            self.assertNotIn("w_dist", st)
             st2 = read_strategy_for_game("robots", Path(td) / "missing.json")
             self.assertIn("w_dist", st2)
+            self.assertNotIn("food_urgency", st2)
 
 
 class PerturbTest(unittest.TestCase):
