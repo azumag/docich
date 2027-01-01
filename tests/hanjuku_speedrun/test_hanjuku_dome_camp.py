@@ -27,7 +27,8 @@ DOMES = {'g1075-boss-target-enclosure.png': (173, 42),
          'g1075-ch3-dome-camp-cave-ring.png': (141, 26),
          'g1097-dome-beside-house.png': (142, 117),
          'g1097-probe-dome-under-cursor.png': (131, 110),
-         'g1097-probe-fort-list.png': (132, 110)}
+         'g1097-probe-fort-list.png': (132, 110),
+         'g2025-adopted-enemy-map.png': (102, 96)}   # our fort beside エッグママ
 # Frames that show a 砦 next to an ordinary tent (checked in
 # test_hanjuku_ch9_fort_and_cliff_tent.py): the 565 readback of a local core.
 WITH_TENT = {'g1190-ch9-tao-fort-and-cliff-tent-565.png',
