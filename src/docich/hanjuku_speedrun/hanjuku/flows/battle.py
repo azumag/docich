@@ -4182,13 +4182,14 @@ def observe_boss_monster(screen, mem, phase=None, struck_red=False):
     if not rta_chart.enabled() or mem.get('chapter') == 4 or not _is_boss_entry_seed(cur):
         return
     fight = cur.get('boss_fight')
-    swallowed = (screen.kind == 'text'
+    swallowed = (screen.kind == 'text' and not screen.header
                  and CAPE_LINES.search(re.sub(r'\s', '', screen.text or '')) is not None)
     if isinstance(fight, dict) and (struck_red or swallowed):
         # The whole arena red is our general being struck down, not the boss's
         # defeat stage (エッグママ, g2025 2027-01-01: four losses booked as wins).
         fight['struck_red'] = True
     defeat_stage = (isinstance(fight, dict) and screen.kind == 'text' and not screen.header
+                    and not swallowed
                     and ((phase == 'concert' and not struck_red)
                          or (screen.text or '').lstrip().startswith(f"{fight['enemy']}「")))
     if defeat_stage and not _boss_fight_close_ends_entry(mem, fight, screen.kind):
@@ -4196,7 +4197,8 @@ def observe_boss_monster(screen, mem, phase=None, struck_red=False):
         # Its menu may never open: スーモン answered クーモン's fall by beating
         # バトウラ with the first move, and the win was booked as undecided
         # (g2025 2027-01-01 16:45:27-16:45:55).
-        if fight.get('ally_hp') != 0:
+        # Booked once: a later stage page must not clear the next form's blow.
+        if fight.get('ally_hp') != 0 and not fight.get('form_felled'):
             fight['form_felled'] = True
             fight.pop('struck_red', None)
     elif defeat_stage:

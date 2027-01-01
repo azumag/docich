@@ -439,3 +439,22 @@ def test_the_cape_after_coomon_fell_keeps_the_win():
     last = [r for r in mem['_records'] if r['decision'] == 'battle_result'][-1]
     assert (last['enemy'], last['outcome']) == ('クーモン', 'win')
     assert _sorties(mem)['12-B1']['fell'] is True
+
+
+def test_a_later_stage_page_does_not_clear_the_next_forms_blow():
+    mem = _batoura_beats_coomon()
+    _, state = decide(saved('g2025-soumon-cape-call.png'), {'policy': mem})
+    mem = state['policy']
+    battle.observe_boss_monster(Screen([], None, '「……', kind='text'), mem, phase='concert')
+    battle._close_boss_entry_seed(mem, mem['battle'], 'map', 'test')
+    assert _sorties(mem)['12-B1']['fell'] is True
+
+
+def test_the_cape_line_is_never_the_defeat_stage():
+    mem = seeded()
+    mem['sorties'] = {'12-B1': {'general': 'ラクレット', 'target': 'ボス', 'status': 'arrived'}}
+    see(mem, 'スーモン', 1210, ally=('ラクレット', 85))
+    line = Screen([], None, 'きたれよ わが げんわくの くうかんへ!', kind='text')
+    battle.observe_boss_monster(line, mem, phase='concert')
+    battle._close_boss_entry_seed(mem, mem['battle'], 'map', 'test')
+    assert [r for r in mem['_records'] if r['decision'] == 'battle_result'][-1]['outcome'] == 'loss'

@@ -623,7 +623,7 @@ def test_persisted_trade_hold_cannot_exempt_another_owners_unknown_screen(monkey
     state['no_input_frames'] = [frame.digest()]
     state['no_input_streak'] = NO_INPUT_HOLD_MAX
     # The higher-priority owner prevents trade_guard_step from running.
-    monkeypatch.setattr(policy, 'defender_egg_pending_step', lambda _screen, _mem: [])
+    monkeypatch.setattr(policy, 'defender_egg_pending_step', lambda _screen, _mem, phase=None: [])
     actions, state = decide(frame, state)
     assert state['phase'] == 'transition'
     assert actions == [ordinary_pad('a')]
