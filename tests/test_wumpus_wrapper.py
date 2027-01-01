@@ -64,6 +64,29 @@ def test_wumpus_awake_wumpus_may_share_a_hazard_room():
     assert player.infer()["wumpus_candidates"] == {8}
 
 
+def test_wumpus_wake_transforms_candidates_by_one_tunnel():
+    player = wumpus_auto.Player()
+    player.wumpus_positive.append({1, 2})
+    player.not_wumpus.update(set(range(20)) - {1, 2})
+    player.observe("MISSED\nYOU ARE IN ROOM 1\nTUNNELS LEAD TO 2 5 8\n")
+    # The pre-move support was {1,2}.  Staying or moving one tunnel reaches
+    # {0,1,2,3,9,11}; the post-move no-smell observation in room 0 then
+    # excludes 0,1,4,7, leaving exactly the rooms below.
+    assert player.infer()["wumpus_candidates"] == {2, 3, 9, 11}
+
+
+def test_wumpus_missed_arrow_path_is_negative_premove_evidence():
+    player = wumpus_auto.Player()
+    player.wumpus_positive.append({1, 4})
+    player.not_wumpus.update(set(range(20)) - {1, 4})
+    player.last_shot_path = [1]
+    player.observe("MISSED\nYOU ARE IN ROOM 1\nTUNNELS LEAD TO 2 5 8\n")
+    # Room 1 cannot have contained the pre-move Wumpus because the valid arrow
+    # passed through it and missed.  Only pre-move room 4 remains; after the
+    # one-step wake move and the post-move no-smell observation, {3,5} remain.
+    assert player.infer()["wumpus_candidates"] == {3, 5}
+
+
 def test_wumpus_shoots_a_simple_path_covering_every_wumpus_candidate():
     player = wumpus_auto.Player()
     player.room = 0
