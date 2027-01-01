@@ -123,13 +123,14 @@ def decide(text: str, weights: dict) -> str | None:
                 food.add((x, y))
             elif ch == "&":
                 ghosts.add((x, y))
-            elif ch in "0123456789":
+            elif ch in "0123456789:":
                 # pacman.c DrawWindow renders ordinary ghosts as '&', but while
-                # a power-up is active it renders every vulnerable ghost as the
-                # remaining seconds digit (tleft + '0').  Those digits are the
+                # a power-up is active it renders every vulnerable ghost as
+                # tleft + '0'.  At level 1 the initial 10-second timer is
+                # therefore ':' (ASCII 58), not a digit.  Those glyphs are the
                 # actual blue ghosts, not wall or HUD noise: they move at half
                 # speed and are worth far more than a one-point pellet.
-                vulnerable_ghosts[(x, y)] = int(ch)
+                vulnerable_ghosts[(x, y)] = 10 if ch == ":" else int(ch)
     if len(heads) != 1:
         return None
     head = heads[0]
