@@ -134,16 +134,31 @@ def _compression_state(path, owner_uid):
     return st
 
 
-def _compress_candidate(path, owner_uid):
+def _compress_candidate(path, owner_uid, sys_tmp=DEFAULT_SYS_TMP):
     st = _compression_state(path, owner_uid)
     if st is None:
         raise OSError("unsafe_candidate")
     path = Path(path)
     parent = path.parent
-    try:
-        parent_stat = os.lstat(parent)
-    except OSError:
-        parent_stat = None
+    sys_tmp = Path(os.path.realpath(str(sys_tmp)))
+    parent_fd = None
+    parent_stat = None
+    if parent != sys_tmp:
+        try:
+            parent_fd = os.open(
+                parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
+            )
+            parent_stat = os.fstat(parent_fd)
+            if (not stat.S_ISDIR(parent_stat.st_mode)
+                    or parent_stat.st_uid != owner_uid):
+                os.close(parent_fd)
+                parent_fd = None
+                parent_stat = None
+        except OSError:
+            if parent_fd is not None:
+                os.close(parent_fd)
+            parent_fd = None
+            parent_stat = None
     try:
         proc = subprocess.run(
             ["gzip", "-1", "--", str(path)], stdin=subprocess.DEVNULL,
@@ -161,18 +176,27 @@ def _compress_candidate(path, owner_uid):
         # timestamps.  This is safe for detection because a concurrent producer
         # still leaves the new child itself young, and the full descendant scan
         # remains authoritative; the root mtime must not be refreshed merely as
-        # a side effect of retention compression.
-        if parent_stat is not None:
+        # a side effect of retention compression.  The restore uses the fd
+        # opened before compression rather than resolving ``parent`` again:
+        # a renamed or replaced directory at the old pathname must not receive
+        # the original timestamps.  ``sys_tmp`` itself is excluded because
+        # retention must never make the shared temporary root look artificially
+        # idle.
+        if parent_fd is not None and parent_stat is not None:
             try:
-                current_parent_stat = os.lstat(parent)
-                if stat.S_ISDIR(current_parent_stat.st_mode) and not parent.is_symlink():
+                current_parent_stat = os.fstat(parent_fd)
+                if (stat.S_ISDIR(current_parent_stat.st_mode)
+                        and current_parent_stat.st_uid == owner_uid
+                        and current_parent_stat.st_dev == parent_stat.st_dev
+                        and current_parent_stat.st_ino == parent_stat.st_ino):
                     os.utime(
-                        parent,
+                        parent_fd,
                         ns=(parent_stat.st_atime_ns, parent_stat.st_mtime_ns),
-                        follow_symlinks=False,
                     )
             except OSError:
                 pass
+            finally:
+                os.close(parent_fd)
     try:
         output_size = os.lstat(str(path) + ".gz").st_size
     except OSError:
@@ -265,7 +289,7 @@ def run(*, sys_tmp=DEFAULT_SYS_TMP, apply=False, owner_uid=None, use_sudo=True):
             result["compress"]["input_bytes"] += state.st_size
             continue
         try:
-            input_size, output_size = _compress_candidate(path, owner_uid)
+            input_size, output_size = _compress_candidate(path, owner_uid, sys_tmp)
         except (OSError, subprocess.TimeoutExpired):
             result["compress"]["errors"] += 1
             continue
