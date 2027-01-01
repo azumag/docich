@@ -63,7 +63,7 @@ h1{font-size:22px;line-height:1;margin:0;letter-spacing:.05em;color:#f2d28a}.eye
 <script>
 'use strict';
 const FALLBACK_SECONDS=9;
-let current=-1,slideCount=0,serverSync=false,lastServerIndex=0;
+let current=-1,slideCount=0,serverSync=false,lastServerIndex=0,lastGood=null,syncError=false,lastStatusKey='';
 function fit(){const el=document.getElementById('stage');const s=Math.min(innerWidth/960,innerHeight/540);el.style.transform=`scale(${s})`;el.style.left=`${(innerWidth-960*s)/2}px`;el.style.top=`${(innerHeight-540*s)/2}px`;}
 addEventListener('resize',fit);fit();
 function esc(v){return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
@@ -81,14 +81,16 @@ function render(data){
  if(!slide){document.getElementById('unavailable').hidden=false;return;}
  document.getElementById('unavailable').hidden=true;
  const idx=slide.slide_index|0;
- if(idx===current&&slideCount)return;
+ const statusKey=idx+'/'+slideCount+'/'+(serverSync?'server':'preview')+'/'+(syncError?'retry':'live');
+ if(idx===current&&statusKey===lastStatusKey)return;
  current=idx;
+ lastStatusKey=statusKey;
  document.getElementById('badge').textContent=slide.badge||'解説';
  document.getElementById('title').textContent=slide.title||'時事ニュースコーナー';
  document.getElementById('topic').textContent=slide.topic||'';
  document.getElementById('bullets').innerHTML=(slide.bullets||[]).map(x=>'<li>'+esc(x)+'</li>').join('');
  document.getElementById('highlight').textContent=slide.highlight||'';
- document.getElementById('counter').textContent=(idx+1)+' / '+slideCount+(serverSync?'':' （プレビュー巡回）');
+ document.getElementById('counter').textContent=(idx+1)+' / '+slideCount+(serverSync?'':' （プレビュー巡回）')+(syncError?' （同期再試行中）':'');
  document.getElementById('progress').innerHTML=Array.from({length:slideCount},(_,i)=>'<span class="dot'+(i===idx?' on':'')+'"></span>').join('');
 }
 async function refresh(){
@@ -97,8 +99,20 @@ async function refresh(){
   if(!response.ok)throw new Error('bad status');
   const data=await response.json();
   if(!data.ok)throw new Error('bad payload');
+  // The payload is fixed for the life of one corner.  A one-shot loopback
+  // timeout must not blank the broadcast between narration-synced polls;
+  // keep the last verified slide and mark only the small counter as retrying.
+  lastGood=data;
+  syncError=false;
   render(data);
- }catch(e){document.getElementById('unavailable').hidden=false;}
+ }catch(e){
+  if(lastGood){
+   syncError=true;
+   render(lastGood);
+  }else{
+   document.getElementById('unavailable').hidden=false;
+  }
+ }
 }
 refresh();setInterval(refresh,1000);
 </script></html>
