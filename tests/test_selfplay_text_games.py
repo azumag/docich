@@ -134,6 +134,26 @@ def test_twenty48_bitboard_moves_match_the_rendered_board_reference():
             assert moved == twenty48._encode_board(reference)
 
 
+def test_twenty48_terminal_move_does_not_enter_spawn_search(monkeypatch):
+    board = [
+        [1024, 1024, 0, 0],
+        [0, 0, 0, 0],
+        [0, 0, 0, 0],
+        [0, 0, 0, 0],
+    ]
+    chance_boards = []
+
+    def fake_chance(board, depth):
+        chance_boards.append(board)
+        return 0.0
+
+    monkeypatch.setattr(twenty48, "_chance_value", fake_chance)
+    assert twenty48.choose_move(board, random.Random(0)) == "left"
+    # Up is unchanged, left/right already end the match, and down is the only
+    # valid non-terminal move that still needs a random-spawn reply.
+    assert len(chance_boards) == 1
+
+
 def test_twenty48_endgame_depth_is_uniform_across_candidate_moves(monkeypatch):
     captured_depths = []
 

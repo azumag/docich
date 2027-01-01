@@ -130,6 +130,14 @@ MAX_SEARCH_ENTRIES = 50_000
 # one-ply policy and 91/100 when the second ply already started at six empty
 # cells.
 ENDGAME_EMPTY_MAX = 5
+WIN_EXPONENT = 11
+# The broadcast match ends as soon as 2048 exists, so a proved win is a
+# terminal utility rather than another snake-layout heuristic.  One million is
+# far outside the merge-score/heuristic range reachable before that terminal
+# point; even a small probability of losing a guaranteed win therefore
+# outranks any score gained by delaying it.  The constant is never added to
+# the displayed score.
+WIN_VALUE = 1_000_000.0
 
 _HEURISTIC_CACHE: dict[int, float] = {}
 _BEST_VALUE_CACHE: dict[int, float] = {}
@@ -343,6 +351,30 @@ def _store_search_value(cache: dict[int, float], key: int, value: float) -> floa
     return value
 
 
+def _has_win(board: int) -> bool:
+    return any(
+        ((board >> (4 * index)) & 0xF) >= WIN_EXPONENT
+        for index in range(16)
+    )
+
+
+def _move_outcome_value(board: int, gained: int, spawn_depth: int) -> float:
+    """Value a player move before the random spawn reply.
+
+    A 2048 tile decides the real match even though the main loop completes
+    the current spawn/frame before its outer win condition is rechecked.
+    Search therefore must not imagine further spawns or replies after that
+    point.  ``spawn_depth < 0`` is the static leaf case used by a depth-zero
+    reply; otherwise the value includes exactly ``spawn_depth`` additional
+    spawn/reply plies.
+    """
+    if _has_win(board):
+        return gained + WIN_VALUE
+    if spawn_depth < 0:
+        return gained + _heuristic_bits(board)
+    return gained + _chance_value(board, spawn_depth)
+
+
 def _best_value(board: int, depth: int) -> float:
     # Both depth values used here fit in the low two bits, so shifting the
     # 64-bit board makes an exact transposition key.  Chance branches often
@@ -359,13 +391,10 @@ def _best_value(board: int, depth: int) -> float:
             valid.append((nxt, gained))
     if not valid:
         return _store_search_value(_BEST_VALUE_CACHE, key, 0.0)
-    if depth <= 0:
-        value = max(gained + _heuristic_bits(nxt) for nxt, gained in valid)
-    else:
-        value = max(
-            gained + _chance_value(nxt, depth - 1)
-            for nxt, gained in valid
-        )
+    value = max(
+        _move_outcome_value(nxt, gained, depth - 1)
+        for nxt, gained in valid
+    )
     return _store_search_value(_BEST_VALUE_CACHE, key, value)
 
 
@@ -398,7 +427,7 @@ def choose_move(board: list[list[int]], rng: random.Random) -> str | None:
         nxt, gained, changed = _move_bits(encoded, direction)
         if not changed:
             continue
-        value = gained + _chance_value(nxt, depth)
+        value = _move_outcome_value(nxt, gained, depth)
         if best_value is None or value > best_value:
             best_value = value
             best_direction = direction
