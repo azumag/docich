@@ -23,7 +23,7 @@ from .relative_value import scan_relative_value_opportunities
 from .risk import CapitalPolicy, allocate_opportunities
 from .strategies import scan_opportunities, select_diversified_opportunities
 from .strategy_store import load_strategy_policy
-from .status import build_public_status, freshness_summary_payload, write_public_status
+from .status import build_public_status, book_top_rotation_payload, freshness_summary_payload, write_public_status
 from .settlement import MultiLegSettlement, settlement_observation_id, simulate_multileg_settlement
 
 
@@ -54,6 +54,7 @@ _SIGNAL_SUMMARY_KEYS = {"candidate_count", "selected_count", "rejected_count", "
 _WORKER_SUMMARY_KEYS = {
     "cycle_index", "last_success_at", "next_cycle_at", "frame_error_count",
     "arbitrage_candidate_count", "new_fill_count", "new_settlement_count", "error_codes",
+    "book_top_rotation",
 }
 _FRAME_KEYS = {"timeframe_seconds", "timestamps", "closes", "volumes"}
 _STRATEGY_SNAPSHOT_KEYS = {
@@ -199,10 +200,15 @@ def _safe_existing_status(path: Path) -> dict[str, Any]:
         if isinstance(summary, dict) else {}
     )
     worker_summary = data.get("worker_summary", {})
-    safe["worker_summary"] = (
+    safe_worker_summary = (
         {key: worker_summary[key] for key in _WORKER_SUMMARY_KEYS if key in worker_summary}
         if isinstance(worker_summary, dict) else {}
     )
+    if "book_top_rotation" in safe_worker_summary:
+        safe_worker_summary["book_top_rotation"] = book_top_rotation_payload(
+            safe_worker_summary["book_top_rotation"]
+        )
+    safe["worker_summary"] = safe_worker_summary
     freshness = data.get("market_freshness", {})
     safe["market_freshness"] = (
         {str(symbol): dict(entry) for symbol, entry in freshness.items()

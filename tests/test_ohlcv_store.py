@@ -23,7 +23,12 @@ from docich.trading.ohlcv_store import (
     ohlcv_db_path,
     trading_ohlcv_db_path,
 )
-from docich.trading.worker import _book_top_rotation_symbol, _sample_book_top_rotation, run_worker_cycle
+from docich.trading.worker import (
+    _book_top_rotation_symbol,
+    _fetch_book_top_sample,
+    _sample_book_top_rotation,
+    run_worker_cycle,
+)
 
 D = Decimal
 DAY = "2026-12-01"
@@ -563,21 +568,181 @@ def test_book_top_sampler_skips_duplicate_and_low_budget_without_fetch():
     duplicate = _sample_book_top_rotation(
         gateway,
         ["BTC/JPY"],
-        now=WORKER_NOW,
         observation_now_fn=lambda: WORKER_NOW,
         book_top_store=None,
         remaining_budget_s=120,
-        attempted_symbols={"BTC/JPY"},
+        recorded_symbols={"BTC/JPY"},
     )
-    assert duplicate["status"] == "already_attempted"
+    assert duplicate["status"] == "already_recorded"
     assert gateway.depth_calls == []
     low_budget = _sample_book_top_rotation(
         gateway,
         ["BTC/JPY"],
-        now=WORKER_NOW,
         observation_now_fn=lambda: WORKER_NOW,
         book_top_store=object(),
         remaining_budget_s=0,
     )
     assert low_budget["status"] == "skipped_budget"
     assert gateway.depth_calls == []
+
+
+def test_worker_cycle_reports_book_top_record_error(tmp_path):
+    g = _global(tmp_path)
+    gateway = _FlatWorkerGateway()
+    with mock.patch.object(OhlcvStore, "record_book_tops", side_effect=sqlite3.Error("write failed")):
+        result = run_worker_cycle(
+            g,
+            gateway=gateway,
+            cycle_index=1,
+            now=WORKER_NOW,
+            observation_now_fn=lambda: WORKER_NOW,
+        )
+    assert result.worker_state == "paper_worker_idle"
+    assert result.error_codes == ()
+    status = json.loads((g.state_dir / "trading" / "status.json").read_text(encoding="utf-8"))
+    rotation = status["worker_summary"]["book_top_rotation"]
+    assert rotation["status"] == "record_error"
+    assert rotation["symbol"] == "BTC/JPY"
+
+
+def test_worker_cycle_throttles_rotation_to_one_attempt_per_minute(tmp_path):
+    g = _global(tmp_path)
+    gateway = _FlatWorkerGateway()
+    observation_times = {1: WORKER_NOW, 2: WORKER_NOW + 10.0}
+    for cycle_index in (1, 2):
+        result = run_worker_cycle(
+            g,
+            gateway=gateway,
+            cycle_index=cycle_index,
+            now=WORKER_NOW,
+            observation_now_fn=lambda cycle_index=cycle_index: observation_times[cycle_index],
+        )
+        assert result.worker_state == "paper_worker_idle"
+    assert gateway.depth_calls == [(('BTC/JPY',), 1)]
+    status = json.loads((g.state_dir / "trading" / "status.json").read_text(encoding="utf-8"))
+    rotation = status["worker_summary"]["book_top_rotation"]
+    assert rotation["status"] == "throttled"
+    assert rotation["previous_status"] == "sampled"
+
+
+class _DiscoveryFailWorkerGateway(_FlatWorkerGateway):
+    def discover_markets(self):
+        raise ValueError("discovery unavailable")
+
+
+def test_worker_cycle_error_status_preserves_allowlisted_rotation(tmp_path):
+    g = _global(tmp_path)
+    result = run_worker_cycle(
+        g,
+        gateway=_FlatWorkerGateway(),
+        cycle_index=1,
+        now=WORKER_NOW,
+        observation_now_fn=lambda: WORKER_NOW,
+    )
+    assert result.worker_state == "paper_worker_idle"
+    result = run_worker_cycle(
+        g,
+        gateway=_DiscoveryFailWorkerGateway(),
+        cycle_index=2,
+        now=WORKER_NOW,
+        observation_now_fn=lambda: WORKER_NOW,
+    )
+    assert result.worker_state == "paper_worker_degraded"
+    status = json.loads((g.state_dir / "trading" / "status.json").read_text(encoding="utf-8"))
+    rotation = status["worker_summary"]["book_top_rotation"]
+    assert rotation["status"] == "sampled"
+    assert rotation["symbol"] == "BTC/JPY"
+    assert rotation["recorded_samples"] == 1
+
+
+class _TradingBookFailWorkerGateway(_FlatWorkerGateway):
+    def fetch_market_frames(self, symbols, *, timeframe, limit, now):
+        symbol = list(symbols)[0]
+        return {symbol: _frame(symbol)}
+
+    def fetch_depth_books(self, symbols, *, now, limit=20):
+        self.depth_calls.append((tuple(symbols), int(limit)))
+        if int(limit) != 1:
+            raise ValueError("trading book unavailable")
+        symbol = list(symbols)[0]
+        return {symbol: _book(symbol)}
+
+
+def test_failed_trading_book_does_not_suppress_rotation_sample(tmp_path):
+    g = _global(tmp_path)
+    gateway = _TradingBookFailWorkerGateway()
+    result = run_worker_cycle(
+        g,
+        gateway=gateway,
+        cycle_index=1,
+        now=WORKER_NOW,
+        observation_now_fn=lambda: WORKER_NOW,
+    )
+    assert result.worker_state == "paper_worker_idle"
+    assert (('BTC/JPY',), 20) in gateway.depth_calls
+    assert (('BTC/JPY',), 1) in gateway.depth_calls
+    status = json.loads((g.state_dir / "trading" / "status.json").read_text(encoding="utf-8"))
+    rotation = status["worker_summary"]["book_top_rotation"]
+    assert rotation["status"] == "sampled"
+
+
+
+def test_worker_cycle_low_budget_skips_rotation_without_fetch(tmp_path):
+    g = _global(tmp_path)
+    gateway = _FlatWorkerGateway()
+    ticks = iter([0.0] + [999.0] * 100)
+
+    def monotonic():
+        return next(ticks, 999.0)
+
+    run_worker_cycle(
+        g,
+        gateway=gateway,
+        cycle_index=1,
+        now=WORKER_NOW,
+        observation_now_fn=lambda: WORKER_NOW,
+        monotonic_fn=monotonic,
+    )
+    assert gateway.depth_calls == []
+    status = json.loads((g.state_dir / "trading" / "status.json").read_text(encoding="utf-8"))
+    assert status["worker_summary"]["book_top_rotation"]["status"] == "skipped_budget"
+
+
+class _TopBookGateway:
+    def __init__(self, *, mismatched: bool = False):
+        self.top_calls = []
+        self.depth_calls = []
+        self.mismatched = mismatched
+
+    def fetch_top_books(self, symbols, *, now, limit=1):
+        self.top_calls.append((tuple(symbols), int(limit)))
+        symbol = list(symbols)[0]
+        if self.mismatched:
+            return {symbol: _book("ETH/JPY")}
+        return {symbol: _book(symbol)}
+
+    def fetch_depth_books(self, symbols, *, now, limit=20):
+        self.depth_calls.append((tuple(symbols), int(limit)))
+        symbol = list(symbols)[0]
+        return {symbol: _book(symbol)}
+
+
+def test_book_top_sample_prefers_top_books_and_rejects_mismatch(tmp_path):
+    with OhlcvStore(tmp_path / "ohlcv.sqlite") as store:
+        gateway = _TopBookGateway()
+        books, recorded, record_error = _fetch_book_top_sample(
+            gateway, "BTC/JPY", now=WORKER_NOW, book_top_store=store,
+        )
+        assert "BTC/JPY" in books
+        assert recorded == 1
+        assert record_error is False
+        assert gateway.top_calls == [(('BTC/JPY',), 1)]
+        assert gateway.depth_calls == []
+
+        mismatched = _TopBookGateway(mismatched=True)
+        books, recorded, record_error = _fetch_book_top_sample(
+            mismatched, "BTC/JPY", now=WORKER_NOW, book_top_store=store,
+        )
+        assert books == {}
+        assert recorded == 0
+        assert record_error is False

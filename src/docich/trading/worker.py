@@ -67,6 +67,9 @@ CYCLE_BUDGET_S = 120
 # and roughly one sample per symbol per 43 minutes at the production interval.
 BOOK_TOP_ROTATION_S = 60
 BOOK_TOP_ROTATION_MIN_REMAINING_S = 15
+_BOOK_TOP_ROTATION_THROTTLE_STATUSES = {
+    "already_recorded", "sampled", "unavailable", "record_error", "not_persisted", "throttled",
+}
 
 
 @dataclass(frozen=True)
@@ -334,6 +337,7 @@ def _run_arbitrage_phase(
     now: float,
     observation_now_fn=time.time,
     book_top_store: OhlcvStore | None = None,
+    recorded_symbols: set[str] | None = None,
 ) -> tuple[int, int, list[str]]:
     """Scan and persist complete public-data multi-leg observations."""
     triangle_symbols = find_triangle_symbols(markets)
@@ -344,7 +348,9 @@ def _run_arbitrage_phase(
     try:
         circuit_statuses = gateway.fetch_circuit_break_statuses(triangle_symbols)
         depth_books = gateway.fetch_depth_books(triangle_symbols, now=now, limit=BOOK_LIMIT)
-        _record_book_top_samples(book_top_store, depth_books)
+        persisted, _record_error = _record_book_top_samples(book_top_store, depth_books)
+        if recorded_symbols is not None:
+            recorded_symbols.update(persisted)
         expected = set(triangle_symbols)
         if set(circuit_statuses) != expected or set(depth_books) != expected:
             raise ValueError("arbitrage public data set is incomplete")
@@ -463,18 +469,28 @@ def _cap_reduced_buy(
     ), None
 
 
-def _record_book_top_samples(store: OhlcvStore | None, books) -> None:
-    """Best-effort spread evidence; persistence failure must never stop trading."""
+def _record_book_top_samples(store: OhlcvStore | None, books) -> tuple[frozenset[str], bool]:
+    """Best-effort spread evidence; persistence failure must never stop trading.
+
+    Returns ``(persisted_symbols, record_error)`` so observability callers can
+    distinguish a fetched book from evidence that actually reached SQLite.
+    Trading callers intentionally ignore the result.
+    """
     if store is None or not isinstance(books, dict) or not books:
-        return
+        return frozenset(), False
     try:
         samples = spread_samples_from_books(books)
     except Exception:
-        return
+        return frozenset(), False
+    if not samples:
+        return frozenset(), False
     try:
-        store.record_book_tops(samples)
+        written = store.record_book_tops(samples)
     except Exception:
-        pass
+        return frozenset(), True
+    if written != len(samples):
+        return frozenset(), False
+    return frozenset(str(symbol) for symbol, _observed_at, _spread in samples), False
 
 
 def _fetch_cycle_books(
@@ -484,7 +500,7 @@ def _fetch_cycle_books(
     now: float,
     limit: int = BOOK_LIMIT,
     book_top_store: OhlcvStore | None = None,
-    attempted_symbols: set[str] | None = None,
+    recorded_symbols: set[str] | None = None,
 ) -> dict[str, object]:
     """Fetch one executable book per symbol, isolating each symbol's failure.
 
@@ -501,8 +517,6 @@ def _fetch_cycle_books(
     if not callable(fetch):
         return {}
     def fetch_one(symbol: str):
-        if attempted_symbols is not None:
-            attempted_symbols.add(str(symbol))
         try:
             batch = fetch([symbol], now=now, limit=limit)
         except Exception:
@@ -526,7 +540,9 @@ def _fetch_cycle_books(
     else:
         rows = [fetch_one(symbol) for symbol in ordered]
     books = {symbol: book for symbol, book in rows if book is not None}
-    _record_book_top_samples(book_top_store, books)
+    persisted, _record_error = _record_book_top_samples(book_top_store, books)
+    if recorded_symbols is not None:
+        recorded_symbols.update(persisted)
     return books
 
 
@@ -536,25 +552,25 @@ def _fetch_book_top_sample(
     *,
     now: float,
     book_top_store: OhlcvStore | None,
-) -> dict[str, object]:
-    """Fetch one top-of-book sample, preferring the lighter top-of-book shape."""
+) -> tuple[dict[str, object], int, bool]:
+    """Fetch and persist one sample, returning ``(books, recorded_count, record_error)``."""
     fetch = getattr(gateway, "fetch_top_books", None)
     if not callable(fetch):
         fetch = getattr(gateway, "fetch_depth_books", None)
     if not callable(fetch):
-        return {}
+        return {}, 0, False
     try:
         batch = fetch([symbol], now=now, limit=1)
     except Exception:
-        return {}
+        return {}, 0, False
     if not isinstance(batch, dict):
-        return {}
+        return {}, 0, False
     book = batch.get(symbol)
     if book is None or getattr(book, "symbol", symbol) != symbol:
-        return {}
+        return {}, 0, False
     books = {symbol: book}
-    _record_book_top_samples(book_top_store, books)
-    return books
+    persisted, record_error = _record_book_top_samples(book_top_store, books)
+    return books, len(persisted), record_error
 
 
 def _book_top_rotation_symbol(symbols, *, now: float, interval_s: float = BOOK_TOP_ROTATION_S) -> str | None:
@@ -570,29 +586,42 @@ def _sample_book_top_rotation(
     gateway: Any,
     symbols,
     *,
-    now: float,
     observation_now_fn,
     book_top_store: OhlcvStore | None,
     remaining_budget_s: float,
-    attempted_symbols: set[str] | None = None,
+    recorded_symbols: set[str] | None = None,
+    previous_rotation: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
-    """Persist one best-effort trade-independent spread sample.
+    """Persist one best-effort trade-independent spread sample per wall-clock minute.
 
     Rotation deliberately continues even for inactive/waiting-candidate slots.
     Their opportunistic fill-time evidence can stop exactly when spread evidence
-    is most needed, so this sampler keeps a small unbiased time series instead.
-    Failures are reported in status but never degrade or alter trading.
+    is most needed, so this sampler adds a small trade-independent series instead.
+    The aggregate table still mixes provenance, so the series is less biased rather
+    than strictly unbiased. Failures are reported in status but never degrade or
+    alter trading.
     """
-    symbol = _book_top_rotation_symbol(symbols, now=now)
+    sample_now = float(observation_now_fn())
+    symbol = _book_top_rotation_symbol(symbols, now=sample_now)
+    rotation_slot = int(sample_now // float(BOOK_TOP_ROTATION_S))
     payload: dict[str, object] = {
         "rotation_seconds": BOOK_TOP_ROTATION_S,
+        "rotation_slot": rotation_slot,
         "symbol": symbol,
     }
     if symbol is None:
         payload["status"] = "empty"
         return payload
-    if attempted_symbols is not None and symbol in attempted_symbols:
-        payload["status"] = "already_attempted"
+    previous_status = previous_rotation.get("status") if isinstance(previous_rotation, Mapping) else None
+    previous_slot = previous_rotation.get("rotation_slot") if isinstance(previous_rotation, Mapping) else None
+    if (type(previous_slot) is int and previous_slot == rotation_slot
+            and isinstance(previous_status, str)
+            and previous_status in _BOOK_TOP_ROTATION_THROTTLE_STATUSES):
+        payload["status"] = "throttled"
+        payload["previous_status"] = previous_status
+        return payload
+    if recorded_symbols is not None and symbol in recorded_symbols:
+        payload["status"] = "already_recorded"
         return payload
     if book_top_store is None:
         payload["status"] = "store_unavailable"
@@ -600,13 +629,23 @@ def _sample_book_top_rotation(
     if remaining_budget_s < BOOK_TOP_ROTATION_MIN_REMAINING_S:
         payload["status"] = "skipped_budget"
         return payload
-    books = _fetch_book_top_sample(
+    books, recorded_count, record_error = _fetch_book_top_sample(
         gateway,
         symbol,
-        now=float(observation_now_fn()),
+        now=sample_now,
         book_top_store=book_top_store,
     )
-    payload["status"] = "sampled" if symbol in books else "unavailable"
+    if symbol not in books:
+        payload["status"] = "unavailable"
+    elif record_error:
+        payload["status"] = "record_error"
+    elif recorded_count <= 0:
+        payload["status"] = "not_persisted"
+    else:
+        payload["status"] = "sampled"
+        payload["recorded_samples"] = recorded_count
+        if recorded_symbols is not None:
+            recorded_symbols.add(symbol)
     return payload
 
 
@@ -722,6 +761,9 @@ def run_worker_cycle(
     event_path = state_dir / "events.jsonl"
     previous = _read_previous_status(status_path)
     prev_seq, prev_generated, prev_freshness, prev_coverage = _preserved_snapshot(previous)
+    previous_book_top_rotation = _preserved_summary(previous, "worker_summary").get("book_top_rotation")
+    if not isinstance(previous_book_top_rotation, Mapping):
+        previous_book_top_rotation = None
     market_cache = load_cache((state_dir / "market_cache.json"))
     prune_cache(market_cache, now=now)
     book_top_store = None
@@ -765,7 +807,7 @@ def run_worker_cycle(
 
         ordered = _rotation_order([str(symbol) for symbol in markets], cycle_index)
         fetch_deadline = float(monotonic_fn()) + CYCLE_BUDGET_S
-        book_attempted_symbols: set[str] = set()
+        book_recorded_symbols: set[str] = set()
         frames: dict[str, MarketFrame] = {}
         freshness: dict[str, dict[str, object]] = {}
         frame_error_count = 0
@@ -915,7 +957,7 @@ def run_worker_cycle(
                 resting_books = _fetch_cycle_books(
                     gateway, sorted({order.decision.symbol for order in open_resting}),
                     now=decision_now, book_top_store=book_top_store,
-                    attempted_symbols=book_attempted_symbols)
+                    recorded_symbols=book_recorded_symbols)
                 for order in open_resting:
                     symbol = order.decision.symbol
                     if decision_now >= order.expires_at:
@@ -977,7 +1019,7 @@ def run_worker_cycle(
             held_books = _fetch_cycle_books(
                 gateway, sorted(cost_basis), now=decision_now,
                 book_top_store=book_top_store,
-                attempted_symbols=book_attempted_symbols,
+                recorded_symbols=book_recorded_symbols,
             ) if cost_basis else {}
             exit_opportunities = () if unknown_exit_policy else scan_exit_opportunities(
                 frames, common_basis, now=decision_now,
@@ -1036,7 +1078,7 @@ def run_worker_cycle(
                         [decision.symbol],
                         now=decision_now,
                         book_top_store=book_top_store,
-                        attempted_symbols=book_attempted_symbols,
+                        recorded_symbols=book_recorded_symbols,
                     ))
                 try:
                     return _executable_buy(
@@ -1073,7 +1115,7 @@ def run_worker_cycle(
                  if item.side == "sell" and item.symbol not in books],
                 now=decision_now,
                 book_top_store=book_top_store,
-                attempted_symbols=book_attempted_symbols,
+                recorded_symbols=book_recorded_symbols,
             ))
             checked_entry_gate = False
             # Realized losses become known on exits. Recheck before any buys,
@@ -1184,16 +1226,17 @@ def run_worker_cycle(
             arbitrage_candidate_count, new_settlement_count, arbitrage_errors = _run_arbitrage_phase(
                 gateway=gateway, markets=markets, ledger=ledger, event_path=event_path, now=now,
                 observation_now_fn=observation_now_fn, book_top_store=book_top_store,
+                recorded_symbols=book_recorded_symbols,
             )
             errors.extend(arbitrage_errors)
         book_top_rotation = _sample_book_top_rotation(
             gateway,
             markets.keys(),
-            now=now,
             observation_now_fn=observation_now_fn,
             book_top_store=book_top_store,
             remaining_budget_s=fetch_deadline - float(monotonic_fn()),
-            attempted_symbols=book_attempted_symbols,
+            recorded_symbols=book_recorded_symbols,
+            previous_rotation=previous_book_top_rotation,
         )
         rejected_codes = [item.reason_code for item in selection.rejected]
         skipped_codes = rejected_codes + [item.reason_code for item in allocation.skipped]
@@ -1224,6 +1267,26 @@ def run_worker_cycle(
         # newly completed fill appear newer than the otherwise valid P/L mark
         # and hides it from the notification as "評価待ち".
         valuation_now = max(float(now), float(observation_now_fn()))
+        cycle_worker_summary = {
+            "cycle_index": int(cycle_index),
+            "last_success_at": success_at,
+            "next_cycle_at": float(now) + g.trading.interval_s,
+            "frame_error_count": int(frame_error_count),
+            "arbitrage_candidate_count": int(arbitrage_candidate_count),
+            "new_fill_count": int(new_fill_count),
+            "new_settlement_count": int(new_settlement_count),
+            "error_codes": list(errors),
+            "resting_order_count": len(ledger.open_resting_orders()),
+            **maker_counts,
+            "experiment_status": experiment_step.status,
+            "experiment_reason_code": experiment_step.reason_code,
+            "experiment_entries_allowed": experiment_step.entries_allowed,
+            "book_top_rotation": book_top_rotation,
+            # The experiment_* trio above describes the common slot only. Once
+            # symbols move to dedicated slots these counts say how many there
+            # are and how many symbols the common slot still trades.
+            **slot_runtime.slot_summary(slot_steps, markets.keys(), invalid=not slot_layout.ok),
+        }
         payload = _status_payload(
             g,
             ledger,
@@ -1239,12 +1302,7 @@ def run_worker_cycle(
             candidate_symbols=[item.symbol for item in candidates],
             selected_symbols=[item.symbol for item in selection.selected],
             skipped_reason_codes=skipped_codes,
-            frame_error_count=frame_error_count,
-            arbitrage_candidate_count=arbitrage_candidate_count,
-            new_fill_count=new_fill_count,
-            new_settlement_count=new_settlement_count,
-            error_codes=errors,
-            last_success_at=success_at,
+            worker_summary=cycle_worker_summary,
             performance_summary=_performance_summary(
                 g,
                 ledger,
@@ -1256,18 +1314,6 @@ def run_worker_cycle(
             ),
             market_freshness=freshness,
         )
-        payload["worker_summary"].update({
-            "resting_order_count": len(ledger.open_resting_orders()),
-            **maker_counts,
-            "experiment_status": experiment_step.status,
-            "experiment_reason_code": experiment_step.reason_code,
-            "experiment_entries_allowed": experiment_step.entries_allowed,
-            "book_top_rotation": book_top_rotation,
-            # The experiment_* trio above describes the common slot only. Once
-            # symbols move to dedicated slots these counts say how many there
-            # are and how many symbols the common slot still trades.
-            **slot_runtime.slot_summary(slot_steps, markets.keys(), invalid=not slot_layout.ok),
-        })
         payload["heartbeat_at"] = float(now)
         _carry_snapshot(payload, snapshot_seq, snapshot_generated, freshness, coverage)
         write_public_status(status_path, payload)

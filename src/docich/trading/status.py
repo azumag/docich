@@ -24,7 +24,12 @@ _WORKER_SUMMARY_KEYS = {
     "slot_count", "slot_active_count", "slot_entries_allowed_count", "slot_blocked_count",
     "slot_layout_invalid", "common_owned_symbol_count",
     "resting_order_count", "maker_placed", "maker_filled", "maker_expired", "maker_cancelled",
-    "backtest_warning",
+    "backtest_warning", "book_top_rotation",
+}
+
+_BOOK_TOP_ROTATION_STATUSES = {
+    "empty", "already_recorded", "store_unavailable", "skipped_budget",
+    "sampled", "unavailable", "record_error", "not_persisted", "throttled",
 }
 
 _PERFORMANCE_COUNT_KEYS = {"position_count", "priced_positions", "valued_positions", "unpaired_sell_count", "conversion_missing_count"}
@@ -40,6 +45,32 @@ _PERFORMANCE_LEDGER_REASONS = {
     "conversion_rate_missing", "cost_context_invalid", "cost_context_unknown_model",
 }
 _MAX_SKIP_DETAILS = 16
+
+
+def book_top_rotation_payload(value: object) -> dict[str, object]:
+    """Allowlisted nested public shape for the observability-only sampler."""
+    if not isinstance(value, Mapping):
+        return {}
+    payload: dict[str, object] = {}
+    status = value.get("status")
+    if isinstance(status, str) and status in _BOOK_TOP_ROTATION_STATUSES:
+        payload["status"] = status
+    previous_status = value.get("previous_status")
+    if isinstance(previous_status, str) and previous_status in _BOOK_TOP_ROTATION_STATUSES:
+        payload["previous_status"] = previous_status
+    symbol = value.get("symbol")
+    if isinstance(symbol, str) and 0 < len(symbol) <= 64:
+        payload["symbol"] = symbol
+    rotation_seconds = value.get("rotation_seconds")
+    if type(rotation_seconds) is int and rotation_seconds > 0:
+        payload["rotation_seconds"] = rotation_seconds
+    rotation_slot = value.get("rotation_slot")
+    if type(rotation_slot) is int and rotation_slot >= 0:
+        payload["rotation_slot"] = rotation_slot
+    recorded_samples = value.get("recorded_samples")
+    if type(recorded_samples) is int and recorded_samples >= 0:
+        payload["recorded_samples"] = recorded_samples
+    return payload
 
 
 def _decimal_text(value: Decimal | str | int | float) -> str:
@@ -275,6 +306,13 @@ def build_public_status(
         performance_values.pop("snapshot_id", None)
     else:
         performance_values["snapshot_id"] = snapshot_id
+    worker_values = {
+        key: worker_summary[key]
+        for key in _WORKER_SUMMARY_KEYS
+        if worker_summary is not None and key in worker_summary
+    }
+    if "book_top_rotation" in worker_values:
+        worker_values["book_top_rotation"] = book_top_rotation_payload(worker_values["book_top_rotation"])
     return {
         "schema_version": 1,
         "mode": "paper",
@@ -293,11 +331,7 @@ def build_public_status(
             for key in _SIGNAL_SUMMARY_KEYS
             if signal_summary is not None and key in signal_summary
         },
-        "worker_summary": {
-            key: worker_summary[key]
-            for key in _WORKER_SUMMARY_KEYS
-            if worker_summary is not None and key in worker_summary
-        },
+        "worker_summary": worker_values,
         "heartbeat_at": None if heartbeat_at is None else float(heartbeat_at),
         "snapshot_seq": snapshot_seq_value,
         "snapshot_generated_at": snapshot_generated_value,

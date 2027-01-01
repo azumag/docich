@@ -123,7 +123,7 @@ CREATE TABLE IF NOT EXISTS book_top_5m (
 
 2026-12-27 追補：`book_top_5m` は連続 sampler ではなく opportunistic evidence なので、直近30日の行数が200行未満なら少数観測だけで流動性があるとは扱わない。1〜199行では `max(book_top_5m の75パーセンタイル, 固定20bps, replay期間内 paper fill の75パーセンタイル)` を `book_top_5m_sparse` として使い、広いbook観測をpaper fillで隠さない。paper fillは `filled_at` が銘柄ごとの最終完全bar確定時刻より前のものだけを使い、固定されたreplay期間の後に起きた約定で過去窓の判定を動かさない。200行以上なら従来どおりbookの75パーセンタイルを使い、bookが無い場合だけpaper fillへfallbackする。
 
-2027-01-01 追補：通常PAPER worker は cycle あたり1銘柄だけ、wall-clock分で銘柄を巡回する小さな top-of-book sampler を持つ。43銘柄では約43分に1観測のペースで、waiting-candidate やentry停止中の銘柄にも取引へ条件付けられない時系列を足す。samplerの失敗はstatusの `worker_summary.book_top_rotation` に残すだけで取引判断・error_codesへ影響させない。導入前の記録は opportunistic evidence のままなので、上記の sparse 判定は引き続き必要である。
+2027-01-01 追補：通常PAPER worker は wall-clock分ごと最大1回だけ、1銘柄を巡回する小さな top-of-book sampler を持つ。43銘柄・60秒周期では約43分に1観測のペースで、waiting-candidate やentry停止中の銘柄にも取引へ条件付けられない時系列を足す。遅いcycleで飛んだwall-clock分は追いかけないため、長時間の均等性は厳密ではない。samplerの結果はstatusの `worker_summary.book_top_rotation` に `sampled` / `unavailable` / `record_error` / `not_persisted` / `throttled` 等で残し、取引判断・error_codesへ影響させない。`book_top_5m` 自体は opportunistic evidence と rotation evidence を provenanceなしで混ぜるため、厳密に無偏な時系列ではない。導入前の記録は opportunistic evidence のままで、上記の sparse 判定は引き続き必要である。
 
 ## 2. 対象期間と検証用期間（IS / OOS）
 
