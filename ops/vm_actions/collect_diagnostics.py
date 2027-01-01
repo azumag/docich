@@ -861,6 +861,7 @@ SOREN_RESIDUAL_SKIP_REASONS = frozenset({
     "observation_in_motion",
 })
 SOREN_RESIDUAL_MAX_TYPES = 20
+SOREN_RESIDUAL_CALIBRATION_MAX_TYPES = 20
 SOREN_RESIDUAL_SAMPLE_TOTAL = 240
 SOREN_RESIDUAL_SAMPLE_WINDOW_ROWS = 60
 SOREN_RESIDUAL_SAMPLE_MAX_WINDOWS = 4
@@ -1611,6 +1612,113 @@ def _project_soren_residual_samples(data, now):
     }
 
 
+def _project_soren_residual_model_evaluation(value):
+    """Fixed held-out raw/corrected scalar pair for one calibration model."""
+    if not isinstance(value, dict):
+        return None
+    out = {}
+    for part in ("raw", "corrected"):
+        detail = value.get(part)
+        if not isinstance(detail, dict):
+            return None
+        projected = {}
+        for key in ("median", "mean_abs", "median_abs"):
+            number = _soren_residual_number(detail.get(key))
+            if number is None:
+                return None
+            projected[key] = number
+        out[part] = projected
+    return out
+
+
+def _project_soren_calibration_validation(value):
+    """Validate the analyzer's held-out calibration block into fixed numerics.
+
+    The block is pre-registration evidence, so malformed numeric shape must not
+    become a partially plausible public result. Unknown extra keys are ignored;
+    canonical piece-type keys mirror the existing ``by_type`` trust boundary.
+    """
+    if not isinstance(value, dict):
+        return None
+    sufficient = value.get("sufficient")
+    if type(sufficient) is not bool:
+        return None
+    n = value.get("n")
+    if not sufficient:
+        if type(n) is not int or not 0 <= n <= 1_000_000:
+            return None
+        return {"n": n, "sufficient": False}
+    fit_n = value.get("fit_n")
+    validation_n = value.get("validation_n")
+    overall_bias = _soren_residual_number(value.get("overall_fit_bias"))
+    if (type(fit_n) is not int or type(validation_n) is not int
+            or not 0 <= fit_n <= 1_000_000 or not 0 <= validation_n <= 1_000_000
+            or overall_bias is None):
+        return None
+    raw_type_bias = value.get("type_fit_bias")
+    if not isinstance(raw_type_bias, dict):
+        return None
+    type_bias = {}
+    for key, raw_bias in raw_type_bias.items():
+        if len(type_bias) >= SOREN_RESIDUAL_CALIBRATION_MAX_TYPES:
+            return None
+        if not isinstance(key, str) or not key.isdigit():
+            return None
+        number = int(key)
+        if not 1 <= number <= 99 or str(number) != key:
+            return None
+        bias = _soren_residual_number(raw_bias)
+        if bias is None:
+            return None
+        type_bias[key] = bias
+    constant = _project_soren_residual_model_evaluation(value.get("constant_model"))
+    type_table = _project_soren_residual_model_evaluation(value.get("type_table_model"))
+    if constant is None or type_table is None:
+        return None
+    return {
+        "sufficient": True,
+        "fit_n": fit_n,
+        "validation_n": validation_n,
+        "overall_fit_bias": overall_bias,
+        "type_fit_bias": type_bias,
+        "constant_model": constant,
+        "type_table_model": type_table,
+    }
+
+
+def _project_soren_dual_model(value):
+    """Validate the fixed ellipse/circle comparison without free-form fields."""
+    if not isinstance(value, dict):
+        return None
+    n = value.get("n")
+    if type(n) is not int or not 0 <= n <= 1_000_000:
+        return None
+    if n == 0:
+        return {"n": 0}
+    ellipse = _project_soren_residual_stats(value.get("ellipse"))
+    circle = _project_soren_residual_stats(value.get("circle"))
+    if ellipse is None or circle is None:
+        return None
+    out = {"n": n, "ellipse": ellipse, "circle": circle}
+    for key in ("ellipse_median_abs", "circle_median_abs",
+                "ellipse_mean_abs", "circle_mean_abs"):
+        number = _soren_residual_number(value.get(key))
+        if number is None:
+            return None
+        out[key] = number
+    share = value.get("circle_closer_share")
+    if isinstance(share, bool) or not isinstance(share, (int, float)):
+        return None
+    try:
+        share = float(share)
+    except (OverflowError, ValueError, TypeError):
+        return None
+    if not math.isfinite(share) or not 0.0 <= share <= 1.0:
+        return None
+    out["circle_closer_share"] = round(share, 4)
+    return out
+
+
 def _project_soren_landing_residuals(data, now=None):
     """Copy only the analyzer's fixed numeric distribution and encoded rows."""
     if not isinstance(data, dict):
@@ -1688,6 +1796,12 @@ def _project_soren_landing_residuals(data, now=None):
             result[group_name] = projected_group
         if truncated:
             result[f"{group_name}_truncated"] = True
+    dual_model = _project_soren_dual_model(data.get("dual_model"))
+    if dual_model is not None:
+        result["dual_model"] = dual_model
+    calibration = _project_soren_calibration_validation(data.get("calibration_validation"))
+    if calibration is not None:
+        result["calibration_validation"] = calibration
     sample_projection = _project_soren_residual_samples(
         data, time.time() if now is None else now)
     if sample_projection is not None:
