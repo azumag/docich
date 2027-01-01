@@ -81,7 +81,7 @@ class BrowserAdapterTestBase(unittest.TestCase):
     def tearDown(self):
         self._tmpdir.cleanup()
 
-    def _make_ctx(self, *, browser_raw: dict, xkit=None) -> base.AdapterContext:
+    def _make_ctx(self, *, browser_raw: dict, xkit=None, fence=None) -> base.AdapterContext:
         game = config.GameConfig(
             name="sorengame",
             title="soren game",
@@ -91,7 +91,10 @@ class BrowserAdapterTestBase(unittest.TestCase):
             path=self.repo_root / "config" / "games" / "sorengame.toml",
         )
         state = state_mod.State(self.g)
-        return base.AdapterContext(g=self.g, game=game, state=state, tmux=None, xkit=xkit or FakeXKit())
+        return base.AdapterContext(
+            g=self.g, game=game, state=state, tmux=None,
+            xkit=xkit or FakeXKit(), fence=fence,
+        )
 
 
 class TestCommandBuild(BrowserAdapterTestBase):
@@ -203,13 +206,22 @@ class TestCommandBuild(BrowserAdapterTestBase):
         })
         adapter = object.__new__(browser.BrowserCoordinatorAdapter)
         adapter.game = ctx.game
-        adapter.spec = mock.Mock(generation=3)
+        adapter.spec = mock.Mock(
+            generation=3,
+            runtime_id="g3-abcdef",
+            runtime_dir=self.repo_root / "runtimes" / "g3-abcdef",
+        )
         completed = mock.Mock(returncode=0)
         with mock.patch.object(browser.procs, "which", return_value="/usr/bin/node"), \
                 mock.patch.object(browser.procs, "run", return_value=completed) as run:
             adapter._install_game_key_scroll_guard("https://example.invalid/game", 1.0)
         cmd = run.call_args.args[0]
         self.assertEqual(cmd[-4:], ["1", "0", "640", "420"])
+        # The state file must follow the coordinator's exact runtime_dir,
+        # because that is the runtime identity the fenced screenshot agent reads.
+        hook_state = adapter.spec.runtime_dir / browser.BROWSER_HOOK_STATE_FILE
+        self.assertTrue(hook_state.is_file())
+        self.assertIn('"fit_game_canvas":true', hook_state.read_text(encoding="utf-8"))
 
     def test_fit_game_canvas_helper_script_preserves_injected_expression(self):
         script = (
@@ -290,27 +302,44 @@ class TestCommandBuild(BrowserAdapterTestBase):
             "browser_window": {"x": 0, "y": 90, "width": 960, "height": 540},
         })
 
-    def test_viewport_observation_marks_fitted_game_canvas(self):
+    def test_viewport_observation_marks_fitted_game_canvas_only_after_hook_install(self):
         self.g.display.viewport_x = 0
         self.g.display.viewport_y = 90
         self.g.display.viewport_width = 960
         self.g.display.viewport_height = 540
+        fence = mock.Mock(runtime_id="g1-abcdef", generation=1)
         ctx = self._make_ctx(browser_raw={
             "url": "https://example.invalid/game",
             "binary": "/usr/bin/chromium",
             "use_viewport": True,
             "fit_game_canvas": True,
-        })
-        observation = browser.BrowserAdapter(ctx).observe()
+        }, fence=fence)
+        adapter = browser.BrowserAdapter(ctx)
+        with mock.patch.object(browser.BrowserAdapter, "_check_fence", lambda _self: None):
+            observation = adapter.observe()
+        self.assertNotIn("browser_fit_game_canvas", observation.meta)
+        runtime_dir = browser.runtime_directory(self.g.state_dir, "g1-abcdef")
+        browser._write_browser_hook_state(runtime_dir, fence, True)
+        with mock.patch.object(browser.BrowserAdapter, "_check_fence", lambda _self: None):
+            observation = adapter.observe()
         self.assertEqual(observation.meta["browser_fit_game_canvas"], True)
+        mismatched = mock.Mock(runtime_id="g1-abcdef", generation=2)
+        browser._write_browser_hook_state(runtime_dir, mismatched, True)
+        with mock.patch.object(browser.BrowserAdapter, "_check_fence", lambda _self: None):
+            observation = adapter.observe()
+        self.assertNotIn("browser_fit_game_canvas", observation.meta)
 
     def test_fitted_game_canvas_publishes_geometry_without_viewport(self):
+        fence = mock.Mock(runtime_id="g1-abcdef", generation=1)
         ctx = self._make_ctx(browser_raw={
             "url": "https://example.invalid/game",
             "binary": "/usr/bin/chromium",
             "fit_game_canvas": True,
-        })
-        observation = browser.BrowserAdapter(ctx).observe()
+        }, fence=fence)
+        runtime_dir = browser.runtime_directory(self.g.state_dir, "g1-abcdef")
+        browser._write_browser_hook_state(runtime_dir, fence, True)
+        with mock.patch.object(browser.BrowserAdapter, "_check_fence", lambda _self: None):
+            observation = browser.BrowserAdapter(ctx).observe()
         self.assertEqual(observation.meta["browser_window"], {
             "x": 0,
             "y": 0,
