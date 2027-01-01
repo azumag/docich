@@ -96,37 +96,47 @@ const expression = `(() => {
     };
     if (!window.__docichGameCanvasFit) {
       window.addEventListener("resize", fitCanvas);
-      if ("ResizeObserver" in window) {
-        const observer = new ResizeObserver(fitCanvas);
-        const attachObserver = () => {
-          const canvas = document.getElementById("canvas");
-          if (canvas) observer.observe(canvas);
-        };
-        attachObserver();
-        window.addEventListener("load", attachObserver, { once: true });
-      }
-      if ("MutationObserver" in window) {
-        // HSP/wasm startup can rewrite the backing width/height after the
-        // timed fitting passes.  Attribute observation reapplies the reviewed
-        // backing size at that reset point; fitCanvas writes only on mismatch,
-        // so this observer cannot recurse through its own correction.
-        const attributeObserver = new MutationObserver(fitCanvas);
-        const attachAttributeObserver = () => {
-          const canvas = document.getElementById("canvas");
-          if (canvas) {
-            attributeObserver.observe(canvas, {
-              attributes: true,
-              attributeFilter: ["width", "height"],
-            });
-          }
-        };
-        attachAttributeObserver();
-        window.addEventListener("load", attachAttributeObserver, { once: true });
-      }
+      const resizeObserver = "ResizeObserver" in window ? new ResizeObserver(fitCanvas) : null;
+      // HSP/wasm startup can rewrite the backing width/height after the timed
+      // fitting passes.  Attribute observation reapplies the reviewed backing
+      // size at that reset point; fitCanvas writes only on mismatch, so this
+      // observer cannot recurse through its own correction.
+      const attributeObserver = "MutationObserver" in window ? new MutationObserver(fitCanvas) : null;
+      const attached = { resize: null, attribute: null };
+      const attachCanvasObservers = () => {
+        const canvas = document.getElementById("canvas");
+        if (!(canvas instanceof HTMLCanvasElement)) return;
+        if (resizeObserver && attached.resize !== canvas) {
+          resizeObserver.disconnect();
+          resizeObserver.observe(canvas);
+          attached.resize = canvas;
+        }
+        if (attributeObserver && attached.attribute !== canvas) {
+          attributeObserver.disconnect();
+          attributeObserver.observe(canvas, {
+            attributes: true,
+            attributeFilter: ["width", "height"],
+          });
+          attached.attribute = canvas;
+        }
+      };
+      // A first hook attempt can run before the HSP runtime creates #canvas.
+      // Keep the attach closure on window because each DevTools evaluation is
+      // a fresh lexical scope; otherwise the one-shot install flag would make
+      // later retries skip observer setup permanently.
+      window.__docichGameCanvasFitAttach = attachCanvasObservers;
+      attachCanvasObservers();
+      window.addEventListener("load", attachCanvasObservers, { once: true });
       for (const delay of [100, 500, 1500, 4000]) {
-        window.setTimeout(fitCanvas, delay);
+        window.setTimeout(() => {
+          attachCanvasObservers();
+          fitCanvas();
+        }, delay);
       }
       window.__docichGameCanvasFit = true;
+    }
+    if (typeof window.__docichGameCanvasFitAttach === "function") {
+      window.__docichGameCanvasFitAttach();
     }
     fitCanvas();
     const fitted = document.getElementById("canvas");

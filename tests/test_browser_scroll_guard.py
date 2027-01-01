@@ -185,3 +185,51 @@ def test_hook_is_not_confirmed_without_target_document_and_canvas(href):
         capture_output=True, text=True, timeout=15,
     )
     assert result.stdout.strip() == "false", result.stderr
+
+
+def test_canvas_observers_attach_when_canvas_appears_after_first_hook_retry():
+    node = _require_node()
+    with _FakeDevTools([True]) as devtools:
+        assert devtools.install(node, 20000) == 0
+        expression = devtools.expressions[0]
+    stub = """
+    globalThis.location = { href: "https://game.invalid/main.html" };
+    globalThis.HTMLCanvasElement = class {
+      constructor() { this.width = 640; this.height = 420; this.style = {}; }
+    };
+    const resizeSeen = [];
+    const mutationSeen = [];
+    globalThis.ResizeObserver = class {
+      constructor(callback) { this.callback = callback; }
+      observe(target) { resizeSeen.push(target); }
+      disconnect() {}
+    };
+    globalThis.MutationObserver = class {
+      constructor(callback) { this.callback = callback; }
+      observe(target) { mutationSeen.push(target); }
+      disconnect() {}
+    };
+    globalThis.history = {};
+    let canvas = null;
+    globalThis.window = {
+      addEventListener() {}, scrollTo() {}, setTimeout() {},
+      innerWidth: 1280, innerHeight: 840,
+      ResizeObserver: globalThis.ResizeObserver,
+      MutationObserver: globalThis.MutationObserver,
+    };
+    globalThis.document = {
+      getElementById: (id) => id === "canvas" ? canvas : null,
+      createElement: () => ({}),
+      documentElement: { appendChild() {} },
+    };
+    const expression = EXPRESSION;
+    const first = (0, eval)(expression);
+    canvas = new globalThis.HTMLCanvasElement();
+    const second = (0, eval)(expression);
+    console.log(JSON.stringify([first, second, resizeSeen.length, mutationSeen.length]));
+    """.replace("EXPRESSION", json.dumps(expression))
+    result = subprocess.run(
+        [node, "-e", stub], capture_output=True, text=True, timeout=15,
+    )
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == [False, True, 1, 1]
