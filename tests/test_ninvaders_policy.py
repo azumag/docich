@@ -148,3 +148,65 @@ def test_real_frames_produce_only_valid_keys():
         view = F.obs_for_policy(F.parse((FIX / f"{name}.txt").read_text(encoding="utf-8")))
         keys = P.decide(view, {})
         assert set(keys) <= {"Left", "Right", "Space"}
+
+
+def test_column_stage_is_inferred_from_bottom_up_survivor_count():
+    parsed = P._column_suffixes(obs(aliens=[
+        [10, 8], [10, 6], [10, 4],
+        [20, 8],
+    ]))
+    assert parsed is not None
+    counts, target_x_by_stage = parsed
+    assert counts == (0, 0, 1, 0, 1, 0)
+    assert target_x_by_stage[2] == {10}
+    assert target_x_by_stage[4] == {20}
+
+
+def test_bonus_planner_prefers_the_exact_6000_hit_over_a_larger_alien():
+    # 5900 is 118 fifty-point units.  Only a remaining bottom blue alien
+    # (2 units) reaches the exact 6000-point extra-life boundary; the red
+    # alien is worth more immediately but skips the bonus.
+    counts = (1, 0, 0, 0, 1, 0)
+    assert P._bonus_stages(counts, 5900) == (0,)
+
+
+def test_bonus_plan_can_reach_exact_6000_in_a_full_wave():
+    counts = [10, 0, 0, 0, 0, 0]
+    score = 0
+    hit_exact = False
+    shots = 0
+    while sum(counts[:5]):
+        stages = P._bonus_stages(tuple(counts), score)
+        stage = next(s for s in stages if counts[s])
+        score += P.BOTTOM_TO_TOP_VALUES[stage] * 50
+        shots += 1
+        hit_exact = hit_exact or score == 6000
+        counts[stage] -= 1
+        counts[stage + 1] += 1
+    assert shots == 50
+    assert hit_exact
+
+
+def test_bonus_target_cache_does_not_pin_stale_columns_while_formation_moves():
+    aliens = [[10, 8], [40, 8], [40, 6], [40, 4], [40, 2], [40, 0]]
+    view = obs(aliens=aliens, score=5900)
+    state = {}
+    assert P._bonus_target_xs(view, state) == {40}
+    moved = obs(aliens=[[x + 1, y] for x, y in aliens], score=5900)
+    assert P._bonus_target_xs(moved, state) == {41}
+
+
+def test_bonus_targeting_falls_back_when_a_lane_is_not_a_valid_suffix():
+    assert P._column_suffixes(obs(aliens=[[10, 8]] * 6)) is None
+
+
+def test_preferred_bonus_lane_overrides_the_nearest_alien_lane():
+    original = P._lead_x
+    P._lead_x = lambda x, *args: x
+    try:
+        move, aligned = P._aim(
+            [[10, 8], [40, 8]], 11, 22, {}, 1, 0, preferred_xs={40}
+        )
+    finally:
+        P._lead_x = original
+    assert (move, aligned) == ("Right", False)
