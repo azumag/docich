@@ -450,23 +450,27 @@ function compareSprites(i1, v1, i2, v2){
   return (v2["dist"] - v1["dist"])
 }
 
-function clearShot(tx, ty,   dx, dy, dist, steps, i, x, y) {
+function clearShotFrom(px, py, tx, ty,   dx, dy, dist, steps, i, x, y) {
   # Sample the segment to the target instead of trusting the forward half-plane.
   # The map is tile based and tiles are one unit wide, so fifth-of-a-tile
   # samples are dense enough to catch wall intersections without a raycast.
-  dx = tx - posX
-  dy = ty - posY
+  dx = tx - px
+  dy = ty - py
   dist = sqrt(dx*dx + dy*dy)
   steps = int(dist / 0.2)
   if (steps < 1)
     return 1
   for (i = 1; i < steps; i++) {
-    x = posX + dx * i / steps
-    y = posY + dy * i / steps
+    x = px + dx * i / steps
+    y = py + dy * i / steps
     if (worldMap(x, y) != 0)
       return 0
   }
   return 1
+}
+
+function clearShot(tx, ty) {
+  return clearShotFrom(posX, posY, tx, ty)
 }
 
 # Shifted rotation keys are part of awkaster's documented controls ("shift =
@@ -487,7 +491,7 @@ function quick_turn_right(angle) {
   return toupper(ROTR_KEY)
 }
 
-function retreat_progress(key, tx, ty,   mx, my, nx, ny, px, py) {
+function retreat_progress(key, tx, ty,   mx, my, nx, ny, px, py, progress) {
   mx = 0
   my = 0
   if (key == MOVF_KEY) {
@@ -514,7 +518,19 @@ function retreat_progress(key, tx, ty,   mx, my, nx, ny, px, py) {
     px = nx
   if (worldMap(px, ny) == 0)
     py = ny
-  return distPP(px, py, tx, ty) - distPP(posX, posY, tx, ty)
+  progress = distPP(px, py, tx, ty) - distPP(posX, posY, tx, ty)
+  # A purely distance-maximizing retreat often steps behind an inside corner.
+  # That is safe for the current frame but breaks the firing lane, so the ten
+  # reload frames expire while the driver walks back into view and the monster
+  # closes again.  Prefer a slightly shorter retreat that keeps or regains
+  # the lane.
+  # Below 1.2 tiles contact is immediate enough that survival must dominate;
+  # beyond it the 0.5 penalty is still below the 0.8 tiles gained by a full
+  # collision-free step, so it selects between usable lanes instead of
+  # preventing necessary escape movement.
+  if (distPP(posX, posY, tx, ty) >= 1.2 && !clearShotFrom(px, py, tx, ty))
+    progress -= 0.5
+  return progress
 }
 
 function autoplay_key(   dx, dy, dist, cross, dot, nx, ny, i, angle, bestDist, bestAngle, bestCross, bestX, bestY, retreatKey, retreatIdx, retreatProgress, bestRetreatKey, bestRetreatProgress, curTileX, curTileY, back, chaseX, chaseY, chaseProbeX, mobileThreat) {
