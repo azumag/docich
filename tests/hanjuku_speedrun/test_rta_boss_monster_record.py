@@ -412,3 +412,30 @@ def test_the_same_form_back_on_the_menu_had_not_fallen():
     battle._close_boss_entry_seed(mem, mem['battle'], 'map', 'test')
     last = [r for r in mem['_records'] if r['decision'] == 'battle_result'][-1]
     assert last['outcome'] == 'unclassified'
+
+
+@pytest.mark.parametrize('name', ['g2025-soumon-cape-call.png', 'g2025-soumon-cape-swallowed.png'])
+def test_the_cape_of_soumon_ends_the_general_without_a_red_arena(name):
+    """g2025 2027-01-01 16:51:41-16:51:54: マンゴスチン, HP 85 on his last menu."""
+    frame = saved(name)
+    assert not arena_struck_red(frame)
+    mem = seeded()
+    mem['tick'] = 1234
+    mem['sorties'] = {'12-B1': {'general': 'ラクレット', 'target': 'ボス', 'status': 'arrived'}}
+    see(mem, 'スーモン', 1210, ally=('ラクレット', 85))
+    _, state = decide(frame, {'policy': mem})
+    mem = state['policy']
+    battle._close_boss_entry_seed(mem, mem['battle'], 'map', 'test')
+    last = [r for r in mem['_records'] if r['decision'] == 'battle_result'][-1]
+    assert (last['enemy'], last['outcome']) == ('スーモン', 'loss')
+    assert _sorties(mem)['12-B1']['fell'] is True
+
+
+def test_the_cape_after_coomon_fell_keeps_the_win():
+    mem = _batoura_beats_coomon()
+    _, state = decide(saved('g2025-soumon-cape-call.png'), {'policy': mem})
+    mem = state['policy']
+    battle._close_boss_entry_seed(mem, mem['battle'], 'map_target', 'test')
+    last = [r for r in mem['_records'] if r['decision'] == 'battle_result'][-1]
+    assert (last['enemy'], last['outcome']) == ('クーモン', 'win')
+    assert _sorties(mem)['12-B1']['fell'] is True

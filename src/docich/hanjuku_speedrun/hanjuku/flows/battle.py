@@ -4162,6 +4162,12 @@ def _pop_boss_entry_hold_for(mem, general):
     return False
 
 
+# スーモン swallows the general into his cape whatever his HP, and the arena stays
+# its own colour: マンゴスチン at HP 85, バトウラ and セルリアク were gone after this
+# line with no result (g2025 2027-01-01 16:45:42, 16:51:10 and 16:51:45).
+CAPE_LINES = re.compile('わがげんわくのくうかんへ|のせいめいりょくがマントのなか')
+
+
 def observe_boss_monster(screen, mem, phase=None, struck_red=False):
     """Keep the fight record of a boss that is met on the summon menu only.
 
@@ -4176,7 +4182,9 @@ def observe_boss_monster(screen, mem, phase=None, struck_red=False):
     if not rta_chart.enabled() or mem.get('chapter') == 4 or not _is_boss_entry_seed(cur):
         return
     fight = cur.get('boss_fight')
-    if isinstance(fight, dict) and struck_red:
+    swallowed = (screen.kind == 'text'
+                 and CAPE_LINES.search(re.sub(r'\s', '', screen.text or '')) is not None)
+    if isinstance(fight, dict) and (struck_red or swallowed):
         # The whole arena red is our general being struck down, not the boss's
         # defeat stage (エッグママ, g2025 2027-01-01: four losses booked as wins).
         fight['struck_red'] = True
