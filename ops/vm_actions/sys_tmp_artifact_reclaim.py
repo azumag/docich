@@ -138,13 +138,41 @@ def _compress_candidate(path, owner_uid):
     st = _compression_state(path, owner_uid)
     if st is None:
         raise OSError("unsafe_candidate")
-    proc = subprocess.run(
-        ["gzip", "-1", "--", str(path)], stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-        timeout=GZIP_TIMEOUT_SEC, check=False,
-    )
-    if proc.returncode != 0:
-        raise OSError("gzip_failed")
+    path = Path(path)
+    parent = path.parent
+    try:
+        parent_stat = os.lstat(parent)
+    except OSError:
+        parent_stat = None
+    try:
+        proc = subprocess.run(
+            ["gzip", "-1", "--", str(path)], stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            timeout=GZIP_TIMEOUT_SEC, check=False,
+        )
+        if proc.returncode != 0:
+            raise OSError("gzip_failed")
+    finally:
+        # gzip preserves the file's own mtime, but creating ``<name>.gz`` and
+        # unlinking the input are directory-entry mutations.  Evaluation output
+        # sits directly inside top-level ``tsuitate-*`` work directories, so
+        # this otherwise keeps the tree root artificially young and the idle
+        # deletion gate never opens.  Restore only the pre-compression parent
+        # timestamps.  This is safe for detection because a concurrent producer
+        # still leaves the new child itself young, and the full descendant scan
+        # remains authoritative; the root mtime must not be refreshed merely as
+        # a side effect of retention compression.
+        if parent_stat is not None:
+            try:
+                current_parent_stat = os.lstat(parent)
+                if stat.S_ISDIR(current_parent_stat.st_mode) and not parent.is_symlink():
+                    os.utime(
+                        parent,
+                        ns=(parent_stat.st_atime_ns, parent_stat.st_mtime_ns),
+                        follow_symlinks=False,
+                    )
+            except OSError:
+                pass
     try:
         output_size = os.lstat(str(path) + ".gz").st_size
     except OSError:
