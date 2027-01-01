@@ -924,7 +924,8 @@ def _fresh_align_budget(mem, key):
     The HOUSE keys have no order step to scope them. g1097 2026-11-02 reached
     838 for 'HOUSE:source', so every later visit idled out unaligned.
     """
-    (mem.get('align_steps') or {}).pop(key, None)
+    from docich.hanjuku_speedrun.hanjuku.os_layer.navigation import forget_alignment
+    forget_alignment(mem, key)
 
 
 def _view_move(screen, mem, frame, target, next_phase, tolerance=0.6):

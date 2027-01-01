@@ -335,6 +335,19 @@ def start_step(screen, mem, frame=None):
     due = booking.due(mem)
     if due is None or _flow(mem).get('card_census') or not mem.get('chapter'):
         return None
+    if (screen.kind == 'map' and due.get('reason') in ('unknown_priority_stock', 'forget_picked')
+            and booking.ledger_satisfied(mem)):
+        # A sortie/merchant panel can fill the previously unknown kinds before
+        # the first free map.  The exact ledger is then enough; opening the
+        # field list again would be a duplicate census, not new evidence.
+        # Asked before the month's no-retry marker: a battle cut the read at
+        # 06:21:44, the sortie list showed every kind a minute later, and the
+        # booking still went overdue two months on (g2059 2027-01-02 06:31:18).
+        booking.clear(mem)
+        _record(mem, 'card_census_skipped', observed_metric={
+            'reason': due.get('reason'), 'month': mem.get('month')},
+            reason='未観測だった切り札種が個別の実測と台帳更新で揃ったため、全所持の重複読みを省略する')
+        return None
     _note_overdue(mem, due)
     if screen.kind != 'map' or not _post_month_ready(mem):
         return None
@@ -346,15 +359,6 @@ def start_step(screen, mem, frame=None):
     if _flow(mem).get('card_census_rearm_hold') == mem.get('month'):
         # The month that re-armed the reservation only clears the lock; the
         # read starts from the next month so this map is never taken over.
-        return None
-    if due.get('reason') == 'unknown_priority_stock' and booking.ledger_satisfied(mem):
-        # A sortie/merchant panel can fill the previously unknown kinds before
-        # the first free map.  The exact ledger is then enough; opening the
-        # field list again would be a duplicate census, not new evidence.
-        booking.clear(mem)
-        _record(mem, 'card_census_skipped', observed_metric={
-            'reason': due.get('reason'), 'month': mem.get('month')},
-            reason='未観測だった切り札種が個別の実測と台帳更新で揃ったため、全所持の重複読みを省略する')
         return None
     if _busy(mem):
         return None
