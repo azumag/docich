@@ -32,6 +32,9 @@ def test_awkaster_config_and_vendored_source():
     assert "stuckFrames >= 30" in source
     assert "pathIdx = pathIdx - back + 1" in source
     assert "function retreat_progress" in source
+    assert "function clearShotFrom" in source
+    assert "distPP(posX, posY, tx, ty) >= 1.2" in source
+    assert "progress -= 0.5" in source
     assert "retreatKey = moveKeys[retreatIdx]" in source
     assert "function moveBullet" in source
     assert "moveSprite(n, 0.6)" in source
