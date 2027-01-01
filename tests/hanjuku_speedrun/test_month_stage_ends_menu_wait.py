@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from docich.hanjuku_speedrun.hanjuku.flows.map import MENU_OPEN_GRACE_READS
-from docich.hanjuku_speedrun.hanjuku.orchestrator import month_stage_page
+from docich.hanjuku_speedrun.hanjuku.orchestrator import house_found_notice, month_stage_page
 from docich.hanjuku_speedrun.hanjuku.os_layer.pixels import read_png
 from docich.hanjuku_speedrun.hanjuku_bot import decide
 
@@ -46,6 +46,19 @@ def test_other_frames_keep_the_bounded_wait(name):
     _, _, mem = _play(name, 3, chapter=4)
     assert mem.get('expect_menu') is True
     assert mem['expect_menu_reads'] == 8 < MENU_OPEN_GRACE_READS
+
+
+def test_a_general_who_finds_the_house_ends_the_wait():
+    """16:04:20-16:04:28: the notice of エシャロット was held until the limit."""
+    sent, seen, mem = _play('g2025-house-found-over-castle-menu.png', 2, chapter=12)
+    assert [[a['buttons'] for a in actions] for actions in sent] == [[['a']], [['a']]]
+    assert seen == ['house_found_notice'] * 2
+    assert 'expect_menu' not in mem and 'castle_verified' not in mem
+
+
+def test_a_notice_still_being_written_is_waited_for():
+    screen = SimpleNamespace(kind='text', hand=None, battle=None, text='エシャロットしょうぐんがあたし♥のいえを')
+    assert not house_found_notice(screen)
 
 
 def test_the_emergency_switch_keeps_the_old_wait(monkeypatch):

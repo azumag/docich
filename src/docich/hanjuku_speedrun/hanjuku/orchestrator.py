@@ -1865,6 +1865,13 @@ def month_stage_page(screen):
             and header.get('month') is not None and header.get('chapter') is None)
 
 
+def house_found_notice(screen):
+    """True on the field's finished notice that a marching general found あたし♥のいえ."""
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    return (rta_chart.enabled() and screen.kind == 'text' and screen.hand is None
+            and screen.battle is None and 'いえをはっけんしました' in (screen.text or ''))
+
+
 STATUS_PANEL_LABELS = ('ステータス', 'てきぜんいん', 'ぜんいん', 'しょうぐん')
 STATUS_PANEL_HOLD_LIMIT = 3
 
@@ -2818,11 +2825,14 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
     # input (g1874 2026-12-26 13:36:06-13:36:13).
     # The month's stage ends it too: the clock turned on the same A, and its
     # dialogue waited out the whole grace (g2025 2027-01-01 09:32:01, 09:49:25).
-    month_opened = bool(mem.get('expect_menu')) and month_stage_page(screen)
-    if month_opened:
+    # So does a general reaching the house on that A: the notice waits for an A of
+    # its own (g2025 2027-01-01 16:04:20-16:04:28: eight seconds on the page).
+    menu_preempted = bool(mem.get('expect_menu')) and (
+        month_stage_page(screen) or house_found_notice(screen))
+    if menu_preempted:
         mem.pop('castle_verified',None)   # the awaited castle never opened
     if (kind in {'castle_menu','general_list'} or kind in map_flow.BATTLE_INTERRUPT_KINDS
-            or month_opened):
+            or menu_preempted):
         mem.pop('expect_menu',None)
         mem.pop('expect_menu_reads',None)
         mem.pop('expect_menu_count_tick',None)
@@ -2841,6 +2851,21 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
                     observed_metric={'reads': reads, 'limit': map_flow.MENU_OPEN_GRACE_READS,
                                      'hand': list(screen.hand or ()), 'text': (screen.text or '')[:48]},
                     reason='城メニュー表示待ちの上限に達したため、残っている文字盤の証拠を記録して通常の回復へ戻る')
+    if house_found_notice(screen):
+        # No flow owns this page: it was held as unreadable, or closed with a B
+        # meant for a general's panel because it says しょうぐん.
+        updated.update(screen_kind=kind, no_input_streak=0, no_input_frames=[])
+        for key in ('_adjusted', '_interim', '_card_scroll_input'):
+            mem.pop(key, None)
+        _journal(mem).pop('_departure_input', None)
+        _journal(mem).pop('_recall_inputs', None)
+        decision_log._record(mem, 'house_found_notice', screen=kind, phase=phase,
+                             observed_metric={'text': (screen.text or '')[:48]},
+                             reason='行軍中の将軍があたし♥のいえを見つけたお知らせを読み終えたため、Aで送る')
+        updated['_records'] = mem.pop('_records')
+        updated['_experience'] = mem.pop('_experience', None)
+        updated['policy'] = mem
+        return [pad('a')], updated
     flow=(mem.get('battle') or {}).get('card_flow')
     # The persisted five-item scroll belongs to one battle menu only.  A stale
     # policy.battle can outlive its battle (g1190 ch12 2026-11-24), so expiry
