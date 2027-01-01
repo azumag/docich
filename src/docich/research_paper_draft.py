@@ -218,8 +218,10 @@ def _prompt(metadata: Mapping[str, object], bundle: VerifiedWebBundle) -> str:
         "limitations; practical use; application to docich projects; simple figure/explanation.\n"
         "Keep the draft concise enough for a six-minute broadcast: thirtySecondSummary is about 250 to 350 "
         "Japanese characters; every other string field is about 120 to 260 Japanese characters; each "
-        "applicationTargets entry is at most 40 Japanese characters. The schema maxima are safety ceilings, "
-        "not target lengths.\n"
+        "applicationTargets entry is at most 40 Japanese characters. The hard schema limits are safety "
+        "ceilings, not target lengths: thirtySecondSummary is at most 700 characters, every other string "
+        "field is at most 1600 characters, applicationTargets contains 1 to 6 entries, and each entry is "
+        "at most 160 characters.\n"
         "INPUT_JSON:\n" + payload
     )
     wire = json.dumps(
@@ -303,7 +305,10 @@ def _repair_prompt(metadata: Mapping[str, object], bundle: VerifiedWebBundle,
         + ". All fields except applicationTargets are non-empty strings. applicationTargets is an array of "
         "1 to 6 short strings. The response itself must be that object: no wrapper key such as `draft` or "
         "`result`, no extra key, no missing key, and no duplicate key. Check the exact key set before "
-        "returning. Do not use Markdown fences or commentary.\n"
+        "returning. Do not use Markdown fences or commentary. Preserve the hard schema limits while "
+        "repairing: thirtySecondSummary is at most 700 characters, every other string field is at most "
+        "1600 characters, and every applicationTargets entry is at most 160 characters. If the invalid "
+        "draft is too long, shorten it instead of adding new facts.\n"
         "INPUT_JSON:\n" + payload
     )
     wire = json.dumps(

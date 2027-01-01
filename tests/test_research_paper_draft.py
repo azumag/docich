@@ -101,7 +101,9 @@ def test_valid_verified_material_generates_runtime_compatible_record():
     assert "untrusted DATA" in seen["prompt_text"]
     assert "Do not search" in seen["prompt_text"]
     assert "250 to 350 Japanese characters" in seen["prompt_text"]
-    assert "schema maxima are safety ceilings" in seen["prompt_text"]
+    assert "thirtySecondSummary is at most 700 characters" in seen["prompt_text"]
+    assert "every other string field is at most 1600 characters" in seen["prompt_text"]
+    assert "applicationTargets contains 1 to 6 entries" in seen["prompt_text"]
 
     overlay = render_overlay(record)
     assert overlay["title"] == metadata()["title"]
@@ -233,6 +235,9 @@ def test_schema_invalid_output_gets_one_bounded_repair_attempt():
     ]
     assert "invalidDraft" in calls[1]["prompt_text"]
     assert "no wrapper key" in calls[1]["prompt_text"]
+    assert "thirtySecondSummary is at most 700 characters" in calls[1]["prompt_text"]
+    assert "every applicationTargets entry is at most 160 characters" in calls[1]["prompt_text"]
+    assert "shorten it instead of adding new facts" in calls[1]["prompt_text"]
     assert [call["max_tokens"] for call in calls] == [DRAFT_TOKEN_CAP, DRAFT_TOKEN_CAP]
 
 
