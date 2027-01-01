@@ -423,6 +423,29 @@ class GnurobotsResolverTest(unittest.TestCase):
         self.assertIn("(define food-threshold 400)", text)
         self.assertIn("robot-look", text)
 
+    def test_static_map_short_rows_are_wall_padded_like_upstream(self):
+        from docich.resolver.gnurobots import _static_map_plan_actions
+
+        # Row 1 is short, so upstream pads x=2..39 with walls.  Treating that
+        # padding as open space would invent an east corridor and reach the
+        # prize on row 2; the real load leaves the robot boxed in at (1, 1).
+        map_text = "#\n#\n##      $\n#\n"
+        self.assertIsNone(_static_map_plan_actions(map_text))
+
+    def test_static_map_start_wall_is_overwritten_like_upstream(self):
+        from docich.resolver.gnurobots import _static_map_plan_actions
+
+        # main.c unconditionally replaces (1, 1) with ROBOT after loading,
+        # even when the source cell is a wall.  The planner must not reject
+        # such a map before applying the same overwrite rule.
+        map_text = (
+            "####\n"
+            + "##" + " " * 36 + "\n"
+            + "#" + " " * 4 + "$" + " " * 33 + "\n"
+            + "####\n"
+        )
+        self.assertIsNotNone(_static_map_plan_actions(map_text))
+
     def test_parse_statistics(self):
         from docich.resolver.gnurobots import parse_statistics
 

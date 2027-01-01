@@ -121,11 +121,42 @@ def _static_map_plan_actions(map_text: str):
     target set.  This is deliberately generic over the supplied map rather
     than a hard-coded ``small.map`` script.
     """
-    rows = [line.rstrip("\r") for line in map_text.splitlines()]
-    if not rows:
+    raw_rows = [line.rstrip("\r") for line in map_text.splitlines()]
+    if not raw_rows:
         return None
-    width = max(len(row) for row in rows)
-    grid = [list(row.ljust(width, ".")) for row in rows]
+
+    # ``fload_map`` reads into a fixed 40x20 board.  A newline before column
+    # 40 pads that row with WALL rather than open space, extra columns and
+    # rows are discarded, and ``cleanup_map`` then overwrites the perimeter
+    # with walls.  Mirror those rules here: padding a short row with open
+    # space can invent a corridor that the real game never loads.
+    width, height = 40, 20
+    final_row_has_newline = map_text.endswith(("\n", "\r"))
+    valid_cells = _BLOCKED_CELLS | _OBJECT_CELLS | {" "}
+    grid = []
+    for y in range(height):
+        if y < len(raw_rows):
+            row = raw_rows[y][:width]
+            pad = "#" if y < len(raw_rows) - 1 or final_row_has_newline else " "
+            row = row.ljust(width, pad)
+        else:
+            row = " " * width
+        grid.append([ch if ch in valid_cells else " " for ch in row])
+    for x in range(width):
+        grid[0][x] = "#"
+        grid[height - 1][x] = "#"
+    for y in range(height):
+        grid[y][0] = "#"
+        grid[y][width - 1] = "#"
+    if (
+        not final_row_has_newline
+        and raw_rows
+        and 0 < len(raw_rows[-1]) < width
+        and len(raw_rows) < height
+    ):
+        # EOF on a partial final row makes upstream wall-fill the following
+        # row rather than padding the partial row itself.
+        grid[len(raw_rows)] = ["#"] * width
 
     def cell(pos):
         x, y = pos
@@ -134,8 +165,10 @@ def _static_map_plan_actions(map_text: str):
         return grid[y][x]
 
     start = (1, 1)
-    if cell(start) in _BLOCKED_CELLS:
-        return None
+    # main.c unconditionally replaces the start cell with ROBOT after map
+    # loading.  Represent it as open space so a source wall/object there does
+    # not make the cell impassable on a later return path.
+    grid[start[1]][start[0]] = " "
     objects = {
         (x, y)
         for y, row in enumerate(grid)
@@ -146,9 +179,7 @@ def _static_map_plan_actions(map_text: str):
     if not prizes:
         return None
 
-    # main.c overwrites the starting cell with ROBOT after loading the map.
-    # In small.map that cell is a perimeter prize, so it can never be scored.
-    collected = {start} if start in objects else set()
+    collected = set()
     position = start
     direction = 1  # east
     actions = []
