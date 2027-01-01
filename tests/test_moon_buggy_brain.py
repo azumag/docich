@@ -12,11 +12,14 @@ ROOT = Path(__file__).resolve().parents[1]
 BRAIN = ROOT / "brains/moon-buggy/brain.py"
 
 
-def pane(*, score=0, level=1, crater_start=None, crater_width=2, meteor_x=None, airborne=False):
+def pane(*, score=0, level=1, crater_start=None, crater_width=2, craters=(), meteor_x=None, airborne=False):
     lines = [""] * 24
     ground = ["#"] * 80
+    specs = list(craters)
     if crater_start is not None:
-        for x in range(crater_start, min(crater_start + crater_width, 80)):
+        specs.append((crater_start, crater_width))
+    for start, width in specs:
+        for x in range(start, min(start + width, 80)):
             ground[x] = " "
     baseline = [" "] * 80
     if meteor_x is not None:
@@ -56,11 +59,28 @@ def test_safe_ground_waits(tmp_path):
 
 
 def test_jumps_only_for_near_crater(tmp_path):
-    assert decide(pane(crater_start=64), tmp_path) == [{"type": "key", "keys": ["Space"]}]
+    immediate = [{"type": "key", "keys": ["Space"]}]
+    assert decide(pane(crater_start=64), tmp_path) == immediate
     assert decide(pane(crater_start=20), tmp_path) == []
-    assert decide(pane(crater_start=61, crater_width=1), tmp_path) == []
-    assert decide(pane(crater_start=63, crater_width=1), tmp_path) == [{"type": "key", "keys": ["Space"]}]
-    assert decide(pane(crater_start=62, crater_width=5), tmp_path) == [{"type": "key", "keys": ["Space"]}]
+    assert decide(pane(crater_start=55, crater_width=1), tmp_path) == []
+    assert decide(pane(crater_start=56, crater_width=1), tmp_path) == [
+        {"type": "wait", "ms": 400}, {"type": "key", "keys": ["Space"]},
+    ]
+    assert decide(pane(crater_start=60, crater_width=1), tmp_path) == [
+        {"type": "wait", "ms": 80}, {"type": "key", "keys": ["Space"]},
+    ]
+    assert decide(pane(crater_start=61, crater_width=1), tmp_path) == immediate
+    assert decide(pane(crater_start=55, crater_width=8), tmp_path) == []
+    assert decide(pane(crater_start=62, crater_width=5), tmp_path) == immediate
+    assert decide(pane(crater_start=61, crater_width=9), tmp_path) == []
+    assert decide(pane(crater_start=72, crater_width=2), tmp_path) == []
+
+
+def test_nearest_crater_controls_the_jump_timing(tmp_path):
+    # The left crater is a later threat.  If it were selected instead of the
+    # rightmost approaching crater, this observation would schedule a wait
+    # rather than jumping immediately for the crater already at the trigger.
+    assert decide(pane(craters=[(60, 1), (64, 2)]), tmp_path) == [{"type": "key", "keys": ["Space"]}]
 
 
 def test_fires_only_at_meteor_in_range(tmp_path):
