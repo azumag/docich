@@ -617,8 +617,18 @@ def _sample_book_top_rotation(
     if (type(previous_slot) is int and previous_slot == rotation_slot
             and isinstance(previous_status, str)
             and previous_status in _BOOK_TOP_ROTATION_THROTTLE_STATUSES):
+        root_status = previous_status
+        if previous_status == "throttled":
+            nested_status = previous_rotation.get("previous_status")
+            if (isinstance(nested_status, str)
+                    and nested_status in _BOOK_TOP_ROTATION_THROTTLE_STATUSES
+                    and nested_status != "throttled"):
+                # A worker can cycle several times inside one wall-clock
+                # minute.  Keep the first sampler outcome visible instead of
+                # overwriting it with the throttle marker itself on cycle 3.
+                root_status = nested_status
         payload["status"] = "throttled"
-        payload["previous_status"] = previous_status
+        payload["previous_status"] = root_status
         return payload
     if recorded_symbols is not None and symbol in recorded_symbols:
         payload["status"] = "already_recorded"
