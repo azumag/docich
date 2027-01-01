@@ -491,7 +491,7 @@ function quick_turn_right(angle) {
   return toupper(ROTR_KEY)
 }
 
-function retreat_progress(key, tx, ty,   mx, my, nx, ny, px, py, progress) {
+function retreat_progress(key, tx, ty,   mx, my, nx, ny, px, py, progress, monsterIdx) {
   mx = 0
   my = 0
   if (key == MOVF_KEY) {
@@ -509,6 +509,14 @@ function retreat_progress(key, tx, ty,   mx, my, nx, ny, px, py, progress) {
   }
   nx = posX + mx * moveSpeed
   ny = posY + my * moveSpeed
+  # The input handler rejects the whole key when the raw destination is
+  # already inside any monster, before wall sliding is applied.  A retreat
+  # candidate with that destination is therefore dead input rather than a
+  # zero-progress wall slide.
+  for (monsterIdx in sprite) {
+    if (distSP(monsterIdx, nx, ny) < 0.51 && sprite[monsterIdx]["type"] == "monster")
+      return -1
+  }
   px = posX
   py = posY
   # The input handler resolves horizontal and vertical movement independently,
@@ -533,7 +541,7 @@ function retreat_progress(key, tx, ty,   mx, my, nx, ny, px, py, progress) {
   return progress
 }
 
-function autoplay_key(   dx, dy, dist, cross, dot, nx, ny, i, angle, bestDist, bestAngle, bestCross, bestX, bestY, retreatKey, retreatIdx, retreatProgress, bestRetreatKey, bestRetreatProgress, curTileX, curTileY, back, chaseX, chaseY, chaseProbeX, mobileThreat) {
+function autoplay_key(   dx, dy, dist, cross, dot, nx, ny, i, angle, bestDist, bestAngle, bestCross, bestX, bestY, retreatKey, retreatIdx, retreatProgress, bestRetreatKey, bestRetreatProgress, curTileX, curTileY, back, chaseX, chaseY, chaseProbeX, mobileThreat, avoidXOpen, avoidProbeX) {
   autoRot = rotSpeed
   if (moves == 0 && inPosition())
     return UWIN_KEY
@@ -631,7 +639,15 @@ function autoplay_key(   dx, dy, dist, cross, dot, nx, ny, i, angle, bestDist, b
   if (avoidTurn != 0) {
     nx = posX + dirX * moveSpeed
     ny = posY + dirY * moveSpeed
-    if (worldMap(nx, posY) == 0 && worldMap(posX, ny) == 0) {
+    avoidXOpen = worldMap(nx, posY) == 0
+    avoidProbeX = posX
+    if (avoidXOpen)
+      avoidProbeX = nx
+    if (avoidXOpen && worldMap(avoidProbeX, ny) == 0) {
+      # Mirror the input handler's x-then-y collision resolution.  Checking
+      # (posX, ny) while the x half-step is open ignores the diagonal endpoint
+      # (nx, ny), so avoidance can clear while the next forward key is still
+      # blocked in the y axis.
       # A single free forward step is often still inside the same inside
       # corner.  The old controller cleared avoidance immediately, aimed back
       # at the waypoint on the next frame, and re-entered the wall, producing
