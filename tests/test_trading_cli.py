@@ -70,13 +70,26 @@ class TestTradingCli(unittest.TestCase):
                 "capital_reference": "10000", "deployed_reference": "0",
                 "open_positions": {}, "recent_fills": [], "skipped_reason_codes": [],
                 "signal_summary": {},
-                "worker_summary": {"cycle_index": 3, "new_fill_count": 1, "api_key": "must-not-leak"},
+                "worker_summary": {
+                    "cycle_index": 3, "new_fill_count": 1, "api_key": "must-not-leak",
+                    "book_top_rotation": {
+                        "status": "sampled", "symbol": "BTC/JPY", "rotation_seconds": 60,
+                        "rotation_slot": 30000000, "secret": "nested-must-not-leak",
+                    },
+                },
             }), encoding="utf-8")
             rc, out, err = self.run_cli(["trading", "--state-dir", str(state), "status"])
         self.assertEqual(rc, 0, err)
         payload = json.loads(out)
-        self.assertEqual(payload["worker_summary"], {"cycle_index": 3, "new_fill_count": 1})
+        self.assertEqual(payload["worker_summary"], {
+            "cycle_index": 3, "new_fill_count": 1,
+            "book_top_rotation": {
+                "status": "sampled", "symbol": "BTC/JPY", "rotation_seconds": 60,
+                "rotation_slot": 30000000,
+            },
+        })
         self.assertNotIn("must-not-leak", out)
+        self.assertNotIn("nested-must-not-leak", out)
 
     def test_paper_cycle_writes_fill_and_status(self):
         with tempfile.TemporaryDirectory() as tmp:

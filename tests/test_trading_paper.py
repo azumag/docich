@@ -223,14 +223,24 @@ class TestPublicTradingStatus(unittest.TestCase):
             worker_summary={
                 "cycle_index": 2, "last_success_at": 123.0,
                 "frame_error_count": 1, "error_codes": ["frame_fetch_error"],
+                "book_top_rotation": {
+                    "status": "sampled", "symbol": "BTC/JPY", "rotation_seconds": 60,
+                    "rotation_slot": 30000000, "recorded_samples": 1,
+                    "api_key": "nested-must-not-leak",
+                },
                 "api_key": "must-not-leak",
             },
         )
         self.assertEqual(payload["worker_summary"]["cycle_index"], 2)
         self.assertEqual(payload["worker_summary"]["frame_error_count"], 1)
+        self.assertEqual(payload["worker_summary"]["book_top_rotation"], {
+            "status": "sampled", "symbol": "BTC/JPY", "rotation_seconds": 60,
+            "rotation_slot": 30000000, "recorded_samples": 1,
+        })
         blob = json.dumps(payload, sort_keys=True)
         self.assertNotIn("api_key", blob.lower())
         self.assertNotIn("must-not-leak", blob)
+        self.assertNotIn("nested-must-not-leak", blob)
 
     def test_freshness_summary_aggregates_per_market_quality(self):
         payload = build_public_status(
