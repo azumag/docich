@@ -42,8 +42,8 @@ def test_the_first_look_already_leaves_the_quick_melee():
 
 
 def test_the_answer_does_not_change_while_a_chart_card_plays():
-    """ヴィーナス (26 against 46) opened as the stronger side: her card is proved as before."""
-    cur = fight('ヴィーナス', 26, 'ピオーネ', 46)
+    """ヴィーナス (26 against 36) opened as the stronger side: her card is proved as before."""
+    cur = fight('ヴィーナス', 26, 'セミヨン', 36)
     row = rta_battle.entry(memory(chapter=2), cur)
     assert row and rta_battle.entry(memory(chapter=2), {**cur, 'ally_hp': 14}) is row
 
