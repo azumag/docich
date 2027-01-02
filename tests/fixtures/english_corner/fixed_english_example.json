@@ -68,19 +68,9 @@
         "highlight": true
       }
     ],
-    "keyExpressions": [
-      "shipped the fix",
-      "trade-off",
-      "soak test"
-    ],
     "meaning": "The sentence states a decision (ship quickly) together with its explicit cost (deferred soak test).",
     "grammarUsage": "\"shipped the fix in under an hour\" uses past tense + in + under + time; \"but the trade-off is that ...\" frames the cost as a named consequence.",
     "nuance": "\"shipped\" emphasizes release completion; \"in under an hour\" adds speed pride; \"trade-off\" keeps the decision honest.",
-    "similarExpressions": [
-      "we rolled it out quickly",
-      "we hotfixed it",
-      "we skipped testing"
-    ],
     "differenceFromSimilar": "\"shipped the fix\" includes release; \"hotfixed\" implies urgency/patch; \"skipped testing\" foregrounds risk rather than decision.",
     "alternativeExample": "Alternative: \"We merged the patch before dinner, but the downside is that monitoring coverage is thin.\"",
     "limitations": "Synthetic fixture; wording is illustrative and is not presented as a verified real specimen.",
@@ -89,7 +79,6 @@
     "citationRange": "Short necessary quote plus source URL only; no long verbatim transfer.",
     "quotePolicy": "short-quote-only",
     "maxQuoteChars": 120,
-    "shortQuote": "We shipped the fix in under an hour, but the trade-off is that we skipped the soak test.",
     "primarySources": [
       "https://example.com/release-notes"
     ],

@@ -148,7 +148,14 @@ def test_unused_auxiliary_drafts_are_not_required_generation_fields():
     # The category-3 audit found no runtime/view/pipeline consumer for these
     # fields.  Keeping them required would only add generation cost and create
     # more schema-failure surface without changing the broadcast.
-    for key in ("oneLineSummary", "figureOrDiagram", "youtubeIndependentDraft"):
+    for key in (
+        "oneLineSummary",
+        "figureOrDiagram",
+        "youtubeIndependentDraft",
+        "keyExpressions",
+        "similarExpressions",
+        "shortQuote",
+    ):
         assert key not in topic
     acceptance = data["nonProductionAcceptance"]
     assert acceptance["independentYouTubeDraftRequired"] is False
