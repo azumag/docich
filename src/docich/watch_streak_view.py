@@ -82,6 +82,17 @@ function render(data){
  document.getElementById('empty').hidden=data.ranking.length>0;
  showUnavailable(false);
 }
+// The ranking is a public, slowly changing projection.  One loopback or
+// ledger-read hiccup should not blank the whole frame for a single poll, but
+// an unavailable ledger must still fail closed instead of presenting an
+// indefinitely stale ranking as current.  Keep the last successfully rendered
+// board visible for a short bounded window while the status line says it is
+// being reconfirmed.
+let lastGoodAt=null;
+function pollFailure(){
+ document.getElementById('state').textContent='記録を再確認中';
+ if(lastGoodAt===null||performance.now()-lastGoodAt>5000)showUnavailable(true);
+}
 async function poll(){
  try{
   const response=await fetch('/api/watch-streak',{cache:'no-store',signal:AbortSignal.timeout(2500)});
@@ -89,7 +100,8 @@ async function poll(){
   const data=await response.json();
   if(data.ok!==true||!Array.isArray(data.ranking))throw new Error('invalid');
   render(data);
- }catch(_){showUnavailable(true);document.getElementById('state').textContent='記録を再確認中';}
+  lastGoodAt=performance.now();
+ }catch(_){pollFailure();}
 }
 poll();setInterval(poll,2000);
 </script></html>'''
