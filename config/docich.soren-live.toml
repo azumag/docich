@@ -162,8 +162,9 @@ corners = [
   # CORNER direct draft を program adapter の preflight で fail-closed に行う。
   # GameSwitch runtime/rollback/restore は検証済みの共通 new-corner lifecycle を使う。
   # provider credential は service env が握り、課金許可はこのコーナーの
-  # pipeline subprocess だけへ scoped に渡す。音声は未配線のため false。
-  { id = "research-paper", adapter = "research_paper", duration_class = "short", game = "research-paper-view", enabled = true, duration_minutes = 6, audio_enabled = false },
+  # pipeline subprocess だけへ scoped に渡す。音声は共通 new-corner frame narration が
+  # 検証済みframeだけから作り、active-frame同期とruntime fenceで配線する。
+  { id = "research-paper", adapter = "research_paper", duration_class = "short", game = "research-paper-view", enabled = true, duration_minutes = 6, audio_enabled = true },
   # ai-civilization-observer (#1705): MoYoGarden を passive GET で定点観測し、
   # 前回保存スナップショットとの差分から bounded な観察日記を作る。
   # /api/events は upstream が activity を記録するため使わず、passive snapshot の
