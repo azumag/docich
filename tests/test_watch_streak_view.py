@@ -139,6 +139,30 @@ def test_view_fails_closed_on_a_corrupt_ledger(tmp_path):
         worker.join(5.0)
 
 
+def test_transient_read_failure_keeps_last_verified_ranking_briefly():
+    """One loopback/ledger hiccup must not blank the ranking for a single poll.
+
+    The rows are public, slowly changing ranking data.  The view may keep the
+    last successfully rendered board for five seconds while marking it as
+    reconfirming, but a continuing outage still has to fail closed.
+    """
+    import re
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not available")
+    script = re.search(r"<script>(.*?)</script>", view.HTML, re.S)
+    assert script is not None
+    runner = ROOT / "tests" / "fixtures" / "watch_streak_view" / "poll_contract.js"
+    result = subprocess.run(
+        [node, str(runner)], input=json.dumps({"script": script.group(1)}),
+        text=True, capture_output=True, timeout=15,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
 def test_display_name_is_bounded_and_control_free():
     assert view.display_name("  \u202eAli\u0000ce  ") == "Alice"
     assert view.display_name("\u200b") == "（表示名なし）"
