@@ -72,8 +72,8 @@ PURSUIT_LEAD_MAX = 240        # px, total offset cap
 # unit_world reading (owner 2026-11-21 wants the placement verified). 15
 # minutes samples the placement often while staying on the orbit.
 # Owner 2026-11-21: 波状攻撃でも削れるので、将軍待ちやバルムンク待ちは絶対に
-# しない. No waiting on the orbit: re-aim every PURSUIT_COOLDOWN so the waves
-# keep hitting the boss instead of parking.
+# しない. New waves keep launching; a measured station placement is left for
+# the boss round instead of re-aiming it on the wall-clock cooldown.
 AMBUSH_WAIT_TICKS = 0
 # Live g1288 2026-11-20 17:1x-17:2x: the roster route failed repeatedly
 # (roster_unreadable / an event dialogue where the roster should be) while the
@@ -292,7 +292,8 @@ def _evict_unreachable_waves(mem, wave):
 # (a0008 2027-01-02, seven units).
 STATION_PX = 16           # a landing this near its station stands on it
 STATION_PASS = 300        # field observations until a placed unit is looked at again
-STATION_LEG = 10          # field observations for one leg (measured: 6 to the waypoint, 11 to x 668)
+WAYPOINT_LEG = 8          # field observations to the waypoint (measured: 6)
+STATION_LEG = 14          # field observations to a station (measured: 11 to x 668)
 STATION_LOOKS = 2         # rounds without a battle before a station is given up
 ROSTER_SEEK_RUN = 5       # presses per look in the country roster (eight rows are visible)
 ROSTER_SEEK_RELEASE_MS = 50
@@ -307,13 +308,15 @@ def _is_station(cell):
     return _pair(cell) and tuple(cell) in chart.CH9_BOSS_STATIONS
 
 
-def _free_station(wave, entry=None):
-    """The station fewest others hold, or None when this general gave them up."""
+def _free_station(mem, wave, entry=None):
+    """The usable station fewest others hold, or None when this general gave them up."""
     if entry and entry.get('stations_off'):
         return None
     held = [tuple(e['orbit_cell']) for e in wave.values()
             if isinstance(e, dict) and e is not entry and _pair(e.get('orbit_cell'))]
-    return min(chart.CH9_BOSS_STATIONS, key=held.count)
+    open_stations = [c for c in chart.CH9_BOSS_STATIONS
+                     if not _aim_failed(mem, entry, c)]
+    return min(open_stations, key=held.count) if open_stations else None
 
 
 def _seek_down(mem):
@@ -370,7 +373,23 @@ def track(mem):
                 and isinstance(general, str) and general:
             if general not in wave:
                 wave[general] = {'step': step, 'launched': s.get('tick')}
-                _rest(mem, wave[general], STATION_LEG)      # walking to the waypoint
+                _rest(mem, wave[general], WAYPOINT_LEG)     # walking to the waypoint
+    if _stations_on(mem):
+        for entry in wave.values():
+            # Entries carried across a hotload may predate the station clock,
+            # and an inherited long wait is only one leg until _hold_station
+            # confirms the landing. Give the entry its leg clock in place so
+            # it is checked instead of parked for another round.
+            if not isinstance(entry, dict) or entry.get('station_looks'):
+                continue
+            orbit = entry.get('orbit_cell')
+            if not _is_station(orbit):
+                continue
+            need = (WAYPOINT_LEG if entry.get('ambush_cell') == list(chart.CH9_BOSS_WAYPOINT)
+                    else STATION_LEG if _is_station(entry.get('ambush_cell')) else None)
+            if need is not None and (type(entry.get('field_need')) is not int
+                                     or entry['field_need'] > need):
+                entry['field_need'] = need
     _evict_unreachable_waves(mem, wave)
     _retire_evicted_orders(mem)
     home = {g for residents in garrison.values()
@@ -680,7 +699,7 @@ def _ambush(mem, general=None, unit=None):
         held = entry.get('orbit_cell')
         cell = (tuple(held) if _is_station(held)
                 else None if _pair(held) and not _is_station(held)
-                else _free_station(wave, entry))
+                else _free_station(mem, wave, entry))
         if cell is not None and not _aim_failed(mem, entry, cell):
             return cell
     distinct = _measured_orbit_cells(mem)
@@ -982,12 +1001,16 @@ def _candidate(mem):
         unreachable = (unit_world is not None
                        and not chart.ch9_boss_approachable(_latched_unit(e, unit_world)))
         streak = int(e.get('no_move_streak') or 0)
-        cooldown = (PURSUIT_STUCK_COOLDOWN
-                    if (streak >= PURSUIT_STUCK_STREAK and not unreachable)
-                    else PURSUIT_COOLDOWN)
         last = e.get('pursuit_tick')
-        if type(last) is int and now - last < cooldown:
-            continue
+        if not (_stations_on(mem) and e.get('field_need')):
+            # In the station chart the moving-map clock above is the wait:
+            # applying the wall-clock cooldown as well would hide a failed
+            # one-cell march for another four minutes of menus.
+            cooldown = (PURSUIT_STUCK_COOLDOWN
+                        if (streak >= PURSUIT_STUCK_STREAK and not unreachable)
+                        else PURSUIT_COOLDOWN)
+            if type(last) is int and now - last < cooldown:
+                continue
         wait = e.get('ambush_until')
         if type(wait) is int and now < wait:
             continue
@@ -1535,8 +1558,10 @@ def step(screen, mem, frame):
                             and entry.get('orbit_cell') != list(orbit)):
                         entry['orbit_cell'] = list(orbit)
                         entry['orbit_since'] = int(mem.get('tick') or 0)
-                    _rest(mem, entry, STATION_PASS if entry.get('orbit_cell') == list(placed)
-                          else STATION_LEG)
+                    # A redirect only starts the march. The long wait begins
+                    # when _hold_station has measured the unit on the station;
+                    # otherwise a blocked leg would sit unchecked for a round.
+                    _rest(mem, entry, STATION_LEG)
             _record(mem, 'boss_pursuit_redirected', chart_step=probe.get('step'),
                     general=probe['general'],
                     observed_metric=metric,

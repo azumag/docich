@@ -75,7 +75,7 @@ def test_the_re_aim_follows_as_soon_as_the_waypoint_is_reached():
     mem = memory()
     launch(mem, 'トレビス', 'M1')
     assert bp._candidate(mem) is None and not bp.waits_at_corner(mem)
-    walk(mem, bp.STATION_LEG - 1)
+    walk(mem, bp.WAYPOINT_LEG - 1)
     mem['tick'] += 600          # menus: many observations, no moving map
     assert bp._candidate(mem) is None
     mem['tick'] -= 600
@@ -113,7 +113,7 @@ def test_each_general_gets_his_own_station():
 def test_a_reached_station_is_left_alone_for_a_round():
     mem = memory()
     launch(mem, 'トレビス', 'M1')
-    walk(mem, bp.STATION_LEG)
+    walk(mem, bp.WAYPOINT_LEG)
     hold(mem, 'トレビス', (692, 256))
     hold(mem, 'トレビス', (692, 256))
     assert decisions(mem).count('boss_station_reached') == 1
@@ -121,6 +121,58 @@ def test_a_reached_station_is_left_alone_for_a_round():
     assert bp._candidate(mem) is None
     walk(mem, bp.STATION_PASS)
     assert bp._candidate(mem)[0] == 'トレビス'
+
+
+@pytest.mark.parametrize('shared', [False, True])
+def test_a_failed_station_is_not_chosen_again(shared):
+    mem = memory()
+    launch(mem, 'トレビス', 'M1')
+    if shared:
+        mem[chart.CH9_SHARED_FAILED_ORBIT_AIMS] = {'chapter': 9, 'cells': [list(S1)]}
+    else:
+        entry(mem, 'トレビス')['failed_aims'] = [list(S1)]
+    assert bp._ambush(mem, 'トレビス', (564, 208)) == chart.CH9_BOSS_STATIONS[1]
+
+
+def confirm_station_redirect(mem, monkeypatch, general, station, unit=(564, 208)):
+    """Confirm the Y jump whose aim is one station leg."""
+    monkeypatch.setattr(bp.chart, 'moving_boss_cell', lambda ch: (898, 421))
+    monkeypatch.setattr(map_flow, '_target_roof_under_marker', lambda *a, **k: True)
+    mem['pursuit_aim'] = list(station)
+    mem['y_jumped_res'] = {bp.PURSUIT_STEP: [0.0, 0.0]}
+    bp._flow(mem)['boss_pursuit'] = {
+        'general': general, 'step': 'M1', 'phase': 'dest', 'reads': 1, 'seeks': 0,
+        'x_retries': 0, 'unit_world': list(unit), 'pre_detour_aim': list(station),
+        'aim_source': 'orbit'}
+    picker = SimpleNamespace(kind='map_target', marker=(132, 113), cursor=None,
+                             text='', hand=None, selected=None)
+    assert bp.step(picker, mem, object()) == [bp.pad('a')]
+
+
+def test_a_station_march_is_checked_after_one_leg(monkeypatch):
+    mem = memory()
+    launch(mem, 'トレビス', 'M1')
+    confirm_station_redirect(mem, monkeypatch, 'トレビス', S1)
+    marched = entry(mem, 'トレビス')
+    assert marched['orbit_cell'] == list(S1)
+    assert marched['field_need'] == bp.STATION_LEG
+    assert marched['field_need'] < bp.STATION_PASS
+    marched['pursuit_tick'] = mem['tick']          # the redirect has just happened
+    walk(mem, bp.STATION_LEG)
+    assert bp._candidate(mem)[0] == 'トレビス'      # the wall-clock cooldown does not hide it
+
+
+def test_a_hotloaded_station_wait_is_only_one_leg():
+    mem = memory()
+    launch(mem, 'トレビス', 'M1')
+    marched = entry(mem, 'トレビス')
+    marched.update(orbit_cell=list(S1), ambush_cell=list(S1), field_need=bp.STATION_PASS)
+    bp.track(mem)
+    assert marched['field_need'] == bp.STATION_LEG
+
+    del marched['field_need']                    # entries before the field clock existed
+    bp.track(mem)
+    assert marched['field_need'] == bp.STATION_LEG
 
 
 def roster_probe(mem, names, selected, monkeypatch):
