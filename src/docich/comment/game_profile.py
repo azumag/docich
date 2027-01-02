@@ -27,6 +27,7 @@ import os
 import re
 import stat
 import sys
+import sqlite3
 import time
 from pathlib import Path
 
@@ -53,6 +54,11 @@ DOUSHI_BLURB = "同志カード大賞のコーナー（同志カードの成績�
 MYSTERY_VIEW = "mystery-view"
 YOSOU_VIEW = "yosou-view"
 WATCH_STREAK_VIEW = "watch-streak-view"
+WEATHER_VIEW = "weather-view"
+JIJI_NEWS_VIEW = "jiji-news-view"
+LAWSIM_VIEW = "lawsim-view"
+STOCK_PAPER_VIEW = "stock-paper-view"
+FX_PAPER_VIEW = "fx-paper-view"
 MYSTERY_PHASE_LABELS = {
     "intro": "事件発生",
     "investigate": "現場調査",
@@ -599,6 +605,399 @@ def yosou_profile_context(state_dir: Path | None) -> tuple[str, str]:
         caution,
     ])[:600]
     ui_memo = ("【予想王の実測ランキング】" + count_text + top_text + caution)[:300]
+    return game_state, ui_memo
+
+
+def _active_runtime_identity(game: str, state_dir: Path | None) -> dict | None:
+    """The canonical active runtime for ``game``, or None when unconfirmed."""
+    if state_dir is None:
+        return None
+    switch = _read_json_bounded(Path(state_dir) / "game_switch.json", 256 * 1024)
+    active = switch.get("active") if isinstance(switch, dict) else None
+    if (not isinstance(switch, dict) or switch.get("phase") not in {"ready", "draining"}
+            or not isinstance(active, dict) or active.get("game") != game):
+        return None
+    if not isinstance(active.get("runtime_id"), str) or not active["runtime_id"]:
+        return None
+    if type(active.get("generation")) is not int or active["generation"] < 1:
+        return None
+    if not isinstance(active.get("lease_id"), str) or not active["lease_id"]:
+        return None
+    return active
+
+
+def _same_runtime_identity(value: object, active: dict) -> bool:
+    """Exact owner/runtime match for the four GameSwitch identity fields."""
+    if not isinstance(value, dict):
+        return False
+    return all(value.get(key) == active.get(key)
+               for key in ("game", "runtime_id", "generation", "lease_id"))
+
+
+def weather_profile_context(state_dir: Path | None, *, clock=None) -> tuple[str, str]:
+    """Bounded airing weather facts for game-state and chitchat UI memo.
+
+    The snapshot itself is already validated against the JMA publication clock,
+    while the cue file is accepted only when its owner identity is exactly the
+    active GameSwitch runtime.  That pair prevents a previous round or a
+    hand-written local file from becoming commentary about the current map.
+    """
+    blurb = VIEW_PROFILE_BLURBS[WEATHER_VIEW]
+    fallback = non_soviet_game_state(WEATHER_VIEW, blurb)
+    active = _active_runtime_identity(WEATHER_VIEW, state_dir)
+    if active is None:
+        return fallback, ""
+    clock = time.time if clock is None else clock
+    try:
+        from ..weather_view import read_presentation_cue, read_view
+
+        root = Path(state_dir)
+        view = read_view(root / "weather" / "snapshot.json", clock=clock)
+        cue = read_presentation_cue(
+            root / "weather_corner.json",
+            runtime_id=active["runtime_id"],
+            generation=active["generation"],
+            lease_id=active["lease_id"],
+        )
+    except Exception:
+        return fallback, ""
+
+    date_text = _bounded_public_text(view.get("date"), 16)
+    date_fact = ""
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", date_text):
+        year, month, day = date_text.split("-")
+        date_fact = f"予報日: {int(month)}月{int(day)}日。"
+    if not date_fact:
+        return fallback, ""
+
+    status = cue.get("status")
+    item_index = cue.get("item_index")
+    cities = view.get("cities") if isinstance(view.get("cities"), list) else []
+    focus = ""
+    if status in {"failed", "stopped"}:
+        focus = "音声を再生できないため、無音で全国地図を表示中。"
+    elif type(item_index) is int and 1 <= item_index <= len(cities):
+        item = cities[item_index - 1]
+        city = _bounded_public_text(item.get("city"), 16)
+        weather = _bounded_public_text(item.get("weather"), 80)
+        high = item.get("high_c") if type(item.get("high_c")) is int else None
+        low = item.get("low_c") if type(item.get("low_c")) is int else None
+        temperatures = []
+        if high is not None:
+            temperatures.append(f"最高{high}度")
+        if low is not None:
+            temperatures.append(f"最低{low}度")
+        temperature_text = f"気温は{'、'.join(temperatures)}。" if temperatures else ""
+        if city and weather:
+            focus = f"現在の地点: {city}。天気: {weather}。{temperature_text}"
+    elif item_index == 0:
+        focus = "現在は全国予報の導入を読み上げ中。"
+    elif item_index == 12:
+        focus = "現在は全国予報のまとめを表示中。"
+    if not focus:
+        return fallback, ""
+
+    caution = "メモに無い地域の詳細・警報・被害・服装の助言は創作しないこと。"
+    facts = [date_fact, focus]
+    state_suffix = (
+        "ソ連ゲームのスコア・盤面・ピース・建国統計はこのコーナーの状況ではありません。"
+        + caution
+    )
+    intro = blurb if blurb.endswith(("。", ".", "!", "?", "！", "？")) else blurb + "。"
+    game_state = _facts_with_required_suffix(
+        f"現在のメイン画面: {WEATHER_VIEW} — {intro}", facts, state_suffix, 600)
+    ui_memo = _facts_with_required_suffix(
+        "【現在の天気予報】", facts, caution, 300)
+    if not game_state or not ui_memo:
+        return fallback, ""
+    return game_state, ui_memo
+
+
+def jiji_news_profile_context(state_dir: Path | None) -> tuple[str, str]:
+    """Bounded current-slide facts for the airing jiji-news briefing.
+
+    The payload is shared only by the exact owner runtime recorded in
+    ``jiji_news_corner.json``.  Internal verification sources are deliberately
+    not copied into prompts; only the same public slide fields the view renders
+    are surfaced, bounded and without publisher/URL details.
+    """
+    blurb = VIEW_PROFILE_BLURBS[JIJI_NEWS_VIEW]
+    fallback = non_soviet_game_state(JIJI_NEWS_VIEW, blurb)
+    active = _active_runtime_identity(JIJI_NEWS_VIEW, state_dir)
+    if active is None:
+        return fallback, ""
+    try:
+        from ..jiji_news_corner import (
+            BRIEFING_DIRNAME, PAYLOAD_FILENAME, RUNTIME_IDENTITY_KEY, STATE_FILENAME,
+        )
+        from ..jiji_news_view import PROGRESS_FILENAME, load_payload, load_progress
+
+        root = Path(state_dir)
+        owner = _read_json_bounded(root / STATE_FILENAME, 64 * 1024)
+        if (not isinstance(owner, dict) or owner.get("status") != "active"
+                or not _same_runtime_identity(owner.get(RUNTIME_IDENTITY_KEY), active)):
+            return fallback, ""
+        payload_path = root / BRIEFING_DIRNAME / PAYLOAD_FILENAME
+        payload = load_payload(payload_path)
+        slides = payload.get("slides") if isinstance(payload.get("slides"), list) else []
+        if not slides:
+            return fallback, ""
+        progress = load_progress(payload_path.with_name(PROGRESS_FILENAME))
+        index = payload.get("active_slide_index")
+        if (isinstance(progress, dict)
+                and type(progress.get("active_slide_index")) is int
+                and 0 <= progress["active_slide_index"] < len(slides)):
+            index = progress["active_slide_index"]
+        if type(index) is not int or not 0 <= index < len(slides):
+            return fallback, ""
+        slide = slides[index]
+    except Exception:
+        return fallback, ""
+
+    badge = _bounded_public_text(slide.get("badge"), 32)
+    title = _bounded_public_text(slide.get("title"), 96)
+    topic = _bounded_public_text(slide.get("topic"), 120)
+    highlight = _bounded_public_text(slide.get("highlight"), 160)
+    if not (badge and title):
+        return fallback, ""
+
+    facts = [f"{index + 1}/{len(slides)}枚目のスライド: {badge}「{title}」。"]
+    if topic:
+        facts.append(f"テーマ: {topic}。")
+    if highlight:
+        facts.append(f"要点: {highlight}。")
+    caution = "出典URL・媒体名・未表示のスライド内容・他のニュースは創作しないこと。"
+    state_suffix = (
+        "ソ連ゲームのスコア・盤面・ピース・建国統計はこのコーナーの状況ではありません。"
+        + caution
+    )
+    intro = blurb if blurb.endswith(("。", ".", "!", "?", "！", "？")) else blurb + "。"
+    game_state = _facts_with_required_suffix(
+        f"現在のメイン画面: {JIJI_NEWS_VIEW} — {intro}", facts, state_suffix, 600)
+    ui_memo = _facts_with_required_suffix(
+        "【現在の時事ニュース】", facts, caution, 300)
+    if not game_state or not ui_memo:
+        return fallback, ""
+    return game_state, ui_memo
+
+
+_MARKET_PAPER_MARKETS = {
+    STOCK_PAPER_VIEW: "stocks",
+    FX_PAPER_VIEW: "fx",
+}
+_MARKET_PAPER_CLOSE_REASONS = {
+    "session_end": "時間切れ",
+    "risk_stop": "損失限度",
+    "stop_loss": "損切り",
+    "trailing_stop": "トレーリングストップ",
+    "take_profit": "利確",
+    "max_hold": "保有時間上限",
+    "signal_reverse": "逆方向シグナル",
+}
+_MARKET_SYMBOL_RE = re.compile(r"[A-Z0-9_]{3,20}")
+
+
+def _market_money_text(value: object) -> str:
+    """Compact signed yen text for validated numeric strings."""
+    try:
+        from decimal import Decimal, ROUND_HALF_UP
+
+        amount = Decimal(str(value))
+    except Exception:
+        return ""
+    if not amount.is_finite():
+        return ""
+    rounded = amount.quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+    if rounded == 0:
+        return "0円"
+    sign = "+" if rounded > 0 else "-"
+    return f"{sign}{abs(rounded)}円"
+
+
+def _latest_market_metric(db_path: Path) -> dict | None:
+    """Read the newest committed paper-trading metric without creating state.
+
+    The worker owns the SQLite writer.  Commentary may only observe committed
+    rows, so this opens the fixed database read-only; a missing/corrupt file is
+    simply absent evidence rather than a reason to create or repair production
+    trading state from the prompt path.
+    """
+    try:
+        if (stat.S_ISLNK(os.lstat(db_path.parent.parent).st_mode)
+                or stat.S_ISLNK(os.lstat(db_path.parent).st_mode)
+                or stat.S_ISLNK(os.lstat(db_path).st_mode)):
+            return None
+        connection = sqlite3.connect(
+            f"file:{db_path}?mode=ro", uri=True, timeout=0.2)
+        try:
+            row = connection.execute(
+                "SELECT body FROM metrics ORDER BY ts DESC LIMIT 1").fetchone()
+            fills = connection.execute(
+                "SELECT body FROM fills ORDER BY ts DESC LIMIT 12").fetchall()
+        finally:
+            connection.close()
+        if row is None:
+            return None
+        metric = json.loads(row[0])
+        if not isinstance(metric, dict):
+            return None
+        close_fill = None
+        for fill_row in fills:
+            fill = json.loads(fill_row[0])
+            if isinstance(fill, dict) and fill.get("kind") == "close":
+                close_fill = fill
+                break
+        return {"metric": metric, "close_fill": close_fill}
+    except Exception:
+        return None
+
+
+def market_paper_profile_context(game: str, state_dir: Path | None, *, clock=None) -> tuple[str, str]:
+    """Bounded current paper-trading facts for stock/FX result corners.
+
+    The account database is intentionally persistent across individual airing
+    runtimes: unlike generated-corner payloads, the paper account is the long
+    lived object the broadcast is reporting.  The active GameSwitch identity
+    still gates exposure, and only already-committed numeric metrics plus the
+    latest public close reason are copied into the prompt.  Raw quotes, feed
+    provenance, policy identifiers and audit metadata stay out of commentary.
+    """
+    blurb = VIEW_PROFILE_BLURBS[game]
+    fallback = non_soviet_game_state(game, blurb)
+    market = _MARKET_PAPER_MARKETS.get(game)
+    if market is None:
+        return fallback, ""
+    active = _active_runtime_identity(game, state_dir)
+    if active is None:
+        return fallback, ""
+    clock = time.time if clock is None else clock
+    db_path = Path(state_dir) / "market-paper" / market / "paper.sqlite3"
+    latest = _latest_market_metric(db_path)
+    if latest is None:
+        return fallback, ""
+    metric = latest["metric"]
+    try:
+        as_of = float(metric.get("as_of"))
+    except (TypeError, ValueError):
+        return fallback, ""
+    now = clock()
+    if not math.isfinite(as_of) or as_of > now + 5 or now - as_of > 90:
+        return fallback, ""
+
+    positions = metric.get("positions") if isinstance(metric.get("positions"), dict) else {}
+    # Account limits cap positions well below this; a larger object is corrupt
+    # persistent state, not evidence that should reach commentary.
+    if len(positions) > 20:
+        return fallback, ""
+    symbols = [symbol for symbol in sorted(positions)[:3]
+               if isinstance(symbol, str) and _MARKET_SYMBOL_RE.fullmatch(symbol)]
+    realized = _market_money_text(metric.get("realized_jpy"))
+    unrealized = _market_money_text(metric.get("unrealized_jpy"))
+    equity = _market_money_text(metric.get("equity_jpy"))
+    if not (realized and unrealized and equity):
+        return fallback, ""
+
+    holding = f"保有は{len(positions)}件"
+    if symbols:
+        holding += "（" + "、".join(symbols) + "）"
+    facts = [
+        f"評価資産は{equity}。",
+        f"確定損益は{realized}、含み損益は{unrealized}。",
+        holding + "。",
+    ]
+    try:
+        market_as_of = float(metric.get("market_as_of"))
+    except (TypeError, ValueError):
+        market_as_of = 0.0
+    if not math.isfinite(market_as_of) or now - market_as_of > 20:
+        facts.append("価格入力は確認中で、表示値は最新でない可能性がある。")
+    close_fill = latest.get("close_fill")
+    if isinstance(close_fill, dict):
+        symbol = close_fill.get("symbol")
+        pnl = _market_money_text(close_fill.get("net_pnl_jpy"))
+        reason = close_fill.get("reason")
+        if (isinstance(symbol, str) and _MARKET_SYMBOL_RE.fullmatch(symbol)
+                and pnl and isinstance(reason, str)):
+            reason_text = _MARKET_PAPER_CLOSE_REASONS.get(reason, "条件不明")
+            facts.append(f"直近の決済: {symbol}、{reason_text}で{pnl}。")
+    caution = "価格予測・投資助言・メモに無い売買理由は創作しないこと。"
+    state_suffix = (
+        "ソ連ゲームのスコア・盤面・ピース・建国統計はこのコーナーの状況ではありません。"
+        + caution
+    )
+    intro = blurb if blurb.endswith(("。", ".", "!", "?", "！", "？")) else blurb + "。"
+    game_state = _facts_with_required_suffix(
+        f"現在のメイン画面: {game} — {intro}", facts, state_suffix, 600)
+    ui_memo = _facts_with_required_suffix(
+        "【現在のペーパートレード】", facts, caution, 300)
+    if not game_state or not ui_memo:
+        return fallback, ""
+    return game_state, ui_memo
+
+
+def lawsim_profile_context(state_dir: Path | None) -> tuple[str, str]:
+    """Bounded current-frame facts for the airing law simulator.
+
+    The session payload is transient under the exact active runtime directory.
+    Only the frame currently selectable by the view is surfaced; future votes
+    and the final outcome stay out of the prompt until they are actually on
+    screen, so the comment AI cannot spoil the fixed scenario.
+    """
+    blurb = VIEW_PROFILE_BLURBS[LAWSIM_VIEW]
+    fallback = non_soviet_game_state(LAWSIM_VIEW, blurb)
+    active = _active_runtime_identity(LAWSIM_VIEW, state_dir)
+    if active is None:
+        return fallback, ""
+    try:
+        from ..lawsim_view import PROGRESS_FILENAME, load_payload, load_progress
+        from ..naming import runtime_directory
+
+        root = Path(state_dir)
+        runtimes = root / "runtimes"
+        runtime_dir = runtime_directory(root, active["runtime_id"])
+        if (stat.S_ISLNK(os.lstat(runtimes).st_mode)
+                or stat.S_ISLNK(os.lstat(runtime_dir).st_mode)):
+            return fallback, ""
+        payload_path = runtime_dir / "lawsim_session.json"
+        payload = load_payload(payload_path)
+        frames = payload.get("frames") if isinstance(payload.get("frames"), list) else []
+        if not frames:
+            return fallback, ""
+        progress = load_progress(payload_path.with_name(PROGRESS_FILENAME))
+        if (not isinstance(progress, dict)
+                or type(progress.get("frame_index")) is not int
+                or not 0 <= progress["frame_index"] < len(frames)):
+            return fallback, ""
+        index = progress["frame_index"]
+        frame = frames[index]
+    except Exception:
+        return fallback, ""
+
+    title = _bounded_public_text(payload.get("title"), 96)
+    republic = _bounded_public_text(payload.get("republic"), 80)
+    heading = _bounded_public_text(frame.get("heading"), 96)
+    text = _bounded_public_text(frame.get("text"), 180)
+    telop = _bounded_public_text(frame.get("telop"), 160)
+    if not (title and heading):
+        return fallback, ""
+
+    scene = f"{index + 1}/{len(frames)}枚目の場面: {heading}。"
+    detail = telop or text
+    facts = [f"会議: 「{title}」（{republic}）。" if republic else f"会議: 「{title}」。", scene]
+    if detail:
+        facts.append(f"内容: {detail}。")
+    caution = "未来の審議・最終結果・メモに無い法律効果は創作しないこと。"
+    state_suffix = (
+        "ソ連ゲームのスコア・盤面・ピース・建国統計はこのコーナーの状況ではありません。"
+        + caution
+    )
+    intro = blurb if blurb.endswith(("。", ".", "!", "?", "！", "？")) else blurb + "。"
+    game_state = _facts_with_required_suffix(
+        f"現在のメイン画面: {LAWSIM_VIEW} — {intro}", facts, state_suffix, 600)
+    ui_memo = _facts_with_required_suffix(
+        "【現在の法律シミュレーター】", facts, caution, 300)
+    if not game_state or not ui_memo:
+        return fallback, ""
     return game_state, ui_memo
 
 
@@ -1459,13 +1858,22 @@ def build(game: str, *, config: Path | None = None, state_dir: Path | None = Non
     view_blurb = VIEW_PROFILE_BLURBS.get(game)
     if view_blurb is not None:
         profile = generic_non_soviet_profile(game, view_blurb, corner=True)
-        generated_state, generated_ui_memo = new_corner_profile_context(game, state_dir)
-        if generated_ui_memo:
+        if game == WEATHER_VIEW:
+            dynamic_state, dynamic_ui_memo = weather_profile_context(state_dir)
+        elif game == JIJI_NEWS_VIEW:
+            dynamic_state, dynamic_ui_memo = jiji_news_profile_context(state_dir)
+        elif game == LAWSIM_VIEW:
+            dynamic_state, dynamic_ui_memo = lawsim_profile_context(state_dir)
+        elif game in _MARKET_PAPER_MARKETS:
+            dynamic_state, dynamic_ui_memo = market_paper_profile_context(game, state_dir)
+        else:
+            dynamic_state, dynamic_ui_memo = new_corner_profile_context(game, state_dir)
+        if dynamic_ui_memo:
             # Only a validated payload for the exact active runtime replaces
             # the static corner explanation; every missing/mismatched file
             # keeps the generic fail-closed profile above.
-            profile["game_state"] = generated_state
-            profile["ui_memo"] = generated_ui_memo
+            profile["game_state"] = dynamic_state
+            profile["ui_memo"] = dynamic_ui_memo
         return profile
     if not configured_game_entry_exists(game):
         return None

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 import os
 import subprocess
 import sys
@@ -1085,3 +1086,267 @@ def test_new_corner_profile_rejects_a_runtime_state_identity_mismatch(tmp_path):
 
     assert profile["ui_memo"].startswith("【現在のメイン画面（geography-world-view）】")
     assert "Why Singapore matters" not in profile["game_state"]
+
+
+def _write_weather_runtime(state_dir, *, item_index=3, owner_runtime_id="g3-weather01"):
+    active = {"game": "weather-view", "runtime_id": owner_runtime_id,
+              "generation": 3, "lease_id": "01234567-89ab-4cde-8123-456789abcdef"}
+    (state_dir / "game_switch.json").write_text(json.dumps({
+        "phase": "ready", "active": active}, ensure_ascii=False), encoding="utf-8")
+    from docich import weather as weather_core
+    from test_weather import bundle
+
+    snapshot = state_dir / "weather" / "snapshot.json"
+    snapshot.parent.mkdir(parents=True)
+    weather_core.write_json(snapshot, bundle())
+    (state_dir / "weather_corner.json").write_text(json.dumps({
+        "schema_version": 1,
+        "status": "active",
+        "weather_runtime_identity": active,
+        "audio_delivery": {"status": "running", "next_index": item_index},
+    }, ensure_ascii=False), encoding="utf-8")
+    return active
+
+
+def test_weather_profile_uses_the_audio_synced_city(tmp_path, monkeypatch):
+    from test_weather import NOW
+
+    _write_weather_runtime(tmp_path, item_index=3)
+    monkeypatch.setattr(game_profile.time, "time", lambda: NOW)
+
+    profile = game_profile.build("weather-view", state_dir=tmp_path)
+
+    assert "予報日: 9月29日" in profile["game_state"]
+    assert "現在の地点: 東京" in profile["game_state"]
+    assert "天気: 晴れ 夜 くもり" in profile["game_state"]
+    assert "最高21度" in profile["game_state"]
+    assert "ソ連ゲームのスコア・盤面・ピース・建国統計はこのコーナーの状況ではありません" in profile["game_state"]
+    assert profile["ui_memo"].startswith("【現在の天気予報】予報日: 9月29日")
+    assert "警報" in profile["ui_memo"]
+
+
+def test_weather_profile_falls_back_when_the_owner_runtime_mismatches(tmp_path, monkeypatch):
+    from test_weather import NOW
+
+    _write_weather_runtime(tmp_path, owner_runtime_id="g3-weather01")
+    monkeypatch.setattr(game_profile.time, "time", lambda: NOW)
+    state = json.loads((tmp_path / "weather_corner.json").read_text(encoding="utf-8"))
+    state["weather_runtime_identity"]["runtime_id"] = "g3-other99"
+    (tmp_path / "weather_corner.json").write_text(json.dumps(state), encoding="utf-8")
+
+    profile = game_profile.build("weather-view", state_dir=tmp_path)
+
+    assert profile["ui_memo"].startswith("【現在のメイン画面（weather-view）】")
+    assert "現在の地点: 東京" not in profile["game_state"]
+
+
+def _jiji_slide(index, kind, badge, title, topic, highlight):
+    return {
+        "slide_index": index,
+        "kind": kind,
+        "badge": badge,
+        "title": title,
+        "topic": topic,
+        "bullets": ["確認済みの事実を整理します", "背景と影響を分けて説明します"],
+        "highlight": highlight,
+        "sources": ["速報アーカイブ"],
+        "speech_text": f"{title}について、確認済みの事実を順に説明します。",
+    }
+
+
+def _write_jiji_runtime(state_dir, *, owner_runtime_id="g4-jiji0001", progress_index=1):
+    active = {"game": "jiji-news-view", "runtime_id": owner_runtime_id,
+              "generation": 4, "lease_id": "01234567-89ab-4cde-8123-456789abcdef"}
+    (state_dir / "game_switch.json").write_text(json.dumps({
+        "phase": "ready", "active": active}, ensure_ascii=False), encoding="utf-8")
+    (state_dir / "jiji_news_corner.json").write_text(json.dumps({
+        "schema_version": 1,
+        "status": "active",
+        "jiji_news_runtime_identity": active,
+    }, ensure_ascii=False), encoding="utf-8")
+    payload_dir = state_dir / "jiji-news"
+    payload_dir.mkdir()
+    slides = [
+        _jiji_slide(0, "digest", "速報", "重要ニュースの概況", "今日の速報", "複数の話題を短く確認します"),
+        _jiji_slide(1, "deep_dive", "深掘り", "半導体供給の変化", "供給網の再編", "生産再開の時期が今後の焦点です"),
+        _jiji_slide(2, "closing", "まとめ", "全体のまとめ", "今回の話題", "続報を待って判断します"),
+    ]
+    payload = {
+        "schema": "jiji-news-briefing/v1",
+        "corner": "jiji-news",
+        "ok": True,
+        "generated_at": "2027-01-02T00:00:00+00:00",
+        "archive_ids": ["fixture-1"],
+        "active_slide_index": 0,
+        "slides": slides,
+    }
+    payload_path = payload_dir / "jiji_news_payload.json"
+    payload_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    (payload_dir / "jiji_news_progress.json").write_text(json.dumps({
+        "active_slide_index": progress_index,
+        "speaking": True,
+        "updated_at": 1_798_000_000.0,
+    }), encoding="utf-8")
+    return active
+
+
+def test_jiji_news_profile_uses_the_active_slide(tmp_path):
+    _write_jiji_runtime(tmp_path, progress_index=1)
+
+    profile = game_profile.build("jiji-news-view", state_dir=tmp_path)
+
+    assert "2/3枚目のスライド: 深掘り「半導体供給の変化」" in profile["game_state"]
+    assert "テーマ: 供給網の再編" in profile["game_state"]
+    assert "要点: 生産再開の時期が今後の焦点です" in profile["game_state"]
+    assert "ソ連ゲームのスコア・盤面・ピース・建国統計はこのコーナーの状況ではありません" in profile["game_state"]
+    assert profile["ui_memo"].startswith("【現在の時事ニュース】2/3枚目")
+    assert "速報アーカイブ" not in profile["game_state"]
+    assert "速報アーカイブ" not in profile["ui_memo"]
+
+
+def test_jiji_news_profile_falls_back_when_the_owner_runtime_mismatches(tmp_path):
+    _write_jiji_runtime(tmp_path)
+    state = json.loads((tmp_path / "jiji_news_corner.json").read_text(encoding="utf-8"))
+    state["jiji_news_runtime_identity"]["runtime_id"] = "g4-other99"
+    (tmp_path / "jiji_news_corner.json").write_text(json.dumps(state), encoding="utf-8")
+
+    profile = game_profile.build("jiji-news-view", state_dir=tmp_path)
+
+    assert profile["ui_memo"].startswith("【現在のメイン画面（jiji-news-view）】")
+    assert "半導体供給の変化" not in profile["game_state"]
+
+
+def _write_lawsim_runtime(state_dir, *, active_game="lawsim-view", runtime_id="g2-a1b2c3d4",
+                          frame_index=1):
+    active = {"game": active_game, "runtime_id": runtime_id,
+              "generation": 2, "lease_id": "01234567-89ab-4cde-8123-456789abcdef"}
+    (state_dir / "game_switch.json").write_text(json.dumps({
+        "phase": "ready", "active": active}, ensure_ascii=False), encoding="utf-8")
+    runtime_dir = state_dir / "runtimes" / runtime_id
+    runtime_dir.mkdir(parents=True)
+    from docich.communist_law_simulator import CORNER_ID
+    from docich.lawsim_sessions import session_for_index
+
+    data = session_for_index(1)
+    payload = {"corner": CORNER_ID, "session_index": 1, "session": data["session"]}
+    (runtime_dir / "lawsim_session.json").write_text(
+        json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    (runtime_dir / "lawsim_progress.json").write_text(json.dumps({
+        "frame_index": frame_index,
+        "speaking": True,
+        "updated_at": 1_798_000_000.0,
+    }), encoding="utf-8")
+    return active
+
+
+def test_lawsim_profile_uses_the_current_frame_without_spoiling_future(tmp_path):
+    _write_lawsim_runtime(tmp_path, frame_index=1)
+
+    profile = game_profile.build("lawsim-view", state_dir=tmp_path)
+
+    assert "会議: 「臨時会議 — 調達強化路線」" in profile["game_state"]
+    assert "2/7枚目の場面: 第1回会議: 穀物調達の強化" in profile["game_state"]
+    assert "国家調達価格を引き下げ" in profile["game_state"]
+    assert "ソ連ゲームのスコア・盤面・ピース・建国統計はこのコーナーの状況ではありません" in profile["game_state"]
+    assert profile["ui_memo"].startswith("【現在の法律シミュレーター】会議:")
+    assert "未来の審議・最終結果" in profile["ui_memo"]
+    assert "第2回会議" not in profile["game_state"]
+
+
+def test_lawsim_profile_falls_back_when_the_active_game_mismatches(tmp_path):
+    _write_lawsim_runtime(tmp_path, active_game="weather-view")
+
+    profile = game_profile.build("lawsim-view", state_dir=tmp_path)
+
+    assert profile["ui_memo"].startswith("【現在のメイン画面（lawsim-view）】")
+    assert "穀物調達の強化" not in profile["game_state"]
+
+
+def test_lawsim_profile_falls_back_when_frame_sync_is_missing(tmp_path):
+    _write_lawsim_runtime(tmp_path)
+    (tmp_path / "runtimes" / "g2-a1b2c3d4" / "lawsim_progress.json").unlink()
+
+    profile = game_profile.build("lawsim-view", state_dir=tmp_path)
+
+    assert profile["ui_memo"].startswith("【現在のメイン画面（lawsim-view）】")
+    assert "穀物調達の強化" not in profile["game_state"]
+
+
+def _write_market_paper_runtime(state_dir, *, game="stock-paper-view", market="stocks",
+                                active_game=None, as_of=None):
+    active_game = active_game or game
+    active = {"game": active_game, "runtime_id": "g3-b2c3d4e5",
+              "generation": 3, "lease_id": "01234567-89ab-4cde-8123-456789abcdef"}
+    (state_dir / "game_switch.json").write_text(json.dumps({
+        "phase": "ready", "active": active}, ensure_ascii=False), encoding="utf-8")
+    root = state_dir / "market-paper" / market
+    root.mkdir(parents=True)
+    connection = sqlite3.connect(root / "paper.sqlite3")
+    try:
+        connection.executescript("""
+            CREATE TABLE metrics (ts REAL PRIMARY KEY, body TEXT NOT NULL);
+            CREATE TABLE fills (id TEXT PRIMARY KEY, ts REAL NOT NULL, body TEXT NOT NULL);
+        """)
+        now = time.time() if as_of is None else as_of
+        metric = {
+            "as_of": now,
+            "equity_jpy": "1002450.50",
+            "realized_jpy": "1200.25",
+            "unrealized_jpy": "1250.25",
+            "market_as_of": now,
+            "positions": {
+                "7203": {"side": 1},
+                "9984": {"side": 1},
+            },
+        }
+        fill = {
+            "kind": "close", "symbol": "6758", "net_pnl_jpy": "-340.5",
+            "reason": "stop_loss", "ts": now - 3,
+        }
+        connection.execute("INSERT INTO metrics VALUES (?,?)", (now, json.dumps(metric)))
+        connection.execute("INSERT INTO fills VALUES (?,?,?)",
+                           ("close-1", now - 3, json.dumps(fill)))
+        connection.commit()
+    finally:
+        connection.close()
+    return active
+
+
+def test_stock_paper_profile_uses_committed_metrics_without_investment_invention(tmp_path):
+    _write_market_paper_runtime(tmp_path)
+
+    profile = game_profile.build("stock-paper-view", state_dir=tmp_path)
+
+    assert "評価資産は+1002451円" in profile["game_state"]
+    assert "確定損益は+1200円、含み損益は+1250円" in profile["game_state"]
+    assert "保有は2件（7203、9984）" in profile["game_state"]
+    assert "直近の決済: 6758、損切りで-341円" in profile["game_state"]
+    assert "価格予測・投資助言" in profile["game_state"]
+    assert profile["ui_memo"].startswith("【現在のペーパートレード】評価資産は")
+
+
+def test_stock_paper_profile_falls_back_for_a_stale_metric(tmp_path):
+    _write_market_paper_runtime(tmp_path, as_of=time.time() - 120)
+
+    profile = game_profile.build("stock-paper-view", state_dir=tmp_path)
+
+    assert profile["ui_memo"].startswith("【現在のメイン画面（stock-paper-view）】")
+    assert "評価資産は" not in profile["game_state"]
+
+
+def test_stock_paper_profile_marks_stale_price_input_as_unconfirmed(tmp_path):
+    _write_market_paper_runtime(tmp_path)
+    db_path = tmp_path / "market-paper" / "stocks" / "paper.sqlite3"
+    connection = sqlite3.connect(db_path)
+    try:
+        row = connection.execute("SELECT ts,body FROM metrics ORDER BY ts DESC LIMIT 1").fetchone()
+        metric = json.loads(row[1])
+        metric["market_as_of"] = row[0] - 60
+        connection.execute("UPDATE metrics SET body=? WHERE ts=?", (json.dumps(metric), row[0]))
+        connection.commit()
+    finally:
+        connection.close()
+
+    profile = game_profile.build("stock-paper-view", state_dir=tmp_path)
+
+    assert "価格入力は確認中" in profile["game_state"]
