@@ -4,8 +4,11 @@ name: VM deploy blocker alert
 # red workflow run. docich#2482 sat in that state for five consecutive deploys
 # (~5 days) because nothing turned the failure into an incident. The storage
 # monitor's alerts describe VM state (tracked drift / baseline), not a blocked
-# deploy, so this detector runs on its own schedule with its own concurrency
-# group and reads the recent `vm-operations` push runs directly.
+# deploy, so this detector reads the recent `vm-operations` push runs directly.
+# It runs on a schedule and immediately after each VM operations completion:
+# schedules can be delayed for hours, which otherwise leaves a recovered deploy
+# alert open as a false incident (or a new blocker unreported) until the next
+# delayed tick.
 #
 # It is quiet by design: while a main push deploy is blocked it keeps exactly
 # one deduplicated Issue open (created, then refreshed with the current run and
@@ -18,6 +21,9 @@ on:
     # Offset from the storage monitor (:17 / :47) and its silence detector (:29).
     - cron: '9,39 * * * *'
   workflow_dispatch:
+  workflow_run:
+    workflows: ["VM operations"]
+    types: [completed]
 
 permissions:
   contents: read
@@ -33,7 +39,14 @@ jobs:
     if: >-
       github.ref == 'refs/heads/main' && github.ref_protected == true &&
       (github.event_name == 'schedule' ||
-       (github.actor_id == 9018513 && github.triggering_actor == 'azumag'))
+       (github.event_name == 'workflow_dispatch' &&
+        github.actor_id == 9018513 && github.triggering_actor == 'azumag') ||
+       (github.event_name == 'workflow_run' &&
+        github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.head_branch == 'main' &&
+        github.event.workflow_run.head_repository.full_name == github.repository &&
+        (github.event.workflow_run.actor.id == 9018513 ||
+         github.event.workflow_run.actor.id == 158243242)))
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
