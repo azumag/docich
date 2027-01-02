@@ -151,6 +151,47 @@ class WorkerStateSummaryTests(unittest.TestCase):
         self.assertNotIn("explore_bridge", summary)
         self.assertNotIn("main_audio_route_watchdog", summary)
 
+    def test_paper_trading_worker_projects_fixed_liveness_keys(self):
+        data = {
+            "paper_trading_worker": {
+                "status_present": True,
+                "status_readable": True,
+                "worker_fresh": True,
+                "worker_state": "paper_worker_idle",
+                "heartbeat_age_sec": 12,
+                "window_count": 2,
+                "secret": "SECRET_DYNAMIC",
+            }
+        }
+        summary = self.mod.summarize_worker_state(data)
+        self.assertIn("paper_trading_status_present=1", summary)
+        self.assertIn("paper_trading_status_readable=1", summary)
+        self.assertIn("paper_trading_worker_fresh=1", summary)
+        self.assertIn("paper_trading_worker_idle=1", summary)
+        self.assertIn("paper_trading_worker_degraded=0", summary)
+        self.assertIn("paper_trading_heartbeat_age_sec=12", summary)
+        self.assertIn("paper_trading_window_count=2", summary)
+        self.assertIn("paper_trading_duplicate_windows=1", summary)
+        self.assertNotIn("SECRET_DYNAMIC", summary)
+
+    def test_paper_trading_worker_malformed_values_fail_closed(self):
+        data = {
+            "paper_trading_worker": {
+                "status_present": 1,
+                "worker_state": "paper_worker_DEFINITELY_alive",
+                "heartbeat_age_sec": "fresh",
+                "window_count": True,
+            }
+        }
+        summary = self.mod.summarize_worker_state(data)
+        self.assertIn("paper_trading_status_present=0", summary)
+        self.assertIn("paper_trading_worker_idle=0", summary)
+        self.assertIn("paper_trading_worker_degraded=0", summary)
+        self.assertIn("paper_trading_worker_running=0", summary)
+        self.assertIn("paper_trading_heartbeat_age_sec=-1", summary)
+        self.assertIn("paper_trading_window_count=-1", summary)
+        self.assertIn("paper_trading_duplicate_windows=-1", summary)
+
     def test_malformed_dynamic_values_fail_closed_to_zero(self):
         data = {
             "workers": {

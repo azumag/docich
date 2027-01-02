@@ -58,6 +58,7 @@ Observed sources (all read-only):
     yoso_corner.json, doushi_corner.json, lawsim_corner.json, retro_corner.json,
     paper_corner.json,
     paper_corner_manual.json, trading/presentation.json,
+    trading/status.json,
     trading/paper_improve_status.json, trading/paper_experiment_control.json,
     trading/paper_strategy_evaluation.json, trading/paper_improve_slots_status.json,
     trading/slots/<BASE>_<QUOTE>/{slot,paper_experiment_control,
@@ -305,7 +306,11 @@ _HARD_DROP_ORDER = ("corners", "ai", "workers", "nethack_history",
 # stubbed exactly when the daily strategy-improvement rotation needs them.
 # ``stream_noon_audit`` is the tiny fixed enum/numeric proof of the daily
 # stream phase decision; dropping it would make the next noon unverifiable
-# exactly when other evidence is shed.
+# exactly when other evidence is shed. ``paper_trading_worker`` is the same
+# kind of small liveness contract for the crypto PAPER worker: reload incidents
+# are exactly when corner detail is most likely to be shed, while the heartbeat
+# and exact-name window count must remain visible without re-opening the
+# headroom alert; the projection therefore keeps only incident-decisive fields.
 _HARD_KEEP = ("meta", "prediction", "lawsim", "severity_triggers",
               "worker_severity_summary", "ab_rejection_streak", "improvement",
               "ab_experiment", "soren_deadline_audit", "soren_landing_residuals",
@@ -313,7 +318,8 @@ _HARD_KEEP = ("meta", "prediction", "lawsim", "severity_triggers",
               "twitch_oauth", "kick_oauth", "tracked_drift",
               "direct_overlay_implementation",
               "direct_overlay_runtime_implementation", "stream_title_day",
-              "retro_scores", "rotation_evidence", "stream_noon_audit")
+              "retro_scores", "rotation_evidence", "stream_noon_audit",
+              "paper_trading_worker")
 # Fixed tokens that let a reduced ``hanjuku_tactical`` section still say why
 # its detail is missing (live status otherwise collapses every cause into
 # ``output_omitted``: g1163 2026-11-14 13:38 could not tell a stopped game
@@ -19012,6 +19018,100 @@ def _collect_market_paper(state_dir, now, unit_dir=None):
     return payload
 
 
+# Crypto PAPER worker liveness is deliberately separate from the opt-in
+# stocks/FX ``market_paper`` units above.  This worker runs in the production
+# tmux session and publishes its public status to ``trading/status.json``; the
+# diagnostics projection keeps only fixed survival evidence so a reload
+# incident can be read without positions, symbols, prices or strategy text.
+# Production runs one worker cycle every 60 seconds; three cycles bound
+# ordinary market-fetch jitter without letting a dead worker look fresh.
+PAPER_TRADING_WORKER_STALE_SEC = 180
+PAPER_TRADING_WINDOW_NAME = "trading"
+PAPER_TRADING_TMUX_OUTPUT_LIMIT = 4096
+PAPER_TRADING_WORKER_STATES = frozenset({
+    "paper_worker_idle", "paper_worker_degraded", "paper_worker_running",
+})
+
+
+def _tmux_output_lines(args, *, runner=subprocess.run):
+    """Bounded fixed tmux query output, or ``None`` when it is untrusted.
+
+    The query arguments are fixed by the caller and the output is parsed only
+    into booleans/counts.  ``None`` covers both an absent server/session and an
+    unreadable or oversized reply; callers must not guess which one it was.
+    """
+    try:
+        proc = runner(
+            ["tmux", "-L", "default", *args],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=3,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError, UnicodeError):
+        return None
+    if proc.returncode != 0:
+        return None
+    output = proc.stdout
+    if not isinstance(output, str) or len(output) > PAPER_TRADING_TMUX_OUTPUT_LIMIT:
+        return None
+    return output.splitlines()
+
+
+def _paper_trading_tmux_window_count(runner=subprocess.run):
+    """Count exact ``trading`` windows without emitting names or ids."""
+    lines = _tmux_output_lines(
+        ["list-windows", "-t", "docich", "-F", "#{window_id}\t#{window_name}"],
+        runner=runner,
+    )
+    if lines is None:
+        return None
+    count = 0
+    for line in lines:
+        parts = line.split("\t")
+        if len(parts) != 2 or re.fullmatch(r"@[0-9]+", parts[0]) is None:
+            return None
+        if parts[1] == PAPER_TRADING_WINDOW_NAME:
+            count += 1
+    return count
+
+
+def _collect_paper_trading_worker(state_dir, now, *, tmux_window_count=None):
+    """Tiny fixed survival projection for the crypto PAPER tmux worker.
+
+    ``status.json`` is already the worker's public status document, but this
+    collector re-projects only the fields needed to answer "is the worker
+    alive?": heartbeat freshness, its fixed state enum and the exact-name tmux
+    window counts.  No symbols, positions, prices, strategies, ids, paths,
+    error strings or process identifiers are emitted.
+    """
+    status_path = Path(state_dir) / "trading" / "status.json"
+    present, readable, data = _load_state_file(status_path)
+    worker_state = data.get("worker_state") if readable else None
+    if worker_state not in PAPER_TRADING_WORKER_STATES:
+        worker_state = None
+    heartbeat_age = _bounded_age(data.get("heartbeat_at"), now) if readable else -1
+    if tmux_window_count is None:
+        tmux_count = _paper_trading_tmux_window_count()
+    else:
+        tmux_count = tmux_window_count
+    if isinstance(tmux_count, bool) or not isinstance(tmux_count, int) or tmux_count < 0:
+        tmux_count = None
+    elif tmux_count > 1000:
+        tmux_count = 1000
+
+    return {
+        "schema_version": 1,
+        "status_present": present,
+        "status_readable": readable,
+        "heartbeat_age_sec": heartbeat_age,
+        "worker_state": worker_state,
+        "worker_fresh": bool(0 <= heartbeat_age <= PAPER_TRADING_WORKER_STALE_SEC),
+        "window_count": tmux_count,
+    }
+
+
 def _count_map_matches(items, counts, keys):
     if not isinstance(items, list) or not isinstance(counts, dict):
         return False
@@ -27165,6 +27265,7 @@ def main(argv):
         soren, _program_state_dir(), now, title_sync
     )
     retro_evidence = _retro_evidence_projection(corners)
+    paper_trading_worker = _collect_paper_trading_worker(program_state_dir, now)
     payload = {
         "status": severity_report["status"],
         "severity_triggers": severity_report["triggers"],
@@ -27258,6 +27359,7 @@ def main(argv):
         "nethack_panes": _collect_nethack_panes(_program_state_dir(), now),
         "nethack_tiles": _collect_nethack_tiles(_program_state_dir(), now),
         "market_paper": _collect_market_paper(_program_state_dir(), now),
+        "paper_trading_worker": paper_trading_worker,
         "webui": _collect_webui(),
         "cpu_profile": _collect_cpu_profile(now),
         "browser_processes": _collect_browser_processes(),
