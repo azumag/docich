@@ -67,6 +67,7 @@ from docich.new_corner_view import (  # noqa: E402
     handler_for,
     load_payload,
     port_for,
+    read_active_frame,
     view_name_for,
 )
 from docich.adapters.new_corner_program import (  # noqa: E402
@@ -1701,7 +1702,7 @@ def test_view_api_exposes_a_valid_manager_active_frame(tmp_path):
         "schema_version": 1,
         "active_frame_index": 1,
         "speaking": True,
-        "updated_at": 123.0,
+        "updated_at": time.time(),
     }), encoding="utf-8")
     server = ThreadingHTTPServer(
         ("127.0.0.1", 0),
@@ -1714,9 +1715,21 @@ def test_view_api_exposes_a_valid_manager_active_frame(tmp_path):
         status, body = _get(server.server_port, "/api/new-corner")
         data = json.loads(body)
         assert status == 200
-        assert data["activeFrame"] == {"index": 1, "speaking": True, "updatedAt": 123.0}
+        assert data["activeFrame"]["index"] == 1
+        assert data["activeFrame"]["speaking"] is True
+        assert abs(data["activeFrame"]["updatedAt"] - time.time()) < 5.0
 
         active_file.write_text(json.dumps({"active_frame_index": len(payload["frames"])}), encoding="utf-8")
+        status, body = _get(server.server_port, "/api/new-corner")
+        data = json.loads(body)
+        assert status == 200 and "activeFrame" not in data
+
+        active_file.write_text(json.dumps({
+            "schema_version": 1,
+            "active_frame_index": 1,
+            "speaking": True,
+            "updated_at": time.time() - 11.0,
+        }), encoding="utf-8")
         status, body = _get(server.server_port, "/api/new-corner")
         data = json.loads(body)
         assert status == 200 and "activeFrame" not in data
@@ -1724,6 +1737,42 @@ def test_view_api_exposes_a_valid_manager_active_frame(tmp_path):
         server.shutdown()
         server.server_close()
         worker.join(timeout=2)
+
+
+def test_read_active_frame_requires_a_finite_recent_timestamp(tmp_path):
+    path = tmp_path / ACTIVE_FRAME_FILENAME
+
+    def write(updated_at):
+        path.write_text(json.dumps({
+            "schema_version": 1,
+            "active_frame_index": 1,
+            "speaking": True,
+            "updated_at": updated_at,
+        }), encoding="utf-8")
+
+    write(95.0)
+    assert read_active_frame(path, 3, clock=lambda: 100.0) == {
+        "index": 1, "speaking": True, "updatedAt": 95.0,
+    }
+    # The manager refreshes the pointer every second while alive.  Stale,
+    # future, absent, boolean and nonfinite/overflowing values are all treated
+    # as no authoritative active frame rather than pinning the view forever.
+    for updated_at in (89.999, 100.001, None, True, 10**1000):
+        write(updated_at)
+        assert read_active_frame(path, 3, clock=lambda: 100.0) is None
+    path.write_text(json.dumps({
+        "schema_version": 1,
+        "active_frame_index": 1,
+        "speaking": True,
+    }), encoding="utf-8")
+    assert read_active_frame(path, 3, clock=lambda: 100.0) is None
+    # Exponent overflow is a nonfinite float even though it is not one of
+    # JSON's nonstandard Infinity/NaN literals rejected during parsing.
+    path.write_text(
+        '{"schema_version":1,"active_frame_index":1,"speaking":true,"updated_at":1e999}',
+        encoding="utf-8",
+    )
+    assert read_active_frame(path, 3, clock=lambda: 100.0) is None
 
 
 def test_view_rejects_unknown_paths_and_non_loopback_hosts(served):
