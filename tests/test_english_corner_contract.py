@@ -24,11 +24,9 @@ REQUIRED_TOPIC_FIELDS = {
     "thirtySecondSummary",
     "sourceMaterialBrief",
     "keyPhrases",
-    "keyExpressions",
     "meaning",
     "grammarUsage",
     "nuance",
-    "similarExpressions",
     "differenceFromSimilar",
     "alternativeExample",
     "limitations",
@@ -36,7 +34,6 @@ REQUIRED_TOPIC_FIELDS = {
     "citationKeepUrl",
     "citationRange",
     "quotePolicy",
-    "shortQuote",
     "primarySources",
     "sourcePriority",
 }
@@ -58,11 +55,11 @@ def test_top_level_contract():
     assert "nonProductionAcceptance" in data
     topic = data["topic"]
     assert REQUIRED_TOPIC_FIELDS.issubset(topic.keys())
+    for redundant_key in ("keyExpressions", "similarExpressions", "shortQuote"):
+        assert redundant_key not in topic
     assert topic["citationKeepUrl"] is True
     assert isinstance(topic["keyPhrases"], list) and topic["keyPhrases"]
     assert isinstance(topic["primarySources"], list) and topic["primarySources"]
-    assert isinstance(topic["keyExpressions"], list) and topic["keyExpressions"]
-
 
 
 def test_source_urls_are_https():

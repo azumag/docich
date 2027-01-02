@@ -714,6 +714,25 @@ def test_english_source_metadata_is_deterministic_not_generated():
     assert entry["corner"] == ENGLISH_ID
 
 
+def test_english_redundant_category3_fields_are_not_generated_or_required():
+    # keyPhrases and differenceFromSimilar are the broadcast sections.  These
+    # duplicate lists/quotes had no runtime/view/pipeline consumer, so keeping
+    # them required only added generation cost and schema-failure surface.
+    retired = {"keyExpressions", "similarExpressions", "shortQuote"}
+    assert not retired & set(generated_keys(ENGLISH_ID))
+    fixture = load_corner_fixture(ENGLISH_ID)
+    assert not retired & set(fixture["topic"])
+    assert validate_record(fixture, ENGLISH_ID)["corner"] == ENGLISH_ID
+
+
+def test_legacy_english_records_with_removed_redundant_fields_remain_readable():
+    data = json.loads(json.dumps(load_corner_fixture(ENGLISH_ID)))
+    data["topic"]["keyExpressions"] = ["legacy expression"]
+    data["topic"]["similarExpressions"] = ["legacy similar expression"]
+    data["topic"]["shortQuote"] = "legacy short quote"
+    assert validate_record(data, ENGLISH_ID)["corner"] == ENGLISH_ID
+
+
 def test_engineering_adapter_uses_the_catalog_identity_and_flag_gate(tmp_path, monkeypatch):
     g = _global(tmp_path)
     monkeypatch.delenv(ENABLE_ENV, raising=False)
