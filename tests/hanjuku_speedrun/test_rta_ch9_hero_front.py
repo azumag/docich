@@ -50,7 +50,7 @@ def test_a_road_move_does_not_wait_for_a_marching_army(monkeypatch):
     monkeypatch.setattr(rta_chart, 'param', lambda mem, name, default=None: name.startswith('hold_') or default)
     order = plan(memory(B))[0]
     assert rta_chart.hands_off({'chapter': 9}, order) is False
-    assert rta_chart.hands_off({'chapter': 9}, {**order, 'corridor': False}) is True
+    assert rta_chart.hands_off({'chapter': 9}, {**order, 'corridor': False, 'corridor_hero': False}) is True
 
 
 def test_the_hero_walks_on_in_the_same_wave_once_he_arrived():

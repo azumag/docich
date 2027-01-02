@@ -156,6 +156,7 @@ def test_a_chapter_nine_arrival_receipt_precedes_relay_moves_in_the_boss_phase(r
     assert receipt.get('arrival_receipt') is True
     assert receipt.get('source_probe') is True
     assert receipt.get('target') == 'シマウ'
+    assert receipt.get('purpose') == 'move'
     boss_at = next(n for n, o in enumerate(out)
                    if o.get('purpose') == 'attack' and chart.is_boss_castle(o.get('target')))
     relay_at = next(n for n, o in enumerate(out)
@@ -254,6 +255,7 @@ def test_a_chapter_nine_arrival_receipt_is_minted_while_a_boss_send_is_planned()
                     and str(o.get('note') or '').startswith('チャート9-relay'))
     assert receipt.get('source_probe') is True
     assert receipt.get('roster_probe') is True
+    assert receipt.get('purpose') == 'attack'
     assert receipt_at < relay_at
 
 

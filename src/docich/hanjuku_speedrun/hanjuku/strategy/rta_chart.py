@@ -1569,20 +1569,32 @@ def _arrival_probe(mem, owned):
                 or sortie.get('general') in marches(mem)
                 or type(asked.get(castle)) is int and 0 <= now - asked[castle] < routes.PROBE_INTERVAL):
             continue
-        site = chart.boss_castle(mem.get('chapter') or 0)
-        if not param(mem, 'boss_only', False):
-            open_sites = [c for c in chart.castles(mem.get('chapter') or 0)
+        chapter = mem.get('chapter') or 0
+        site = chart.boss_castle(chapter)
+        purpose = 'attack'
+        road = chart.corridor(chapter)
+        if (chapter == 9 and castle in road
+                and chart.corridor_next(chapter, owned) is None):
+            # On chapter 9's completed road the receipt is the same read-only
+            # hop the corridor planner mints: an interior castle aims one hop
+            # forward, and only the last castle aims at the boss.
+            at = road.index(castle)
+            if at + 1 < len(road):
+                site = road[at + 1]
+                purpose = 'move'
+        elif not param(mem, 'boss_only', False):
+            open_sites = [c for c in chart.castles(chapter)
                           if c not in owned and not chart.is_boss_castle(c) and routes.allowed(mem, castle, c)]
             # With every castle ours only the boss is left to aim at. Chapter 12
             # then minted no read at all: the hero stood at the hub for 500 to
             # 700 observations while the boss waves waited to see him there.
-            site = min(open_sites, key=lambda c: (_cells(mem.get('chapter') or 0, castle, c), c),
+            site = min(open_sites, key=lambda c: (_cells(chapter, castle, c), c),
                        default=site if _staged_hero_due(mem, sortie) else None)
         if site is None:
             continue
         return {'general': chart_adjust.PROBE_GENERAL, 'source': castle,
                 'target': site, 'cards': [], 'after': None,
-                'purpose': 'attack', 'source_probe': True, 'roster_probe': True,
+                'purpose': purpose, 'source_probe': True, 'roster_probe': True,
                 'arrival_receipt': True,
                 'note': f'暫定: {castle}{ARRIVAL_NOTE}'}
     return None

@@ -3073,7 +3073,8 @@ sortie は `en_route` のままだったため、チャート側の probe は再
 
 - 第9話のボスフェーズでは、チャートにボス出撃が残っていても、行先一覧でしか確かめられない移動が
   `en_route` のままなら到着確認の read-only probe を作る。既存の優先順は変えず、ボス攻撃のあと、
-  relay move の前に置く。他章の urgent receipt と、読み取り間隔の判定は変えない。
+  relay move の前に置く。probe の宛先も回廊計画と同じにし、途中の城では1つ先の自城への `move`、
+  最後のイデ！ではボスへの `attack` とする。他章の urgent receipt と、読み取り間隔の判定は変えない。
 - `corridor_hero` の主人公移動も `corridor` と同じく `hands_off` の対象から外す。主人公を同じ行先へ
   二度出さない既存の判定は変えない。
 - 回帰テストでは、イデ！にボスへ出せる将軍が残っている間も `arrival_receipt` が mint されて
