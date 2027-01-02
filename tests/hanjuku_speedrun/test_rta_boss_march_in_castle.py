@@ -86,6 +86,42 @@ def test_a_march_already_given_up_leaves_from_there_too():
     assert mem['plan']['source_override'] == {'a': 'アルマムーン'}    # only the one looked up
 
 
+@pytest.mark.parametrize('order, more', [
+    ('done', {}), ('failed', {}), ('pending', {'fell': True}), ('pending', {'target': 'アブダレ'})])
+def test_a_march_whose_order_is_settled_is_not_brought_back(order, more):
+    mem = memory(a=march('アルテミス', **{'status': 'overdue', **more}))
+    mem['plan']['orders'] = {'a': order}
+    looked_up(mem, 'アルテミス')
+    see(mem, MENU)
+    see(mem, PANEL)
+    assert decisions(mem, 'boss_march_in_castle')[0]['observed_metric']['resumed'] == 0
+    assert mem['plan']['orders'] == {'a': order} and not mem['plan'].get('source_override')
+
+
+def test_an_older_given_up_march_does_not_leave_beside_the_present_one():
+    mem = memory(old=march('アルテミス', status='overdue', tick=100), now=march('アルテミス'))
+    mem['plan']['orders']['old'] = 'pending'
+    looked_up(mem, 'アルテミス')
+    see(mem, MENU)
+    see(mem, PANEL)
+    assert mem['plan']['source_override'] == {'now': 'アルマムーン'}
+
+
+def test_an_unread_head_count_is_not_taken_for_a_long_list():
+    mem = memory(c=march('ゼウス'))
+    looked_up(mem, 'ゼウス')
+    see(mem, MENU)
+    frame, sent = read_png(FIXTURES / PANEL), []
+    while recall_flow.recall_state(mem) and len(sent) < 20:
+        screen = parse(frame)
+        screen.text = screen.text.replace('しょうぐん14めい', 'しょうぐんめい')
+        assert 'しょうぐん14' not in screen.text
+        mem['tick'] += 1
+        sent.append(pressed(recall_flow.camp_recall_step(screen, mem, frame)))
+    assert sent[0] == [] and sent[-1] == ['b', 'b'] and len(sent) < 20
+    assert not mem['plan'].get('source_override')
+
+
 def test_a_misread_row_in_a_short_list_is_read_again_and_never_guessed(monkeypatch):
     from docich.hanjuku_speedrun.hanjuku.flows import house
     monkeypatch.setattr(house, '_general_names', lambda names: names[:1])
@@ -129,12 +165,13 @@ def test_a_menu_that_never_names_its_castle_is_closed_as_before():
     assert len(decisions(mem, 'camp_group_screen')) == 1
 
 
-@pytest.mark.parametrize('resets, released', [(1, True), (0, False)])
-def test_a_look_up_cut_by_a_battle_does_not_wait_its_turn_again(resets, released):
+@pytest.mark.parametrize('door, resets, released', [
+    (True, 1, True), (True, 0, False), (False, 1, False)])
+def test_a_look_up_cut_by_a_battle_does_not_wait_its_turn_again(door, resets, released):
     """g2059 2027-01-02 12:43:45: ブカティーニ's picker was lost to another's boss battle."""
     mem = memory(a=march('ブカティーニ'))
     assert map_flow.boss_door_candidate(mem) == ('a', 'ブカティーニ')
-    recall_flow._release_boss_door_try(mem, {'boss_door': True, 'general': 'ブカティーニ',
+    recall_flow._release_boss_door_try(mem, {'boss_door': door, 'general': 'ブカティーニ',
                                              'battle_resets': resets})
     again = map_flow.boss_door_candidate(mem)
     assert again == (('a', 'ブカティーニ') if released else None)

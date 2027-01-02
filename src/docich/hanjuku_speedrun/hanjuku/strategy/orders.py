@@ -5590,10 +5590,15 @@ def _transit_sorties(mem, castle, names, *, overdue=None):
     enemy attack prints a message), so the general list of that castle is the
     only measurement. A general still recorded as marching to another castle
     while his name is on this list has arrived here instead. ``overdue`` names
-    the one general whose given-up march counts too: he was just looked up.
+    the one general whose given-up boss march counts too: he was just looked
+    up. Only his latest march does, and only while its order is still open: a
+    settled order (king down, road blocked) keeps its overdue record for a while.
     """
     listed = set(names or ())
     out = []
+    orders = _plan_region(mem).get('orders') or {}
+    latest = max((s['tick'] for s in _sorties(mem).values() if overdue is not None
+                  and s.get('general') == overdue and type(s.get('tick')) is int), default=None)
     # No sortie-age bound (owner 2026-11-02): a roster is only read when this
     # castle is visited, so a sortie older than SORTIE_BUSY_TICKS whose
     # general stopped inside was never continued — g1097 held 26 stale
@@ -5601,7 +5606,11 @@ def _transit_sorties(mem, castle, names, *, overdue=None):
     # テラビル/バスカビル/オトラント while their targets still needed them.
     for step, sortie in _sorties(mem).items():
         source = sortie.get('source')
-        given_up = sortie.get('status') == 'overdue' and sortie.get('general') == overdue
+        given_up = (sortie.get('status') == 'overdue' and latest is not None
+                    and sortie.get('general') == overdue and sortie.get('tick') == latest
+                    and chart.is_boss_castle(sortie.get('target'))
+                    and orders.get(step) not in ('done', 'failed')
+                    and sortie.get('fell') is not True)
         if (sortie.get('status') not in ('en_route', 'launched_unconfirmed') and not given_up
                 or sortie.get('general') not in listed
                 # A house dispatch is resolved by its own return flow. A move,

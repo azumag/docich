@@ -1071,8 +1071,8 @@ def _boss_march_in_castle(screen, mem, state):
     names = _general_names(_names_at(screen, 144, 95, 159))
     count = re.search(r'しょうぐん(\d+)めい', screen.text or '')
     whole = bool(count) and len(names) == int(count[1]) and not any(UNKNOWN in g for g in names)
-    fits = bool(count) and int(count[1]) <= CASTLE_PANEL_ROWS
-    if fits and not whole:                            # a row was misread: look again
+    longer = bool(count) and int(count[1]) > CASTLE_PANEL_ROWS
+    if not longer and not whole:                      # a row or the count was misread: look again
         reads = state['castle_reads'] = int(state.get('castle_reads') or 0) + 1
         if reads <= CASTLE_PANEL_WAIT:
             return []
@@ -1084,12 +1084,13 @@ def _boss_march_in_castle(screen, mem, state):
     # A panel that shows everyone but him is the castle beside his tent. A list
     # longer than the panel cannot rule him out: SELECT stood on him.
     here = [g for g in names if UNKNOWN not in g]
-    if not fits and general not in here:
+    if longer and general not in here:
         here.append(general)
     resumed = (_continue_transit_sorties(mem, castle, here, overdue=general)
                if castle in _owned(mem) else [])
     _record(mem, 'boss_march_in_castle', general=general, castle=castle,
-            observed_metric={'residents': here[:8], 'whole': whole, 'resumed': len(resumed)},
+            observed_metric={'residents': here[:8], 'count': int(count[1]) if count else None,
+                             'whole': whole, 'resumed': len(resumed)},
             reason='ボスへ向かう途中で止まった将軍の位置で城メニューが開いたため、'
                    'ステータスで城名と在城者を読み、その城からボスへ出し直す')
     return [pad('b'), {'type': 'wait', 'ms': 500}, pad('b')]
