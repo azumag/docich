@@ -1190,6 +1190,10 @@ BOSS_FALLBACK_NEED = {5: {'リューキーシ': BOSS_ARMIES * 3}}
 # to a side castle, and ココット met にせヒーロー with one イッテツーン (g1874 2026-12-26).
 BOSS_NEED_2 = {'クースカン': 3, 'ゼンマイン': 3, 'ノリウツール': 3, 'イッテツーン': 3, 'ダイチスイム': 2}
 CASTLE_STOCK = {'クースカン': 6, 'ミックミー': 6}
+# Bought before those: two armies' worth of each for 54G. With 30 to 60G a month for
+# cards, chapter 4 of g2059 bought one クースカン (24G) and one グリンボー at a time, 31
+# cards in twelve months, and its armies left with one card (2027-01-02).
+CHEAP_STOCK = {'グリンボー': 6, 'ブラッキー': 6}
 
 
 def boss_need(mem) -> dict:
@@ -1233,7 +1237,7 @@ def card_goals(mem) -> list:
         for card in cards:
             if isinstance(card, str):
                 castles[card] = castles.get(card, 0) + 1
-    goals = list(CASTLE_STOCK.items()) + list(boss.items())
+    goals = [*CHEAP_STOCK.items(), *CASTLE_STOCK.items(), *boss.items()]
     goals += [(card, boss.get(card, 0) + count) for card, count in castles.items()]
     goals += [(card, boss.get(card, 0) + (20 if shop_price_ceiling(card) <= 40 or card == 'フットバース' else 6))
               for card in CARD_PURCHASE_PRIORITY]
@@ -1349,10 +1353,71 @@ def _filled(mem, order):
     return {**order, 'cards': kit}
 
 
+def slots_to_fill(mem, order, picked) -> list:
+    """More cards for an army whose planned ones are taken and whose slots are not full.
+
+    ``_filled`` fills the slots (owner 2026-12-25) of the plans ``arrange`` writes from
+    chapter 5 on. Chapter 3's side orders and every plan of chapter 4 named a card once:
+    with イッテツーン sold out, キッシュ and ヘスティア left with one グリンボー of 13 and
+    12, アルテミス with one of 13 (g2059 2027-01-02, chapters 3 and 4). Asked for while
+    the card list is open, so every kind of plan comes through here.
+
+    Chapters 3 and 4 add only the cheap cards, since ミックミー and クースカン go to the
+    boss. What the boss, the kings still standing and the other waiting orders carry is
+    left, and one card for each waiting side order that has none yet.
+    """
+    from docich.hanjuku_speedrun import hanjuku_reference as reference
+    from docich.hanjuku_speedrun.hanjuku.state.regions import plan as _plan_region
+    from docich.hanjuku_speedrun.hanjuku.strategy.kit import _order_general, capped_ids, cards_gone
+    from docich.hanjuku_speedrun.hanjuku.strategy.orders import _site_king_down
+    chapter, step, region = mem.get('chapter') or 0, order.get('step'), _plan_region(mem)
+    if (not active(mem) or chapter < 3 or not picked or order.get('purpose') == 'move'
+            or order.get('roster_probe') is True or chart.is_boss_castle(order.get('target'))
+            or (region.get('orders') or {}).get(step) in ('launched', 'launched_unconfirmed')):
+        return []
+    left = Counter({card: count for card, count in (mem.get('card_stock') or {}).items()
+                    if type(count) is int})
+    left.subtract(boss_need(mem))
+    for site in chart.boss_sites(4) if chapter == 4 else ():
+        if not _site_king_down(mem, site):
+            left.subtract(KING_KIT)
+    states, overrides = region.get('orders') or {}, region.get('card_override') or {}
+    bare = 0
+    for other in (region.get('chart_plan') or {}).get('orders') or ():
+        if other.get('step') == step or states.get(other.get('step')) not in (None, 'pending'):
+            continue
+        cards = overrides.get(other.get('step')) or other.get('cards') or ()
+        left.subtract(cards)
+        bare += (not cards and not rule_order(other) and other.get('purpose') != 'move'
+                 and other.get('roster_probe') is not True)
+    gone = cards_gone(mem, step)
+    limit = reference.ENEMY_EGG_CARD_ID_SUM if capped_ids(order, mem) else 10 ** 6
+    general = _order_general(order, mem)
+    total, kinds = sum(reference.ALL_CARD_IDS.get(card, 99) for card in picked), SLOT_FILLERS
+    if chapter < FOLLOW_FROM:
+        kinds = CHEAP_FILLERS
+    added = []
+    while len(picked) + len(added) < CARRY_SLOTS:
+        card = next((card for card in kinds if card not in gone
+                     and left[card] > (bare if card in CHEAP_FILLERS else 0)
+                     and total + reference.ALL_CARD_IDS[card] < limit
+                     and not (card == 'クースカン' and card in (*picked, *added))
+                     and reference.card_carry_allowed(card, general)), None)
+        if card is None:
+            break
+        added.append(card)
+        left[card] -= 1
+        total += reference.ALL_CARD_IDS[card]
+    return added
+
+
 CARRY_SLOTS = 3
 BOSS_HALVER = 'クースカン'
 # Strongest against a general first; the last two are light enough for any kit.
 SLOT_FILLERS = ('ミックミー', 'クースカン', 'グリンボー', 'ブラッキー')
+CHEAP_FILLERS = ('グリンボー', 'ブラッキー')
+# What an army takes to one of chapter 4's kings once the strong cards are gone.
+KING_KIT = {'クースカン': 1, 'グリンボー': 2}
 # IDs 13+17+17 = 47: one more and the enemy opens with his egg. By the owner's
 # sheet it wipes a general of up to 69 HP together with his soldiers.
 STRONG_CASTLE_KIT = ('クースカン', 'ミックミー', 'ミックミー')

@@ -25,7 +25,7 @@ from docich.hanjuku_speedrun.hanjuku.strategy.bargains import forget_picked, not
 from docich.hanjuku_speedrun.hanjuku.strategy.boss_cards import UNSEEN, boss_card_reserved, boss_kit
 from docich.hanjuku_speedrun.hanjuku.strategy import card_census as card_census_booking
 from docich.hanjuku_speedrun.hanjuku.strategy import unreadable_card_block
-from docich.hanjuku_speedrun.hanjuku.strategy.kit import CARD_IDS, CARD_MISS_LIMIT, CARD_SCROLL_LIMIT, CARD_UNREADABLE_LIMIT, CARRY_SLOTS, NORMAL_CARD_UNREADABLE_LIMIT, SORTIE_CONFIRM_UNREADABLE_LIMIT, ENEMY_EGG_CARD_ID_SUM, RARE_SCAN_LIMIT, SORTIE_CONFIRM_LIMIT, _cap_card_ids, capped_ids, _card_panel_complete, _deploy_cards, _extra_card_name, _is_boss_order, _order_general, _observe_card_stock, observe_full_card_inventory, _sortie_defender, _strict_boss_cards, strong_card_kit_cards
+from docich.hanjuku_speedrun.hanjuku.strategy.kit import CARD_IDS, cards_gone, CARD_MISS_LIMIT, CARD_SCROLL_LIMIT, CARD_UNREADABLE_LIMIT, CARRY_SLOTS, NORMAL_CARD_UNREADABLE_LIMIT, SORTIE_CONFIRM_UNREADABLE_LIMIT, ENEMY_EGG_CARD_ID_SUM, RARE_SCAN_LIMIT, SORTIE_CONFIRM_LIMIT, _cap_card_ids, capped_ids, _card_panel_complete, _deploy_cards, _extra_card_name, _is_boss_order, _order_general, _observe_card_stock, observe_full_card_inventory, _sortie_defender, _strict_boss_cards, strong_card_kit_cards
 from docich.hanjuku_speedrun.hanjuku.strategy.orders import SOURCE_LOCATION_RECHECK_LIMIT, SORTIE_CANCELLED_OBSERVED_LIMIT, SOURCE_DEFENDER_CANCEL_LIMIT, HERO_BROKEN_SORTIE_CANCEL_LIMIT, _boss_companion_wait_expired, _boss_egg_depleted, _boss_sole_consolidation_permitted, _boss_target_unlocked, _broken_hero_order, _boss_egg_depleted, _boss_target_unlocked, _broken_hero_order, clear_sortie_launch_priority, _continue_transit_sorties, _settle_listed_arrivals, _defense_move_pick, _few_castles, _finish_order, _garrison_move, _hero_source_alternative, _known_roster, _order, _site_king_down, drop_retired_step_context, _order_hero_alternatives, _record_source_defender_cancel, _march_ordered, _sortie_ordered, hero_attack_sortie_allowed, _record_sortie_cancelled_observed, _reserve_source_guard, _retake_reserved, _sortie_general, _sortie_resume_due, _sortie_resume_owe, _sortie_resume_outcome, _source, _source_location_recheck, _source_spare_missing, _staffed_elsewhere, _unplaced_castle_generals, note_order_dispatch_activity
 
 
@@ -992,6 +992,27 @@ def _fill_empty_kit(mem, order):
                                        if type(n) is int and n > 0},
                              'evidence': 'stock_seen_after_plan'},
             reason='計画した時に無いか枚数不明だった札が一覧に見えるため、空だった携行予定を決め直す')
+    return True
+
+
+def _fill_card_slots(mem, order, inventory):
+    """Add cards to the slots still empty once every planned card has been taken.
+
+    Kept apart from ``card_override``, whose cards open a retry ahead of the strong ones.
+    """
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    step, picked = order.get('step'), list(mem.get('picked') or ())
+    if not step or not picked or not inventory.get('remaining') or (mem.get('rare_card_kit') or {}).get(step) is not None:
+        return False
+    added = rta_chart.slots_to_fill(mem, order, picked)[:inventory['remaining']]
+    if not added:
+        return False
+    mem['card_slot_fill'] = {'step': step, 'cards': [*picked, *added], 'gone': cards_gone(mem, step)}
+    _record(mem, 'card_slots_filled', **_deploy_context(order, mem),
+            observed_metric={'picked': picked, 'added': added,
+                             'stock': {c: n for c, n in (mem.get('card_stock') or {}).items()
+                                       if type(n) is int and n > 0}},
+            reason='予定の札を選び終えても携行枠が空いているため、ボスと待機中の出撃の分を残して在庫の札で埋める')
     return True
 
 
@@ -4544,6 +4565,8 @@ def deploy_step(screen: Screen, mem, *, frame=None):
         if not wanted:
             if fixed and not picked and (_rewrite_exhausted_fixed_kit(mem, order)
                                          or _fill_empty_kit(mem, order)):
+                return []
+            if _fill_card_slots(mem, order, inventory):
                 return []
             return _deploy_input(screen, mem, order, [pad('b')], '予定切り札の選択入力後に携行確認へ進む')
         # Pick what is on screen first: a full 4-row panel scrolls, and a card

@@ -151,6 +151,11 @@ def _restock_empty_kit(order, mem, cards, *, rare_kit=None):
     return refreshed
 
 
+def cards_gone(mem, step) -> list:
+    """The copies this step dropped at the list or spent, one entry each."""
+    return [*((mem.get('card_drop') or {}).get(step) or ()), *((mem.get('kit_spent') or {}).get(step) or ())]
+
+
 def _deploy_cards(order, mem):
     """The departure-time kit rows usable for planning and ownership.
 
@@ -170,6 +175,17 @@ def _deploy_cards(order, mem):
                 cards.remove(card)
         return cards
     rare_kit = (mem.get('rare_card_kit') or {}).get(order['step'])
+    filled = mem.get('card_slot_fill')
+    if rare_kit is None and isinstance(filled, dict) and filled.get('step') == order['step']:
+        # The whole kit of this attempt, written once its planned cards were taken.
+        cards, later = list(filled['cards']), cards_gone(mem, order['step'])
+        for card in filled['gone']:
+            if card in later:
+                later.remove(card)
+        for card in later:
+            if card in cards:
+                cards.remove(card)
+        return cards
     strong = strong_card_kit_cards((mem.get('strong_card_kit') or {}).get(order['step'])) if rare_kit is None else []
     general = _order_general(order, mem)
     strong = [card for card in strong if reference.card_carry_allowed(card, general)]
