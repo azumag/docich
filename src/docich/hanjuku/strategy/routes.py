@@ -10,7 +10,19 @@ from ..state.regions import world as _world, sorties as _sorties, plan as _plan_
 from collections import deque
 
 from ... import hanjuku_chart as chart, hanjuku_chart_adjust as chart_adjust
-from ..os_layer.world import SORTIE_BUSY_TICKS, _owned
+from ..os_layer import world as _os_world
+from ..os_layer.world import SORTIE_BUSY_TICKS
+
+
+def _owned(mem):
+    """Read the current ownership binding from the OS layer.
+
+    ``corridor`` imports this module lazily, so binding ``world._owned`` at
+    module import can capture a temporary test/facade replacement forever.
+    Resolve the binding when ownership is read instead.
+    """
+    return _os_world._owned(mem)
+
 
 # Owner 2026-11-23: confirmation-only sortie-window probes were opening too
 # often and blocking progress.  Back off to ~5 minutes between probes of the
