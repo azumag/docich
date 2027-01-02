@@ -206,6 +206,69 @@ def test_a_chapter_nine_final_castle_arrival_probe_is_a_prioritized_receipt():
     assert receipt_at < relay_at
 
 
+def test_a_chapter_nine_arrival_receipt_is_minted_while_a_boss_send_is_planned():
+    """g2059 2027-01-02: どうし's イソ→イデ！ move was closed unread.
+
+    イデ！ still had generals the boss chart could send. The chart therefore had
+    a boss order in every plan, and the receipt probe behind ``not sends`` was
+    never minted. The first list read had also happened after the nominal busy
+    window but before the walker arrived, so the routes bookkeeping no longer
+    called the transfer unread even though the sortie was still en_route.
+    """
+    road = chart.corridor(9)
+    step = 'I:c9:イソ>イデ！:12'
+    garrison = {castle: [] for castle in road}
+    garrison['イソ'] = ['アポロン', 'ブラマンジェ', 'リーキ']
+    garrison['イデ！'] = ['チキータ', 'グリッシーニ']
+    move = {'general': 'どうし', 'source': 'イソ', 'target': 'イデ！',
+            'purpose': 'move', 'status': 'en_route', 'tick': 4500}
+    mem = memory(chapter=9, tick=5100, month='7-6', rta_boss_open=9, rta_shopped=9,
+                 captured=list(road[1:]),
+                 route_probe_read_tick={'イデ！': 4900},
+                 arrival_probe_tick={'イデ！': 4900},
+                 world={'sorties': {step: move},
+                        'launched_orders': {step: {
+                            'general': 'どうし', 'source': 'イソ', 'target': 'イデ！',
+                            'purpose': 'move'}},
+                        'garrison': garrison},
+                 plan={'orders': {step: 'launched'}})
+    assert not routes.unread_dispatches(mem, 'イデ！')
+    assert not routes.urgent_arrival_receipt(mem, 'イデ！', cooldown=True)
+    chart.set_boss_cell(9, (674, 285))
+    try:
+        with chart.map_context(mem):
+            out = list(replan.interim_candidates(mem).values())
+    finally:
+        chart.set_boss_cell(9, None)
+    attack = next((o for o in out
+                   if o.get('source') == 'イデ！' and chart.is_boss_castle(o.get('target'))
+                   and o.get('purpose') == 'attack' and o.get('roster_probe') is not True), None)
+    assert attack is not None
+    receipt_at, receipt = next((n, o) for n, o in enumerate(out)
+                               if o.get('source') == 'イデ！'
+                               and chart.is_boss_castle(o.get('target'))
+                               and o.get('arrival_receipt') is True)
+    relay_at = next(n for n, o in enumerate(out)
+                    if o.get('purpose') == 'move' and o.get('source') == 'イソ'
+                    and o.get('target') == 'イデ！'
+                    and str(o.get('note') or '').startswith('チャート9-relay'))
+    assert receipt.get('source_probe') is True
+    assert receipt.get('roster_probe') is True
+    assert receipt_at < relay_at
+
+
+def test_a_chapter_nine_hero_corridor_move_does_not_wait_for_a_march():
+    """g2059 2027-01-02 20:24-20:35: the hero relay waited behind boss marches."""
+    mem = memory(chapter=9, rta_boss_open=9, rta_shopped=9)
+    rta_chart.note_departure(mem, 'ゼウス', 'イデ！', 'カラ')
+    move = {'step': 'h', 'general': chart.HERO, 'purpose': 'move',
+            'source': 'イソ', 'target': 'イデ！',
+            'note': '暫定: イデ！への中継としてイデ！へ主人公を移動'}
+    assert rta_chart.param(mem, 'hold_moves', False) is True
+    assert rta_chart.hands_off(mem, move)
+    assert not rta_chart.hands_off(mem, {**move, 'corridor_hero': True})
+
+
 def test_a_chapter_nine_arrival_receipt_is_not_reminted_inside_the_probe_cooldown():
     """A partial/interrupted read must not make every replan mint the same receipt."""
     road = chart.corridor(9)

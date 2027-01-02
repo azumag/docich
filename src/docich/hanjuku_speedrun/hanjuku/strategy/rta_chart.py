@@ -795,7 +795,7 @@ def hands_off(mem, order) -> bool:
             return True
     if not marches(mem) or not isinstance(order, dict):
         return False
-    if order.get('corridor') is True and order.get('purpose') == 'move':
+    if (order.get('corridor') is True or order.get('corridor_hero') is True) and order.get('purpose') == 'move':
         # Chapter 9 is one road: its moves are the relay that feeds the front
         # and the hero's walk behind it, and there is always somebody marching.
         # g1841 04:26-04:57 2026-12-25: 主人公 stood at ハヤク while タオ and
@@ -2047,7 +2047,7 @@ def arrange(mem, candidates, request) -> dict:
                     *(o for o in rest if o.get('roster_probe') is not True)]
             if probe_first:
                 hidden_probe, rest = rest[0], rest[1:]
-    if boss_only and not sends or reads_stops(mem):
+    if (boss_only and (not sends or chapter == 9)) or reads_stops(mem):
         probe = _arrival_probe(mem, owned)
         if probe is not None:
             rest = [probe, *(o for o in rest if o.get('source') != probe['source']
