@@ -41,6 +41,9 @@ class TestTmuxCallsUseStripTmux(unittest.TestCase):
         self.tmux.kill_session(allow_shared=True)
         self.tmux.list_windows()
         self.tmux.new_window("w", ["true"])
+        mock_run.return_value = _ok("@1\n")
+        self.tmux.new_window_checked("w", ["true"])
+        mock_run.return_value = _ok()
         self.tmux.kill_window("w")
         self.tmux.has_session_named("docich-game")
         self.tmux.new_game_session("docich-game", ["nethack"], 80, 24)
@@ -276,6 +279,21 @@ class TestCheckedOperations(unittest.TestCase):
         with self.assertRaises(tmux_mod.TmuxError) as ctx:
             self.tmux.new_window_checked("game-g1", ["true"])
         self.assertIn("window作成", str(ctx.exception))
+
+    @mock.patch("docich.tmux.procs.run")
+    def test_checked_window_creation_returns_stable_id(self, mock_run):
+        mock_run.return_value = _ok("@7\n")
+        self.assertEqual(self.tmux.new_window_checked("game-g1", ["true"]), "@7")
+        self.assertEqual(
+            mock_run.call_args.args[0][1:6],
+            ["new-window", "-d", "-P", "-F", "#{window_id}"],
+        )
+
+    @mock.patch("docich.tmux.procs.run")
+    def test_checked_window_creation_rejects_invalid_id(self, mock_run):
+        mock_run.return_value = _ok("trading\n")
+        with self.assertRaises(tmux_mod.TmuxError):
+            self.tmux.new_window_checked("game-g1", ["true"])
 
     @mock.patch("docich.tmux.procs.run")
     def test_owned_window_creation_tags_and_verifies_stable_id(self, mock_run):
@@ -592,6 +610,58 @@ class TestSharedSessionKillGuard(unittest.TestCase):
     def test_stop_game_session_named_rejects_shared_session(self):
         with self.assertRaises(ValueError):
             self.tmux.stop_game_session_named("docich")
+
+
+class TestStableWindowRefs(unittest.TestCase):
+    def setUp(self):
+        self.tmux = tmux_mod.Tmux()
+
+    @mock.patch("docich.tmux.procs.run")
+    def test_window_refs_keep_duplicate_names_distinct(self, mock_run):
+        mock_run.return_value = _ok("@1\ttrading\n@2\ttrading\n@3\tradio\n")
+        refs = self.tmux.window_refs_checked()
+        self.assertEqual(
+            refs,
+            [
+                tmux_mod.WindowRef("@1", "trading"),
+                tmux_mod.WindowRef("@2", "trading"),
+                tmux_mod.WindowRef("@3", "radio"),
+            ],
+        )
+        self.assertEqual(
+            mock_run.call_args.args[0],
+            ["tmux", "list-windows", "-t", "docich", "-F", "#{window_id}\t#{window_name}"],
+        )
+
+    @mock.patch("docich.tmux.procs.run")
+    def test_window_refs_reject_invalid_id(self, mock_run):
+        mock_run.return_value = _ok("not-a-window-id\ttrading\n")
+        with self.assertRaises(tmux_mod.TmuxError):
+            self.tmux.window_refs_checked()
+
+    @mock.patch("docich.tmux.procs.run")
+    def test_pane_states_for_window_uses_stable_id_target(self, mock_run):
+        mock_run.return_value = _ok("0\t123\n")
+        states = self.tmux.pane_states_for_window_checked("@2")
+        self.assertEqual(states, [tmux_mod.PaneState(False, 123)])
+        self.assertEqual(
+            mock_run.call_args.args[0],
+            ["tmux", "list-panes", "-t", "@2", "-F", "#{pane_dead}\t#{pane_pid}"],
+        )
+
+    @mock.patch("docich.tmux.procs.run")
+    def test_kill_window_id_uses_stable_id_target_and_ignores_missing(self, mock_run):
+        mock_run.return_value = subprocess.CompletedProcess(
+            args=[], returncode=1, stdout="", stderr="can't find window"
+        )
+        self.tmux.kill_window_id("@2")
+        self.assertEqual(mock_run.call_args.args[0], ["tmux", "kill-window", "-t", "@2"])
+
+    def test_window_id_methods_reject_name_targets(self):
+        with self.assertRaises(ValueError):
+            self.tmux.kill_window_id("trading")
+        with self.assertRaises(ValueError):
+            self.tmux.pane_states_for_window_checked("docich:trading")
 
 
 if __name__ == "__main__":

@@ -193,11 +193,21 @@ def reload_worker(config_path: Path, *, tmux: Tmux | None = None, sleep=time.sle
 
     tm = tmux if tmux is not None else Tmux()
     tm.ensure_session()
-    existed = tm.has_window("trading")
+    try:
+        trading_refs = [ref for ref in tm.window_refs_checked() if ref.name == "trading"]
+    except Exception as exc:
+        raise ReloadWorkerError(
+            "existing_state_unverifiable",
+            "existing PAPER trading worker state cannot be verified",
+        ) from exc
+    existed = bool(trading_refs)
     if existed:
-        target = f"{tm.session}:trading"
         try:
-            old_states = tm.pane_states_checked(target)
+            old_states = [
+                pane
+                for ref in trading_refs
+                for pane in tm.pane_states_for_window_checked(ref.window_id)
+            ]
         except Exception as exc:
             # Do not destroy the only existing worker when even its replacement
             # ordering cannot be verified.  A failed probe is operational noise;
@@ -219,22 +229,52 @@ def reload_worker(config_path: Path, *, tmux: Tmux | None = None, sleep=time.sle
         # already-dead pane is harmless to wait on.
         for pid in old_pids:
             _worker_process_running(pid)
-        tm.kill_window("trading")
+        # tmux names are not unique: once two ``trading`` windows exist, every
+        # name-targeted pane/kill operation fails as ambiguous and an unchecked
+        # legacy kill can silently leave both workers behind.  Address each
+        # enumerated stable window ID instead, then re-list before creating the
+        # replacement.  Individual kill errors are intentionally ignored here
+        # (the window may have exited naturally); the exact post-kill ID set is
+        # the safety gate.
+        old_window_ids = {ref.window_id for ref in trading_refs}
+        for ref in trading_refs:
+            tm.kill_window_id(ref.window_id)
+        try:
+            remaining_ids = {ref.window_id for ref in tm.window_refs_checked()}
+        except Exception as exc:
+            raise ReloadWorkerError(
+                "stop_state_unverifiable",
+                "PAPER trading worker stop state cannot be verified",
+            ) from exc
+        if old_window_ids & remaining_ids:
+            raise ReloadWorkerError(
+                "stop_state_unverifiable",
+                "PAPER trading worker stop state cannot be verified",
+            )
         _wait_for_worker_processes(old_pids)
 
     bin_path = str(Path(g.repo_root) / "bin" / "docich")
     try:
-        tm.new_window_checked(
+        created_window_id = tm.new_window_checked(
             "trading",
             [bin_path, "--config", str(g.config_path), "run", "trading"],
         )
     except TmuxError as exc:
         raise ReloadWorkerError("window_create_failed", "PAPER trading worker window could not be created") from exc
     sleep(STARTUP_GRACE_SECONDS)
-    if not tm.has_window("trading"):
-        raise ReloadWorkerError("start_missing", "PAPER trading worker did not start")
     try:
-        states = tm.pane_states_checked(f"{tm.session}:trading")
+        new_refs = [ref for ref in tm.window_refs_checked() if ref.name == "trading"]
+    except Exception as exc:
+        raise ReloadWorkerError("new_state_unverifiable", "PAPER trading worker state cannot be verified") from exc
+    if not new_refs:
+        raise ReloadWorkerError("start_missing", "PAPER trading worker did not start")
+    if len(new_refs) != 1 or new_refs[0].window_id != created_window_id:
+        # A concurrent corner start or an uncleared stale window must not be
+        # mistaken for the process this reload created.  The creation command
+        # returns a stable tmux ID precisely so this check stays exact.
+        raise ReloadWorkerError("new_state_unverifiable", "PAPER trading worker state cannot be verified")
+    try:
+        states = tm.pane_states_for_window_checked(created_window_id)
     except Exception as exc:
         raise ReloadWorkerError("new_state_unverifiable", "PAPER trading worker state cannot be verified") from exc
     if not states or any(getattr(pane, "dead", True) for pane in states):
