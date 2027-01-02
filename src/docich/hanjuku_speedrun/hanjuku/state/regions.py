@@ -138,9 +138,6 @@ KEY_OWNERSHIP = {
     'boss_absent': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # ボス不在観測
     'boss_cancel_cell': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # ボスキャンセル観測セル
     'boss_cell': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # ボス観測セル
-    'boss_station_aims': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # 第9話の出撃ごとの待ち伏せ地点 (v2606)
-    'boss_station_next': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # 次の出撃に渡す待ち伏せ地点 (v2606)
-    'boss_station_direct': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # 城から直行で着いたか (v2606)
     'boss_skull_look_tick': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # ボス位置を読む全体マップを最後に開いた観測 (v2606)
     'boss_cell_streak': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # 同上連続観測
     'boss_skull_seen': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # 全体マップでドクロを見た章

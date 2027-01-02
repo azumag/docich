@@ -597,24 +597,8 @@ def boss_probe_cell(mem, name, step=None):
         corridor = chart.corridor(chapter) or ()
         last = chart.castles(chapter).get(corridor[-1]) if corridor else None
         if last:
-            return _ch9_first_leg(mem, step)
+            return chart.CH9_BOSS_WAYPOINT
     return cell
-
-
-def _ch9_first_leg(mem, step):
-    """Where a boss sortie from イデ！ marches: a station on the round, else the waypoint.
-
-    ``flows.boss_pursuit`` offers the next free station. The first read for an
-    order keeps it, so the aim does not move while its Y jump is open.
-    """
-    aims = mem.get('boss_station_aims')
-    aims = aims if isinstance(aims, dict) else {}
-    cell = aims.get(step) or mem.get('boss_station_next')
-    if not step or not _cell_pair(cell):
-        return chart.CH9_BOSS_WAYPOINT
-    if step not in aims:
-        mem['boss_station_aims'] = {**aims, step: list(cell)}
-    return (cell[0], cell[1])
 
 
 Y_JUMP_BLOCK_TICKS = 200   # observations (~5 min at 1.5 s) before a closed jump may be retried
