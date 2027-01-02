@@ -264,7 +264,32 @@ function applyReview(d){
   kifu=null;kifuLease=null;lastKifuKey="";
  }
 }
-async function refresh(){try{const r=await fetch("/api/tsuitate",{cache:"no-store"});const d=await r.json();apply(d);applyReview(d);}catch(e){apply({ok:false});}}
+// The spectator fields are already a projection of public, verified state.
+// One loopback/control failure must not erase them for a visible frame: the
+// clock is explicitly labelled as sampled at acquisition time, and the live
+// board is never shown.  Keep the last verified projection only inside a
+// short bound; if the control connection really is down, the view still fails
+// closed instead of presenting minutes-old state as current.
+let lastGoodAt=null;
+function applyFailure(d){
+ if(lastGoodAt===null||performance.now()-lastGoodAt>5000){
+  apply(d&&d.ok===false?d:{ok:false});
+  applyReview(d&&typeof d==="object"?d:{});
+ }
+}
+async function refresh(){
+ try{
+  const r=await fetch("/api/tsuitate",{cache:"no-store"});
+  if(!r.ok)throw new Error("unavailable");
+  const d=await r.json();
+  if(d.ok!==true){applyFailure(d);return;}
+  // Only a payload that actually applied becomes the stale fallback.  A
+  // malformed ok:true response must not hold the failure gate open for five
+  // seconds merely because the server claimed success.
+  apply(d);applyReview(d);
+  lastGoodAt=performance.now();
+ }catch(e){applyFailure(null);}
+}
 refresh();setInterval(refresh,1000);
 </script></html>"""
 

@@ -248,6 +248,30 @@ def test_view_script_is_valid_javascript(tmp_path):
     assert check.returncode == 0, check.stderr
 
 
+def test_transient_control_failure_keeps_last_verified_projection_briefly():
+    """One loopback/control hiccup must not erase already verified spectator state.
+
+    The view polls every second and labels clocks as sampled at acquisition time;
+    keeping that projection for at most five seconds avoids a visible full-frame
+    flicker while still failing closed when the control connection is really down.
+    """
+    import re
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not available")
+    script = re.search(r"<script>(.*?)</script>", view.HTML, re.S)
+    assert script is not None
+    runner = ROOT / "tests" / "fixtures" / "tsuitate_view" / "refresh_contract.js"
+    result = subprocess.run(
+        [node, str(runner)], input=json.dumps({"script": script.group(1)}),
+        text=True, capture_output=True, timeout=15,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
 def _foul(**overrides):
     card = {"moveNumber": 3, "side": "sente", "usi": "P*5c", "from_sq": None,
             "to_sq": "5c", "notation": "▲5三歩打", "actor": "同志AI",
