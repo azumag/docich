@@ -104,8 +104,31 @@ def test_a_blocked_march_brings_the_old_route_back_for_everybody():
     bp._note_station(mem, 'トレビス', entry(mem, 'トレビス'), (604, 332), False)
     assert mem['boss_station_direct'] == 'blocked'
     assert launch(mem, 'キッシュ', 'M3') == chart.CH9_BOSS_WAYPOINT
+    assert boss_probe_cell(mem, BOSS, 'M1') == chart.CH9_BOSS_WAYPOINT      # a retry as well
     mem['tick'] += 600
     assert bp._candidate(mem)[0] == 'ヘラ'        # not left standing for a round
+
+
+def test_a_blocked_unit_sent_home_also_closes_the_direct_way(monkeypatch):
+    # The pursuit that ends in a recall drops the general from the wave.
+    from types import SimpleNamespace
+    mem = memory()
+    launch(mem, 'トレビス', 'M1')
+    mem['boss_pursuit'] = {'general': 'トレビス', 'step': 'M1', 'phase': 'dest', 'reads': 1,
+                           'seeks': 0, 'x_retries': 0, 'unit_world': [604, 332],
+                           'recall_castle': FRONT, 'detour_exhausted': True}
+    mem['y_jumped'] = {bp.PURSUIT_STEP: FRONT}
+    picker = SimpleNamespace(kind='map_target', marker=(132, 113), cursor=None, text='',
+                             hand=None, selected=None)
+    assert bp.step(picker, mem, object())
+    assert mem['boss_station_direct'] == 'blocked' and 'トレビス' not in mem[bp.LIST_KEY]
+
+
+def test_a_unit_past_the_cliff_proves_the_way_open():
+    mem = memory()
+    launch(mem, 'トレビス', 'M1')
+    bp._note_station(mem, 'トレビス', entry(mem, 'トレビス'), (652, 284), False)
+    assert mem['boss_station_direct'] == 'open'
 
 
 def test_a_general_from_the_waypoint_goes_on_to_a_station():
@@ -120,7 +143,11 @@ def test_a_station_without_a_battle_is_given_up_in_the_end():
     launch(mem, 'トレビス', 'M1')
     for _ in range(bp.STATION_LOOKS + 1):
         hold(mem, 'トレビス', S1)
-    assert bp._ambush(mem, 'トレビス', S1) in (S2, S3)
+    mem.update(boss_cell={'chapter': 9, 'cell': [898, 421], 'tick': mem['tick']},
+               boss_cell_track=[{'cell': c} for c in ([674, 325], [898, 421], [738, 629])])
+    probe = {'general': 'トレビス', 'step': 'M1', 'phase': 'field_open'}
+    assert bp._ambush(mem, 'トレビス', S1) == (698, 325)
+    assert bp._same_place(mem, probe, S1) is None        # really marched, not held again
 
 
 def test_the_boss_is_looked_for_as_soon_as_the_road_is_ours():
@@ -137,6 +164,6 @@ def test_the_boss_is_looked_for_as_soon_as_the_road_is_ours():
 
 def test_the_old_chart_keeps_the_waypoint(monkeypatch):
     monkeypatch.setenv('DOCICH_HANJUKU_RTA_CHART', '0')
-    mem = memory()
+    mem = memory(boss_station_aims={'M1': list(S1)})         # left by the speedrun chart
     assert launch(mem, 'トレビス', 'M1') == chart.CH9_BOSS_WAYPOINT
     assert 'orbit_cell' not in entry(mem, 'トレビス')

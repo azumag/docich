@@ -305,12 +305,12 @@ def _is_station(cell):
 
 
 def _free_station(wave, entry=None):
-    """The station fewest others hold, or None when this general gave all up."""
+    """The station fewest others hold, or None when this general gave them up."""
+    if entry and entry.get('stations_off'):
+        return None
     held = [tuple(e['orbit_cell']) for e in wave.values()
             if isinstance(e, dict) and e is not entry and _pair(e.get('orbit_cell'))]
-    given_up = [tuple(c) for c in (entry or {}).get('stations_left') or ()]
-    cells = [c for c in chart.CH9_BOSS_STATIONS if c not in given_up]
-    return min(cells, key=held.count) if cells else None
+    return min(chart.CH9_BOSS_STATIONS, key=held.count)
 
 
 def _offer_station(mem, wave):
@@ -319,6 +319,7 @@ def _offer_station(mem, wave):
             and mem.get('boss_station_direct') != 'blocked' else None)
     if cell is None:
         mem.pop('boss_station_next', None)
+        mem.pop('boss_station_aims', None)      # a retried order takes the waypoint too
     else:
         mem['boss_station_next'] = list(cell)
 
@@ -328,14 +329,21 @@ def _stationed_launch(mem, wave, step):
     cell = (mem.get('boss_station_aims') or {}).get(step)
     if not _stations_on(mem) or not _is_station(cell):
         return {}
-    checking = any(isinstance(e, dict) and e.get('station_march') for e in wave.values())
+    checking = any(isinstance(e, dict) and e.get('station_march') and e.get('field_need') == STATION_MARCH
+                   for e in wave.values())
     first = mem.get('boss_station_direct') is None and not checking
     return {'orbit_cell': list(cell), 'ambush_cell': list(cell), 'station_march': True,
             'field': 0, 'field_need': STATION_MARCH if first else STATION_PASS}
 
 
 def _note_station(mem, general, entry, unit, arrived):
-    """One reading of a general sent to a station: did the march get there?"""
+    """One reading of a general sent to a station: did the march get there?
+
+    A unit still walking, but already east of the cliff line, came the open way.
+    """
+    if not (isinstance(entry, dict) and _pair(unit)):
+        return
+    arrived = arrived or unit[0] >= CH9_CLIFF_EAST_X
     if not entry.pop('station_march', None) or mem.get('boss_station_direct') is not None:
         return
     mem['boss_station_direct'] = 'open' if arrived else 'blocked'
@@ -345,6 +353,7 @@ def _note_station(mem, general, entry, unit, arrived):
             reason='イデ！からボスの通り道へ直行した隊が着いたため、続く隊も同じ道で出す' if arrived
             else 'イデ！からの直行で通り道に着いていないため、北の中継点を回る従来の道へ戻す')
     if not arrived:
+        mem.pop('boss_station_aims', None)
         for other in (mem.get(LIST_KEY) or {}).values():
             if isinstance(other, dict) and other.pop('station_march', None):
                 other['field_need'] = 0
@@ -700,7 +709,6 @@ def _ambush(mem, general=None, unit=None):
         entry = wave.get(general) if isinstance(wave.get(general), dict) else {}
         held = entry.get('orbit_cell')
         cell = (tuple(held) if _is_station(held)
-                and list(held) not in (entry.get('stations_left') or [])
                 else None if _pair(held) and not _is_station(held)
                 else _free_station(wave, entry))
         if cell is not None and not _aim_failed(mem, entry, cell):
@@ -883,9 +891,9 @@ def _hold_station(mem, probe, unit, aim):
         entry['station_looks'] = int(entry.get('station_looks') or 0) + 1
         spent = entry['station_looks'] > STATION_LOOKS
     if spent:
-        # Rounds went by here without a battle: the next look moves him on.
-        entry.update(station_looks=0, field_need=0,
-                     stations_left=[*(entry.get('stations_left') or []), list(aim)])
+        # Rounds went by here without a battle. The stations lie 16 px apart, so
+        # the next look moves him to another part of the track, as before.
+        entry.update(stations_off=True, field_need=0)
         entry.pop('orbit_cell', None)
     elif _pair(aim) and not _aim_failed(mem, entry, aim):
         entry['orbit_cell'] = list(aim)
@@ -1491,6 +1499,8 @@ def step(screen, mem, frame):
         pseudo = {'step': PURSUIT_STEP, 'target': goal, 'source': None}
         if recall_castle:
             if (mem.get('y_jumped') or {}).get(PURSUIT_STEP) == recall_castle:
+                _note_station(mem, probe['general'], (mem.get(LIST_KEY) or {}).get(probe['general']),
+                              probe.get('unit_world'), False)
                 (mem.get(LIST_KEY) or {}).pop(probe['general'], None)
                 mem.setdefault('boss_wave_evicted', {})[probe['general']] = probe.get('step')
                 _flow(mem)['boss_pursuit_fail_streak'] = 0
@@ -1524,8 +1534,7 @@ def step(screen, mem, frame):
             metric = _redirect_metric(mem, probe, marker)
             if placed:
                 metric['aim'] = list(placed)
-            if entry is not None and _pair(metric.get('unit_world')):
-                _note_station(mem, probe['general'], entry, metric['unit_world'], False)
+            _note_station(mem, probe['general'], entry, metric.get('unit_world'), False)
             _note_redirect_move(mem, entry, probe, metric)
             if placed:
                 if entry is None:
