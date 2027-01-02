@@ -1866,6 +1866,18 @@ def month_stage_page(screen):
             and header.get('month') is not None and header.get('chapter') is None)
 
 
+def boss_stage_page(screen):
+    """True on a spoken page of a boss castle's stage.
+
+    It opens on the 月イチ stage's curtain but draws no header at all. The quote
+    mark is required: a castle menu and its panels never speak.
+    """
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    return (rta_chart.enabled() and screen.kind == 'text' and screen.hand is None
+            and screen.battle is None and not screen.header
+            and bool(screen.red_curtain_scene) and '「' in (screen.text or ''))
+
+
 def house_found_notice(screen):
     """True on the field's finished notice that a marching general found あたし♥のいえ."""
     from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
@@ -2851,8 +2863,10 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
     # So does a general reaching the house on that A: the notice waits for an A of
     # its own (g2025 2027-01-01 16:04:20-16:04:28: eight seconds on the page).
     # A hot spring is announced on the same page (g2059 2027-01-02 16:32:33-16:32:41).
+    # So does a general entering the boss castle on that A when its announcement
+    # faded before it was read: the lord was already speaking (g2059 16:35:43).
     menu_preempted = bool(mem.get('expect_menu')) and (
-        month_stage_page(screen) or field_find_notice(screen))
+        month_stage_page(screen) or boss_stage_page(screen) or field_find_notice(screen))
     if menu_preempted:
         mem.pop('castle_verified',None)   # the awaited castle never opened
     if (kind in {'castle_menu','general_list'} or kind in map_flow.BATTLE_INTERRUPT_KINDS
