@@ -12,8 +12,8 @@ UI memo, operational memo). The prompt templates are not touched here.
 Every sentence below is either an existing production sentence moved here
 (radio persona replacement, non-Soviet game state note) or the explanation of
 how the Hanjuku bot works that the owner specified, bounded static rules reviewed
-from published game sources, operator-reviewed corner intros already present in
-``config/games``, plus bounded facts measured from the currently active runtime.
+from published game sources, corner intros already configured in ``config/games``,
+plus bounded facts measured from the currently active runtime.
 Nothing unmeasured about the screen layout is stated.
 """
 
@@ -259,8 +259,8 @@ _CONFIG_GAME_NAME_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 def configured_game_intro(game: str) -> str:
     """Return the bounded public ``[corner].intro`` configured for ``game``.
 
-    Retro rotation games already carry operator-reviewed one-sentence
-    descriptions in ``config/games/*.toml``.  Those descriptions are the only
+    Retro rotation games already carry one-sentence launch descriptions in
+    ``config/games/*.toml``.  Those descriptions are the only
     generic rules fact used here: malformed TOML, missing intros, overlong
     text, control characters and template/shell metacharacters all fail closed
     to no profile rather than being sanitized into a different claim.
@@ -270,9 +270,9 @@ def configured_game_intro(game: str) -> str:
     path = REPO_GAMES_DIR / f"{game}.toml"
     if path.is_symlink() or not path.is_file():
         return ""
-    import tomllib
-
     try:
+        import tomllib
+
         with path.open("rb") as stream:
             doc = tomllib.load(stream)
     except Exception:
@@ -289,12 +289,11 @@ def configured_game_intro(game: str) -> str:
 
 def configured_game_profile(game: str, intro: str) -> dict:
     """Build the generic non-Soviet profile from one configured intro sentence."""
-    summary = intro.rstrip("。")
     intro_sentence = intro if intro.endswith(("。", ".", "!", "?", "！", "？")) else intro + "。"
     game_state = (
-        f"現在のメイン画面: {game} — {summary}。"
+        f"現在のメイン画面: {game} — {intro_sentence}"
         "ソ連ゲームのスコア・盤面・ピース・建国統計はこのゲームの状況ではありません。"
-        "現在の盤面・進行・勝敗・操作について、メモにない細部は推測で補わず、"
+        "現在の画面状態・進行・結果・操作について、メモにない細部は推測で補わず、"
         "確認できる事実の範囲で自然に答えてください。"
     )
     ui_memo = (
@@ -303,16 +302,16 @@ def configured_game_profile(game: str, intro: str) -> dict:
     )
     rules_en = (
         f"【Current Game Rules ({game})】\n"
-        f"{intro_sentence} This is a non-Soviet game shown by the broadcast's automated corner; "
-        "viewers do not control it through chat. Never explain it with the Soviet game's rules "
-        "(countries, merging, score). This memo confirms only the basic description above. Do not "
-        "invent detailed controls, current screen facts, wins or losses; answer naturally within "
-        "confirmed facts."
+        "This is a non-Soviet game shown by the broadcast's automated corner. Use only the "
+        "confirmed basic description in the current game-state memo. Never explain it with the "
+        "Soviet game's rules (countries, merging, score), and do not describe it as "
+        "viewer-controlled unless that memo explicitly says so. Do not invent detailed controls, "
+        "current screen facts, wins or losses; answer naturally within confirmed facts."
     )
     rules_ja = (
         f"\t【現在のゲームの基本ルール（{game}）】\n"
         f"\t- {intro}\n"
-        "\t- この配信では自動進行または自動操作で映している。視聴者チャットで操作するゲームではない\n"
+        "\t- この配信では自動進行または自動操作で映している。ゲーム状態メモに明示がない限り、視聴者チャット操作のゲームとして説明しないこと\n"
         "\t- ソ連ゲームの国・併合・得点のルールで説明しないこと。このメモにある基本説明を超える細かい操作方法・現在の画面状態・勝敗は推測で作らず、確認できる事実の範囲で自然に答えること"
     )
     return {
