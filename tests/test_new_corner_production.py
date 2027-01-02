@@ -602,14 +602,50 @@ def test_social_group_unused_category3_fields_are_not_generated_or_required():
 
 def test_science_and_english_unused_category3_fields_are_not_generated_or_required():
     # Final horizontal slice for the shared category-3 fields.  Corner-specific
-    # unused-field candidates and category-2 metadata are outside this PR and
-    # are handled only after separate audit confirmation.
+    # reductions are covered separately below after scoped reference checks.
     retired = {"oneLineSummary", "figureOrDiagram", "youtubeIndependentDraft"}
     for corner_id in ("mega-infrastructure", "physics", "english", "math"):
         assert not retired & set(generated_keys(corner_id))
         fixture = load_corner_fixture(corner_id)
         assert not retired & set(fixture["topic"])
         assert validate_record(fixture, corner_id)["corner"] == corner_id
+
+
+def test_science_scaffold_category3_fields_are_not_generated_or_required():
+    # These scaffold notes were required generation output but had no runtime,
+    # view, or downstream consumer in mega-infrastructure/physics/math.  The
+    # requirementsAndConstraints stays intact in engineering-family corners
+    # where it is a real broadcast section, so this assertion is scoped per corner.
+    retired = {
+        "mega-infrastructure": {"requirementsAndConstraints", "mapAndDiagramHandling"},
+        "physics": {"requirementsAndConstraints", "figureAndFormulaHandling"},
+        "math": {"requirementsAndConstraints", "figureAndFormulaHandling"},
+    }
+    for corner_id, keys in retired.items():
+        assert not keys & set(generated_keys(corner_id))
+        fixture = load_corner_fixture(corner_id)
+        assert not keys & set(fixture["topic"])
+        assert validate_record(fixture, corner_id)["corner"] == corner_id
+
+
+def test_legacy_records_with_removed_scaffold_fields_remain_readable():
+    # Records prepared just before this reduction may still carry the retired
+    # scaffold notes.  They are not generated anymore, but cached or in-flight
+    # records must remain readable during deploy rollback and reuse.
+    retired = {
+        "mega-infrastructure": ("requirementsAndConstraints", "mapAndDiagramHandling"),
+        "physics": ("requirementsAndConstraints", "figureAndFormulaHandling"),
+        "math": ("requirementsAndConstraints", "figureAndFormulaHandling"),
+    }
+    for corner_id, keys in retired.items():
+        data = json.loads(json.dumps(load_corner_fixture(corner_id)))
+        for key in keys:
+            data["topic"][key] = (
+                ["legacy scaffold note"]
+                if key == "requirementsAndConstraints"
+                else "legacy scaffold note"
+            )
+        assert validate_record(data, corner_id)["corner"] == corner_id
 
 
 def test_international_produced_record_passes_the_same_contract_as_the_fixture():

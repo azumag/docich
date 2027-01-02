@@ -38,7 +38,6 @@
     "mustIncludeFailureAndDisaster": true,
     "mustIncludeMaintenanceAndRenewal": true,
     "mustIncludeSocialEconomicImpact": true,
-    "mustIncludeMapAndSchematicHandling": true,
     "mustIncludeFactAnalysisForecastLabels": true,
     "mustNotClaimRealPublication": true,
     "mustKeepCitations": true,
@@ -62,14 +61,6 @@
     "maintenanceAndRenewal": "合成fixture: 老朽導水管の更新は 40 年周期で、更新中もサービスを維持するためバイパスと夜間工事を組み合わせる。",
     "socialEconomicImpact": "合成fixture: 水供給の信頼度が沿岸工業立地と人口を規定し、断水は製造停止と医療・衛生へ波及する。",
     "thirtySecondSummary": "合成fixture: 巨大インフラは最大の構造物ではなく、需要・地形・工法・運用・冗長性・保守を整合させたチェーンとして成立する planning 例。",
-    "requirementsAndConstraints": [
-      "供給信頼度と渇水耐性",
-      "水質規格と処理能力",
-      "地形・分水嶺と導水ルート",
-      "老朽資産の更新と供給維持",
-      "コスト・工期・環境影響"
-    ],
-    "mapAndDiagramHandling": "Map handling note: center = synthetic interbasin transfer corridor; scale = regional catchment-to-city overview; projection = Web Mercator for screen overlay only; vintage = synthetic example date 2026-10-01; layers = catchment, transfer tunnel, treatment plant, trunk mains, pressure zones; resolution = not provided (synthetic fixture); license = not provided (synthetic fixture); usage conditions = not provided (synthetic fixture); rights note = no real map license or usage permission is asserted; attribution = operator and public-institution sources; caveat = simplified schematic, not an engineering drawing.",
     "labelsPolicy": "Every generated segment must be labeled fact, analysis, or forecast.",
     "segmentLabels": [
       "fact",

@@ -28,8 +28,6 @@ REQUIRED_TOPIC_FIELDS = {
     "maintenanceAndRenewal",
     "socialEconomicImpact",
     "thirtySecondSummary",
-    "requirementsAndConstraints",
-    "mapAndDiagramHandling",
     "labelsPolicy",
     "segmentLabels",
     "limitations",
@@ -57,9 +55,10 @@ def test_top_level_contract():
     assert "nonProductionAcceptance" in data
     topic = data["topic"]
     assert REQUIRED_TOPIC_FIELDS.issubset(topic.keys())
+    assert "requirementsAndConstraints" not in topic
+    assert "mapAndDiagramHandling" not in topic
     assert topic["citationKeepUrl"] is True
     assert isinstance(topic["primarySources"], list) and topic["primarySources"]
-    assert isinstance(topic["requirementsAndConstraints"], list) and topic["requirementsAndConstraints"]
     assert isinstance(topic["segmentLabels"], list) and topic["segmentLabels"]
 
 
@@ -119,16 +118,13 @@ def test_fact_analysis_forecast_labels_are_declared():
     assert acceptance["mustIncludeFactAnalysisForecastLabels"] is True
 
 
-def test_synthetic_figure_metadata_states_unavailable_values():
-    """Check the fixed synthetic input, not actual map rights or resolution."""
+def test_unused_map_handling_metadata_is_not_required():
     data = load_fixture()
     assert data["isSyntheticFixture"] is True
-    note = data["topic"]["mapAndDiagramHandling"]
-    for field in ("resolution", "license", "usage conditions"):
-        assert f"{field} = not provided (synthetic fixture)" in note
-    assert "no real map license or usage permission is asserted" in note
+    assert "mapAndDiagramHandling" not in data["topic"]
+    assert "requirementsAndConstraints" not in data["topic"]
     acceptance = data["nonProductionAcceptance"]
-    assert acceptance["mustIncludeMapAndSchematicHandling"] is True
+    assert "mustIncludeMapAndSchematicHandling" not in acceptance
     assert acceptance["mustNotPresentSyntheticAsReal"] is True
 
 

@@ -35,7 +35,6 @@
     "mustIncludeSimpleFormulaOrModel": true,
     "mustIncludeExperimentAndTechnologyApplication": true,
     "mustIncludeIntuitionFailurePoint": true,
-    "mustIncludeFigureAndFormulaHandling": true,
     "mustNotPresentFormulasAsGoal": true,
     "mustIncludeFactAnalysisForecastLabels": true,
     "mustNotClaimRealPublication": true,
@@ -56,14 +55,6 @@
     "experimentAndTechnologyApplication": "合成fixture: 圧力鍋は圧力を上げて沸点を上げ調理時間を短縮し、高地の調理指南はこれを補正する。真空濃縮・凍結乾燥は圧力を下げて低温で沸騰させ、熱に弱い成分を保護する。実験室の沸点測定は大気圧を同時記録する。",
     "intuitionFailurePoint": "合成fixture: 100℃は水の固有の定数ではなく、1気圧という条件下での値である。直感が外れるのは「沸点は水の性質」と思い込み、圧力という外部変数を落としている点。同じ落とし穴が、お湯を沸かす「温度」と、やけどのしやすさを結びつける場面でも現れる。",
     "thirtySecondSummary": "合成fixture: 沸点は水の性質ではなく飽和蒸気圧と周囲圧力の一致点であり、式は「圧力を下げると沸点が下げられる」という説明を持つ planning 例。",
-    "requirementsAndConstraints": [
-      "飽和蒸気圧と周囲圧力の一致という沸騰条件",
-      "気化熱と温度依存性の仮定 (定数近似の範囲)",
-      "大気圧の記録と単位 (Pa / atm) の明示",
-      "純水であるという前提 (不純物・溶質の影響)",
-      "高地・低圧環境での安全な取り扱い"
-    ],
-    "figureAndFormulaHandling": "Diagram handling note: scope = saturation vapour pressure curve and the ambient pressure line for a synthetic mountain-to-pressure-cooker comparison; simplification = ideal-gas vapour and constant latent heat over a narrow temperature range, schematic axes only; caveat = not a measurement and not a real vapour-pressure table.",
     "formulaEntries": [
       {
         "formula": "p_sat(T) = p_ambient",

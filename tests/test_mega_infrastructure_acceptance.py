@@ -77,11 +77,16 @@ def test_progression_is_bounded_and_preserves_citation_urls():
     assert validate_status(data, frames)["totalFrames"] == len(frames)
 
 
-def test_fixture_retains_map_handling_note_without_unused_auxiliary_drafts():
+def test_fixture_omits_unused_auxiliary_drafts_and_scaffold_notes():
     data = load_corner_fixture("mega-infrastructure", root=FIXTURE_ROOT)
     topic = data["topic"]
-    for key in ("oneLineSummary", "figureOrDiagram", "youtubeIndependentDraft"):
+    for key in (
+        "oneLineSummary",
+        "figureOrDiagram",
+        "youtubeIndependentDraft",
+        "requirementsAndConstraints",
+        "mapAndDiagramHandling",
+    ):
         assert key not in topic
-    assert topic["mapAndDiagramHandling"]
     assert topic["limitations"]
     assert topic["uncertainty"]

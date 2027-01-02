@@ -157,9 +157,6 @@ def test_formula_entries_are_explanation_objects_not_goals():
         assert entry["numericExample"]
         assert entry["plainRestatement"]
         assert entry["diagramReference"]
-    note = topic["figureAndFormulaHandling"]
-    assert "simplification" in note
-    assert "not a measurement" in note
 
 
 # ---------------------------------------------------------------------------
@@ -236,7 +233,13 @@ def test_unused_auxiliary_drafts_are_not_required_generation_fields():
     # The category-3 audit found no runtime/view/pipeline consumer for these
     # fields.  Keeping them required would only add generation cost and create
     # more schema-failure surface without changing the broadcast.
-    for key in ("oneLineSummary", "figureOrDiagram", "youtubeIndependentDraft"):
+    for key in (
+        "oneLineSummary",
+        "figureOrDiagram",
+        "youtubeIndependentDraft",
+        "requirementsAndConstraints",
+        "figureAndFormulaHandling",
+    ):
         assert key not in topic
     acceptance = data["nonProductionAcceptance"]
     assert acceptance["independentYouTubeDraftRequired"] is False
