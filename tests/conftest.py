@@ -59,6 +59,28 @@ os.environ.setdefault('DOCICH_DISABLE_TIMETABLE_CHAT', '1')
 # setdefault: an inherited production value must not reach a test either.
 os.environ['SOREN_YIELD_CONTROL_SCRIPT'] = '/nonexistent/docich-tests/broadcast_yield_control.sh'
 
+# pytest-xdist workers reuse one process across many Hanjuku test modules.
+# Several month/repair tests temporarily replace ``world._owned`` while the
+# flow under test lazily imports the chapter-9 corridor strategy. Python binds
+# that imported function once, so a first import made under the temporary
+# replacement would keep the replacement alive after monkeypatch undo and
+# contaminate later shard-dependent tests. Import the lazy strategy modules
+# once during test bootstrap, before any test patch can be active. This is
+# test-order isolation only; the frozen gameplay modules themselves are not
+# changed.
+_repo_src = Path(__file__).resolve().parents[1] / "src"
+if _repo_src.is_dir():
+    # ``test_thread_leak_watchdog`` copies this file into an isolated tmpdir to
+    # reuse the watchdog below.  There is no repository ``src`` tree there, so
+    # the Hanjuku bootstrap must be conditional without weakening it in the
+    # real checkout.
+    import sys
+
+    if str(_repo_src) not in sys.path:
+        sys.path.insert(0, str(_repo_src))
+    from docich.hanjuku.strategy import corridor as _bootstrap_corridor  # noqa: F401,E402
+    from docich.hanjuku_speedrun.hanjuku.strategy import corridor as _bootstrap_speedrun_corridor  # noqa: F401,E402
+
 _HTTP_API_TEST_FILES = frozenset({
     'test_webui.py',
     'test_webui_live.py',
