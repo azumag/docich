@@ -147,23 +147,57 @@ def test_recruits_who_join_during_a_trip_leave_first(field):
     assert site_camps.step(MAP, mem, FRAME) == field['move']     # waited once, not again
 
 
+RECRUITS = {'month': '4-5', 'recruit_verification': {'placement': 'unclassified', 'candidates': []},
+            'country_general_count': {'count': 15, 'scope': [4, '4-5'], 'joined': ['フェットチーネ', 'フェデリーニ']},
+            'general_rejoined_at': {'フェットチーネ': 700, 'フェデリーニ': 720}}
+
+
+@pytest.mark.parametrize('stations,garrison,moves', [
+    # g2059 2027-01-02 09:34: both had marched to a king, the record stayed open.
+    ({'フェットチーネ': {'castle': None, 'tick': 900}, 'フェデリーニ': {'castle': None, 'tick': 950}}, {}, True),
+    ({'フェットチーネ': {'castle': None, 'tick': 900}}, {'ビクトリア': ['どうし', 'フェデリーニ']}, True),
+    ({'フェットチーネ': {'castle': None, 'tick': 900}}, {}, False),        # one is still unplaced
+    ({'フェットチーネ': {'castle': None, 'tick': 900}, 'フェデリーニ': {'castle': None, 'tick': 710}},
+     {}, False),                                                           # he left before he rejoined
+])
+def test_recruits_who_marched_or_were_listed_no_longer_hold_the_trip(field, stations, garrison, moves):
+    mem = {**memory(), **RECRUITS, 'general_station': stations, 'world': {'garrison': garrison}}
+    assert site_camps.step(MAP, mem, FRAME) == (field['move'] if moves else None)
+
+
+def test_last_months_recruit_names_prove_nothing_about_this_months(field):
+    mem = {**memory(), **RECRUITS, 'month': '4-6', 'general_station': {
+        name: {'castle': None, 'tick': 900} for name in ('フェットチーネ', 'フェデリーニ')}}
+    assert site_camps.step(MAP, mem, FRAME) is None
+
+
+def test_the_estimated_month_end_does_not_hold_the_trip(field):
+    # g2059 2027-01-02 09:33: L+R for the rest of the month beside an unfetched winner.
+    mem = {**memory(), 'month_start_tick': 200, 'month_durations': [427, 344, 832]}
+    assert recall._month_end_soon(mem)
+    assert site_camps.step(MAP, mem, FRAME) == field['move']
+
+
 def test_the_hero_and_one_guard_do_not_hold_the_trip(field):
     mem = {**memory(), 'world': {'garrison': {'ビクトリア': ['どうし', 'エピィ'], 'アルカ': ['ココット']}}}
     assert site_camps.step(MAP, mem, FRAME) == field['move']
 
 
-@pytest.mark.parametrize('trip,blocker,starts', [
-    (True, 'boss_sites_wave_wait', True),     # nothing can start: fetch the tent in view
-    (True, None, False),                      # an order can start: it takes the map first
-    (False, 'boss_sites_wave_wait', False),   # an ordinary recall still yields (docich#5077)
+@pytest.mark.parametrize('trip,blocker,starved,month_end,starts', [
+    (True, 'boss_sites_wave_wait', True, False, True),     # nothing can start: fetch the tent in view
+    (True, None, True, False, False),                      # an order can start: it takes the map first
+    (False, 'boss_sites_wave_wait', True, False, False),   # an ordinary recall still yields (docich#5077)
+    (True, 'boss_sites_wave_wait', True, True, True),      # the estimated month end does not stop a trip
+    (False, 'boss_sites_wave_wait', False, True, False),   # it does stop an ordinary recall
+    (False, 'boss_sites_wave_wait', False, False, True),
 ])
 def test_the_recall_begins_at_the_tent_while_no_order_can_start(
-        monkeypatch, trip, blocker, starts):
+        monkeypatch, trip, blocker, starved, month_end, starts):
     monkeypatch.setattr(orders, '_pending_dispatch_orders', lambda mem: [{'step': '4-B1'}])
     monkeypatch.setattr(orders, 'order_start_blocker', lambda order, mem, **kw: blocker)
     for module in (orders, recall):
-        monkeypatch.setattr(module, 'order_dispatch_starved', lambda mem: True)
-    monkeypatch.setattr(recall, '_month_end_soon', lambda mem: False)
+        monkeypatch.setattr(module, 'order_dispatch_starved', lambda mem: starved)
+    monkeypatch.setattr(recall, '_month_end_soon', lambda mem: month_end)
 
     class Reached(Exception):
         pass
