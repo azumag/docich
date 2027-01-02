@@ -995,6 +995,30 @@ def _fill_empty_kit(mem, order):
     return True
 
 
+def _fill_card_slots(mem, order, inventory):
+    """Add cards to the slots still empty once every planned card has been taken."""
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    step, picked = order.get('step'), list(mem.get('picked') or ())
+    if not step or not picked or not inventory.get('remaining') or (mem.get('rare_card_kit') or {}).get(step) is not None:
+        return False
+    added = rta_chart.slots_to_fill(mem, order, picked)[:inventory['remaining']]
+    if not added:
+        return False
+    overrides = _plan_region(mem).setdefault('card_override', {})
+    before = overrides.get(step)
+    overrides[step] = [*(before if before is not None else order.get('cards') or ()), *added]
+    if sorted(_deploy_cards(order, mem)) != sorted([*picked, *added]):
+        # Some other rule decides this kit: asking again would never end.
+        overrides.pop(step) if before is None else overrides.update({step: before})
+        return False
+    _record(mem, 'card_slots_filled', **_deploy_context(order, mem),
+            observed_metric={'picked': picked, 'added': added,
+                             'stock': {c: n for c, n in (mem.get('card_stock') or {}).items()
+                                       if type(n) is int and n > 0}},
+            reason='予定の札を選び終えても携行枠が空いているため、ボスと待機中の出撃の分を残して在庫の札で埋める')
+    return True
+
+
 def _card_proven_absent(card, inventory, *, bottom=False):
     """The readable panel proves this card is out of stock, not scrolled off.
 
@@ -4544,6 +4568,8 @@ def deploy_step(screen: Screen, mem, *, frame=None):
         if not wanted:
             if fixed and not picked and (_rewrite_exhausted_fixed_kit(mem, order)
                                          or _fill_empty_kit(mem, order)):
+                return []
+            if _fill_card_slots(mem, order, inventory):
                 return []
             return _deploy_input(screen, mem, order, [pad('b')], '予定切り札の選択入力後に携行確認へ進む')
         # Pick what is on screen first: a full 4-row panel scrolls, and a card
