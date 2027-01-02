@@ -21,7 +21,6 @@ REQUIRED_TOPIC_FIELDS = {
     "mapFocus",
     "mapSpec",
     "thirtySecondSummary",
-    "oneLineSummary",
     "terrainClimate",
     "population",
     "resources",
@@ -34,8 +33,6 @@ REQUIRED_TOPIC_FIELDS = {
     "segmentLabels",
     "limitations",
     "uncertainty",
-    "figureOrDiagram",
-    "youtubeIndependentDraft",
     "primarySources",
     "sourcePriority",
     "citationKeepUrl",
@@ -59,6 +56,10 @@ def test_top_level_contract():
     assert "nonProductionAcceptance" in data
     topic = data["topic"]
     assert REQUIRED_TOPIC_FIELDS.issubset(topic.keys())
+    # Category-3 audit fields are not generated for this corner: they had no
+    # runtime, view, or downstream pipeline consumer.  Keeping them out of the
+    # canonical fixture makes the reduced generation contract explicit.
+    assert not {"oneLineSummary", "figureOrDiagram", "youtubeIndependentDraft"} & set(topic)
     assert topic["citationKeepUrl"] is True
     assert isinstance(topic["primarySources"], list) and topic["primarySources"]
     assert isinstance(topic["transportRoutes"], list) and topic["transportRoutes"]
@@ -209,7 +210,7 @@ def test_non_production_acceptance_boundary():
     assert acceptance["mustKeepSourceUrls"] is True
     assert acceptance["overlayAndProgressSplitAfterInputContract"] is True
     assert acceptance["partialCompletionAllowed"] is True
-    assert acceptance["independentYouTubeDraftRequired"] is True
+    assert acceptance["independentYouTubeDraftRequired"] is False
 
 
 def test_synthetic_fixture_contains_historical_improvement_input():
@@ -428,3 +429,26 @@ def test_runtime_section_order_follows_the_design_doc():
         "analysis",
         "analysis",
     ]
+
+
+def test_legacy_records_with_removed_generation_fields_remain_readable():
+    """Older prepared drafts may still carry the retired optional fields.
+
+    The reduction removes generation cost and schema surface; it must not make
+    an already prepared record unreadable during rollback or cache reuse.
+    """
+
+    import copy
+
+    from docich.new_corner_runtime import load_corner_fixture, progress_frames, validate_status
+    from docich.new_corner_production import validate_record
+
+    data = copy.deepcopy(load_corner_fixture("geography-world", root=RUNTIME_ROOT))
+    data["topic"].update({
+        "oneLineSummary": "legacy summary",
+        "figureOrDiagram": "legacy diagram plan",
+        "youtubeIndependentDraft": "legacy independent draft",
+    })
+    entry = validate_record(data, "geography-world")
+    assert entry["corner"] == "geography-world"
+    assert validate_status(data, progress_frames(data))["totalFrames"] == len(RUNTIME_SECTION_ORDER) + 2

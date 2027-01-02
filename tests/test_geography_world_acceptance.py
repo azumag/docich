@@ -7,7 +7,7 @@ Covers the design-doc acceptance items for the runtime slice:
 2. 出典を保持する（公式地理・公共ソース優先、URL保持）
 3. 配信用 overlay へ地図・セクション・ラベル・出典・地図取り扱い情報を表示できる
 4. コーナーを自動進行できる
-5. YouTube 切り出しを想定した独立原稿を生成できる（MVP)
+5. 放送・後段pipelineで使わない補助原稿を生成必須にしない（分類3整理）
 
 All tests are passive/offline: they load the fixed synthetic fixture and assert
 on the structured draft, overlay payload, and progression frames.
@@ -111,7 +111,9 @@ def test_overlay_displays_map_sections_labels_and_citations():
     assert overlay["citationUrls"]
     assert overlay["summary"] and overlay["summary"].strip()
     assert overlay["title"] and overlay["title"].strip()
-    assert overlay["figureOrDiagram"] and overlay["figureOrDiagram"].strip()
+    # figureOrDiagram had no view consumer and is no longer required for new
+    # geography drafts.  The overlay keeps tolerating it for legacy records.
+    assert overlay.get("figureOrDiagram") is None
 
 
 def test_map_handling_metadata_is_explicit_in_overlay():
@@ -150,21 +152,19 @@ def test_can_auto_advance_through_bounded_progression_frames():
 
 
 # ---------------------------------------------------------------------------
-# 5. YouTube 切り出しを想定した独立原稿を生成できる（MVP)
+# 5. 放送・後段pipelineで使わない補助原稿を生成必須にしない（分類3整理）
 # ---------------------------------------------------------------------------
 
-def test_youtube_independent_draft_exists_for_clip_extraction():
+def test_unused_auxiliary_drafts_are_not_required_generation_fields():
     data = load_corner_fixture("geography-world", root=FIXTURE_ROOT)
     topic = data["topic"]
-    draft_text = topic.get("youtubeIndependentDraft")
-    assert draft_text and draft_text.strip(), "youtubeIndependentDraft must be non-empty"
-    # The independent draft should walk the map-centered section sequence so a
-    # clip can be reconstructed standalone.
-    for keyword in ("map", "terrain", "climate", "population", "resources", "transport", "industry"):
-        assert keyword in draft_text, f"independent draft missing keyword: {keyword}"
-    # Non-production acceptance marks the independent draft as required.
+    # The category-3 audit found no runtime/view/pipeline consumer for these
+    # fields.  Keeping them required would only add generation cost and create
+    # more schema-failure surface without changing the broadcast.
+    for key in ("oneLineSummary", "figureOrDiagram", "youtubeIndependentDraft"):
+        assert key not in topic
     acceptance = data["nonProductionAcceptance"]
-    assert acceptance["independentYouTubeDraftRequired"] is True
+    assert acceptance["independentYouTubeDraftRequired"] is False
     assert acceptance["overlayAndProgressSplitAfterInputContract"] is True
 
 
