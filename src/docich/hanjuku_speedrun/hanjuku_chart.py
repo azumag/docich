@@ -428,7 +428,7 @@ CH9_AMBUSH_X_OFFSET = 24
 # ヘパイストス (684, 544) on the same kind of cell), units 30 px off did not
 # (five at (668, 208), リーキ at (668, 280); laps of 2026-12-30 and 2027-01-01).
 # The march from ``CH9_BOSS_WAYPOINT`` to each of them stays north of the wall.
-CH9_BOSS_STATIONS = ((698, 261), (698, 245), (698, 229), (698, 277), (698, 213))
+CH9_BOSS_STATIONS = ((698, 261), (698, 245), (698, 229), (698, 213))
 
 
 def ch9_boss_x_shifted(chapter, cell):

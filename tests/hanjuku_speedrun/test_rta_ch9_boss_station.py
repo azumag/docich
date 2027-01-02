@@ -94,7 +94,7 @@ def test_the_blocked_corner_goes_back_to_the_waypoint_first():
 
 
 def test_stations_lie_on_the_column_of_the_round():
-    assert len(set(chart.CH9_BOSS_STATIONS)) == 5
+    assert len(set(chart.CH9_BOSS_STATIONS)) == 4
     for x, y in chart.CH9_BOSS_STATIONS:
         assert abs(x - (674 + chart.CH9_AMBUSH_X_OFFSET)) <= 8 and 213 <= y <= 365
 
@@ -102,7 +102,7 @@ def test_stations_lie_on_the_column_of_the_round():
 def test_each_general_gets_his_own_station():
     mem = memory()
     got = []
-    for index in range(5):
+    for index in range(4):
         general = f'G{index}'
         launch(mem, general, f'M{index}')
         got.append(bp._ambush(mem, general, (564, 208)))
