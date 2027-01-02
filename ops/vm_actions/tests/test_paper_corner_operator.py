@@ -182,6 +182,7 @@ class PaperCornerOperatorTests(unittest.TestCase):
         config = repo / 'config.toml'
         fake_g = SimpleNamespace(
             trading=SimpleNamespace(paper_worker_enabled=True),
+            state_dir=repo / 'state',
             repo_root=repo,
             config_path=config,
         )

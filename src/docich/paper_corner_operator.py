@@ -12,7 +12,7 @@ from pathlib import Path
 
 from .adapters.program import PAPER_VIEW_NAME
 from .config import ConfigError, load_global
-from .paper_corner import PaperCornerError
+from .paper_corner import PaperCornerError, trading_window_lock
 from .paper_corner_manual import ManualPaperCornerManager
 from .process_tree import descendant_pids, pidfd_process_running
 from .tmux import Tmux, TmuxError
@@ -181,16 +181,35 @@ def _wait_for_worker_processes(
 
 
 def reload_worker(config_path: Path, *, tmux: Tmux | None = None, sleep=time.sleep) -> dict[str, object]:
+    """Restart the PAPER trading worker under the shared window lifecycle lock."""
+    g = load_global(_repo_root(), config_path)
+    if not getattr(g.trading, "paper_worker_enabled", False):
+        raise ReloadWorkerError("disabled", "PAPER trading worker is disabled")
+    lock_entered = False
+    try:
+        with trading_window_lock(g):
+            lock_entered = True
+            return _reload_worker_unlocked(g, tmux=tmux, sleep=sleep)
+    except Exception as exc:
+        if lock_entered or isinstance(exc, ReloadWorkerError):
+            raise
+        # The fixed exit-code contract is the only production-visible reload
+        # diagnostic.  A lock-path/permission failure happens before any tmux
+        # state can be trusted, so it belongs to the same fail-closed category
+        # as an unverifiable existing worker rather than the legacy generic 2.
+        raise ReloadWorkerError(
+            "existing_state_unverifiable",
+            "PAPER trading worker state cannot be verified",
+        ) from exc
+
+
+def _reload_worker_unlocked(g, *, tmux: Tmux | None = None, sleep=time.sleep) -> dict[str, object]:
     """Restart only the PAPER trading worker so it imports the reviewed main.
 
     The worker is paper-only and all balances/positions live in the persistent
     SQLite ledger/state directory, not the process.  No game, stream, radio,
     display, broker credential, or live-order path is touched here.
     """
-    g = load_global(_repo_root(), config_path)
-    if not getattr(g.trading, "paper_worker_enabled", False):
-        raise ReloadWorkerError("disabled", "PAPER trading worker is disabled")
-
     tm = tmux if tmux is not None else Tmux()
     tm.ensure_session()
     try:
