@@ -363,8 +363,9 @@ def test_original_hanjuku_profile_contract_is_stable(tmp_path):
     config = _config(tmp_path, "hanjuku-hero.toml", ENABLED)
     profile = game_profile.build("hanjuku-hero", config=config, state_dir=tmp_path)
     assert set(profile) == {"schema", "game", "persona_replace", "game_state",
-                            "ui_memo", "game_rules", "game_rules_ja", "ops_lines"}
+                            "ui_memo", "game_rules", "game_rules_ja", "ops_lines", "blurb"}
     assert profile["schema"] == 1 and profile["game"] == "hanjuku-hero"
+    assert profile["blurb"] == game_profile.HANJUKU_BLURB
     assert profile["persona_replace"] == [list(pair) for pair in game_profile.PERSONA_REPLACE]
     assert profile["game_state"] == (
         "現在のメイン画面: hanjuku-hero — 半熟英雄(SFCエミュレータ)。"

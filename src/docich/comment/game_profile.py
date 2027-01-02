@@ -41,6 +41,7 @@ SPEEDRUN_BLURB = "半熟英雄 スピードランチャレンジ(SFCエミュレ
 PAPER = paper_corner_profile.PAPER_VIEW
 TSUITATE_VIEW = tsuitate_corner_profile.TSUITATE_VIEW
 TRPG_VIEW = trpg_corner_profile.TRPG_VIEW
+TRPG_BLURB = "参加型TRPG・推理コーナー。視聴者投票で短い推理劇を進める"
 DOUSHI_VIEW = "doushi-view"
 DOUSHI_BLURB = "同志カード大賞のコーナー（同志カードの成績ランキング）"
 DOUSHI_RULES_EN = (
@@ -253,6 +254,9 @@ def non_soviet_game_state(game: str, blurb: str) -> str:
 
 
 CONFIG_GAME_INTRO_LIMIT = 240
+#: Canonical maximum for the one-line corner summary exported in a profile.
+#: Both consumers reject longer values instead of silently truncating a claim.
+PROFILE_BLURB_LIMIT = 300
 _CONFIG_GAME_NAME_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 
 
@@ -328,7 +332,7 @@ def configured_game_profile(game: str, intro: str) -> dict:
         "\t- ゲーム状態メモに明示がない限り、自動操作・視聴者チャット操作の有無を断定しないこと\n"
         "\t- ソ連ゲームの国・併合・得点のルールで説明しないこと。このメモにある基本説明を超える細かい操作方法・現在の画面状態・勝敗は推測で作らず、確認できる事実の範囲で自然に答えること"
     )
-    return {
+    profile = {
         "schema": SCHEMA,
         "game": game,
         "persona_replace": [list(pair) for pair in PERSONA_REPLACE],
@@ -338,6 +342,9 @@ def configured_game_profile(game: str, intro: str) -> dict:
         "game_rules_ja": rules_ja,
         "ops_lines": [],
     }
+    if intro:
+        profile["blurb"] = intro
+    return profile
 
 
 def doushi_profile_context(state_dir: Path | None) -> tuple[str, str]:
@@ -1061,14 +1068,17 @@ def build(game: str, *, config: Path | None = None, state_dir: Path | None = Non
     """
     if game == PAPER:
         profile = paper_corner_profile.build(state_dir, now=now)
+        profile["blurb"] = paper_corner_profile.BLURB
         profile["persona_replace"] = [list(pair) for pair in PERSONA_REPLACE]
         return profile
     if game == TSUITATE_VIEW:
         profile = tsuitate_corner_profile.build(state_dir)
+        profile["blurb"] = tsuitate_corner_profile.BLURB
         profile["persona_replace"] = [list(pair) for pair in PERSONA_REPLACE]
         return profile
     if game == TRPG_VIEW:
         profile = trpg_corner_profile.build(state_dir, now=now)
+        profile["blurb"] = TRPG_BLURB
         profile["persona_replace"] = [list(pair) for pair in PERSONA_REPLACE]
         return profile
     if game == DOUSHI_VIEW:
@@ -1082,6 +1092,7 @@ def build(game: str, *, config: Path | None = None, state_dir: Path | None = Non
             "game_rules": DOUSHI_RULES_EN,
             "game_rules_ja": DOUSHI_RULES_JA,
             "ops_lines": [],
+            "blurb": DOUSHI_BLURB,
         }
     if game == TOIRE_GO:
         return {
@@ -1093,6 +1104,7 @@ def build(game: str, *, config: Path | None = None, state_dir: Path | None = Non
             "game_rules": TOIRE_GO_RULES_EN,
             "game_rules_ja": TOIRE_GO_RULES_JA,
             "ops_lines": list(TOIRE_GO_OPS_LINES),
+            "blurb": TOIRE_GO_BLURB,
         }
     if game == SPEEDRUN:
         if config is None:
@@ -1117,6 +1129,7 @@ def build(game: str, *, config: Path | None = None, state_dir: Path | None = Non
             "game_rules": SPEEDRUN_RULES_EN,
             "game_rules_ja": SPEEDRUN_RULES_JA,
             "ops_lines": ops_lines,
+            "blurb": SPEEDRUN_BLURB,
         }
     if game == HANJUKU:
         game_state, ui_memo = hanjuku_profile_context(
@@ -1130,6 +1143,7 @@ def build(game: str, *, config: Path | None = None, state_dir: Path | None = Non
             "game_rules": HANJUKU_RULES_EN,
             "game_rules_ja": HANJUKU_RULES_JA,
             "ops_lines": hanjuku_how_it_works(config),
+            "blurb": HANJUKU_BLURB,
         }
     if game in ("sorengame", "soren91"):
         return None

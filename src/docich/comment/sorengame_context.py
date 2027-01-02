@@ -498,6 +498,17 @@ class SorenGameContextProvider:
             "DOCICH_GAME_SWITCH_CANONICAL_FILE", "/home/ubuntu/docich/run-soren-live/game_switch.json"))
         active = canonical.get("active")
         current_game = str(active.get("game") or "").strip() if isinstance(active, dict) else ""
+        profile = None if host_mode == "soren91" or not current_game else self._game_profile(
+            current_game, state_dir=self._path(
+                "DOCICH_GAME_SWITCH_CANONICAL_FILE",
+                "/home/ubuntu/docich/run-soren-live/game_switch.json",
+            ).parent)
+        profile_blurb = ""
+        if isinstance(profile, dict) and profile.get("game") == current_game:
+            candidate = profile.get("blurb")
+            if (isinstance(candidate, str) and candidate.strip()
+                    and len(candidate) <= game_profile.PROFILE_BLURB_LIMIT and "\n" not in candidate):
+                profile_blurb = candidate.strip()
 
         lifecycle_dir = self._path("SOREN_GAME_LIFECYCLE_DIR", "tmp/state/game_lifecycle")
         request = self._read_json(lifecycle_dir / "request.json")
@@ -511,7 +522,7 @@ class SorenGameContextProvider:
             lines.append("- いまメイン画面はメリケンAIのソ連ゲーム91(対戦版)")
         else:
             if current_game:
-                blurb = GAME_BLURBS.get(current_game, "")
+                blurb = profile_blurb or GAME_BLURBS.get(current_game, "")
                 lines.append("- いまのメイン画面: " + current_game + (f" — {blurb}" if blurb else ""))
             elif lifecycle_status == "stopped":
                 lines.append("- いまのメイン画面: ゲーム切替後の準備中(旧ソレンゲームは停止済み)")
@@ -605,11 +616,6 @@ class SorenGameContextProvider:
         output = "\n".join(lines).strip() or "(運用状況メモなし)"
         if len(output) > max_chars:
             output = output[:max_chars].rstrip() + "…"
-        profile = None if host_mode == "soren91" or not current_game else self._game_profile(
-            current_game, state_dir=self._path(
-                "DOCICH_GAME_SWITCH_CANONICAL_FILE",
-                "/home/ubuntu/docich/run-soren-live/game_switch.json",
-            ).parent)
         if profile and profile.get("ops_lines"):
             # 文字数上限は既存の行にだけ掛け、説明は切らない（メイン画面行・ルーティング行の直後へ入れる）。
             head = output.split("\n")

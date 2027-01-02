@@ -14,7 +14,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from docich.comment import contexts  # noqa: E402
+from docich.comment import contexts, game_profile  # noqa: E402
 from docich.comment.sorengame_context import SorenGameContextProvider  # noqa: E402
 
 GOLDEN = json.loads((ROOT / "tests/fixtures/comment_context_golden.json").read_text(encoding="utf-8"))
@@ -222,6 +222,29 @@ def test_special_corner_note_follows_webui_settings(tmp_path):
     assert 'ゲームA(特別コーナー)' in text
     assert 'コーナーの説明: ゲームAの映像です。 目標はクリア。' in text
     assert 'Fly Me' not in text and '50面' not in text
+
+
+def test_ops_context_prefers_the_profile_blurb_for_a_retro_game(tmp_path):
+    root = _input_root(tmp_path)
+    (root / 'canonical.json').write_text(json.dumps({
+        'phase': 'ready', 'game': 'sorengame', 'active': {'game': 'twenty48'}}))
+    text = SorenGameContextProvider(root, _provider_env(root)).build(host_mode='main').comment_ops_context
+    first = text.splitlines()[0]
+    assert '2048はタイルを合体させて2048を目指す' in first
+    # The older static table used a different wording.  Once the game-owned
+    # profile carries the configured intro, that newer source must win.
+    assert '4x4の盤でタイルを合体させて2048を目指す' not in first
+
+
+def test_ops_context_rejects_a_multiline_profile_blurb(tmp_path, monkeypatch):
+    root = _input_root(tmp_path)
+    (root / 'canonical.json').write_text(json.dumps({
+        'phase': 'ready', 'game': 'sorengame', 'active': {'game': 'twenty48'}}))
+    monkeypatch.setattr(game_profile, 'build', lambda *args, **kwargs: {
+        'schema': 1, 'game': 'twenty48', 'blurb': '一行目\n二行目'})
+    text = SorenGameContextProvider(root, _provider_env(root)).build(host_mode='main').comment_ops_context
+    assert '一行目' not in text.splitlines()[0]
+    assert '4x4の盤でタイルを合体させて2048を目指す' in text.splitlines()[0]
 
 
 def _hanjuku_ops(tmp_path, *, config=None, max_chars="1200", host_mode="main", game="hanjuku-hero"):

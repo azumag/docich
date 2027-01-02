@@ -143,6 +143,7 @@ def test_toire_profile_replaces_the_text_game_rules_and_carries_the_public_url()
     url = game_profile.TOIRE_GO_URL
     for key in ("game_state", "ui_memo", "game_rules", "game_rules_ja"):
         assert url in profile[key], key
+    assert profile["blurb"] == game_profile.TOIRE_GO_BLURB
     assert "ブラウザ" in profile["game_state"]
     assert "テキストベースゲームです" not in profile["game_state"]
     assert "not a text game" in profile["game_rules"]
@@ -196,6 +197,7 @@ def test_config_intro_profile_replaces_soviet_rules_for_retro_games(game, needle
     assert intro.rstrip("。") in profile["game_state"]
     assert intro in profile["game_rules_ja"]
     assert intro in profile["ui_memo"]
+    assert profile["blurb"] == intro
     assert "ソ連ゲームのスコア・盤面・ピース・建国統計はこのゲームの状況ではありません" in profile["game_state"]
     assert "戦闘" not in profile["game_state"]
     assert "Never explain it with the Soviet game's rules" in profile["game_rules"]
@@ -228,6 +230,7 @@ def test_config_intro_profile_omits_unsafe_intro_but_stays_non_soviet(tmp_path, 
         assert profile is not None
         assert "このゲームの基本説明は現在確認できません" in profile["game_state"]
         assert "このゲームの基本説明は現在確認できません" in profile["game_rules_ja"]
+        assert "blurb" not in profile
         assert "ソ連ゲームのスコア・盤面・ピース・建国統計はこのゲームの状況ではありません" in profile["game_state"]
         assert "$含む" not in profile["game_rules_ja"]
         assert "<unsafe>" not in profile["game_rules_ja"]
@@ -261,6 +264,7 @@ def test_config_intro_launcher_emits_the_retro_game_profile():
     assert result.returncode == 0, result.stderr
     profile = json.loads(result.stdout)
     assert profile["game"] == "twenty48"
+    assert profile["blurb"] == game_profile.configured_game_intro("twenty48")
     assert "2048はタイルを合体させて2048を目指す" in profile["game_rules_ja"]
     assert "アルメニア" not in profile["game_rules_ja"]
 
