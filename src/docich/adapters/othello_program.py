@@ -21,6 +21,7 @@ from ..config import GameAgentConfig, GameConfig, GameLifecycleConfig
 from ..game_switch import DeadlineExceededError, ReadinessTimeoutError, RuntimeSpec
 from ..othello_view import (
     OthelloViewError,
+    PROJECTION_STATE_FILENAME,
     SNAPSHOT_MAX_BYTES,
     VIEW_NAME,
     fetch_snapshot,
@@ -75,6 +76,10 @@ class OthelloProgramViewAdapter(ProgramViewAdapter):
             # lease_id is a canonical UUID or None (pre-lease start); only a
             # real lease is handed to the view (it validates the format).
             command += ["--lease-id", self.spec.lease_id]
+        command += [
+            "--projection-state-file",
+            str(self.spec.runtime_dir / PROJECTION_STATE_FILENAME),
+        ]
         return command
 
     def _game_session_env(self) -> dict[str, str]:

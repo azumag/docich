@@ -110,7 +110,7 @@ def test_project_snapshot_rejects_bad_runtime_identity():
         raise AssertionError(args)
 
 
-def test_handler_serves_page_and_api():
+def test_handler_serves_page_and_api(tmp_path):
     """The loopback server answers / and /api/othello with JSON snapshots."""
     from http.server import BaseHTTPRequestHandler, HTTPServer
     from urllib.error import HTTPError
@@ -131,8 +131,9 @@ def test_handler_serves_page_and_api():
     Thread(target=control_server.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{control_server.server_port}/room/snapshot"
 
+    state_file = tmp_path / "othello_projection.json"
     handler = ov.handler_for("g4-a1b2c3d4", 4, "0f0e0d0c-1111-2222-3333-444455556666",
-                             control_url=url)
+                             control_url=url, state_file=state_file)
     server = HTTPServer(("127.0.0.1", 0), handler)
     Thread(target=server.serve_forever, daemon=True).start()
     base = f"http://127.0.0.1:{server.server_port}"
@@ -146,6 +147,11 @@ def test_handler_serves_page_and_api():
         assert data["ok"] is True
         assert data["outcome"] == "viewer_win"
         assert data["runtime_id"] == "g4-a1b2c3d4"
+        written = json.loads(state_file.read_text(encoding="utf-8"))
+        assert written["schema_version"] == 1
+        assert written["projection"]["outcome"] == "viewer_win"
+        assert written["projection"]["runtime_id"] == "g4-a1b2c3d4"
+        assert isinstance(written["written_at"], float)
 
         try:
             urllib.request.urlopen(base + "/nope", timeout=2)
@@ -155,3 +161,21 @@ def test_handler_serves_page_and_api():
     finally:
         server.shutdown()
         control_server.shutdown()
+
+
+def test_adapter_command_passes_the_projection_state_path(tmp_path):
+    from types import SimpleNamespace
+
+    from docich.adapters.othello_program import OthelloProgramViewAdapter
+
+    adapter = object.__new__(OthelloProgramViewAdapter)
+    adapter.dashboard_port = 8807
+    adapter.spec = SimpleNamespace(
+        runtime_id="g4-a1b2c3d4", generation=4,
+        lease_id="0f0e0d0c-1111-2222-3333-444455556666", runtime_dir=tmp_path)
+
+    command = adapter._game_command()
+
+    assert "--projection-state-file" in command
+    index = command.index("--projection-state-file")
+    assert command[index + 1] == str(tmp_path / "othello_projection.json")

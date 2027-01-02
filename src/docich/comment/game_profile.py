@@ -59,6 +59,7 @@ JIJI_NEWS_VIEW = "jiji-news-view"
 LAWSIM_VIEW = "lawsim-view"
 STOCK_PAPER_VIEW = "stock-paper-view"
 FX_PAPER_VIEW = "fx-paper-view"
+OTHELLO_VIEW = "othello-view"
 MYSTERY_PHASE_LABELS = {
     "intro": "事件発生",
     "investigate": "現場調査",
@@ -1031,6 +1032,103 @@ def lawsim_profile_context(state_dir: Path | None) -> tuple[str, str]:
     return game_state, ui_memo
 
 
+def _read_othello_projection(state_dir: Path, active: dict) -> dict | None:
+    """Read the active view-written projection without prompt-time network I/O.
+
+    The view process owns remote polling and writes the spectator-safe payload
+    into its exact runtime directory after every successful poll.  Commentary
+    consumes only that fresh transient receipt.  A stopped view or remote
+    control outage makes the timestamp stale, so the profile falls back instead
+    of describing an old board as live.
+    """
+    try:
+        from ..naming import runtime_directory
+        from ..othello_view import PROJECTION_STATE_FILENAME
+
+        root = Path(state_dir)
+        runtimes = root / "runtimes"
+        runtime_dir = runtime_directory(root, active["runtime_id"])
+        path = runtime_dir / PROJECTION_STATE_FILENAME
+        if (stat.S_ISLNK(os.lstat(runtimes).st_mode)
+                or stat.S_ISLNK(os.lstat(runtime_dir).st_mode)
+                or stat.S_ISLNK(os.lstat(path).st_mode)):
+            return None
+        state = _read_json_bounded(path, 32 * 1024)
+        if not isinstance(state, dict) or state.get("schema_version") != 1:
+            return None
+        written_at = state.get("written_at")
+        if type(written_at) not in (int, float) or isinstance(written_at, bool):
+            return None
+        age = time.time() - float(written_at)
+        if not math.isfinite(age) or not 0 <= age <= 5.0:
+            return None
+        projection = state.get("projection")
+        if not isinstance(projection, dict):
+            return None
+        if (projection.get("runtime_id") != active.get("runtime_id")
+                or projection.get("generation") != active.get("generation")
+                or projection.get("lease_id") != active.get("lease_id")):
+            return None
+        return projection
+    except Exception:
+        return None
+
+
+def othello_profile_context(state_dir: Path | None) -> tuple[str, str]:
+    """Bounded live othello facts for game-state and chitchat UI memo."""
+    blurb = VIEW_PROFILE_BLURBS[OTHELLO_VIEW]
+    fallback = non_soviet_game_state(OTHELLO_VIEW, blurb)
+    active = _active_runtime_identity(OTHELLO_VIEW, state_dir)
+    if active is None or state_dir is None:
+        return fallback, ""
+    data = _read_othello_projection(Path(state_dir), active)
+    if data is None:
+        return fallback, ""
+
+    try:
+        from ..othello_view import OUTCOME_LABELS, PHASE_LABELS
+
+        phase = data.get("phase")
+        phase_label = PHASE_LABELS.get(phase)
+        if phase_label is None:
+            return fallback, ""
+        facts = [f"状態は{phase_label}。"]
+        scores = data.get("scores")
+        black = scores.get("black") if isinstance(scores, dict) else None
+        white = scores.get("white") if isinstance(scores, dict) else None
+        if (type(black) is int and type(white) is int
+                and 0 <= black <= 64 and 0 <= white <= 64):
+            facts.append(f"石数は黒{black}−白{white}。")
+        moves = data.get("movesPlayed")
+        if type(moves) is int and 0 <= moves <= 64:
+            facts.append(f"手数は{moves}。")
+        turn = data.get("turn")
+        if phase == "PLAYING" and turn in {"black", "white"}:
+            facts.append("手番は視聴者（黒）。" if turn == "black" else "手番はAI（白）。")
+        outcome = data.get("outcome")
+        outcome_label = OUTCOME_LABELS.get(outcome)
+        if outcome_label:
+            facts.append(f"勝敗は{outcome_label}。")
+            result = data.get("result")
+            result_black = result.get("black") if isinstance(result, dict) else None
+            result_white = result.get("white") if isinstance(result, dict) else None
+            if (type(result_black) is int and type(result_white) is int
+                    and 0 <= result_black <= 64 and 0 <= result_white <= 64):
+                facts.append(f"最終石数は黒{result_black}−白{result_white}。")
+    except Exception:
+        return fallback, ""
+
+    intro = blurb if blurb.endswith(("。", ".", "!", "?", "！", "？")) else blurb + "。"
+    caution = "画面に無い着手・読み筋・未来の結果は創作しないこと。"
+    game_state = _facts_with_required_suffix(
+        f"現在のメイン画面: {OTHELLO_VIEW} — {intro}", facts, caution, 600)
+    ui_memo = _facts_with_required_suffix(
+        "【現在のオセロ】", facts, caution, 300)
+    if not game_state or not ui_memo:
+        return fallback, ""
+    return game_state, ui_memo
+
+
 def new_corner_profile_context(game: str, state_dir: Path | None) -> tuple[str, str]:
     """Bounded airing topic and current-frame facts for generated study corners.
 
@@ -1932,6 +2030,8 @@ def build(game: str, *, config: Path | None = None, state_dir: Path | None = Non
             dynamic_state, dynamic_ui_memo = lawsim_profile_context(state_dir)
         elif game in _MARKET_PAPER_MARKETS:
             dynamic_state, dynamic_ui_memo = market_paper_profile_context(game, state_dir)
+        elif game == OTHELLO_VIEW:
+            dynamic_state, dynamic_ui_memo = othello_profile_context(state_dir)
         else:
             dynamic_state, dynamic_ui_memo = new_corner_profile_context(game, state_dir)
         if dynamic_ui_memo:

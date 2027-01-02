@@ -16,12 +16,15 @@ from __future__ import annotations
 import argparse
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
+from pathlib import Path
 import re
+import time
 import uuid
 
 DEFAULT_PORT = 8807
 VIEW_NAME = "othello-view"
 SNAPSHOT_MAX_BYTES = 16 * 1024
+PROJECTION_STATE_FILENAME = "othello_projection.json"
 #: Poll cadence: a live othello match needs faster refresh than the ranking
 #: pages, but slower than the tsuitate status poll since moves are turn-based.
 POLL_MILLISECONDS = 1000
@@ -221,7 +224,29 @@ def project_snapshot(snapshot: dict, runtime_id: str, generation: int, lease_id:
     return payload
 
 
-def handler_for(runtime_id: str, generation: int, lease_id: str, *, control_url: str):
+def write_projection_state(path: Path | None, projection: dict, *, clock=time.time) -> None:
+    """Publish the exact loopback projection as fresh transient runtime state.
+
+    The browser view owns the room-Worker polling loop.  Writing that already
+    spectator-safe projection here lets slower consumers, especially comment
+    generation, observe the current board without opening another remote
+    control request or adding prompt-time network latency.  The timestamp is
+    part of the contract: consumers treat an old file as a stopped/stale view,
+    not as a live match.
+    """
+    if path is None:
+        return
+    from .game_switch import atomic_write_json
+
+    atomic_write_json(Path(path), {
+        "schema_version": 1,
+        "written_at": float(clock()),
+        "projection": projection,
+    })
+
+
+def handler_for(runtime_id: str, generation: int, lease_id: str, *, control_url: str,
+                state_file: Path | None = None):
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_args):
             pass  # never log request paths or viewer identities
@@ -263,6 +288,14 @@ def handler_for(runtime_id: str, generation: int, lease_id: str, *, control_url:
                                            ensure_ascii=False).encode("utf-8"),
                            "application/json; charset=utf-8")
                 return
+            if state_file is not None:
+                try:
+                    write_projection_state(state_file, data)
+                except Exception:
+                    # Comment context is additive.  A transient state-write
+                    # failure must not break the already verified broadcast
+                    # projection whose polling loop owns this handler.
+                    pass
             self.reply(200, json.dumps(data, ensure_ascii=False, allow_nan=False).encode("utf-8"),
                        "application/json; charset=utf-8")
 
@@ -272,12 +305,14 @@ def handler_for(runtime_id: str, generation: int, lease_id: str, *, control_url:
     return Handler
 
 
-def serve(*, port: int, runtime_id: str, generation: int, lease_id: str, control_url: str) -> None:
+def serve(*, port: int, runtime_id: str, generation: int, lease_id: str, control_url: str,
+          state_file: Path | None = None) -> None:
     if type(port) is not int or not 1024 <= port <= 65535:
         raise OthelloViewError("invalid port")
     # No --host switch: the listener can never bind publicly by configuration.
     with HTTPServer(("127.0.0.1", port),
-                    handler_for(runtime_id, generation, lease_id, control_url=control_url)) as server:
+                    handler_for(runtime_id, generation, lease_id, control_url=control_url,
+                                state_file=state_file)) as server:
         server.serve_forever(poll_interval=0.2)
 
 
@@ -295,6 +330,7 @@ def main(argv=None) -> int:
     parser.add_argument("--lease-id", default=None)
     parser.add_argument("--control-url", default=None,
                         help="ルームsnapshot取得URL。機密扱い: argv 未指定時は環境変数")
+    parser.add_argument("--projection-state-file", default=None)
     args = parser.parse_args(argv)
     if args.generation is not None and (type(args.generation) is not int or args.generation < 1):
         parser.error("invalid generation")
@@ -303,7 +339,8 @@ def main(argv=None) -> int:
         control_url = validate_control_url(control_url)
         serve(port=args.port, runtime_id=args.runtime_id,
               generation=args.generation or 1, lease_id=args.lease_id,
-              control_url=control_url)
+              control_url=control_url,
+              state_file=Path(args.projection_state_file) if args.projection_state_file else None)
     except (OSError, OthelloViewError):
         # Fixed, non-sensitive line only: argv may carry the endpoint.
         print(json.dumps({"ok": False, "reason": "view-unavailable"}))
