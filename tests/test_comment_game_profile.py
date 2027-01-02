@@ -115,6 +115,19 @@ def test_doushi_chitchat_template_receives_the_measured_ranking_memo(tmp_path):
     assert "赤いカード" in rendered and "30枚" in rendered
 
 
+def test_doushi_profile_strips_prompt_metacharacters(tmp_path):
+    _write_doushi_state(tmp_path)
+    ranking_path = tmp_path / "runtimes" / "g4-a1b2c3d4" / "doushi_ranking.json"
+    ranking = json.loads(ranking_path.read_text(encoding="utf-8"))
+    ranking["payload"]["by_count"][0]["username"] = "アリス$`\\<>\x7f"
+    ranking_path.write_text(json.dumps(ranking), encoding="utf-8")
+
+    profile = game_profile.build("doushi-view", state_dir=tmp_path)
+
+    assert "アリス" in profile["game_state"]
+    assert not any(ch in profile["game_state"] + profile["ui_memo"] for ch in "$`\\<>\x7f")
+
+
 def test_doushi_profile_falls_back_when_runtime_payload_is_missing(tmp_path):
     profile = game_profile.build("doushi-view", state_dir=tmp_path)
     assert profile is not None
@@ -367,6 +380,72 @@ def test_every_public_non_soviet_viewer_game_has_a_fail_closed_profile():
         if game not in ("sorengame", "soren91") and game_profile.build(game) is None
     ]
     assert missing == []
+
+
+def test_mystery_profile_uses_the_public_case_payload(tmp_path):
+    (tmp_path / "mystery_view.json").write_text(json.dumps({
+        "phase": "interrogate",
+        "case": {"victim": "評論家・ペン太", "place": "山中のペンション",
+                 "suspects": [{"name": "ゴン太", "role": "運転手"}]},
+    }), encoding="utf-8")
+
+    profile = game_profile.build("mystery-view", state_dir=tmp_path)
+
+    assert profile is not None
+    assert "評論家・ペン太" in profile["game_state"]
+    assert "ゴン太（運転手）" in profile["game_state"]
+    assert "容疑者尋問" in profile["game_state"]
+    assert len(profile["game_state"]) <= 600
+
+
+def test_yosou_profile_uses_the_public_leaderboard(tmp_path):
+    from docich import prediction_leaderboard as lb
+
+    ledger = lb.new_ledger()
+    lb.record(ledger, {"id": "p1", "title": "t", "status": "RESOLVED",
+                       "winning_outcome_id": "o1", "ended_at": "2026-11-01T00:00:00Z",
+                       "outcomes": [{"id": "o1", "title": "a", "users": 1, "channel_points": 100,
+                                     "top_predictors": [{"user_id": "u1", "user_login": "alice",
+                                                         "user_name": "Alice429",
+                                                         "channel_points_used": 10,
+                                                         "channel_points_won": 200}]},
+                                    {"id": "o2", "title": "b", "users": 0, "channel_points": 0,
+                                     "top_predictors": None}]},
+              corner="hanjuku")
+    lb.save(tmp_path / lb.FILE, ledger)
+
+    profile = game_profile.build("yosou-view", state_dir=tmp_path)
+
+    assert profile is not None
+    assert "確定した予想は1件" in profile["game_state"]
+    assert "Alice429" in profile["game_state"]
+
+
+def test_watch_streak_profile_uses_the_public_ledger(tmp_path):
+    from docich import watch_streak_leaderboard as lb
+
+    lb.save(tmp_path / lb.FILE, lb.new_ledger())
+
+    profile = game_profile.build("watch-streak-view", state_dir=tmp_path)
+
+    assert profile is not None
+    assert "記録済みの視聴者は1名" in profile["game_state"]
+    assert "nimdavirus" in profile["game_state"]
+    assert "50連続視聴" in profile["game_state"]
+
+
+def test_dynamic_view_profile_strips_prompt_metacharacters(tmp_path):
+    (tmp_path / "mystery_view.json").write_text(json.dumps({
+        "phase": "interrogate",
+        "case": {"victim": "被害者$`\\<>\x7f", "place": "山\n中",
+                 "suspects": [{"name": "ゴン太$`\\<>\x7f", "role": "運転手"}]},
+    }), encoding="utf-8")
+
+    state = game_profile.build("mystery-view", state_dir=tmp_path)["game_state"]
+
+    assert "被害者" in state and "ゴン太（運転手）" in state
+    assert not any(ch in state for ch in "$`\\<>\x7f")
+    assert "山\n中" not in state
 
 
 @pytest.mark.parametrize("game", ["sorengame", "soren91", "", "unknown"])
@@ -730,6 +809,22 @@ def test_launcher_prints_the_profile_from_any_cwd_and_ignores_a_shadowing_packag
     assert result.returncode == 0, result.stderr
     profile = json.loads(result.stdout)
     assert profile["game"] == "hanjuku-hero" and profile["ops_lines"]
+
+
+def test_launcher_reads_dynamic_view_state_from_the_explicit_state_dir(tmp_path):
+    (tmp_path / "mystery_view.json").write_text(json.dumps({
+        "phase": "deduction",
+        "case": {"victim": "評論家・ペン太", "place": "山中のペンション",
+                 "suspects": [{"name": "ゴン太", "role": "運転手"}]},
+    }), encoding="utf-8")
+
+    result = _run("mystery-view", cwd=ROOT, env_extra={"DOCICH_STATE_DIR": str(tmp_path)})
+
+    assert result.returncode == 0, result.stderr
+    profile = json.loads(result.stdout)
+    assert profile["game"] == "mystery-view"
+    assert "評論家・ペン太" in profile["game_state"]
+    assert "推理タイム" in profile["game_state"]
 
 
 def test_launcher_prints_nothing_for_an_unsupported_game(tmp_path):

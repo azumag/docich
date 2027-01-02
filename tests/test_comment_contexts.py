@@ -490,7 +490,9 @@ def test_mystery_corner_falls_back_when_the_payload_is_missing(tmp_path):
         'phase': 'ready', 'game': 'sorengame', 'active': {'game': 'mystery-view'}}))
     text = SorenGameContextProvider(root, _provider_env(root)).build(host_mode='main').game_state_context
     assert isinstance(text, str) and text
-    assert 'AI探偵ミステリー' not in text
+    assert 'AI探偵ミステリー' in text
+    assert '容疑者:' not in text
+    assert 'いまの段階:' not in text
 
 
 def test_provider_non_soviet_game_state_comes_from_the_profile_module(tmp_path):

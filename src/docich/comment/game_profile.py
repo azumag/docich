@@ -50,6 +50,18 @@ TRPG_VIEW = trpg_corner_profile.TRPG_VIEW
 TRPG_BLURB = "参加型TRPG・推理コーナー。視聴者投票で短い推理劇を進める"
 DOUSHI_VIEW = "doushi-view"
 DOUSHI_BLURB = "同志カード大賞のコーナー（同志カードの成績ランキング）"
+MYSTERY_VIEW = "mystery-view"
+YOSOU_VIEW = "yosou-view"
+WATCH_STREAK_VIEW = "watch-streak-view"
+MYSTERY_PHASE_LABELS = {
+    "intro": "事件発生",
+    "investigate": "現場調査",
+    "interrogate": "容疑者尋問",
+    "deduction": "推理タイム",
+    "prediction": "犯人予想",
+    "reveal": "答えの開示",
+    "done": "おしまい",
+}
 DOUSHI_RULES_EN = (
     "There is no separate rules memo for this ranking corner. Use only the measured "
     "ranking facts in the game-state context; never invent card rules or rankings."
@@ -434,7 +446,7 @@ def doushi_profile_context(state_dir: Path | None) -> tuple[str, str]:
         return rows[0] if isinstance(rows, list) and rows and isinstance(rows[0], dict) else {}
 
     def bounded(value, limit: int) -> str:
-        return value.strip()[:limit] if isinstance(value, str) else ""
+        return _bounded_public_text(value, limit)
 
     ranking_lines = []
     top_count = first_row("by_count")
@@ -476,6 +488,130 @@ def _read_json_bounded(path: Path, limit: int):
         return json.loads(Path(path).read_text(encoding="utf-8"))
     except Exception:
         return None
+
+
+_PROFILE_BAD_CHARS = set("$`\\<>\x7f")
+
+
+def _bounded_public_text(value: object, limit: int) -> str:
+    """Bound public payload text before it enters either prompt implementation.
+
+    Ranking names come from Twitch and case/suspect text comes from generated
+    JSON.  The shell profile applies these strings through prompt slots that
+    must not acquire shell/template metacharacters or control characters merely
+    because a public payload contained them.  Whitespace is flattened because
+    several consumers assemble the facts as one sentence.
+    """
+    if not isinstance(value, str):
+        return ""
+    flattened = " ".join(value.split())
+    cleaned = "".join(
+        ch for ch in flattened
+        if ch >= " " and ch not in _PROFILE_BAD_CHARS
+    )
+    return cleaned[:limit]
+
+
+def mystery_game_state(state_dir: Path | None) -> str:
+    """Bounded summary of the airing mystery case for comment replies.
+
+    The corner asks the audience to vote on a case; a generic game blurb lets
+    replies talk past the screen. Only the published view payload is read,
+    every field is bounded, and a missing or malformed payload falls back to
+    the static non-Soviet note instead of guessing.
+    """
+    fallback = non_soviet_game_state(MYSTERY_VIEW, VIEW_PROFILE_BLURBS[MYSTERY_VIEW])
+    if state_dir is None:
+        return fallback
+    payload = _read_json_bounded(Path(state_dir) / "mystery_view.json", 64 * 1024)
+    case = payload.get("case") if isinstance(payload, dict) else None
+    if not isinstance(case, dict):
+        return fallback
+
+    phase = _bounded_public_text(payload.get("phase"), 24)
+    victim = _bounded_public_text(case.get("victim"), 40)
+    place = _bounded_public_text(case.get("place"), 40)
+    rows = case.get("suspects") if isinstance(case.get("suspects"), list) else []
+    names = []
+    for row in rows[:5]:
+        if not isinstance(row, dict):
+            continue
+        name = _bounded_public_text(row.get("name"), 24)
+        role = _bounded_public_text(row.get("role"), 16)
+        if name:
+            names.append(f"{name}（{role}）" if role else name)
+    if not (victim or place or names):
+        return fallback
+    parts = ["- いまはAI探偵ミステリーのコーナー中です。"]
+    if victim or place:
+        parts.append(f"事件: {victim or '被害者不明'}が{place or '場所未明'}で巻き込まれた事件。")
+    if names:
+        parts.append("容疑者: " + "、".join(names) + "。")
+    label = MYSTERY_PHASE_LABELS.get(phase)
+    if label:
+        parts.append(f"いまの段階: {label}。")
+    parts.append("視聴者はアンケートで尋問先や犯人を投票します。画面に無い設定や真相は創作しないこと。")
+    return "".join(parts)[:600]
+
+
+def yosou_game_state(state_dir: Path | None) -> str:
+    """Bounded summary of the airing prediction ranking for comment replies."""
+    fallback = non_soviet_game_state(YOSOU_VIEW, VIEW_PROFILE_BLURBS[YOSOU_VIEW])
+    if state_dir is None:
+        return fallback
+    try:
+        from .. import prediction_leaderboard as leaderboard
+
+        ledger_path = Path(state_dir) / leaderboard.FILE
+        # The shared loader intentionally treats a missing ledger as an empty
+        # one for board views. Comment replies must distinguish "not
+        # initialized" from a real initialized ledger with zero settled rounds.
+        if ledger_path.is_symlink() or not ledger_path.is_file():
+            return fallback
+        ledger = leaderboard.load(ledger_path)
+        boards = leaderboard.boards(ledger)
+        counts = leaderboard.stats(ledger)
+    except Exception:
+        return fallback
+    rows = boards.get("hit_rate") if isinstance(boards, dict) else None
+    rows = rows if isinstance(rows, list) else []
+    # Keep each fact on its own line: downstream context sanitization is
+    # line-oriented, so a display name must not share the count's line.
+    parts = ["- いまは予想王のコーナー中です。チャンネルポイント予想の結果を発表しています。"]
+    parts.append(f"確定した予想は{counts.get('rounds') or 0}件。")
+    if rows:
+        top = rows[0] if isinstance(rows[0], dict) else {}
+        name = _bounded_public_text(top.get("user_name") or top.get("user_login"), 24)
+        if name:
+            rounds = top.get("rounds") if type(top.get("rounds")) is int else 0
+            hits = top.get("hits") if type(top.get("hits")) is int else 0
+            parts.append(f"的中率トップは同志{name}（{rounds}回中{hits}回）。")
+    parts.append("画面に無い数字や順位は創作しないこと。")
+    return "\n".join(parts)[:600]
+
+
+def watch_streak_game_state(state_dir: Path | None) -> str:
+    """Bounded summary of the airing watch-streak ranking for replies."""
+    fallback = non_soviet_game_state(WATCH_STREAK_VIEW, VIEW_PROFILE_BLURBS[WATCH_STREAK_VIEW])
+    if state_dir is None:
+        return fallback
+    try:
+        from .. import watch_streak_leaderboard as leaderboard
+
+        ledger = leaderboard.load(Path(state_dir) / leaderboard.FILE)
+        rows = leaderboard.ranking(ledger, limit=3)
+        counts = leaderboard.stats(ledger)
+    except Exception:
+        return fallback
+    parts = ["- いまは連続視聴ランキングのコーナー中です。Twitchの視聴記録を集計しています。"]
+    parts.append(f"記録済みの視聴者は{counts.get('viewers') or 0}名。")
+    for row in rows:
+        name = _bounded_public_text(row.get("user_name"), 24)
+        streak = row.get("streak") if type(row.get("streak")) is int else 0
+        if name:
+            parts.append(f"{row.get('rank')}位は同志{name}（{streak}連続視聴）。")
+    parts.append("画面に無い数字や順位は創作しないこと。")
+    return "\n".join(parts)[:600]
 
 
 def _non_negative_int(value) -> int | None:
@@ -1120,9 +1256,9 @@ def build(game: str, *, config: Path | None = None, state_dir: Path | None = Non
     """Return the replacement profile for ``game``; ``None`` when docich has none.
 
     ``state_dir`` is the docich state directory (holding ``game_switch.json``
-    and ``trading/status.json``). PAPER, Doushi and the speedrun profiles read
-    it; the original Hanjuku profile also reads it fail-closed for measured
-    runtime facts.
+    and ``trading/status.json``). PAPER, Doushi, the public ranking/mystery
+    views and the speedrun profile read it; the original Hanjuku profile also
+    reads it fail-closed for measured runtime facts.
     """
     if game == PAPER:
         profile = paper_corner_profile.build(state_dir, now=now)
@@ -1205,6 +1341,18 @@ def build(game: str, *, config: Path | None = None, state_dir: Path | None = Non
         }
     if game in ("sorengame", "soren91"):
         return None
+    dynamic_view_state = {
+        MYSTERY_VIEW: mystery_game_state,
+        YOSOU_VIEW: yosou_game_state,
+        WATCH_STREAK_VIEW: watch_streak_game_state,
+    }.get(game)
+    if dynamic_view_state is not None:
+        profile = generic_non_soviet_profile(game, VIEW_PROFILE_BLURBS[game], corner=True)
+        # The shell and native consumers share this launcher projection.  Use
+        # the measured public payload when present, with the dynamic helper's
+        # own fail-closed static fallback when it is absent or malformed.
+        profile["game_state"] = dynamic_view_state(state_dir)
+        return profile
     view_blurb = VIEW_PROFILE_BLURBS.get(game)
     if view_blurb is not None:
         return generic_non_soviet_profile(game, view_blurb, corner=True)
