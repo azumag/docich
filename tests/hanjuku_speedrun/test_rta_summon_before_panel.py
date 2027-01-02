@@ -144,3 +144,20 @@ def test_a_castle_won_by_the_monster_is_taken(monkeypatch):
     assert (mem['battle']['start_enemy_hp'], mem['battle']['enemy_hp']) == (49, 0)
     battle_flow.battle_end(mem, 'map', panel_changed=True)
     assert 'タプロベイン' in mem['captured']
+
+
+def test_the_castles_next_defender_follows_the_one_the_monster_beat(monkeypatch):
+    mem, _ = meet(monkeypatch)
+    mem['battle'].update(side='attack', castle='タプロベイン')
+    for panel in [('ジェラート', 0, 'ブリオッシュ', 20)] * 2 + [('アテナ', 66, 'ブリオッシュ', 20)] * 2:
+        battle_flow.battle_step(Screen([], None, '', kind='battle', battle=Battle(*panel)), mem)
+    assert (mem['battle']['enemy'], mem['battle']['castle']) == ('アテナ', 'タプロベイン')
+    assert 'タプロベイン' not in mem['captured']
+
+
+@pytest.mark.parametrize('second,found', [((0, 0), None), ((30, 20), (30, 30))])
+def test_a_half_drawn_or_misread_zero_is_not_the_end(monkeypatch, second, found):
+    mem, _ = meet(monkeypatch)
+    adopt(mem, ('ジェラート', 0, 'ブリオッシュ', 20), ('ジェラート', second[0], 'ブリオッシュ', second[1]))
+    battle = mem['battle']
+    assert (battle['enemy'] and (battle['start_enemy_hp'], battle['enemy_hp'])) == found

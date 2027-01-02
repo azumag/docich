@@ -2183,11 +2183,10 @@ def _adopted_enemy_panel(mem, cur, b):
     maximum = general_max_hp(b.enemy)
     if (maximum is None or b.enemy_hp > maximum or b.ally != cur.get('ally') or b.enemy == b.ally
             or b.enemy in reference.BOSS_GENERALS
+            or b.enemy_hp <= 0 and b.ally_hp <= 0                       # a panel still being drawn
             or b.enemy == chart.BOSSES.get(mem.get('chapter') or 0)):   # a boss has his own entry evidence
         return None
     if not isinstance(seen, list) or seen[0] != b.enemy:
-        if b.enemy_hp <= 0 and b.ally_hp <= 0:
-            return None      # both at 0 is a panel still being drawn
         cur['enemy_panel_seen'] = [b.enemy, b.enemy_hp]
         return False
     observe_chapter_general(mem, b.enemy)
@@ -2197,7 +2196,7 @@ def _adopted_enemy_panel(mem, cur, b):
     for key in ('okunote_attempt', 'okunote_flow', 'okunote_summon_preempt', 'summon_general_reading'):
         cur.pop(key, None)       # bound to the unnamed fight, which ended with the monster
     # Beaten before his panel was ever read: what he began with is his own full HP at most.
-    cur['enemy'], cur['start_enemy_hp'], cur['enemy_hp'] = b.enemy, seen[1] or maximum, b.enemy_hp
+    cur['enemy'], cur['start_enemy_hp'], cur['enemy_hp'] = b.enemy, seen[1] or b.enemy_hp or maximum, b.enemy_hp
     # What the opening decides by the enemy's name was skipped while it was unread.
     if b.ally_hp > 0:
         _bind_substitute_defender(mem, cur, b)
