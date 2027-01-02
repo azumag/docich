@@ -15,7 +15,7 @@ import sqlite3
 import tempfile
 import time
 from statistics import fmean, pstdev
-from typing import Mapping, Sequence
+from typing import Mapping, MutableMapping, Sequence
 
 from .exit_ranges import pnl_bps_between_role
 from .market_data import MarketFrame
@@ -523,20 +523,31 @@ def _evaluate_rule(
     *,
     pnl_bps: Decimal | None = None,
     hold_minutes: Decimal | None = None,
+    feature_cache: MutableMapping[tuple[str, int, Decimal | None, Decimal | None], Decimal | None] | None = None,
 ) -> tuple[bool, list[dict[str, object]]]:
     results: list[bool] = []
-    contexts: list[dict[str, object]] = []
+    evaluated: list[tuple[Condition, Decimal]] = []
     for cond in rule.conditions:
-        value = _feature(
-            frame, cond.feature, cond.lookback, pnl_bps=pnl_bps, hold_minutes=hold_minutes
-        )
-        if value is None:
-            results.append(False)
-            continue
-        hit = _condition_met(value, cond)
+        cache_key = (cond.feature, int(cond.lookback or 1), pnl_bps, hold_minutes)
+        if feature_cache is not None and cache_key in feature_cache:
+            value = feature_cache[cache_key]
+        else:
+            value = _feature(
+                frame, cond.feature, cond.lookback, pnl_bps=pnl_bps, hold_minutes=hold_minutes
+            )
+            if feature_cache is not None:
+                feature_cache[cache_key] = value
+        hit = False if value is None else _condition_met(value, cond)
         results.append(hit)
-        contexts.append(_condition_context(cond, value))
+        if value is not None:
+            evaluated.append((cond, value))
+        # Unmatched rules expose no opportunity or reason context.  For an
+        # all-of rule the first false condition is therefore decisive, and the
+        # remaining rolling indicators need not be recomputed for every bar.
+        if rule.combine == "all" and not hit:
+            return False, []
     matched = all(results) if rule.combine == "all" else any(results)
+    contexts = [_condition_context(cond, value) for cond, value in evaluated] if matched else []
     return matched, contexts
 
 
@@ -576,8 +587,9 @@ def scan_experiment_entries(frames: Mapping[str, MarketFrame], spec: StrategyExp
     contexts: dict[str, dict[str, object]] = {}
     for symbol in sorted(frames):
         frame = frames[symbol]
+        feature_cache: dict[tuple[str, int, Decimal | None, Decimal | None], Decimal | None] = {}
         for rule in spec.entry_rules:
-            matched, conditions = _evaluate_rule(frame, rule)
+            matched, conditions = _evaluate_rule(frame, rule, feature_cache=feature_cache)
             if not matched:
                 continue
             oid = f"lab:{spec.experiment_id}:{rule.rule_id}:{symbol}:{int(frame.as_of)}"
@@ -629,9 +641,11 @@ def scan_experiment_exits(
         )
         pnl_bps = (exit_price / average - D("1")) * D("10000")
         hold_minutes = D(str(max(0.0, float(now) - float(entry[2])) / 60.0))
+        feature_cache: dict[tuple[str, int, Decimal | None, Decimal | None], Decimal | None] = {}
         for rule in spec.exit_rules:
             matched, conditions = _evaluate_rule(
-                frame, rule, pnl_bps=pnl_bps, hold_minutes=hold_minutes
+                frame, rule, pnl_bps=pnl_bps, hold_minutes=hold_minutes,
+                feature_cache=feature_cache,
             )
             if not matched:
                 continue

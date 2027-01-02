@@ -17,7 +17,7 @@ import random
 import time
 from typing import Callable, Iterable, Mapping, MutableMapping, Sequence
 
-from .liquidity import MAX_ENTRY_SPREAD_BPS, MIN_ACTIVE_BAR_FRACTION, active_bar_fraction
+from .liquidity import ACTIVITY_BARS, MAX_ENTRY_SPREAD_BPS, MIN_ACTIVE_BAR_FRACTION
 from .market_data import MarketFrame, MarketFrameError
 from .models import MarketInfo
 from .ohlcv_store import BAR_MS, OhlcvStore, day_start_ms
@@ -599,6 +599,24 @@ def simulate_symbol(
     pending: dict[str, object] | None = None
     timed_out = False
 
+    # Contiguity and activity are deterministic properties of the normalized
+    # bar sequence.  Compute them once in O(n) instead of rescanning the same
+    # 24/25-bar window for every IS, OOS, v3-comparison and spread-stress pass.
+    contiguous_lengths: list[int] = []
+    active_counts: list[int] = []
+    contiguous_length = 0
+    active_count = 0
+    for index, item in enumerate(bars):
+        if index and item.ts_ms - bars[index - 1].ts_ms == BAR_MS:
+            contiguous_length += 1
+        else:
+            contiguous_length = 1
+        contiguous_lengths.append(contiguous_length)
+        active_count += 1 if item.volume > 0 else 0
+        if index >= ACTIVITY_BARS:
+            active_count -= 1 if bars[index - ACTIVITY_BARS].volume > 0 else 0
+        active_counts.append(active_count)
+
     def finish_position(
         *,
         bar: NormalizedBar,
@@ -645,10 +663,27 @@ def simulate_symbol(
             continue
         if index + 1 < HISTORY_LIMIT:
             continue
-        try:
-            frame = replay_frame(str(symbol), bars, index)
-        except MarketFrameError:
+        # ``replay_frame`` rejects a 25-bar window containing a UTC-day hole.
+        # The precomputed run length is the same predicate, and knowing it up
+        # front lets cache-hit passes avoid constructing thousands of frames
+        # whose only use was an entry scan that is already memoized.
+        if contiguous_lengths[index] < HISTORY_LIMIT:
             continue
+        frame: MarketFrame | None = None
+
+        def current_frame() -> MarketFrame:
+            nonlocal frame
+            if frame is None:
+                start = index - HISTORY_LIMIT + 1
+                replay_window = bars[start:index + 1]
+                frame = MarketFrame(
+                    symbol=str(symbol),
+                    timeframe_seconds=BAR_SECONDS,
+                    timestamps=tuple(item.ts_ms / 1000.0 for item in replay_window),
+                    closes=tuple(item.close for item in replay_window),
+                    volumes=tuple(item.volume for item in replay_window),
+                )
+            return frame
 
         # Exits are evaluated before new entry logic, matching the worker's
         # close-first safety posture.  No same-bar exit is possible for a buy
@@ -659,7 +694,7 @@ def simulate_symbol(
             books = {str(symbol): book}
             cost_basis = {str(symbol): (D("1"), position["entry_price"], position["entry_at"])}
             exits = scan_experiment_exits(
-                {str(symbol): frame}, cost_basis, spec, now=bar_close_at, books=books, markets=markets
+                {str(symbol): current_frame()}, cost_basis, spec, now=bar_close_at, books=books, markets=markets
             )
             if exits.opportunities:
                 chosen = exits.opportunities[0]
@@ -694,12 +729,16 @@ def simulate_symbol(
         if position is None and pending is None:
             if spread > MAX_ENTRY_SPREAD_BPS:
                 continue
-            if active_bar_fraction(frame) < MIN_ACTIVE_BAR_FRACTION:
+            # At this point the replay window always has exactly HISTORY_LIMIT
+            # bars; active_bar_fraction() inspects the newest ACTIVITY_BARS of
+            # those volumes.  Normalized volumes are already finite Decimals,
+            # so this rolling count is the same value without another window scan.
+            if D(active_counts[index]) / D(ACTIVITY_BARS) < MIN_ACTIVE_BAR_FRACTION:
                 continue
             if entry_scan_cache is not None and index in entry_scan_cache:
                 entry_rule_id = entry_scan_cache[index]
             else:
-                entries = scan_experiment_entries({str(symbol): frame}, spec, now=bar_close_at)
+                entries = scan_experiment_entries({str(symbol): current_frame()}, spec, now=bar_close_at)
                 entry_rule_id = (
                     entries.opportunities[0].strategy_id.split(":")[-1]
                     if entries.opportunities else None
