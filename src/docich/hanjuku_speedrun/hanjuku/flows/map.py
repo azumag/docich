@@ -3037,7 +3037,7 @@ def _enter_boss_from_camp(screen, mem, general):
     _flow(mem)['recall'] = {
         'stage': RecallStage.MENU, 'target': list(cursor), 'last_seen': list(cursor),
         'steps': 0, 'general': general, 'fort_actor': general, 'camp_kind': 'dome',
-        'task_recall': True, 'tent_seen': True, 'boss_move': True,
+        'task_recall': True, 'tent_seen': True, 'boss_move': True, 'boss_door': True,
         'goal': chart.boss_castle(mem.get('chapter') or 0)}
     _record(mem, 'boss_door_camp_open', general=general,
             observed_metric={'cursor': list(cursor)},

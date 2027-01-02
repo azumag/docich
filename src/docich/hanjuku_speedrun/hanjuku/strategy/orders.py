@@ -5582,17 +5582,23 @@ def _bind_sortie(mem, step, castle, general=None, preferred=None):
             (mem.get('boss_stale_wait') or {}).pop(step, None)
 
 
-def _transit_sorties(mem, castle, names):
+def _transit_sorties(mem, castle, names, *, overdue=None):
     """In-flight sorties whose general is listed inside ``castle`` right now.
 
     The game stops a marching general inside any of our own castles on the
     route and announces nothing (owner 2026-10-14: only an enemy entry or an
     enemy attack prints a message), so the general list of that castle is the
     only measurement. A general still recorded as marching to another castle
-    while his name is on this list has arrived here instead.
+    while his name is on this list has arrived here instead. ``overdue`` names
+    the one general whose given-up boss march counts too: he was just looked
+    up. Only his latest march does, and only while its order is still open: a
+    settled order (king down, road blocked) keeps its overdue record for a while.
     """
     listed = set(names or ())
     out = []
+    orders = _plan_region(mem).get('orders') or {}
+    latest = max((s['tick'] for s in _sorties(mem).values() if overdue is not None
+                  and s.get('general') == overdue and type(s.get('tick')) is int), default=None)
     # No sortie-age bound (owner 2026-11-02): a roster is only read when this
     # castle is visited, so a sortie older than SORTIE_BUSY_TICKS whose
     # general stopped inside was never continued — g1097 held 26 stale
@@ -5600,7 +5606,12 @@ def _transit_sorties(mem, castle, names):
     # テラビル/バスカビル/オトラント while their targets still needed them.
     for step, sortie in _sorties(mem).items():
         source = sortie.get('source')
-        if (sortie.get('status') not in ('en_route', 'launched_unconfirmed')
+        given_up = (sortie.get('status') == 'overdue' and latest is not None
+                    and sortie.get('general') == overdue and sortie.get('tick') == latest
+                    and chart.is_boss_castle(sortie.get('target'))
+                    and orders.get(step) not in ('done', 'failed')
+                    and sortie.get('fell') is not True)
+        if (sortie.get('status') not in ('en_route', 'launched_unconfirmed') and not given_up
                 or sortie.get('general') not in listed
                 # A house dispatch is resolved by its own return flow. A move,
                 # by contrast, still has a specific staffing destination: if the
@@ -5617,7 +5628,7 @@ def _transit_sorties(mem, castle, names):
     return out
 
 
-def _continue_transit_sorties(mem, castle, names):
+def _continue_transit_sorties(mem, castle, names, *, overdue=None):
     """Re-issue each order from the castle its general actually stopped in.
 
     Owner (2026-10-14): with the army scattered over several castles there was
@@ -5628,7 +5639,7 @@ def _continue_transit_sorties(mem, castle, names):
     """
     changed = []
     listed = sorted(set(names or ()))
-    for step in _transit_sorties(mem, castle, names):
+    for step in _transit_sorties(mem, castle, names, overdue=overdue):
         sortie = _sorties(mem).get(step)
         planned = sortie.get('target')
         _garrison_move(mem, sortie['general'], source=sortie.get('source'), target=castle)
