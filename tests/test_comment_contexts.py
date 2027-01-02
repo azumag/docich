@@ -187,6 +187,47 @@ def test_other_active_game_does_not_inherit_soren_live_board(tmp_path):
     assert '確認できる事実の範囲で自然に答えてください' in result.game_state_context
 
 
+def test_non_soviet_profile_screen_gets_compact_soviet_reference_without_live_board(tmp_path):
+    root = _input_root(tmp_path)
+    (root / 'canonical.json').write_text(json.dumps({
+        'phase': 'ready', 'game': 'sorengame', 'active': {'game': 'twenty48'}}))
+    text = SorenGameContextProvider(root, _provider_env(root)).build(host_mode='main').game_state_context
+
+    assert '現在のメイン画面: twenty48' in text
+    assert '参考統計（現在の画面ではないソ連ゲーム。コメントがソ連ゲームの話題のときだけ使う）:' in text
+    assert '終了スコア: 件数=15, 全体平均=80, 全体最高=150, 直近終了スコア=150' in text
+    assert 'ロシア建国 total=2, 直近=9/10, Game#12, score=400, turns=90' in text
+    assert 'ソ連建国 total=1, 直近=9/11, Game#13, score=500, turns=100' in text
+    assert '建国履歴（各直近1件まで）' in text
+    assert '現在画面の説明には使わない' in text
+    for forbidden in ('ライブ状態補助', 'ライブ盤面補助', 'snapshot_score', 'next=type', 'nextNext'):
+        assert forbidden not in text
+
+
+def test_soviet_screen_does_not_duplicate_compact_reference(tmp_path):
+    root = _input_root(tmp_path)
+    text = SorenGameContextProvider(root, _provider_env(root)).build(host_mode='main').game_state_context
+
+    assert 'ライブ状態補助' in text
+    assert '全体スコア統計' in text
+    assert '参考統計（現在の画面ではないソ連ゲーム' not in text
+
+
+def test_reference_failure_does_not_break_a_non_soviet_profile_context(tmp_path, monkeypatch):
+    from docich.comment import soviet_reference
+    root = _input_root(tmp_path)
+    (root / 'canonical.json').write_text(json.dumps({
+        'phase': 'ready', 'game': 'sorengame', 'active': {'game': 'twenty48'}}))
+
+    def broken(*args, **kwargs):
+        raise RuntimeError('broken history')
+
+    monkeypatch.setattr(soviet_reference, 'build_reference', broken)
+    text = SorenGameContextProvider(root, _provider_env(root)).build(host_mode='main').game_state_context
+    assert '現在のメイン画面: twenty48' in text
+    assert '参考統計（現在の画面ではないソ連ゲーム' not in text
+
+
 def test_flyhome_screen_gets_its_own_state_note_without_soren_board(tmp_path):
     import time as _time
     root = _input_root(tmp_path)
@@ -448,7 +489,8 @@ def test_provider_non_soviet_game_state_comes_from_the_profile_module(tmp_path):
     (root / 'canonical.json').write_text(json.dumps({
         'phase': 'ready', 'game': 'sorengame', 'active': {'game': 'hanjuku-hero'}}))
     state = SorenGameContextProvider(root, _provider_env(root)).build(host_mode='main').game_state_context
-    assert state == game_profile.build('hanjuku-hero')['game_state']
+    profile_state = game_profile.build('hanjuku-hero')['game_state']
+    assert state.startswith(profile_state + '\n\n参考統計（現在の画面ではないソ連ゲーム')
 
 
 def test_provider_hanjuku_state_uses_the_same_fresh_runtime_measurement(tmp_path):
