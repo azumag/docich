@@ -85,6 +85,60 @@ class PaperTradingWorkerDiagnosticsTests(unittest.TestCase):
     def test_hard_ceiling_keeps_worker_liveness_section(self):
         self.assertIn("paper_trading_worker", self.module._HARD_KEEP)
 
+    def test_market_paper_hard_ceiling_skeleton_keeps_only_survival_fields(self):
+        full = {
+            "prod_root": "/home/SECRET/market",
+            "unit_dir": "/home/SECRET/systemd",
+            "unit_dir_entries": ["SECRET_UNIT"],
+            "stocks": {
+                "unit_active": True,
+                "unit_enabled": True,
+                "health_present": True,
+                "health_readable": True,
+                "worker_stale": False,
+                "feed_unavailable": False,
+                "health_age_sec": 8,
+                "positions_count": 3,
+                "market_as_of_raw": 12345,
+                "rejected_quotes": ["SECRET_SYMBOL"],
+            },
+            "fx": {
+                "unit_active": False,
+                "unit_enabled": None,
+                "health_present": True,
+                "health_readable": False,
+                "worker_stale": True,
+                "feed_unavailable": True,
+                "health_age_sec": 400,
+            },
+        }
+        stub = self.module._section_omission_stub("market_paper", full)
+        self.assertEqual(stub["status"], "output_omitted")
+        self.assertEqual(stub["stocks"]["unit_active"], True)
+        self.assertEqual(stub["stocks"]["health_age_sec"], 8)
+        self.assertEqual(stub["fx"]["unit_enabled"], None)
+        self.assertEqual(stub["fx"]["worker_stale"], True)
+        encoded = json.dumps(stub, sort_keys=True)
+        self.assertNotIn("SECRET", encoded)
+        self.assertNotIn("prod_root", encoded)
+        self.assertNotIn("unit_dir_entries", encoded)
+        self.assertNotIn("positions_count", encoded)
+        self.assertLess(len(encoded.encode("utf-8")), 700)
+
+    def test_market_paper_hard_ceiling_skeleton_fails_closed_on_malformed_rows(self):
+        stub = self.module._section_omission_stub("market_paper", {
+            "stocks": {
+                "unit_active": 1,
+                "worker_stale": "no",
+                "health_age_sec": "fresh",
+            },
+            "fx": "broken",
+        })
+        self.assertEqual(stub["stocks"]["unit_active"], None)
+        self.assertEqual(stub["stocks"]["worker_stale"], None)
+        self.assertEqual(stub["stocks"]["health_age_sec"], -1)
+        self.assertNotIn("fx", stub)
+
     def test_tmux_count_includes_exact_duplicate_windows_only(self):
         def runner(cmd, **kwargs):
             if cmd[3] == "list-windows":
