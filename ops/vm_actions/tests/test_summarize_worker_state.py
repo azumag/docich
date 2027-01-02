@@ -196,6 +196,7 @@ class WorkerStateSummaryTests(unittest.TestCase):
         data = {
             "market_paper": {
                 "stocks": {
+                    "enabled": True,
                     "unit_active": True,
                     "unit_enabled": True,
                     "health_present": True,
@@ -206,6 +207,7 @@ class WorkerStateSummaryTests(unittest.TestCase):
                     "secret": "SECRET_DYNAMIC",
                 },
                 "fx": {
+                    "enabled": False,
                     "unit_active": False,
                     "unit_enabled": None,
                     "worker_stale": True,
@@ -215,6 +217,7 @@ class WorkerStateSummaryTests(unittest.TestCase):
             }
         }
         summary = self.mod.summarize_worker_state(data)
+        self.assertIn("market_paper_stocks_config_enabled=1", summary)
         self.assertIn("market_paper_stocks_unit_active=1", summary)
         self.assertIn("market_paper_stocks_unit_enabled=1", summary)
         self.assertIn("market_paper_stocks_health_present=1", summary)
@@ -222,6 +225,7 @@ class WorkerStateSummaryTests(unittest.TestCase):
         self.assertIn("market_paper_stocks_worker_stale=0", summary)
         self.assertIn("market_paper_stocks_health_age_sec=8", summary)
         self.assertIn("market_paper_stocks_feed_unavailable=0", summary)
+        self.assertIn("market_paper_fx_config_enabled=0", summary)
         self.assertIn("market_paper_fx_unit_active=0", summary)
         self.assertIn("market_paper_fx_unit_enabled=-1", summary)
         self.assertIn("market_paper_fx_health_present=-1", summary)
@@ -242,6 +246,7 @@ class WorkerStateSummaryTests(unittest.TestCase):
             }
         }
         summary = self.mod.summarize_worker_state(data)
+        self.assertIn("market_paper_stocks_config_enabled=-1", summary)
         self.assertIn("market_paper_stocks_unit_active=-1", summary)
         self.assertIn("market_paper_stocks_unit_enabled=-1", summary)
         self.assertIn("market_paper_stocks_health_present=-1", summary)

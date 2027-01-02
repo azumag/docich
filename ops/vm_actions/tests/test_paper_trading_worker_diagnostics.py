@@ -91,6 +91,7 @@ class PaperTradingWorkerDiagnosticsTests(unittest.TestCase):
             "unit_dir": "/home/SECRET/systemd",
             "unit_dir_entries": ["SECRET_UNIT"],
             "stocks": {
+                "enabled": True,
                 "unit_active": True,
                 "unit_enabled": True,
                 "health_present": True,
@@ -114,6 +115,7 @@ class PaperTradingWorkerDiagnosticsTests(unittest.TestCase):
         }
         stub = self.module._section_omission_stub("market_paper", full)
         self.assertEqual(stub["status"], "output_omitted")
+        self.assertEqual(stub["stocks"]["enabled"], True)
         self.assertEqual(stub["stocks"]["unit_active"], True)
         self.assertEqual(stub["stocks"]["health_age_sec"], 8)
         self.assertEqual(stub["fx"]["unit_enabled"], None)
@@ -128,12 +130,14 @@ class PaperTradingWorkerDiagnosticsTests(unittest.TestCase):
     def test_market_paper_hard_ceiling_skeleton_fails_closed_on_malformed_rows(self):
         stub = self.module._section_omission_stub("market_paper", {
             "stocks": {
+                "enabled": 1,
                 "unit_active": 1,
                 "worker_stale": "no",
                 "health_age_sec": "fresh",
             },
             "fx": "broken",
         })
+        self.assertEqual(stub["stocks"]["enabled"], None)
         self.assertEqual(stub["stocks"]["unit_active"], None)
         self.assertEqual(stub["stocks"]["worker_stale"], None)
         self.assertEqual(stub["stocks"]["health_age_sec"], -1)

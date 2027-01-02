@@ -250,6 +250,7 @@ def summarize_worker_state(data):
         market_record = market_paper.get(market)
         market_record = market_record if isinstance(market_record, dict) else {}
         parts.extend([
+            f"market_paper_{market}_config_enabled={_tristate(market_record, 'enabled')}",
             f"market_paper_{market}_unit_active={_tristate(market_record, 'unit_active')}",
             f"market_paper_{market}_unit_enabled={_tristate(market_record, 'unit_enabled')}",
             f"market_paper_{market}_health_present={_tristate(market_record, 'health_present')}",
