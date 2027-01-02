@@ -55,6 +55,7 @@ YOSOU_VIEW = "yosou-view"
 WATCH_STREAK_VIEW = "watch-streak-view"
 WEATHER_VIEW = "weather-view"
 JIJI_NEWS_VIEW = "jiji-news-view"
+LAWSIM_VIEW = "lawsim-view"
 MYSTERY_PHASE_LABELS = {
     "intro": "事件発生",
     "investigate": "現場調査",
@@ -772,6 +773,72 @@ def jiji_news_profile_context(state_dir: Path | None) -> tuple[str, str]:
         f"現在のメイン画面: {JIJI_NEWS_VIEW} — {intro}", facts, state_suffix, 600)
     ui_memo = _facts_with_required_suffix(
         "【現在の時事ニュース】", facts, caution, 300)
+    if not game_state or not ui_memo:
+        return fallback, ""
+    return game_state, ui_memo
+
+
+def lawsim_profile_context(state_dir: Path | None) -> tuple[str, str]:
+    """Bounded current-frame facts for the airing law simulator.
+
+    The session payload is transient under the exact active runtime directory.
+    Only the frame currently selectable by the view is surfaced; future votes
+    and the final outcome stay out of the prompt until they are actually on
+    screen, so the comment AI cannot spoil the fixed scenario.
+    """
+    blurb = VIEW_PROFILE_BLURBS[LAWSIM_VIEW]
+    fallback = non_soviet_game_state(LAWSIM_VIEW, blurb)
+    active = _active_runtime_identity(LAWSIM_VIEW, state_dir)
+    if active is None:
+        return fallback, ""
+    try:
+        from ..lawsim_view import PROGRESS_FILENAME, load_payload, load_progress
+        from ..naming import runtime_directory
+
+        root = Path(state_dir)
+        runtimes = root / "runtimes"
+        runtime_dir = runtime_directory(root, active["runtime_id"])
+        if (stat.S_ISLNK(os.lstat(runtimes).st_mode)
+                or stat.S_ISLNK(os.lstat(runtime_dir).st_mode)):
+            return fallback, ""
+        payload_path = runtime_dir / "lawsim_session.json"
+        payload = load_payload(payload_path)
+        frames = payload.get("frames") if isinstance(payload.get("frames"), list) else []
+        if not frames:
+            return fallback, ""
+        progress = load_progress(payload_path.with_name(PROGRESS_FILENAME))
+        if (not isinstance(progress, dict)
+                or type(progress.get("frame_index")) is not int
+                or not 0 <= progress["frame_index"] < len(frames)):
+            return fallback, ""
+        index = progress["frame_index"]
+        frame = frames[index]
+    except Exception:
+        return fallback, ""
+
+    title = _bounded_public_text(payload.get("title"), 96)
+    republic = _bounded_public_text(payload.get("republic"), 80)
+    heading = _bounded_public_text(frame.get("heading"), 96)
+    text = _bounded_public_text(frame.get("text"), 180)
+    telop = _bounded_public_text(frame.get("telop"), 160)
+    if not (title and heading):
+        return fallback, ""
+
+    scene = f"{index + 1}/{len(frames)}枚目の場面: {heading}。"
+    detail = telop or text
+    facts = [f"会議: 「{title}」（{republic}）。" if republic else f"会議: 「{title}」。", scene]
+    if detail:
+        facts.append(f"内容: {detail}。")
+    caution = "未来の審議・最終結果・メモに無い法律効果は創作しないこと。"
+    state_suffix = (
+        "ソ連ゲームのスコア・盤面・ピース・建国統計はこのコーナーの状況ではありません。"
+        + caution
+    )
+    intro = blurb if blurb.endswith(("。", ".", "!", "?", "！", "？")) else blurb + "。"
+    game_state = _facts_with_required_suffix(
+        f"現在のメイン画面: {LAWSIM_VIEW} — {intro}", facts, state_suffix, 600)
+    ui_memo = _facts_with_required_suffix(
+        "【現在の法律シミュレーター】", facts, caution, 300)
     if not game_state or not ui_memo:
         return fallback, ""
     return game_state, ui_memo
@@ -1638,6 +1705,8 @@ def build(game: str, *, config: Path | None = None, state_dir: Path | None = Non
             dynamic_state, dynamic_ui_memo = weather_profile_context(state_dir)
         elif game == JIJI_NEWS_VIEW:
             dynamic_state, dynamic_ui_memo = jiji_news_profile_context(state_dir)
+        elif game == LAWSIM_VIEW:
+            dynamic_state, dynamic_ui_memo = lawsim_profile_context(state_dir)
         else:
             dynamic_state, dynamic_ui_memo = new_corner_profile_context(game, state_dir)
         if dynamic_ui_memo:

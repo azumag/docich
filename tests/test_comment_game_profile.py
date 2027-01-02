@@ -1213,3 +1213,59 @@ def test_jiji_news_profile_falls_back_when_the_owner_runtime_mismatches(tmp_path
 
     assert profile["ui_memo"].startswith("【現在のメイン画面（jiji-news-view）】")
     assert "半導体供給の変化" not in profile["game_state"]
+
+
+def _write_lawsim_runtime(state_dir, *, active_game="lawsim-view", runtime_id="g2-a1b2c3d4",
+                          frame_index=1):
+    active = {"game": active_game, "runtime_id": runtime_id,
+              "generation": 2, "lease_id": "01234567-89ab-4cde-8123-456789abcdef"}
+    (state_dir / "game_switch.json").write_text(json.dumps({
+        "phase": "ready", "active": active}, ensure_ascii=False), encoding="utf-8")
+    runtime_dir = state_dir / "runtimes" / runtime_id
+    runtime_dir.mkdir(parents=True)
+    from docich.communist_law_simulator import CORNER_ID
+    from docich.lawsim_sessions import session_for_index
+
+    data = session_for_index(1)
+    payload = {"corner": CORNER_ID, "session_index": 1, "session": data["session"]}
+    (runtime_dir / "lawsim_session.json").write_text(
+        json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    (runtime_dir / "lawsim_progress.json").write_text(json.dumps({
+        "frame_index": frame_index,
+        "speaking": True,
+        "updated_at": 1_798_000_000.0,
+    }), encoding="utf-8")
+    return active
+
+
+def test_lawsim_profile_uses_the_current_frame_without_spoiling_future(tmp_path):
+    _write_lawsim_runtime(tmp_path, frame_index=1)
+
+    profile = game_profile.build("lawsim-view", state_dir=tmp_path)
+
+    assert "会議: 「臨時会議 — 調達強化路線」" in profile["game_state"]
+    assert "2/7枚目の場面: 第1回会議: 穀物調達の強化" in profile["game_state"]
+    assert "国家調達価格を引き下げ" in profile["game_state"]
+    assert "ソ連ゲームのスコア・盤面・ピース・建国統計はこのコーナーの状況ではありません" in profile["game_state"]
+    assert profile["ui_memo"].startswith("【現在の法律シミュレーター】会議:")
+    assert "未来の審議・最終結果" in profile["ui_memo"]
+    assert "第2回会議" not in profile["game_state"]
+
+
+def test_lawsim_profile_falls_back_when_the_active_game_mismatches(tmp_path):
+    _write_lawsim_runtime(tmp_path, active_game="weather-view")
+
+    profile = game_profile.build("lawsim-view", state_dir=tmp_path)
+
+    assert profile["ui_memo"].startswith("【現在のメイン画面（lawsim-view）】")
+    assert "穀物調達の強化" not in profile["game_state"]
+
+
+def test_lawsim_profile_falls_back_when_frame_sync_is_missing(tmp_path):
+    _write_lawsim_runtime(tmp_path)
+    (tmp_path / "runtimes" / "g2-a1b2c3d4" / "lawsim_progress.json").unlink()
+
+    profile = game_profile.build("lawsim-view", state_dir=tmp_path)
+
+    assert profile["ui_memo"].startswith("【現在のメイン画面（lawsim-view）】")
+    assert "穀物調達の強化" not in profile["game_state"]
