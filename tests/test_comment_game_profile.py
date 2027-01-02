@@ -137,6 +137,51 @@ def test_doushi_launcher_emits_the_same_profile_as_the_live_worker(tmp_path):
     assert "アリス" in profile["ui_memo"] and "42枚" in profile["ui_memo"]
 
 
+def test_toire_profile_replaces_the_text_game_rules_and_carries_the_public_url():
+    profile = game_profile.build("toire-go")
+    assert profile is not None and profile["game"] == "toire-go"
+    url = game_profile.TOIRE_GO_URL
+    for key in ("game_state", "ui_memo", "game_rules", "game_rules_ja"):
+        assert url in profile[key], key
+    assert "ブラウザ" in profile["game_state"]
+    assert "テキストベースゲームです" not in profile["game_state"]
+    assert "not a text game" in profile["game_rules"]
+    assert "Arrow keys or WASD move" in profile["game_rules"]
+    assert "Space jumps" in profile["game_rules"]
+    assert "Shift accelerates" in profile["game_rules"]
+    assert "矢印キーかWASDで移動" in profile["game_rules_ja"]
+    assert "視聴者チャット操作ではない" in profile["game_rules_ja"]
+    assert "必ず1回だけ添える" in profile["game_rules_ja"]
+    assert "ソ連ゲームのスコア・盤面・ピース・建国統計はこのゲームの状況ではありません" in profile["game_state"]
+    assert "戦闘" not in profile["game_state"]
+    assert any("決定的BOT" in line and "LLMがリアルタイム" in line for line in profile["ops_lines"])
+    for key in ("game_state", "ui_memo", "game_rules", "game_rules_ja"):
+        assert len(profile[key]) <= 1500
+        assert not any(ch in profile[key] for ch in "$`\\<>\x7f")
+    assert all(line.startswith("\t") for line in profile["game_rules_ja"].split("\n"))
+
+
+def test_toire_ops_blurb_is_available_in_native_and_legacy_comment_contexts():
+    from docich.comment.sorengame_context import GAME_BLURBS
+
+    # The legacy shell keeps a copy of the ops-context table inside its embedded
+    # Python.  The profile supplies the game rules, but the operations memo reads
+    # this shorter blurb independently, so both copies must know the browser game.
+    assert GAME_BLURBS[game_profile.TOIRE_GO] == game_profile.TOIRE_GO_BLURB
+    shell = (ROOT / "scripts" / "comment" / "comment.sh").read_text(encoding="utf-8")
+    assert '"toire-go": "トイレへGO(ブラウザゲーム' in shell
+    assert game_profile.TOIRE_GO_URL in shell
+
+
+def test_toire_launcher_emits_the_browser_game_profile():
+    result = _run("toire-go", cwd=ROOT)
+    assert result.returncode == 0, result.stderr
+    profile = json.loads(result.stdout)
+    assert profile["game"] == "toire-go"
+    assert game_profile.TOIRE_GO_URL in profile["game_rules_ja"]
+    assert "ブラウザ" in profile["ui_memo"]
+
+
 @pytest.mark.parametrize("game", ["sorengame", "robots", "nethack", "soren91", "external-video-view", "", "unknown"])
 def test_games_without_a_profile_get_none(game):
     assert game_profile.build(game) is None

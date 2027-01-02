@@ -1690,6 +1690,7 @@ GAME_BLURBS = {
     "awkaster": "awkaster。AWKで書かれたレイキャスターFPS。ダンジョンを探索してモンスターを撃ち、エレベーターを目指す",
     "astra": "Astra 3D。ターミナルで動くASCIIの3D都市探索。自動シティツアーで街並みや車、天候を映す",
     "nethack": "NetHack(CLIローグライク)",
+    "toire-go": "トイレへGO(ブラウザゲーム、公開ページ: https://toire-7684c.web.app/1and2/main.html)",
     "hanjuku-hero": "半熟英雄(SFCエミュレータ)",
     "external-video-view": "特別コーナー(配信者のPCで遊んでいるゲームの映像をOBSから受けて映している。内容はコメントUIメモの特別コーナー節を見る)",
 }
