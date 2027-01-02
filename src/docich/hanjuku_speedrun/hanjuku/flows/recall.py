@@ -42,6 +42,7 @@ MENU_OPEN_WAIT = 3             # bare map observations after A on the tent befor
 MENU_REOPEN_LIMIT = 3          # presses again per recall
 DOME_SCREEN_WAIT = 6           # other-screen observations after A on a dome before B
 CASTLE_PANEL_WAIT = 10         # castle-menu observations to read who stands in it
+CASTLE_PANEL_ROWS = 4          # residents one castle panel shows
 DOME_TEXT_OWNED_STAGES = ('menu', 'fort_menu', 'fort_list', 'fort_status')
 BOSS_RETRY_TICKS = 120         # first wait before a camp is sent at the moving boss again
 BOSS_JUMP_LIMIT = 2            # Y jumps to the boss per redirect
@@ -1045,10 +1046,10 @@ def _boss_march_in_castle(screen, mem, state):
     and 12:46:39 opened the castle menu, waited four seconds for a 砦 menu and
     closed it; both idled there until the list was read for another order at
     12:53:52. The panel one row below names the castle and who stands in it.
-    ``None`` leaves the screen to the camp code.
+    ``None`` leaves the screen to the camp code. Only the march look-up is
+    handled here: the monthly workflow reads the castle through its own job.
     """
-    if (not state.get('boss_move') or not state.get('task_recall') or not state.get('general')
-            or screen.kind not in ('castle_menu', 'castle_info')):
+    if not state.get('boss_door') or not state.get('general') or screen.kind != 'castle_menu':
         return None
     from docich.hanjuku_speedrun.hanjuku.flows import map_registration
     castle = map_registration._label(screen, mem.get('chapter'))
@@ -1070,17 +1071,23 @@ def _boss_march_in_castle(screen, mem, state):
     names = _general_names(_names_at(screen, 144, 95, 159))
     count = re.search(r'しょうぐん(\d+)めい', screen.text or '')
     whole = bool(count) and len(names) == int(count[1]) and not any(UNKNOWN in g for g in names)
+    fits = bool(count) and int(count[1]) <= CASTLE_PANEL_ROWS
+    if fits and not whole:                            # a row was misread: look again
+        reads = state['castle_reads'] = int(state.get('castle_reads') or 0) + 1
+        if reads <= CASTLE_PANEL_WAIT:
+            return []
     _pop_owner_recall_state(mem, state)
     cell = chart.castles(mem.get('chapter') or 0).get(castle)
     if cell:
         mem['cursor'], mem['uncertain'] = list(cell), False
     _observe_status_garrison(screen, mem, name=castle)
-    # A full panel without his name is the castle beside his tent. The panel
-    # shows four rows, so a longer list cannot rule him out: SELECT stood on him.
+    # A panel that shows everyone but him is the castle beside his tent. A list
+    # longer than the panel cannot rule him out: SELECT stood on him.
     here = [g for g in names if UNKNOWN not in g]
-    if not whole and general not in here:
+    if not fits and general not in here:
         here.append(general)
-    resumed = _continue_transit_sorties(mem, castle, here) if castle in _owned(mem) else []
+    resumed = (_continue_transit_sorties(mem, castle, here, overdue=general)
+               if castle in _owned(mem) else [])
     _record(mem, 'boss_march_in_castle', general=general, castle=castle,
             observed_metric={'residents': here[:8], 'whole': whole, 'resumed': len(resumed)},
             reason='ボスへ向かう途中で止まった将軍の位置で城メニューが開いたため、'
@@ -1096,7 +1103,7 @@ def _release_boss_door_try(mem, state):
     turn came only at 12:50:10, after two other look-ups.
     """
     tries = mem.get('boss_door_tries')
-    if (state.get('boss_move') and state.get('battle_resets') and isinstance(tries, dict)
+    if (state.get('boss_door') and state.get('battle_resets') and isinstance(tries, dict)
             and tries.pop(state.get('general'), None) is not None):
         _record(mem, 'boss_door_try_released', general=state.get('general'),
                 reason='ボスへ出し直す操作の途中で戦闘が割り込み、野営を見失ったため、間隔を置かずに同じ将軍を探し直す')

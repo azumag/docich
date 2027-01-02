@@ -76,6 +76,42 @@ def test_a_long_list_does_not_hide_the_general_the_cursor_stood_on():
     assert mem['plan']['source_override'] == {'c': 'アルマムーン'}
 
 
+def test_a_march_already_given_up_leaves_from_there_too():
+    mem = memory(a=march('アルテミス', status='overdue'), b=march('エピィ', status='overdue'))
+    mem['plan']['orders'] = {'a': 'pending', 'b': 'pending'}    # re-issued from the old source
+    looked_up(mem, 'アルテミス')
+    see(mem, MENU)
+    see(mem, PANEL)
+    assert mem['world']['sorties']['a']['status'] == 'arrived'
+    assert mem['plan']['source_override'] == {'a': 'アルマムーン'}    # only the one looked up
+
+
+def test_a_misread_row_in_a_short_list_is_read_again_and_never_guessed(monkeypatch):
+    from docich.hanjuku_speedrun.hanjuku.flows import house
+    monkeypatch.setattr(house, '_general_names', lambda names: names[:1])
+    mem = memory(2, ('スペランザ',), c=march('ゼウス'))
+    looked_up(mem, 'ゼウス')
+    see(mem, MENU)
+    sent = [pressed(see(mem, SMALL)) for _ in range(20) if recall_flow.recall_state(mem)]
+    assert sent[0] == [] and sent[-1] == ['b', 'b'] and len(sent) < 20
+    assert not mem['plan'].get('source_override')
+
+
+def test_the_monthly_boss_move_keeps_its_own_castle_reading(monkeypatch):
+    from docich.hanjuku_speedrun.hanjuku.flows import post_month_status
+    mem = memory(a=march('アルテミス'))
+    looked_up(mem, 'アルテミス')
+    state = recall_flow.recall_state(mem)
+    state.pop('boss_door')                              # the month's task has no such mark
+    state.pop('camp_kind')
+    state.pop('tent_seen')
+    opened = []
+    monkeypatch.setattr(post_month_status, 'recall_opened_castle',
+                        lambda _mem, recall: opened.append(recall['general']) or True)
+    assert see(mem, MENU) == []
+    assert opened == ['アルテミス']
+
+
 def test_a_castle_whose_whole_list_lacks_him_is_only_the_one_beside_his_camp():
     mem = memory(2, ('スペランザ',), c=march('ゼウス'))
     looked_up(mem, 'ゼウス')
@@ -98,7 +134,7 @@ def test_a_look_up_cut_by_a_battle_does_not_wait_its_turn_again(resets, released
     """g2059 2027-01-02 12:43:45: ブカティーニ's picker was lost to another's boss battle."""
     mem = memory(a=march('ブカティーニ'))
     assert map_flow.boss_door_candidate(mem) == ('a', 'ブカティーニ')
-    recall_flow._release_boss_door_try(mem, {'boss_move': True, 'general': 'ブカティーニ',
+    recall_flow._release_boss_door_try(mem, {'boss_door': True, 'general': 'ブカティーニ',
                                              'battle_resets': resets})
     again = map_flow.boss_door_candidate(mem)
     assert again == (('a', 'ブカティーニ') if released else None)
