@@ -242,6 +242,16 @@ def test_flyhome_screen_gets_its_own_state_note_without_soren_board(tmp_path):
     assert 'snapshot_score=' not in text
 
 
+def test_external_video_ops_line_uses_the_fail_closed_profile_blurb(tmp_path):
+    root = _input_root(tmp_path)
+    (root / 'canonical.json').write_text(json.dumps({
+        'phase': 'ready', 'game': 'sorengame', 'active': {'game': 'external-video-view'}}))
+    text = SorenGameContextProvider(root, _provider_env(root)).build(host_mode='main').comment_ops_context
+
+    assert '特別コーナー。配信者のPCで遊んでいるゲームの映像をOBSから受けて映している' in text.splitlines()[0]
+    assert '画面から分からない仕掛けや数値は創作しない' in text.splitlines()[0]
+
+
 def test_flyhome_note_omits_elapsed_when_corner_is_not_active(tmp_path):
     root = _input_root(tmp_path)
     (root / 'canonical.json').write_text(json.dumps({

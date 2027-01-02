@@ -298,8 +298,11 @@ def test_view_profile_keys_stay_aligned_with_the_public_viewer_names():
     from docich.stream_category import VIEWER_GAME_NAMES
 
     for game, blurb in game_profile.VIEW_PROFILE_BLURBS.items():
-        assert game == "kenbun" or game in VIEWER_GAME_NAMES
-        if game != "kenbun":
+        # external-video-view is a variable special corner: its public viewer
+        # name is only the current example, not a fixed fact the static profile
+        # may repeat after the owner changes the corner.
+        assert game in ("kenbun", "external-video-view") or game in VIEWER_GAME_NAMES
+        if game not in ("kenbun", "external-video-view"):
             assert VIEWER_GAME_NAMES[game] in blurb
 
 
@@ -312,7 +315,29 @@ def test_information_engineering_launcher_accepts_the_canonical_underscore_game_
     assert "アルメニア" not in profile["game_rules_ja"]
 
 
-@pytest.mark.parametrize("game", ["sorengame", "soren91", "external-video-view", "", "unknown"])
+def test_external_video_profile_points_to_the_dynamic_special_corner_memo():
+    profile = game_profile.build("external-video-view")
+    assert profile is not None and profile["game"] == "external-video-view"
+    assert "特別コーナー" in profile["game_state"]
+    assert "コメントUIメモの特別コーナー節を見る" in profile["blurb"]
+    assert "画面から分からない仕掛けや数値は創作しない" in profile["blurb"]
+    assert "このコーナーの状況ではありません" in profile["game_state"]
+    assert "【Current Corner Rules" in profile["game_rules"]
+    assert "Fly Me To The Home" not in profile["game_state"]
+    for key in ("game_state", "ui_memo", "game_rules", "game_rules_ja"):
+        assert len(profile[key]) <= 1500
+        assert not any(ch in profile[key] for ch in "$`\\<>\x7f")
+
+
+def test_external_video_launcher_emits_the_fail_closed_profile():
+    result = _run("external-video-view", cwd=ROOT)
+    assert result.returncode == 0, result.stderr
+    profile = json.loads(result.stdout)
+    assert profile["game"] == "external-video-view"
+    assert "ソ連ゲームの国・併合・得点のルールで説明しないこと" in profile["game_rules_ja"]
+
+
+@pytest.mark.parametrize("game", ["sorengame", "soren91", "", "unknown"])
 def test_games_without_a_profile_get_none(game):
     assert game_profile.build(game) is None
 
