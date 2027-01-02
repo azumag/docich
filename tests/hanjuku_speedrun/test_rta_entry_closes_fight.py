@@ -83,3 +83,19 @@ def test_the_generals_own_entry_does_not_end_the_running_fight():
     mem = _mem(ally='カシュー', enemy='ベーグル', side='attack', castle='ハシオクラム', ally_hp=40, enemy_hp=91)
     assert _say(mem, ENTRY, 'attack_started')
     assert mem['battle']['ally'] == 'カシュー'
+
+
+@pytest.mark.parametrize('fight', [
+    {'event_duel': True},
+    {'ally_hp_unread': True, 'ally_hp_positive_seen': False}])     # a 0 nobody has measured
+def test_a_duel_or_an_unmeasured_zero_is_not_closed_by_a_defence(fight):
+    mem = _mem(**fight)
+    assert _say(mem, 'ベンゴディじょうがてきにせめこまれました!!', 'defense_started')
+    assert mem['battle']['ally'] == 'アルテミス'
+
+
+def test_an_unknown_name_closes_nothing_and_neither_does_the_switched_off_chart(monkeypatch):
+    mem = _mem(ally_hp=20)
+    assert _say(mem, 'カシュしょうぐんがハシオクラムじょうにのりこんだ!!', 'attack_started') and mem['battle']
+    monkeypatch.setenv('DOCICH_HANJUKU_RTA_CHART', '0')
+    assert _say(mem, ENTRY, 'attack_started') and mem['battle']

@@ -5704,7 +5704,7 @@ def _close_replaced_boss_battle(mem, general):
     return True
 
 
-def _close_replaced_battle(mem, kind, general=None, *, attacked=None):
+def _close_replaced_battle(mem, screen, general=None, *, attacked=None):
     """A new fight is announced, so the fight on record is over.
 
     One or two frames separate the fights, no panel in between names both
@@ -5722,10 +5722,11 @@ def _close_replaced_battle(mem, kind, general=None, *, attacked=None):
         return False
     other = general is not None and general_max_hp('しゅじんこう' if general == NAME else general) is not None \
         and general not in (cur['ally'], cur.get('enemy'))
-    if not (other or battle_finished(cur)) or attacked is not None and (
+    finished = battle_finished(cur) and not _ally_zero_unverified(cur)
+    if not (other or finished) or attacked is not None and (
             cur.get('side') == 'defense' and cur.get('castle') == attacked and cur.get('ally_hp') == 0):
         return False
-    battle_end(mem, kind, panel_changed=True)
+    battle_end(mem, screen.kind, panel_changed=True)
     reset_battle_controls(mem)
     return True
 
@@ -5737,7 +5738,7 @@ def message_step(screen: Screen, mem):
         general = encounter[1]
         if general != NAME and general_max_hp(general) is None:
             return []
-        _close_replaced_battle(mem, screen.kind, general)
+        _close_replaced_battle(mem, screen, general)
         _record(mem, 'field_encounter_observed', general=general, castle=None,
                 observed_metric={'message': text, 'location': 'field'},
                 reason='実測の敵との遭遇告知を確認したため会話を進める')
@@ -5829,7 +5830,7 @@ def message_step(screen: Screen, mem):
     m = ATTACK.search(text)
     if m:
         general, castle = m.groups()
-        _close_replaced_battle(mem, screen.kind, general)
+        _close_replaced_battle(mem, screen, general)
         observe_chapter_castle(mem, castle)
         castle = _castle_label(mem, castle)
         launched = (_world(mem).get('launched') or {}).get(castle) or {}
@@ -5874,7 +5875,7 @@ def message_step(screen: Screen, mem):
         castle = m.group(1)
         observe_chapter_castle(mem, castle)
         castle = _castle_label(mem, castle)
-        _close_replaced_battle(mem, screen.kind, attacked=castle)
+        _close_replaced_battle(mem, screen, attacked=castle)
         if (_plan_region(mem).get('attack') or {}).get('castle') != castle or (_plan_region(mem).get('attack') or {}).get('side') != 'defense':
             _record(mem, 'defense_observed', castle=castle, reason='せめこまれました表示')
             # Keep the threat on the books: the corridor keeps two residents
