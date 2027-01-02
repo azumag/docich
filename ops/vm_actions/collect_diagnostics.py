@@ -14426,6 +14426,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2598-speedrun-silent-melee",
             "hanjuku-chart-v2599-speedrun-worn-start",
             "hanjuku-chart-v2600-speedrun-entry-closes-fight",
+            "hanjuku-chart-v2601-speedrun-summon-win",
             "hanjuku-chart-v2476-speedrun-align-keeps-visual-proof",
             "hanjuku-chart-v2477-speedrun-critical-tier-unify",
             "hanjuku-chart-v2478-speedrun-egg-empty-visibility",

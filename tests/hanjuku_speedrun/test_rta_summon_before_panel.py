@@ -95,7 +95,7 @@ def test_the_name_is_recorded_once_and_the_start_hp_is_the_first_reading(monkeyp
     assert [r['decision'] for r in mem['_records']].count('battle_summon_enemy_named') == 1
 
 
-@pytest.mark.parametrize('panel', [('ジェラート', 49, 'カシュー', 20), ('ジェラート', 0, 'ブリオッシュ', 20),
+@pytest.mark.parametrize('panel', [('ジェラート', 49, 'カシュー', 20), ('ジェラート', 0, 'ブリオッシュ', 0),
                                    ('ジェラート', 999, 'ブリオッシュ', 20), ('ブリオッシュ', 20, 'ブリオッシュ', 20),
                                    ('ラビットサタン', 49, 'ブリオッシュ', 20),
                                    ('せいめいたい', 400, 'ブリオッシュ', 20), ('クイーン', 60, 'ブリオッシュ', 20)])
@@ -120,3 +120,44 @@ def test_the_cards_planned_against_this_enemy_are_taken_up(monkeypatch):
     mem['battle']['planned_cards'] = []
     adopt(mem, *[('ジェラート', 49, 'ブリオッシュ', 20)] * 2)
     assert mem['battle']['planned_cards'] == ['ファバード']
+
+
+def test_a_win_by_the_monster_is_a_win_and_its_end_is_hurried(monkeypatch):
+    """g2059 2027-01-02 14:39:36-14:39:45: デュオニソス's first panel read エシャロット 0."""
+    mem, _ = meet(monkeypatch, ally=('デュオニソス', 54))
+    mem['world']['sorties']['A:1']['general'] = mem['world']['launched_orders']['A:1']['general'] = 'デュオニソス'
+    state, sent, records = {'policy': mem}, [], []
+    for name in ['panel'] * 3 + ['map'] * 2:
+        actions, state = decide(read_png(FIXTURES / f'g2059-summon-win-{name}.png'), state)
+        sent.append(any('a' in (a.get('buttons') or ()) for a in actions))
+        records += state.pop('_records', None) or []
+    result = next(r for r in records if r['decision'] == 'battle_result')
+    assert sent[1:3] == [True, True]
+    assert (result['outcome'], result['enemy']) == ('win', 'エシャロット')
+    assert not [r for r in records if r['decision'] == 'sortie_road_stalemate']
+
+
+def test_a_castle_won_by_the_monster_is_taken(monkeypatch):
+    mem, _ = meet(monkeypatch)
+    mem['battle'].update(side='attack', castle='タプロベイン')
+    adopt(mem, *[('ジェラート', 0, 'ブリオッシュ', 20)] * 2)
+    assert (mem['battle']['start_enemy_hp'], mem['battle']['enemy_hp']) == (49, 0)
+    battle_flow.battle_end(mem, 'map', panel_changed=True)
+    assert 'タプロベイン' in mem['captured']
+
+
+def test_the_castles_next_defender_follows_the_one_the_monster_beat(monkeypatch):
+    mem, _ = meet(monkeypatch)
+    mem['battle'].update(side='attack', castle='タプロベイン')
+    for panel in [('ジェラート', 0, 'ブリオッシュ', 20)] * 2 + [('アテナ', 66, 'ブリオッシュ', 20)] * 2:
+        battle_flow.battle_step(Screen([], None, '', kind='battle', battle=Battle(*panel)), mem)
+    assert (mem['battle']['enemy'], mem['battle']['castle']) == ('アテナ', 'タプロベイン')
+    assert 'タプロベイン' not in mem['captured']
+
+
+@pytest.mark.parametrize('second,found', [((0, 0), None), ((30, 20), (30, 30))])
+def test_a_half_drawn_or_misread_zero_is_not_the_end(monkeypatch, second, found):
+    mem, _ = meet(monkeypatch)
+    adopt(mem, ('ジェラート', 0, 'ブリオッシュ', 20), ('ジェラート', second[0], 'ブリオッシュ', second[1]))
+    battle = mem['battle']
+    assert (battle['enemy'] and (battle['start_enemy_hp'], battle['enemy_hp'])) == found
