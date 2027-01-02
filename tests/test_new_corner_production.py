@@ -1666,6 +1666,32 @@ def test_view_retries_initial_load_until_first_verified_payload(served):
     assert "load().then(schedule);" not in html
 
 
+def test_view_active_sync_loss_resumes_verified_frame_rotation_after_grace():
+    """A lost active-frame poller must not freeze the corner forever.
+
+    Once narration sync was acquired, one loopback failure may keep the current
+    frame.  If sync stays unavailable for more than five seconds, the already
+    verified fixed frames resume local rotation; a later successful poll must
+    re-acquire the authoritative active frame.
+    """
+    import re
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not available")
+    import docich.new_corner_view as corner_view
+    script = re.search(r"<script>(.*?)</script>", corner_view.HTML, re.S)
+    assert script is not None
+    runner = ROOT / "tests" / "fixtures" / "new_corner_view" / "sync_contract.js"
+    result = subprocess.run(
+        [node, str(runner)], input=json.dumps({"script": script.group(1)}),
+        text=True, capture_output=True, timeout=15,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
 def test_view_api_exposes_a_valid_manager_active_frame(tmp_path):
     path = tmp_path / "record.json"
     path.write_bytes(_stored_body())

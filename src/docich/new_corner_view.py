@@ -326,7 +326,7 @@ function updateSpeech(active){
  if(active&&active.speaking){el.hidden=false;el.textContent='音声解説中';}
  else{el.hidden=true;}
 }
-let data=null;let baseMap=null;let page=0;let timer=null;let activeOwned=false;let polling=false;
+let data=null;let baseMap=null;let page=0;let timer=null;let activeOwned=false;let polling=false;let lastActiveSyncAt=null;
 let observerFrame=0;let observerLastDraw=0;
 function tickObserver(ts){
  if(data&&data.corner==='ai-civilization-observer'&&data.observerMaps&&(data.observerMaps.world||data.observerMaps.halo)&&ts-observerLastDraw>=120){
@@ -353,7 +353,7 @@ async function load(){
   }
   data=payload;
   const synced=activeIndex(data);
-  if(synced!==null){activeOwned=true;page=synced;}
+  if(synced!==null){activeOwned=true;lastActiveSyncAt=performance.now();page=synced;}
   document.getElementById('eyebrow').textContent=(data.corner||'').toUpperCase();
   document.getElementById('title').textContent=data.title;
   document.getElementById('question').textContent=data.question||'';
@@ -367,20 +367,42 @@ async function load(){
   return true;
  }catch(_){showUnavailable(true);document.getElementById('frame-kind').textContent='内容を再確認中';return false;}
 }
+// Active-frame ownership exists only to keep the verified frames aligned
+// with narration.  A single loopback failure may keep the current frame, but
+// preserving activeOwned forever would freeze the whole corner if the view
+// server stays unreachable.  After a short grace period, fall back to the
+// already verified fixed-frame rotation; a later successful poll re-acquires
+// the authoritative active frame.  Hide the speaking marker because its last
+// state is no longer being refreshed.
+function activeSyncFailure(){
+ if(lastActiveSyncAt===null||performance.now()-lastActiveSyncAt<=5000)return;
+ activeOwned=false;
+ lastActiveSyncAt=null;
+ data.activeFrame=null;
+ updateSpeech(null);
+ page=(page+1)%data.frames.length;
+ render(data,page);
+}
 async function pollActive(){
  if(!data||polling)return;polling=true;
  try{
   const response=await fetch('/api/new-corner',{cache:'no-store',signal:AbortSignal.timeout(1500)});
   if(!response.ok)throw new Error('unavailable');
   const payload=await response.json();
+  // Validate the envelope before mutating the last good client state; a
+  // malformed success body is just another transient sync failure.
+  const synced=activeIndex(payload);
   data.activeFrame=payload.activeFrame;
   updateSpeech(payload.activeFrame);
-  const synced=activeIndex(payload);
   if(synced!==null){
    activeOwned=true;
+   lastActiveSyncAt=performance.now();
    if(synced!==page){page=synced;render(data,page);}
-  }else activeOwned=false;
- }catch(_){/* keep the last good frame during one transient read failure */}
+  }else{
+   activeOwned=false;
+   lastActiveSyncAt=null;
+  }
+ }catch(_){activeSyncFailure();}
  finally{polling=false;}
 }
 function schedule(){
