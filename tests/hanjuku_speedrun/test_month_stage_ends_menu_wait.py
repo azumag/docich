@@ -1,11 +1,14 @@
 """The month's stage ends the wait for a castle menu (g2025 2027-01-01 09:32:01, v2563)."""
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from docich.hanjuku_speedrun.hanjuku.flows.map import MENU_OPEN_GRACE_READS
-from docich.hanjuku_speedrun.hanjuku.orchestrator import house_found_notice, month_stage_page
+from docich.hanjuku_speedrun.hanjuku.orchestrator import (
+    field_find_notice, house_found_notice, month_stage_page)
+from docich.hanjuku_speedrun.hanjuku.os_layer import screen as screen_module
 from docich.hanjuku_speedrun.hanjuku.os_layer.pixels import read_png
 from docich.hanjuku_speedrun.hanjuku_bot import decide
 
@@ -69,9 +72,37 @@ def test_our_own_errand_to_the_house_still_checks_who_arrived():
     assert any('派遣対象と異なる' in str(r.get('reason')) for r in state['_records'])
 
 
-def test_a_notice_still_being_written_is_waited_for():
-    screen = SimpleNamespace(kind='text', hand=None, battle=None, text='エシャロットしょうぐんがあたし♥のいえを')
-    assert not house_found_notice(screen)
+@pytest.fixture
+def hot_spring(monkeypatch):
+    """The house's real page with the hot spring's logged text: no frame of the latter was kept."""
+    parse = screen_module.parse
+    monkeypatch.setattr(screen_module, 'parse', lambda *args, **kwargs: replace(
+        parse(*args, **kwargs), text='ミルフィーユしょうぐんがおんせんをはっけんしました!!'))
+
+
+def test_a_general_who_finds_a_hot_spring_ends_the_wait(hot_spring):
+    """g2059 2027-01-02 16:32:33-16:32:41: the same page was held until the limit."""
+    sent, seen, mem = _play('g2025-house-found-over-castle-menu.png', 2, chapter=8)
+    assert [[a['buttons'] for a in actions] for actions in sent] == [[['a']], [['a']]]
+    assert seen == ['field_find_notice'] * 2
+    assert 'expect_menu' not in mem and 'castle_verified' not in mem
+
+
+def test_a_hot_spring_is_not_the_arrival_of_our_errand_to_the_house(hot_spring):
+    state = {'policy': {'chapter': 12, 'month': '9-3', 'gold': 1334, 'tick': 500,
+                        'house': {'phase': 'travel', 'chapter': 12, 'age': 0, 'total': 0, 'general': 'ゼウス',
+                                  'pending': [], 'seen': [], 'inspected': []}}}
+    frame = read_png(FRAMES / 'g2025-house-found-over-castle-menu.png').resized()
+    actions, state = decide(frame, state)
+    assert [a['buttons'] for a in actions] == [['a']]
+    assert [r['decision'] for r in state['_records']] == ['field_find_notice']
+    assert state['policy']['flow']['house']['phase'] == 'travel'
+
+
+@pytest.mark.parametrize('text', ['エシャロットしょうぐんがあたし♥のいえを', 'ミルフィーユしょうぐんがおんせんを'])
+def test_a_notice_still_being_written_is_waited_for(text):
+    screen = SimpleNamespace(kind='text', hand=None, battle=None, text=text)
+    assert not house_found_notice(screen) and not field_find_notice(screen)
 
 
 def test_the_emergency_switch_keeps_the_old_wait(monkeypatch):

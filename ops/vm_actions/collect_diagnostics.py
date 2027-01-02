@@ -14429,6 +14429,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2601-speedrun-summon-win",
             "hanjuku-chart-v2602-speedrun-unseen-successor",
             "hanjuku-chart-v2603-speedrun-rising-grey-box",
+            "hanjuku-chart-v2604-speedrun-field-find-notice",
             "hanjuku-chart-v2476-speedrun-align-keeps-visual-proof",
             "hanjuku-chart-v2477-speedrun-critical-tier-unify",
             "hanjuku-chart-v2478-speedrun-egg-empty-visibility",
