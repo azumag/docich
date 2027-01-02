@@ -14421,6 +14421,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2593-speedrun-king-camp-idle",
             "hanjuku-chart-v2594-speedrun-move-empty-kit",
             "hanjuku-chart-v2595-speedrun-boss-march-in-castle",
+            "hanjuku-chart-v2596-speedrun-boss-door-release",
             "hanjuku-chart-v2476-speedrun-align-keeps-visual-proof",
             "hanjuku-chart-v2477-speedrun-critical-tier-unify",
             "hanjuku-chart-v2478-speedrun-egg-empty-visibility",
