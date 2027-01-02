@@ -371,7 +371,82 @@ def configured_game_entry_exists(game: str) -> bool:
         return False
 
 
-def generic_non_soviet_profile(game: str, intro: str, *, corner: bool = False) -> dict:
+#: Completed-match score logs that use the score as the game's public result.
+#: Scenery/demo wrappers that write a zero placeholder are deliberately absent.
+SCORE_PROFILE_GAMES = frozenset({
+    "awkaster", "bastet", "connect4", "minesweeper", "moon-buggy",
+    "ninvaders", "nsnake", "pacman4console", "pokete", "sokoban",
+    "twenty48", "wumpus",
+})
+_SCORE_LOG_TAIL_BYTES = 64 * 1024
+_SCORE_FACT_MAX_AGE_S = 24 * 60 * 60
+
+
+def _score_age_text(age: float) -> str:
+    if age < 60:
+        return "1分未満前"
+    if age < 3600:
+        return f"{int(age // 60)}分前"
+    return f"{int(age // 3600)}時間前"
+
+
+def latest_completed_score_fact(game: str, state_dir: Path | None, *, clock=time.time) -> str:
+    """Return the newest valid wrapper score as an explicitly completed result.
+
+    The CLI wrappers append one JSON object per completed match.  Commentary
+    must not confuse that receipt with the live board, so the fact names it as
+    a completed score and carries its age.  The reader scans only a bounded
+    tail backwards: a partially written final line or an A/B metadata row must
+    not hide the preceding valid match, while malformed, future, stale or
+    out-of-range rows never become prompt facts.
+    """
+    if game not in SCORE_PROFILE_GAMES or state_dir is None:
+        return ""
+    scores_dir = Path(state_dir) / "scores"
+    path = scores_dir / f"{game}.jsonl"
+    try:
+        if stat.S_ISLNK(os.lstat(scores_dir).st_mode):
+            return ""
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return ""
+    try:
+        with os.fdopen(fd, "rb") as stream:
+            info = os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode):
+                return ""
+            if info.st_size > _SCORE_LOG_TAIL_BYTES:
+                stream.seek(-_SCORE_LOG_TAIL_BYTES, os.SEEK_END)
+            raw = stream.read(_SCORE_LOG_TAIL_BYTES + 1)
+    except OSError:
+        return ""
+    now = float(clock())
+    try:
+        lines = raw.decode("utf-8", errors="strict").splitlines()
+    except UnicodeDecodeError:
+        return ""
+    for line in reversed(lines):
+        try:
+            row = json.loads(line)
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(row, dict) or row.get("game") != game or row.get("source") != "wrapper":
+            continue
+        score = row.get("score")
+        ts = row.get("ts")
+        if type(score) is not int or not 0 <= score <= 1_000_000_000:
+            continue
+        if type(ts) not in (int, float) or isinstance(ts, bool):
+            continue
+        age = now - float(ts)
+        if not math.isfinite(age) or not 0 <= age <= _SCORE_FACT_MAX_AGE_S:
+            continue
+        return f"直近の完了スコアは{score}点（{_score_age_text(age)}）。"
+    return ""
+
+
+def generic_non_soviet_profile(game: str, intro: str, *, corner: bool = False,
+                               measured_fact: str = "") -> dict:
     """Build the generic non-Soviet profile, with no invented facts when intro is empty."""
     subject = "コーナー" if corner else "ゲーム"
     english_noun = "corner" if corner else "game"
@@ -382,18 +457,20 @@ def generic_non_soviet_profile(game: str, intro: str, *, corner: bool = False) -
     )
     game_state = (
         f"現在のメイン画面: {game} — {intro_sentence}"
+        f"{measured_fact}"
         f"ソ連ゲームのスコア・盤面・ピース・建国統計はこの{subject}の状況ではありません。"
         "現在の画面状態・進行・結果・操作について、メモにない細部は推測で補わず、"
         "確認できる事実の範囲で自然に答えてください。"
     )
     ui_memo = (
         f"【現在のメイン画面（{game}）】{intro_sentence}"
+        f"{measured_fact}"
         "細かい画面状態や勝敗はこのメモにないため、推測で補わないこと。"
     )
     rules_en = (
         f"【Current {english_title_noun} Rules ({game})】\n"
         f"This is a non-Soviet {english_noun} on the main screen. Use only the "
-        "confirmed basic description in the current game-state memo. Never explain it with the "
+        "confirmed basic description and measured facts in the current game-state memo. Never explain it with the "
         "Soviet game's rules (countries, merging, score), and do not describe it as "
         "viewer-controlled unless that memo explicitly says so. Do not invent detailed controls, "
         "current screen facts, wins or losses; answer naturally within confirmed facts."
@@ -419,9 +496,10 @@ def generic_non_soviet_profile(game: str, intro: str, *, corner: bool = False) -
     return profile
 
 
-def configured_game_profile(game: str, intro: str) -> dict:
-    """Generic profile for a config-owned retro game."""
-    return generic_non_soviet_profile(game, intro)
+def configured_game_profile(game: str, intro: str, state_dir: Path | None = None) -> dict:
+    """Generic profile for a config-owned retro game plus bounded completed-score evidence."""
+    return generic_non_soviet_profile(
+        game, intro, measured_fact=latest_completed_score_fact(game, state_dir))
 
 
 def doushi_profile_context(state_dir: Path | None) -> tuple[str, str]:
@@ -2047,7 +2125,7 @@ def build(game: str, *, config: Path | None = None, state_dir: Path | None = Non
     # configured non-Soviet game. Omit the unconfirmed intro but keep the
     # minimal non-Soviet profile; returning None here would let the caller fall
     # back to the Soviet state/rules, which is precisely the unsafe failure mode.
-    return configured_game_profile(game, configured_game_intro(game))
+    return configured_game_profile(game, configured_game_intro(game), state_dir)
 
 
 def default_state_dir() -> Path:
