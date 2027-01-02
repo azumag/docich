@@ -560,5 +560,58 @@ class SeverityTriggerTests(unittest.TestCase):
         out = json.loads(self.collector._diagnostics_budget(payload))
         self.assertNotIn("severity_triggers", out)
 
+    def market_row(self, **overrides):
+        row = {
+            "enabled": True,
+            "unit_active": True,
+            "health_present": True,
+            "health_readable": True,
+            "worker_stale": False,
+            "health_status": "ok",
+        }
+        row.update(overrides)
+        return row
+
+    def market_paper(self, stocks=None, fx=None):
+        return {
+            "stocks": stocks or self.market_row(),
+            "fx": fx or self.market_row(),
+        }
+
+    def test_disabled_market_health_absence_is_not_warn(self):
+        disabled = self.market_row(
+            enabled=False,
+            unit_active=True,
+            health_present=False,
+            health_readable=False,
+            health_age_sec=-1,
+        )
+        report = self.report(market_paper=self.market_paper(stocks=disabled, fx=disabled))
+        self.assertEqual(report["status"], "ok")
+        self.assertFalse(report["triggers"]["market_paper_stocks_unhealthy"])
+        self.assertFalse(report["triggers"]["market_paper_fx_unhealthy"])
+
+    def test_enabled_market_stale_health_warns_only_that_market(self):
+        stocks = self.market_row(worker_stale=True)
+        report = self.report(market_paper=self.market_paper(stocks=stocks))
+        self.assertEqual(report["status"], "warn")
+        self.assertTrue(report["triggers"]["market_paper_stocks_unhealthy"])
+        self.assertFalse(report["triggers"]["market_paper_fx_unhealthy"])
+
+    def test_enabled_market_inactive_or_failed_health_warns(self):
+        stocks = self.market_row(unit_active=False)
+        fx = self.market_row(health_status="failed")
+        report = self.report(market_paper=self.market_paper(stocks=stocks, fx=fx))
+        self.assertEqual(report["status"], "warn")
+        self.assertTrue(report["triggers"]["market_paper_stocks_unhealthy"])
+        self.assertTrue(report["triggers"]["market_paper_fx_unhealthy"])
+
+    def test_enabled_market_missing_health_warns(self):
+        stocks = self.market_row(health_present=False, health_readable=False)
+        report = self.report(market_paper=self.market_paper(stocks=stocks))
+        self.assertEqual(report["status"], "warn")
+        self.assertTrue(report["triggers"]["market_paper_stocks_unhealthy"])
+
+
 if __name__ == "__main__":
     unittest.main()
