@@ -3480,6 +3480,72 @@ def _power_mash(mem, cur, *, taps=POWER_TAPS, frames=3, wait_ms=50):
             for action in (pad('a', frames), {'type': 'wait', 'ms': wait_ms})]
 
 
+
+SILENT_MELEE_FRAMES = 3         # a card list or a command box still drawing takes one or two
+SILENT_EGG_RISK_FRAMES = MELEE_HOLD_LIMIT      # an enemy who checks the clash or the wall keeps his egg meanwhile
+# These note what a frame showed; none of them decides an input.
+_PASSIVE_RECORDS = frozenset({'battle_occlusion_readthrough', 'castle_defender_seen'})
+
+
+def battle_frame(screen: Screen, mem):
+    """``battle_step``, with the A burst once it has sat through the fight in silence.
+
+    A panel whose names or HP do not read, or read as another fight's, returns
+    no input and no record, and nothing bounded that. g2059 2027-01-02
+    13:18:59-13:19:20: ヘパイストス, 49 HP to 51, had closed his menu to win by
+    melee; 24 such frames later the fight was over and the castle still theirs.
+    Three earlier laps hold about 13 of these a lap, several of them whole
+    fights lost without one press. The command box and the card list have their
+    own bounds, and a summoned monster's fight is not pushed by A.
+    """
+    seen = len(mem.get('_records') or ())
+    actions = battle_step(screen, mem)
+    now, watch = int(mem.get('tick') or 0), mem.get('battle_silence')
+    if actions or any(r.get('decision') not in _PASSIVE_RECORDS for r in (mem.get('_records') or ())[seen:]):
+        mem.pop('battle_silence', None)
+        return actions
+    frames = watch['n'] + 1 if isinstance(watch, dict) and 0 <= now - watch.get('tick', -9) <= 1 else 1
+    mem['battle_silence'] = {'n': frames, 'tick': now}
+    cur = mem.get('battle') if isinstance(mem.get('battle'), dict) else None
+    if (frames <= SILENT_MELEE_FRAMES or _card_picker_rows(screen)       # an open list is no melee
+            or not _silent_melee(mem, cur, frames)):
+        return actions
+    flow = (cur or {}).get('card_flow')
+    if isinstance(flow, dict):
+        _card_use_unclassified(mem, cur, '実使用告知を確認できないまま白兵戦へ復帰')
+    b = screen.battle
+    _record(mem, 'battle_melee', **_battle_labels(cur or {}),
+            enemy=(cur or {}).get('enemy'), enemy_hp=(cur or {}).get('enemy_hp'), ally_hp=(cur or {}).get('ally_hp'),
+            observed_metric={'silent_frames': frames, 'panel': None if b is None else {
+                'enemy': b.enemy, 'enemy_hp': b.enemy_hp, 'ally': b.ally, 'ally_hp': b.ally_hp,
+                'enemy_occluded': b.enemy_occluded, 'ally_occluded': b.ally_occluded}},
+            melee_control_mode='silent_power_mash', a_frames_sent=POWER_TAPS * 3,
+            reason='戦闘パネルを読めないまま入力も判断もないフレームが続いたため、A連打で押し負けを防ぐ')
+    return _power_mash(mem, cur if cur is not None else {'power_mash': True})
+
+
+def _silent_melee(mem, cur, frames) -> bool:
+    """Whether the unread fight is a clash of generals that no other owner holds."""
+    if mem.get('egg_battle'):
+        return False
+    if cur is None:
+        return True              # the opening panel never read twice
+    flow = cur.get('card_flow')
+    if (cur.get('egg_battle') or cur.get('card_summon_observed') or cur.get('summon_active')
+            or cur.get('enemy') is None or cur.get('enemy_hp') == 0
+            or cur.get('ally_hp') == 0 and not _ally_zero_unverified(cur)
+            or cur.get('command_open_pending')
+            or isinstance(flow, dict) and flow.get('stage') != 'announce'):
+        return False
+    side = cur.get('side')
+    triggers = enemy_egg_triggers(
+        cur['enemy'], player_castle_defense=True if side == 'defense' else False if side == 'attack' else None)
+    egg_risk = (triggers.has_egg is not False
+                and (triggers.clash_position is not False or triggers.wall_critical is not False)
+                and not cur.get('melee_forced') and cur.get('event_duel') is not True)
+    return frames > (SILENT_EGG_RISK_FRAMES if egg_risk else SILENT_MELEE_FRAMES)
+
+
 DUEL_DECLINE_FAREWELL = 'しつれいつかまつる'
 DUEL_EVENT_CLEAN_KINDS = frozenset({'month_menu', 'map', 'map_target', 'world_map'})
 
