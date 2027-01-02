@@ -21,15 +21,9 @@ REQUIRED_TOPIC_FIELDS = {
     "intuitivePrediction",
     "observedPhenomenon",
     "smallExample",
-    "mathematicalPrinciple",
     "mathematicalModel",
-    "mathematicalLaw",
-    "formulaAndModel",
     "generalization",
-    "experimentAndTechnologyApplication",
-    "application",
     "realWorldApplication",
-    "intuitionFailurePoint",
     "intuitiveSummary",
     "thirtySecondSummary",
     "formulaEntries",
@@ -60,6 +54,15 @@ def test_top_level_contract():
     assert "nonProductionAcceptance" in data
     topic = data["topic"]
     assert REQUIRED_TOPIC_FIELDS.issubset(topic.keys())
+    for redundant_key in (
+        "mathematicalPrinciple",
+        "mathematicalLaw",
+        "formulaAndModel",
+        "experimentAndTechnologyApplication",
+        "application",
+        "intuitionFailurePoint",
+    ):
+        assert redundant_key not in topic
     assert "requirementsAndConstraints" not in topic
     assert "figureAndFormulaHandling" not in topic
     assert topic["citationKeepUrl"] is True
@@ -87,13 +90,8 @@ def test_narrative_sections_are_explicit():
     assert topic["intuitivePrediction"]
     assert topic["observedPhenomenon"]
     assert topic["smallExample"]
-    assert topic["mathematicalPrinciple"]
-    assert topic["mathematicalLaw"]
     assert topic["mathematicalModel"]
-    assert topic["formulaAndModel"]
     assert topic["generalization"]
-    assert topic["application"]
-    assert topic["experimentAndTechnologyApplication"]
     assert topic["realWorldApplication"]
     assert topic["intuitiveSummary"]
     acceptance = data["nonProductionAcceptance"]
@@ -102,14 +100,9 @@ def test_narrative_sections_are_explicit():
     assert acceptance["mustIncludeObservedPhenomenon"] is True
     assert acceptance["mustIncludeSmallExample"] is True
     assert acceptance["mustIncludeMathematicalModel"] is True
-    assert acceptance["mustIncludeSimpleFormulaOrModel"] is True
     assert acceptance["mustIncludeGeneralization"] is True
     assert acceptance["mustIncludeRealWorldApplication"] is True
-    assert acceptance["mustIncludeIntuitionFailurePoint"] is True
-    assert acceptance["mustIncludeExperimentAndTechnologyApplication"] is True
     assert acceptance["mustIncludeIntuitiveSummary"] is True
-    assert acceptance["mustIncludeMathematicalLaw"] is True
-    assert acceptance["mustIncludeMathematicalPrinciple"] is True
 
 
 def test_source_priority_favors_public_research_and_standards_sources():
@@ -214,7 +207,9 @@ def test_every_declared_acceptance_flag_is_enforced():
         for key, value in acceptance.items()
         if key.startswith("must")
     }
-    assert len(flags) >= 20
+    # Five duplicate-field flags were intentionally retired with the fields.
+    # Keep the remaining count exact so accidental flag additions or removals are reviewed.
+    assert len(flags) == 16
     flipped = sorted(key for key, value in flags.items() if value is not True)
     assert flipped == [], flipped
 

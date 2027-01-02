@@ -243,6 +243,12 @@ def test_unused_auxiliary_drafts_are_not_required_generation_fields():
         "youtubeIndependentDraft",
         "requirementsAndConstraints",
         "figureAndFormulaHandling",
+        "mathematicalPrinciple",
+        "mathematicalLaw",
+        "formulaAndModel",
+        "experimentAndTechnologyApplication",
+        "application",
+        "intuitionFailurePoint",
     ):
         assert key not in topic
     acceptance = data["nonProductionAcceptance"]

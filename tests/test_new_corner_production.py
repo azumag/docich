@@ -733,6 +733,41 @@ def test_legacy_english_records_with_removed_redundant_fields_remain_readable():
     assert validate_record(data, ENGLISH_ID)["corner"] == ENGLISH_ID
 
 
+def test_math_duplicate_category3_fields_are_not_generated_or_required():
+    # mathematicalModel / realWorldApplication / intuitiveSummary are the math
+    # broadcast sections.  The retired keys are physics-derived or duplicate
+    # inputs with no runtime/view/pipeline consumer in math.  The overlapping
+    # physics keys remain generated there because they are real physics sections.
+    retired = {
+        "mathematicalPrinciple",
+        "mathematicalLaw",
+        "formulaAndModel",
+        "experimentAndTechnologyApplication",
+        "application",
+        "intuitionFailurePoint",
+    }
+    assert not retired & set(generated_keys("math"))
+    fixture = load_corner_fixture("math")
+    assert not retired & set(fixture["topic"])
+    assert validate_record(fixture, "math")["corner"] == "math"
+    for physics_key in ("formulaAndModel", "experimentAndTechnologyApplication", "intuitionFailurePoint"):
+        assert physics_key in generated_keys("physics")
+
+
+def test_legacy_math_records_with_removed_duplicate_fields_remain_readable():
+    data = json.loads(json.dumps(load_corner_fixture("math")))
+    for key in (
+        "mathematicalPrinciple",
+        "mathematicalLaw",
+        "formulaAndModel",
+        "experimentAndTechnologyApplication",
+        "application",
+        "intuitionFailurePoint",
+    ):
+        data["topic"][key] = "legacy duplicate note"
+    assert validate_record(data, "math")["corner"] == "math"
+
+
 def test_engineering_adapter_uses_the_catalog_identity_and_flag_gate(tmp_path, monkeypatch):
     g = _global(tmp_path)
     monkeypatch.delenv(ENABLE_ENV, raising=False)
