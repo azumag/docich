@@ -1084,5 +1084,7 @@ def test_comment_path_files_after_diag_ingestion_and_is_enabled_by_default():
     assert "screenshot_source:" in text
     assert "cleanup_evidence_dir" in text
     assert "is_prompt_change_request" in text
+    assert 'comment_issue_game_state=$(_comment_profile_field "$_game_profile_json" game_state' in text
     assert 'category == "comment_advice"' in text
     assert "*stream_bug_report* | *comment_advice*" in text
+    assert "hanjuku-hero | hanjuku-speedrun)" not in text
