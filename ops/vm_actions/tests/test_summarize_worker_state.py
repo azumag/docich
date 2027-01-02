@@ -192,6 +192,64 @@ class WorkerStateSummaryTests(unittest.TestCase):
         self.assertIn("paper_trading_window_count=-1", summary)
         self.assertIn("paper_trading_duplicate_windows=-1", summary)
 
+    def test_market_paper_workers_project_fixed_health_keys(self):
+        data = {
+            "market_paper": {
+                "stocks": {
+                    "unit_active": True,
+                    "unit_enabled": True,
+                    "health_present": True,
+                    "health_readable": True,
+                    "worker_stale": False,
+                    "health_age_sec": 8,
+                    "feed_unavailable": False,
+                    "secret": "SECRET_DYNAMIC",
+                },
+                "fx": {
+                    "unit_active": False,
+                    "unit_enabled": None,
+                    "worker_stale": True,
+                    "health_age_sec": 400,
+                    "feed_unavailable": True,
+                },
+            }
+        }
+        summary = self.mod.summarize_worker_state(data)
+        self.assertIn("market_paper_stocks_unit_active=1", summary)
+        self.assertIn("market_paper_stocks_unit_enabled=1", summary)
+        self.assertIn("market_paper_stocks_health_present=1", summary)
+        self.assertIn("market_paper_stocks_health_readable=1", summary)
+        self.assertIn("market_paper_stocks_worker_stale=0", summary)
+        self.assertIn("market_paper_stocks_health_age_sec=8", summary)
+        self.assertIn("market_paper_stocks_feed_unavailable=0", summary)
+        self.assertIn("market_paper_fx_unit_active=0", summary)
+        self.assertIn("market_paper_fx_unit_enabled=-1", summary)
+        self.assertIn("market_paper_fx_health_present=-1", summary)
+        self.assertIn("market_paper_fx_health_readable=-1", summary)
+        self.assertIn("market_paper_fx_worker_stale=1", summary)
+        self.assertIn("market_paper_fx_health_age_sec=400", summary)
+        self.assertIn("market_paper_fx_feed_unavailable=1", summary)
+        self.assertNotIn("SECRET_DYNAMIC", summary)
+
+    def test_market_paper_workers_malformed_values_fail_closed(self):
+        data = {
+            "market_paper": {
+                "stocks": {
+                    "unit_active": 1,
+                    "worker_stale": "no",
+                    "health_age_sec": "fresh",
+                }
+            }
+        }
+        summary = self.mod.summarize_worker_state(data)
+        self.assertIn("market_paper_stocks_unit_active=-1", summary)
+        self.assertIn("market_paper_stocks_unit_enabled=-1", summary)
+        self.assertIn("market_paper_stocks_health_present=-1", summary)
+        self.assertIn("market_paper_stocks_health_readable=-1", summary)
+        self.assertIn("market_paper_stocks_worker_stale=-1", summary)
+        self.assertIn("market_paper_stocks_health_age_sec=-1", summary)
+        self.assertIn("market_paper_fx_unit_active=-1", summary)
+
     def test_malformed_dynamic_values_fail_closed_to_zero(self):
         data = {
             "workers": {
