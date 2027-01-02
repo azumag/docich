@@ -1343,7 +1343,12 @@ def _research_paper_byline(container: dict) -> str:
     field = _byline_text(container.get("field"), "field", maximum=48)
     published = _byline_text(container.get("publishedAt"), "publishedAt", maximum=24)
     review = _byline_text(container.get("reviewStatus"), "reviewStatus", maximum=24)
-    return f"著者: {authors} / 所属: {affiliations} / 分野: {field} / 公開: {published} / {review}"
+    review_label = {
+        "preprint": "プレプリント",
+        "peer-reviewed": "査読済み",
+        "unknown": "査読状態不明",
+    }.get(review, review)
+    return f"著者: {authors} / 所属: {affiliations} / 分野: {field} / 公開: {published} / {review_label}"
 
 
 def render_overlay(data: dict, corner_id: str | None = None) -> dict:

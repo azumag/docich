@@ -147,7 +147,7 @@ def test_runtime_overlay_keeps_sections_labels_and_citations():
     assert overlay["paperByline"].startswith("著者: Fixture Author A・Fixture Author B / 所属: Fixture Lab")
     assert "cross-field" in overlay["paperByline"]
     assert "2026-09-15" in overlay["paperByline"]
-    assert "preprint" in overlay["paperByline"]
+    assert "プレプリント" in overlay["paperByline"]
     assert tuple(section["key"] for section in overlay["sections"]) == RUNTIME_SECTION_ORDER
     assert overlay["segmentLabels"] == ["fact", "analysis", "caveat", "application"]
     assert data["paper"]["url"] in overlay["citationUrls"]
