@@ -55,6 +55,7 @@ def test_twenty48_heuristic_matches_nested_reference():
     def reference(board):
         empty = sum(1 for row in board for value in row if value == 0)
         smoothness = 0.0
+        merges = 0
         logs = [[math.log2(value) if value else 0.0 for value in row] for row in board]
         for row in range(4):
             for col in range(4):
@@ -64,6 +65,8 @@ def test_twenty48_heuristic_matches_nested_reference():
                     nr, nc = row + dr, col + dc
                     if nr < 4 and nc < 4 and board[nr][nc]:
                         smoothness -= abs(logs[row][col] - logs[nr][nc])
+                        if board[row][col] == board[nr][nc]:
+                            merges += 1
         snake = 0.0
         for orientation in twenty48.SNAKE_ORIENTATIONS:
             value = 0.0
@@ -72,7 +75,10 @@ def test_twenty48_heuristic_matches_nested_reference():
                     if board[row][col]:
                         value += logs[row][col] * twenty48.SNAKE_WEIGHTS[orientation[row][col]]
             snake = max(snake, value)
-        return empty * 3.0 + smoothness * 0.5 + snake * twenty48.SNAKE_WEIGHT_SCALE
+        return (
+            empty * 3.0 + smoothness * 0.5 + snake * twenty48.SNAKE_WEIGHT_SCALE
+            + merges * twenty48.MERGE_WEIGHT
+        )
 
     boards = [
         [[0] * 4 for _ in range(4)],
@@ -87,6 +93,12 @@ def test_twenty48_heuristic_matches_nested_reference():
             [0, 16, 0, 32],
             [64, 0, 128, 0],
             [256, 512, 1024, 2],
+        ],
+        [
+            [2, 2, 0, 0],
+            [4, 0, 0, 0],
+            [4, 0, 0, 0],
+            [0, 0, 0, 0],
         ],
     ]
     for board in boards:
