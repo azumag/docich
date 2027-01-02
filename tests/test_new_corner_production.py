@@ -544,6 +544,22 @@ def test_produced_record_passes_the_same_contract_as_the_fixture():
     assert fixture_entry["corner"] == CORNER_ID
 
 
+def test_geography_unused_category3_fields_are_not_generated_or_required():
+    # #9239 category 3: these fields had no runtime/view/pipeline consumer.
+    # Requiring them only spent generation tokens and added schema failures.
+    retired = {"oneLineSummary", "figureOrDiagram", "youtubeIndependentDraft"}
+    assert not retired & set(generated_keys(CORNER_ID))
+
+    result = produce_record(
+        CORNER_ID, env=_env(), agents=AGENTS, generation=3,
+        collector=_collector(), generator=_generator(), clock=lambda: 1000.0,
+    )
+    assert result.status == "ok" and result.record is not None
+    topic = result.record["topic"]
+    assert not retired & set(topic)
+    assert validate_record(result.record, CORNER_ID)["corner"] == CORNER_ID
+
+
 def test_international_produced_record_passes_the_same_contract_as_the_fixture():
     material = _material(
         url="https://example.org/international-politics/verified-material",
@@ -1019,6 +1035,8 @@ def test_geography_generation_prompt_defines_the_map_spec_schema():
         "radiusKm", "latitude is within +/-90", "longitude within +/-180",
     ):
         assert required in prompts[0]
+    for retired in ("oneLineSummary", "figureOrDiagram", "youtubeIndependentDraft"):
+        assert retired not in prompts[0]
 
 
 def test_generation_prompt_states_exact_text_and_array_limits():

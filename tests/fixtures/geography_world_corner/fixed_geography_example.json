@@ -40,7 +40,7 @@
     "mustKeepCitations": true,
     "overlayAndProgressSplitAfterInputContract": true,
     "partialCompletionAllowed": true,
-    "independentYouTubeDraftRequired": true
+    "independentYouTubeDraftRequired": false
   },
   "topic": {
     "title": "Why Singapore matters: a map-centered geography reading",
@@ -150,7 +150,6 @@
       ]
     },
     "thirtySecondSummary": "A 30-second summary of how a small territory at a maritime choke point became a major trade, finance, and logistics hub.",
-    "oneLineSummary": "Geography made the hub possible; institutions and infrastructure turned possibility into sustained importance.",
     "terrainClimate": "Low-lying island and coastal terrain, tropical climate, limited land area, deep natural harbor potential, and high heat/humidity affecting infrastructure design.",
     "population": "High urban density, a globally oriented population, migration history, and a workforce concentrated in services, logistics, finance, and technology.",
     "resources": "Very limited domestic natural resources; water, energy, food, and raw materials are largely imported, while location and infrastructure are the strategic resource.",
@@ -178,8 +177,6 @@
     ],
     "limitations": "Synthetic fixture for planning only. No real statistic, no production map, and no verified source measurement is included.",
     "uncertainty": "Demographic, trade, resource, and climate details require primary sources and should be updated before any production use.",
-    "figureOrDiagram": "Overlay layers for terrain, population density, resource flows, transport routes, and strategic political boundaries on one shared base map.",
-    "youtubeIndependentDraft": "Independent YouTube-shaped outline: open with the map, identify the choke point, walk through terrain/climate/population/resources/transport, then explain industry, politics, and current meaning.",
     "primarySources": [
       "https://example.com/official/geographic-survey",
       "https://example.com/public/statistics"
