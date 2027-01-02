@@ -572,6 +572,23 @@ def test_meriken_unused_category3_fields_are_not_generated_or_required():
         assert validate_record(fixture, corner_id)["corner"] == corner_id
 
 
+def test_engineering_group_unused_category3_fields_are_not_generated_or_required():
+    # Same horizontal category-3 cleanup for the structure/principles family.
+    # The canonical fixtures double as runtime contract inputs here, so both
+    # generation keys and fixture readability must move together.
+    retired = {"oneLineSummary", "figureOrDiagram", "youtubeIndependentDraft"}
+    for corner_id in (
+        "engineering",
+        "information_engineering",
+        "electronics",
+        "architecture",
+    ):
+        assert not retired & set(generated_keys(corner_id))
+        fixture = load_corner_fixture(corner_id)
+        assert not retired & set(fixture["topic"])
+        assert validate_record(fixture, corner_id)["corner"] == corner_id
+
+
 def test_international_produced_record_passes_the_same_contract_as_the_fixture():
     material = _material(
         url="https://example.org/international-politics/verified-material",
@@ -676,7 +693,7 @@ def test_engineering_produced_record_passes_the_same_contract_as_the_fixture(tmp
     ]
     assert topic["citationKeepUrl"] is True
     assert topic["problemStatement"] == "項目 problemStatement"
-    assert topic["youtubeIndependentDraft"] == "項目 youtubeIndependentDraft"
+    assert not {"oneLineSummary", "figureOrDiagram", "youtubeIndependentDraft"} & set(topic)
     entry = validate_record(record, ENGINEERING_ID)
     assert entry["corner"] == ENGINEERING_ID and entry["totalFrames"] == 13
 

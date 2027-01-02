@@ -19,7 +19,6 @@
     "applicationContext": "hypothetical industrial drive in a ventilated control cabinet",
     "useCase": "変速機械駆動における電力・熱・制御のトレードオフ",
     "thirtySecondSummary": "合成fixture: インバータ駆動誘導モータを成立させるために、入出力・電気原理・回路構造・損失/ノイズ/熱・故障モードと保護・トレードオフを整合させる planning 例。",
-    "oneLineSummary": "合成fixture: 電気・電子工学コーナーの入力契約を示す、回路・電力・信号を扱う planning 例。",
     "requirementsAndConstraints": [
       "入力電圧・電流・力率・過負荷耐量",
       "絶縁耐圧・EMC・安全規格",
@@ -103,8 +102,6 @@
     "designRationale": " 電力変換効率と制御応答を両立するため、SiC素子と低損失磁性材料を選択し、保護回路を冗長化した。 合成fixture内の改良履歴: 旧案は変換効率だけを重視し、損失・ノイズ・故障モードと保護の扱いを比較対象から外していた。改良案はそれらを比較対象へ追加し、効率だけでなく安全性と信頼性も並べて検討する。これは入力契約確認のために設定した架空の回路設計履歴であり、実デバイスの開発史や性能改善を示さない。",
     "designTradeoffs": "効率 vs コスト、スイッチング周波数 vs EMI、冷却 vs サイズ、制御精度 vs センサコスト。",
     "limitations": "合成 fixture であり、実 devices の計測・検証・一般化は未実施である。データシート値・損失算出は架空であり、一次資料で再確認する必要がある。",
-    "figureOrDiagram": "ブロック図、回路図、電力フロー、熱設計図、故障モード表を overlay 用に分離する。",
-    "youtubeIndependentDraft": "YouTube 切り出しでは、30秒要約、回路構成、電気原理、損失/ノイズ/熱、故障モードと保護、なぜこの設計かを独立した原稿として再構成する。",
     "primarySources": [
       "https://example.org/electronics/synthetic-inverter-motor",
       "https://example.org/electronics/synthetic-inverter-motor/datasheet"
@@ -190,6 +187,6 @@
     "mustNotClaimRealPublication": true,
     "overlayAndProgressSplitAfterInputContract": true,
     "partialCompletionAllowed": true,
-    "independentYouTubeDraftRequired": true
+    "independentYouTubeDraftRequired": false
   }
 }

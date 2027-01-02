@@ -16,7 +16,6 @@ REQUIRED_TOPIC_FIELDS = {
     "title",
     "topicId",
     "thirtySecondSummary",
-    "oneLineSummary",
     "inputOutput",
     "electricalPrinciples",
     "circuitTopology",
@@ -25,8 +24,6 @@ REQUIRED_TOPIC_FIELDS = {
     "designRationale",
     "tradeoffs",
     "limitations",
-    "figureOrDiagram",
-    "youtubeIndependentDraft",
     "primarySources",
     "sourcePriority",
     "citationKeepUrl",
@@ -125,7 +122,7 @@ def test_non_production_acceptance_boundary():
     assert a["mustKeepSourceUrls"] is True
     assert a["overlayAndProgressSplitAfterInputContract"] is True
     assert a["partialCompletionAllowed"] is True
-    assert a["independentYouTubeDraftRequired"] is True
+    assert a["independentYouTubeDraftRequired"] is False
 
 
 # --- runtime slice: overlay payload + start/end progression -----------------
