@@ -560,6 +560,18 @@ def test_geography_unused_category3_fields_are_not_generated_or_required():
     assert validate_record(result.record, CORNER_ID)["corner"] == CORNER_ID
 
 
+def test_meriken_unused_category3_fields_are_not_generated_or_required():
+    # Same category-3 horizontal cleanup as the geography pilot: the runtime
+    # broadcasts only the declared sections, while these three fields have no
+    # view or downstream-pipeline consumer.
+    retired = {"oneLineSummary", "figureOrDiagram", "youtubeIndependentDraft"}
+    for corner_id in ("meriken-economics", "meriken-business"):
+        assert not retired & set(generated_keys(corner_id))
+        fixture = load_corner_fixture(corner_id)
+        assert not retired & set(fixture["topic"])
+        assert validate_record(fixture, corner_id)["corner"] == corner_id
+
+
 def test_international_produced_record_passes_the_same_contract_as_the_fixture():
     material = _material(
         url="https://example.org/international-politics/verified-material",

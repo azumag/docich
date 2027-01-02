@@ -35,7 +35,6 @@
     "newsApplication": "小売業の集約やサブスクリプション化を、この枠組みで読む",
     "currentNewsApplication": "小売業の集約やサブスクリプション化を、この枠組みで読む",
     "thirtySecondSummary": "合成fixture: 会費型小売を顧客・商品・課金・コスト・競争優位・unit economics・成長・弱点から分解する planning 例。",
-    "oneLineSummary": "合成fixture: ビジネスモデル分解型コーナーの入力例。",
     "labelsPolicy": {
       "fact": "primary or corroborated",
       "analysis": "interpretation",
@@ -48,9 +47,7 @@
     ],
     "limitations": "合成 fixture であり、実企業・実数値・実財務の検証は未実施。IR/公式資料で更新が必要。",
     "uncertainty": "未公開数値、会員 attribute、競合反応、規制動向の非対称情報。",
-    "figureOrDiagram": "顧客・商品・課金・コスト・moat・unit economics を overlay 用に分離した概念図。",
     "overlayPlan": "business question, meriken view, customer, offering, revenue, costs, moat, unit economics, vulnerabilities, labels, source urls",
-    "youtubeIndependentDraft": "YouTube 切り出しでは30秒要約、ビジネスモデル、顧客、課金、コスト、競争優位、unit economics、成長、弱点を独立原稿として再構成。",
     "primarySources": [
       "https://example.org/meriken-business/synthetic-membership-retailer",
       "https://example.org/meriken-business/synthetic-membership-retailer/ir"
@@ -102,6 +99,6 @@
     "mustIncludeStakeholderAndExternality": true,
     "overlayAndProgressSplitAfterInputContract": true,
     "partialCompletionAllowed": true,
-    "independentYouTubeDraftRequired": true
+    "independentYouTubeDraftRequired": false
   }
 }
