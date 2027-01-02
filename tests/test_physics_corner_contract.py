@@ -24,9 +24,7 @@ REQUIRED_TOPIC_FIELDS = {
     "experimentAndTechnologyApplication",
     "intuitionFailurePoint",
     "thirtySecondSummary",
-    "requirementsAndConstraints",
     "formulaEntries",
-    "figureAndFormulaHandling",
     "labelsPolicy",
     "segmentLabels",
     "limitations",
@@ -54,9 +52,10 @@ def test_top_level_contract():
     assert "nonProductionAcceptance" in data
     topic = data["topic"]
     assert REQUIRED_TOPIC_FIELDS.issubset(topic.keys())
+    assert "requirementsAndConstraints" not in topic
+    assert "figureAndFormulaHandling" not in topic
     assert topic["citationKeepUrl"] is True
     assert isinstance(topic["primarySources"], list) and topic["primarySources"]
-    assert isinstance(topic["requirementsAndConstraints"], list) and topic["requirementsAndConstraints"]
     assert isinstance(topic["segmentLabels"], list) and topic["segmentLabels"]
     assert isinstance(topic["formulaEntries"], list) and topic["formulaEntries"]
 
@@ -134,11 +133,7 @@ def test_formula_entries_carry_explanation_not_just_symbols():
         assert entry["validityRange"]
         assert entry["numericExample"]
         assert entry["plainRestatement"]
-    note = topic["figureAndFormulaHandling"]
-    assert "simplification" in note
-    assert "not a measurement" in note
     acceptance = data["nonProductionAcceptance"]
-    assert acceptance["mustIncludeFigureAndFormulaHandling"] is True
     assert acceptance["mustNotPresentFormulasAsGoal"] is True
     assert acceptance["mustNotPresentSyntheticAsReal"] is True
 

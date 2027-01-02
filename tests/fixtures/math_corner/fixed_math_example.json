@@ -41,7 +41,6 @@
     "mustIncludeRealWorldApplication": true,
     "mustIncludeIntuitionFailurePoint": true,
     "mustIncludeIntuitiveSummary": true,
-    "mustIncludeFigureAndFormulaHandling": true,
     "mustNotPresentFormulasAsGoal": true,
     "mustIncludeFactAnalysisForecastLabels": true,
     "mustNotClaimRealPublication": true,
@@ -74,14 +73,6 @@
     "intuitiveSummary": "合成fixture: 対の数が日数を追い越すところで確率が半分を越える、という直感的な見立て。",
     "intuitiveConclusion": "合成fixture: 23人で半分、という驚きの最小例から、対の数の効果を覚える。",
     "thirtySecondSummary": "合成fixture: 誕生日問題は相補事象で解け、n=23で約50%になるのは対の数が日数より速く増えているからである。",
-    "requirementsAndConstraints": [
-      "独立同分布・365日 (うるう年を扱わない) という前提の明示",
-      "対の数 n(n−1)/2 が支配することの説明",
-      "近似式の有効範囲 (n ≪ k) と誤差の明示",
-      " units と dimensionless 確率の明示",
-      "合成数値であり実測統計ではないことの明記"
-    ],
-    "figureAndFormulaHandling": "Diagram handling note: scope = probability as function of group size; simplification = uniform 365-day year, independent choices; not a measurement.",
     "formulaEntries": [
       {
         "formula": "p(n,k) = 1 − ∏_{i=0}^{n−1}(1 − i/k)",
