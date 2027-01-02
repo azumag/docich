@@ -3612,6 +3612,31 @@ def _terminal_picker_identity_mismatch(mem, state, screen):
             and jump.get('goal') != state.get('goal'))
 
 
+def release_boss_door_recall(screen, mem):
+    """The boss march sent on from its tent is off as soon as the picker closed.
+
+    g2059 2027-01-02 chapter 6: the field came back one look after the A
+    (12:35:31, 12:50:22, 13:07:42), but the march launched just before still
+    counted as the owner of that look, so the request stayed open for up to
+    600 observations. No other stopped march is looked up meanwhile: ココット
+    stood at the door from 12:58 to 13:07 and then beat the boss. There is no
+    roster to confirm a boss march by, and a lost one is looked up again. The
+    router calls this itself: it keeps the recall away from such a look.
+    """
+    state = _flow(mem).get('recall')
+    if (not isinstance(state, dict) or not state.get('boss_door') or screen.kind != 'map'
+            or not is_awaiting_dispatch(mem, state)):
+        return
+    _pop_owner_recall_state(mem, state)
+    _flow(mem).pop('recall_interrupted', None)
+    _arm_recall_skip(mem, state, BOSS_RETRY_TICKS)
+    _record(mem, 'boss_door_sent', general=state.get('general'),
+            observed_metric={'camp': list(state.get('target') or ()),
+                             'input_sent': bool(state.get('input_sent')),
+                             'looks': int(mem.get('tick') or 0) - int(state.get('requested_tick') or 0)},
+            reason='ボスへの出し直しの行き先選択が閉じてフィールドに戻ったため、確認待ちを残さず次の将軍へ進む')
+
+
 def _recall_dispatch_step(screen, mem, state):
     # docich#5860: while any foreign field owner is live, this frame is
     # coverage outside the recall's proof window.  Do not count it, match a
@@ -3975,6 +4000,11 @@ def _recall_dispatch_step(screen, mem, state):
                 _record(mem, 'camp_recall_goal_failed', observed_metric={
                     'camp': list(camp), 'goal': goal, 'count': pair[goal]},
                     reason='同じ野営から同じ城への帰還が未確認のまま繰り返されるため、次回は別の城を試す')
+        if coverage_timeout:
+            # This screen is another procedure's. アルテミス's own picker stood
+            # on the boss too, and the B took that sortie back: it left five
+            # and a half minutes later (g2059 2027-01-02 13:01:51).
+            return []
         if (mode_lost and screen.kind in ('castle_menu', 'general_list',
                                           'castle_info', 'main_menu')):
             return [pad('b')]

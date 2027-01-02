@@ -2974,6 +2974,13 @@ BOSS_DOOR_GAP = 40           # between two of these trips
 BOSS_DOOR_RETRY = 300        # before the same general is looked at again
 
 
+def _boss_door_serves(chapter):
+    """Whether the door trip knows where this chapter's one boss castle stands."""
+    boss = chart.boss_castle(chapter)
+    return bool(rta_chart.enabled() and boss is not None and chapter != chart.MOVING_BOSS_CHAPTER
+                and chart.castles(chapter).get(boss))
+
+
 def boss_door_candidate(mem):
     """The boss march that must have stopped short: ``(step, general)`` or None.
 
@@ -2985,11 +2992,9 @@ def boss_door_candidate(mem):
     from docich.hanjuku_speedrun.hanjuku.flows import recall
     from docich.hanjuku_speedrun.hanjuku.strategy.rta_chart import kept_from_boss
     from docich.hanjuku_speedrun.hanjuku.state import egg_memory
-    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
     chapter = mem.get('chapter') or 0
     boss = chart.boss_castle(chapter)
-    if (not rta_chart.enabled() or boss is None or chapter == chart.MOVING_BOSS_CHAPTER
-            or not chart.castles(chapter).get(boss)
+    if (not _boss_door_serves(chapter)
             or isinstance(mem.get('general_jump'), dict) or mem.get('y_jump')
             or mem.get('castle_jump') or _recall_owner_state(mem)
             or _plan_region(mem).get('active') is not None
@@ -3070,7 +3075,12 @@ def general_jump_step(screen, mem, frame):
                 or isinstance(mem.get('castle_jump'), dict)):
             return None
         door = boss_door_candidate(mem)
-        candidate = door or general_jump_candidate(mem)
+        # Where the door trip serves the chapter, the older one only brings a
+        # tent into view and sends nobody: it took the free moment between two
+        # battles for ヴィーナス, just beaten at the boss, and left the tent as it
+        # was (g2059 2027-01-02 13:02:03).
+        candidate = door or (None if _boss_door_serves(mem.get('chapter') or 0)
+                             else general_jump_candidate(mem))
         if candidate is None:
             return None
         step, general = candidate
