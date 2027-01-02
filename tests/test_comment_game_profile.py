@@ -359,6 +359,16 @@ def test_manual_and_synthetic_views_get_fail_closed_profiles(game):
         assert not any(ch in profile[key] for ch in "$`\\<>\x7f")
 
 
+def test_every_public_non_soviet_viewer_game_has_a_fail_closed_profile():
+    from docich.stream_category import VIEWER_GAME_NAMES
+
+    missing = [
+        game for game in sorted(VIEWER_GAME_NAMES)
+        if game not in ("sorengame", "soren91") and game_profile.build(game) is None
+    ]
+    assert missing == []
+
+
 @pytest.mark.parametrize("game", ["sorengame", "soren91", "", "unknown"])
 def test_games_without_a_profile_get_none(game):
     assert game_profile.build(game) is None
