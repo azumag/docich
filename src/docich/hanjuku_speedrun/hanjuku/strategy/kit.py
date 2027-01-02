@@ -226,6 +226,12 @@ def _deploy_cards(order, mem):
     # 1枠に加える。追加後もID合計48未満を守る (``_with_extra_card``)。
     dropper = (mem.get('dropper_card_kit') or {}).get(order['step'])
     carried = _with_extra_card(capped, dropper, mem, order['step'], enforce_id_limit=capped_ids(order, mem))
+    if (not carried and order.get('purpose') == 'move'
+            and (_plan_region(mem).get('card_override') or {}).get(order['step']) == []):
+        # The list was read and closed with nothing taken (deploy._move_card_step).
+        # Planning a card again here made the empty departure panel a mismatch and
+        # cancelled the move (g2059 2027-01-02 10:23:37).
+        return _with_strong_card(carried, strong, mem, order['step'], enforce_id_limit=capped_ids(order, mem))
     if not carried:
         # owner 2026-11-24 / docich#5914 (owner 2026-12-01): 計画の札が確定
         # しない出撃でも取り消さず、在庫の安全な札（egg_drop 0）を携行枠まで
