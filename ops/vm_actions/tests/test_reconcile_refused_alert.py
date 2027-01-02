@@ -199,6 +199,21 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("cancel-in-progress: false", self.text)
         self.assertIn("github.ref_protected == true", self.text)
 
+    def test_vm_operations_completion_reevaluates_the_alert(self):
+        # GitHub schedules can be delayed for hours.  The alert must be
+        # reevaluated as soon as the deploy workflow finishes, both to open a
+        # new blocker after failure and to close a false-positive alert after
+        # recovery.
+        self.assertIn("workflow_run:", self.text)
+        self.assertIn('workflows: ["VM operations"]', self.text)
+        self.assertIn("types: [completed]", self.text)
+        self.assertIn("github.event_name == 'workflow_run'", self.text)
+        self.assertIn("github.event.workflow_run.event == 'push'", self.text)
+        self.assertIn("github.event.workflow_run.head_branch == 'main'", self.text)
+        self.assertIn("github.event.workflow_run.head_repository.full_name == github.repository", self.text)
+        self.assertIn("github.event.workflow_run.actor.id == 9018513", self.text)
+        self.assertIn("github.event.workflow_run.actor.id == 158243242", self.text)
+
     def test_permissions_are_least_privilege(self):
         self.assertIn("contents: read", self.text)
         self.assertIn("actions: read", self.text)
