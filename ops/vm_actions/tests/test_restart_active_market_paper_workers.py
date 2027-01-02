@@ -18,6 +18,9 @@ class RestartActiveMarketPaperWorkersTests(unittest.TestCase):
         fx_provider=False,
         crypto_worker=False,
         paper_corner_enabled=True,
+        restart_failure_units=(),
+        operator_rc=0,
+        watchdog_daemon_rc=0,
     ):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -28,14 +31,28 @@ class RestartActiveMarketPaperWorkersTests(unittest.TestCase):
         systemctl = fake_bin / "systemctl"
         stocks_rc = 0 if stocks_provider else 3
         fx_rc = 0 if fx_provider else 3
+        restart_cases = "".join(
+            f"if [[ \"$*\" == '--user restart {unit}' ]]; then exit 1; fi\n"
+            for unit in restart_failure_units
+        )
+        watchdog_case = (
+            f"if [[ \"$*\" == '--user daemon-reload' ]]; then exit {watchdog_daemon_rc}; fi\n"
+            if watchdog_daemon_rc else ""
+        )
         systemctl.write_text(
-            "#!/usr/bin/env bash\n"
-            "printf 'systemctl %s\\n' \"$*\" >> \"$CALL_LOG\"\n"
-            "if [[ \"$*\" == *'is-active --quiet docich-market-worker@fx.service' ]]; then exit 0; fi\n"
-            "if [[ \"$*\" == *'is-active --quiet docich-market-worker@stocks.service' ]]; then exit 3; fi\n"
-            f"if [[ \"$*\" == *'is-active --quiet docich-market-data-stocks.service' ]]; then exit {stocks_rc}; fi\n"
-            f"if [[ \"$*\" == *'is-active --quiet docich-market-data-fx.service' ]]; then exit {fx_rc}; fi\n"
-            "exit 0\n",
+            "".join([
+                "#!/usr/bin/env bash\n",
+                "printf 'systemctl %s\\n' \"$*\" >> \"$CALL_LOG\"\n",
+                restart_cases,
+                watchdog_case,
+                "if [[ \"$*\" == *'is-active --quiet docich-market-worker@fx.service' ]]; then exit 0; fi\n",
+                "if [[ \"$*\" == *'is-active --quiet docich-market-worker@stocks.service' ]]; then exit 3; fi\n",
+                "if [[ \"$*\" == *'is-active --quiet docich-market-data-stocks.service' ]]; then "
+                f"exit {stocks_rc}; fi\n",
+                "if [[ \"$*\" == *'is-active --quiet docich-market-data-fx.service' ]]; then "
+                f"exit {fx_rc}; fi\n",
+                "exit 0\n",
+            ]),
             encoding="utf-8",
         )
         systemctl.chmod(0o755)
@@ -59,7 +76,8 @@ class RestartActiveMarketPaperWorkersTests(unittest.TestCase):
         operator = prod_root / "bin" / "docich-paper-corner-operator"
         operator.write_text(
             "#!/usr/bin/env bash\n"
-            "printf 'operator %s\\n' \"$*\" >> \"$CALL_LOG\"\n",
+            "printf 'operator %s\\n' \"$*\" >> \"$CALL_LOG\"\n"
+            f"exit {operator_rc}\n",
             encoding="utf-8",
         )
         # Intentionally leave the operator non-executable. Production reload
@@ -154,6 +172,26 @@ class RestartActiveMarketPaperWorkersTests(unittest.TestCase):
         self.assertEqual(fx_result.returncode, 0, fx_result.stderr)
         self.assertIn("--user restart docich-market-data-fx.service", fx_calls)
         self.assertNotIn("--user restart docich-market-data-stocks.service", fx_calls)
+
+    def test_restart_failure_uses_fixed_stage_exit_code(self):
+        result, calls, _, _ = self._run(
+            restart_failure_units=("docich-market-worker@fx.service",)
+        )
+        self.assertEqual(result.returncode, 72)
+        self.assertIn("--user restart docich-market-worker@fx.service", calls)
+        self.assertNotIn("operator ", calls)
+
+    def test_crypto_reload_preserves_operator_category_and_maps_generic_failure(self):
+        categorized, _, _, _ = self._run(crypto_worker=True, operator_rc=63)
+        self.assertEqual(categorized.returncode, 63)
+
+        generic, _, _, _ = self._run(crypto_worker=True, operator_rc=2)
+        self.assertEqual(generic.returncode, 75)
+
+    def test_watchdog_failure_uses_fixed_stage_exit_code(self):
+        result, calls, _, _ = self._run(watchdog_daemon_rc=1)
+        self.assertEqual(result.returncode, 74)
+        self.assertIn("--user daemon-reload", calls)
 
     def test_post_deploy_workflow_is_push_only_and_uses_dedicated_followup_lane(self):
         text = WORKFLOW.read_text(encoding="utf-8")
