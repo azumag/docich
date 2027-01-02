@@ -111,9 +111,18 @@ function render(data){
  }else{result.classList.remove('on');document.getElementById('outcome').textContent='-';document.getElementById('finalscore').textContent='-';}
  const log=document.getElementById('log');
  log.textContent=(data.movesPlayed?Math.floor(data.movesPlayed/2)+' 手完了':'')||'スタート記録がここに出ます';
- showUnavailable(true);
+ setUnavailable(false);
 }
-function showUnavailable(hidden){document.getElementById('unavailable').hidden=!!hidden;}
+function setUnavailable(on){document.getElementById('unavailable').hidden=!on;}
+// A turn-based board remains intelligible for a few seconds, unlike a clock.
+// Keep the last server-verified projection across one loopback/control gap,
+// but bound that reuse strictly: after five failed seconds the view fails
+// closed instead of presenting an old match as live.
+let lastGoodAt=null;
+function applyFailure(){
+ document.getElementById('state').textContent='ルームを再確認中';
+ if(lastGoodAt===null||performance.now()-lastGoodAt>5000)setUnavailable(true);
+}
 async function refresh(){
  try{
   const r=await fetch('/api/othello',{cache:'no-store',signal:AbortSignal.timeout(2500)});
@@ -121,7 +130,11 @@ async function refresh(){
   const data=await r.json();
   if(data.ok!==true)throw new Error('unavailable');
   render(data);
- }catch(e){showUnavailable(false);document.getElementById('state').textContent='ルームを再確認中';}
+  // Only a payload that actually rendered becomes the stale fallback.  A
+  // malformed ok:true response must not hold the failure gate open merely
+  // because the server claimed success.
+  lastGoodAt=performance.now();
+ }catch(e){applyFailure();}
 }
 refresh();setInterval(refresh,__POLL_MS__);
 </script></html>'''.replace("__POLL_MS__", str(POLL_MILLISECONDS))
