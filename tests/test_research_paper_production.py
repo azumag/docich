@@ -152,6 +152,10 @@ def test_research_paper_frames_have_bounded_natural_narration():
     utterances = [frame_narration_text(frame) for frame in frames]
 
     assert len(frames) >= 4
+    figure_frames = [frame for frame in frames if frame.get("key") == "figureOrSimpleExplanation"]
+    assert len(figure_frames) == 1
+    assert figure_frames[0]["heading"] == "図や簡単な例えで見る"
+    assert "目標指標を縦軸" in utterances[frames.index(figure_frames[0])]
     assert all(utterances)
     assert all(len(text) <= MAX_FRAME_SPEECH_CHARS for text in utterances)
     assert all("http://" not in text and "https://" not in text for text in utterances)

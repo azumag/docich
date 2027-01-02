@@ -1,6 +1,6 @@
 # Research-paper direct draft slice
 
-Issue #1706 の非本番実装単位。既存 `verified Web material` と native direct LLM dispatch を使い、論文紹介コーナーの8章構造化レコードを作る。
+Issue #1706 の非本番実装単位。既存 `verified Web material` と native direct LLM dispatch を使い、論文紹介コーナーの固定field構造化レコードを作る。
 
 ## 入力
 

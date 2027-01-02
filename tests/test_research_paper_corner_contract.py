@@ -25,6 +25,7 @@ REQUIRED_PAPER_FIELDS = {
     "priorProblem",
     "novelty",
     "experimentStrength",
+    "figureOrSimpleExplanation",
     "limitations",
     "practicalUse",
     "docichApplication",
@@ -126,6 +127,7 @@ RUNTIME_SECTION_ORDER = (
     "priorProblem",
     "novelty",
     "experimentStrength",
+    "figureOrSimpleExplanation",
     "limitations",
     "practicalUse",
     "docichApplication",
@@ -284,17 +286,23 @@ def test_runtime_progression_fails_when_caveats_are_dropped():
 
 
 def test_runtime_section_order_follows_the_design_doc():
-    """The 8-section order is the design doc's required structured order."""
+    """The on-air order follows the direct-draft fixed field set.
+
+    ``applicationTargets`` is generation metadata rather than a spoken chapter,
+    while the already-generated figure explanation is part of the viewer-facing
+    explanation and therefore occupies one bounded on-air section.
+    """
 
     from docich.new_corner_runtime import build_draft, load_corner_fixture
 
     data = load_corner_fixture("research-paper", root=RUNTIME_ROOT)
     draft = build_draft(data)
-    assert [record["order"] for record in draft] == list(range(1, 9))
+    assert [record["order"] for record in draft] == list(range(1, 10))
     assert [record["key"] for record in draft] == list(RUNTIME_SECTION_ORDER)
     assert [record["label"] for record in draft] == [
         "fact",
         "fact",
+        "analysis",
         "analysis",
         "analysis",
         "analysis",
