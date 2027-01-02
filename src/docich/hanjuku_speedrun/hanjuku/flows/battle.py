@@ -854,6 +854,24 @@ def _clear_attack_successor_capture_watch(mem, cur, castle):
         mem.pop('attack_successor_capture_watch', None)
 
 
+def _beaten_behind_a_card(mem, cur, b) -> bool:
+    """Whether the defender on record fell where no panel showed it.
+
+    g2059 2027-01-02 15:02:08-15:02:40 (おかざき): アルファルファ, last read at
+    38, fell to the second ミックミー while its show was skipped, and シュガー
+    49 stepped out. Every panel of シュガー's was then another fight's: the last
+    card went to them unplanned, and ジェラート fell 49 to 0 against 8, egg in
+    hand, with no input for 17 s. Two different roster names after a card of
+    ours cannot be one general.
+    """
+    return (type(cur.get('enemy_hp')) is int and cur['enemy_hp'] > 0
+            and bool(cur.get('cards_selected')) and cur.get('event_duel') is not True
+            and isinstance(cur.get('enemy'), str) and general_max_hp(cur['enemy']) is not None
+            and general_max_hp(b.enemy) is not None
+            and not chart.is_boss_castle(cur.get('castle'))
+            and not {cur['enemy'], b.enemy} & (set(reference.BOSS_GENERALS) | set(chart.BOSSES.values())))
+
+
 def _attack_defender_successor(mem, cur, b):
     """The castle's next defender meets the same attacker after a won fight.
 
@@ -869,10 +887,14 @@ def _attack_defender_successor(mem, cur, b):
     only handed the panel to ``_finished_record_replaced``, which booked
     captured:ファンゴル and opened the new fight after キッシュ was at HP 0.
     A known name must still fit that general's max HP.
+
+    The beaten one's 0 is never on screen when a card kills him while its show
+    is skipped; see ``_beaten_behind_a_card``.
     """
     maximum = general_max_hp(b.enemy)
+    unseen = _beaten_behind_a_card(mem, cur, b)
     eligible = (cur.get('side') == 'attack' and bool(cur.get('castle'))
-                and type(cur.get('enemy_hp')) is int and cur['enemy_hp'] == 0
+                and type(cur.get('enemy_hp')) is int and (cur['enemy_hp'] == 0 or unseen)
                 and type(cur.get('ally_hp')) is int and cur['ally_hp'] > 0
                 and b.ally == cur.get('ally') and b.enemy != cur.get('enemy')
                 and 0 < b.enemy_hp and (maximum is None or b.enemy_hp <= maximum)
@@ -892,7 +914,9 @@ def _attack_defender_successor(mem, cur, b):
     context = {'castle': cur['castle'], 'side': 'attack', 'general': cur['ally'],
                'step': cur.get('step'), 'entry_evidence': cur.get('entry_evidence'),
                'continuous_attack': True}
-    beaten = cur['enemy']
+    beaten, last_read = cur['enemy'], cur['enemy_hp']
+    if unseen:
+        cur['enemy_hp'] = 0         # the next one only steps out over a beaten defender
     previous_egg = cur.get('predecessor_egg_evidence')
     egg_evidence = dict(previous_egg) if isinstance(previous_egg, dict) else {}
     if type(cur.get('egg_selected')) is int and cur['egg_selected'] > 0:
@@ -930,7 +954,8 @@ def _attack_defender_successor(mem, cur, b):
         mem.pop('attack_successor_capture_watch', None)
     _record(mem, 'attack_defender_successor', ally=b.ally, enemy=b.enemy,
             castle=context['castle'], previous_enemy=beaten,
-            observed_metric={'ally_hp': b.ally_hp, 'enemy_hp': b.enemy_hp},
+            observed_metric={'ally_hp': b.ally_hp, 'enemy_hp': b.enemy_hp,
+                             'previous_enemy_last_read_hp': last_read},
             reason='守備将軍を倒した直後に同じ城の次の守備将軍が出たため、城は奪っていないとして次の戦闘へ移行')
     return True
 
