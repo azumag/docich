@@ -15,7 +15,6 @@
       "mediating institution"
     ],
     "thirtySecondSummary": "合成fixture: 海域境界を巡る協議と主張の違いを、歴史・制度・国際法・経済条件から説明する planning 例。",
-    "oneLineSummary": "合成fixture: 海域境界協議を背景から深掘りする国際情勢コーナーの入力例。",
     "whatHappened": "複数の沿岸国が境界線の解釈を巡って協議を再開したが、法的立場は対立したまま。",
     "partyClaims": [
       "State A: 基線の解釈により管轄権がある",
@@ -102,9 +101,7 @@
       "undisclosed agreements",
       "asymmetric information"
     ],
-    "figureOrDiagram": "当事国・海域・制度枠・争点を overlay 用に分離した概念図。",
     "overlayPlan": "event summary, parties, legal position, disputes, indicators",
-    "youtubeIndependentDraft": "YouTube 切り出しでは30秒要約、出来事、主張、制度、歴史、争点、日本への影響、注目指標を独立原稿として再構成。",
     "primarySources": [
       "https://example.org/international-politics/synthetic-maritime-talks",
       "https://example.org/international-politics/synthetic-maritime-talks/statement"
@@ -165,6 +162,6 @@
     "mustStatePreprintStatusIfUnreviewed": true,
     "overlayAndProgressSplitAfterInputContract": true,
     "partialCompletionAllowed": true,
-    "independentYouTubeDraftRequired": true
+    "independentYouTubeDraftRequired": false
   }
 }

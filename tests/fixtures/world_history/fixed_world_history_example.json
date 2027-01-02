@@ -18,7 +18,6 @@
     "regionScope": "multiple historical regions (synthetic)",
     "mapFocus": "border changes, trade routes, industrial cores, and spheres of influence in a synthetic explanatory map",
     "thirtySecondSummary": "合成fixture: 現在の国境・産業・制度を出発点に、直接の前史、さらに遡る要因、転換点、複数地域の視点、現在に残る影響を整理する planning 例。",
-    "oneLineSummary": "合成fixture: 現在から過去へ遡る世界史コーナーの入力例。",
     "directPrehistory": "直接の前史として、条約・通商・戦争・帝国支配・標準化の積み重ねが現在の形を固定した。",
     "immediatePrehistory": "treaties, trade, war, imperial rule, and standardization accumulated into the present form",
     "previousHistory": "the immediate background of today's border and industry pattern",
@@ -141,9 +140,7 @@
       "asymmetric information",
       "disputed chronology"
     ],
-    "figureOrDiagram": "現在の問い、前史、要因、転換点、地域視点、影響を overlay 用に分離した概念図。",
     "overlayPlan": "question, map, timeline, perspectives, impact, labels, source URLs",
-    "youtubeIndependentDraft": "YouTube 切り出しでは現在の問い、直接の前史、さらに遡る要因、転換点、複数地域の視点、現在に残る影響を独立原稿として再構成。",
     "primarySources": [
       "https://example.org/world-history/synthetic-present-to-past",
       "https://example.org/world-history/synthetic-present-to-past/archive"
@@ -213,6 +210,6 @@
     "mustStatePreprintStatusIfUnreviewed": true,
     "overlayAndProgressSplitAfterInputContract": true,
     "partialCompletionAllowed": true,
-    "independentYouTubeDraftRequired": true
+    "independentYouTubeDraftRequired": false
   }
 }

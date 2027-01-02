@@ -589,6 +589,17 @@ def test_engineering_group_unused_category3_fields_are_not_generated_or_required
         assert validate_record(fixture, corner_id)["corner"] == corner_id
 
 
+def test_social_group_unused_category3_fields_are_not_generated_or_required():
+    # Category-2 context metadata such as era/region/eventDate remains
+    # unchanged in this round; only the three unused auxiliary drafts retire.
+    retired = {"oneLineSummary", "figureOrDiagram", "youtubeIndependentDraft"}
+    for corner_id in ("world-history", "international-politics"):
+        assert not retired & set(generated_keys(corner_id))
+        fixture = load_corner_fixture(corner_id)
+        assert not retired & set(fixture["topic"])
+        assert validate_record(fixture, corner_id)["corner"] == corner_id
+
+
 def test_international_produced_record_passes_the_same_contract_as_the_fixture():
     material = _material(
         url="https://example.org/international-politics/verified-material",
@@ -859,12 +870,12 @@ def test_world_history_production_keys_and_overlay_sections_are_explicit():
     keys = generated_keys(WORLD_HISTORY_ID)
     for required in (
         "currentQuestion", "era", "region", "mapFocus",
-        "thirtySecondSummary", "oneLineSummary", "directPrehistory",
+        "thirtySecondSummary", "directPrehistory",
         "deeperCauses", "turningPoints", "multipleRegionPerspectives",
         "lastingImpact", "timeline", "limitations", "uncertainty",
-        "figureOrDiagram", "youtubeIndependentDraft",
     ):
         assert required in keys
+    assert not {"oneLineSummary", "figureOrDiagram", "youtubeIndependentDraft"} & set(keys)
     for deterministic in (
         "title", "topicId", "mapHandling", "labelsPolicy", "segmentLabels",
         "primarySources", "sourcePriority", "citationKeepUrl", "url",
