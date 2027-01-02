@@ -25302,6 +25302,48 @@ def _ranked_storage_census_rows(rows):
                           item[0]))
 
 
+def _ranked_storage_tail_feature_rows(rows):
+    """Return tail rows in the byte-first order summarize_storage publishes."""
+    ranked = []
+    for name, row in rows.items():
+        if not isinstance(row, dict):
+            continue
+        trees = int(row.get("trees") or 0)
+        allocated = int(row.get("allocated_bytes") or 0)
+        json_files = int(row.get("json_files") or 0)
+        json_allocated = int(row.get("json_allocated_bytes") or 0)
+        if not (trees or allocated or json_files or json_allocated):
+            continue
+        ranked.append((name, row, trees, allocated, json_allocated))
+    ranked.sort(key=lambda item: (-item[3], -item[4], -item[2], item[0]))
+    return [(name, row) for name, row, _trees, _allocated, _json_allocated in ranked]
+
+
+def _strip_non_heaviest_tail_age_buckets(census):
+    """Keep only the tail-age histogram the storage monitor publishes.
+
+    ``summarize_storage.py`` renders the age histogram of its first-ranked
+    tail family.  The same histogram on lighter families is repetitive detail
+    under envelope pressure, while the row totals stay available for
+    attribution.  Identify the survivor with the monitor's own byte-first
+    ranking, including its JSON-byte tie break: insertion order is arbitrary,
+    and a positional strip once deleted the real heaviest histogram (#8579).
+    """
+    if not isinstance(census, dict):
+        return
+    features = census.get("other_dir_tail_features")
+    if not isinstance(features, dict):
+        return
+    rows = [row for row in features.values() if isinstance(row, dict)]
+    if not rows:
+        return
+    ranked = _ranked_storage_tail_feature_rows(features)
+    heaviest_name = ranked[0][0] if ranked else None
+    for name, row in features.items():
+        if isinstance(row, dict) and name != heaviest_name:
+            row.pop("age_buckets", None)
+
+
 def _hard_compact_storage_breakdown(section):
     """Aggressively bound storage detail while keeping the schema readable.
 
@@ -25339,24 +25381,6 @@ def _hard_compact_storage_breakdown(section):
                     dict(ranked), SYS_TMP_ROOT_PREFIX_HARD_KEEP_PER_TAIL)
             else:
                 census[key] = dict(ranked[:3])
-        # summarize_storage.py publishes the age histogram of the heaviest tail
-        # family only. The heaviest row must be identified by the same size
-        # ranking used for trimming: when there are few enough rows that the
-        # sort above is skipped, insertion order is arbitrary and a positional
-        # [1:] strip can delete the histogram of the actual heaviest family
-        # while keeping a lighter one (docich#8579).
-        features = census.get("other_dir_tail_features")
-        if isinstance(features, dict):
-            rows = [row for row in features.values() if isinstance(row, dict)]
-            if rows:
-                heaviest = max(
-                    rows,
-                    key=lambda row: (int(row.get("allocated_bytes") or 0),
-                                     int(row.get("files") or 0),
-                                     int(row.get("trees") or row.get("count") or 0)))
-                for row in rows:
-                    if row is not heaviest:
-                        row.pop("age_buckets", None)
     # Fixed row counts are only the first rung of the ladder. Production
     # categories and scan flags are required by summarize_storage.py and must
     # stay, so when they already consume most of the 9 KiB section budget the
@@ -26005,6 +26029,8 @@ def _compact_storage_headroom(section):
             }
             top_level["fixed_shapes"] = kept
             top_level["fixed_shape_order"] = keep_names
+    census = top_level.get("root_census") if isinstance(top_level, dict) else None
+    _strip_non_heaviest_tail_age_buckets(census)
     return _compact_storage_defaults(section)
 
 
@@ -26084,6 +26110,25 @@ def _compact_corners_headroom(section):
         # of the same bounded evidence (see the collection site below).
         retro["decision_plans"] = {
             "status": "output_omitted", "reason": "headroom_compact"}
+    scores = section.get("retro_scores")
+    games = scores.get("games") if isinstance(scores, dict) else None
+    if isinstance(games, dict):
+        for entry in games.values():
+            if not isinstance(entry, dict):
+                continue
+            last = entry.get("last")
+            if not isinstance(last, list) or len(last) <= 1:
+                continue
+            # The aggregate counters remain complete here: records, invalid
+            # rows, producer counts, truncation, age and the longest repeated
+            # score run are the integrity evidence for #2392.  Older tail
+            # samples are repetitive detail, while the newest row preserves
+            # the current producer/score shape.  The hard-kept top-level
+            # projection separately retains the public monitor's five-score
+            # tail for the daily command-brain games.
+            omitted = len(last) - 1
+            entry["last"] = last[-1:]
+            entry["last_omitted"] = omitted
     return _compact_null_empty(section)
 
 

@@ -2426,6 +2426,41 @@ def test_storage_breakdown_hard_ceiling_compacts_instead_of_disappearing():
     assert _diagnostics_json_bytes(compacted) < before
 
 
+def test_storage_headroom_keeps_only_heaviest_tail_age_histogram():
+    module = load_collector()
+    storage = _headroom_storage_section()
+    census = storage['sys_tmp_top_level'].setdefault(
+        'root_census', {'scan_complete': True})
+    census['other_dir_tail_features'] = {
+        'light_first_in_file': {'allocated_bytes': 100, 'files': 1, 'trees': 1,
+                                'age_buckets': {'1h_1d': {'trees': 1}}},
+        'heavy': {'allocated_bytes': 900, 'json_allocated_bytes': 900,
+                  'files': 1, 'trees': 1,
+                  'age_buckets': {'1h_1d': {'trees': 2}}},
+        'middle': {'allocated_bytes': 900, 'json_allocated_bytes': 100,
+                   'files': 99, 'trees': 99,
+                   'age_buckets': {'1h_1d': {'trees': 1}}},
+    }
+
+    compacted = module._compact_storage_headroom(copy.deepcopy(storage))
+
+    rows = compacted['sys_tmp_top_level']['root_census']['other_dir_tail_features']
+    assert rows['heavy']['age_buckets'] == {'1h_1d': {'trees': 2}}
+    assert 'age_buckets' not in rows['light_first_in_file']
+    assert 'age_buckets' not in rows['middle']
+    assert rows['light_first_in_file']['allocated_bytes'] == 100
+    assert rows['middle']['allocated_bytes'] == 900
+
+    census['other_dir_tail_features'] = {
+        'zero_only': {'allocated_bytes': 0, 'json_allocated_bytes': 0,
+                      'json_files': 0, 'trees': 0,
+                      'age_buckets': {'1h_1d': {'trees': 1}}},
+    }
+    compacted = module._compact_storage_headroom(copy.deepcopy(storage))
+    zero_row = compacted['sys_tmp_top_level']['root_census']['other_dir_tail_features']['zero_only']
+    assert 'age_buckets' not in zero_row
+
+
 def test_issue8927_hard_storage_compaction_respects_nine_kib_section_budget():
     module = load_collector()
     storage = _headroom_storage_section()
@@ -8927,6 +8962,33 @@ def test_issue5754_representative_envelope_stays_below_seventy_percent():
     retro = compacted['corners']['retro_corner']
     assert retro['decision_plans'] == {'status': 'output_omitted',
                                        'reason': 'headroom_compact'}
+
+
+def test_headroom_compaction_trims_only_repetitive_score_tail_rows():
+    module = load_collector()
+    original = {
+        'retro_scores': {'games': {'ninvaders': {
+            'present': True, 'readable': True, 'records': 3, 'invalid': 1,
+            'truncated': False, 'sources': {'wrapper': 3}, 'max_same_score_run': 2,
+            'age_sec': 10,
+            'last': [
+                {'ts': 90, 'score': 100, 'source': 'wrapper'},
+                {'ts': 100, 'score': 100, 'source': 'wrapper'},
+            ],
+        }}},
+    }
+    section = copy.deepcopy(original)
+
+    compacted = module._compact_corners_headroom(section)
+
+    entry = compacted['retro_scores']['games']['ninvaders']
+    assert entry['records'] == 3
+    assert entry['invalid'] == 1
+    assert entry['sources'] == {'wrapper': 3}
+    assert entry['max_same_score_run'] == 2
+    assert entry['last'] == [{'ts': 100, 'score': 100, 'source': 'wrapper'}]
+    assert entry['last_omitted'] == 1
+    assert original['retro_scores']['games']['ninvaders']['last'][0]['ts'] == 90
 
 
 def test_issue6269_hard_cascade_landing_in_headroom_band_gets_final_compact():
