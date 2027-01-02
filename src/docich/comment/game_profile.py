@@ -13,7 +13,8 @@ Every sentence below is either an existing production sentence moved here
 (radio persona replacement, non-Soviet game state note) or the explanation of
 how the Hanjuku bot works that the owner specified, bounded static rules reviewed
 from published game sources, corner intros already configured in ``config/games``,
-plus bounded facts measured from the currently active runtime.
+fixed public identities of production broadcast-native views, plus bounded facts
+measured from the currently active runtime.
 Nothing unmeasured about the screen layout is stated.
 """
 
@@ -30,6 +31,11 @@ import time
 from pathlib import Path
 
 from .. import hanjuku_family, hanjuku_finale
+# ``naming.GAME_NAME_PATTERN`` is the canonical game-switch shape.  It allows
+# underscores because production view names include ``information_engineering``;
+# narrowing the comment profile to hyphens would silently restore the unsafe
+# Soviet fallback for exactly that corner.
+from ..naming import GAME_NAME_PATTERN as _CONFIG_GAME_NAME_RE
 from . import (hanjuku_glossary, paper_corner_profile, trpg_corner_profile,
                tsuitate_corner_profile)
 
@@ -99,6 +105,33 @@ TOIRE_GO_OPS_LINES = (
     "画面キャプチャの固定色・位置を読み、決まったルールでキーを送る決定的BOTで、"
     "LLMがリアルタイムに操作しているわけではない",
 )
+
+# Fixed public one-line descriptions for broadcast-native views that do not
+# have a ``config/games/<game>.toml`` entry.  They intentionally state only the
+# corner identity and broad subject already exposed in the production rotation;
+# generated content, live scores, control authority and current screen details
+# remain unknown to this prompt builder.
+VIEW_PROFILE_BLURBS = {
+    "weather-view": "天気予報コーナー。日本各地の天気予報を紹介する",
+    "jiji-news-view": "時事ニュースコーナー。重要な話題をスライドで解説する",
+    "yosou-view": "予想王コーナー。チャネルポイント予想の成績ランキングを発表する",
+    "watch-streak-view": "連続視聴ランキング（Twitchの視聴記録で集計した連続視聴回数の上位を発表）",
+    "mystery-view": "AI探偵ミステリー。視聴者参加型の1話完結推理コーナー",
+    "lawsim-view": "共産主義法律シミュレーター。法律事例のシミュレーションを表示する",
+    "research-paper-view": "研究論文紹介コーナー。検証済みの論文を解説する",
+    "ai-civilization-observer-view": "AI文明観察日記。シミュレーションの変化を観察して解説する",
+    "world-history-view": "世界史コーナー。歴史上の出来事を解説する",
+    "engineering-view": "工学コーナー。工学の仕組みや構造を解説する",
+    "information_engineering-view": "情報工学コーナー。計算機や情報システムの仕組みを解説する",
+    "electronics-view": "電子工学コーナー。電子回路や部品の仕組みを解説する",
+    "architecture-view": "建築コーナー。建築物や構造を解説する",
+    "international-politics-view": "国際政治コーナー。国際関係の出来事を解説する",
+    "physics-view": "物理学コーナー。物理の法則や現象を解説する",
+    "english-view": "英語学習コーナー。英語の語彙や表現を解説する",
+    "geography-world-view": "世界地理コーナー。地域や地形の話題を解説する",
+    "mega-infrastructure-view": "メガインフラコーナー。大規模インフラの仕組みを解説する",
+    "kenbun": "見聞コーナー。テーマ別の教養解説を放送する",
+}
 
 # Same replacement lib/radio_game_context.py applies to radio prompts.
 PERSONA_REPLACE = (
@@ -257,7 +290,6 @@ CONFIG_GAME_INTRO_LIMIT = 240
 #: Canonical maximum for the one-line corner summary exported in a profile.
 #: Both consumers reject longer values instead of silently truncating a claim.
 PROFILE_BLURB_LIMIT = 300
-_CONFIG_GAME_NAME_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 
 
 def configured_game_intro(game: str) -> str:
@@ -302,15 +334,18 @@ def configured_game_entry_exists(game: str) -> bool:
         return False
 
 
-def configured_game_profile(game: str, intro: str) -> dict:
+def generic_non_soviet_profile(game: str, intro: str, *, corner: bool = False) -> dict:
     """Build the generic non-Soviet profile, with no invented facts when intro is empty."""
-    description = intro or "このゲームの基本説明は現在確認できません。"
+    subject = "コーナー" if corner else "ゲーム"
+    english_noun = "corner" if corner else "game"
+    english_title_noun = "Corner" if corner else "Game"
+    description = intro or f"この{subject}の基本説明は現在確認できません。"
     intro_sentence = (
         description if description.endswith(("。", ".", "!", "?", "！", "？")) else description + "。"
     )
     game_state = (
         f"現在のメイン画面: {game} — {intro_sentence}"
-        "ソ連ゲームのスコア・盤面・ピース・建国統計はこのゲームの状況ではありません。"
+        f"ソ連ゲームのスコア・盤面・ピース・建国統計はこの{subject}の状況ではありません。"
         "現在の画面状態・進行・結果・操作について、メモにない細部は推測で補わず、"
         "確認できる事実の範囲で自然に答えてください。"
     )
@@ -319,15 +354,15 @@ def configured_game_profile(game: str, intro: str) -> dict:
         "細かい画面状態や勝敗はこのメモにないため、推測で補わないこと。"
     )
     rules_en = (
-        f"【Current Game Rules ({game})】\n"
-        "This is a non-Soviet game on the main screen. Use only the "
+        f"【Current {english_title_noun} Rules ({game})】\n"
+        f"This is a non-Soviet {english_noun} on the main screen. Use only the "
         "confirmed basic description in the current game-state memo. Never explain it with the "
         "Soviet game's rules (countries, merging, score), and do not describe it as "
         "viewer-controlled unless that memo explicitly says so. Do not invent detailed controls, "
         "current screen facts, wins or losses; answer naturally within confirmed facts."
     )
     rules_ja = (
-        f"\t【現在のゲームの基本ルール（{game}）】\n"
+        f"\t【現在の{subject}の基本ルール（{game}）】\n"
         f"\t- {description}\n"
         "\t- ゲーム状態メモに明示がない限り、自動操作・視聴者チャット操作の有無を断定しないこと\n"
         "\t- ソ連ゲームの国・併合・得点のルールで説明しないこと。このメモにある基本説明を超える細かい操作方法・現在の画面状態・勝敗は推測で作らず、確認できる事実の範囲で自然に答えること"
@@ -345,6 +380,11 @@ def configured_game_profile(game: str, intro: str) -> dict:
     if intro:
         profile["blurb"] = intro
     return profile
+
+
+def configured_game_profile(game: str, intro: str) -> dict:
+    """Generic profile for a config-owned retro game."""
+    return generic_non_soviet_profile(game, intro)
 
 
 def doushi_profile_context(state_dir: Path | None) -> tuple[str, str]:
@@ -1147,6 +1187,9 @@ def build(game: str, *, config: Path | None = None, state_dir: Path | None = Non
         }
     if game in ("sorengame", "soren91"):
         return None
+    view_blurb = VIEW_PROFILE_BLURBS.get(game)
+    if view_blurb is not None:
+        return generic_non_soviet_profile(game, view_blurb, corner=True)
     if not configured_game_entry_exists(game):
         return None
     # A malformed or unreadable config still proves that the active screen is a

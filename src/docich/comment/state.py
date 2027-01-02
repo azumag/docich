@@ -340,6 +340,12 @@ class CommentState:
         stamp = datetime.fromtimestamp(now).strftime("%Y%m%d_%H%M%S")
         path = directory / f"{stamp}_{token}_{mode}.txt"
         path.write_text(text + "\n", encoding="utf-8")
+        # Retention below is ordered by file mtime because the legacy shell used
+        # ``ls -1t``.  When a caller injects the logical clock (as the golden
+        # replay does), that same clock must therefore own the mtime as well;
+        # otherwise several quick writes can share one filesystem timestamp and
+        # the random token in the filename decides which reply is evicted.
+        os.utime(path, (now, now))
         try:
             lines = hash_file.read_text(encoding="utf-8").split("\n")[:-1] if hash_file.exists() else []
         except OSError:

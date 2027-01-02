@@ -427,14 +427,14 @@ def _write_comment_active_game(tmp_path: Path, game: str = "twenty48") -> Path:
     return canonical
 
 
-def _run_legacy_profile_sanitizer(tmp_path: Path, blurb_expression: str) -> dict:
-    canonical = _write_comment_active_game(tmp_path)
+def _run_legacy_profile_sanitizer(tmp_path: Path, blurb_expression: str, *, game: str = "twenty48") -> dict:
+    canonical = _write_comment_active_game(tmp_path, game)
     launcher = tmp_path / "profile-launcher"
     write_executable(
         launcher,
         "#!/usr/bin/env python3\n"
-        "import json\n"
-        f"print(json.dumps({{'schema': 1, 'game': 'twenty48', 'blurb': {blurb_expression}}}, ensure_ascii=False))\n",
+        "import json, sys\n"
+        f"print(json.dumps({{'schema': 1, 'game': sys.argv[1], 'blurb': {blurb_expression}}}, ensure_ascii=False))\n",
     )
     result = run_bash(
         "source \"$1\"; export DOCICH_GAME_SWITCH_CANONICAL_FILE=\"$2\" DOCICH_COMMENT_PROFILE=\"$3\"; "
@@ -452,6 +452,12 @@ def _run_legacy_profile_sanitizer(tmp_path: Path, blurb_expression: str) -> dict
 def test_legacy_profile_sanitizer_keeps_a_bounded_one_line_blurb(tmp_path: Path) -> None:
     assert _run_legacy_profile_sanitizer(tmp_path, "'profile説明'") == {
         "game": "twenty48", "blurb": "profile説明"}
+
+
+def test_legacy_profile_sanitizer_accepts_a_canonical_underscore_game_name(tmp_path: Path) -> None:
+    assert _run_legacy_profile_sanitizer(
+        tmp_path, "'profile説明'", game="information_engineering-view") == {
+            "game": "information_engineering-view", "blurb": "profile説明"}
 
 
 def test_legacy_profile_sanitizer_rejects_a_multiline_blurb(tmp_path: Path) -> None:

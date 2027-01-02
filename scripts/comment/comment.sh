@@ -1270,7 +1270,7 @@ try:
     game = active.get("game") if isinstance(active, dict) else ""
 except Exception:
     raise SystemExit(0)
-if not isinstance(game, str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,63}", game) or game in ("sorengame", "soren91"):
+if not isinstance(game, str) or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", game) or game in ("sorengame", "soren91"):
     raise SystemExit(0)
 
 
@@ -1376,7 +1376,7 @@ try:
     game = active.get("game") if isinstance(active, dict) else ""
 except Exception:
     game = ""
-if isinstance(game, str) and re.fullmatch(r"[a-z0-9][a-z0-9-]{0,63}", game) and game not in ("sorengame", "soren91"):
+if isinstance(game, str) and re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", game) and game not in ("sorengame", "soren91"):
     sys.stdout.write(game)
 PY
 )

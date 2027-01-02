@@ -269,6 +269,49 @@ def test_config_intro_launcher_emits_the_retro_game_profile():
     assert "アルメニア" not in profile["game_rules_ja"]
 
 
+@pytest.mark.parametrize("game, needle", [
+    ("weather-view", "天気予報コーナー"),
+    ("jiji-news-view", "時事ニュースコーナー"),
+    ("information_engineering-view", "情報工学コーナー"),
+    ("research-paper-view", "研究論文紹介コーナー"),
+])
+def test_broadcast_view_profiles_replace_soviet_rules_without_calling_them_games(game, needle):
+    profile = game_profile.build(game)
+    assert profile is not None and profile["game"] == game
+    assert profile["blurb"] == game_profile.VIEW_PROFILE_BLURBS[game]
+    assert needle in profile["game_state"]
+    assert needle in profile["game_rules_ja"]
+    assert "このコーナーの状況ではありません" in profile["game_state"]
+    assert "このゲームの状況ではありません" not in profile["game_state"]
+    assert "【Current Corner Rules" in profile["game_rules"]
+    assert "non-Soviet corner" in profile["game_rules"]
+    assert "【現在のコーナーの基本ルール" in profile["game_rules_ja"]
+    assert "ソ連ゲームの国・併合・得点のルールで説明しないこと" in profile["game_rules_ja"]
+    assert profile["ops_lines"] == []
+    for key in ("game_state", "ui_memo", "game_rules", "game_rules_ja"):
+        assert len(profile[key]) <= 1500
+        assert not any(ch in profile[key] for ch in "$`\\<>\x7f")
+    assert all(line.startswith("\t") for line in profile["game_rules_ja"].split("\n"))
+
+
+def test_view_profile_keys_stay_aligned_with_the_public_viewer_names():
+    from docich.stream_category import VIEWER_GAME_NAMES
+
+    for game, blurb in game_profile.VIEW_PROFILE_BLURBS.items():
+        assert game == "kenbun" or game in VIEWER_GAME_NAMES
+        if game != "kenbun":
+            assert VIEWER_GAME_NAMES[game] in blurb
+
+
+def test_information_engineering_launcher_accepts_the_canonical_underscore_game_name():
+    result = _run("information_engineering-view", cwd=ROOT)
+    assert result.returncode == 0, result.stderr
+    profile = json.loads(result.stdout)
+    assert profile["game"] == "information_engineering-view"
+    assert "情報工学コーナー" in profile["game_rules_ja"]
+    assert "アルメニア" not in profile["game_rules_ja"]
+
+
 @pytest.mark.parametrize("game", ["sorengame", "soren91", "external-video-view", "", "unknown"])
 def test_games_without_a_profile_get_none(game):
     assert game_profile.build(game) is None
