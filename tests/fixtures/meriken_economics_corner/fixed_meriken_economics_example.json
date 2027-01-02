@@ -40,7 +40,7 @@
     "mustStatePreprintStatusIfUnreviewed": true,
     "overlayAndProgressSplitAfterInputContract": true,
     "partialCompletionAllowed": true,
-    "independentYouTubeDraftRequired": true
+    "independentYouTubeDraftRequired": false
   },
   "topic": {
     "title": "Synthetic Fixture: Why do prices rise? Inflation and central-bank rates",
@@ -99,7 +99,6 @@
     "macroEconomics": "インフレ・金利・財政",
     "microEconomics": "価格・需要・供給・均衡",
     "thirtySecondSummary": "合成fixture: インフレや金利のニュースを入口に、ミクロ・マクロ・国際経済・労働・産業組織・公共経済を解説する planning 例。",
-    "oneLineSummary": "合成fixture: メリケンの経済学講座コーナーの入力例。",
     "todayQuestionTitle": "今日の問い",
     "merikenSection": "メリケンの見方",
     "modelSection": "経済学上のモデル",
@@ -132,9 +131,7 @@
     "limitations": "合成 fiction fixture であり、実統計・実ニュース・実政策の検証は未実施。一次資料で更新が必要。",
     "limitationsAndCaveats": "synthetic fixture only; no real verification",
     "uncertainty": "未確認の公表、非公開合意、市場・政策の不確実性。",
-    "figureOrDiagram": "需要供給・金利伝達・分配を overlay 用に分離した概念図。",
     "overlayPlan": "question, meriken view, model, data, counterarguments, distribution, news application",
-    "youtubeIndependentDraft": "YouTube 切り出しでは30秒要約、今日の問い、メリケンの見方、モデル、データ、反対論、負担分布、ニュース適用を独立原稿として再構成。",
     "primarySources": [
       "https://example.org/meriken-economics/synthetic-inflation-and-rates",
       "https://example.org/meriken-economics/synthetic-inflation-and-rates/statement"
