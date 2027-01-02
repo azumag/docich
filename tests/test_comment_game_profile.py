@@ -200,8 +200,7 @@ def test_config_intro_profile_replaces_soviet_rules_for_retro_games(game, needle
     assert "戦闘" not in profile["game_state"]
     assert "Never explain it with the Soviet game's rules" in profile["game_rules"]
     assert "do not describe it as viewer-controlled" in profile["game_rules"]
-    assert "自動進行または自動操作" in profile["game_rules_ja"]
-    assert "視聴者チャット操作のゲームとして説明しないこと" in profile["game_rules_ja"]
+    assert "自動操作・視聴者チャット操作の有無を断定しないこと" in profile["game_rules_ja"]
     assert "ソ連ゲームの国・併合・得点のルールで説明しないこと" in profile["game_rules_ja"]
     assert profile["ops_lines"] == []
     for key in ("game_state", "ui_memo", "game_rules", "game_rules_ja"):
@@ -210,7 +209,7 @@ def test_config_intro_profile_replaces_soviet_rules_for_retro_games(game, needle
     assert all(line.startswith("\t") for line in profile["game_rules_ja"].split("\n"))
 
 
-def test_config_intro_profile_fails_closed_for_unsafe_or_malformed_intro(tmp_path, monkeypatch):
+def test_config_intro_profile_omits_unsafe_intro_but_stays_non_soviet(tmp_path, monkeypatch):
     monkeypatch.setattr(game_profile, "REPO_GAMES_DIR", tmp_path)
     config = tmp_path / "twenty48.toml"
     bad_docs = [
@@ -225,17 +224,36 @@ def test_config_intro_profile_fails_closed_for_unsafe_or_malformed_intro(tmp_pat
     for document in bad_docs:
         config.write_text(document, encoding="utf-8")
         assert game_profile.configured_game_intro("twenty48") == ""
-        assert game_profile.build("twenty48") is None
+        profile = game_profile.build("twenty48")
+        assert profile is not None
+        assert "このゲームの基本説明は現在確認できません" in profile["game_state"]
+        assert "このゲームの基本説明は現在確認できません" in profile["game_rules_ja"]
+        assert "ソ連ゲームのスコア・盤面・ピース・建国統計はこのゲームの状況ではありません" in profile["game_state"]
+        assert "$含む" not in profile["game_rules_ja"]
+        assert "<unsafe>" not in profile["game_rules_ja"]
 
     config.write_text('[corner]\nintro = "合成の2048説明。"\n', encoding="utf-8")
     assert game_profile.configured_game_intro("twenty48") == "合成の2048説明。"
     assert game_profile.build("twenty48")["game"] == "twenty48"
     assert game_profile.configured_game_intro("../twenty48") == ""
+    assert not game_profile.configured_game_entry_exists("../twenty48")
+    assert game_profile.build("missing") is None
 
     link = tmp_path / "ninvaders.toml"
     link.symlink_to(config)
     assert game_profile.configured_game_intro("ninvaders") == ""
-    assert game_profile.build("ninvaders") is None
+    profile = game_profile.build("ninvaders")
+    assert profile is not None
+    assert "このゲームの基本説明は現在確認できません" in profile["game_state"]
+
+
+def test_configured_game_without_intro_gets_a_minimal_non_soviet_profile():
+    # freedroid has a config entry but no [corner].intro.  That absence must not
+    # re-enable the Soviet fallback when the game somehow owns the main screen.
+    profile = game_profile.build("freedroid")
+    assert profile is not None and profile["game"] == "freedroid"
+    assert "このゲームの基本説明は現在確認できません" in profile["game_state"]
+    assert "ソ連ゲームのスコア・盤面・ピース・建国統計はこのゲームの状況ではありません" in profile["game_state"]
 
 
 def test_config_intro_launcher_emits_the_retro_game_profile():
@@ -247,7 +265,7 @@ def test_config_intro_launcher_emits_the_retro_game_profile():
     assert "アルメニア" not in profile["game_rules_ja"]
 
 
-@pytest.mark.parametrize("game", ["sorengame", "soren91", "external-video-view", "freedroid", "", "unknown"])
+@pytest.mark.parametrize("game", ["sorengame", "soren91", "external-video-view", "", "unknown"])
 def test_games_without_a_profile_get_none(game):
     assert game_profile.build(game) is None
 

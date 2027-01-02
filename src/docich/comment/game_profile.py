@@ -260,10 +260,10 @@ def configured_game_intro(game: str) -> str:
     """Return the bounded public ``[corner].intro`` configured for ``game``.
 
     Retro rotation games already carry one-sentence launch descriptions in
-    ``config/games/*.toml``.  Those descriptions are the only
-    generic rules fact used here: malformed TOML, missing intros, overlong
-    text, control characters and template/shell metacharacters all fail closed
-    to no profile rather than being sanitized into a different claim.
+    ``config/games/*.toml``.  Those descriptions are the only generic rules
+    fact used here: malformed TOML, missing intros, overlong text, control
+    characters and template/shell metacharacters omit the intro rather than
+    being sanitized into a different claim.
     """
     if not isinstance(game, str) or not _CONFIG_GAME_NAME_RE.fullmatch(game):
         return ""
@@ -287,9 +287,20 @@ def configured_game_intro(game: str) -> str:
     return text if _hanjuku_safe_text(text, CONFIG_GAME_INTRO_LIMIT) == text else ""
 
 
+def configured_game_entry_exists(game: str) -> bool:
+    """Whether ``game`` names any ``config/games`` entry, even an unreadable one."""
+    if not isinstance(game, str) or not _CONFIG_GAME_NAME_RE.fullmatch(game):
+        return False
+    path = REPO_GAMES_DIR / f"{game}.toml"
+    return path.exists() or path.is_symlink()
+
+
 def configured_game_profile(game: str, intro: str) -> dict:
-    """Build the generic non-Soviet profile from one configured intro sentence."""
-    intro_sentence = intro if intro.endswith(("。", ".", "!", "?", "！", "？")) else intro + "。"
+    """Build the generic non-Soviet profile, with no invented facts when intro is empty."""
+    description = intro or "このゲームの基本説明は現在確認できません。"
+    intro_sentence = (
+        description if description.endswith(("。", ".", "!", "?", "！", "？")) else description + "。"
+    )
     game_state = (
         f"現在のメイン画面: {game} — {intro_sentence}"
         "ソ連ゲームのスコア・盤面・ピース・建国統計はこのゲームの状況ではありません。"
@@ -302,7 +313,7 @@ def configured_game_profile(game: str, intro: str) -> dict:
     )
     rules_en = (
         f"【Current Game Rules ({game})】\n"
-        "This is a non-Soviet game shown by the broadcast's automated corner. Use only the "
+        "This is a non-Soviet game on the main screen. Use only the "
         "confirmed basic description in the current game-state memo. Never explain it with the "
         "Soviet game's rules (countries, merging, score), and do not describe it as "
         "viewer-controlled unless that memo explicitly says so. Do not invent detailed controls, "
@@ -310,8 +321,8 @@ def configured_game_profile(game: str, intro: str) -> dict:
     )
     rules_ja = (
         f"\t【現在のゲームの基本ルール（{game}）】\n"
-        f"\t- {intro}\n"
-        "\t- この配信では自動進行または自動操作で映している。ゲーム状態メモに明示がない限り、視聴者チャット操作のゲームとして説明しないこと\n"
+        f"\t- {description}\n"
+        "\t- ゲーム状態メモに明示がない限り、自動操作・視聴者チャット操作の有無を断定しないこと\n"
         "\t- ソ連ゲームの国・併合・得点のルールで説明しないこと。このメモにある基本説明を超える細かい操作方法・現在の画面状態・勝敗は推測で作らず、確認できる事実の範囲で自然に答えること"
     )
     return {
@@ -1119,8 +1130,13 @@ def build(game: str, *, config: Path | None = None, state_dir: Path | None = Non
         }
     if game in ("sorengame", "soren91"):
         return None
-    intro = configured_game_intro(game)
-    return configured_game_profile(game, intro) if intro else None
+    if not configured_game_entry_exists(game):
+        return None
+    # A malformed or unreadable config still proves that the active screen is a
+    # configured non-Soviet game. Omit the unconfirmed intro but keep the
+    # minimal non-Soviet profile; returning None here would let the caller fall
+    # back to the Soviet state/rules, which is precisely the unsafe failure mode.
+    return configured_game_profile(game, configured_game_intro(game))
 
 
 def default_state_dir() -> Path:
