@@ -102,13 +102,14 @@ class ReloadOperatorTests(unittest.TestCase):
         tmux.session = "docich"
         tmux.has_window.side_effect = [True, True]
         tmux.pane_states_checked.return_value = [SimpleNamespace(dead=False)]
-        with mock.patch.object(operator, "load_global", return_value=self._global()):
+        with mock.patch.object(operator, "load_global", return_value=self._global()), \
+                mock.patch.object(operator, "_wait_for_worker_processes"):
             result = operator.reload_worker(Path("config.toml"), tmux=tmux, sleep=lambda _: None)
 
         self.assertEqual(result, {"status": "reloaded", "worker": "trading"})
         tmux.ensure_session.assert_called_once_with()
         tmux.kill_window.assert_called_once_with("trading")
-        tmux.new_window.assert_called_once_with(
+        tmux.new_window_checked.assert_called_once_with(
             "trading",
             [
                 "/home/ubuntu/docich/bin/docich",
@@ -118,7 +119,10 @@ class ReloadOperatorTests(unittest.TestCase):
                 "trading",
             ],
         )
-        tmux.pane_states_checked.assert_called_once_with("docich:trading")
+        self.assertEqual(
+            tmux.pane_states_checked.call_args_list,
+            [mock.call("docich:trading"), mock.call("docich:trading")],
+        )
 
     def test_reload_can_start_missing_worker_but_refuses_disabled_worker(self):
         tmux = mock.Mock()
@@ -144,6 +148,26 @@ class ReloadOperatorTests(unittest.TestCase):
         with mock.patch.object(operator, "load_global", return_value=self._global()):
             with self.assertRaises(PaperCornerError):
                 operator.reload_worker(Path("config.toml"), tmux=tmux, sleep=lambda _: None)
+
+    def test_reload_failure_category_is_the_only_public_exit_signal(self):
+        error = operator.ReloadWorkerError("previous_worker_still_running", "previous worker still running")
+        with mock.patch.object(operator, "reload_worker", side_effect=error):
+            rc = operator.main(["--config", "config.toml", "--reload-worker"])
+        self.assertEqual(rc, operator.RELOAD_EXIT_CODES["previous_worker_still_running"])
+        self.assertEqual(set(operator.RELOAD_EXIT_CODES), {
+            "disabled",
+            "existing_state_unverifiable",
+            "stop_state_unverifiable",
+            "previous_worker_still_running",
+            "window_create_failed",
+            "start_missing",
+            "new_state_unverifiable",
+            "startup_exited",
+        })
+        self.assertTrue(all(60 <= code <= 67 for code in operator.RELOAD_EXIT_CODES.values()))
+
+        with mock.patch.object(operator, "reload_worker", side_effect=PaperCornerError("other")):
+            self.assertEqual(operator.main(["--config", "config.toml", "--reload-worker"]), 2)
 
 
 class ReloadWorkflowPolicyTests(unittest.TestCase):
