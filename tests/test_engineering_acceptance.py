@@ -6,9 +6,9 @@ Covers the 7 MVP acceptance items:
 2. 1テーマについて一次情報を収集した原稿が生成できる
 3. 「問題 → 原理 → 構造 → 故障 → 安全設計」の原稿が生成できる
 4. 出典を保持する
-5. 配信用 overlay へ章・図・要点を表示できる
+5. 配信用 overlay へ章・要点を表示できる
 6. コーナーを自動進行できる
-7. YouTube 切り出しを想定した独立原稿を生成できる（MVP)
+7. 放送・後段pipelineで使わない補助原稿を生成必須にしない（分類3整理）
 
 All tests are passive/offline: they load fixed synthetic fixtures and assert on
 the structured draft, overlay payload, progression frames, and theme candidates.
@@ -155,10 +155,10 @@ def test_sources_are_retained_in_fixture_and_overlay():
 
 
 # ---------------------------------------------------------------------------
-# 5. 配信用 overlay へ章・図・要点を表示できる
+# 5. 配信用 overlay へ章・要点を表示できる
 # ---------------------------------------------------------------------------
 
-def test_overlay_displays_chapters_diagram_and_key_points():
+def test_overlay_displays_chapters_and_key_points():
     data = load_corner_fixture("engineering", root=FIXTURE_ROOT)
     overlay = render_overlay(data)
     # 章 (sections): one entry per design-doc section with heading + text.
@@ -167,9 +167,9 @@ def test_overlay_displays_chapters_diagram_and_key_points():
         assert section["heading"] and section["heading"].strip()
         assert _section_text_nonempty(section), f"empty text in section {section['key']}"
         assert section["order"] >= 1
-    # 図 (figureOrDiagram): diagram/schematic description retained for overlay.
-    assert overlay["figureOrDiagram"] and overlay["figureOrDiagram"].strip()
-    assert "図" in overlay["figureOrDiagram"] or "模式図" in overlay["figureOrDiagram"] or "断面図" in overlay["figureOrDiagram"]
+    # figureOrDiagram had no view consumer and is no longer required for new
+    # engineering drafts.  The overlay keeps tolerating it for legacy records.
+    assert overlay.get("figureOrDiagram") is None
     # 要点 (summary/thirtySecondSummary): key point summary for the overlay header.
     assert overlay["summary"] and overlay["summary"].strip()
     assert overlay["title"] and overlay["title"].strip()
@@ -197,21 +197,19 @@ def test_can_auto_advance_through_bounded_progression_frames():
 
 
 # ---------------------------------------------------------------------------
-# 7. YouTube 切り出しを想定した独立原稿を生成できる（MVP)
+# 7. 放送・後段pipelineで使わない補助原稿を生成必須にしない（分類3整理）
 # ---------------------------------------------------------------------------
 
-def test_youtube_independent_draft_exists_for_clip_extraction():
+def test_unused_auxiliary_drafts_are_not_required_generation_fields():
     data = load_corner_fixture("engineering", root=FIXTURE_ROOT)
     topic = data["topic"]
-    draft_text = topic.get("youtubeIndependentDraft")
-    assert draft_text and draft_text.strip(), "youtubeIndependentDraft must be non-empty"
-    # The independent draft should reference the 5 chapters so a clip can be
-    # reconstructed standalone.
-    for keyword in ("要約", "問題", "原理", "構造", "故障", "安全設計"):
-        assert keyword in draft_text, f"independent draft missing keyword: {keyword}"
-    # Non-production acceptance marks the independent draft as required.
+    # The category-3 audit found no runtime/view/pipeline consumer for these
+    # fields.  Keeping them required would only add generation cost and create
+    # more schema-failure surface without changing the broadcast.
+    for key in ("oneLineSummary", "figureOrDiagram", "youtubeIndependentDraft"):
+        assert key not in topic
     acceptance = data["nonProductionAcceptance"]
-    assert acceptance["independentYouTubeDraftRequired"] is True
+    assert acceptance["independentYouTubeDraftRequired"] is False
     assert acceptance["overlayAndProgressSplitAfterInputContract"] is True
 
 

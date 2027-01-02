@@ -10,7 +10,6 @@
     "mechanismTheme": "CPUキャッシュとキャッシュコヒーレンス",
     "problemContext": "hypothetical multi-core workload with shared counters and producer/consumer queues on a shared-memory machine",
     "thirtySecondSummary": "合成fixture: マルチコアCPUでは、キャッシュ・コヒーレンス・メモリConsistencyにより共有状態の更新が可視化されるタイミングが変わり、素朴な共有変数は性能と正しさのトレードオフを露呈する。",
-    "oneLineSummary": "合成fixture: CPUキャッシュの仕組みを題材に、素朴な方法・情報工学上の仕組み・実装例・失敗・トレードオフを説明する情報工学コーナーの入力例。",
     "requirementsAndConstraints": [
       "低レイテンシ・高スループット",
       "逐次一貫性ではなく必要な整合性レベルの選択",
@@ -23,8 +22,6 @@
     "failureModes": "lost update、stale read、再順序化による不変条件違反、false sharingによるスループット劣化、デッドロック、ABA、メモリリークに相当する更新欠落。",
     "tradeoffs": "強整合性は待ちとバリアが増えスループットを下げ、弱整合性は性能を上げるが推論と検証コストを上げる。キャッシュライン充填はfalse sharingを防ぐがメモリ使用量と局所性を犠牲にする。",
     "limitations": "合成 fixture であり、実在ハードウェアの計測・検証・一般化は未実施である。キャッシュサイズ・レイテンシ・命令列は架空であり、一次資料で再確認する必要がある。",
-    "figureOrDiagram": "CPU/キャッシュ階層図、キャッシュライン状態遷移図、false sharingの前後比較図、メモリバリアの配置図、perfカウンタの時系列を overlay 用に分離する。",
-    "youtubeIndependentDraft": "YouTube 切り出しでは、30秒要約、素朴な共有変数の失敗、キャッシュ階層とコヒーレンス、メモリConsistency、実装例、失敗モード、トレードオフを独立した原稿として再構成する。",
     "primarySources": [
       "https://example.org/information-engineering/synthetic-cache-coherence",
       "https://example.org/information-engineering/synthetic-cache-coherence/specification"
@@ -75,6 +72,6 @@
     "mustIncludeFailureAndTradeoffs": true,
     "overlayAndProgressSplitAfterInputContract": true,
     "partialCompletionAllowed": true,
-    "independentYouTubeDraftRequired": true
+    "independentYouTubeDraftRequired": false
   }
 }
