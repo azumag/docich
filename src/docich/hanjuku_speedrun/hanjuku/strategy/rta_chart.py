@@ -795,7 +795,7 @@ def hands_off(mem, order) -> bool:
             return True
     if not marches(mem) or not isinstance(order, dict):
         return False
-    if order.get('corridor') is True and order.get('purpose') == 'move':
+    if (order.get('corridor') is True or order.get('corridor_hero') is True) and order.get('purpose') == 'move':
         # Chapter 9 is one road: its moves are the relay that feeds the front
         # and the hero's walk behind it, and there is always somebody marching.
         # g1841 04:26-04:57 2026-12-25: 主人公 stood at ハヤク while タオ and
@@ -1569,20 +1569,32 @@ def _arrival_probe(mem, owned):
                 or sortie.get('general') in marches(mem)
                 or type(asked.get(castle)) is int and 0 <= now - asked[castle] < routes.PROBE_INTERVAL):
             continue
-        site = chart.boss_castle(mem.get('chapter') or 0)
-        if not param(mem, 'boss_only', False):
-            open_sites = [c for c in chart.castles(mem.get('chapter') or 0)
+        chapter = mem.get('chapter') or 0
+        site = chart.boss_castle(chapter)
+        purpose = 'attack'
+        road = chart.corridor(chapter)
+        if (chapter == 9 and castle in road
+                and chart.corridor_next(chapter, owned) is None):
+            # On chapter 9's completed road the receipt is the same read-only
+            # hop the corridor planner mints: an interior castle aims one hop
+            # forward, and only the last castle aims at the boss.
+            at = road.index(castle)
+            if at + 1 < len(road):
+                site = road[at + 1]
+                purpose = 'move'
+        elif not param(mem, 'boss_only', False):
+            open_sites = [c for c in chart.castles(chapter)
                           if c not in owned and not chart.is_boss_castle(c) and routes.allowed(mem, castle, c)]
             # With every castle ours only the boss is left to aim at. Chapter 12
             # then minted no read at all: the hero stood at the hub for 500 to
             # 700 observations while the boss waves waited to see him there.
-            site = min(open_sites, key=lambda c: (_cells(mem.get('chapter') or 0, castle, c), c),
+            site = min(open_sites, key=lambda c: (_cells(chapter, castle, c), c),
                        default=site if _staged_hero_due(mem, sortie) else None)
         if site is None:
             continue
         return {'general': chart_adjust.PROBE_GENERAL, 'source': castle,
                 'target': site, 'cards': [], 'after': None,
-                'purpose': 'attack', 'source_probe': True, 'roster_probe': True,
+                'purpose': purpose, 'source_probe': True, 'roster_probe': True,
                 'arrival_receipt': True,
                 'note': f'暫定: {castle}{ARRIVAL_NOTE}'}
     return None
@@ -2047,7 +2059,7 @@ def arrange(mem, candidates, request) -> dict:
                     *(o for o in rest if o.get('roster_probe') is not True)]
             if probe_first:
                 hidden_probe, rest = rest[0], rest[1:]
-    if boss_only and not sends or reads_stops(mem):
+    if (boss_only and (not sends or chapter == 9)) or reads_stops(mem):
         probe = _arrival_probe(mem, owned)
         if probe is not None:
             rest = [probe, *(o for o in rest if o.get('source') != probe['source']
