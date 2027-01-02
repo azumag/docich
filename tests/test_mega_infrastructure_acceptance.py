@@ -4,11 +4,11 @@ Covers the design doc's overlay/progression acceptance phase
 (``docs/superpowers/specs/2026-10-14-mega-infrastructure-corner-design.md``):
 
 - the overlay exposes the theme, the system sections (what it supports through
-  social/economic impact), the figure, the segment labels, and citation URLs;
+  social/economic impact), the segment labels, and citation URLs;
 - progression is a bounded start -> sections -> end sequence;
 - citation URLs persist from the start frame to the end frame;
-- the input keeps the independently usable YouTube draft outline and the
-  map/schematic handling note the later overlay layer consumes.
+- the input keeps the map/schematic handling note unchanged while unused
+  auxiliary generation fields stay out of the required contract.
 
 All tests are passive/offline: they load the fixed synthetic fixture through
 the non-production runtime layer.
@@ -53,7 +53,9 @@ def test_overlay_displays_the_design_doc_acceptance_set():
     keys = [section["key"] for section in overlay["sections"]]
     for key in DISPLAY_SECTION_KEYS:
         assert key in keys
-    assert overlay["figureOrDiagram"]
+    # figureOrDiagram had no view consumer and is no longer required for new
+    # mega-infrastructure drafts; legacy records may still carry it.
+    assert overlay.get("figureOrDiagram") is None
     assert overlay["segmentLabels"] == ["fact", "analysis", "forecast"]
     assert overlay["citationUrls"]
     for url in overlay["citationUrls"]:
@@ -75,10 +77,11 @@ def test_progression_is_bounded_and_preserves_citation_urls():
     assert validate_status(data, frames)["totalFrames"] == len(frames)
 
 
-def test_fixture_retains_youtube_draft_and_map_handling_note():
+def test_fixture_retains_map_handling_note_without_unused_auxiliary_drafts():
     data = load_corner_fixture("mega-infrastructure", root=FIXTURE_ROOT)
     topic = data["topic"]
-    assert topic["youtubeIndependentDraft"]
+    for key in ("oneLineSummary", "figureOrDiagram", "youtubeIndependentDraft"):
+        assert key not in topic
     assert topic["mapAndDiagramHandling"]
     assert topic["limitations"]
     assert topic["uncertainty"]

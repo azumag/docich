@@ -48,7 +48,7 @@
     "mustKeepCitations": true,
     "overlayAndProgressSplitAfterInputContract": true,
     "partialCompletionAllowed": true,
-    "independentYouTubeDraftRequired": true
+    "independentYouTubeDraftRequired": false
   },
   "topic": {
     "title": "Synthetic Fixture: Why Do 23 People Make a Birthday Match Likely?",
@@ -74,7 +74,6 @@
     "intuitiveSummary": "合成fixture: 対の数が日数を追い越すところで確率が半分を越える、という直感的な見立て。",
     "intuitiveConclusion": "合成fixture: 23人で半分、という驚きの最小例から、対の数の効果を覚える。",
     "thirtySecondSummary": "合成fixture: 誕生日問題は相補事象で解け、n=23で約50%になるのは対の数が日数より速く増えているからである。",
-    "oneLineSummary": "合成fixture: 身近な「23人で半分?」から確率の入力契約を示す planning 例。",
     "requirementsAndConstraints": [
       "独立同分布・365日 (うるう年を扱わない) という前提の明示",
       "対の数 n(n−1)/2 が支配することの説明",
@@ -113,8 +112,6 @@
     ],
     "limitations": "合成fixtureであり、実際の人口分布・ seasonality・双子頻度の影響は未検証。数値は教育目的の架空例。",
     "uncertainty": "均一独立を仮定しており、実社会の誕生日分布は一様ではない。本番使用前に再計算と一次資料で裏付けが必要。",
-    "figureOrDiagram": "n versus p の曲線図に、n=23での50%オーバーレイと、対の数が生む増加率の矢印を重ねる。概略図。",
-    "youtubeIndependentDraft": "YouTube 切り出しでは、問いと直感的な予想から入り、小さい例・モデル・一般化・応用・直感の見立てを独立した原稿として再構成する。",
     "primarySources": [
       "https://example.org/math/synthetic-birthday-probability",
       "https://example.org/math/synthetic-combinatorics-reference"

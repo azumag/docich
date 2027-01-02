@@ -6,7 +6,7 @@ Covers the design doc's phase-2 (overlay and progression) acceptance items:
    grammar/usage, nuance, similar expressions, alternative example, citation
 2. コーナーを自動進行できる (automatic progression from start to finish)
 3. 出典URLが最後まで保持される (citation URL persistence)
-4. YouTube 切り出しを想定した独立原稿がある (independent YouTube-shaped script)
+4. 放送・後段pipelineで使わない補助原稿を生成必須にしない
 
 All tests are passive/offline: they load the fixed synthetic fixture and assert
 on the structured draft, overlay payload, and progression frames.
@@ -139,15 +139,19 @@ def test_citation_urls_persist_from_start_frame_to_end_frame():
 
 
 # ---------------------------------------------------------------------------
-# 4. independent YouTube-shaped script
+# 4. unused auxiliary drafts are not required
 # ---------------------------------------------------------------------------
 
-def test_youtube_independent_draft_exists_for_clip_extraction():
+def test_unused_auxiliary_drafts_are_not_required_generation_fields():
     data = load_fixture()
-    draft_text = data["topic"].get("youtubeIndependentDraft")
-    assert draft_text and draft_text.strip(), "youtubeIndependentDraft must be non-empty"
+    topic = data["topic"]
+    # The category-3 audit found no runtime/view/pipeline consumer for these
+    # fields.  Keeping them required would only add generation cost and create
+    # more schema-failure surface without changing the broadcast.
+    for key in ("oneLineSummary", "figureOrDiagram", "youtubeIndependentDraft"):
+        assert key not in topic
     acceptance = data["nonProductionAcceptance"]
-    assert acceptance["independentYouTubeDraftRequired"] is True
+    assert acceptance["independentYouTubeDraftRequired"] is False
     assert acceptance["overlayAndProgressSplitAfterInputContract"] is True
 
 
