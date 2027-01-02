@@ -11,9 +11,9 @@ UI memo, operational memo). The prompt templates are not touched here.
 
 Every sentence below is either an existing production sentence moved here
 (radio persona replacement, non-Soviet game state note) or the explanation of
-how the Hanjuku bot works that the owner specified, plus bounded facts measured
-from the currently active runtime. Nothing unmeasured about the screen layout
-is stated.
+how the Hanjuku bot works that the owner specified, bounded static rules reviewed
+from published game sources, plus bounded facts measured from the currently
+active runtime. Nothing unmeasured about the screen layout is stated.
 """
 
 from __future__ import annotations
@@ -50,6 +50,52 @@ DOUSHI_RULES_JA = (
     "【同志カード大賞コーナー】\n"
     "このコーナーのカードルールのメモはありません。ゲーム状態メモにある実測ランキングだけを使い、"
     "カードのルールや順位を推測で補わないこと。"
+)
+
+TOIRE_GO = "toire-go"
+TOIRE_GO_URL = "https://toire-7684c.web.app/1and2/main.html"
+TOIRE_GO_BLURB = f"トイレへGO(ブラウザゲーム、公開ページ: {TOIRE_GO_URL})"
+# These control facts come from the published HSP source reviewed by the
+# gameplay brain.  They intentionally stay basic: the live screenshot distance,
+# lane position and attempt result are not available to this prompt builder.
+TOIRE_GO_RULES_EN = (
+    "【Current Game Rules (トイレへGO)】\n"
+    "Toire he Go is a browser action game. Move the runner who urgently needs a toilet, "
+    "avoid pedestrians, cars and other obstacles, and reach the toilet. Arrow keys or WASD move, "
+    "Space jumps, and Shift accelerates; horizontal movement remains possible during a jump. "
+    "In this broadcast a deterministic bot observes the browser canvas and sends the same "
+    "keyboard inputs automatically; it is not a text game and viewers are not controlling "
+    "the runner through chat. Never explain it with the Soviet game's rules (countries, "
+    "merging, score). When explaining the game or how to play it, include the public page "
+    f"URL {TOIRE_GO_URL} exactly once. Do not invent current screen details, unconfirmed "
+    "wins or losses, or detailed mechanics missing from this memo; answer naturally within "
+    "confirmed facts."
+)
+TOIRE_GO_RULES_JA = (
+    "\t【現在のゲームの基本ルール（トイレへGO）】\n"
+    "\t- ブラウザで動くアクションゲーム。漏れそうな主人公を操作し、通行人・車などの障害物を避けながらトイレを目指す\n"
+    "\t- 矢印キーかWASDで移動、Spaceでジャンプ、Shiftで加速。ジャンプ中も左右移動できる\n"
+    "\t- この配信ではAIがブラウザ画面を観測して自動操作している。テキストベースゲームではなく、視聴者チャット操作ではない\n"
+    "\t- ソ連ゲームの国・併合・得点のルールで説明しないこと。現在の画面詳細や未確認の勝敗、メモにない細かい仕様は推測で作らず、確認できる事実の範囲で自然に答えること\n"
+    f"\t- ゲーム内容や遊び方を説明するときは、公開ページ {TOIRE_GO_URL} を必ず1回だけ添えること"
+)
+TOIRE_GO_UI_MEMO = (
+    "【現在のメイン画面（トイレへGO）】ブラウザゲームをAIが自動操作しています。"
+    f"公開ページは {TOIRE_GO_URL} です。"
+    "残り距離・位置・勝敗などの逐次状況はこのメモにないため、推測で補わないこと。"
+)
+# The shared non-Soviet suffix mentions battles; this corner has none, so the
+# same fail-closed contract is written with the toilet game's actual unknowns.
+TOIRE_GO_GAME_STATE = (
+    f"現在のメイン画面: {TOIRE_GO} — {TOIRE_GO_BLURB}。"
+    "ソ連ゲームのスコア・盤面・ピース・建国統計はこのゲームの状況ではありません。"
+    "現在の位置・残り距離・障害物・勝敗など、メモにない細部は推測で補わず、"
+    "確認できる事実の範囲で自然に答えてください。"
+)
+TOIRE_GO_OPS_LINES = (
+    "- 【トイレへGO BOTの仕組み】視聴者がBOTの動き方やAI操作を聞いたときだけ使う。"
+    "画面キャプチャの固定色・位置を読み、決まったルールでキーを送る決定的BOTで、"
+    "LLMがリアルタイムに操作しているわけではない",
 )
 
 # Same replacement lib/radio_game_context.py applies to radio prompts.
@@ -948,6 +994,17 @@ def build(game: str, *, config: Path | None = None, state_dir: Path | None = Non
             "game_rules": DOUSHI_RULES_EN,
             "game_rules_ja": DOUSHI_RULES_JA,
             "ops_lines": [],
+        }
+    if game == TOIRE_GO:
+        return {
+            "schema": SCHEMA,
+            "game": game,
+            "persona_replace": [list(pair) for pair in PERSONA_REPLACE],
+            "game_state": TOIRE_GO_GAME_STATE,
+            "ui_memo": TOIRE_GO_UI_MEMO,
+            "game_rules": TOIRE_GO_RULES_EN,
+            "game_rules_ja": TOIRE_GO_RULES_JA,
+            "ops_lines": list(TOIRE_GO_OPS_LINES),
         }
     if game == SPEEDRUN:
         if config is None:

@@ -53,6 +53,7 @@ GAME_BLURBS = {
     "awkaster": "awkaster。AWKで書かれたレイキャスターFPS。ダンジョンを探索してモンスターを撃ち、エレベーターを目指す",
     "astra": "Astra 3D。ターミナルで動くASCIIの3D都市探索。自動シティツアーで街並みや車、天候を映す",
     "nethack": "NetHack(CLIローグライク)",
+    game_profile.TOIRE_GO: game_profile.TOIRE_GO_BLURB,
     "hanjuku-hero": game_profile.HANJUKU_BLURB,
     game_profile.SPEEDRUN: game_profile.SPEEDRUN_BLURB,
     "paper-view": paper_corner_profile.BLURB,
