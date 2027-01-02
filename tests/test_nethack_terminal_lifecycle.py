@@ -2,11 +2,13 @@
 from dataclasses import replace
 from pathlib import Path
 import time
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
 
 from docich import config, game_switch
+from docich.naming import runtime_names
 from docich.adapters.base import AdapterError
 from docich.adapters.nethack import NethackCoordinatorAdapter
 from docich.adapters.soren import SorenCoordinatorAdapter
@@ -15,6 +17,21 @@ from test_nethack_adapter import _root, _spec
 
 
 class TestRollbackIsolation(CoordinatorTestBase):
+    def setUp(self):
+        super().setUp()
+        # The fake adapter never creates real tmux targets.  Whether their
+        # absence probe raises (no tmux server) or strictly returns False
+        # (another xdist worker started one) is environment-dependent, and the
+        # latter would incorrectly prove this intentionally un-cleanable fake
+        # candidate dead.  Keep the candidate's nominal targets present so the
+        # test always exercises the failed-cleanup path it is written for.
+        names = runtime_names(2)
+        tmux = SimpleNamespace(
+            window_target_exists=lambda target, strict=False: target in {names.game_window, names.agent_window},
+            session_target_exists=lambda target, strict=False: target == names.adapter_session,
+        )
+        self.coordinator._probe_tmux = lambda: tmux
+
     def leak_candidate(self):
         self.coordinator.start("nethack")
         self.behaviors["robots"].update(
