@@ -17,7 +17,7 @@ import random
 import time
 from typing import Callable, Iterable, Mapping, MutableMapping, Sequence
 
-from .liquidity import MAX_ENTRY_SPREAD_BPS, MIN_ACTIVE_BAR_FRACTION, active_bar_fraction
+from .liquidity import ACTIVITY_BARS, MAX_ENTRY_SPREAD_BPS, MIN_ACTIVE_BAR_FRACTION
 from .market_data import MarketFrame, MarketFrameError
 from .models import MarketInfo
 from .ohlcv_store import BAR_MS, OhlcvStore, day_start_ms
@@ -474,6 +474,16 @@ def _sell_valuation_book(close: Decimal, spread_bps: Decimal) -> _SyntheticBook:
     return _SyntheticBook(bid=bid, ask=max(bid, close))
 
 
+def _frame_from_normalized_window(symbol: str, window: Sequence[NormalizedBar]) -> MarketFrame:
+    return MarketFrame(
+        symbol=str(symbol),
+        timeframe_seconds=BAR_SECONDS,
+        timestamps=tuple(bar.ts_ms / 1000.0 for bar in window),
+        closes=tuple(bar.close for bar in window),
+        volumes=tuple(bar.volume for bar in window),
+    )
+
+
 def replay_frame(symbol: str, bars: Sequence[NormalizedBar], end_index: int) -> MarketFrame:
     """Build exactly the 25-bar past-only frame visible at one bar close."""
     start = max(0, end_index - HISTORY_LIMIT + 1)
@@ -491,13 +501,7 @@ def replay_frame(symbol: str, bars: Sequence[NormalizedBar], end_index: int) -> 
     # frame directly instead of re-decimalizing the same 25 rows for every
     # IS/OOS/stress pass.  OHLCV timestamps remain bucket-start seconds, exactly
     # as ``frame_from_ohlcv`` exposed them.
-    return MarketFrame(
-        symbol=str(symbol),
-        timeframe_seconds=BAR_SECONDS,
-        timestamps=tuple(bar.ts_ms / 1000.0 for bar in window),
-        closes=tuple(bar.close for bar in window),
-        volumes=tuple(bar.volume for bar in window),
-    )
+    return _frame_from_normalized_window(symbol, window)
 
 
 def _date_for_ts_ms(ts_ms: int) -> str:
@@ -599,6 +603,24 @@ def simulate_symbol(
     pending: dict[str, object] | None = None
     timed_out = False
 
+    # Contiguity and activity are deterministic properties of the normalized
+    # bar sequence.  Compute them once in O(n) instead of rescanning the same
+    # 24/25-bar window for every IS, OOS, v3-comparison and spread-stress pass.
+    contiguous_lengths: list[int] = []
+    active_counts: list[int] = []
+    contiguous_length = 0
+    active_count = 0
+    for index, item in enumerate(bars):
+        if index and item.ts_ms - bars[index - 1].ts_ms == BAR_MS:
+            contiguous_length += 1
+        else:
+            contiguous_length = 1
+        contiguous_lengths.append(contiguous_length)
+        active_count += 1 if item.volume > 0 else 0
+        if index >= ACTIVITY_BARS:
+            active_count -= 1 if bars[index - ACTIVITY_BARS].volume > 0 else 0
+        active_counts.append(active_count)
+
     def finish_position(
         *,
         bar: NormalizedBar,
@@ -645,10 +667,21 @@ def simulate_symbol(
             continue
         if index + 1 < HISTORY_LIMIT:
             continue
-        try:
-            frame = replay_frame(str(symbol), bars, index)
-        except MarketFrameError:
+        # ``replay_frame`` rejects a 25-bar window containing a UTC-day hole.
+        # The precomputed run length is the same predicate, and knowing it up
+        # front lets cache-hit passes avoid constructing thousands of frames
+        # whose only use was an entry scan that is already memoized.
+        if contiguous_lengths[index] < HISTORY_LIMIT:
             continue
+        frame: MarketFrame | None = None
+
+        def current_frame() -> MarketFrame:
+            nonlocal frame
+            if frame is None:
+                start = index - HISTORY_LIMIT + 1
+                replay_window = bars[start:index + 1]
+                frame = _frame_from_normalized_window(symbol, replay_window)
+            return frame
 
         # Exits are evaluated before new entry logic, matching the worker's
         # close-first safety posture.  No same-bar exit is possible for a buy
@@ -659,7 +692,7 @@ def simulate_symbol(
             books = {str(symbol): book}
             cost_basis = {str(symbol): (D("1"), position["entry_price"], position["entry_at"])}
             exits = scan_experiment_exits(
-                {str(symbol): frame}, cost_basis, spec, now=bar_close_at, books=books, markets=markets
+                {str(symbol): current_frame()}, cost_basis, spec, now=bar_close_at, books=books, markets=markets
             )
             if exits.opportunities:
                 chosen = exits.opportunities[0]
@@ -694,12 +727,16 @@ def simulate_symbol(
         if position is None and pending is None:
             if spread > MAX_ENTRY_SPREAD_BPS:
                 continue
-            if active_bar_fraction(frame) < MIN_ACTIVE_BAR_FRACTION:
+            # At this point the replay window always has exactly HISTORY_LIMIT
+            # bars; active_bar_fraction() inspects the newest ACTIVITY_BARS of
+            # those volumes.  Normalized volumes are already finite Decimals,
+            # so this rolling count is the same value without another window scan.
+            if D(active_counts[index]) / D(ACTIVITY_BARS) < MIN_ACTIVE_BAR_FRACTION:
                 continue
             if entry_scan_cache is not None and index in entry_scan_cache:
                 entry_rule_id = entry_scan_cache[index]
             else:
-                entries = scan_experiment_entries({str(symbol): frame}, spec, now=bar_close_at)
+                entries = scan_experiment_entries({str(symbol): current_frame()}, spec, now=bar_close_at)
                 entry_rule_id = (
                     entries.opportunities[0].strategy_id.split(":")[-1]
                     if entries.opportunities else None

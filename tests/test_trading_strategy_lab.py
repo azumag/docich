@@ -30,6 +30,7 @@ from docich.trading.strategy_lab import (  # noqa: E402
     persist_evaluation,
     save_pending_experiment,
     save_strategy_experiment,
+    scan_experiment_entries,
 )
 from docich.trading.strategy_runtime import set_active_experiment  # noqa: E402
 
@@ -102,6 +103,54 @@ def experiment_payload(experiment_id: str = "lab-a") -> dict:
         ],
         "max_pair_correlation": 0.70,
     }
+
+
+def test_scan_entries_stops_all_rule_after_first_false_condition(monkeypatch):
+    import docich.trading.strategy_lab as lab
+
+    payload = experiment_payload("lab-all-short-circuit")
+    spec = experiment_from_mapping(payload)
+    frames = {"BTC/JPY": frame("BTC/JPY", [100, 100, 100, 100])}
+
+    original = lab._feature
+    calls = []
+
+    def counting_feature(*args, **kwargs):
+        calls.append((args[1], args[2]))
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(lab, "_feature", counting_feature)
+    result = scan_experiment_entries(frames, spec, now=NOW)
+    assert result.opportunities == ()
+    # return_bps is already false on the flat frame; the expensive RSI rolling
+    # calculation cannot alter an all-of rule after that false condition.
+    assert calls == [("return_bps", 3)]
+
+
+def test_scan_entries_reuses_repeated_feature_calculation_across_rules(monkeypatch):
+    import docich.trading.strategy_lab as lab
+
+    payload = experiment_payload("lab-feature-cache")
+    second_rule = dict(payload["entry_rules"][0])
+    second_rule["rule_id"] = "entry-2"
+    second_rule["conditions"] = [dict(item) for item in payload["entry_rules"][0]["conditions"]]
+    payload["entry_rules"].append(second_rule)
+    spec = experiment_from_mapping(payload)
+    frames = {"BTC/JPY": frame("BTC/JPY", [100, 100, 100, 103])}
+
+    original = lab._feature
+    calls = []
+
+    def counting_feature(*args, **kwargs):
+        calls.append((args[1], args[2]))
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(lab, "_feature", counting_feature)
+    result = scan_experiment_entries(frames, spec, now=NOW)
+    assert len(result.opportunities) == 2
+    # Both rules use the same return/RSI lookbacks.  The scan-local memo keeps
+    # the deterministic value computation at two calls instead of four.
+    assert calls == [("return_bps", 3), ("rsi", 3)]
 
 
 def _global(root: Path):

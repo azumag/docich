@@ -187,6 +187,62 @@ def test_entry_scan_cache_reuses_identical_deterministic_simulation(monkeypatch)
     assert calls == []
 
 
+def test_entry_scan_cache_hit_does_not_rebuild_replay_frame(monkeypatch):
+    spec = experiment_from_mapping({
+        "experiment_id": "bt_no_entry",
+        "name": "backtest no-entry fixture",
+        "thesis": "cache-hit frame construction regression fixture",
+        "entry_rules": [{
+            "rule_id": "entry",
+            "combine": "all",
+            "conditions": [{"feature": "return_bps", "op": ">=", "threshold": "100000", "lookback": 2}],
+        }],
+        "exit_rules": [{
+            "rule_id": "exit",
+            "combine": "all",
+            "conditions": [{"feature": "pnl_bps", "op": ">=", "threshold": "100"}],
+        }],
+    })
+    data = rows([100] * 40)
+    cache = {}
+    first = simulate_symbol(data, spec, symbol="BTC/JPY", spread_bps="20", entry_scan_cache=cache)
+    assert cache and set(cache.values()) == {None}
+
+    real_frame = backtest_module.MarketFrame
+    frame_calls = []
+
+    def counting_frame(*args, **kwargs):
+        frame_calls.append(1)
+        return real_frame(*args, **kwargs)
+
+    monkeypatch.setattr(backtest_module, "MarketFrame", counting_frame)
+    second = simulate_symbol(data, spec, symbol="BTC/JPY", spread_bps="20", entry_scan_cache=cache)
+    assert second == first
+    assert frame_calls == []
+
+
+def test_simulate_symbol_rolling_activity_matches_liquidity_threshold():
+    spec = experiment()
+    closes = [100] * 30
+
+    def cache_for(positive_count):
+        volumes = ["0"] * len(closes)
+        for index in range(1, positive_count + 1):
+            volumes[index] = "1"
+        cache = {}
+        simulate_symbol(
+            rows(closes, volumes=volumes), spec, symbol="BTC/JPY", spread_bps="20",
+            entry_scan_cache=cache,
+        )
+        return cache
+
+    # At the first eligible bar the frame contains indices 0..24 and the
+    # liquidity check inspects the newest 24 volumes (indices 1..24).
+    assert cache_for(12)[24] == "entry"
+    # A blocked bar never reaches the entry scan, so it has no memoized rule.
+    assert 24 not in cache_for(11)
+
+
 def test_v4_limit_is_half_spread_below_close_and_fill_has_maker_rebate():
     limit = maker_limit_price(D("100"), D("20"))
     assert limit == D("99.900")
