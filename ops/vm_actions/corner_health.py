@@ -72,6 +72,31 @@ CORNER_STATE_NAMES = (
     "trpg_corner",
 )
 
+# Positional schema used by the collector when the whole corners section is
+# omitted at the diagnostics hard ceiling. The monitor must accept both this
+# schema and the legacy object rows: a scheduler/deploy race can otherwise pair
+# a new monitor with diagnostics produced by the previous production checkout.
+CORNER_STATE_WIRE_SCHEMA = 2
+CORNER_STATE_WIRE_FIELDS = (
+    "present", "status", "game", "started_at", "completed_at",
+    "recovery_required", "end_reason",
+    "audio_delivery_status", "audio_delivery_reason", "audio_next_index",
+    "start_failure_code", "switch_error_code", "settle_refused_reason",
+)
+
+
+def _decode_corner_state_wire(value):
+    """Decode one schema-2 positional fallback row, or return ``None``."""
+    if (not isinstance(value, list) or not value
+            or len(value) > len(CORNER_STATE_WIRE_FIELDS)):
+        return None
+    row = dict(zip(CORNER_STATE_WIRE_FIELDS, value))
+    # The producer emits a row only after proving the state file was readable.
+    # Restoring that invariant here keeps the downstream fallback contract the
+    # same as the legacy object rows without paying for the repeated key/value.
+    row["readable"] = True
+    return row
+
 # Fixed latch taxonomy (docich.corner_rotation.ERROR_KINDS /
 # collect_diagnostics.ROTATION_ERROR_KINDS). Unknown values project as
 # ``unknown`` instead of free text.
@@ -1423,11 +1448,14 @@ def _corner_state_entries(corners, rotation):
     fallback = (rotation or {}).get("corner_states")
     if not isinstance(fallback, dict):
         fallback = {}
+    fallback_schema = (rotation or {}).get("corner_states_schema")
     entries = {}
     for name in CORNER_STATE_NAMES:
         entry = corners.get(name)
         if not isinstance(entry, dict) or entry.get("readable") is not True:
             entry = fallback.get(name)
+            if fallback_schema == CORNER_STATE_WIRE_SCHEMA:
+                entry = _decode_corner_state_wire(entry)
         if isinstance(entry, dict) and entry.get("readable") is True:
             entries[name] = entry
     return entries

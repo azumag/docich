@@ -2959,14 +2959,18 @@ def test_corners_whole_section_drop_keeps_switch_and_ledger_skeleton():
     assert [row['corner'] for row in rows]==['hanjuku-hero','nsnake']
     assert rows[0]['error_kind']=='execution-error'
     assert rows[0]['reason_code']=='failed-corner-slot-released'
+    assert dec['corner_rotation']['corner_states_schema']==module.CORNER_STATE_WIRE_SCHEMA
     states=dec['corner_rotation']['corner_states']
-    assert states['tsuitate_corner']['status']=='failed'
-    assert states['tsuitate_corner']['switch_error_code']=='source_fence_lost'
-    assert states['tsuitate_corner']['settle_refused_reason']=='canonical-unstable'
-    assert states['yoso_corner']['status']=='completed'
-    assert states['yoso_corner']['end_reason']=='audio-complete'
-    assert states['yoso_corner']['readable'] is True
-    assert 'evidence' not in states['yoso_corner']
+    fields=module.CORNER_STATE_WIRE_FIELDS
+    tsuitate=dict(zip(fields,states['tsuitate_corner']))
+    assert tsuitate['status']=='failed'
+    assert tsuitate['switch_error_code']=='source_fence_lost'
+    assert tsuitate['settle_refused_reason']=='canonical-unstable'
+    yoso=dict(zip(fields,states['yoso_corner']))
+    assert yoso['status']=='completed'
+    assert yoso['end_reason']=='audio-complete'
+    assert yoso['present'] is True
+    assert 'evidence' not in yoso
     assert len(json.dumps(decoded).encode('utf-8'))<=module.HARD_JSON_BYTES
 
 
