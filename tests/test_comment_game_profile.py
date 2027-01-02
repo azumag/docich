@@ -1036,6 +1036,38 @@ def test_new_corner_profile_uses_the_active_runtime_topic(tmp_path):
     assert "このメモに無い細部" in profile["ui_memo"]
 
 
+def test_new_corner_profile_includes_only_the_active_frame(tmp_path):
+    _write_new_corner_runtime(tmp_path)
+    runtime_dir = tmp_path / "runtimes" / "g2-abcdef12"
+    (runtime_dir / "active_frame.json").write_text(json.dumps({
+        "schema_version": 1, "active_frame_index": 2,
+        "speaking": True, "updated_at": time.time(),
+    }), encoding="utf-8")
+
+    profile = game_profile.build("geography-world-view", state_dir=tmp_path)
+
+    assert "現在のframe: 3/10枚目" in profile["game_state"]
+    assert "現在のframe: 3/10枚目" in profile["ui_memo"]
+    assert "見出し:" in profile["game_state"]
+    assert "内容:" in profile["game_state"]
+    assert "未来のframe内容は創作しないこと" in profile["game_state"]
+
+
+def test_new_corner_profile_omits_a_stale_active_frame(tmp_path):
+    _write_new_corner_runtime(tmp_path)
+    runtime_dir = tmp_path / "runtimes" / "g2-abcdef12"
+    (runtime_dir / "active_frame.json").write_text(json.dumps({
+        "schema_version": 1, "active_frame_index": 2,
+        "speaking": True, "updated_at": time.time() - 60,
+    }), encoding="utf-8")
+
+    profile = game_profile.build("geography-world-view", state_dir=tmp_path)
+
+    assert "放送テーマ: Why Singapore matters" in profile["game_state"]
+    assert "現在のframe:" not in profile["game_state"]
+    assert "見出し:" not in profile["game_state"]
+
+
 def test_new_corner_profile_falls_back_when_the_runtime_identity_mismatches(tmp_path):
     _write_new_corner_runtime(tmp_path, active_game="physics-view")
 
