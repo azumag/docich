@@ -600,6 +600,10 @@ def still_walking(mem, sortie) -> bool:
 def tick(mem):
     """One free-map observation: menus stop the field clock, so only these count."""
     passed = 2 if waiting(mem) else 1      # L+R doubles the field clock
+    if mem.get('chapter') == 9:
+        for entry in (mem.get('boss_wave_generals') or {}).values():
+            if isinstance(entry, dict):
+                entry['field'] = int(entry.get('field') or 0) + passed
     for key, book in (('rta_marches', marches(mem)), ('rta_moves', moves(mem))):
         if not book:
             continue

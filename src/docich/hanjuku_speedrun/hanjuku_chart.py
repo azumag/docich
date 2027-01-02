@@ -422,6 +422,13 @@ CH9_EAST_MOUTH = (674, 212)
 # so +16 world px could land only +8 px right when approached from the west.
 # +24 is +3 view px and leaves at least +16 world px of effective right shift.
 CH9_AMBUSH_X_OFFSET = 24
+# Where the boss's round comes closest to イデ！: every lap it walks down the
+# column of its cells (674, 213..365). ``CH9_AMBUSH_X_OFFSET`` is already added.
+# Units that stood 24 px or less from that line met it (キャンディー (676, 208),
+# ヘパイストス (684, 544) on the same kind of cell), units 30 px off did not
+# (five at (668, 208), リーキ at (668, 280); laps of 2026-12-30 and 2027-01-01).
+# The straight march from the castle passes north of the cliff's top (y 348).
+CH9_BOSS_STATIONS = ((698, 261), (698, 245), (698, 229))
 
 
 def ch9_boss_x_shifted(chapter, cell):
