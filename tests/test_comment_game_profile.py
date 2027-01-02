@@ -1286,6 +1286,7 @@ def _write_market_paper_runtime(state_dir, *, game="stock-paper-view", market="s
         connection.executescript("""
             CREATE TABLE metrics (ts REAL PRIMARY KEY, body TEXT NOT NULL);
             CREATE TABLE fills (id TEXT PRIMARY KEY, ts REAL NOT NULL, body TEXT NOT NULL);
+            CREATE TABLE reports (id TEXT PRIMARY KEY, body TEXT NOT NULL);
         """)
         now = time.time() if as_of is None else as_of
         metric = {
@@ -1306,9 +1307,15 @@ def _write_market_paper_runtime(state_dir, *, game="stock-paper-view", market="s
         connection.execute("INSERT INTO metrics VALUES (?,?)", (now, json.dumps(metric)))
         connection.execute("INSERT INTO fills VALUES (?,?,?)",
                            ("close-1", now - 3, json.dumps(fill)))
+        report = {"period_pnl_jpy": "870.4", "complete": True}
+        connection.execute("INSERT INTO reports VALUES (?,?)",
+                           ("stocks:1", json.dumps(report)))
         connection.commit()
     finally:
         connection.close()
+    (root / "selector-state.json").write_text(json.dumps({
+        "focused_symbols": ["7203", "9984"], "as_of": time.time() if as_of is None else as_of,
+    }), encoding="utf-8")
     return active
 
 
@@ -1320,6 +1327,8 @@ def test_stock_paper_profile_uses_committed_metrics_without_investment_invention
     assert "評価資産は+1002451円" in profile["game_state"]
     assert "確定損益は+1200円、含み損益は+1250円" in profile["game_state"]
     assert "保有は2件（7203、9984）" in profile["game_state"]
+    assert "注目銘柄: 7203、9984" in profile["game_state"]
+    assert "直近発表の期間損益は+870円（確定）" in profile["game_state"]
     assert "直近の決済: 6758、損切りで-341円" in profile["game_state"]
     assert "価格予測・投資助言" in profile["game_state"]
     assert profile["ui_memo"].startswith("【現在のペーパートレード】評価資産は")

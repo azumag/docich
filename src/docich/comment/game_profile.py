@@ -834,6 +834,11 @@ def _latest_market_metric(db_path: Path) -> dict | None:
                 "SELECT body FROM metrics ORDER BY ts DESC LIMIT 1").fetchone()
             fills = connection.execute(
                 "SELECT body FROM fills ORDER BY ts DESC LIMIT 12").fetchall()
+            try:
+                report_row = connection.execute(
+                    "SELECT body FROM reports ORDER BY rowid DESC LIMIT 1").fetchone()
+            except sqlite3.Error:
+                report_row = None
         finally:
             connection.close()
         if row is None:
@@ -847,7 +852,12 @@ def _latest_market_metric(db_path: Path) -> dict | None:
             if isinstance(fill, dict) and fill.get("kind") == "close":
                 close_fill = fill
                 break
-        return {"metric": metric, "close_fill": close_fill}
+        report = None
+        if report_row is not None:
+            candidate = json.loads(report_row[0])
+            if isinstance(candidate, dict):
+                report = candidate
+        return {"metric": metric, "close_fill": close_fill, "report": report}
     except Exception:
         return None
 
@@ -911,6 +921,26 @@ def market_paper_profile_context(game: str, state_dir: Path | None, *, clock=Non
         market_as_of = 0.0
     if not math.isfinite(market_as_of) or now - market_as_of > 20:
         facts.append("価格入力は確認中で、表示値は最新でない可能性がある。")
+    if market == "stocks":
+        selector = _read_json_bounded(
+            Path(state_dir) / "market-paper" / market / "selector-state.json", 64 * 1024)
+        focused = selector.get("focused_symbols") if isinstance(selector, dict) else None
+        try:
+            selector_as_of = float(selector.get("as_of")) if isinstance(selector, dict) else 0.0
+        except (TypeError, ValueError):
+            selector_as_of = 0.0
+        if (isinstance(focused, list) and math.isfinite(selector_as_of)
+                and 0 <= now - selector_as_of <= 90):
+            focused_symbols = [symbol for symbol in focused[:4]
+                               if isinstance(symbol, str) and _MARKET_SYMBOL_RE.fullmatch(symbol)]
+            if focused_symbols:
+                facts.append("注目銘柄: " + "、".join(focused_symbols) + "。")
+    report = latest.get("report")
+    if isinstance(report, dict) and report.get("complete") in (True, False):
+        period_pnl = _market_money_text(report.get("period_pnl_jpy"))
+        if period_pnl:
+            certainty = "確定" if report["complete"] is True else "暫定"
+            facts.append(f"直近発表の期間損益は{period_pnl}（{certainty}）。")
     close_fill = latest.get("close_fill")
     if isinstance(close_fill, dict):
         symbol = close_fill.get("symbol")
