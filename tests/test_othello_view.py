@@ -47,6 +47,14 @@ def test_ai_turn_label_has_no_stray_leading_colon():
     assert "data.yourTurn===false?':AIの手番'" not in ov.HTML
 
 
+def test_transient_poll_failure_keeps_last_verified_board_briefly():
+    assert "let lastGoodAt=null;" in ov.HTML
+    assert "render(data);\n  // Only a payload that actually rendered" in ov.HTML
+    assert "lastGoodAt=performance.now();\n }catch(e){applyFailure();}" in ov.HTML
+    assert "if(lastGoodAt===null||performance.now()-lastGoodAt>5000)setUnavailable(true);" in ov.HTML
+    assert "setUnavailable(false);\n}" in ov.HTML
+
+
 def test_control_url_validation_is_fail_closed():
     assert ov.validate_control_url("http://127.0.0.1:8800/room/snapshot")
     assert ov.validate_control_url("https://othello.example.workers.dev/room/snapshot")
