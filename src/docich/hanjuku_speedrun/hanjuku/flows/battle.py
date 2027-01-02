@@ -3482,7 +3482,8 @@ def _power_mash(mem, cur, *, taps=POWER_TAPS, frames=3, wait_ms=50):
 
 
 SILENT_MELEE_FRAMES = 3         # a card list or a command box still drawing takes one or two
-SILENT_EGG_RISK_FRAMES = MELEE_HOLD_LIMIT      # an enemy who checks the clash or the wall keeps his egg meanwhile
+# An enemy who checks the clash or the wall keeps his egg meanwhile, and a menu asked for may still come.
+SILENT_HELD_FRAMES = MELEE_HOLD_LIMIT
 # These note what a frame showed; none of them decides an input.
 _PASSIVE_RECORDS = frozenset({'battle_occlusion_readthrough', 'castle_defender_seen'})
 
@@ -3504,15 +3505,16 @@ def battle_frame(screen: Screen, mem):
     if actions or any(r.get('decision') not in _PASSIVE_RECORDS for r in (mem.get('_records') or ())[seen:]):
         mem.pop('battle_silence', None)
         return actions
-    frames = watch['n'] + 1 if isinstance(watch, dict) and 0 <= now - watch.get('tick', -9) <= 1 else 1
+    going_on = isinstance(watch, dict) and type(watch.get('tick')) is int and 0 <= now - watch['tick'] <= 1
+    frames = watch['n'] + 1 if going_on else 1
     mem['battle_silence'] = {'n': frames, 'tick': now}
     cur = mem.get('battle') if isinstance(mem.get('battle'), dict) else None
     if (frames <= SILENT_MELEE_FRAMES or _card_picker_rows(screen)       # an open list is no melee
             or not _silent_melee(mem, cur, frames)):
         return actions
-    flow = (cur or {}).get('card_flow')
-    if isinstance(flow, dict):
+    if isinstance((cur or {}).get('card_flow'), dict):
         _card_use_unclassified(mem, cur, '実使用告知を確認できないまま白兵戦へ復帰')
+        return actions           # the next frame may already be judged without the card
     b = screen.battle
     _record(mem, 'battle_melee', **_battle_labels(cur or {}),
             enemy=(cur or {}).get('enemy'), enemy_hp=(cur or {}).get('enemy_hp'), ally_hp=(cur or {}).get('ally_hp'),
@@ -3528,22 +3530,32 @@ def _silent_melee(mem, cur, frames) -> bool:
     """Whether the unread fight is a clash of generals that no other owner holds."""
     if mem.get('egg_battle'):
         return False
-    if cur is None:
-        return True              # the opening panel never read twice
-    flow = cur.get('card_flow')
-    if (cur.get('egg_battle') or cur.get('card_summon_observed') or cur.get('summon_active')
-            or cur.get('enemy') is None or cur.get('enemy_hp') == 0
-            or cur.get('ally_hp') == 0 and not _ally_zero_unverified(cur)
-            or cur.get('command_open_pending')
-            or isinstance(flow, dict) and flow.get('stage') != 'announce'):
-        return False
-    side = cur.get('side')
-    triggers = enemy_egg_triggers(
-        cur['enemy'], player_castle_defense=True if side == 'defense' else False if side == 'attack' else None)
-    egg_risk = (triggers.has_egg is not False
-                and (triggers.clash_position is not False or triggers.wall_critical is not False)
-                and not cur.get('melee_forced') and cur.get('event_duel') is not True)
-    return frames > (SILENT_EGG_RISK_FRAMES if egg_risk else SILENT_MELEE_FRAMES)
+    if cur is None:              # the opening panel never read twice
+        sent = (mem.get('opening_menu_b_sent') or {}).get('issued_at')
+        if type(sent) in (int, float) and 0 <= time.monotonic() - sent < COMMAND_OPEN_CONFIRM_SECONDS:
+            return False         # the B sent ahead is still opening the command box
+        panel = mem.get('battle_opening_panel') or {}
+        recent = 0 <= int(mem.get('tick') or 0) - int(panel.get('tick') or 0) <= OPENING_PANEL_TICKS
+        cur = {'enemy': panel.get('enemy') if recent else None}
+    else:
+        flow = cur.get('card_flow')
+        if (cur.get('egg_battle') or cur.get('card_summon_observed') or cur.get('summon_active')
+                or cur.get('enemy') is None or cur.get('enemy_hp') == 0
+                or cur.get('ally_hp') == 0 and not _ally_zero_unverified(cur)
+                or cur.get('command_open_pending')
+                or isinstance(flow, dict) and flow.get('stage') != 'announce'):
+            return False
+    asked = ((cur.get('survival') or {}).get('pending_opens', 0) > 0
+             or (cur.get('okunote_egg_preempt') or {}).get('stage') in ('opening', 'menu', 'selected')
+             or (cur.get('hero_retreat') or {}).get('opens', 0) > 0)
+    egg_risk = False
+    if cur.get('enemy') is not None and not cur.get('melee_forced') and cur.get('event_duel') is not True:
+        side = cur.get('side')
+        triggers = enemy_egg_triggers(
+            cur['enemy'], player_castle_defense=True if side == 'defense' else False if side == 'attack' else None)
+        egg_risk = (triggers.has_egg is not False
+                    and (triggers.clash_position is not False or triggers.wall_critical is not False))
+    return frames > (SILENT_HELD_FRAMES if asked or egg_risk else SILENT_MELEE_FRAMES)
 
 
 DUEL_DECLINE_FAREWELL = 'しつれいつかまつる'
