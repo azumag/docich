@@ -170,4 +170,7 @@ def step(screen, mem, frame):
     if move in ('arrived', 'infeasible'):
         _finish(mem, state, False, move)
         return None
-    return move or []
+    # None: the cursor's place is unknown (a battle clears it). Holding the map
+    # for it cost g2059 about 70 idle observations 08:51-09:00 while five
+    # recruits waited; the ordinary map step finds the place and sends them.
+    return move

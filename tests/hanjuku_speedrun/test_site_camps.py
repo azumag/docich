@@ -75,6 +75,17 @@ def test_no_trip_without_a_camp_or_while_the_field_is_busy(field, monkeypatch):
     assert site_camps.step(MAP, memory(), FRAME) is None
 
 
+def test_a_trip_with_no_known_position_gives_the_map_back(field):
+    # g2059 2027-01-02 08:51:37: a defense cleared the cursor and the trip held the map.
+    mem = memory()
+    assert site_camps.step(MAP, mem, FRAME) == field['move']
+    walk, field['move'] = field['move'], None
+    assert site_camps.step(MAP, mem, FRAME) is None
+    assert site_camps.on_trip(mem)
+    field['move'] = walk                                     # the map step found the place again
+    assert site_camps.step(MAP, mem, FRAME) == walk
+
+
 def test_a_trip_that_never_arrives_is_bounded(field):
     mem = memory()
     for _ in range(site_camps.READ_LIMIT):
