@@ -4,6 +4,12 @@ on:
   schedule:
     - cron: '37 * * * *'
   workflow_dispatch:
+  # Schedules can be delayed for hours.  Re-probe immediately after a reviewed
+  # production deploy succeeds so headroom fixes close the deduplicated alert
+  # on current evidence instead of leaving a stale incident open.
+  workflow_run:
+    workflows: ["VM operations"]
+    types: [completed]
 
 permissions:
   contents: read
@@ -18,7 +24,15 @@ jobs:
     if: >-
       ${{ github.ref == 'refs/heads/main' && github.ref_protected == true &&
           (github.event_name == 'schedule' ||
-           (github.actor_id == 9018513 && github.triggering_actor == 'azumag')) }}
+           (github.event_name == 'workflow_dispatch' &&
+            github.actor_id == 9018513 && github.triggering_actor == 'azumag') ||
+           (github.event_name == 'workflow_run' &&
+            github.event.workflow_run.conclusion == 'success' &&
+            github.event.workflow_run.event == 'push' &&
+            github.event.workflow_run.head_branch == 'main' &&
+            github.event.workflow_run.head_repository.full_name == github.repository &&
+            (github.event.workflow_run.actor.id == 9018513 ||
+             github.event.workflow_run.actor.id == 158243242))) }}
     environment: vm-operations
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -32,7 +46,7 @@ jobs:
       - name: Checkout trusted control plane
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
-          ref: main
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || 'main' }}
           persist-credentials: false
           submodules: false
 

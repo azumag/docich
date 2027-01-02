@@ -34,7 +34,7 @@ class DiagnosticsMonitorBusyRetryContractTest(unittest.TestCase):
 
     def test_post_deploy_monitors_probe_the_exact_deployed_sha(self):
         expr = "${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || 'main' }}"
-        for text in (self.corner, self.storage):
+        for text in (self.corner, self.storage, self.headroom):
             self.assertIn(f"ref: {expr}", text)
             self.assertIn('github.event.workflow_run.conclusion == \'success\'', text)
 

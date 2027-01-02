@@ -25,6 +25,18 @@ class DiagnosticsHeadroomMonitorContractTest(unittest.TestCase):
         self.assertIn("github.ref_protected == true", self.text)
         self.assertIn("environment: vm-operations", self.text)
 
+    def test_successful_deploy_completion_reprobes_the_exact_deployed_sha(self):
+        self.assertIn("workflow_run:", self.text)
+        self.assertIn('workflows: ["VM operations"]', self.text)
+        self.assertIn("types: [completed]", self.text)
+        self.assertIn("github.event_name == 'workflow_run'", self.text)
+        self.assertIn("github.event.workflow_run.conclusion == 'success'", self.text)
+        self.assertIn("github.event.workflow_run.event == 'push'", self.text)
+        self.assertIn("github.event.workflow_run.head_branch == 'main'", self.text)
+        self.assertIn("github.event.workflow_run.head_repository.full_name == github.repository", self.text)
+        expr = "${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || 'main' }}"
+        self.assertIn(f"ref: {expr}", self.text)
+
     def test_uses_reviewed_gateway_cap_and_warns_before_exhaustion(self):
         self.assertIn("gateway.DIAGNOSTICS_JSON_MAX", self.text)
         self.assertIn("WARN_PERCENT: '80'", self.text)
