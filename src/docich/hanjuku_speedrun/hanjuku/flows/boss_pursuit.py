@@ -737,6 +737,10 @@ def _ambush(mem, general=None, unit=None):
     aims = [chart.ch9_boss_x_shifted(mem.get('chapter') or 0,
                                      distinct[(index + offset + k) % len(distinct)])
             for k in range(len(distinct))]
+    if entry.get('stations_off'):
+        # The measured track runs through the stations he just gave up.
+        aims = [a for a in aims if not any(chart.ch9_near(a, c, 2 * STATION_PX)
+                                           for c in chart.CH9_BOSS_STATIONS)]
     spot = unit if _pair(unit) else entry.get('unit_world')
     if _pair(spot):
         aims.sort(key=_march_order(chart.ch9_latched_position(entry, spot)))
@@ -1499,8 +1503,9 @@ def step(screen, mem, frame):
         pseudo = {'step': PURSUIT_STEP, 'target': goal, 'source': None}
         if recall_castle:
             if (mem.get('y_jumped') or {}).get(PURSUIT_STEP) == recall_castle:
-                _note_station(mem, probe['general'], (mem.get(LIST_KEY) or {}).get(probe['general']),
-                              probe.get('unit_world'), False)
+                sent = (mem.get(LIST_KEY) or {}).get(probe['general'])
+                _note_station(mem, probe['general'], sent,
+                              probe.get('unit_world') or (sent or {}).get('unit_world'), False)
                 (mem.get(LIST_KEY) or {}).pop(probe['general'], None)
                 mem.setdefault('boss_wave_evicted', {})[probe['general']] = probe.get('step')
                 _flow(mem)['boss_pursuit_fail_streak'] = 0

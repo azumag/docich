@@ -144,7 +144,7 @@ def test_a_station_without_a_battle_is_given_up_in_the_end():
     for _ in range(bp.STATION_LOOKS + 1):
         hold(mem, 'トレビス', S1)
     mem.update(boss_cell={'chapter': 9, 'cell': [898, 421], 'tick': mem['tick']},
-               boss_cell_track=[{'cell': c} for c in ([674, 325], [898, 421], [738, 629])])
+               boss_cell_track=[{'cell': c} for c in ([674, 261], [674, 253], [674, 325], [898, 421], [738, 629])])
     probe = {'general': 'トレビス', 'step': 'M1', 'phase': 'field_open'}
     assert bp._ambush(mem, 'トレビス', S1) == (698, 325)
     assert bp._same_place(mem, probe, S1) is None        # really marched, not held again
