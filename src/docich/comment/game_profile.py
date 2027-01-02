@@ -268,9 +268,9 @@ def configured_game_intro(game: str) -> str:
     if not isinstance(game, str) or not _CONFIG_GAME_NAME_RE.fullmatch(game):
         return ""
     path = REPO_GAMES_DIR / f"{game}.toml"
-    if path.is_symlink() or not path.is_file():
-        return ""
     try:
+        if path.is_symlink() or not path.is_file():
+            return ""
         import tomllib
 
         with path.open("rb") as stream:
@@ -292,7 +292,10 @@ def configured_game_entry_exists(game: str) -> bool:
     if not isinstance(game, str) or not _CONFIG_GAME_NAME_RE.fullmatch(game):
         return False
     path = REPO_GAMES_DIR / f"{game}.toml"
-    return path.exists() or path.is_symlink()
+    try:
+        return path.exists() or path.is_symlink()
+    except Exception:
+        return False
 
 
 def configured_game_profile(game: str, intro: str) -> dict:
