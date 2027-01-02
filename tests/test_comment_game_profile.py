@@ -1085,3 +1085,131 @@ def test_new_corner_profile_rejects_a_runtime_state_identity_mismatch(tmp_path):
 
     assert profile["ui_memo"].startswith("【現在のメイン画面（geography-world-view）】")
     assert "Why Singapore matters" not in profile["game_state"]
+
+
+def _write_weather_runtime(state_dir, *, item_index=3, owner_runtime_id="g3-weather01"):
+    active = {"game": "weather-view", "runtime_id": owner_runtime_id,
+              "generation": 3, "lease_id": "01234567-89ab-4cde-8123-456789abcdef"}
+    (state_dir / "game_switch.json").write_text(json.dumps({
+        "phase": "ready", "active": active}, ensure_ascii=False), encoding="utf-8")
+    from docich import weather as weather_core
+    from test_weather import bundle
+
+    snapshot = state_dir / "weather" / "snapshot.json"
+    snapshot.parent.mkdir(parents=True)
+    weather_core.write_json(snapshot, bundle())
+    (state_dir / "weather_corner.json").write_text(json.dumps({
+        "schema_version": 1,
+        "status": "active",
+        "weather_runtime_identity": active,
+        "audio_delivery": {"status": "running", "next_index": item_index},
+    }, ensure_ascii=False), encoding="utf-8")
+    return active
+
+
+def test_weather_profile_uses_the_audio_synced_city(tmp_path, monkeypatch):
+    from test_weather import NOW
+
+    _write_weather_runtime(tmp_path, item_index=3)
+    monkeypatch.setattr(game_profile.time, "time", lambda: NOW)
+
+    profile = game_profile.build("weather-view", state_dir=tmp_path)
+
+    assert "予報日: 9月29日" in profile["game_state"]
+    assert "現在の地点: 東京" in profile["game_state"]
+    assert "天気: 晴れ 夜 くもり" in profile["game_state"]
+    assert "最高21度" in profile["game_state"]
+    assert "ソ連ゲームのスコア・盤面・ピース・建国統計はこのコーナーの状況ではありません" in profile["game_state"]
+    assert profile["ui_memo"].startswith("【現在の天気予報】予報日: 9月29日")
+    assert "警報" in profile["ui_memo"]
+
+
+def test_weather_profile_falls_back_when_the_owner_runtime_mismatches(tmp_path, monkeypatch):
+    from test_weather import NOW
+
+    _write_weather_runtime(tmp_path, owner_runtime_id="g3-weather01")
+    monkeypatch.setattr(game_profile.time, "time", lambda: NOW)
+    state = json.loads((tmp_path / "weather_corner.json").read_text(encoding="utf-8"))
+    state["weather_runtime_identity"]["runtime_id"] = "g3-other99"
+    (tmp_path / "weather_corner.json").write_text(json.dumps(state), encoding="utf-8")
+
+    profile = game_profile.build("weather-view", state_dir=tmp_path)
+
+    assert profile["ui_memo"].startswith("【現在のメイン画面（weather-view）】")
+    assert "現在の地点: 東京" not in profile["game_state"]
+
+
+def _jiji_slide(index, kind, badge, title, topic, highlight):
+    return {
+        "slide_index": index,
+        "kind": kind,
+        "badge": badge,
+        "title": title,
+        "topic": topic,
+        "bullets": ["確認済みの事実を整理します", "背景と影響を分けて説明します"],
+        "highlight": highlight,
+        "sources": ["速報アーカイブ"],
+        "speech_text": f"{title}について、確認済みの事実を順に説明します。",
+    }
+
+
+def _write_jiji_runtime(state_dir, *, owner_runtime_id="g4-jiji0001", progress_index=1):
+    active = {"game": "jiji-news-view", "runtime_id": owner_runtime_id,
+              "generation": 4, "lease_id": "01234567-89ab-4cde-8123-456789abcdef"}
+    (state_dir / "game_switch.json").write_text(json.dumps({
+        "phase": "ready", "active": active}, ensure_ascii=False), encoding="utf-8")
+    (state_dir / "jiji_news_corner.json").write_text(json.dumps({
+        "schema_version": 1,
+        "status": "active",
+        "jiji_news_runtime_identity": active,
+    }, ensure_ascii=False), encoding="utf-8")
+    payload_dir = state_dir / "jiji-news"
+    payload_dir.mkdir()
+    slides = [
+        _jiji_slide(0, "digest", "速報", "重要ニュースの概況", "今日の速報", "複数の話題を短く確認します"),
+        _jiji_slide(1, "deep_dive", "深掘り", "半導体供給の変化", "供給網の再編", "生産再開の時期が今後の焦点です"),
+        _jiji_slide(2, "closing", "まとめ", "全体のまとめ", "今回の話題", "続報を待って判断します"),
+    ]
+    payload = {
+        "schema": "jiji-news-briefing/v1",
+        "corner": "jiji-news",
+        "ok": True,
+        "generated_at": "2027-01-02T00:00:00+00:00",
+        "archive_ids": ["fixture-1"],
+        "active_slide_index": 0,
+        "slides": slides,
+    }
+    payload_path = payload_dir / "jiji_news_payload.json"
+    payload_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    (payload_dir / "jiji_news_progress.json").write_text(json.dumps({
+        "active_slide_index": progress_index,
+        "speaking": True,
+        "updated_at": 1_798_000_000.0,
+    }), encoding="utf-8")
+    return active
+
+
+def test_jiji_news_profile_uses_the_active_slide(tmp_path):
+    _write_jiji_runtime(tmp_path, progress_index=1)
+
+    profile = game_profile.build("jiji-news-view", state_dir=tmp_path)
+
+    assert "2/3枚目のスライド: 深掘り「半導体供給の変化」" in profile["game_state"]
+    assert "テーマ: 供給網の再編" in profile["game_state"]
+    assert "要点: 生産再開の時期が今後の焦点です" in profile["game_state"]
+    assert "ソ連ゲームのスコア・盤面・ピース・建国統計はこのコーナーの状況ではありません" in profile["game_state"]
+    assert profile["ui_memo"].startswith("【現在の時事ニュース】2/3枚目")
+    assert "速報アーカイブ" not in profile["game_state"]
+    assert "速報アーカイブ" not in profile["ui_memo"]
+
+
+def test_jiji_news_profile_falls_back_when_the_owner_runtime_mismatches(tmp_path):
+    _write_jiji_runtime(tmp_path)
+    state = json.loads((tmp_path / "jiji_news_corner.json").read_text(encoding="utf-8"))
+    state["jiji_news_runtime_identity"]["runtime_id"] = "g4-other99"
+    (tmp_path / "jiji_news_corner.json").write_text(json.dumps(state), encoding="utf-8")
+
+    profile = game_profile.build("jiji-news-view", state_dir=tmp_path)
+
+    assert profile["ui_memo"].startswith("【現在のメイン画面（jiji-news-view）】")
+    assert "半導体供給の変化" not in profile["game_state"]
