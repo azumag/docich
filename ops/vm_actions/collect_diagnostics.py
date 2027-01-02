@@ -14424,6 +14424,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2596-speedrun-boss-door-release",
             "hanjuku-chart-v2597-speedrun-castle-march-clock",
             "hanjuku-chart-v2598-speedrun-silent-melee",
+            "hanjuku-chart-v2599-speedrun-worn-start",
             "hanjuku-chart-v2476-speedrun-align-keeps-visual-proof",
             "hanjuku-chart-v2477-speedrun-critical-tier-unify",
             "hanjuku-chart-v2478-speedrun-egg-empty-visibility",

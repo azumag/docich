@@ -13,7 +13,7 @@ from collections import Counter
 from dataclasses import replace
 
 from docich.hanjuku_speedrun import hanjuku_chart as chart, hanjuku_reference as reference
-from docich.hanjuku_speedrun.hanjuku_egg_reference import GENERAL_EGGS
+from docich.hanjuku_speedrun.hanjuku_egg_reference import GENERAL_EGGS, general_max_hp
 from docich.hanjuku_speedrun.hanjuku.decision_log import _record
 from docich.hanjuku_speedrun.hanjuku.judgment.battle import _battle_context, _begin_card_flow, _card_damage_context, _card_selection_copy_entries, _card_use_unclassified, _confirm_card_effect, _confirmed_carried_kit, _egg_drop_evidence, _own_egg_positive, _survival_needed
 from docich.hanjuku_speedrun.hanjuku.os_layer.commands import pad
@@ -50,6 +50,23 @@ def _losing(cur):
     return ours is None or theirs is None or ours < theirs
 
 
+def _worn_start(cur):
+    """The weaker side in a fight entered with half the soldiers already gone.
+
+    ``_losing`` measures against this fight's own start, so a general worn by the
+    fight before never counted: ゼウス (21 of 85) met the next defender of the same
+    castle (82) and was mashed to death in 17 s, his egg unused (g2059 2027-01-02
+    02:25:19, chapter 2), as was ヴィーナス (7 of 82, against 49) on 2026-12-29.
+    """
+    ally, start = cur.get('ally'), cur.get('start_ally_hp')
+    most = general_max_hp('しゅじんこう' if ally == NAME else ally)
+    if type(start) is not int or type(most) is not int or start * 2 > most:
+        return False
+    # The opening HP of both sides: the answer does not change under a playing card.
+    ours, theirs = _force(ally, start), _force(cur.get('enemy'), cur.get('start_enemy_hp'))
+    return ours is not None and theirs is not None and ours < theirs
+
+
 def _boss_order_road_fight(mem, cur):
     if (cur.get('entry_evidence') == 'measured_boss_entry'
             or _is_boss_order({'target': cur.get('castle')}, mem)):
@@ -82,6 +99,8 @@ def entry(mem, cur, *, panel_only=False):
             return None
         if not planned and not (row.get('boss_kit') and (panel_only or _full_chain(mem, cur, row))):
             return None                 # without the chapter's plan only the boss's whole kit
+        if row['enemy'] != boss and _worn_start(cur):
+            return None
         if row['style'] == 'idle':      # nothing pressed: only for the stronger side
             ours = _force(cur.get('ally'), cur.get('start_ally_hp'))
             theirs = _force(cur.get('enemy'), cur.get('start_enemy_hp'))
