@@ -134,6 +134,27 @@ def test_a_failed_station_is_not_chosen_again(shared):
     assert bp._ambush(mem, 'トレビス', (564, 208)) == chart.CH9_BOSS_STATIONS[1]
 
 
+def test_a_failed_station_does_not_condemn_its_neighbour():
+    mem = memory()
+    launch(mem, 'トレビス', 'M1')
+    marched = entry(mem, 'トレビス')
+    marched.update(ambush_cell=list(S1), orbit_cell=list(chart.CH9_BOSS_STATIONS[1]),
+                   move_from=[564, 208])
+    bp._note_redirect_move(mem, marched, {'general': 'トレビス', 'step': 'M1'},
+                           {'unit_world': [564, 208]})
+    assert marched['failed_aims'] == [list(S1)]
+    assert marched['orbit_cell'] == list(chart.CH9_BOSS_STATIONS[1])
+    assert bp._ambush(mem, 'トレビス', (564, 208)) == chart.CH9_BOSS_STATIONS[1]
+
+
+def test_every_failed_station_leaves_no_station():
+    mem = memory()
+    launch(mem, 'トレビス', 'M1')
+    marched = entry(mem, 'トレビス')
+    marched['failed_aims'] = [list(station) for station in chart.CH9_BOSS_STATIONS]
+    assert bp._free_station(mem, mem[bp.LIST_KEY], marched) is None
+
+
 def confirm_station_redirect(mem, monkeypatch, general, station, unit=(564, 208)):
     """Confirm the Y jump whose aim is one station leg."""
     monkeypatch.setattr(bp.chart, 'moving_boss_cell', lambda ch: (898, 421))
@@ -173,6 +194,20 @@ def test_a_hotloaded_station_wait_is_only_one_leg():
     del marched['field_need']                    # entries before the field clock existed
     bp.track(mem)
     assert marched['field_need'] == bp.STATION_LEG
+
+
+def test_a_hotloaded_waypoint_leg_is_short_and_a_confirmed_wait_stays_long():
+    mem = memory()
+    launch(mem, 'トレビス', 'M1')
+    marched = entry(mem, 'トレビス')
+    marched.update(orbit_cell=list(S1), ambush_cell=list(chart.CH9_BOSS_WAYPOINT),
+                   field_need=bp.STATION_PASS)
+    bp.track(mem)
+    assert marched['field_need'] == bp.WAYPOINT_LEG
+
+    marched.update(ambush_cell=list(S1), station_looks=1, field_need=bp.STATION_PASS)
+    bp.track(mem)
+    assert marched['field_need'] == bp.STATION_PASS
 
 
 def roster_probe(mem, names, selected, monkeypatch):

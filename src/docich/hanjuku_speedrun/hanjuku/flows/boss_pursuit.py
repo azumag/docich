@@ -315,7 +315,7 @@ def _free_station(mem, wave, entry=None):
     held = [tuple(e['orbit_cell']) for e in wave.values()
             if isinstance(e, dict) and e is not entry and _pair(e.get('orbit_cell'))]
     open_stations = [c for c in chart.CH9_BOSS_STATIONS
-                     if not _aim_failed(mem, entry, c)]
+                     if not _target_aim_failed(mem, entry, c)]
     return min(open_stations, key=held.count) if open_stations else None
 
 
@@ -588,6 +588,28 @@ def _aim_failed(mem, entry, cell) -> bool:
     return chart.ch9_aim_failed(entry, cell) or _shared_aim_failed(mem, cell)
 
 
+def _station_failed(mem, entry, cell) -> bool:
+    """Whether one fixed station itself was rejected.
+
+    The stations stand exactly 16 px apart, while a general's ordinary failed
+    aim memory covers a 16 px neighbourhood. Use the shared blacklist's 8 px
+    resolution here, or one failed station would condemn its two neighbours
+    before they were ever tried. The failed aim is the exact cell issued by
+    the order, so this does not lose evidence.
+    """
+    failed = entry.get('failed_aims') if isinstance(entry, dict) else None
+    return (any(_pair(old) and _manhattan(old, cell) <= chart.CH9_SHARED_FAILED_ORBIT_PX
+                for old in failed or ())
+            or _shared_aim_failed(mem, cell))
+
+
+def _target_aim_failed(mem, entry, cell) -> bool:
+    """Rejected-aim evidence at the resolution appropriate for the target."""
+    if _is_station(cell):
+        return _station_failed(mem, entry, cell)
+    return _aim_failed(mem, entry, cell)
+
+
 def _note_redirect_move(mem, entry, probe, metric):
     """Remember the unit's measured cell and drop an aim the いどう never moved.
 
@@ -651,7 +673,10 @@ def _note_redirect_move(mem, entry, probe, metric):
         entry['ambush_offset'] = int(entry.get('ambush_offset') or 0) + 1
         entry['no_move_streak'] = int(entry.get('no_move_streak') or 0) + 1
         entry.pop('ambush_cell', None)
-        if _pair(entry.get('orbit_cell')) and _manhattan(failed_aim, entry['orbit_cell']) <= 16:
+        orbit = entry.get('orbit_cell')
+        orbit_radius = (chart.CH9_SHARED_FAILED_ORBIT_PX
+                        if _is_station(failed_aim) and _is_station(orbit) else 16)
+        if _pair(orbit) and _manhattan(failed_aim, orbit) <= orbit_radius:
             entry.pop('orbit_cell', None)
             entry.pop('orbit_since', None)
         metric['no_move'] = True
@@ -700,7 +725,7 @@ def _ambush(mem, general=None, unit=None):
         cell = (tuple(held) if _is_station(held)
                 else None if _pair(held) and not _is_station(held)
                 else _free_station(mem, wave, entry))
-        if cell is not None and not _aim_failed(mem, entry, cell):
+        if cell is not None and not _target_aim_failed(mem, entry, cell):
             return cell
     distinct = _measured_orbit_cells(mem)
     if not distinct:
@@ -891,7 +916,7 @@ def _hold_station(mem, probe, unit, aim):
         # the next look moves him to another part of the track, as before.
         entry.update(stations_off=True, field_need=0)
         entry.pop('orbit_cell', None)
-    elif _pair(aim) and not _aim_failed(mem, entry, aim):
+    elif _pair(aim) and not _target_aim_failed(mem, entry, aim):
         entry['orbit_cell'] = list(aim)
         entry.setdefault('orbit_since', int(mem.get('tick') or 0))
     if not probe.get('side_observed'):
@@ -1539,7 +1564,7 @@ def step(screen, mem, frame):
                     entry = (mem.get(LIST_KEY) or {}).get(probe['general'])
                 if entry is not None:
                     entry['ambush_until'] = int(mem.get('tick') or 0) + AMBUSH_WAIT_TICKS
-                    if not metric.get('no_move') or not _aim_failed(mem, entry, placed):
+                    if not metric.get('no_move') or not _target_aim_failed(mem, entry, placed):
                         entry['ambush_cell'] = list(placed)
                         residual = (mem.get('y_jumped_res') or {}).get(PURSUIT_STEP)
                         if isinstance(residual, list) and len(residual) == 2:
@@ -1554,7 +1579,7 @@ def step(screen, mem, frame):
                     # it instead of moving the general along the ring.
                     orbit = probe.get('pre_detour_aim')
                     if (probe.get('aim_source') == 'orbit' and _pair(orbit)
-                            and not _aim_failed(mem, entry, orbit)
+                            and not _target_aim_failed(mem, entry, orbit)
                             and entry.get('orbit_cell') != list(orbit)):
                         entry['orbit_cell'] = list(orbit)
                         entry['orbit_since'] = int(mem.get('tick') or 0)
