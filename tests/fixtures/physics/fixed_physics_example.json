@@ -42,7 +42,7 @@
     "mustKeepCitations": true,
     "overlayAndProgressSplitAfterInputContract": true,
     "partialCompletionAllowed": true,
-    "independentYouTubeDraftRequired": true
+    "independentYouTubeDraftRequired": false
   },
   "topic": {
     "title": "Synthetic Fixture: Why Water Boils at a Lower Temperature on a Mountain",
@@ -56,7 +56,6 @@
     "experimentAndTechnologyApplication": "合成fixture: 圧力鍋は圧力を上げて沸点を上げ調理時間を短縮し、高地の調理指南はこれを補正する。真空濃縮・凍結乾燥は圧力を下げて低温で沸騰させ、熱に弱い成分を保護する。実験室の沸点測定は大気圧を同時記録する。",
     "intuitionFailurePoint": "合成fixture: 100℃は水の固有の定数ではなく、1気圧という条件下での値である。直感が外れるのは「沸点は水の性質」と思い込み、圧力という外部変数を落としている点。同じ落とし穴が、お湯を沸かす「温度」と、やけどのしやすさを結びつける場面でも現れる。",
     "thirtySecondSummary": "合成fixture: 沸点は水の性質ではなく飽和蒸気圧と周囲圧力の一致点であり、式は「圧力を下げると沸点が下げられる」という説明を持つ planning 例。",
-    "oneLineSummary": "合成fixture: 身近な「水は100℃で沸く」から熱力学の入力契約を示す planning 例。",
     "requirementsAndConstraints": [
       "飽和蒸気圧と周囲圧力の一致という沸騰条件",
       "気化熱と温度依存性の仮定 (定数近似の範囲)",
@@ -95,8 +94,6 @@
     ],
     "limitations": "合成 fixture であり、実測の飽和蒸気圧表・標高別沸点・定数の精度検証は未実施である。数値は架空であり、一次資料または標準参照データで再確認する必要がある。",
     "uncertainty": "定数近似の有効範囲、実大気の非理想性、不純物の影響は未検証であり、本番使用前に標準参照データと測定記録で裏付けが必要である。",
-    "figureOrDiagram": "飽和蒸気圧曲線と高度別の周囲圧力ラインを1枚の概略図に重ね、交点としての沸点と、圧力鍋・真空濃縮の作動点を別レイヤで示す。",
-    "youtubeIndependentDraft": "YouTube 切り出しでは、問いと直感的な予想から入り、観測・法則・式の意味・応用・直感が外れる点を独立した原稿として再構成する。",
     "primarySources": [
       "https://example.org/physics/synthetic-saturation-vapour-pressure",
       "https://example.org/physics/synthetic-boiling-point-reference-data"

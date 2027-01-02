@@ -44,7 +44,7 @@
     "mustKeepCitations": true,
     "overlayAndProgressSplitAfterInputContract": true,
     "partialCompletionAllowed": true,
-    "independentYouTubeDraftRequired": true
+    "independentYouTubeDraftRequired": false
   },
   "topic": {
     "title": "Synthetic Fixture: Interbasin Water Transfer and Purification Chain as One System",
@@ -62,7 +62,6 @@
     "maintenanceAndRenewal": "合成fixture: 老朽導水管の更新は 40 年周期で、更新中もサービスを維持するためバイパスと夜間工事を組み合わせる。",
     "socialEconomicImpact": "合成fixture: 水供給の信頼度が沿岸工業立地と人口を規定し、断水は製造停止と医療・衛生へ波及する。",
     "thirtySecondSummary": "合成fixture: 巨大インフラは最大の構造物ではなく、需要・地形・工法・運用・冗長性・保守を整合させたチェーンとして成立する planning 例。",
-    "oneLineSummary": "合成fixture: 社会を支える巨大インフラの入力契約を示す、水系チェーンを題材にした planning 例。",
     "requirementsAndConstraints": [
       "供給信頼度と渇水耐性",
       "水質規格と処理能力",
@@ -79,8 +78,6 @@
     ],
     "limitations": "合成 fixture であり、実インフラの容量・水質・損傷記録・一般化は未実施である。数値は架空であり、一次資料で再確認する必要がある。",
     "uncertainty": "需要予測、渇水頻度、老朽化進行度は未検証であり、本番使用前に operator 資料と規格で裏付けが必要である。",
-    "figureOrDiagram": "流域・導水ルート・浄水場・配水圧力ゾーンを1枚の概略図に重ね、ボトルネックと単一障害点を別レイヤで示す。",
-    "youtubeIndependentDraft": "YouTube 切り出しでは、何を支えるかから入り、需要・立地・規模・工法・運用・ボトルネック・故障時・保全・社会影響を独立した原稿として再構成する。",
     "primarySources": [
       "https://example.org/infrastructure/synthetic-water-transfer-chain",
       "https://example.org/infrastructure/synthetic-treatment-plant-design"

@@ -28,15 +28,12 @@ REQUIRED_TOPIC_FIELDS = {
     "maintenanceAndRenewal",
     "socialEconomicImpact",
     "thirtySecondSummary",
-    "oneLineSummary",
     "requirementsAndConstraints",
     "mapAndDiagramHandling",
     "labelsPolicy",
     "segmentLabels",
     "limitations",
     "uncertainty",
-    "figureOrDiagram",
-    "youtubeIndependentDraft",
     "primarySources",
     "sourcePriority",
     "citationKeepUrl",
@@ -171,4 +168,4 @@ def test_non_production_acceptance_boundary():
     assert acceptance["mustKeepSourceUrls"] is True
     assert acceptance["overlayAndProgressSplitAfterInputContract"] is True
     assert acceptance["partialCompletionAllowed"] is True
-    assert acceptance["independentYouTubeDraftRequired"] is True
+    assert acceptance["independentYouTubeDraftRequired"] is False
