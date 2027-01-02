@@ -65,11 +65,32 @@ def _count(mapping, name):
     return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else 0
 
 
+def _integer_or_minus1(mapping, name):
+    if not isinstance(mapping, dict):
+        return -1
+    value = mapping.get(name)
+    if isinstance(value, bool) or not isinstance(value, int):
+        return -1
+    return value if -1 <= value <= 10 ** 9 else -1
+
+
+PAPER_TRADING_WORKER_STATES = frozenset({
+    "paper_worker_idle", "paper_worker_degraded", "paper_worker_running",
+})
+
+
 def summarize_worker_state(data):
     workers = data.get("workers") if isinstance(data, dict) else None
     workers = workers if isinstance(workers, dict) else {}
     severity_summary = data.get("worker_severity_summary") if isinstance(data, dict) else None
     severity_summary = severity_summary if isinstance(severity_summary, dict) else {}
+    paper_trading = data.get("paper_trading_worker") if isinstance(data, dict) else None
+    paper_trading = paper_trading if isinstance(paper_trading, dict) else {}
+    paper_state = paper_trading.get("worker_state")
+    if paper_state not in PAPER_TRADING_WORKER_STATES:
+        paper_state = None
+    paper_window_count = _integer_or_minus1(paper_trading, "window_count")
+    paper_duplicate_windows = -1 if paper_window_count < 0 else int(paper_window_count > 1)
     details = workers.get("details")
     details = details if isinstance(details, dict) else {}
 
@@ -200,6 +221,15 @@ def summarize_worker_state(data):
             f"unregistered_paused={unregistered_counts['paused']}",
             f"unregistered_stale_only={_count(unregistered_health, 'stale_only')}",
             f"unregistered_unknown={_count(unregistered_health, 'unknown')}",
+            f"paper_trading_status_present={int(_flag(paper_trading, 'status_present'))}",
+            f"paper_trading_status_readable={int(_flag(paper_trading, 'status_readable'))}",
+            f"paper_trading_worker_fresh={int(_flag(paper_trading, 'worker_fresh'))}",
+            f"paper_trading_worker_idle={int(paper_state == 'paper_worker_idle')}",
+            f"paper_trading_worker_degraded={int(paper_state == 'paper_worker_degraded')}",
+            f"paper_trading_worker_running={int(paper_state == 'paper_worker_running')}",
+            f"paper_trading_heartbeat_age_sec={_integer_or_minus1(paper_trading, 'heartbeat_age_sec')}",
+            f"paper_trading_window_count={paper_window_count}",
+            f"paper_trading_duplicate_windows={paper_duplicate_windows}",
         ]
     )
     for state in ("alive", "stale", "paused"):
