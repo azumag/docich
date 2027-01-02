@@ -11,13 +11,14 @@ from __future__ import annotations
 
 from docich.hanjuku_speedrun import hanjuku_chart as chart
 from docich.hanjuku_speedrun.hanjuku.decision_log import _record
-from docich.hanjuku_speedrun.hanjuku.os_layer.world import SEASON_CAMP_MIN
-from docich.hanjuku_speedrun.hanjuku.state.regions import flow as _flow, plan as _plan_region
+from docich.hanjuku_speedrun.hanjuku.os_layer.world import NAME, SEASON_CAMP_MIN, _owned
+from docich.hanjuku_speedrun.hanjuku.state.regions import flow as _flow, plan as _plan_region, world as _world
 from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
 
 KEY = 'site_camp_visit'
 READ_LIMIT = 80          # field observations one trip may take
 RETRY_TICKS = 200        # after a trip that recalled nobody
+SPARE_WAIT_TICKS = 150   # a trip lets generals who can march leave first, this long at most
 
 _BUSY = ('battle', 'castle_jump', 'general_jump', 'y_jump', 'expect_menu', 'picked',
          'world_map_pending', 'egg_battle')
@@ -25,31 +26,88 @@ _BUSY_FLOWS = ('house', 'month_sub', 'post_month_status', 'sortie_attempt',
                'boss_pursuit')
 
 
+def on_trip(mem):
+    """The cursor is on its way to a camp (or stands at it) right now."""
+    state = mem.get(KEY)
+    return (isinstance(state, dict) and state.get('chapter') == mem.get('chapter')
+            and isinstance(state.get('trip'), dict))
+
+
+def note_recall(mem):
+    """A tent in view was taken over by a recall while the trip was under way."""
+    if on_trip(mem):
+        mem[KEY]['trip']['recall'] = True
+
+
+def dispatch_waits(mem):
+    """A starved dispatch that could start an order.
+
+    In the boss phase ``order_dispatch_starved`` stays True while every pending
+    order is blocked. Yielding to it then starts nothing, and it kept the
+    winners of two kings camped for 24 more minutes (a0007, 2026-12-31).
+    """
+    from docich.hanjuku_speedrun.hanjuku.strategy import orders
+    if not orders.order_dispatch_starved(mem):
+        return False
+    owned = _owned(mem) & set(chart.castles(mem.get('chapter') or 0))
+    return any(orders.order_start_blocker(order, mem, owned=owned) is None
+               for order in orders._pending_dispatch_orders(mem))
+
+
+def _spare_general(mem):
+    """A castle can send somebody, or this month's recruits are still unplaced."""
+    joined = mem.get('recruit_verification')
+    if isinstance(joined, dict) and joined.get('placement') == 'unclassified':
+        return True
+    return any(isinstance(names, (list, tuple)) and len(set(names) - {NAME}) >= 2
+               for names in (_world(mem).get('garrison') or {}).values())
+
+
 def _free(mem):
     from docich.hanjuku_speedrun.hanjuku.flows import recall
-    from docich.hanjuku_speedrun.hanjuku.strategy.orders import order_dispatch_starved
     return not (any(mem.get(key) for key in _BUSY)
                 or recall.recall_state(mem)
                 or any(_flow(mem).get(key) for key in _BUSY_FLOWS)
                 or _plan_region(mem).get('attack')
                 or recall._dispatch_owner_foreign(mem)
                 or recall._month_end_soon(mem)
-                or order_dispatch_starved(mem))
+                or dispatch_waits(mem))
+
+
+def _beaten_tick(mem, site):
+    """The tick this site's king was measured beaten, or None."""
+    return max((row['tick'] for row in (mem.get('boss_victories') or {}).values()
+                if isinstance(row, dict) and row.get('site') == site
+                and row.get('chapter') == 4 and type(row.get('tick')) is int), default=None)
+
+
+def _finished(mem, site, row):
+    """The king is gone: closed on the whole map, or beaten before this reading.
+
+    The closed state needs three readings of a covered site. The battle's own
+    「しきおう…をたおした」 already proves it, so the first reading that shows
+    the winner's tent is enough (g2059 2027-01-02: eight minutes earlier).
+    """
+    if row.get('state') == 'closed':
+        return True
+    beaten = _beaten_tick(mem, site)
+    return beaten is not None and int(row.get('last_read_tick') or 0) >= beaten
 
 
 def _due_site(mem, done):
     """A finished king's site whose newest whole-map reading shows our tent."""
     tick = int(mem.get('tick') or 0)
     for site, row in sorted((mem.get('season_sites') or {}).items()):
-        if (not isinstance(row, dict) or row.get('state') != 'closed'
-                or row.get('chapter') != mem.get('chapter')
+        if (not isinstance(row, dict) or row.get('chapter') != mem.get('chapter')
+                or not _finished(mem, site, row)
                 or (row.get('camp') or 0) < SEASON_CAMP_MIN
                 or site not in chart.castles(4)):
             continue
         last = done.get(site)
-        if (last is None or last['recalled']
-                or (tick - last['tick'] >= RETRY_TICKS
-                    and int(row.get('last_read_tick') or 0) > last['tick'])):
+        # After a trip only a newer whole-map reading can show another tent:
+        # the recalled general has left, and his jump moved the cursor away.
+        if (last is None or (int(row.get('last_read_tick') or 0) > last['tick']
+                             and (last['recalled'] or tick - last['tick'] >= RETRY_TICKS))):
             return site
     return None
 
@@ -71,15 +129,31 @@ def step(screen, mem, frame):
     if not isinstance(state, dict) or state.get('chapter') != 4:
         state = mem[KEY] = {'chapter': 4, 'done': {}}
     trip = state.get('trip')
+    if (trip is not None and not trip.get('recall') and not trip.get('waited')
+            and _spare_general(mem)):
+        # Recruits joined or a march came home after the trip began: they leave
+        # first (g2059 08:48:43, the month's first 40 free seconds went to the
+        # old trip and two defenses followed before anybody could march).
+        state.pop('trip')
+        trip = None
     if trip is None:
         site = _due_site(mem, state['done'])
         if site is None:
+            state.pop('due_since', None)
             return None
-        trip = state['trip'] = {'site': site, 'reads': 0}
+        tick = int(mem.get('tick') or 0)
+        spare = _spare_general(mem)
+        if spare and tick - state.setdefault('due_since', tick) < SPARE_WAIT_TICKS:
+            return None
+        state.pop('due_since', None)
+        trip = state['trip'] = {'site': site, 'reads': 0, **({'waited': True} if spare else {})}
         _record(mem, 'site_camp_visit', castle=site,
                 observed_metric={'camp': mem['season_sites'][site].get('camp'),
                                  'cursor': mem.get('cursor')},
                 reason='四季王の城のそばに自軍の野営が残っているため、カーソルを寄せて城へ帰す')
+    if trip.get('recall'):
+        _finish(mem, state, True, 'recall_started')      # another flow saw the tent first
+        return None
     trip['reads'] += 1
     from docich.hanjuku_speedrun.hanjuku.flows import recall
     from docich.hanjuku_speedrun.hanjuku.os_layer.navigation import nav_step
@@ -96,4 +170,7 @@ def step(screen, mem, frame):
     if move in ('arrived', 'infeasible'):
         _finish(mem, state, False, move)
         return None
-    return move or []
+    # None: the cursor's place is unknown (a battle clears it). Holding the map
+    # for it cost g2059 about 70 idle observations 08:51-09:00 while five
+    # recruits waited; the ordinary map step finds the place and sends them.
+    return move

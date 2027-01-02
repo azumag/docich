@@ -1690,9 +1690,13 @@ def _camp_recall_step(screen: Screen, mem, frame, *, observed_camps=None):
             return None
         if _month_end_soon(mem):
             return None     # the month-start scene would cut the destination picker
-        if order_dispatch_starved(mem):
+        from docich.hanjuku_speedrun.hanjuku.flows import site_camps
+        if (site_camps.dispatch_waits(mem) if site_camps.on_trip(mem)
+                else order_dispatch_starved(mem)):
             # docich#5077: a starved boss-phase dispatch takes the map first;
             # only a NEW recall/hunt yields — one in flight still owns its menu.
+            # On a trip to a beaten king's camp only an order that can start
+            # takes the map: otherwise the cursor stood at the tent for nothing.
             return None
         camps = own_camps(frame) if observed_camps is None else observed_camps
         camps = _filter_recall_skip(mem, camps)
@@ -1918,6 +1922,7 @@ def _camp_recall_step(screen: Screen, mem, frame, *, observed_camps=None):
             estimate = max(usable)
         roofs_seen = len(castle_roofs(frame)) if isinstance(frame, Frame) else 0
         state['move_only'] = True
+        site_camps.note_recall(mem)
         _record(mem, 'camp_found', observed_metric={'camp': list(camp['target']),
                                                     **({'month_elapsed': elapsed} if elapsed is not None else {}),
                                                     **({'month_estimate': estimate} if estimate else {}),
@@ -2625,8 +2630,13 @@ def _camp_recall_step(screen: Screen, mem, frame, *, observed_camps=None):
             # castle is only _recall_goal's last resort, so a fort must not
             # consult it first: with no bound origin it answered アルマムーン
             # and the Y jump left the fort's neighbourhood.
+            if (state.pop('goal_provisional', None) and state.get('camp_world') is None
+                    and (mem.get('y_jumped') or {}).get('RECALL') != state.get('goal')):
+                state['goal'] = None      # the view closed before it showed where the camp is
             goal = state.get('goal') or (_fort_recall_goal(mem, state) if state.get('fort')
                                          else _recall_goal(mem))
+            if not goal and (goal := _provisional_goal(mem, state)):
+                state['goal_provisional'] = True
             state['goal'] = goal
             jumped = (mem.get('y_jumped') or {}).get('RECALL') == goal
             if goal and jumped and not castle_roofs(frame):
@@ -3337,6 +3347,39 @@ def bind_camp_from_castle(screen, mem, castle):
     _record(mem, 'camp_world_from_castle', target=castle,
             observed_metric={'camp_world': world, 'camp': list(state['target'])},
             reason='しろ一覧で着地した城の座標から野営の位置を求め、最寄りの自軍城を選べるようにする')
+
+
+PROVISIONAL_VIEW_LIMIT = 2     # whole-map openings one recall may spend on finding its own camp
+
+
+def _provisional_goal(mem, state):
+    """Any own castle, so the whole map opens when no destination is known.
+
+    With no roof in view and the hero's castle unread, ``_recall_goal`` named
+    nothing and A was pressed on the tent itself: 8 of 9 recalls in chapter 4
+    of g2025 and both of g2059 2027-01-02 08:48 moved nobody. The view opens
+    on the camp, and ``rebind_recall_goal_from_view`` then picks the nearest
+    castle from there. Chapters split by a cliff keep their own routes, and so
+    do the recalls that rebinding leaves alone (``VIEW_CAMP_EXCLUDED``).
+
+    A view that closes unread has moved nothing, so the next one counts as the
+    first again and may still be read; after that the goal stays unknown.
+    """
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    chapter = mem.get('chapter') or 0
+    opens = int(state.get('provisional_views') or 0)
+    if (not rta_chart.enabled() or chart.gateway(chapter) or chart.corridor(chapter)
+            or any(state.get(key) for key in VIEW_CAMP_EXCLUDED)
+            or opens >= PROVISIONAL_VIEW_LIMIT):
+        return None
+    owned = sorted(c for c in _owned(mem) & set(chart.castles(chapter) or ())
+                   if not y_jump_unreachable(mem, c))
+    if not owned:
+        return None
+    state['provisional_views'] = opens + 1
+    (mem.get('y_jumps') or {}).pop('RECALL:target', None)
+    home = chart.home_castle(chapter)
+    return home if home in owned else owned[0]
 
 
 def _finish_hero_recall(mem, state, goal):
