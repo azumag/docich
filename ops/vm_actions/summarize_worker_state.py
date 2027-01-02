@@ -74,6 +74,18 @@ def _integer_or_minus1(mapping, name):
     return value if -1 <= value <= 10 ** 9 else -1
 
 
+def _tristate(mapping, name):
+    """1/0/-1 for a tri-state boolean in sanitized diagnostics."""
+    if not isinstance(mapping, dict):
+        return -1
+    value = mapping.get(name)
+    if value is True:
+        return 1
+    if value is False:
+        return 0
+    return -1
+
+
 PAPER_TRADING_WORKER_STATES = frozenset({
     "paper_worker_idle", "paper_worker_degraded", "paper_worker_running",
 })
@@ -86,6 +98,8 @@ def summarize_worker_state(data):
     severity_summary = severity_summary if isinstance(severity_summary, dict) else {}
     paper_trading = data.get("paper_trading_worker") if isinstance(data, dict) else None
     paper_trading = paper_trading if isinstance(paper_trading, dict) else {}
+    market_paper = data.get("market_paper") if isinstance(data, dict) else None
+    market_paper = market_paper if isinstance(market_paper, dict) else {}
     paper_state = paper_trading.get("worker_state")
     if paper_state not in PAPER_TRADING_WORKER_STATES:
         paper_state = None
@@ -232,6 +246,18 @@ def summarize_worker_state(data):
             f"paper_trading_duplicate_windows={paper_duplicate_windows}",
         ]
     )
+    for market in ("stocks", "fx"):
+        market_record = market_paper.get(market)
+        market_record = market_record if isinstance(market_record, dict) else {}
+        parts.extend([
+            f"market_paper_{market}_unit_active={_tristate(market_record, 'unit_active')}",
+            f"market_paper_{market}_unit_enabled={_tristate(market_record, 'unit_enabled')}",
+            f"market_paper_{market}_health_present={_tristate(market_record, 'health_present')}",
+            f"market_paper_{market}_health_readable={_tristate(market_record, 'health_readable')}",
+            f"market_paper_{market}_worker_stale={_tristate(market_record, 'worker_stale')}",
+            f"market_paper_{market}_health_age_sec={_integer_or_minus1(market_record, 'health_age_sec')}",
+            f"market_paper_{market}_feed_unavailable={_tristate(market_record, 'feed_unavailable')}",
+        ])
     for state in ("alive", "stale", "paused"):
         parts.extend(
             f"unregistered_{state}_category_{category}={unregistered_by_category[state][category]}"
