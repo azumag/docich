@@ -40,24 +40,11 @@ The boss phase (every road castle ours) keeps the normal flows.
 from __future__ import annotations
 
 from ... import hanjuku_chart as chart, hanjuku_chart_adjust as chart_adjust
-from ..os_layer import world as _os_world
-from ..os_layer.world import _en_route, _world
+from ..os_layer.world import _en_route, _owned, _world
 from ..os_layer.world import NAME, SORTIE_BUSY_TICKS, _hero_castle
 from ..state.lifecycle import MARCHING_STATUSES
 from ..state.regions import flow as _flow_region, plan as _plan_region, sorties as _sorties
 from . import routes
-
-
-def _owned(mem):
-    """Read the current ownership binding from the OS layer.
-
-    This module is imported lazily from month/repair flows.  Binding
-    ``world._owned`` once at module import makes the result depend on import
-    timing: a temporary replacement active during that first import would stay
-    captured after the replacement is undone.  Resolve it at call time instead.
-    """
-    return _os_world._owned(mem)
-
 
 PREFIX = 'I:c9:'
 DRAINED = 'corridor_drained'

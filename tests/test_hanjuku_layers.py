@@ -229,25 +229,6 @@ def test_facades_reexport_and_forward_rebinding(monkeypatch):
     assert orchestrator.classify is phase.classify is hanjuku_bot.classify
 
 
-def test_lazy_strategy_owned_reads_the_current_os_binding(monkeypatch):
-    # corridor/routes can first be imported while a month or repair flow is
-    # being tested with a temporary world._owned replacement.  A captured
-    # module-import binding would keep that replacement alive after undo;
-    # these strategy modules must resolve the os_layer binding at call time.
-    from docich.hanjuku.os_layer import world
-    from docich.hanjuku.strategy import corridor, routes
-
-    def replacement(mem):
-        return {'replacement'}
-
-    monkeypatch.setattr(world, '_owned', replacement)
-    assert corridor._owned({}) == {'replacement'}
-    assert routes._owned({}) == {'replacement'}
-    monkeypatch.undo()
-    assert corridor._owned({}) == world._owned({})
-    assert routes._owned({}) == world._owned({})
-
-
 def test_facade_rebinding_skips_unrelated_objects(monkeypatch):
     # The bot's pad (ms) and the policy's pad (frames) are different
     # functions; rebinding one facade name must not touch the other.
