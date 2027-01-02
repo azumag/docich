@@ -474,6 +474,16 @@ def _sell_valuation_book(close: Decimal, spread_bps: Decimal) -> _SyntheticBook:
     return _SyntheticBook(bid=bid, ask=max(bid, close))
 
 
+def _frame_from_normalized_window(symbol: str, window: Sequence[NormalizedBar]) -> MarketFrame:
+    return MarketFrame(
+        symbol=str(symbol),
+        timeframe_seconds=BAR_SECONDS,
+        timestamps=tuple(bar.ts_ms / 1000.0 for bar in window),
+        closes=tuple(bar.close for bar in window),
+        volumes=tuple(bar.volume for bar in window),
+    )
+
+
 def replay_frame(symbol: str, bars: Sequence[NormalizedBar], end_index: int) -> MarketFrame:
     """Build exactly the 25-bar past-only frame visible at one bar close."""
     start = max(0, end_index - HISTORY_LIMIT + 1)
@@ -491,13 +501,7 @@ def replay_frame(symbol: str, bars: Sequence[NormalizedBar], end_index: int) -> 
     # frame directly instead of re-decimalizing the same 25 rows for every
     # IS/OOS/stress pass.  OHLCV timestamps remain bucket-start seconds, exactly
     # as ``frame_from_ohlcv`` exposed them.
-    return MarketFrame(
-        symbol=str(symbol),
-        timeframe_seconds=BAR_SECONDS,
-        timestamps=tuple(bar.ts_ms / 1000.0 for bar in window),
-        closes=tuple(bar.close for bar in window),
-        volumes=tuple(bar.volume for bar in window),
-    )
+    return _frame_from_normalized_window(symbol, window)
 
 
 def _date_for_ts_ms(ts_ms: int) -> str:
@@ -676,13 +680,7 @@ def simulate_symbol(
             if frame is None:
                 start = index - HISTORY_LIMIT + 1
                 replay_window = bars[start:index + 1]
-                frame = MarketFrame(
-                    symbol=str(symbol),
-                    timeframe_seconds=BAR_SECONDS,
-                    timestamps=tuple(item.ts_ms / 1000.0 for item in replay_window),
-                    closes=tuple(item.close for item in replay_window),
-                    volumes=tuple(item.volume for item in replay_window),
-                )
+                frame = _frame_from_normalized_window(symbol, replay_window)
             return frame
 
         # Exits are evaluated before new entry logic, matching the worker's
