@@ -24,6 +24,11 @@ WHEN = frozenset({'captured', 'not_captured', 'lost', 'any_lost', 'all_normal', 
 # A free map is read about every 0.6-1.5 s; the margin covers the detours.
 OBSERVATIONS_PER_CELL = 0.27
 MARCH_MARGIN = 20
+# From chapter 5 on, a march between two castles. Of 416 such marches that ended
+# in an attack (three laps, 2026-12-27 to 2027-01-01), 414 had arrived by this; the
+# median took a third of the time above, so whoever reached a castle of ours on
+# the way stood there unread for minutes. A boss march does need the longer time.
+CASTLE_OBSERVATIONS_PER_CELL = 0.14
 
 
 def enabled() -> bool:
@@ -548,8 +553,10 @@ def _clock(mem, general, source, target):
     if (not rules(mem.get('chapter')) or not isinstance(general, str)
             or source not in cells or target not in cells):
         return None
-    return {'target': target,
-            'due': round(_cells(mem.get('chapter') or 0, source, target) * OBSERVATIONS_PER_CELL) + MARCH_MARGIN}
+    chapter = mem.get('chapter') or 0
+    pace = (CASTLE_OBSERVATIONS_PER_CELL if chapter >= FOLLOW_FROM and not chart.is_boss_castle(target)
+            else OBSERVATIONS_PER_CELL)
+    return {'target': target, 'due': round(_cells(chapter, source, target) * pace) + MARCH_MARGIN}
 
 
 def note_departure(mem, general, source, target):
