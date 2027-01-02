@@ -16088,7 +16088,109 @@ def _collect_trpg_ledger(state_dir, now):
 KENBUN_CORNER_ID = "kenbun"
 TOIRE_GO_CORNER_ID = "toire-go"
 KENBUN_MAX_TOPICS = 32
+# Fixed public order of the production nested views.  The compact diagnostics
+# arrays use positions rather than repeating ten reviewed ids in every probe;
+# summarize_runtime_queue_attribution.py owns the matching key names and a
+# regression test keeps the two tables in sync.
+KENBUN_TOPIC_HISTORY_VIEWS = (
+    "geography-world-view",
+    "international-politics-view",
+    "english-view",
+    "engineering-view",
+    "physics-view",
+    "architecture-view",
+    "electronics-view",
+    "information_engineering-view",
+    "mega-infrastructure-view",
+    "world-history-view",
+)
+KENBUN_TOPIC_HISTORY_MAX_BYTES = 4096
+KENBUN_TOPIC_HISTORY_MAX_ROWS = 32
+KENBUN_TOPIC_HISTORY_MAX_EPOCH = 4102444800.0
+KENBUN_TOPIC_HISTORY_AGE_CAP_SEC = 30 * 86400
 
+
+def _kenbun_history_epoch(value):
+    if type(value) not in (int, float) or isinstance(value, bool):
+        return False
+    # Huge JSON integers must fail validation without raising while converting
+    # to float; ordinary int/float comparison handles them exactly.
+    return (0.0 <= value <= KENBUN_TOPIC_HISTORY_MAX_EPOCH
+            and (not isinstance(value, float) or math.isfinite(value)))
+
+
+def _kenbun_history_age(at, now):
+    return min(KENBUN_TOPIC_HISTORY_AGE_CAP_SEC, max(0, int(now - float(at))))
+
+
+def _kenbun_topic_history_projection(state_dir, now):
+    """Compact per-topic selection/completion ages for the kenbun parent.
+
+    The sibling ledger is written only by the reviewed adapter and contains no
+    generated text.  Positional arrays in ``KENBUN_TOPIC_HISTORY_VIEWS`` order
+    keep ten topics observable without repeating identifiers or publishing any
+    per-topic model content.  ``-1`` means no validated row/field yet.  The
+    validator intentionally mirrors the production loader: if the file would
+    make topic selection fail closed, the public projection must say invalid
+    rather than silently using partial rows.
+    """
+    result = {
+        "kenbun_topic_history_present": False,
+        "kenbun_topic_history_readable": False,
+        "kenbun_topic_history_valid": False,
+        "kenbun_topic_selection_age_sec": None,
+        "kenbun_topic_completion_age_sec": None,
+    }
+    target = Path(state_dir) / "kenbun_topic_history.json"
+    try:
+        if not target.is_file():
+            return result
+        result["kenbun_topic_history_present"] = True
+        if target.is_symlink() or target.stat().st_size > KENBUN_TOPIC_HISTORY_MAX_BYTES:
+            return result
+    except OSError:
+        return result
+    present, readable, data = _load_state_file(target, limit=KENBUN_TOPIC_HISTORY_MAX_BYTES)
+    result["kenbun_topic_history_present"] = present
+    result["kenbun_topic_history_readable"] = readable
+    if not readable:
+        return result
+    rows = data.get("topics")
+    completions = data.get("completions", {})
+    if (data.get("schema_version") != 1 or not isinstance(rows, dict)
+            or len(rows) > KENBUN_TOPIC_HISTORY_MAX_ROWS
+            or not isinstance(completions, dict)
+            or len(completions) > KENBUN_TOPIC_HISTORY_MAX_ROWS):
+        return result
+    selection_ages = []
+    completion_ages = []
+    for game in KENBUN_TOPIC_HISTORY_VIEWS:
+        row = rows.get(game)
+        if row is None:
+            selection_ages.append(-1)
+            completion_ages.append(-1)
+            continue
+        if (not isinstance(row, dict)
+                or not set(row) <= {"at", "sequence"}
+                or not _kenbun_history_epoch(row.get("at"))):
+            return result
+        sequence = row.get("sequence")
+        if type(sequence) is not int or isinstance(sequence, bool) or not 0 <= sequence <= 2**53:
+            return result
+        selection_ages.append(_kenbun_history_age(row["at"], now))
+        completed_at = completions.get(game)
+        if completed_at is None:
+            completion_ages.append(-1)
+        elif _kenbun_history_epoch(completed_at):
+            completion_ages.append(_kenbun_history_age(completed_at, now))
+        else:
+            return result
+    result.update(
+        kenbun_topic_history_valid=True,
+        kenbun_topic_selection_age_sec=selection_ages,
+        kenbun_topic_completion_age_sec=completion_ages,
+    )
+    return result
 
 def _kenbun_pause_projection(state_dir):
     """Bounded nested-topic pause markers for the kenbun parent corner.
@@ -16265,6 +16367,7 @@ def _collect_corner_files(state_dir, payload, now):
         rotation.update(_rotation_auto_restore_projection(data))
         rotation.update(_rotation_released_settles_projection(data))
         rotation.update(_rotation_auto_plane_recovery_projection(data))
+    rotation.update(_kenbun_topic_history_projection(state_dir, now))
     payload["trpg_ledger"] = _collect_trpg_ledger(state_dir, now)
     mode, cooldown = _rotation_policy()
     rotation.update(schedule_mode=mode, cooldown_seconds=cooldown)
@@ -16535,7 +16638,6 @@ def _normalize_encoder(kind, data):
     if type(speed) in (int, float) and math.isfinite(speed) and 0 <= speed <= 1000:
         normalized["speed"] = round(float(speed), 2)
     return normalized
-
 
 
 STREAM_NOON_AUDIT_DECISIONS = frozenset({
@@ -19762,7 +19864,6 @@ def _drop_profile_summary(data):
     return result
 
 
-
 MANUAL_EVIDENCE_STATE_NAME = "soren91_manual_evidence_export.json"
 MANUAL_EVIDENCE_BUNDLE_NAME = "soren91_manual_evidence_export.tar.gz"
 MANUAL_EVIDENCE_STATE_MAX = 4096
@@ -19873,7 +19974,6 @@ def _collect_soren91_manual_evidence(soren, now_ms=None):
         }
     except (OSError, ValueError, TypeError, OverflowError, json.JSONDecodeError):
         return result
-
 
 
 def _collect_soren91_drop_profile(soren):
@@ -23184,7 +23284,6 @@ def _collect_hanjuku_tactical(state_dir, now, *, decision_plans=None):
         return out
 
 
-
 class _NethackEvidenceError(ValueError):
     """Only fixed codes leave this read-only evidence reader."""
 
@@ -25350,6 +25449,12 @@ _CORNER_STUB_KEYS = (
     # (g1163 2026-11-14: the whole entry was stubbed at the hard ceiling and
     # both the settle code and the lock probe disappeared).
     "restoring_settle_code", "lock_state",
+    # Kenbun topic rotation evidence is already positional and small.  Keeping
+    # it in the corner_rotation stub preserves the natural-firing/completion
+    # signal when an unrelated fat corner forces hard-ceiling trimming.
+    "kenbun_topic_history_present", "kenbun_topic_history_readable",
+    "kenbun_topic_history_valid", "kenbun_topic_selection_age_sec",
+    "kenbun_topic_completion_age_sec",
 )
 
 # The monitor's fixed corner state names. Keep in sync with

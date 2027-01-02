@@ -945,6 +945,94 @@ def radio_generation_correlation_metrics(data):
     }
 
 
+# Positions mirror collect_diagnostics.KENBUN_TOPIC_HISTORY_VIEWS.  The public
+# artifact needs stable names, while the diagnostics payload intentionally uses
+# a compact positional array to protect its fixed byte budget.
+KENBUN_TOPIC_PUBLIC_KEYS = (
+    "geography_world",
+    "international_politics",
+    "english",
+    "engineering",
+    "physics",
+    "architecture",
+    "electronics",
+    "information_engineering",
+    "mega_infrastructure",
+    "world_history",
+)
+KENBUN_TOPIC_AGE_CAP_SEC = 30 * 86400
+
+
+def _tri_bool(value):
+    if value is True:
+        return 1
+    if value is False:
+        return 0
+    return -1
+
+
+def _kenbun_age_list(value):
+    """Return (fixed positional ages, whether the collector shape was valid)."""
+    if not isinstance(value, list) or len(value) != len(KENBUN_TOPIC_PUBLIC_KEYS):
+        return [-1] * len(KENBUN_TOPIC_PUBLIC_KEYS), False
+    result = []
+    for item in value:
+        if type(item) is int and not isinstance(item, bool) and -1 <= item <= KENBUN_TOPIC_AGE_CAP_SEC:
+            result.append(item)
+        else:
+            return [-1] * len(KENBUN_TOPIC_PUBLIC_KEYS), False
+    return result, True
+
+
+def kenbun_topic_metrics(data):
+    """Fixed public projection of durable kenbun topic rotation evidence.
+
+    Ages are capped collector integers and ``-1`` means absent/unproven.  The
+    two arrays are separate because selection is deliberately recorded before
+    generation: a selected topic is not evidence that the view reached the
+    broadcast, while completion is recorded only after the exact shared owner
+    state reaches the completed restore path.
+    """
+    corners = data.get("corners")
+    rotation = corners.get("corner_rotation") if isinstance(corners, dict) else None
+    if not isinstance(rotation, dict):
+        rotation = {}
+    selected, selected_shape_valid = _kenbun_age_list(
+        rotation.get("kenbun_topic_selection_age_sec"))
+    completed, completed_shape_valid = _kenbun_age_list(
+        rotation.get("kenbun_topic_completion_age_sec"))
+    metrics = {
+        "present": _tri_bool(rotation.get("kenbun_topic_history_present")),
+        "readable": _tri_bool(rotation.get("kenbun_topic_history_readable")),
+        "valid": _tri_bool(rotation.get("kenbun_topic_history_valid")),
+        # Zero is a real measurement (no topic has evidence).  It must not be
+        # emitted merely because an invalid/missing diagnostics section was
+        # replaced by the all--1 fallback above.
+        "selected_count": (
+            sum(1 for age in selected if age >= 0) if selected_shape_valid else -1),
+        "completed_count": (
+            sum(1 for age in completed if age >= 0) if completed_shape_valid else -1),
+        "selected": selected,
+        "completed": completed,
+    }
+    return metrics
+
+
+def kenbun_topic_lines(data):
+    metrics = kenbun_topic_metrics(data)
+    lines = [
+        f"kenbun_topic_history_present={metrics['present']}",
+        f"kenbun_topic_history_readable={metrics['readable']}",
+        f"kenbun_topic_history_valid={metrics['valid']}",
+        f"kenbun_topic_selected_count={metrics['selected_count']}",
+        f"kenbun_topic_completed_count={metrics['completed_count']}",
+    ]
+    for index, topic in enumerate(KENBUN_TOPIC_PUBLIC_KEYS):
+        lines.append(f"kenbun_topic_{topic}_selected_age_sec={metrics['selected'][index]}")
+        lines.append(f"kenbun_topic_{topic}_completed_age_sec={metrics['completed'][index]}")
+    return lines
+
+
 def render(data):
     severity, summary = summarize(data)
     invalid_output_counts = invalid_output_component_metrics(data)
@@ -1075,6 +1163,7 @@ def render(data):
     summary += "," + ",".join(soren_landing_residual_metrics(data))
     summary += "," + ",".join(_improvement_metrics(data))
     summary += f",corner_paper_improve_stale={_paper_improve_stale(data)}"
+    summary += "," + ",".join(kenbun_topic_lines(data))
     counts, consistent, exact = attribute_queue_giveups(data)
     extra = [
         # Keep the historical names for dashboards while adding explicit

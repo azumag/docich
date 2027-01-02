@@ -189,14 +189,22 @@ def test_pokete_driver_recovers_interrupted_save_from_pre_scene_backup(tmp_path)
     ]
     result = subprocess.run(command, env=env, capture_output=True, text=True, timeout=15)
     assert result.returncode == 0, result.stderr
-    backup_money = json.loads(save_path.read_text(encoding="utf-8"))["money"]
+    # The pre-scene backup intentionally belongs to the previous scene, so its
+    # money can be lower than the first scene's final save.  Comparing those
+    # two live values made the test depend on how many keys fitted into each
+    # wall-clock scene.  Give the backup itself a deterministic progression
+    # value before corrupting the main save; recovery must preserve at least
+    # that value while the second scene may add more.
+    backup = json.loads((save_dir / "pokete.backup.json").read_text(encoding="utf-8"))
+    backup["money"] = 123
+    (save_dir / "pokete.backup.json").write_text(json.dumps(backup), encoding="utf-8")
     save_path.write_text('{"partial":', encoding="utf-8")
 
     command.remove("--reset")
     result = subprocess.run(command, env=env, capture_output=True, text=True, timeout=15)
     assert result.returncode == 0, result.stderr
     recovered = json.loads(save_path.read_text(encoding="utf-8"))
-    assert recovered["money"] >= backup_money
+    assert recovered["money"] >= 123
     assert (recovered["map"], recovered["x"], recovered["y"]) == ("playmap_1", 72, 9)
 
 

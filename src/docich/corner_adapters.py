@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import sys
 import time
 
 from .corner_terminal import (
@@ -1654,9 +1655,38 @@ class KenbunCornerAdapter:
             return iter([state])
         return iter(())
 
+    def _record_topic_completion(self, game, request_id):
+        """Best-effort durable proof that this selected topic finished.
+
+        The fairness selection timestamp is deliberately written before
+        generation, so it cannot double as broadcast evidence.  Once the
+        delegated manager reports completion, only the matching shared owner
+        state proves that this exact request/topic reached its completed
+        restore path.  A history-write failure must not convert that already
+        completed corner into a rotation failure and cause a duplicate run;
+        the fixed stderr line leaves the observability loss visible instead.
+        """
+        state = self._state()
+        if (state.get("rotation_request_id") != request_id
+                or state.get("game") != game
+                or state.get("status") != "completed"):
+            return
+        completed_at = state.get("completed_at")
+        if type(completed_at) not in (int, float) or isinstance(completed_at, bool):
+            return
+        from .kenbun_topic_history import KenbunTopicHistoryError, record_completion
+
+        try:
+            record_completion(self.g, self.corner.games, game, completed_at)
+        except KenbunTopicHistoryError:
+            print("kenbun topic completion history was not recorded", file=sys.stderr)
+
     def run(self, request):
         game = self._select_game(request["request_id"], pinned=request.get("game"))
-        return self._manager_for_game(game).run_rotation(request["request_id"])
+        result = self._manager_for_game(game).run_rotation(request["request_id"])
+        if result == "completed":
+            self._record_topic_completion(game, request["request_id"])
+        return result
 
     def reconcile_failed_start(self, request_id, *, state_file=None):
         if state_file is not None and state_file != self.state_path.name:
