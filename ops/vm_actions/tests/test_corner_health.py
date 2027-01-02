@@ -589,6 +589,25 @@ class AssessTests(unittest.TestCase):
         self.assertEqual(snapshot["new_corner_game"], "geography-world-view")
         self.assertEqual(snapshot["new_corner_end_age_sec"], 900)
 
+    def test_snapshot_decodes_schema2_hard_ceiling_corner_fallback(self):
+        document = base_document(rotation={"status": "running"})
+        rotation = document["diagnostics"]["corners"]["corner_rotation"]
+        rotation["corner_states_schema"] = 2
+        rotation["corner_states"] = {
+            "new_corner": [True, "interrupted", "geography-world-view", None, NOW - 900],
+        }
+        document["diagnostics"]["corners"] = {
+            "status": "output_omitted",
+            "reason": "hard_ceiling",
+            "corner_rotation": rotation,
+            "game_switch": {"phase": "ready", "active_game": "sorengame"},
+        }
+        snapshot = health.assess(document)["snapshot"]
+        self.assertEqual(snapshot["new_corner_status"], "interrupted")
+        self.assertEqual(snapshot["new_corner_game"], "geography-world-view")
+        self.assertEqual(snapshot["new_corner_end_age_sec"], 900)
+        self.assertIsNone(health._decode_corner_state_wire([]))
+
     def test_snapshot_new_corner_end_age_is_bounded_and_terminal_only(self):
         for status, completed_at, expected in (
             ("interrupted", NOW - 900, 900),
@@ -1058,6 +1077,10 @@ class AssessTests(unittest.TestCase):
             set(health.CORNER_STATE_NAMES), set(collect_diagnostics.CORNER_STATE_FILES))
         self.assertEqual(health.CORNER_STATE_NAMES,
                          collect_diagnostics.CORNER_HEALTH_STATE_NAMES)
+        self.assertEqual(health.CORNER_STATE_WIRE_SCHEMA,
+                         collect_diagnostics.CORNER_STATE_WIRE_SCHEMA)
+        self.assertEqual(health.CORNER_STATE_WIRE_FIELDS,
+                         collect_diagnostics.CORNER_STATE_WIRE_FIELDS)
 
     def test_recent_released_failure_is_reported_then_ages_out(self):
         recent = health.assess(base_document(rotation={"failed_corners": [{

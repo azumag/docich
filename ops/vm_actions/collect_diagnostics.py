@@ -25249,6 +25249,30 @@ _TSUITATE_RECOVERY_MONITOR_KEYS = (
     "switch_error_code", "settle_refused_reason",
 )
 
+# Version 2 of the hard-ceiling ``corner_states`` fallback stores the same
+# fixed monitor fields as positional rows.  The fallback is emitted only after
+# the whole corners section has already been sacrificed; repeating twelve long
+# object keys for every corner then costs more than a KiB and forces unrelated
+# small sections into omission markers.  ``readable`` is not transmitted: a
+# row is emitted only for a readable state, and the monitor restores that
+# invariant while decoding.  The order is part of the diagnostics contract and
+# is regression-tested against corner_health.py.
+CORNER_STATE_WIRE_SCHEMA = 2
+CORNER_STATE_WIRE_FIELDS = (
+    "present", "status", "game", "started_at", "completed_at",
+    "recovery_required", "end_reason",
+    "audio_delivery_status", "audio_delivery_reason", "audio_next_index",
+    "start_failure_code", "switch_error_code", "settle_refused_reason",
+)
+
+
+def _corner_state_wire_row(row):
+    """Encode one fixed monitor projection without repeating its key names."""
+    values = [row.get(key) for key in CORNER_STATE_WIRE_FIELDS]
+    while values and values[-1] is None:
+        values.pop()
+    return values
+
 
 def _corner_monitor_projection(entry, corner_name=None):
     """Minimum corner-health lifecycle evidence retained at the hard ceiling."""
@@ -25654,8 +25678,11 @@ def _section_omission_stub(key, value):
                     for name in CORNER_HEALTH_STATE_NAMES:
                         row = _corner_monitor_projection(value.get(name), name)
                         if row is not None:
-                            corner_states[name] = row
+                            wire_row = _corner_state_wire_row(row)
+                            if wire_row:
+                                corner_states[name] = wire_row
                     if corner_states:
+                        entry["corner_states_schema"] = CORNER_STATE_WIRE_SCHEMA
                         entry["corner_states"] = corner_states
                 stub[keep] = entry
     elif key == "hanjuku_tactical" and isinstance(value, dict):
