@@ -25812,7 +25812,7 @@ def _section_omission_stub(key, value):
                 continue
             floor = {}
             for field in (
-                    "unit_active", "unit_enabled", "health_present",
+                    "enabled", "unit_active", "unit_enabled", "health_present",
                     "health_readable", "worker_stale", "feed_unavailable"):
                 entry = row.get(field)
                 floor[field] = entry if isinstance(entry, bool) else None
