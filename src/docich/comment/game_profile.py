@@ -12,8 +12,9 @@ UI memo, operational memo). The prompt templates are not touched here.
 Every sentence below is either an existing production sentence moved here
 (radio persona replacement, non-Soviet game state note) or the explanation of
 how the Hanjuku bot works that the owner specified, bounded static rules reviewed
-from published game sources, plus bounded facts measured from the currently
-active runtime. Nothing unmeasured about the screen layout is stated.
+from published game sources, operator-reviewed corner intros already present in
+``config/games``, plus bounded facts measured from the currently active runtime.
+Nothing unmeasured about the screen layout is stated.
 """
 
 from __future__ import annotations
@@ -200,10 +201,9 @@ _SPEEDRUN_DNF_REASONS = {
 }
 
 
-REPO_HANJUKU_CONFIG = Path(__file__).resolve().parents[3] / "config" / "games" / "hanjuku-hero.toml"
-REPO_SPEEDRUN_CONFIG = (
-    Path(__file__).resolve().parents[3] / "config" / "games" / "hanjuku-speedrun.toml"
-)
+REPO_GAMES_DIR = Path(__file__).resolve().parents[3] / "config" / "games"
+REPO_HANJUKU_CONFIG = REPO_GAMES_DIR / "hanjuku-hero.toml"
+REPO_SPEEDRUN_CONFIG = REPO_GAMES_DIR / "hanjuku-speedrun.toml"
 
 
 def default_hanjuku_config() -> Path:
@@ -250,6 +250,81 @@ def hanjuku_how_it_works(config: Path | None = None) -> list[str]:
 
 def non_soviet_game_state(game: str, blurb: str) -> str:
     return f"現在のメイン画面: {game} — {blurb}。" + NON_SOVIET_STATE_SUFFIX
+
+
+CONFIG_GAME_INTRO_LIMIT = 240
+_CONFIG_GAME_NAME_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
+
+
+def configured_game_intro(game: str) -> str:
+    """Return the bounded public ``[corner].intro`` configured for ``game``.
+
+    Retro rotation games already carry operator-reviewed one-sentence
+    descriptions in ``config/games/*.toml``.  Those descriptions are the only
+    generic rules fact used here: malformed TOML, missing intros, overlong
+    text, control characters and template/shell metacharacters all fail closed
+    to no profile rather than being sanitized into a different claim.
+    """
+    if not isinstance(game, str) or not _CONFIG_GAME_NAME_RE.fullmatch(game):
+        return ""
+    path = REPO_GAMES_DIR / f"{game}.toml"
+    if path.is_symlink() or not path.is_file():
+        return ""
+    import tomllib
+
+    try:
+        with path.open("rb") as stream:
+            doc = tomllib.load(stream)
+    except Exception:
+        return ""
+    corner = doc.get("corner") if isinstance(doc, dict) else None
+    intro = corner.get("intro") if isinstance(corner, dict) else None
+    if not isinstance(intro, str):
+        return ""
+    text = intro.strip()
+    if not text or len(text) > CONFIG_GAME_INTRO_LIMIT:
+        return ""
+    return text if _hanjuku_safe_text(text, CONFIG_GAME_INTRO_LIMIT) == text else ""
+
+
+def configured_game_profile(game: str, intro: str) -> dict:
+    """Build the generic non-Soviet profile from one configured intro sentence."""
+    summary = intro.rstrip("。")
+    intro_sentence = intro if intro.endswith(("。", ".", "!", "?", "！", "？")) else intro + "。"
+    game_state = (
+        f"現在のメイン画面: {game} — {summary}。"
+        "ソ連ゲームのスコア・盤面・ピース・建国統計はこのゲームの状況ではありません。"
+        "現在の盤面・進行・勝敗・操作について、メモにない細部は推測で補わず、"
+        "確認できる事実の範囲で自然に答えてください。"
+    )
+    ui_memo = (
+        f"【現在のメイン画面（{game}）】{intro_sentence}"
+        "細かい画面状態や勝敗はこのメモにないため、推測で補わないこと。"
+    )
+    rules_en = (
+        f"【Current Game Rules ({game})】\n"
+        f"{intro_sentence} This is a non-Soviet game shown by the broadcast's automated corner; "
+        "viewers do not control it through chat. Never explain it with the Soviet game's rules "
+        "(countries, merging, score). This memo confirms only the basic description above. Do not "
+        "invent detailed controls, current screen facts, wins or losses; answer naturally within "
+        "confirmed facts."
+    )
+    rules_ja = (
+        f"\t【現在のゲームの基本ルール（{game}）】\n"
+        f"\t- {intro}\n"
+        "\t- この配信では自動進行または自動操作で映している。視聴者チャットで操作するゲームではない\n"
+        "\t- ソ連ゲームの国・併合・得点のルールで説明しないこと。このメモにある基本説明を超える細かい操作方法・現在の画面状態・勝敗は推測で作らず、確認できる事実の範囲で自然に答えること"
+    )
+    return {
+        "schema": SCHEMA,
+        "game": game,
+        "persona_replace": [list(pair) for pair in PERSONA_REPLACE],
+        "game_state": game_state,
+        "ui_memo": ui_memo,
+        "game_rules": rules_en,
+        "game_rules_ja": rules_ja,
+        "ops_lines": [],
+    }
 
 
 def doushi_profile_context(state_dir: Path | None) -> tuple[str, str]:
@@ -1030,20 +1105,23 @@ def build(game: str, *, config: Path | None = None, state_dir: Path | None = Non
             "game_rules_ja": SPEEDRUN_RULES_JA,
             "ops_lines": ops_lines,
         }
-    if game != HANJUKU:
+    if game == HANJUKU:
+        game_state, ui_memo = hanjuku_profile_context(
+            state_dir, now=now, comments_text=comments_text)
+        return {
+            "schema": SCHEMA,
+            "game": game,
+            "persona_replace": [list(pair) for pair in PERSONA_REPLACE],
+            "game_state": game_state,
+            "ui_memo": ui_memo,
+            "game_rules": HANJUKU_RULES_EN,
+            "game_rules_ja": HANJUKU_RULES_JA,
+            "ops_lines": hanjuku_how_it_works(config),
+        }
+    if game in ("sorengame", "soren91"):
         return None
-    game_state, ui_memo = hanjuku_profile_context(
-        state_dir, now=now, comments_text=comments_text)
-    return {
-        "schema": SCHEMA,
-        "game": game,
-        "persona_replace": [list(pair) for pair in PERSONA_REPLACE],
-        "game_state": game_state,
-        "ui_memo": ui_memo,
-        "game_rules": HANJUKU_RULES_EN,
-        "game_rules_ja": HANJUKU_RULES_JA,
-        "ops_lines": hanjuku_how_it_works(config),
-    }
+    intro = configured_game_intro(game)
+    return configured_game_profile(game, intro) if intro else None
 
 
 def default_state_dir() -> Path:
