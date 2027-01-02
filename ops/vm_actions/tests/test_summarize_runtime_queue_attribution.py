@@ -7,6 +7,7 @@ VMOPS = ROOT / "ops" / "vm_actions"
 sys.path.insert(0, str(VMOPS))
 
 import summarize_runtime_queue_attribution as attribution  # noqa: E402
+import collect_diagnostics as collector  # noqa: E402
 
 
 class QueueGiveupAttributionTests(unittest.TestCase):
@@ -243,6 +244,60 @@ class QueueGiveupAttributionTests(unittest.TestCase):
         self.assertEqual(metrics["consistent"], 0)
         self.assertEqual(metrics["scheduler"]["playback_blocker_mask"], 0)
 
+
+    def test_kenbun_topic_metrics_use_the_collectors_fixed_position_order(self):
+        self.assertEqual(collector.KENBUN_TOPIC_HISTORY_VIEWS, (
+            "geography-world-view",
+            "international-politics-view",
+            "english-view",
+            "engineering-view",
+            "physics-view",
+            "architecture-view",
+            "electronics-view",
+            "information_engineering-view",
+            "mega-infrastructure-view",
+            "world-history-view",
+        ))
+        self.assertEqual(attribution.KENBUN_TOPIC_PUBLIC_KEYS, (
+            "geography_world",
+            "international_politics",
+            "english",
+            "engineering",
+            "physics",
+            "architecture",
+            "electronics",
+            "information_engineering",
+            "mega_infrastructure",
+            "world_history",
+        ))
+        selected = [-1] * 10
+        completed = [-1] * 10
+        selected[1] = 60
+        completed[1] = 40
+        data = {
+            "corners": {
+                "corner_rotation": {
+                    "kenbun_topic_history_present": True,
+                    "kenbun_topic_history_readable": True,
+                    "kenbun_topic_history_valid": True,
+                    "kenbun_topic_selection_age_sec": selected,
+                    "kenbun_topic_completion_age_sec": completed,
+                }
+            }
+        }
+        lines = attribution.kenbun_topic_lines(data)
+        self.assertIn("kenbun_topic_history_valid=1", lines)
+        self.assertIn("kenbun_topic_selected_count=1", lines)
+        self.assertIn("kenbun_topic_completed_count=1", lines)
+        self.assertIn("kenbun_topic_international_politics_selected_age_sec=60", lines)
+        self.assertIn("kenbun_topic_international_politics_completed_age_sec=40", lines)
+        self.assertIn("kenbun_topic_geography_world_selected_age_sec=-1", lines)
+
+        data["corners"]["corner_rotation"]["kenbun_topic_selection_age_sec"] = [60, "bad"]
+        metrics = attribution.kenbun_topic_metrics(data)
+        self.assertEqual(metrics["selected"], [-1] * 10)
+        self.assertEqual(metrics["selected_count"], -1)
+        self.assertEqual(attribution.kenbun_topic_metrics({"corners": {}})["completed_count"], -1)
 
     def test_render_projects_soren_merge_passup_fixed_shape(self):
         severity, summary = attribution.render(

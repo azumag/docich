@@ -617,6 +617,57 @@ def test_headroom_compaction_uses_zero_empty_defaults_in_kenbun_pause_shape():
     assert compacted == {"kenbun_paused_topics": {"configured": 10, "paused_count": 0}}
 
 
+def test_kenbun_topic_history_projection_is_positional_and_validated(tmp_path):
+    module = load_collector()
+    (tmp_path / "corner_rotation.json").write_text(json.dumps({
+        "status": "ready", "eligible": ["kenbun"],
+    }), encoding="utf-8")
+    rows = {
+        "international-politics-view": {"at": 40.0, "sequence": 0},
+        "english-view": {"at": 90.0, "sequence": 1},
+    }
+    (tmp_path / "kenbun_topic_history.json").write_text(json.dumps({
+        "schema_version": 1,
+        "topics": rows,
+        "completions": {"international-politics-view": 60.0},
+    }), encoding="utf-8")
+
+    output = {}
+    module._collect_corner_files(tmp_path, output, 100)
+    rotation = output["corner_rotation"]
+    assert rotation["kenbun_topic_history_present"] is True
+    assert rotation["kenbun_topic_history_readable"] is True
+    assert rotation["kenbun_topic_history_valid"] is True
+    selected = rotation["kenbun_topic_selection_age_sec"]
+    completed = rotation["kenbun_topic_completion_age_sec"]
+    assert len(selected) == len(module.KENBUN_TOPIC_HISTORY_VIEWS) == 10
+    for key in (
+        "kenbun_topic_history_present", "kenbun_topic_history_readable",
+        "kenbun_topic_history_valid", "kenbun_topic_selection_age_sec",
+        "kenbun_topic_completion_age_sec",
+    ):
+        assert key in module._CORNER_STUB_KEYS
+    international = module.KENBUN_TOPIC_HISTORY_VIEWS.index("international-politics-view")
+    english = module.KENBUN_TOPIC_HISTORY_VIEWS.index("english-view")
+    assert selected[international] == 60
+    assert completed[international] == 40
+    assert selected[english] == 10
+    assert completed[english] == -1
+    assert selected[0] == -1
+
+    rows["english-view"]["completed_at"] = "bad"
+    (tmp_path / "kenbun_topic_history.json").write_text(json.dumps({
+        "schema_version": 1,
+        "topics": rows,
+    }), encoding="utf-8")
+    output = {}
+    module._collect_corner_files(tmp_path, output, 100)
+    rotation = output["corner_rotation"]
+    assert rotation["kenbun_topic_history_readable"] is True
+    assert rotation["kenbun_topic_history_valid"] is False
+    assert rotation["kenbun_topic_selection_age_sec"] is None
+    assert rotation["kenbun_topic_completion_age_sec"] is None
+
 def test_rotation_last_result_projection_is_fixed_and_bounded(tmp_path):
     module = load_collector()
     (tmp_path / "corner_rotation.json").write_text(json.dumps({
@@ -10013,7 +10064,6 @@ class TestHanjukuSpeedrunDiagnostics(unittest.TestCase):
         }])
 
 
-
 def test_retained_corner_reason_matches_text_game_subgame(tmp_path):
     module = load_collector()
     (tmp_path / "corner_rotation.json").write_text(json.dumps({
@@ -10100,8 +10150,6 @@ def test_soren_landing_residual_samples_use_fixed_encoded_rotating_window():
     assert encoded.startswith("nAAGFnACDBBBABCC")
 
 
-
-
 def test_soren_landing_residual_chunks_fit_gateway_string_cap():
     module = load_collector()
     stats = {"n": 1, "mean": 0.0, "median": 0.0, "p90": 0.0, "max": 0.0}
@@ -10135,8 +10183,6 @@ def test_soren_landing_residual_malformed_sample_rows_do_not_poison_aggregate():
     assert output["sample_row_count"] == 0
     assert output["sample_rows_encoded_chunks"] == []
     assert "PRIVATE-SAMPLE" not in json.dumps(output)
-
-
 
 
 def test_soren_landing_residual_missing_sample_rows_have_fixed_status():

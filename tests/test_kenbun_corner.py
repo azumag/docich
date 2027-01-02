@@ -15,6 +15,7 @@ from docich.config import load_global  # noqa: E402
 from docich.corner_adapters import CornerExecutionError, KenbunCornerAdapter  # noqa: E402
 from docich.corner_catalog import Corner, CornerCatalogError, load_catalog  # noqa: E402
 from docich.corner_rotation import CornerRotationManager  # noqa: E402
+from docich.kenbun_topic_history import KenbunTopicHistoryError, load as load_topic_history, record_completion  # noqa: E402
 from docich.new_corner_production import ENABLE_ENV  # noqa: E402
 
 GAMES = (
@@ -162,6 +163,165 @@ def test_kenbun_run_delegates_the_selected_topic_to_its_own_manager(tmp_path, mo
     assert calls[-1][0] in GAMES
     assert calls[-1][0] != "english-view"
 
+
+def test_kenbun_completion_evidence_is_recorded_and_preserved_across_reselection(tmp_path, monkeypatch):
+    monkeypatch.setenv(ENABLE_ENV, "1")
+    now = [1000.0]
+    adapter = KenbunCornerAdapter(_global(tmp_path), _corner(), clock=lambda: now[0])
+    adapter.state_path.parent.mkdir(parents=True, exist_ok=True)
+
+    class CompletingManager:
+        def eligible(self):
+            return True
+
+        def run_rotation(self, request_id):
+            adapter.state_path.write_text(json.dumps({
+                "game": "english-view",
+                "rotation_request_id": request_id,
+                "status": "completed",
+                "completed_at": 1234.0,
+            }), encoding="utf-8")
+            return "completed"
+
+    adapter._managers["english-view"] = CompletingManager()
+    request_id = "12345678-1234-5678-1234-567812345678"
+    assert adapter.run({"request_id": request_id, "game": "english-view"}) == "completed"
+
+    row = load_topic_history(adapter.g, GAMES)["english-view"]
+    assert row["at"] == 1000.0
+    assert row["completed_at"] == 1234.0
+    stored = json.loads((Path(adapter.g.state_dir) / "kenbun_topic_history.json").read_text())
+    assert stored["topics"]["english-view"].keys() == {"at", "sequence"}
+    assert stored["completions"]["english-view"] == 1234.0
+
+    now[0] = 2000.0
+    adapter.state_path.write_text(json.dumps({
+        "game": "english-view",
+        "rotation_request_id": "another-request",
+    }), encoding="utf-8")
+    assert adapter._select_game("next-request", pinned="english-view") == "english-view"
+    row = load_topic_history(adapter.g, GAMES)["english-view"]
+    assert row["at"] == 2000.0
+    assert row["completed_at"] == 1234.0
+
+
+def test_kenbun_result_without_matching_completed_owner_state_is_not_broadcast_evidence(tmp_path, monkeypatch):
+    monkeypatch.setenv(ENABLE_ENV, "1")
+    adapter = KenbunCornerAdapter(_global(tmp_path), _corner(), clock=lambda: 1000.0)
+    adapter.state_path.parent.mkdir(parents=True, exist_ok=True)
+
+    class IncompleteStateManager:
+        def eligible(self):
+            return True
+
+        def run_rotation(self, request_id):
+            adapter.state_path.write_text(json.dumps({
+                "game": "english-view",
+                "rotation_request_id": request_id,
+                "status": "active",
+            }), encoding="utf-8")
+            return "completed"
+
+    adapter._managers["english-view"] = IncompleteStateManager()
+    assert adapter.run({
+        "request_id": "12345678-1234-5678-1234-567812345678",
+        "game": "english-view",
+    }) == "completed"
+    assert "completed_at" not in load_topic_history(adapter.g, GAMES)["english-view"]
+
+
+def test_kenbun_completion_history_write_failure_does_not_repeat_completed_corner(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv(ENABLE_ENV, "1")
+    adapter = KenbunCornerAdapter(_global(tmp_path), _corner(), clock=lambda: 1000.0)
+    adapter.state_path.parent.mkdir(parents=True, exist_ok=True)
+    history_path = Path(adapter.g.state_dir) / "kenbun_topic_history.json"
+
+    class CorruptingManager:
+        def eligible(self):
+            return True
+
+        def run_rotation(self, request_id):
+            adapter.state_path.write_text(json.dumps({
+                "game": "english-view",
+                "rotation_request_id": request_id,
+                "status": "completed",
+                "completed_at": 1234.0,
+            }), encoding="utf-8")
+            # Selection has already succeeded, so corrupting the evidence file
+            # here exercises only the post-completion best-effort write path.
+            history_path.write_text("not json", encoding="utf-8")
+            return "completed"
+
+    adapter._managers["english-view"] = CorruptingManager()
+    assert adapter.run({
+        "request_id": "12345678-1234-5678-1234-567812345678",
+        "game": "english-view",
+    }) == "completed"
+    assert "completion history was not recorded" in capsys.readouterr().err
+
+
+
+def test_kenbun_corrupt_huge_completion_time_does_not_turn_completed_corner_into_failure(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv(ENABLE_ENV, "1")
+    adapter = KenbunCornerAdapter(_global(tmp_path), _corner(), clock=lambda: 1000.0)
+    adapter.state_path.parent.mkdir(parents=True, exist_ok=True)
+
+    class HugeTimeManager:
+        def eligible(self):
+            return True
+
+        def run_rotation(self, request_id):
+            adapter.state_path.write_text(json.dumps({
+                "game": "english-view",
+                "rotation_request_id": request_id,
+                "status": "completed",
+                "completed_at": 10 ** 4000,
+            }), encoding="utf-8")
+            return "completed"
+
+    adapter._managers["english-view"] = HugeTimeManager()
+    assert adapter.run({
+        "request_id": "12345678-1234-5678-1234-567812345678",
+        "game": "english-view",
+    }) == "completed"
+    assert "completion history was not recorded" in capsys.readouterr().err
+    assert "completed_at" not in load_topic_history(adapter.g, GAMES)["english-view"]
+
+def test_kenbun_topic_completion_requires_a_selection_row_and_validates_schema(tmp_path):
+    g = _global(tmp_path)
+    with pytest.raises(KenbunTopicHistoryError, match="selection row"):
+        record_completion(g, GAMES, "english-view", 1234.0)
+
+    Path(g.state_dir).mkdir(parents=True, exist_ok=True)
+    history_path = Path(g.state_dir) / "kenbun_topic_history.json"
+    history_path.write_text(json.dumps({
+        "schema_version": 1,
+        "topics": {"english-view": {"at": 1000.0, "sequence": 0, "completed_at": "bad"}},
+    }), encoding="utf-8")
+    with pytest.raises(KenbunTopicHistoryError, match="invalid"):
+        load_topic_history(g, GAMES)
+
+    history_path.write_text(json.dumps({
+        "schema_version": 1,
+        "topics": {"english-view": {"at": 10 ** 4000, "sequence": 0}},
+    }), encoding="utf-8")
+    with pytest.raises(KenbunTopicHistoryError, match="invalid"):
+        load_topic_history(g, GAMES)
+
+    history_path.write_text(json.dumps({
+        "schema_version": 1,
+        "topics": {"english-view": {"at": 1000.0, "sequence": 0}},
+        "completions": {"english-view": 1100.0},
+    }), encoding="utf-8")
+    assert load_topic_history(g, GAMES)["english-view"]["completed_at"] == 1100.0
+
+    history_path.write_text(json.dumps({
+        "schema_version": 1,
+        "topics": {"english-view": {"at": 1000.0, "sequence": 0}},
+    }), encoding="utf-8")
+    record_completion(g, GAMES, "english-view", 1234.0)
+    record_completion(g, GAMES, "english-view", 1200.0)
+    assert load_topic_history(g, GAMES)["english-view"]["completed_at"] == 1234.0
 
 def test_kenbun_observes_only_a_nested_owned_shared_state(tmp_path, monkeypatch):
     monkeypatch.setenv(ENABLE_ENV, "1")
