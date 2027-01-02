@@ -1032,12 +1032,15 @@ def lawsim_profile_context(state_dir: Path | None) -> tuple[str, str]:
 
 
 def new_corner_profile_context(game: str, state_dir: Path | None) -> tuple[str, str]:
-    """Bounded airing topic facts for generated study corners.
+    """Bounded airing topic and current-frame facts for generated study corners.
 
     The payload is regenerated for every runtime and removed with that
     runtime.  Accept it only while ``game_switch.json`` names the same view
     and runtime identity; otherwise the generic corner profile remains the
-    fail-closed answer rather than reusing a previous topic.
+    fail-closed answer rather than reusing a previous topic.  The manager's
+    active-frame pointer is likewise accepted only through the same freshness
+    and range validation as the browser view, so a stopped worker cannot make
+    old generated text look like the current screen.
     """
     blurb = VIEW_PROFILE_BLURBS.get(game, "")
     fallback = non_soviet_game_state(game, blurb)
@@ -1045,7 +1048,8 @@ def new_corner_profile_context(game: str, state_dir: Path | None) -> tuple[str, 
         return fallback, ""
     try:
         from ..naming import runtime_directory
-        from ..new_corner_runtime import CORNER_SPECS, render_overlay
+        from ..new_corner_runtime import CORNER_SPECS, progress_frames, render_overlay
+        from ..new_corner_view import ACTIVE_FRAME_FILENAME, read_active_frame
 
         corner_id = game.removesuffix("-view")
         if corner_id not in CORNER_SPECS or f"{corner_id}-view" != game:
@@ -1080,8 +1084,37 @@ def new_corner_profile_context(game: str, state_dir: Path | None) -> tuple[str, 
         if not isinstance(record, dict) or record.get("corner") != corner_id:
             return fallback, ""
         overlay = render_overlay(record, corner_id)
+        frames = progress_frames(record, corner_id)
     except Exception:
         return fallback, ""
+
+    frame_facts = []
+    # ``read_active_frame`` is the view's own bounded validator.  Reusing it
+    # keeps comment generation aligned with the browser instead of inventing a
+    # second freshness/range contract for the same transient pointer.
+    active_frame = read_active_frame(runtime_dir / ACTIVE_FRAME_FILENAME, len(frames))
+    if active_frame is not None:
+        frame = frames[active_frame["index"]]
+        index = frame.get("index")
+        total = frame.get("total")
+        kind = frame.get("kind")
+        if (type(index) is int and type(total) is int
+                and total == len(frames) and 0 <= index < total):
+            if kind == "start":
+                label = "開始"
+            elif kind == "end":
+                label = "終了"
+            else:
+                label = _bounded_public_text(frame.get("label"), 40)
+            if label:
+                frame_facts.append(f"現在のframe: {index + 1}/{total}枚目（{label}）。")
+            if kind == "section":
+                heading = _bounded_public_text(frame.get("heading"), 96)
+                text = _bounded_public_text(frame.get("text"), 150)
+                if heading:
+                    frame_facts.append(f"見出し: {heading}。")
+                if text:
+                    frame_facts.append(f"内容: {text}。")
 
     title = _bounded_public_text(overlay.get("title"), 96)
     summary = _bounded_public_text(overlay.get("summary"), 220)
@@ -1093,8 +1126,11 @@ def new_corner_profile_context(game: str, state_dir: Path | None) -> tuple[str, 
     topic = f"放送テーマ: {title}。" if title else ""
     outline = f"冒頭概要: {summary}。" if summary else ""
     paper = f"論文情報: {byline}。" if byline else ""
-    caution = "このメモに無い細部・出典本文・現在のframe番号は創作しないこと。"
-    facts = [fact for fact in (topic, outline, paper) if fact]
+    caution = "このメモに無い細部・出典本文・未来のframe内容は創作しないこと。"
+    # The active frame is more useful to chitchat than the long opening
+    # summary: within the fixed memo budget, trailing optional facts are the
+    # first ones dropped.  Keep the current screen evidence ahead of background.
+    facts = [fact for fact in (topic, *frame_facts, outline, paper) if fact]
     state_suffix = (
         "ソ連ゲームのスコア・盤面・ピース・建国統計はこのコーナーの状況ではありません。"
         + caution
