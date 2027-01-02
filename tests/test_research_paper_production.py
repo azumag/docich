@@ -30,6 +30,11 @@ from docich.corner_catalog import Corner, CornerCatalogError, load_catalog  # no
 from docich.game_switch import RuntimeSpec  # noqa: E402
 from docich.naming import runtime_names  # noqa: E402
 from docich.new_corner_manager import NewCornerManager  # noqa: E402
+from docich.new_corner_narration import (  # noqa: E402
+    MAX_FRAME_SPEECH_CHARS,
+    frame_narration_text,
+)
+from docich.new_corner_runtime import progress_frames  # noqa: E402
 from docich.new_corner_view import PORTS, load_payload, port_for  # noqa: E402
 from docich.reply_research_web import arxiv_search_query  # noqa: E402
 
@@ -138,8 +143,23 @@ def test_production_catalog_registers_research_paper_for_auto_rotation():
     assert (row.adapter, row.game) == ("research_paper", VIEW_NAME)
     assert row.enabled is True and row.manual_only is False
     assert row.live_eligible is False and row.paused is False
-    assert row.duration_minutes == 6 and row.audio_enabled is False
+    assert row.duration_minutes == 6 and row.audio_enabled is True
     assert row.fetch_on_start is False and row.target_matches is None
+
+
+def test_research_paper_frames_have_bounded_natural_narration():
+    frames = progress_frames(_fixture_record(), CORNER_ID)
+    utterances = [frame_narration_text(frame) for frame in frames]
+
+    assert len(frames) >= 4
+    assert all(utterances)
+    assert all(len(text) <= MAX_FRAME_SPEECH_CHARS for text in utterances)
+    assert all("http://" not in text and "https://" not in text for text in utterances)
+    # The shared fallback must speak the presented Japanese content rather
+    # than internal schema key names when no explicit narration override is
+    # present.
+    assert not any("thirtySecondSummary" in text or "researchQuestion" in text
+                   for text in utterances)
 
 
 def test_research_paper_catalog_row_is_fail_closed(tmp_path):
