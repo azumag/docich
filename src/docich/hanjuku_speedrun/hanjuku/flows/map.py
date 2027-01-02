@@ -370,6 +370,25 @@ def _just_launched(mem) -> bool:
                for row in _sorties(mem).values())
 
 
+BOSS_SKULL_LOOK_TICKS = 20
+
+
+def _moving_boss_unseen(mem) -> bool:
+    """Chapter 9's boss is out, but no Y view has measured it yet.
+
+    Without its cell every boss order is dropped as an unknown castle. The last
+    castle fell at 19:23:36 and seven relays went out first; the skull was read
+    at 19:32:19 and the first boss sortie left at 19:33 (g2059 2027-01-02).
+    """
+    if mem.get('chapter') != 9 or not rta_chart.active(mem) or chart.moving_boss_cell(9):
+        return False
+    road = set(chart.corridor(9) or ())
+    if not road or not road <= _owned(mem):
+        return False
+    last, now = mem.get('boss_skull_look_tick'), int(mem.get('tick') or 0)
+    return type(last) is not int or now - last >= BOSS_SKULL_LOOK_TICKS
+
+
 def _world_map_wanted(mem) -> bool:
     if (mem.get('chapter') or 0) not in WORLD_MAP_OFFSET:
         return False
@@ -384,6 +403,8 @@ def _world_map_wanted(mem) -> bool:
         # (docich#8581). The pre-commit launch_step guard above stays first:
         # interrupting a half-committed sortie launch can corrupt the sortie
         # itself, and the probe appears within a few ticks anyway.
+        return True
+    if _moving_boss_unseen(mem):
         return True
     blockers = mem.get('order_start_blockers') or {}
     if (isinstance(blockers, dict) and blockers
@@ -3591,6 +3612,8 @@ def map_step(screen: Screen, mem, frame):
         # the repeated survey then yields one frame to the block below.
         if not floor_dispatch and not order_dispatch_starved(mem):
             mem['world_map_tick'] = int(mem.get('tick') or 0)   # bounded even if Y shows nothing
+            if mem.get('chapter') == 9:
+                mem['boss_skull_look_tick'] = mem['world_map_tick']
             mem.pop('world_map_due', None)
             if mem.get('world_map_pending'):
                 mem['pending_surveys'] = (mem.get('pending_surveys') or 0) + 1
