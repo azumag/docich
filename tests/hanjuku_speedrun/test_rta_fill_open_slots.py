@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 
 from docich.hanjuku_speedrun import hanjuku_policy as policy
-from docich.hanjuku_speedrun.hanjuku.flows import deploy
+from docich.hanjuku_speedrun.hanjuku.flows import battle, deploy
 from docich.hanjuku_speedrun.hanjuku.os_layer.pixels import read_png
 from docich.hanjuku_speedrun.hanjuku.os_layer.screen import parse
 from docich.hanjuku_speedrun.hanjuku.strategy import bargains, orders, rta_chart
@@ -96,11 +96,25 @@ def test_a_dropped_card_is_not_asked_for_again():
     assert _fill(mem) == []
 
 
-def test_a_kit_decided_elsewhere_is_not_asked_for_twice(monkeypatch):
+def test_the_filled_kit_is_the_planned_one_to_the_fight_and_the_confirmation():
+    # Written into ``card_override`` it opened the fight ahead of ミックミー, and a
+    # dropped copy was counted as carried.
+    order = {**SIDE, 'cards': ['グリンボー', 'グリンボー']}
+    mem = _memory(order, chapter=5, picked=['グリンボー', 'ミックミー'], stock={'ブラッキー': 4},
+                  card_override={})
+    mem.update(strong_card_kit={order['step']: 'ミックミー'}, card_drop={order['step']: ['グリンボー']})
+    assert deploy._fill_card_slots(mem, order, {'remaining': 1})
+    assert _deploy_cards(order, mem) == ['グリンボー', 'ミックミー', 'ブラッキー']
+    assert battle._retry_override_tactics(mem, {'step': order['step']}, 'ヘスティア') == []
+    mem['card_drop'][order['step']].append('ブラッキー')
+    assert _deploy_cards(order, mem) == ['グリンボー', 'ミックミー']
+    assert _deploy_cards({**order, 'step': 'A:1:M9'}, mem) == ['グリンボー', 'グリンボー']
+
+
+def test_a_rare_kit_is_left_alone():
     mem = _memory(SIDE)
-    monkeypatch.setattr(deploy, '_deploy_cards', lambda order, mem: ['グリンボー'])
+    mem['rare_card_kit'] = {SIDE['step']: ['ファバード']}
     assert not deploy._fill_card_slots(mem, SIDE, {'remaining': 2})
-    assert not mem['plan'].get('card_override')
 
 
 CHAPTER_4 = {'ころぼぐんだん': 5, 'クースカン': 24, 'グリンボー': 6, 'デッドガン': 16, 'ピッグローラー': 10,

@@ -455,6 +455,7 @@ KEY_OWNERSHIP = {
     'card_skip_departure': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # カード選択スキップ出撃の手順状態
     'card_unreadable': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # カード読取不能手順状態
     'card_upper_boundary': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # カードリスト上端検出の手順状態
+    'card_slot_fill': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 空き枠を埋めた今回の出撃の携行札
     'card_zero_at_start': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 開始時カード0検出手順状態
     'carry_fallback_scope': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 月次carry手順のフォールバックスコープ
     'carry_fallback_window': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 同上ウィンドウ

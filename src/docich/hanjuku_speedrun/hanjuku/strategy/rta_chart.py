@@ -1368,7 +1368,7 @@ def slots_to_fill(mem, order, picked) -> list:
     """
     from docich.hanjuku_speedrun import hanjuku_reference as reference
     from docich.hanjuku_speedrun.hanjuku.state.regions import plan as _plan_region
-    from docich.hanjuku_speedrun.hanjuku.strategy.kit import _order_general, capped_ids
+    from docich.hanjuku_speedrun.hanjuku.strategy.kit import _order_general, capped_ids, cards_gone
     from docich.hanjuku_speedrun.hanjuku.strategy.orders import _site_king_down
     chapter, step, region = mem.get('chapter') or 0, order.get('step'), _plan_region(mem)
     if (not active(mem) or chapter < 3 or not picked or order.get('purpose') == 'move'
@@ -1384,13 +1384,13 @@ def slots_to_fill(mem, order, picked) -> list:
     states, overrides = region.get('orders') or {}, region.get('card_override') or {}
     bare = 0
     for other in (region.get('chart_plan') or {}).get('orders') or ():
-        if other.get('step') == step or states.get(other.get('step')) != 'pending':
+        if other.get('step') == step or states.get(other.get('step')) not in (None, 'pending'):
             continue
         cards = overrides.get(other.get('step')) or other.get('cards') or ()
         left.subtract(cards)
         bare += (not cards and not rule_order(other) and other.get('purpose') != 'move'
                  and other.get('roster_probe') is not True)
-    gone = {*((mem.get('card_drop') or {}).get(step) or ()), *((mem.get('kit_spent') or {}).get(step) or ())}
+    gone = cards_gone(mem, step)
     limit = reference.ENEMY_EGG_CARD_ID_SUM if capped_ids(order, mem) else 10 ** 6
     general = _order_general(order, mem)
     total, kinds = sum(reference.ALL_CARD_IDS.get(card, 99) for card in picked), SLOT_FILLERS
