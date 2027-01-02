@@ -65,12 +65,18 @@ def test_scroll_reset_follows_prevent_game_key_scroll_opt_in():
 
 
 class _FakeDevTools:
-    """Minimal loopback DevTools: /json plus one Runtime.evaluate per socket."""
+    """Minimal loopback DevTools: /json plus bounded page-command websocket replies."""
 
-    def __init__(self, answers, delay_s=0.0):
+    def __init__(self, answers, delay_s=0.0, backing_answers=None):
         self.answers = list(answers)
         self.delay_s = delay_s
+        self.backing_answers = list(backing_answers or [{
+            "committed": True, "width": 640, "height": 420,
+            "patch": "640x420", "reloadMarked": False,
+        }])
         self.expressions = []
+        self.cdp_methods = []
+        self.preboot_sources = []
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -101,23 +107,70 @@ class _FakeDevTools:
                 self.send_header("Sec-WebSocket-Accept", accept)
                 self.end_headers()
                 self.close_connection = True
-                outer.expressions.append(json.loads(self._read_frame())["params"]["expression"])
-                answer = outer.answers.pop(0) if len(outer.answers) > 1 else outer.answers[0]
-                time.sleep(outer.delay_s)
-                reply = json.dumps({"id": 1, "result": {"result": {"value": answer}}}).encode()
-                self.wfile.write(bytes([0x81, len(reply)]) + reply)
-                self.wfile.flush()
-                self.rfile.read(1)  # keep the socket until the client closes it
+                while True:
+                    frame = self._read_frame()
+                    if frame is None:
+                        break
+                    message = json.loads(frame)
+                    method = message.get("method")
+                    message_id = message.get("id")
+                    params = message.get("params") or {}
+                    expression = params.get("expression", "")
+                    outer.cdp_methods.append(method)
+                    if method == "Page.addScriptToEvaluateOnNewDocument":
+                        outer.preboot_sources.append(params.get("source", ""))
+                        value = {"identifier": "fake-preboot"}
+                    elif method == "Page.enable" or method == "Page.reload":
+                        value = {}
+                    elif "reloadMarked" in expression:
+                        backing = outer.backing_answers.pop(0) if len(outer.backing_answers) > 1 else outer.backing_answers[0]
+                        value = {"result": {"value": backing}}
+                    elif "sessionStorage.setItem" in expression:
+                        value = {"result": {"value": True}}
+                    elif method == "Runtime.evaluate":
+                        outer.expressions.append(expression)
+                        answer = outer.answers.pop(0) if len(outer.answers) > 1 else outer.answers[0]
+                        time.sleep(outer.delay_s)
+                        value = {"result": {"value": answer}}
+                    else:
+                        value = {}
+                    self._write_frame(json.dumps({"id": message_id, "result": value}).encode())
+
+            def _read_exact(self, size):
+                data = self.rfile.read(size)
+                return data if len(data) == size else None
 
             def _read_frame(self):
-                size = self.rfile.read(2)[1] & 0x7F
+                header = self._read_exact(2)
+                if header is None:
+                    return None
+                opcode = header[0] & 0x0F
+                size = header[1] & 0x7F
                 if size == 126:
-                    size = int.from_bytes(self.rfile.read(2), "big")
+                    extended = self._read_exact(2)
+                    if extended is None:
+                        return None
+                    size = int.from_bytes(extended, "big")
                 elif size == 127:
-                    size = int.from_bytes(self.rfile.read(8), "big")
-                mask = self.rfile.read(4)
-                data = self.rfile.read(size)
+                    extended = self._read_exact(8)
+                    if extended is None:
+                        return None
+                    size = int.from_bytes(extended, "big")
+                mask = self._read_exact(4)
+                data = self._read_exact(size)
+                if mask is None or data is None or opcode == 8:
+                    return None
                 return bytes(b ^ mask[i % 4] for i, b in enumerate(data))
+
+            def _write_frame(self, payload):
+                if len(payload) < 126:
+                    header = bytes([0x81, len(payload)])
+                elif len(payload) < 65536:
+                    header = bytes([0x81, 126]) + len(payload).to_bytes(2, "big")
+                else:
+                    header = bytes([0x81, 127]) + len(payload).to_bytes(8, "big")
+                self.wfile.write(header + payload)
+                self.wfile.flush()
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.server.daemon_threads = True
@@ -157,6 +210,20 @@ def test_install_survives_an_answer_slower_than_the_old_slice():
     # The page main thread was still busy when the 0.4s slice expired on air.
     with _FakeDevTools([True], delay_s=1.0) as devtools:
         assert devtools.install(_require_node(), 20000) == 0
+
+
+def test_backing_override_uses_one_preboot_reload_before_hook_install():
+    node = _require_node()
+    stock = {"committed": True, "width": 640, "height": 410, "patch": "", "reloadMarked": False}
+    corrected = {"committed": True, "width": 640, "height": 420, "patch": "640x420", "reloadMarked": True}
+    with _FakeDevTools([True], backing_answers=[stock, corrected]) as devtools:
+        assert devtools.install(node, 20000) == 0
+        assert devtools.cdp_methods.count("Page.addScriptToEvaluateOnNewDocument") == 1
+        assert devtools.cdp_methods.count("Page.reload") == 1
+        assert len(devtools.preboot_sources) == 1
+        assert 'item.name === "runWithFS"' in devtools.preboot_sources[0]
+        assert "ENV.HSP_SX = String(WIDTH)" in devtools.preboot_sources[0]
+        assert len(devtools.expressions) == 1
 
 
 def test_install_fails_within_its_budget_when_never_confirmed():
@@ -216,6 +283,7 @@ def test_canvas_observers_attach_when_canvas_appears_after_first_hook_retry():
       innerWidth: 1280, innerHeight: 840,
       ResizeObserver: globalThis.ResizeObserver,
       MutationObserver: globalThis.MutationObserver,
+      __docichHspDisplayPatch: "640x420",
     };
     globalThis.document = {
       getElementById: (id) => id === "canvas" ? canvas : null,

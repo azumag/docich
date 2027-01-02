@@ -321,15 +321,16 @@ STAGE2_ATTEMPT_STATE_KEYS = (
 HSP_SHELL_TOP_PX = 30
 GAME_CANVAS_WIDTH = 640
 GAME_CANVAS_HEIGHT = 420
-# The legacy probes were calibrated against the unmodified page whose canvas
-# starts 7.5 CSS px left of the brain's centered-canvas approximation.  The
-# fitted reconstruction uses the real canvas instead of that accidental page
-# layout.  HUD digit cells are measured directly in canvas display pixels and
-# therefore move seven columns right; player coordinates are divided by two
-# for internal game units, so the same layout difference is 3.75 there.  Keep
-# the gameplay controller in its validated legacy coordinate frame.
-FITTED_PROBE_X_SHIFT = 3.75
-FITTED_DIGIT_X_SHIFT = 7
+# The capture hook now makes HSP start with an exact 640x420 backing canvas,
+# so a fitted reconstruction is the true logical game canvas rather than the
+# old inset/squashed GL viewport.  Sprite probes therefore need no horizontal
+# compensation.  The production CJK HUD's dark digit core is still slightly
+# offset from the original missing-glyph probe origin; the small offsets below
+# were measured on the corrected 640x420 canvas and are applied only after
+# fitted reconstruction.
+FITTED_PROBE_X_SHIFT = 0.0
+FITTED_DIGIT_X_SHIFT = 4
+FITTED_DIGIT_Y_SHIFT = 9
 # The production VM renders the Japanese HUD with the installed CJK font.
 # That font is much wider than the missing-glyph boxes used when the first
 # digit probes were calibrated, moving the first numeric HUD cell 112 logical
@@ -752,6 +753,7 @@ def _digit_hamming_at_hud_positions(
     canvas_left: int,
     canvas_top: int,
     digit_x_shift: int,
+    digit_y_shift: int,
     legacy_rows: tuple[int, ...],
     cjk_rows: tuple[int, ...],
     matcher,
@@ -767,7 +769,7 @@ def _digit_hamming_at_hud_positions(
             for dy in (-1, 0, 1):
                 best = min(best, matcher(
                     data, width, height,
-                    base_left + x_shift + dx, canvas_top + 384 + dy, rows,
+                    base_left + x_shift + dx, canvas_top + 384 + digit_y_shift + dy, rows,
                 ))
     return best
 
@@ -1121,12 +1123,13 @@ def screenshot_features(path: str | None, meta: dict | None = None) -> dict:
         stage2_red_walker_x = max(red_walker_candidates, default=None)
         stage2_red_car_x = max(red_car_candidates, default=None)
         digit_x_shift = FITTED_DIGIT_X_SHIFT if crop_scale is not None else 0
+        digit_y_shift = FITTED_DIGIT_Y_SHIFT if crop_scale is not None else 0
         digit1_diff = _digit_hamming_at_hud_positions(
-            data, width, height, canvas_left, canvas_top, digit_x_shift,
+            data, width, height, canvas_left, canvas_top, digit_x_shift, digit_y_shift,
             DIGIT1_ROWS, CJK_DIGIT1_ROWS, _red_digit_hamming,
         )
         digit2_diff = _digit_hamming_at_hud_positions(
-            data, width, height, canvas_left, canvas_top, digit_x_shift,
+            data, width, height, canvas_left, canvas_top, digit_x_shift, digit_y_shift,
             DIGIT2_ROWS, CJK_DIGIT2_ROWS, _red_digit_hamming,
         )
         distance_finish_diff = min(digit1_diff, digit2_diff)
@@ -1137,7 +1140,7 @@ def screenshot_features(path: str | None, meta: dict | None = None) -> dict:
             (3, DIGIT3_ROWS, CJK_DIGIT3_ROWS),
         ):
             approach_diffs.append((digit, _digit_hamming_at_hud_positions(
-                data, width, height, canvas_left, canvas_top, digit_x_shift,
+                data, width, height, canvas_left, canvas_top, digit_x_shift, digit_y_shift,
                 legacy_rows, cjk_rows, _red_digit_hamming,
             )))
         # Digits 1/2 are deliberately excluded here: starting the vertical
@@ -1149,7 +1152,7 @@ def screenshot_features(path: str | None, meta: dict | None = None) -> dict:
         # already the return-to-x10 window before moving-toilet activation.
         approach_digit, distance_approach_diff = _select_approach_digit(approach_diffs)
         restart_digit_diff = _digit_hamming_at_hud_positions(
-            data, width, height, canvas_left, canvas_top, digit_x_shift,
+            data, width, height, canvas_left, canvas_top, digit_x_shift, digit_y_shift,
             DIGIT6_ROWS, CJK_DIGIT6_ROWS, _black_digit_hamming,
         )
         player = _player_position(
