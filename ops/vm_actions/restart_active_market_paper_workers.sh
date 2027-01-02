@@ -16,6 +16,41 @@ set -euo pipefail
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 DOCICH_PROD_ROOT="${DOCICH_PROD_ROOT:-/home/ubuntu/docich}"
 
+# The VM gateway withholds this helper's stdout/stderr.  ``set -e`` otherwise
+# collapses every stage into whatever systemctl/bash/python happens to return,
+# which once left a production reload as an undiagnosable bare ``exit_code=2``.
+# Keep a fixed stage name updated immediately before each mutating stage and
+# translate an unexpected nonzero exit to one bounded public category.  The
+# crypto operator has its own reviewed 60–67 failure categories; preserve
+# those exactly and map only its uncategorised failures to 75.
+reload_stage="init"
+map_reload_stage_exit() {
+  local rc="$1"
+  case "$reload_stage" in
+    stocks-worker-restart) printf '%s\n' 70 ;;
+    stocks-provider-restart) printf '%s\n' 71 ;;
+    fx-worker-restart) printf '%s\n' 72 ;;
+    fx-provider-restart) printf '%s\n' 73 ;;
+    paper-watchdog) printf '%s\n' 74 ;;
+    crypto-worker-reload)
+      if (( rc >= 60 && rc <= 67 )); then
+        printf '%s\n' "$rc"
+      else
+        printf '%s\n' 75
+      fi
+      ;;
+    *) printf '%s\n' 79 ;;
+  esac
+}
+trap '
+  rc=$?
+  trap - EXIT
+  if (( rc != 0 )); then
+    mapped_rc="$(map_reload_stage_exit "$rc")"
+    exit "$mapped_rc"
+  fi
+' EXIT
+
 install_paper_watchdog() {
   local config="$DOCICH_PROD_ROOT/config/docich.soren-live.toml"
   local python_bin="$DOCICH_PROD_ROOT/.venv-trading/bin/python3"
@@ -55,11 +90,13 @@ PY
 for market in stocks fx; do
   worker_unit="docich-market-worker@${market}.service"
   if systemctl --user is-active --quiet "$worker_unit"; then
+    reload_stage="${market}-worker-restart"
     systemctl --user restart "$worker_unit"
   fi
 
   provider_unit="docich-market-data-${market}.service"
   if systemctl --user is-active --quiet "$provider_unit"; then
+    reload_stage="${market}-provider-restart"
     systemctl --user restart "$provider_unit"
   fi
 done
@@ -71,6 +108,7 @@ done
 # preserve the reviewed file contents while not making this helper executable.
 # The operator itself preserves the SQLite ledger, restarts only `trading`, and
 # verifies that the replacement pane stays alive.
+reload_stage="crypto-worker-reload"
 if tmux has-session -t docich >/dev/null 2>&1 \
   && tmux list-windows -t docich -F '#{window_name}' 2>/dev/null | grep -Fxq 'trading'; then
   bash "$DOCICH_PROD_ROOT/bin/docich-paper-corner-operator" \
@@ -78,4 +116,6 @@ if tmux has-session -t docich >/dev/null 2>&1 \
     --reload-worker >/dev/null
 fi
 
+reload_stage="paper-watchdog"
 install_paper_watchdog
+reload_stage="complete"
