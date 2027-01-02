@@ -420,6 +420,80 @@ def test_migrated_comment_files_syntax_and_modes(tmp_path: Path) -> None:
         assert mode == expected, f"{name}: mode {mode:o} != {expected:o}"
 
 
+def _write_comment_active_game(tmp_path: Path, game: str = "twenty48") -> Path:
+    canonical = tmp_path / "state" / "game_switch.json"
+    canonical.parent.mkdir(parents=True, exist_ok=True)
+    canonical.write_text(json.dumps({"active": {"game": game}}), encoding="utf-8")
+    return canonical
+
+
+def _run_legacy_profile_sanitizer(tmp_path: Path, blurb_expression: str) -> dict:
+    canonical = _write_comment_active_game(tmp_path)
+    launcher = tmp_path / "profile-launcher"
+    write_executable(
+        launcher,
+        "#!/usr/bin/env python3\n"
+        "import json\n"
+        f"print(json.dumps({{'schema': 1, 'game': 'twenty48', 'blurb': {blurb_expression}}}, ensure_ascii=False))\n",
+    )
+    result = run_bash(
+        "source \"$1\"; export DOCICH_GAME_SWITCH_CANONICAL_FILE=\"$2\" DOCICH_COMMENT_PROFILE=\"$3\"; "
+        "_comment_game_profile",
+        COMMENT_DIR / "comment.sh",
+        canonical,
+        launcher,
+        cwd=tmp_path,
+        env=clean_env(),
+    )
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
+def test_legacy_profile_sanitizer_keeps_a_bounded_one_line_blurb(tmp_path: Path) -> None:
+    assert _run_legacy_profile_sanitizer(tmp_path, "'profile説明'") == {
+        "game": "twenty48", "blurb": "profile説明"}
+
+
+def test_legacy_profile_sanitizer_rejects_a_multiline_blurb(tmp_path: Path) -> None:
+    assert _run_legacy_profile_sanitizer(tmp_path, "'一行目\\n二行目'") == {"game": "twenty48"}
+
+
+def test_legacy_profile_sanitizer_rejects_an_overlong_blurb(tmp_path: Path) -> None:
+    assert _run_legacy_profile_sanitizer(tmp_path, "'あ' * 301") == {"game": "twenty48"}
+
+
+def test_legacy_ops_context_prefers_the_profile_blurb(tmp_path: Path) -> None:
+    canonical = _write_comment_active_game(tmp_path)
+    profile = tmp_path / "profile.json"
+
+    def first_ops_line(game: str, blurb: str) -> str:
+        canonical.write_text(json.dumps({"active": {"game": game}}), encoding="utf-8")
+        profile.write_text(json.dumps({
+            "schema": 1,
+            "game": game,
+            "blurb": blurb,
+        }, ensure_ascii=False), encoding="utf-8")
+        result = run_bash(
+            "source \"$1\"; export DOCICH_GAME_SWITCH_CANONICAL_FILE=\"$2\" ELOOP_LIB_DIR=\"$4\"; "
+            "profile=$(cat \"$3\"); _build_comment_ops_context main \"$profile\" | sed -n '1p'",
+            COMMENT_DIR / "comment.sh",
+            canonical,
+            profile,
+            tmp_path,
+            cwd=tmp_path,
+            env=clean_env(),
+        )
+        assert result.returncode == 0, result.stderr
+        return result.stdout.strip()
+
+    assert first_ops_line("twenty48", "config intro の説明") == (
+        "- いまのメイン画面: twenty48 — config intro の説明")
+    # The legacy static table had no speedrun entry at all; the profile field
+    # therefore fixes a bare screen-name line rather than merely rewording it.
+    assert first_ops_line("hanjuku-speedrun", "speedrun profile の説明") == (
+        "- いまのメイン画面: hanjuku-speedrun — speedrun profile の説明")
+
+
 def test_comment_scripts_have_no_legacy_paths() -> None:
     forbidden = [
         "./say_enqueue.sh",

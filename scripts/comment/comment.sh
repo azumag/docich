@@ -1241,7 +1241,7 @@ _comment_soren91_game_state_note() {
 # 半熟英雄などがメイン画面のとき、ペルソナ文・ゲーム状態メモ・UIメモ・運用メモ行は
 # ソ連ゲーム前提のままだと誤るので、docich の launcher が返す差し替えを既存スロットに当てる。
 # launcher の不在・失敗・タイムアウト・空・異常出力は「profile なし」(= 従来どおり)。
-# 戻り値は検証・無害化済みの JSON 1行 (game/game_state/ui_memo/ops_lines/persona_replace)。
+# 戻り値は検証・無害化済みの JSON 1行 (game/blurb/game_state/ui_memo/ops_lines/persona_replace)。
 _comment_game_profile() {
 	local ctx="${DOCICH_GAME_SWITCH_CANONICAL_FILE:-/home/ubuntu/docich/run-soren-live/game_switch.json}"
 	local launcher="${DOCICH_COMMENT_PROFILE:-$_COMMENT_DOCICH_ROOT/bin/docich-comment-profile}"
@@ -1332,6 +1332,12 @@ for key, limit in (("game_state", 1500), ("ui_memo", 1500), ("game_rules", 1500)
     value = clean(data.get(key), limit)
     if value is not None:
         out[key] = value
+# The operations memo only has room for one short line.  Newlines would also
+# break its line-oriented format, so reject rather than folding them here.
+raw_blurb = data.get("blurb")
+blurb = clean(raw_blurb, 300) if isinstance(raw_blurb, str) and len(raw_blurb) <= 300 else None
+if blurb is not None and "\n" not in blurb:
+    out["blurb"] = blurb
 lines = data.get("ops_lines")
 if isinstance(lines, list):
     cleaned = [clean(line, 600) for line in lines[:16]]
@@ -1711,6 +1717,20 @@ def load_json(path):
 lines = []
 
 # --- ゲーム/切替の文脈（メイン画面がどのゲームか、切替手続きの進行状況） ---
+# The game-owned profile is the newer source of the one-line corner summary.
+# Keep the static table only as a fallback for profiles that predate the
+# field or for special screens without a profile.
+profile_blurb = ""
+try:
+    profile_data = json.loads(profile_arg) if profile_arg else {}
+except Exception:
+    profile_data = {}
+if isinstance(profile_data, dict):
+    candidate = profile_data.get("blurb")
+    if (isinstance(candidate, str) and len(candidate) <= 300 and "\n" not in candidate
+            and candidate.strip()):
+        profile_blurb = candidate.strip()
+
 current_game = ""
 canon = load_json(docich_canonical_file)
 active = canon.get("active")
@@ -1727,7 +1747,10 @@ if host_mode == "soren91":
     lines.append("- いまメイン画面はメリケンAIのソ連ゲーム91(対戦版)")
 else:
     if current_game:
-        blurb = GAME_BLURBS.get(current_game, "")
+        blurb = ""
+        if isinstance(profile_data, dict) and profile_data.get("game") == current_game:
+            blurb = profile_blurb
+        blurb = blurb or GAME_BLURBS.get(current_game, "")
         lines.append("- いまのメイン画面: " + current_game + (f" — {blurb}" if blurb else ""))
     elif lifecycle_status == "stopped":
         lines.append("- いまのメイン画面: ゲーム切替後の準備中(旧ソレンゲームは停止済み)")
