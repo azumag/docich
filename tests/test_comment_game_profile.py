@@ -337,6 +337,38 @@ def test_external_video_launcher_emits_the_fail_closed_profile():
     assert "ソ連ゲームの国・併合・得点のルールで説明しないこと" in profile["game_rules_ja"]
 
 
+@pytest.mark.parametrize("game", [
+    "meriken-economics-view",
+    "meriken-business-view",
+    "math-view",
+    "stock-paper-view",
+    "fx-paper-view",
+    "othello-view",
+    "puyo-view",
+])
+def test_manual_and_synthetic_views_get_fail_closed_profiles(game):
+    profile = game_profile.build(game)
+    assert profile is not None and profile["game"] == game
+    assert profile["blurb"] == game_profile.VIEW_PROFILE_BLURBS[game]
+    assert profile["blurb"] in profile["game_state"]
+    assert "このコーナーの状況ではありません" in profile["game_state"]
+    assert "【Current Corner Rules" in profile["game_rules"]
+    assert "ソ連ゲームの国・併合・得点のルールで説明しないこと" in profile["game_rules_ja"]
+    for key in ("game_state", "ui_memo", "game_rules", "game_rules_ja"):
+        assert len(profile[key]) <= 1500
+        assert not any(ch in profile[key] for ch in "$`\\<>\x7f")
+
+
+def test_every_public_non_soviet_viewer_game_has_a_fail_closed_profile():
+    from docich.stream_category import VIEWER_GAME_NAMES
+
+    missing = [
+        game for game in sorted(VIEWER_GAME_NAMES)
+        if game not in ("sorengame", "soren91") and game_profile.build(game) is None
+    ]
+    assert missing == []
+
+
 @pytest.mark.parametrize("game", ["sorengame", "soren91", "", "unknown"])
 def test_games_without_a_profile_get_none(game):
     assert game_profile.build(game) is None
