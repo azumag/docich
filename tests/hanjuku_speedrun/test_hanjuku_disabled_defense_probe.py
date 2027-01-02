@@ -173,7 +173,11 @@ def test_pending_probe_does_not_borrow_a_different_actor_or_run():
 def test_bot_integration_keeps_unknown_fade_from_default_confirmation():
     from docich.hanjuku_speedrun.hanjuku_bot import decide
     frame = read_png(ROOT / 'g713-chevre-tartar-30774.png')
-    actions, state = decide(frame, {'policy': memory()}, run_identity=IDENTITY)
+    state = {'policy': memory()}
+    for _ in range(2):      # the box may still be sliding up (v2603)
+        actions, state = decide(frame, state, run_identity=IDENTITY)
+        assert actions == [{'type': 'wait', 'ms': 50}]
+    actions, state = decide(frame, state, run_identity=IDENTITY)
     assert actions == [p.pad('down')]
     # Derived blank fade, not an original battle screenshot.
     fade = Frame(256, 224, bytes(256*224*3))
@@ -186,7 +190,8 @@ def test_bot_integration_keeps_unknown_fade_from_default_confirmation():
     for _ in range(3):
         actions, state = decide(fade, state, run_identity=IDENTITY)
         assert actions == [p.pad('b')]
-    actions, state = decide(frame, state, run_identity=IDENTITY)
+    for _ in range(3):
+        actions, state = decide(frame, state, run_identity=IDENTITY)
     assert actions == [p.pad('b')]
 
 

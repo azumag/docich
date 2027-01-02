@@ -602,13 +602,18 @@ def test_three_row_disabled_box_keeps_the_okunote_scroll():
     assert screen.kind == 'battle_menu'
 
 
-def test_disabled_defense_box_closes_the_survival_menu_in_one_observation():
+def test_disabled_defense_box_that_stays_closes_the_survival_menu():
     mem = memory(39, 57)
     mem['battle'].update(side='defense')
     assert p.battle_step(battle(mem), mem) == [p.pad('b')]
-    actions, state = decide(disabled_box_frame(DEFENSE_BOX, knight_at=192), {'policy': mem})
+    state = {'policy': mem}
+    for _ in range(2):      # the three-row box passes here while it slides up (v2603)
+        actions, state = decide(disabled_box_frame(DEFENSE_BOX, knight_at=192), state)
+        assert actions == [{'type': 'wait', 'ms': 50}]
+    actions, state = decide(disabled_box_frame(DEFENSE_BOX, knight_at=192), state)
+    mem = state['policy']
     assert state['screen_kind'] == 'battle_menu'
-    # One observation closes the exhausted menu: no blind re-open, and no
+    # A box that stays is closed at once: no blind re-open, and no
     # down-scroll toward an okunote row this box does not have.
     assert actions == [p.pad('b')]
     assert mem['battle']['survival']['exhausted']

@@ -3361,6 +3361,8 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
         actions=battle_menus_flow.okunote_step(screen,mem)
     elif kind=='battle_menu_pending':
         actions=battle_menus_flow.battle_menu_pending_step(mem)
+    elif kind=='battle_menu' and battle_menus_flow.grey_box_rising(screen, mem):
+        actions=[{'type':'wait','ms':50}]
     elif kind=='battle_menu':
         menu_moves, actions = battle_menus_flow.chain_confirm(
             battle_menus_flow.battle_menu_step, screen, mem,

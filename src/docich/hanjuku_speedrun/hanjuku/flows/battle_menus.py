@@ -2533,6 +2533,30 @@ def summon_turn_hold(screen, mem, kind, actions):
             {**hold_a(SUMMON_TURN_HOLD_A_FRAMES), 'until': 'command'}]
 
 
+RISING_BOX_LOOKS = 2
+
+
+def grey_box_rising(screen, mem) -> bool:
+    """Whether two grey rows are the three-row command box still sliding up.
+
+    たまごをつかう and きりふだ stop for no one at y 192 and 208: たいきゃく and
+    the lower frame are then still below the picture. g2059 2027-01-02
+    15:48:39 and 15:48:43 (ミルフィーユ, 39 HP to バゲット 37) took two such
+    frames for a menu with nothing in it and closed it, and the box was asked
+    for twice more while the fight went on, 39 HP to 20. The same box at rest
+    offered おくのて, which won. A box that stays there is handled as before.
+    """
+    cur = mem.get('battle')
+    if not isinstance(cur, dict):
+        return False
+    seen, now = cur.pop('rising_box', None), int(mem.get('tick') or 0)
+    if not screen.disabled_item_box or screen.egg_rows or cur.get('egg_battle'):
+        return False
+    looks = seen[1] + 1 if isinstance(seen, list) and 0 <= now - seen[0] <= 1 else 1
+    cur['rising_box'] = [now, looks]
+    return looks <= RISING_BOX_LOOKS
+
+
 def battle_menu_pending_step(mem):
     if not mem.get('battle'):
         return []
