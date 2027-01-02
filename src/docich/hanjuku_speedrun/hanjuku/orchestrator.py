@@ -3339,7 +3339,8 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
     elif (effect_input := rta_battle.effect_frame_input(screen, mem, phase)) is not None:
         actions=effect_input
     elif kind=='battle':
-        (mem.get('battle') or {}).pop('box_after_card', None)   # the fight is running again
+        for key in ('box_after_card', 'rising_box'):
+            (mem.get('battle') or {}).pop(key, None)        # the fight is running again
         actions=hold_battle_open(battle_flow.battle_frame(screen,mem), screen)
     elif kind=='egg_choice_menu':
         actions=battle_menus_flow.egg_choice_step(screen,mem)

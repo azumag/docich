@@ -9,6 +9,7 @@ from docich.hanjuku_speedrun.hanjuku.os_layer.pixels import read_png
 from docich.hanjuku_speedrun.hanjuku.os_layer.screen import parse
 
 FIXTURES = Path(__file__).resolve().parents[1] / 'fixtures/hanjuku'
+MELEE = FIXTURES / 'g2059-rising-grey-box-melee.png'
 
 
 @pytest.fixture(autouse=True)
@@ -63,10 +64,27 @@ def test_an_unread_look_between_does_not_refill_the_wait():
     assert battle_menus.grey_box_rising(screen, mem)            # the next opening
 
 
-def test_the_box_opened_for_okunote_is_waited_for_too():
+def test_the_next_opening_is_waited_for_from_the_start():
+    for between in ('risen', 'battle'):
+        state = {'policy': _fight()}
+        for _ in range(battle_menus.RISING_BOX_LOOKS):
+            sent, state = _decide(state, 'rising')
+            assert sent == []
+        if between == 'risen':
+            _, state = _decide(state, 'risen')
+        else:
+            _, state = orchestrator.decide(read_png(MELEE).resized(), state)
+            assert state['screen_kind'] == 'battle'
+        assert 'rising_box' not in state['policy']['battle']
+
+
+@pytest.mark.parametrize('looks', [1, battle_menus.RISING_BOX_LOOKS])
+def test_the_box_opened_for_okunote_is_waited_for_too(looks):
     fight = _fight()
     fight['battle']['okunote_egg_preempt'] = {'stage': 'opening'}
-    sent, state = _decide({'policy': fight}, 'rising')
+    state = {'policy': fight}
+    for _ in range(looks):
+        sent, state = _decide(state, 'rising')
     assert sent == [] and not any(r['decision'] == 'battle_survival_unavailable' for r in state['_records'])
     sent, _ = _decide(state, 'risen')
     assert sent[0] == ['down']

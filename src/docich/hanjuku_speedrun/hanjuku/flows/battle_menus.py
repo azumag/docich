@@ -2553,6 +2553,7 @@ def grey_box_rising(screen, mem) -> bool:
         return False
     if (not screen.disabled_item_box or screen.egg_rows
             or cur.get('egg_battle') or mem.get('egg_battle')):
+        cur.pop('rising_box', None)     # this opening has arrived; the next is counted anew
         return False
     seen, now = cur.get('rising_box'), int(mem.get('tick') or 0)
     looks = seen[1] + 1 if isinstance(seen, list) and 0 <= now - seen[0] <= RISING_BOX_GAP_TICKS else 1
