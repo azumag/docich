@@ -25799,6 +25799,28 @@ def _section_omission_stub(key, value):
             entry = value.get(keep)
             if type(entry) is int:
                 stub[keep] = entry
+    elif key == "market_paper" and isinstance(value, dict):
+        # The full opt-in setup section carries path/unit inventory detail that
+        # is useful only while debugging installation. The hard-ceiling skeleton
+        # keeps just the fixed survival fields mirrored into the public worker
+        # summary, so a fat envelope does not turn a dead stocks/FX worker into
+        # an indistinguishable "section omitted" state. No paths, unit file
+        # names, symbols, positions, prices or strategy text are copied.
+        for market in MARKET_PAPER_MARKETS:
+            row = value.get(market)
+            if not isinstance(row, dict):
+                continue
+            floor = {}
+            for field in (
+                    "unit_active", "unit_enabled", "health_present",
+                    "health_readable", "worker_stale", "feed_unavailable"):
+                entry = row.get(field)
+                floor[field] = entry if isinstance(entry, bool) else None
+            age = row.get("health_age_sec")
+            floor["health_age_sec"] = (
+                age if isinstance(age, int) and not isinstance(age, bool)
+                and -1 <= age <= 10 ** 9 else -1)
+            stub[market] = floor
     elif key == "storage_breakdown" and isinstance(value, dict):
         # #8049: the storage section is bounded but detail-heavy, and the
         # pathological fallback used to remove it wholesale exactly when the
