@@ -1120,6 +1120,59 @@ def test_new_corner_profile_rejects_a_runtime_state_identity_mismatch(tmp_path):
     assert "Why Singapore matters" not in profile["game_state"]
 
 
+def _write_othello_projection_runtime(state_dir, *, age=0.0):
+    active = {"game": "othello-view", "runtime_id": "g4-a1b2c3d4",
+              "generation": 4, "lease_id": "01234567-89ab-4cde-8123-456789abcdef"}
+    (state_dir / "game_switch.json").write_text(json.dumps({
+        "phase": "ready", "active": active}, ensure_ascii=False), encoding="utf-8")
+    runtime_dir = state_dir / "runtimes" / active["runtime_id"]
+    runtime_dir.mkdir(parents=True)
+    projection = {
+        "ok": True, **active, "phase": "PLAYING", "turn": "black",
+        "movesPlayed": 9, "scores": {"black": 7, "white": 4},
+    }
+    (runtime_dir / "othello_projection.json").write_text(json.dumps({
+        "schema_version": 1, "written_at": time.time() - age,
+        "projection": projection}, ensure_ascii=False), encoding="utf-8")
+    return active, runtime_dir
+
+
+def test_othello_profile_uses_the_fresh_view_projection(tmp_path):
+    _write_othello_projection_runtime(tmp_path)
+
+    profile = game_profile.build("othello-view", state_dir=tmp_path)
+
+    assert "状態は対局中" in profile["game_state"]
+    assert "石数は黒7−白4" in profile["game_state"]
+    assert "手番は視聴者（黒）" in profile["game_state"]
+    assert "画面に無い着手・読み筋・未来の結果は創作しないこと" in profile["ui_memo"]
+
+
+def test_othello_profile_includes_a_final_result(tmp_path):
+    active, runtime_dir = _write_othello_projection_runtime(tmp_path)
+    path = runtime_dir / "othello_projection.json"
+    state = json.loads(path.read_text(encoding="utf-8"))
+    state["projection"].update({
+        "phase": "FINISHED", "outcome": "viewer_win",
+        "result": {"black": 35, "white": 29},
+    })
+    path.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
+
+    profile = game_profile.build("othello-view", state_dir=tmp_path)
+
+    assert "勝敗は視聴者の勝ち" in profile["game_state"]
+    assert "最終石数は黒35−白29" in profile["game_state"]
+
+
+def test_othello_profile_rejects_a_stale_projection(tmp_path):
+    _write_othello_projection_runtime(tmp_path, age=30)
+
+    profile = game_profile.build("othello-view", state_dir=tmp_path)
+
+    assert profile["ui_memo"].startswith("【現在のメイン画面（othello-view）】")
+    assert "状態は対局中" not in profile["game_state"]
+
+
 def _write_weather_runtime(state_dir, *, item_index=3, owner_runtime_id="g3-weather01"):
     active = {"game": "weather-view", "runtime_id": owner_runtime_id,
               "generation": 3, "lease_id": "01234567-89ab-4cde-8123-456789abcdef"}
