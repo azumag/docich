@@ -395,7 +395,29 @@ def test_mystery_profile_uses_the_public_case_payload(tmp_path):
     assert "評論家・ペン太" in profile["game_state"]
     assert "ゴン太（運転手）" in profile["game_state"]
     assert "容疑者尋問" in profile["game_state"]
+    assert "評論家・ペン太" in profile["ui_memo"]
+    assert "ゴン太（運転手）" in profile["ui_memo"]
     assert len(profile["game_state"]) <= 600
+    assert len(profile["ui_memo"]) <= 300
+
+
+def test_mystery_chitchat_template_receives_the_measured_case_memo(tmp_path):
+    (tmp_path / "mystery_view.json").write_text(json.dumps({
+        "phase": "interrogate",
+        "case": {"victim": "評論家・ペン太", "place": "山中のペンション",
+                 "suspects": [{"name": "ゴン太", "role": "運転手"}]},
+    }), encoding="utf-8")
+    profile = game_profile.build("mystery-view", state_dir=tmp_path)
+    from docich.comment import prompt
+
+    rendered = prompt.envsubst(
+        prompt.asset("comment_response_chitchat.md"),
+        prompt.CATEGORY_TEMPLATE_VARS,
+        {"_comment_ui_memo": profile["ui_memo"]},
+    )
+
+    assert "評論家・ペン太" in rendered
+    assert "ゴン太（運転手）" in rendered
 
 
 def test_yosou_profile_uses_the_public_leaderboard(tmp_path):
@@ -419,6 +441,9 @@ def test_yosou_profile_uses_the_public_leaderboard(tmp_path):
     assert profile is not None
     assert "確定した予想は1件" in profile["game_state"]
     assert "Alice429" in profile["game_state"]
+    assert "確定した予想は1件" in profile["ui_memo"]
+    assert "Alice429" in profile["ui_memo"]
+    assert len(profile["ui_memo"]) <= 300
 
 
 def test_watch_streak_profile_uses_the_public_ledger(tmp_path):
@@ -432,6 +457,10 @@ def test_watch_streak_profile_uses_the_public_ledger(tmp_path):
     assert "記録済みの視聴者は1名" in profile["game_state"]
     assert "nimdavirus" in profile["game_state"]
     assert "50連続視聴" in profile["game_state"]
+    assert "記録済みの視聴者は1名" in profile["ui_memo"]
+    assert "nimdavirus" in profile["ui_memo"]
+    assert "50連続視聴" in profile["ui_memo"]
+    assert len(profile["ui_memo"]) <= 300
 
 
 def test_dynamic_view_profile_strips_prompt_metacharacters(tmp_path):
@@ -441,11 +470,23 @@ def test_dynamic_view_profile_strips_prompt_metacharacters(tmp_path):
                  "suspects": [{"name": "ゴン太$`\\<>\x7f", "role": "運転手"}]},
     }), encoding="utf-8")
 
-    state = game_profile.build("mystery-view", state_dir=tmp_path)["game_state"]
+    profile = game_profile.build("mystery-view", state_dir=tmp_path)
+    state = profile["game_state"]
 
     assert "被害者" in state and "ゴン太（運転手）" in state
-    assert not any(ch in state for ch in "$`\\<>\x7f")
+    assert "被害者" in profile["ui_memo"] and "ゴン太（運転手）" in profile["ui_memo"]
+    assert not any(ch in state + profile["ui_memo"] for ch in "$`\\<>\x7f")
     assert "山\n中" not in state
+
+
+@pytest.mark.parametrize("game", ["mystery-view", "yosou-view"])
+def test_dynamic_view_fallback_keeps_the_generic_corner_ui_memo(game, tmp_path):
+    profile = game_profile.build(game, state_dir=tmp_path)
+
+    assert profile is not None
+    assert profile["ui_memo"].startswith(f"【現在のメイン画面（{game}）】")
+    assert "実測" not in profile["ui_memo"]
+    assert "事件】" not in profile["ui_memo"]
 
 
 @pytest.mark.parametrize("game", ["sorengame", "soren91", "", "unknown"])
@@ -825,6 +866,8 @@ def test_launcher_reads_dynamic_view_state_from_the_explicit_state_dir(tmp_path)
     assert profile["game"] == "mystery-view"
     assert "評論家・ペン太" in profile["game_state"]
     assert "推理タイム" in profile["game_state"]
+    assert "評論家・ペン太" in profile["ui_memo"]
+    assert "ゴン太（運転手）" in profile["ui_memo"]
 
 
 def test_launcher_prints_nothing_for_an_unsupported_game(tmp_path):

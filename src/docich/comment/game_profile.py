@@ -512,21 +512,15 @@ def _bounded_public_text(value: object, limit: int) -> str:
     return cleaned[:limit]
 
 
-def mystery_game_state(state_dir: Path | None) -> str:
-    """Bounded summary of the airing mystery case for comment replies.
-
-    The corner asks the audience to vote on a case; a generic game blurb lets
-    replies talk past the screen. Only the published view payload is read,
-    every field is bounded, and a missing or malformed payload falls back to
-    the static non-Soviet note instead of guessing.
-    """
+def mystery_profile_context(state_dir: Path | None) -> tuple[str, str]:
+    """Bounded airing mystery facts for game-state and chitchat UI memo."""
     fallback = non_soviet_game_state(MYSTERY_VIEW, VIEW_PROFILE_BLURBS[MYSTERY_VIEW])
     if state_dir is None:
-        return fallback
+        return fallback, ""
     payload = _read_json_bounded(Path(state_dir) / "mystery_view.json", 64 * 1024)
     case = payload.get("case") if isinstance(payload, dict) else None
     if not isinstance(case, dict):
-        return fallback
+        return fallback, ""
 
     phase = _bounded_public_text(payload.get("phase"), 24)
     victim = _bounded_public_text(case.get("victim"), 40)
@@ -541,24 +535,34 @@ def mystery_game_state(state_dir: Path | None) -> str:
         if name:
             names.append(f"{name}（{role}）" if role else name)
     if not (victim or place or names):
-        return fallback
-    parts = ["- いまはAI探偵ミステリーのコーナー中です。"]
+        return fallback, ""
+
+    event = ""
     if victim or place:
-        parts.append(f"事件: {victim or '被害者不明'}が{place or '場所未明'}で巻き込まれた事件。")
-    if names:
-        parts.append("容疑者: " + "、".join(names) + "。")
+        event = f"事件: {victim or '被害者不明'}が{place or '場所未明'}で巻き込まれた事件。"
+    suspects = "容疑者: " + "、".join(names) + "。" if names else ""
     label = MYSTERY_PHASE_LABELS.get(phase)
-    if label:
-        parts.append(f"いまの段階: {label}。")
-    parts.append("視聴者はアンケートで尋問先や犯人を投票します。画面に無い設定や真相は創作しないこと。")
-    return "".join(parts)[:600]
+    phase_text = f"いまの段階: {label}。" if label else ""
+    caution = "画面に無い設定や真相は創作しないこと。"
+    game_state = (
+        "- いまはAI探偵ミステリーのコーナー中です。"
+        + event + suspects + phase_text
+        + "視聴者はアンケートで尋問先や犯人を投票します。" + caution
+    )[:600]
+    ui_label = "容疑者（一部）: " if len(names) > 2 else "容疑者: "
+    ui_suspects = ui_label + "、".join(names[:2]) + "。" if names else ""
+    ui_memo = (
+        "【AI探偵ミステリーの事件】"
+        + event + ui_suspects + phase_text + caution
+    )[:300]
+    return game_state, ui_memo
 
 
-def yosou_game_state(state_dir: Path | None) -> str:
-    """Bounded summary of the airing prediction ranking for comment replies."""
+def yosou_profile_context(state_dir: Path | None) -> tuple[str, str]:
+    """Bounded airing prediction facts for game-state and chitchat UI memo."""
     fallback = non_soviet_game_state(YOSOU_VIEW, VIEW_PROFILE_BLURBS[YOSOU_VIEW])
     if state_dir is None:
-        return fallback
+        return fallback, ""
     try:
         from .. import prediction_leaderboard as leaderboard
 
@@ -567,34 +571,42 @@ def yosou_game_state(state_dir: Path | None) -> str:
         # one for board views. Comment replies must distinguish "not
         # initialized" from a real initialized ledger with zero settled rounds.
         if ledger_path.is_symlink() or not ledger_path.is_file():
-            return fallback
+            return fallback, ""
         ledger = leaderboard.load(ledger_path)
         boards = leaderboard.boards(ledger)
         counts = leaderboard.stats(ledger)
     except Exception:
-        return fallback
+        return fallback, ""
     rows = boards.get("hit_rate") if isinstance(boards, dict) else None
     rows = rows if isinstance(rows, list) else []
-    # Keep each fact on its own line: downstream context sanitization is
-    # line-oriented, so a display name must not share the count's line.
-    parts = ["- いまは予想王のコーナー中です。チャンネルポイント予想の結果を発表しています。"]
-    parts.append(f"確定した予想は{counts.get('rounds') or 0}件。")
+    count_text = f"確定した予想は{counts.get('rounds') or 0}件。"
+    top_text = ""
     if rows:
         top = rows[0] if isinstance(rows[0], dict) else {}
         name = _bounded_public_text(top.get("user_name") or top.get("user_login"), 24)
         if name:
             rounds = top.get("rounds") if type(top.get("rounds")) is int else 0
             hits = top.get("hits") if type(top.get("hits")) is int else 0
-            parts.append(f"的中率トップは同志{name}（{rounds}回中{hits}回）。")
-    parts.append("画面に無い数字や順位は創作しないこと。")
-    return "\n".join(parts)[:600]
+            top_text = f"的中率トップは同志{name}（{rounds}回中{hits}回）。"
+    caution = "画面に無い数字や順位は創作しないこと。"
+    # Keep each fact on its own line in the game-state slot: downstream context
+    # sanitization is line-oriented, so a display name must not share the
+    # count's line.  The chitchat memo is intentionally one compact sentence.
+    game_state = "\n".join([
+        "- いまは予想王のコーナー中です。チャンネルポイント予想の結果を発表しています。",
+        count_text,
+        *([top_text] if top_text else []),
+        caution,
+    ])[:600]
+    ui_memo = ("【予想王の実測ランキング】" + count_text + top_text + caution)[:300]
+    return game_state, ui_memo
 
 
-def watch_streak_game_state(state_dir: Path | None) -> str:
-    """Bounded summary of the airing watch-streak ranking for replies."""
+def watch_streak_profile_context(state_dir: Path | None) -> tuple[str, str]:
+    """Bounded airing watch-streak facts for game-state and chitchat UI memo."""
     fallback = non_soviet_game_state(WATCH_STREAK_VIEW, VIEW_PROFILE_BLURBS[WATCH_STREAK_VIEW])
     if state_dir is None:
-        return fallback
+        return fallback, ""
     try:
         from .. import watch_streak_leaderboard as leaderboard
 
@@ -602,16 +614,25 @@ def watch_streak_game_state(state_dir: Path | None) -> str:
         rows = leaderboard.ranking(ledger, limit=3)
         counts = leaderboard.stats(ledger)
     except Exception:
-        return fallback
-    parts = ["- いまは連続視聴ランキングのコーナー中です。Twitchの視聴記録を集計しています。"]
-    parts.append(f"記録済みの視聴者は{counts.get('viewers') or 0}名。")
+        return fallback, ""
+    count_text = f"記録済みの視聴者は{counts.get('viewers') or 0}名。"
+    ranking_lines = []
     for row in rows:
         name = _bounded_public_text(row.get("user_name"), 24)
         streak = row.get("streak") if type(row.get("streak")) is int else 0
         if name:
-            parts.append(f"{row.get('rank')}位は同志{name}（{streak}連続視聴）。")
-    parts.append("画面に無い数字や順位は創作しないこと。")
-    return "\n".join(parts)[:600]
+            ranking_lines.append(f"{row.get('rank')}位は同志{name}（{streak}連続視聴）。")
+    caution = "画面に無い数字や順位は創作しないこと。"
+    game_state = "\n".join([
+        "- いまは連続視聴ランキングのコーナー中です。Twitchの視聴記録を集計しています。",
+        count_text,
+        *ranking_lines,
+        caution,
+    ])[:600]
+    ui_memo = (
+        "【連続視聴ランキングの実測値】" + count_text + "".join(ranking_lines) + caution
+    )[:300]
+    return game_state, ui_memo
 
 
 def _non_negative_int(value) -> int | None:
@@ -1342,16 +1363,21 @@ def build(game: str, *, config: Path | None = None, state_dir: Path | None = Non
     if game in ("sorengame", "soren91"):
         return None
     dynamic_view_state = {
-        MYSTERY_VIEW: mystery_game_state,
-        YOSOU_VIEW: yosou_game_state,
-        WATCH_STREAK_VIEW: watch_streak_game_state,
+        MYSTERY_VIEW: mystery_profile_context,
+        YOSOU_VIEW: yosou_profile_context,
+        WATCH_STREAK_VIEW: watch_streak_profile_context,
     }.get(game)
     if dynamic_view_state is not None:
         profile = generic_non_soviet_profile(game, VIEW_PROFILE_BLURBS[game], corner=True)
         # The shell and native consumers share this launcher projection.  Use
         # the measured public payload when present, with the dynamic helper's
-        # own fail-closed static fallback when it is absent or malformed.
-        profile["game_state"] = dynamic_view_state(state_dir)
+        # own fail-closed static fallback when it is absent or malformed.  Keep
+        # the generic UI memo on fallback so chitchat still knows which corner
+        # owns the screen; replace it only with measured facts.
+        game_state, ui_memo = dynamic_view_state(state_dir)
+        profile["game_state"] = game_state
+        if ui_memo:
+            profile["ui_memo"] = ui_memo
         return profile
     view_blurb = VIEW_PROFILE_BLURBS.get(game)
     if view_blurb is not None:
