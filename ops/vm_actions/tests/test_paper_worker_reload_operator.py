@@ -1,6 +1,7 @@
 import json
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -95,6 +96,7 @@ class ReloadOperatorTests(unittest.TestCase):
             repo_root=Path("/home/ubuntu/docich"),
             config_path=Path("/home/ubuntu/docich/config/docich.soren-live.toml"),
             trading=SimpleNamespace(paper_worker_enabled=enabled),
+            state_dir=Path(tempfile.mkdtemp(prefix="paper-reload-lock-test-")),
         )
 
     def test_reload_touches_only_trading_window_and_verifies_new_pane(self):
@@ -162,6 +164,36 @@ class ReloadOperatorTests(unittest.TestCase):
         with mock.patch.object(operator, "load_global", return_value=self._global()):
             with self.assertRaises(PaperCornerError):
                 operator.reload_worker(Path("config.toml"), tmux=tmux, sleep=lambda _: None)
+
+    def test_reload_uses_shared_window_lock_before_touching_tmux(self):
+        tmux = mock.Mock()
+        fake_g = self._global()
+        expected = {"status": "reloaded", "worker": "trading"}
+        with mock.patch.object(operator, "load_global", return_value=fake_g), \
+                mock.patch.object(operator, "trading_window_lock") as lock, \
+                mock.patch.object(operator, "_reload_worker_unlocked", return_value=expected) as inner:
+            lock.return_value.__enter__.return_value = None
+            result = operator.reload_worker(Path("config.toml"), tmux=tmux, sleep=lambda _: None)
+
+        self.assertEqual(result, expected)
+        lock.assert_called_once_with(fake_g)
+        inner.assert_called_once_with(fake_g, tmux=tmux, sleep=mock.ANY)
+        tmux.ensure_session.assert_not_called()
+
+
+    def test_reload_lock_failure_uses_fixed_existing_state_category(self):
+        tmux = mock.Mock()
+        with mock.patch.object(operator, "load_global", return_value=self._global()), \
+                mock.patch.object(operator, "trading_window_lock", side_effect=OSError("lock denied")):
+            with self.assertRaises(operator.ReloadWorkerError) as caught:
+                operator.reload_worker(Path("config.toml"), tmux=tmux, sleep=lambda _: None)
+
+        self.assertEqual(
+            caught.exception.reload_exit_code,
+            operator.RELOAD_EXIT_CODES["existing_state_unverifiable"],
+        )
+        tmux.ensure_session.assert_not_called()
+
 
     def test_reload_failure_category_is_the_only_public_exit_signal(self):
         error = operator.ReloadWorkerError("previous_worker_still_running", "previous worker still running")

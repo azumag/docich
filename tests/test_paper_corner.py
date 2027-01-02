@@ -952,6 +952,34 @@ def test_ensure_trading_window_leaves_live_duplicates_for_reload_operator(tmp_pa
     assert len(dead.created) == 1 and dead.created[0][0] == 'trading'
 
 
+def test_ensure_trading_window_holds_shared_window_lock(tmp_path):
+    import fcntl
+    from unittest import mock
+    from docich import paper_corner
+    from docich.paper_corner import ensure_trading_window
+
+    g = setup(tmp_path)
+    observed = []
+
+    def locked_inner(_g, tmux=None):
+        probe = (tmp_path / 'run' / 'locks' / 'paper-trading-window.lock').open('a+')
+        try:
+            try:
+                fcntl.flock(probe.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                observed.append('locked')
+            else:
+                observed.append('unlocked')
+                fcntl.flock(probe.fileno(), fcntl.LOCK_UN)
+        finally:
+            probe.close()
+        return 'ok'
+
+    with mock.patch.object(paper_corner, '_ensure_trading_window_unlocked', side_effect=locked_inner):
+        assert ensure_trading_window(g) == 'ok'
+    assert observed == ['locked']
+
+
 def test_ensure_trading_window_never_raises(tmp_path):
     from docich.paper_corner import ensure_trading_window
     g = setup(tmp_path)

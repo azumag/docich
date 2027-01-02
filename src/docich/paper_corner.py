@@ -8,6 +8,7 @@ import inspect
 import os
 import sys
 import threading
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Mapping
 import time
@@ -51,9 +52,35 @@ SPEECH_DRAIN_POLL_S = 2.0
 # so the brief hand-off gap between the comment queue and the say queue cannot
 # make the corner end mid-sentence.
 SPEECH_DRAIN_STABLE_POLLS = 3
+TRADING_WINDOW_LOCK_FILE = 'locks/paper-trading-window.lock'
 
 
-def ensure_trading_window(g, tmux=None) -> str:
+@contextmanager
+def trading_window_lock(g):
+    """Serialize every create/kill decision for the managed trading window.
+
+    The paper-corner timer runs every minute while deploy-time worker reloads
+    are independent owner-only operations.  Without a shared lock the minute
+    tick can observe the empty window gap inside a reload and create a second
+    worker before the reload creates its verified replacement.  The lock is
+    held only around window inspection/replacement; the potentially long corner
+    tick itself is outside it.
+    """
+    path = Path(g.state_dir) / TRADING_WINDOW_LOCK_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    os.chmod(path.parent, 0o700)
+    handle = path.open('a+', encoding='utf-8')
+    try:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+    finally:
+        handle.close()
+
+
+def _ensure_trading_window_unlocked(g, tmux=None) -> str:
     """Recreate the shared trading window when missing or dead.
 
     Safety net for Issue #219 (shared docich session/worker loss during
@@ -97,6 +124,18 @@ def ensure_trading_window(g, tmux=None) -> str:
         bin_path = str(Path(__file__).resolve().parents[2] / 'bin' / 'docich')
         tm.new_window_checked('trading', [bin_path, '--config', str(g.config_path), 'run', 'trading'])
         return action
+    except Exception as exc:
+        return f'unavailable:{type(exc).__name__}'
+
+
+def ensure_trading_window(g, tmux=None) -> str:
+    """Best-effort trading-window safety net serialized with operator reloads."""
+    trading = getattr(g, 'trading', None)
+    if not getattr(trading, 'paper_worker_enabled', False):
+        return 'disabled'
+    try:
+        with trading_window_lock(g):
+            return _ensure_trading_window_unlocked(g, tmux=tmux)
     except Exception as exc:
         return f'unavailable:{type(exc).__name__}'
 
