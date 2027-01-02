@@ -134,6 +134,8 @@ SEVERITY_TRIGGERS = (
     "stream_profile_comparison_unavailable",
     "ops_brief_projection_drift",
     "ops_brief_projection_unknown",
+    "market_paper_stocks_unhealthy",
+    "market_paper_fx_unhealthy",
     "severity_unattributed",
 )
 

@@ -19214,6 +19214,8 @@ SEVERITY_TRIGGERS = (
     "stream_profile_comparison_unavailable",
     "ops_brief_projection_drift",
     "ops_brief_projection_unknown",
+    "market_paper_stocks_unhealthy",
+    "market_paper_fx_unhealthy",
     "severity_unattributed",
 )
 
@@ -19380,7 +19382,41 @@ def _improvement_retry_pending_actionable(improvement):
     return bool(actionable)
 
 
-def _severity_report(workers, queues, ai, improvement, corners=None, hanjuku_resume=None, lifecycle_pause=None, opencode_retention=None, corner_bgm=None):
+def _market_paper_health_triggers(market_paper):
+    """Name enabled stocks/FX PAPER workers whose survival evidence is bad.
+
+    These markets are explicitly opt-in.  While ``enabled`` is false their
+    resident wrapper intentionally does not create or refresh health, so a
+    missing/stale file is configuration truth rather than worker damage.
+    Once a market is enabled, however, its systemd service is expected to be
+    active and to publish bounded health every five seconds.  Only direct
+    survival/status evidence raises the branch; ``price_feed_unavailable`` is
+    deliberately excluded because provider absence is separate from worker
+    liveness and the deployable file-feed PAPER configuration may have no
+    fresh quote by design.
+    """
+    result = {
+        "market_paper_stocks_unhealthy": False,
+        "market_paper_fx_unhealthy": False,
+    }
+    if not isinstance(market_paper, dict):
+        return result
+    for market in MARKET_PAPER_MARKETS:
+        row = market_paper.get(market)
+        if not isinstance(row, dict) or row.get("enabled") is not True:
+            continue
+        unhealthy = (
+            row.get("unit_active") is False
+            or row.get("health_present") is not True
+            or row.get("health_readable") is not True
+            or row.get("worker_stale") is True
+            or row.get("health_status") == "failed"
+        )
+        result[f"market_paper_{market}_unhealthy"] = unhealthy
+    return result
+
+
+def _severity_report(workers, queues, ai, improvement, corners=None, hanjuku_resume=None, lifecycle_pause=None, opencode_retention=None, corner_bgm=None, market_paper=None):
     """Evaluate every severity condition and name the branches that fired.
 
     Returns ``{"status": ..., "triggers": {name: bool}}``. Unlike the former
@@ -19480,6 +19516,7 @@ def _severity_report(workers, queues, ai, improvement, corners=None, hanjuku_res
         )
     )
     triggers.update(_opencode_retention_health_triggers(opencode_retention))
+    triggers.update(_market_paper_health_triggers(market_paper))
     status = (
         "critical" if worker_down_sev == "critical"
         else "warn" if any(triggers.values())
@@ -19490,10 +19527,11 @@ def _severity_report(workers, queues, ai, improvement, corners=None, hanjuku_res
     return {"status": status, "triggers": triggers}
 
 
-def _severity(workers, queues, ai, improvement, corners=None, hanjuku_resume=None, lifecycle_pause=None, opencode_retention=None, corner_bgm=None):
+def _severity(workers, queues, ai, improvement, corners=None, hanjuku_resume=None, lifecycle_pause=None, opencode_retention=None, corner_bgm=None, market_paper=None):
     return _severity_report(
         workers, queues, ai, improvement, corners, hanjuku_resume, lifecycle_pause,
-        opencode_retention=opencode_retention, corner_bgm=corner_bgm
+        opencode_retention=opencode_retention, corner_bgm=corner_bgm,
+        market_paper=market_paper
     )["status"]
 
 
@@ -27261,9 +27299,11 @@ def main(argv):
     lifecycle_pause = _collect_lifecycle_pause(soren, now, workers)
     opencode_retention = _collect_opencode_retention(soren, now)
     corner_bgm = _collect_corner_bgm(soren, time.time())
+    market_paper = _collect_market_paper(_program_state_dir(), now)
     severity_report = _severity_report(
         workers, queues, ai, improvement, corners, hanjuku_resume, lifecycle_pause,
-        opencode_retention=opencode_retention, corner_bgm=corner_bgm
+        opencode_retention=opencode_retention, corner_bgm=corner_bgm,
+        market_paper=market_paper
     )
     title_sync = _collect_stream_title_sync(
         soren, now, meta.get("soren_gitlink_sha"), meta.get("soren_code")
@@ -27381,7 +27421,7 @@ def main(argv):
             _program_state_dir(), now, player=_nethack_evidence_player()),
         "nethack_panes": _collect_nethack_panes(_program_state_dir(), now),
         "nethack_tiles": _collect_nethack_tiles(_program_state_dir(), now),
-        "market_paper": _collect_market_paper(_program_state_dir(), now),
+        "market_paper": market_paper,
         "paper_trading_worker": paper_trading_worker,
         "webui": _collect_webui(),
         "cpu_profile": _collect_cpu_profile(now),
