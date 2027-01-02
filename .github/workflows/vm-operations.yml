@@ -355,9 +355,10 @@ jobs:
           # "drift": root advanced but the submodule was pre-synced ahead of it.
           # "configured": deploy_git()'s own projection check refused a mismatched
           # live file and rolled back cleanly, leaving the VM unchanged at the old
-          # baseline (#279). Both need the same reconcile; only recovery_required/
-          # bootstrap_required (an in-flight or absent deployment_intent) stay
-          # excluded, since those need owner attention rather than automation.
+          # baseline (#279). Both are safe transaction states for the reconcile/
+          # retry gate below; only recovery_required/bootstrap_required (an
+          # in-flight or absent deployment_intent) stay excluded, since those
+          # need owner attention rather than automation.
           [[ "$vm_status" == drift || "$vm_status" == configured ]]
           [[ "$pending_count" == 0 ]]
           [[ "$old_root" =~ ^[0-9a-f]{40}$ ]]
@@ -369,11 +370,22 @@ jobs:
           [[ "$old_sub" =~ ^[0-9a-f]{40}$ ]]
           [[ "$new_sub" =~ ^[0-9a-f]{40}$ ]]
           # gitlink が不変の deploy reject は pre-synced reconcile の対象ではない。
-          # 固定理由で fail-closed にし、normalize/retry を誤誘導しない (#377)。
-          # docich#3666: 終端だけ見ると行き止まりに見えるため、status op が
-          # 返す直近 deploy reject の固定 reason code（installed gateway が
-          # 記録したもの。未導入や記録なしは "unknown"）を併記して区別する。
+          # ただし generic `operation_rejected` は deploy transaction の外部で
+          # 分類できない一時的な local git failure（timeout 等）を含む。deploy は
+          # transaction 内で rollback される冪等操作なので、ここまでに検証した
+          # safe state（configured/drift・pending repair 0・deferred projection なし・
+          # reviewed descendant）に限り一度だけ reconcile なしで retry へ進める。
+          # 固定理由が unknown または別 code の場合は従来どおり fail-closed にし、
+          # normalize/retry を誤誘導しない (#377)。docich#3666: 終端だけ見ると
+          # 行き止まりに見えるため、status op が返す直近 deploy reject の固定
+          # reason code（installed gateway が記録したもの。未導入や記録なしは
+          # "unknown"）を併記して区別する。
           if [[ "$old_sub" == "$new_sub" ]]; then
+            if [[ "$last_reject" == operation_rejected ]]; then
+              echo "reconcile inapplicable: submodule_unchanged; retrying once after safe-state operation_rejected" >&2
+              echo "retry_without_reconcile=1" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
             echo "reconcile inapplicable: submodule_unchanged (last_deploy_reject=${last_reject})" >&2
             exit 1
           fi
@@ -425,7 +437,7 @@ jobs:
 
       - name: Normalize other owned submodule checkouts
         id: normalize_other
-        if: ${{ github.event_name == 'push' && steps.auth.outputs.operation == 'deploy' && steps.auth.outputs.target == 'production' && steps.deploy_initial.outcome == 'failure' && steps.reconcile_presynced.outcome == 'success' }}
+        if: ${{ github.event_name == 'push' && steps.auth.outputs.operation == 'deploy' && steps.auth.outputs.target == 'production' && steps.deploy_initial.outcome == 'failure' && steps.reconcile_presynced.outcome == 'success' && steps.reconcile_presynced.outputs.retry_without_reconcile != '1' }}
         shell: bash
         env:
           VM_SSH_HOST: ${{ secrets.VM_SSH_HOST }}
@@ -459,9 +471,9 @@ jobs:
             printf '\nPY\n'
           } | ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "exec docich production $SHA"
 
-      - name: Retry production deploy after exact reconcile
+      - name: Retry production deploy after reconcile gate
         id: deploy_retry
-        if: ${{ steps.reconcile_presynced.outcome == 'success' && steps.normalize_other.outcome == 'success' }}
+        if: ${{ steps.reconcile_presynced.outcome == 'success' && (steps.reconcile_presynced.outputs.retry_without_reconcile == '1' || steps.normalize_other.outcome == 'success') }}
         shell: bash
         env:
           VM_SSH_HOST: ${{ secrets.VM_SSH_HOST }}
@@ -470,6 +482,18 @@ jobs:
         run: |
           set -euo pipefail
           ssh_args=(-F /dev/null -T -p "$port" -i "$RUNNER_TEMP/vm-ssh/key" -o BatchMode=yes -o IdentitiesOnly=yes -o IdentityAgent=none -o ForwardAgent=no -o ClearAllForwardings=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/vm-ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o ConnectTimeout=20)
+          # A retry must not repeat the thinnest possible import blindly: when
+          # the first rejection was a slow local object import, the thin path
+          # would again make the empty staging repository fetch every object
+          # reachable from production HEAD before it can unbundle a few new
+          # commits. A full bundle removes that prerequisite-seeding fetch;
+          # the gateway still verifies the exact reviewed HEAD and the final
+          # negotiated production fetch imports only missing objects. This is
+          # bounded to the retry path, so normal deploys keep the cheap thin
+          # payload (29MB full versus a few KiB thin at 2027-01-02).
+          git -C candidate bundle create "$RUNNER_TEMP/vm-payload-retry" HEAD
+          git bundle list-heads "$RUNNER_TEMP/vm-payload-retry" | awk -v sha="$SHA" '$1 == sha && $2 == "HEAD" { ok=1 } END { exit !ok }'
+          ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "upload docich production $SHA" < "$RUNNER_TEMP/vm-payload-retry"
           out="$(ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "deploy docich production $SHA")"
           printf '%s\n' "$out"
           # docich#6588: expose the applied live-projection range. Deploys
