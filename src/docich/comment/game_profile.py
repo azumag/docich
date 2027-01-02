@@ -106,11 +106,13 @@ TOIRE_GO_OPS_LINES = (
     "LLMがリアルタイムに操作しているわけではない",
 )
 
-# Fixed public one-line descriptions for broadcast-native views that do not
-# have a ``config/games/<game>.toml`` entry.  They intentionally state only the
-# corner identity and broad subject already exposed in the production rotation;
+# Fixed public one-line descriptions for views that do not have a
+# ``config/games/<game>.toml`` entry.  They intentionally state only the corner
+# identity and broad subject already exposed in the production rotation;
 # generated content, live scores, control authority and current screen details
-# remain unknown to this prompt builder.
+# remain unknown to this prompt builder.  ``external-video-view`` is included
+# only with its fixed delivery mechanism and a pointer to the dynamic memo, not
+# with the currently airing special-corner title.
 VIEW_PROFILE_BLURBS = {
     "weather-view": "天気予報コーナー。日本各地の天気予報を紹介する",
     "jiji-news-view": "時事ニュースコーナー。重要な話題をスライドで解説する",
@@ -130,6 +132,14 @@ VIEW_PROFILE_BLURBS = {
     "english-view": "英語学習コーナー。英語の語彙や表現を解説する",
     "geography-world-view": "世界地理コーナー。地域や地形の話題を解説する",
     "mega-infrastructure-view": "メガインフラコーナー。大規模インフラの仕組みを解説する",
+    # The special corner is not a fixed broadcast-native view, but the shell
+    # needs the same fail-closed non-Soviet profile while its dynamic title and
+    # description come from ``special_corner_memo.md``.  Keep that indirection
+    # explicit instead of copying the current title into a static profile.
+    "external-video-view": (
+        "特別コーナー。配信者のPCで遊んでいるゲームの映像をOBSから受けて映している。"
+        "内容はコメントUIメモの特別コーナー節を見る。画面から分からない仕掛けや数値は創作しない"
+    ),
     "kenbun": "見聞コーナー。テーマ別の教養解説を放送する",
 }
 
