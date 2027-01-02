@@ -1866,11 +1866,35 @@ def month_stage_page(screen):
             and header.get('month') is not None and header.get('chapter') is None)
 
 
+def boss_stage_page(screen):
+    """True on a spoken page of a boss castle's stage.
+
+    It opens on the 月イチ stage's curtain but draws no header at all. The quote
+    mark is required: a castle menu and its panels never speak.
+    """
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    return (rta_chart.enabled() and screen.kind == 'text' and screen.hand is None
+            and screen.battle is None and not screen.header
+            and bool(screen.red_curtain_scene) and '「' in (screen.text or ''))
+
+
 def house_found_notice(screen):
     """True on the field's finished notice that a marching general found あたし♥のいえ."""
     from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
     return (rta_chart.enabled() and screen.kind == 'text' and screen.hand is None
             and screen.battle is None and 'いえをはっけんしました' in (screen.text or ''))
+
+
+def field_find_notice(screen):
+    """True on the field's finished notice that a marching general found a place.
+
+    あたし♥のいえ is one such place and おんせん another; the page is the same.
+    """
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    return (rta_chart.enabled() and screen.kind == 'text' and screen.hand is None
+            and screen.battle is None
+            and (house_found_notice(screen)
+                 or 'をはっけんしました' in (screen.text or '').partition('しょうぐんが')[2]))
 
 
 STATUS_PANEL_LABELS = ('ステータス', 'てきぜんいん', 'ぜんいん', 'しょうぐん')
@@ -2838,8 +2862,11 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
     # dialogue waited out the whole grace (g2025 2027-01-01 09:32:01, 09:49:25).
     # So does a general reaching the house on that A: the notice waits for an A of
     # its own (g2025 2027-01-01 16:04:20-16:04:28: eight seconds on the page).
+    # A hot spring is announced on the same page (g2059 2027-01-02 16:32:33-16:32:41).
+    # So does a general entering the boss castle on that A when its announcement
+    # faded before it was read: the lord was already speaking (g2059 16:35:43).
     menu_preempted = bool(mem.get('expect_menu')) and (
-        month_stage_page(screen) or house_found_notice(screen))
+        month_stage_page(screen) or boss_stage_page(screen) or field_find_notice(screen))
     if menu_preempted:
         mem.pop('castle_verified',None)   # the awaited castle never opened
     if (kind in {'castle_menu','general_list'} or kind in map_flow.BATTLE_INTERRUPT_KINDS
@@ -2862,18 +2889,22 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
                     observed_metric={'reads': reads, 'limit': map_flow.MENU_OPEN_GRACE_READS,
                                      'hand': list(screen.hand or ()), 'text': (screen.text or '')[:48]},
                     reason='城メニュー表示待ちの上限に達したため、残っている文字盤の証拠を記録して通常の回復へ戻る')
-    if house_found_notice(screen) and not _flow(mem).get('house'):
+    found_house = house_found_notice(screen)
+    if field_find_notice(screen) and not (found_house and _flow(mem).get('house')):
         # No flow owns this page: it was held as unreadable, or closed with a B
         # meant for a general's panel because it says しょうぐん. Our own errand to
-        # the house keeps it: it checks who arrived before anything is bought.
+        # the house keeps the house's page: it checks who arrived before
+        # anything is bought. Any other place is not its arrival.
         updated.update(screen_kind=kind, no_input_streak=0, no_input_frames=[])
         for key in ('_adjusted', '_interim', '_card_scroll_input'):
             mem.pop(key, None)
         _journal(mem).pop('_departure_input', None)
         _journal(mem).pop('_recall_inputs', None)
-        decision_log._record(mem, 'house_found_notice', screen=kind, phase=phase,
+        decision_log._record(mem, 'house_found_notice' if found_house else 'field_find_notice',
+                             screen=kind, phase=phase,
                              observed_metric={'text': (screen.text or '')[:48]},
-                             reason='行軍中の将軍があたし♥のいえを見つけたお知らせを読み終えたため、Aで送る')
+                             reason='行軍中の将軍が' + ('あたし♥のいえ' if found_house else '場所')
+                             + 'を見つけたお知らせを読み終えたため、Aで送る')
         updated['_records'] = mem.pop('_records')
         updated['_experience'] = mem.pop('_experience', None)
         updated['policy'] = mem
