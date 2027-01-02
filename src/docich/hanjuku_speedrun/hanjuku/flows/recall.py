@@ -3612,7 +3612,7 @@ def _terminal_picker_identity_mismatch(mem, state, screen):
             and jump.get('goal') != state.get('goal'))
 
 
-def _release_boss_door_recall(screen, mem, state):
+def release_boss_door_recall(screen, mem):
     """The boss march sent on from its tent is off as soon as the picker closed.
 
     g2059 2027-01-02 chapter 6: the field came back one look after the A
@@ -3620,23 +3620,24 @@ def _release_boss_door_recall(screen, mem, state):
     counted as the owner of that look, so the request stayed open for up to
     600 observations. No other stopped march is looked up meanwhile: ココット
     stood at the door from 12:58 to 13:07 and then beat the boss. There is no
-    roster to confirm a boss march by, and a lost one is looked up again.
+    roster to confirm a boss march by, and a lost one is looked up again. The
+    router calls this itself: it keeps the recall away from such a look.
     """
-    if not state.get('boss_door') or screen.kind != 'map':
-        return False
+    state = _flow(mem).get('recall')
+    if (not isinstance(state, dict) or not state.get('boss_door') or screen.kind != 'map'
+            or not is_awaiting_dispatch(mem, state)):
+        return
     _pop_owner_recall_state(mem, state)
     _flow(mem).pop('recall_interrupted', None)
     _arm_recall_skip(mem, state, BOSS_RETRY_TICKS)
     _record(mem, 'boss_door_sent', general=state.get('general'),
             observed_metric={'camp': list(state.get('target') or ()),
+                             'input_sent': bool(state.get('input_sent')),
                              'looks': int(mem.get('tick') or 0) - int(state.get('requested_tick') or 0)},
             reason='ボスへの出し直しの行き先選択が閉じてフィールドに戻ったため、確認待ちを残さず次の将軍へ進む')
-    return True
 
 
 def _recall_dispatch_step(screen, mem, state):
-    if _release_boss_door_recall(screen, mem, state):
-        return None
     # docich#5860: while any foreign field owner is live, this frame is
     # coverage outside the recall's proof window.  Do not count it, match a
     # receipt against it, or treat a foreign bare map as picker closure.  The

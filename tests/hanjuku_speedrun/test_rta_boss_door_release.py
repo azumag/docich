@@ -1,9 +1,14 @@
 """The boss door trip ends when its picker closes (g2059 2027-01-02 chapter 6, v2596)."""
 import pytest
 
+from docich.hanjuku_speedrun.hanjuku import orchestrator
 from docich.hanjuku_speedrun.hanjuku.flows import map as map_flow
 from docich.hanjuku_speedrun.hanjuku.flows import recall as recall_flow
+from docich.hanjuku_speedrun.hanjuku.os_layer import screen as screen_mod
+from docich.hanjuku_speedrun.hanjuku.os_layer.pixels import Frame
 from docich.hanjuku_speedrun.hanjuku_screen import Screen
+
+BLANK = Frame(256, 224, b'\x00' * 256 * 224 * 3)
 
 
 @pytest.fixture(autouse=True)
@@ -39,19 +44,33 @@ def decisions(mem):
     return [row['decision'] for row in mem['_records']]
 
 
-def test_the_next_stopped_march_is_looked_up_on_the_look_after_the_a():
+def look(monkeypatch, mem, shown):
+    """One whole observation: the router itself keeps a recall from another sortie's looks."""
+    monkeypatch.setattr(orchestrator, 'classify', lambda _frame: 'field')
+    monkeypatch.setattr(screen_mod, 'parse', lambda _frame, phase='field': shown)
+    actions, state = orchestrator.decide(BLANK, {'step': 10, 'policy': mem})
+    return actions, state['policy'], [row['decision'] for row in state['_records']]
+
+
+def test_the_next_stopped_march_is_looked_up_on_the_look_after_the_a(monkeypatch):
     mem = sent_on()
     assert recall_flow.dispatch_owner_signals(mem) == ['sortie_attempt']
-    assert recall_flow.camp_recall_step(screen('map', (140, 120)), mem, None) is None
-    assert not recall_flow.recall_state(mem)
-    assert decisions(mem) == ['boss_door_sent']
-    assert map_flow.boss_door_candidate(mem) == ('b', 'ココット')
+    actions, mem, made = look(monkeypatch, mem, screen('map', (140, 120)))
+    assert 'boss_door_sent' in made and not recall_flow.recall_state(mem)
+    assert mem['general_jump']['general'] == 'ココット'
+    assert [a['buttons'] for a in actions if a['type'] == 'pad'] == [['x']]
 
 
-@pytest.mark.parametrize('kind, fields', [('map_target', {}), ('map', {'boss_door': False})])
-def test_an_open_picker_and_the_other_recalls_still_wait(kind, fields):
-    mem = sent_on(**fields)
-    assert recall_flow.camp_recall_step(screen(kind, (143, 118)), mem, None) is None
+@pytest.mark.parametrize('kind, fields', [
+    ('map_target', {}), ('map', {'boss_door': False})])
+def test_an_open_picker_and_the_other_recalls_still_wait(monkeypatch, kind, fields):
+    _, mem, made = look(monkeypatch, sent_on(**fields), screen(kind, (143, 118)))
+    assert recall_flow.recall_state(mem) and 'boss_door_sent' not in made
+
+
+def test_a_trip_that_has_not_sent_its_a_is_not_called_sent():
+    mem = sent_on(stage='dest')
+    recall_flow.release_boss_door_recall(screen('map', (140, 120)), mem)
     assert recall_flow.recall_state(mem) and decisions(mem) == []
 
 
@@ -64,7 +83,7 @@ def test_the_overdue_wait_never_takes_back_another_sortie():
     assert 'camp_recall_preempted' in decisions(mem)
 
 
-@pytest.mark.parametrize('chapter, opens', [(6, False), (4, True)])
+@pytest.mark.parametrize('chapter, opens', [(6, False), (4, True), (9, True)])
 def test_the_older_trip_is_left_to_chapters_without_a_door(monkeypatch, chapter, opens):
     monkeypatch.setattr(map_flow, 'general_jump_candidate', lambda mem: ('v', 'ヴィーナス'))
     mem = {'chapter': chapter, 'tick': 1000, '_records': [], 'plan': {'active': 'x'},

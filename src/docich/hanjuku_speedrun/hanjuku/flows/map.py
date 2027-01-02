@@ -2975,7 +2975,7 @@ BOSS_DOOR_RETRY = 300        # before the same general is looked at again
 
 
 def _boss_door_serves(chapter):
-    """Whether this chapter's boss stands in one measured castle, reached by the door trip."""
+    """Whether the door trip knows where this chapter's one boss castle stands."""
     boss = chart.boss_castle(chapter)
     return bool(rta_chart.enabled() and boss is not None and chapter != chart.MOVING_BOSS_CHAPTER
                 and chart.castles(chapter).get(boss))

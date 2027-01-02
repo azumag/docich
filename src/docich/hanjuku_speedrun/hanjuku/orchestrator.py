@@ -3003,6 +3003,7 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
     month_dialog = ((sub.get('kind') == 'recruit' and not readers.month_menu_ready(screen))
                     or (bool(sub) and bool(month_confirmation_positions(screen))))
     from docich.hanjuku_speedrun.hanjuku.flows import camp_recheck as hanjuku_camp_recheck
+    recall_flow.release_boss_door_recall(screen, mem)
     recall = hanjuku_camp_recheck.active_owner_state(mem)
     if (recall and phase == 'concert'
             and not recall.get('retreat_recheck') and not recall.get('anonymous_recheck')
