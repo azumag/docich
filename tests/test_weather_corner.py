@@ -163,10 +163,19 @@ def _weather_adapter(g, corner, switch, now, sleep):
 
 
 def _weather_audio_view(now):
-    from datetime import datetime
+    from datetime import datetime, timedelta, time as daytime
     from docich import weather
 
-    target = datetime.fromtimestamp(now, weather.JST).date().isoformat()
+    target_date = datetime.fromtimestamp(now, weather.JST).date()
+    local_end = datetime.combine(target_date + timedelta(days=1), daytime(), weather.JST).timestamp()
+    if local_end < now + 300:
+        # The audio contract rejects a report whose expiry crosses the end of
+        # its target day.  Near JST midnight a same-day fixture therefore
+        # becomes invalid even though the 300s value itself is inside the
+        # cache TTL.  A next-day report is a valid freshly issued forecast and
+        # keeps this lifecycle test independent of the wall-clock date.
+        target_date += timedelta(days=1)
+    target = target_date.isoformat()
     issued = datetime.fromtimestamp(now - 60, weather.JST).isoformat()
     return {
         "schema_version": 1,
