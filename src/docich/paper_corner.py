@@ -68,19 +68,34 @@ def ensure_trading_window(g, tmux=None) -> str:
             return 'disabled'
         tm = tmux if tmux is not None else Tmux()
         tm.ensure_session()
-        if tm.has_window('trading'):
-            try:
-                states = tm.pane_states_checked(f'{tm.session}:trading')
-            except Exception:
-                states = []
-            if states and not any(pane.dead for pane in states):
+        # ``trading`` is a reserved managed window name, but tmux names are not
+        # unique.  A name-targeted probe fails once duplicates exist, and the
+        # legacy unchecked kill then silently removed nothing before creating
+        # yet another window.  Enumerate stable IDs so this best-effort safety
+        # net never multiplies duplicates; live duplicates are left for the
+        # deployment reload operator, which can wait for their process trees.
+        refs = [ref for ref in tm.window_refs_checked() if ref.name == 'trading']
+        if refs:
+            states = [
+                pane
+                for ref in refs
+                for pane in tm.pane_states_for_window_checked(ref.window_id)
+            ]
+            if len(refs) == 1 and states and not any(pane.dead for pane in states):
                 return 'ok'
-            tm.kill_window('trading')
+            if any(not pane.dead for pane in states):
+                raise RuntimeError('live trading window state is unsafe to replace')
+            old_window_ids = {ref.window_id for ref in refs}
+            for ref in refs:
+                tm.kill_window_id(ref.window_id)
+            remaining_ids = {ref.window_id for ref in tm.window_refs_checked()}
+            if old_window_ids & remaining_ids:
+                raise RuntimeError('trading window stop incomplete')
             action = 'recreated'
         else:
             action = 'created'
         bin_path = str(Path(__file__).resolve().parents[2] / 'bin' / 'docich')
-        tm.new_window('trading', [bin_path, '--config', str(g.config_path), 'run', 'trading'])
+        tm.new_window_checked('trading', [bin_path, '--config', str(g.config_path), 'run', 'trading'])
         return action
     except Exception as exc:
         return f'unavailable:{type(exc).__name__}'

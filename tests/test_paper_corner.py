@@ -792,13 +792,16 @@ def test_failed_restore_retries_next_tick(tmp_path):
 
 class FakeTmux:
     def __init__(self, session='docich', windows=None, dead=None, fail=None):
-        from docich.tmux import PaneState
+        from docich.tmux import PaneState, WindowRef
         self.session = session
         self.windows = dict(windows or {})
         self.dead = set(dead or [])
         self.fail = fail
         self.calls = []
         self.PaneState = PaneState
+        self.WindowRef = WindowRef
+        self.window_ids = {name: f'@{index + 1}' for index, name in enumerate(self.windows)}
+        self.next_window_id = len(self.window_ids)
 
     def _maybe_fail(self, what):
         if self.fail == what or self.fail == 'all':
@@ -826,11 +829,46 @@ class FakeTmux:
         self._maybe_fail('kill_window')
         self.windows.pop(name, None)
         self.dead.discard(name)
+        self.window_ids.pop(name, None)
+
+    def window_refs_checked(self):
+        self.calls.append(('window_refs_checked',))
+        self._maybe_fail('window_refs_checked')
+        return [self.WindowRef(window_id, name) for name, window_id in self.window_ids.items()]
+
+    def pane_states_for_window_checked(self, window_id):
+        self.calls.append(('pane_states_for_window_checked', window_id))
+        self._maybe_fail('pane_states_for_window_checked')
+        names = [name for name, candidate in self.window_ids.items() if candidate == window_id]
+        if not names:
+            raise RuntimeError('no such window')
+        name = names[0]
+        return [self.PaneState(dead=(name in self.dead), pid=1234)]
+
+    def kill_window_id(self, window_id):
+        self.calls.append(('kill_window_id', window_id))
+        self._maybe_fail('kill_window_id')
+        names = [name for name, candidate in self.window_ids.items() if candidate == window_id]
+        for name in names:
+            self.windows.pop(name, None)
+            self.dead.discard(name)
+            self.window_ids.pop(name, None)
 
     def new_window(self, name, cmd, env=None):
         self.calls.append(('new_window', name, list(cmd)))
         self._maybe_fail('new_window')
         self.windows[name] = list(cmd)
+        self.next_window_id += 1
+        self.window_ids[name] = f'@{self.next_window_id}'
+
+    def new_window_checked(self, name, cmd, env=None):
+        self.calls.append(('new_window_checked', name, list(cmd)))
+        self._maybe_fail('new_window_checked')
+        self.windows[name] = list(cmd)
+        self.next_window_id += 1
+        window_id = f'@{self.next_window_id}'
+        self.window_ids[name] = window_id
+        return window_id
 
 
 def test_ensure_trading_window_disabled_without_worker(tmp_path):
@@ -847,7 +885,7 @@ def test_ensure_trading_window_ok_when_live(tmp_path):
     g = setup(tmp_path)
     fake = FakeTmux(windows={'trading': ['old']})
     assert ensure_trading_window(g, tmux=fake) == 'ok'
-    assert [c[0] for c in fake.calls] == ['ensure_session', 'has_window', 'pane_states_checked']
+    assert [c[0] for c in fake.calls] == ['ensure_session', 'window_refs_checked', 'pane_states_for_window_checked']
 
 
 def test_ensure_trading_window_creates_when_missing(tmp_path):
@@ -855,7 +893,7 @@ def test_ensure_trading_window_creates_when_missing(tmp_path):
     g = setup(tmp_path)
     fake = FakeTmux(windows={'bash': []})
     assert ensure_trading_window(g, tmux=fake) == 'created'
-    created = [c for c in fake.calls if c[0] == 'new_window']
+    created = [c for c in fake.calls if c[0] == 'new_window_checked']
     assert len(created) == 1 and created[0][1] == 'trading'
     argv = created[0][2]
     assert argv[0].endswith('/bin/docich')
@@ -868,8 +906,50 @@ def test_ensure_trading_window_recreates_dead_pane(tmp_path):
     g = setup(tmp_path)
     fake = FakeTmux(windows={'trading': ['stale']}, dead={'trading'})
     assert ensure_trading_window(g, tmux=fake) == 'recreated'
-    assert ('kill_window', 'trading') in fake.calls
-    assert any(c[0] == 'new_window' and c[1] == 'trading' for c in fake.calls)
+    assert ('kill_window_id', '@1') in fake.calls
+    assert any(c[0] == 'new_window_checked' and c[1] == 'trading' for c in fake.calls)
+
+
+def test_ensure_trading_window_leaves_live_duplicates_for_reload_operator(tmp_path):
+    from docich.paper_corner import ensure_trading_window
+    from docich.tmux import PaneState, WindowRef
+
+    class DuplicateTmux:
+        session = 'docich'
+
+        def __init__(self, dead):
+            self.refs = [WindowRef('@1', 'trading'), WindowRef('@2', 'trading')]
+            self.dead = dead
+            self.killed = []
+            self.created = []
+
+        def ensure_session(self):
+            pass
+
+        def window_refs_checked(self):
+            return list(self.refs)
+
+        def pane_states_for_window_checked(self, window_id):
+            return [PaneState(dead=self.dead, pid=1234)]
+
+        def kill_window_id(self, window_id):
+            self.killed.append(window_id)
+            self.refs = [ref for ref in self.refs if ref.window_id != window_id]
+
+        def new_window_checked(self, name, cmd, env=None):
+            self.created.append((name, list(cmd)))
+            self.refs.append(WindowRef('@3', name))
+            return '@3'
+
+    g = setup(tmp_path)
+    live = DuplicateTmux(dead=False)
+    assert ensure_trading_window(g, tmux=live).startswith('unavailable:')
+    assert live.killed == [] and live.created == []
+
+    dead = DuplicateTmux(dead=True)
+    assert ensure_trading_window(g, tmux=dead) == 'recreated'
+    assert dead.killed == ['@1', '@2']
+    assert len(dead.created) == 1 and dead.created[0][0] == 'trading'
 
 
 def test_ensure_trading_window_never_raises(tmp_path):

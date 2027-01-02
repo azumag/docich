@@ -213,6 +213,14 @@ class PaneState:
 
 
 @dataclass(frozen=True)
+class WindowRef:
+    """A tmux window's stable ID together with its non-unique display name."""
+
+    window_id: str
+    name: str
+
+
+@dataclass(frozen=True)
 class PaneLaunchState:
     """A pane plus whether tmux started it with an explicit command (#5708).
 
@@ -233,6 +241,24 @@ _NOT_RUNNING_STATES = frozenset({"Z", "X"})
 # How long a parked launch pane waits once its workload has exited: forever in
 # practice, and a plain integer so BSD ``sleep`` accepts it too.
 LAUNCH_PARK_SECONDS = 2147483647
+
+
+def _parse_pane_states(stdout: str) -> list[PaneState]:
+    states: list[PaneState] = []
+    for line in stdout.splitlines():
+        parts = line.split("\t")
+        if len(parts) != 2 or parts[0] not in {"0", "1"}:
+            raise TmuxError("tmux pane検査の応答形式が不正です")
+        try:
+            pid = int(parts[1])
+        except ValueError as exc:
+            raise TmuxError("tmux pane検査のPIDが不正です") from exc
+        if pid < 1:
+            raise TmuxError("tmux pane検査のPIDが不正です")
+        states.append(PaneState(dead=parts[0] == "1", pid=pid))
+    if not states:
+        raise TmuxError("tmux pane検査でpaneが見つかりません")
+    return states
 
 
 def shell_launch_line(cmd: list[str]) -> str:
@@ -372,6 +398,34 @@ class Tmux:
             return []
         return [line for line in r.stdout.splitlines() if line]
 
+    def window_refs_checked(self) -> list[WindowRef]:
+        """Return stable window IDs in this session, including duplicate names.
+
+        tmux window names are not unique.  Name-targeted pane operations fail
+        with ``can't find window`` when two managed windows share a name, so
+        lifecycle operators that must collapse duplicates have to enumerate
+        and address windows by their server-stable ``@id`` instead.
+        """
+        result = self._checked(
+            ["list-windows", "-t", self.session, "-F", "#{window_id}\t#{window_name}"],
+            "window一覧検査",
+        )
+        refs: list[WindowRef] = []
+        for line in result.stdout.splitlines():
+            parts = line.split("\t", 1)
+            if len(parts) != 2:
+                raise TmuxError("tmux window一覧検査の応答形式が不正です")
+            try:
+                window_id = validate_tmux_window_id(parts[0])
+            except ValueError as exc:
+                raise TmuxError("tmux window一覧検査のIDが不正です") from exc
+            refs.append(WindowRef(window_id=window_id, name=parts[1]))
+        return refs
+
+    def kill_window_id(self, window_id: str) -> None:
+        """Kill one stable window ID, ignoring the same race kill_window ignores."""
+        self._run(["kill-window", "-t", validate_tmux_window_id(window_id)])
+
     def list_windows_bounded(
         self,
         session: str,
@@ -396,14 +450,18 @@ class Tmux:
         args.append(shlex.join(cmd))
         self._run(args)
 
-    def new_window_checked(self, name: str, cmd: list[str], env: dict | None = None) -> None:
+    def new_window_checked(self, name: str, cmd: list[str], env: dict | None = None) -> str:
         validate_tmux_name(name)
-        args = ["new-window", "-d", "-t", self.session, "-n", name]
+        args = ["new-window", "-d", "-P", "-F", "#{window_id}", "-t", self.session, "-n", name]
         if env:
             for key, value in env.items():
                 args += ["-e", f"{key}={value}"]
         args.append(shlex.join(cmd))
-        self._checked(args, "window作成")
+        result = self._checked(args, "window作成")
+        try:
+            return validate_tmux_window_id(result.stdout.strip())
+        except ValueError as exc:
+            raise TmuxError("tmux window作成の応答IDが不正です") from exc
 
     def create_window_owned(
         self,
@@ -1488,21 +1546,16 @@ class Tmux:
             ["list-panes", "-t", target, "-F", "#{pane_dead}\t#{pane_pid}"],
             "pane検査",
         )
-        states: list[PaneState] = []
-        for line in result.stdout.splitlines():
-            parts = line.split("\t")
-            if len(parts) != 2 or parts[0] not in {"0", "1"}:
-                raise TmuxError("tmux pane検査の応答形式が不正です")
-            try:
-                pid = int(parts[1])
-            except ValueError as exc:
-                raise TmuxError("tmux pane検査のPIDが不正です") from exc
-            if pid < 1:
-                raise TmuxError("tmux pane検査のPIDが不正です")
-            states.append(PaneState(dead=parts[0] == "1", pid=pid))
-        if not states:
-            raise TmuxError("tmux pane検査でpaneが見つかりません")
-        return states
+        return _parse_pane_states(result.stdout)
+
+    def pane_states_for_window_checked(self, window_id: str) -> list[PaneState]:
+        """Inspect one window by stable ID, unaffected by duplicate names."""
+        target = validate_tmux_window_id(window_id)
+        result = self._checked(
+            ["list-panes", "-t", target, "-F", "#{pane_dead}\t#{pane_pid}"],
+            "pane検査",
+        )
+        return _parse_pane_states(result.stdout)
 
     def pane_launch_states_checked(self, target: str) -> list[PaneLaunchState]:
         """``pane_states_checked`` plus whether each pane had a start command.

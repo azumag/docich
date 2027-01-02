@@ -20,6 +20,45 @@ from docich.adapters.program import PAPER_VIEW_NAME
 from docich.paper_corner import PaperCornerError
 
 
+def _window_ref(window_id, name='trading'):
+    return SimpleNamespace(window_id=window_id, name=name)
+
+
+class ReloadFakeTmux:
+    session = 'docich'
+
+    def __init__(self, pane_pids=(), *, remove_on_kill=True):
+        self.refs = [_window_ref(window_id) for window_id, _pid in pane_pids]
+        self.pane_pids = dict(pane_pids)
+        self.remove_on_kill = remove_on_kill
+        self.events = []
+        self.created_count = 0
+
+    def ensure_session(self):
+        self.events.append('ensure')
+
+    def window_refs_checked(self):
+        return list(self.refs)
+
+    def pane_states_for_window_checked(self, window_id):
+        if window_id not in self.pane_pids:
+            raise RuntimeError('no such window')
+        return [SimpleNamespace(dead=False, pid=self.pane_pids[window_id])]
+
+    def kill_window_id(self, window_id):
+        self.events.append(('kill', window_id))
+        if self.remove_on_kill:
+            self.refs = [ref for ref in self.refs if ref.window_id != window_id]
+
+    def new_window_checked(self, name, cmd):
+        self.created_count += 1
+        window_id = f'@{89 + self.created_count}'
+        self.pane_pids[window_id] = 900 + self.created_count
+        self.refs.append(_window_ref(window_id, name))
+        self.events.append(('create', name, tuple(cmd)))
+        return window_id
+
+
 class PaperCornerAuthorizeTests(unittest.TestCase):
     def run_auth(self, **overrides):
         env = {
@@ -138,29 +177,7 @@ class PaperCornerOperatorTests(unittest.TestCase):
                 operator._recover_stale_manual_state(object())
         manager.save.assert_not_called()
 
-    def test_reload_waits_for_old_worker_before_recreating_window(self):
-        events = []
-
-        class FakeTmux:
-            session = 'docich'
-
-            def ensure_session(self):
-                events.append('ensure')
-
-            def has_window(self, name):
-                events.append(('has_window', name))
-                return True
-
-            def pane_states_checked(self, target):
-                events.append(('panes', target))
-                return [SimpleNamespace(dead=False, pid=123)]
-
-            def kill_window(self, name):
-                events.append(('kill', name))
-
-            def new_window_checked(self, name, cmd):
-                events.append(('create', name, tuple(cmd)))
-
+    def _reload_config(self):
         repo = Path(tempfile.mkdtemp(prefix='paper-reload-'))
         config = repo / 'config.toml'
         fake_g = SimpleNamespace(
@@ -168,7 +185,12 @@ class PaperCornerOperatorTests(unittest.TestCase):
             repo_root=repo,
             config_path=config,
         )
-        tm = FakeTmux()
+        return config, fake_g
+
+    def test_reload_waits_for_old_worker_before_recreating_window(self):
+        config, fake_g = self._reload_config()
+        tm = ReloadFakeTmux((('@1', 123),))
+        events = tm.events
 
         def wait(pids, **kwargs):
             events.append(('wait', tuple(pids)))
@@ -180,7 +202,7 @@ class PaperCornerOperatorTests(unittest.TestCase):
             result = operator.reload_worker(config, tmux=tm, sleep=lambda _seconds: None)
 
         self.assertEqual(result, {'status': 'reloaded', 'worker': 'trading'})
-        self.assertLess(events.index(('kill', 'trading')), events.index(('wait', (123, 456))))
+        self.assertLess(events.index(('kill', '@1')), events.index(('wait', (123, 456))))
         create_index = next(index for index, event in enumerate(events)
                             if isinstance(event, tuple) and event[0] == 'create')
         self.assertLess(events.index(('wait', (123, 456))), create_index)
@@ -188,77 +210,60 @@ class PaperCornerOperatorTests(unittest.TestCase):
         self.assertEqual(create_event[1], 'trading')
         self.assertEqual(create_event[2][1:], ('--config', str(config), 'run', 'trading'))
 
+    def test_reload_collapses_duplicate_trading_windows_by_stable_id(self):
+        config, fake_g = self._reload_config()
+        tm = ReloadFakeTmux((('@1', 123), ('@2', 234)))
+        events = tm.events
+
+        def wait(pids, **kwargs):
+            events.append(('wait', tuple(pids)))
+
+        with mock.patch.object(operator, 'load_global', return_value=fake_g), \
+             mock.patch.object(operator, 'descendant_pids', return_value=[456, 567]), \
+             mock.patch.object(operator, '_worker_process_running', return_value=False), \
+             mock.patch.object(operator, '_wait_for_worker_processes', side_effect=wait):
+            result = operator.reload_worker(config, tmux=tm, sleep=lambda _seconds: None)
+
+        self.assertEqual(result, {'status': 'reloaded', 'worker': 'trading'})
+        self.assertLess(events.index(('kill', '@1')), events.index(('wait', (123, 234, 456, 567))))
+        self.assertLess(events.index(('kill', '@2')), events.index(('wait', (123, 234, 456, 567))))
+        create_index = next(index for index, event in enumerate(events)
+                            if isinstance(event, tuple) and event[0] == 'create')
+        self.assertLess(events.index(('wait', (123, 234, 456, 567))), create_index)
+
+    def test_reload_does_not_create_when_an_old_window_id_survives(self):
+        _config, fake_g = self._reload_config()
+        tm = ReloadFakeTmux((('@1', 123),), remove_on_kill=False)
+        with mock.patch.object(operator, 'load_global', return_value=fake_g), \
+             mock.patch.object(operator, 'descendant_pids', return_value=[]), \
+             mock.patch.object(operator, '_worker_process_running', return_value=False):
+            with self.assertRaisesRegex(PaperCornerError, 'stop state cannot be verified'):
+                operator.reload_worker(fake_g.config_path, tmux=tm)
+        self.assertEqual(tm.created_count, 0)
+
     def test_reload_does_not_create_duplicate_when_old_worker_does_not_stop(self):
-        events = []
-
-        class FakeTmux:
-            session = 'docich'
-
-            def ensure_session(self):
-                pass
-
-            def has_window(self, name):
-                return True
-
-            def pane_states_checked(self, target):
-                return [SimpleNamespace(dead=False, pid=123)]
-
-            def kill_window(self, name):
-                events.append(('kill', name))
-
-            def new_window_checked(self, name, cmd):
-                events.append(('create', name))
-
-        repo = Path(tempfile.mkdtemp(prefix='paper-reload-'))
-        fake_g = SimpleNamespace(
-            trading=SimpleNamespace(paper_worker_enabled=True),
-            repo_root=repo,
-            config_path=repo / 'config.toml',
-        )
+        _config, fake_g = self._reload_config()
+        tm = ReloadFakeTmux((('@1', 123),))
         with mock.patch.object(operator, 'load_global', return_value=fake_g), \
              mock.patch.object(operator, 'descendant_pids', return_value=[]), \
              mock.patch.object(operator, '_worker_process_running', return_value=True), \
              mock.patch.object(operator, '_wait_for_worker_processes',
                                side_effect=PaperCornerError('previous PAPER trading worker did not stop')):
             with self.assertRaises(PaperCornerError):
-                operator.reload_worker(fake_g.config_path, tmux=FakeTmux())
-        self.assertIn(('kill', 'trading'), events)
-        self.assertNotIn(('create', 'trading'), events)
+                operator.reload_worker(fake_g.config_path, tmux=tm)
+        self.assertIn(('kill', '@1'), tm.events)
+        self.assertEqual(tm.created_count, 0)
 
     def test_reload_does_not_kill_when_stop_state_is_unverifiable(self):
-        events = []
-
-        class FakeTmux:
-            session = 'docich'
-
-            def ensure_session(self):
-                pass
-
-            def has_window(self, name):
-                return True
-
-            def pane_states_checked(self, target):
-                return [SimpleNamespace(dead=False, pid=123)]
-
-            def kill_window(self, name):
-                events.append(('kill', name))
-
-            def new_window_checked(self, name, cmd):
-                events.append(('create', name))
-
-        repo = Path(tempfile.mkdtemp(prefix='paper-reload-'))
-        fake_g = SimpleNamespace(
-            trading=SimpleNamespace(paper_worker_enabled=True),
-            repo_root=repo,
-            config_path=repo / 'config.toml',
-        )
+        _config, fake_g = self._reload_config()
+        tm = ReloadFakeTmux((('@1', 123),))
         with mock.patch.object(operator, 'load_global', return_value=fake_g), \
              mock.patch.object(operator, 'descendant_pids', return_value=[]), \
              mock.patch.object(operator, '_worker_process_running',
                                side_effect=PaperCornerError('stop state cannot be verified')):
             with self.assertRaises(PaperCornerError):
-                operator.reload_worker(fake_g.config_path, tmux=FakeTmux())
-        self.assertEqual(events, [])
+                operator.reload_worker(fake_g.config_path, tmux=tm)
+        self.assertEqual(tm.events, ['ensure'])
 
     def test_worker_stop_wait_uses_pidfd_and_fails_closed_when_unknown(self):
         calls = []

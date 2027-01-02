@@ -100,15 +100,20 @@ class ReloadOperatorTests(unittest.TestCase):
     def test_reload_touches_only_trading_window_and_verifies_new_pane(self):
         tmux = mock.Mock()
         tmux.session = "docich"
-        tmux.has_window.side_effect = [True, True]
-        tmux.pane_states_checked.return_value = [SimpleNamespace(dead=False)]
+        tmux.window_refs_checked.side_effect = [
+            [SimpleNamespace(window_id="@1", name="trading")],
+            [],
+            [SimpleNamespace(window_id="@2", name="trading")],
+        ]
+        tmux.pane_states_for_window_checked.return_value = [SimpleNamespace(dead=False, pid=123)]
+        tmux.new_window_checked.return_value = "@2"
         with mock.patch.object(operator, "load_global", return_value=self._global()), \
                 mock.patch.object(operator, "_wait_for_worker_processes"):
             result = operator.reload_worker(Path("config.toml"), tmux=tmux, sleep=lambda _: None)
 
         self.assertEqual(result, {"status": "reloaded", "worker": "trading"})
         tmux.ensure_session.assert_called_once_with()
-        tmux.kill_window.assert_called_once_with("trading")
+        tmux.kill_window_id.assert_called_once_with("@1")
         tmux.new_window_checked.assert_called_once_with(
             "trading",
             [
@@ -120,19 +125,23 @@ class ReloadOperatorTests(unittest.TestCase):
             ],
         )
         self.assertEqual(
-            tmux.pane_states_checked.call_args_list,
-            [mock.call("docich:trading"), mock.call("docich:trading")],
+            tmux.pane_states_for_window_checked.call_args_list,
+            [mock.call("@1"), mock.call("@2")],
         )
 
     def test_reload_can_start_missing_worker_but_refuses_disabled_worker(self):
         tmux = mock.Mock()
         tmux.session = "docich"
-        tmux.has_window.side_effect = [False, True]
-        tmux.pane_states_checked.return_value = [SimpleNamespace(dead=False)]
+        tmux.window_refs_checked.side_effect = [
+            [],
+            [SimpleNamespace(window_id="@2", name="trading")],
+        ]
+        tmux.pane_states_for_window_checked.return_value = [SimpleNamespace(dead=False, pid=123)]
+        tmux.new_window_checked.return_value = "@2"
         with mock.patch.object(operator, "load_global", return_value=self._global()):
             result = operator.reload_worker(Path("config.toml"), tmux=tmux, sleep=lambda _: None)
         self.assertEqual(result["status"], "started")
-        tmux.kill_window.assert_not_called()
+        tmux.kill_window_id.assert_not_called()
 
         disabled = mock.Mock()
         with mock.patch.object(operator, "load_global", return_value=self._global(False)):
@@ -143,8 +152,13 @@ class ReloadOperatorTests(unittest.TestCase):
     def test_reload_fails_closed_when_new_worker_is_dead(self):
         tmux = mock.Mock()
         tmux.session = "docich"
-        tmux.has_window.side_effect = [True, True]
-        tmux.pane_states_checked.return_value = [SimpleNamespace(dead=True)]
+        tmux.window_refs_checked.side_effect = [
+            [SimpleNamespace(window_id="@1", name="trading")],
+            [],
+            [SimpleNamespace(window_id="@2", name="trading")],
+        ]
+        tmux.pane_states_for_window_checked.return_value = [SimpleNamespace(dead=True, pid=123)]
+        tmux.new_window_checked.return_value = "@2"
         with mock.patch.object(operator, "load_global", return_value=self._global()):
             with self.assertRaises(PaperCornerError):
                 operator.reload_worker(Path("config.toml"), tmux=tmux, sleep=lambda _: None)
