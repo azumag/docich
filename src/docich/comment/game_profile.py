@@ -108,11 +108,12 @@ TOIRE_GO_OPS_LINES = (
 
 # Fixed public one-line descriptions for views that do not have a
 # ``config/games/<game>.toml`` entry.  They intentionally state only the corner
-# identity and broad subject already exposed in the production rotation;
-# generated content, live scores, control authority and current screen details
-# remain unknown to this prompt builder.  ``external-video-view`` is included
-# only with its fixed delivery mechanism and a pointer to the dynamic memo, not
-# with the currently airing special-corner title.
+# identity and broad subject already exposed in rotation metadata or the public
+# view implementation; generated content, live scores, control authority and
+# current screen details remain unknown to this prompt builder.
+# ``external-video-view`` is included only with its fixed delivery mechanism
+# and a pointer to the dynamic memo, not with the currently airing
+# special-corner title.
 VIEW_PROFILE_BLURBS = {
     "weather-view": "天気予報コーナー。日本各地の天気予報を紹介する",
     "jiji-news-view": "時事ニュースコーナー。重要な話題をスライドで解説する",
@@ -132,6 +133,13 @@ VIEW_PROFILE_BLURBS = {
     "english-view": "英語学習コーナー。英語の語彙や表現を解説する",
     "geography-world-view": "世界地理コーナー。地域や地形の話題を解説する",
     "mega-infrastructure-view": "メガインフラコーナー。大規模インフラの仕組みを解説する",
+    "meriken-economics-view": "経済コーナー。米国経済の問いをデータとモデルで解説する",
+    "meriken-business-view": "ビジネスコーナー。米国の商売や収益モデルを解説する",
+    "math-view": "数学コーナー。数学の問いを小さな例とモデルで解説する",
+    "stock-paper-view": "株ペーパートレードコーナー。仮想資金で株式を売買する様子を観察する",
+    "fx-paper-view": "FXペーパートレードコーナー。仮想資金で為替を売買する様子を観察する",
+    "othello-view": "参加型オセロコーナー。視聴者とAIのオセロ対局を表示する",
+    "puyo-view": "連鎖パズル対戦コーナー。4つ揃えて消えるパズルの対局結果を表示する",
     # The special corner is not a fixed broadcast-native view, but the shell
     # needs the same fail-closed non-Soviet profile while its dynamic title and
     # description come from ``special_corner_memo.md``.  Keep that indirection
