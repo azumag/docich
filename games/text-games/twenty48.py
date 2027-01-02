@@ -101,6 +101,20 @@ SNAKE_ORIENTATIONS = _snake_orientations()
 SNAKE_WEIGHT_BASE = 2.0
 SNAKE_WEIGHTS = tuple(SNAKE_WEIGHT_BASE ** rank for rank in range(16))
 SNAKE_WEIGHT_SCALE = 100.0 / SNAKE_WEIGHTS[15]
+# Expectimax already receives the visible score for a merge it can reach
+# inside the search horizon, but every opening leaf still occurs immediately
+# after one bounded reply move.  The future value of equal pairs that remain
+# adjacent at that leaf is otherwise invisible even though creating mergeable
+# pairs is the main way to keep the snake chain alive.  Counting adjacent
+# equal pairs is the standard 2048 merge-potential heuristic.  The coefficient
+# is deliberately smaller than the dominant snake-layout term: it breaks ties
+# toward boards that can merge soon without letting low-value pairs pull the
+# large tile out of its corner.  Fixed-seed development games 0-99 won 97/100
+# with 20, versus 93/100 without the term and 95/100 with 8.  Independent
+# holdout games 100-199 then won 93/100 versus 86/100, with mean raw score
+# 20016.32 versus 19804.20, so the coefficient was not selected and accepted
+# on the same games.
+MERGE_WEIGHT = 20.0
 
 SNAKE_ORIENTATION_WEIGHTS = tuple(
     tuple(
@@ -288,16 +302,22 @@ def _heuristic_tables():
 
     empty_rows = array("B", [0]) * 0x10000
     horizontal_smoothness = array("d", [0.0]) * 0x10000
+    horizontal_merges = array("B", [0]) * 0x10000
     for row in range(0x10000):
         cells = [(row >> (4 * index)) & 0xF for index in range(4)]
         empty_rows[row] = cells.count(0)
         smoothness = 0.0
+        merges = 0
         for index in range(3):
             if cells[index] and cells[index + 1]:
                 smoothness -= abs(cells[index] - cells[index + 1])
+                if cells[index] == cells[index + 1]:
+                    merges += 1
         horizontal_smoothness[row] = smoothness
+        horizontal_merges[row] = merges
 
-    _HEURISTIC_TABLES = (orientation_rows, snake_rows, empty_rows, horizontal_smoothness)
+    _HEURISTIC_TABLES = (orientation_rows, snake_rows, empty_rows, horizontal_smoothness,
+                         horizontal_merges)
     return _HEURISTIC_TABLES
 
 
@@ -305,10 +325,13 @@ def _heuristic_bits(board: int) -> float:
     cached = _HEURISTIC_CACHE.get(board)
     if cached is not None:
         return cached
-    orientation_rows, snake_rows, empty_rows, horizontal_smoothness = _heuristic_tables()
+    orientation_rows, snake_rows, empty_rows, horizontal_smoothness, horizontal_merges = (
+        _heuristic_tables()
+    )
     rows = tuple((board >> (16 * row)) & 0xFFFF for row in range(4))
     empty = sum(empty_rows[row] for row in rows)
     smoothness = sum(horizontal_smoothness[row] for row in rows)
+    merges = sum(horizontal_merges[row] for row in rows)
     # Horizontal neighbour pairs are included in the row tables.  Only the
     # twelve vertical adjacent pairs remain; exponents are already the exact
     # log2 values used by the heuristic.
@@ -320,6 +343,8 @@ def _heuristic_bits(board: int) -> float:
             lower_value = (lower >> (4 * col)) & 0xF
             if upper_value and lower_value:
                 smoothness -= abs(upper_value - lower_value)
+                if upper_value == lower_value:
+                    merges += 1
     snake = 0.0
     for table_indices in orientation_rows:
         value = sum(snake_rows[table_indices[row]][rows[row]] for row in range(4))
@@ -330,7 +355,7 @@ def _heuristic_bits(board: int) -> float:
     # overwhelmed the merge-order structure and left boards like 256/128/32
     # stacked beneath a cornered 1024.  Log-scaled snake weights instead price
     # each tile by its merge generation and by where it sits in the chain.
-    value = empty * 3.0 + smoothness * 0.5 + snake * SNAKE_WEIGHT_SCALE
+    value = empty * 3.0 + smoothness * 0.5 + snake * SNAKE_WEIGHT_SCALE + merges * MERGE_WEIGHT
     if len(_HEURISTIC_CACHE) >= MAX_HEURISTIC_ENTRIES:
         # Correctness never depends on cached entries.  Dropping the whole
         # table is simpler and safer than an eviction policy whose ordering
