@@ -34,8 +34,37 @@ class VmOperationsPresyncWorkflowTests(unittest.TestCase):
         # Issue #225: reconcile rides the dedicated narrow gateway operation,
         # never the arbitrary exec channel.
         self.assertIn('"reconcile docich production $SHA"', workflow)
-        self.assertIn("Retry production deploy after exact reconcile", workflow)
+        self.assertIn("Retry production deploy after reconcile gate", workflow)
         self.assertIn("Fail unresolved deployment", workflow)
+
+    def test_safe_state_operation_rejected_retries_once_without_reconcile(self):
+        workflow = Path(".github/workflows/vm-operations.yml").read_text(encoding="utf-8")
+        self.assertIn('if [[ "$last_reject" == operation_rejected ]]', workflow)
+        self.assertIn('echo "retry_without_reconcile=1" >> "$GITHUB_OUTPUT"', workflow)
+        self.assertIn(
+            "steps.reconcile_presynced.outputs.retry_without_reconcile != '1'",
+            workflow,
+        )
+        self.assertIn(
+            "steps.reconcile_presynced.outputs.retry_without_reconcile == '1' || "
+            "steps.normalize_other.outcome == 'success'",
+            workflow,
+        )
+        # The retry gate must reuse the already enforced transaction-state
+        # preconditions rather than retrying an in-flight or repair-blocked deploy.
+        self.assertIn('[[ "$vm_status" == drift || "$vm_status" == configured ]]', workflow)
+        self.assertIn('[[ "$pending_count" == 0 ]]', workflow)
+        self.assertIn('if [[ "$projection_deferred" == deferred ]]; then', workflow)
+
+    def test_retry_uploads_full_bundle_to_skip_thin_prerequisite_seeding(self):
+        workflow = Path(".github/workflows/vm-operations.yml").read_text(encoding="utf-8")
+        retry = workflow.index("      - name: Retry production deploy after reconcile gate")
+        unresolved = workflow.index("      - name: Fail unresolved deployment", retry)
+        block = workflow[retry:unresolved]
+        self.assertIn('git -C candidate bundle create "$RUNNER_TEMP/vm-payload-retry" HEAD', block)
+        self.assertIn('git bundle list-heads "$RUNNER_TEMP/vm-payload-retry"', block)
+        self.assertIn('"upload docich production $SHA" < "$RUNNER_TEMP/vm-payload-retry"', block)
+        self.assertLess(block.index('vm-payload-retry'), block.index('"deploy docich production $SHA"'))
 
     def test_reconcile_run_script_is_bash_syntax_valid(self):
         # A latent unmatched shell group only executes when the initial deploy
