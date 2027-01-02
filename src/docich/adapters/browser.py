@@ -739,14 +739,16 @@ class BrowserCoordinatorAdapter:
     def _install_game_key_scroll_guard(
         self, expected_url: str, timeout: float, cancel=None
     ) -> bool:
-        """Install the fixed key-scroll guard through loopback DevTools.
+        """Install the fixed presentation hooks through loopback DevTools.
 
-        Gameplay input deliberately remains on the X11 path.  This one-time
-        page hook only prevents the browser's default Space/arrow scrolling;
-        it does not send game input or stop propagation to the game.  The hook
-        is a capture-quality mitigation, so helper failure is logged with a
-        fixed message and does not make an otherwise healthy browser corner
-        fail closed.
+        Gameplay input deliberately remains on the X11 path.  The page hook
+        prevents the browser's default Space/arrow scrolling and can fit the
+        game canvas; when a backing override is configured, the helper may
+        perform one bounded startup reload so HSP initializes with that backing
+        size.  It does not send game input or stop propagation to the game.
+        The hook is a capture-quality mitigation, so helper failure is logged
+        with a fixed message and does not make an otherwise healthy browser
+        corner fail closed.
         """
         raw = browser_raw(self.game)
         fit_game_canvas = raw.get("fit_game_canvas", False) is True
