@@ -4,6 +4,8 @@ The 57 minutes between the last castle and the first boss battle (a0007
 2027-01-01) held about seven minutes of moving map; the rest was launches and
 three or four re-aims per general.
 """
+from types import SimpleNamespace
+
 import pytest
 
 from docich.hanjuku_speedrun import hanjuku_chart as chart
@@ -14,7 +16,7 @@ from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
 
 BOSS = chart.boss_castle(9)
 FRONT = chart.corridor(9)[-1]
-S1, S2, S3 = chart.CH9_BOSS_STATIONS
+S1 = chart.CH9_BOSS_STATIONS[0]
 
 
 @pytest.fixture(autouse=True)
@@ -49,93 +51,189 @@ def decisions(mem):
     return [r['decision'] for r in mem['_records']]
 
 
-def test_sorties_march_straight_to_separate_stations():
-    mem = memory()
-    assert [launch(mem, g, s) for g, s in (('トレビス', 'M1'), ('ヘラ', 'M2'), ('キッシュ', 'M3'))] \
-        == [S1, S2, S3]
-    # The aim of an order does not move once it is read.
-    assert boss_probe_cell(mem, BOSS, 'M1') == S1
-    assert entry(mem, 'ヘラ')['orbit_cell'] == list(S2)
-
-
-def test_the_march_clears_the_cliff_and_meets_the_round():
-    # Cliff top in the Y view: y 348 between x 608 and 648; boss column x 674 + 24.
-    for x, y in chart.CH9_BOSS_STATIONS:
-        at_cliff = 340 + (y - 340) * (608 - 540) / (x - 540)
-        assert at_cliff < 348 - 24
-        assert abs(x - (674 + chart.CH9_AMBUSH_X_OFFSET)) <= 8 and 213 <= y <= 365
-
-
-def test_only_the_first_march_is_looked_at_before_a_round_has_passed():
-    mem = memory()
-    launch(mem, 'トレビス', 'M1')
-    launch(mem, 'ヘラ', 'M2')
-    mem['tick'] += 600          # menus: many observations, no moving map
-    assert bp._candidate(mem) is None and not bp.waits_at_corner(mem)
-    for _ in range(bp.STATION_MARCH):
+def walk(mem, observations):
+    for _ in range(observations):
         rta_chart.tick(mem)
-    assert bp._candidate(mem)[0] == 'トレビス'
 
 
 def hold(mem, general, unit):
-    mem['boss_pursuit'] = {'general': general, 'step': 'M1', 'phase': 'field_open'}
     probe = {'general': general, 'step': 'M1', 'phase': 'field_open'}
     aim = bp._same_place(mem, probe, unit)
     assert aim is not None
     bp._hold_station(mem, probe, unit, aim)
 
 
+def test_a_sortie_leaves_for_the_waypoint():
+    # The straight march ended at the cliff corner (564, 376) for seven units of
+    # a0008 (2027-01-02 20:26-20:31); the waypoint was reached every time.
+    mem = memory()
+    assert launch(mem, 'トレビス', 'M1') == chart.CH9_BOSS_WAYPOINT
+    assert 'orbit_cell' not in entry(mem, 'トレビス')
+
+
+def test_the_re_aim_follows_as_soon_as_the_waypoint_is_reached():
+    mem = memory()
+    launch(mem, 'トレビス', 'M1')
+    assert bp._candidate(mem) is None and not bp.waits_at_corner(mem)
+    walk(mem, bp.WAYPOINT_LEG - 1)
+    mem['tick'] += 600          # menus: many observations, no moving map
+    assert bp._candidate(mem) is None
+    mem['tick'] -= 600
+    walk(mem, 1)
+    assert bp._candidate(mem)[0] == 'トレビス'      # no longer 150 observations
+
+
+@pytest.mark.parametrize('unit', [(564, 208), (572, 208), (572, 220), (564, 248)])
+def test_one_leg_leads_from_the_waypoint_to_every_station(unit):
+    for station in chart.CH9_BOSS_STATIONS:
+        assert chart.ch9_route_leg({}, unit, station) == (None, False)
+
+
+def test_the_blocked_corner_goes_back_to_the_waypoint_first():
+    assert chart.ch9_route_leg({}, (564, 376), S1) == (chart.CH9_BOSS_WAYPOINT, False)
+
+
+def test_stations_lie_on_the_column_of_the_round():
+    assert len(set(chart.CH9_BOSS_STATIONS)) == 4
+    for x, y in chart.CH9_BOSS_STATIONS:
+        assert abs(x - (674 + chart.CH9_AMBUSH_X_OFFSET)) <= 8 and 213 <= y <= 365
+
+
+def test_each_general_gets_his_own_station():
+    mem = memory()
+    got = []
+    for index in range(4):
+        general = f'G{index}'
+        launch(mem, general, f'M{index}')
+        got.append(bp._ambush(mem, general, (564, 208)))
+        entry(mem, general)['orbit_cell'] = list(got[-1])
+    assert got == list(chart.CH9_BOSS_STATIONS)
+
+
 def test_a_reached_station_is_left_alone_for_a_round():
     mem = memory()
     launch(mem, 'トレビス', 'M1')
+    walk(mem, bp.WAYPOINT_LEG)
     hold(mem, 'トレビス', (692, 256))
-    assert mem['boss_station_direct'] == 'open' and 'boss_station_reached' in decisions(mem)
+    hold(mem, 'トレビス', (692, 256))
+    assert decisions(mem).count('boss_station_reached') == 1
     mem['tick'] += 5000
     assert bp._candidate(mem) is None
-    for _ in range(bp.STATION_PASS):
-        rta_chart.tick(mem)
+    walk(mem, bp.STATION_PASS)
     assert bp._candidate(mem)[0] == 'トレビス'
 
 
-def test_a_blocked_march_brings_the_old_route_back_for_everybody():
+@pytest.mark.parametrize('shared', [False, True])
+def test_a_failed_station_is_not_chosen_again(shared):
     mem = memory()
     launch(mem, 'トレビス', 'M1')
-    launch(mem, 'ヘラ', 'M2')
-    bp._note_station(mem, 'トレビス', entry(mem, 'トレビス'), (604, 332), False)
-    assert mem['boss_station_direct'] == 'blocked'
-    assert launch(mem, 'キッシュ', 'M3') == chart.CH9_BOSS_WAYPOINT
-    assert boss_probe_cell(mem, BOSS, 'M1') == chart.CH9_BOSS_WAYPOINT      # a retry as well
-    mem['tick'] += 600
-    assert bp._candidate(mem)[0] == 'ヘラ'        # not left standing for a round
+    if shared:
+        mem[chart.CH9_SHARED_FAILED_ORBIT_AIMS] = {'chapter': 9, 'cells': [list(S1)]}
+    else:
+        entry(mem, 'トレビス')['failed_aims'] = [list(S1)]
+    assert bp._ambush(mem, 'トレビス', (564, 208)) == chart.CH9_BOSS_STATIONS[1]
 
 
-def test_a_blocked_unit_sent_home_also_closes_the_direct_way(monkeypatch):
-    # The pursuit that ends in a recall drops the general from the wave.
-    from types import SimpleNamespace
+def test_a_failed_station_does_not_condemn_its_neighbour():
     mem = memory()
     launch(mem, 'トレビス', 'M1')
-    mem['boss_pursuit'] = {'general': 'トレビス', 'step': 'M1', 'phase': 'dest', 'reads': 1,
-                           'seeks': 0, 'x_retries': 0, 'unit_world': [604, 332],
-                           'recall_castle': FRONT, 'detour_exhausted': True}
-    mem['y_jumped'] = {bp.PURSUIT_STEP: FRONT}
-    picker = SimpleNamespace(kind='map_target', marker=(132, 113), cursor=None, text='',
-                             hand=None, selected=None)
-    assert bp.step(picker, mem, object())
-    assert mem['boss_station_direct'] == 'blocked' and 'トレビス' not in mem[bp.LIST_KEY]
+    marched = entry(mem, 'トレビス')
+    marched.update(ambush_cell=list(S1), orbit_cell=list(chart.CH9_BOSS_STATIONS[1]),
+                   move_from=[564, 208])
+    bp._note_redirect_move(mem, marched, {'general': 'トレビス', 'step': 'M1'},
+                           {'unit_world': [564, 208]})
+    assert marched['failed_aims'] == [list(S1)]
+    assert marched['orbit_cell'] == list(chart.CH9_BOSS_STATIONS[1])
+    assert bp._ambush(mem, 'トレビス', (564, 208)) == chart.CH9_BOSS_STATIONS[1]
 
 
-def test_a_unit_past_the_cliff_proves_the_way_open():
+def test_every_failed_station_leaves_no_station():
     mem = memory()
     launch(mem, 'トレビス', 'M1')
-    bp._note_station(mem, 'トレビス', entry(mem, 'トレビス'), (652, 284), False)
-    assert mem['boss_station_direct'] == 'open'
+    marched = entry(mem, 'トレビス')
+    marched['failed_aims'] = [list(station) for station in chart.CH9_BOSS_STATIONS]
+    assert bp._free_station(mem, mem[bp.LIST_KEY], marched) is None
 
 
-def test_a_general_from_the_waypoint_goes_on_to_a_station():
-    mem = memory(boss_station_direct='blocked')
-    launch(mem, 'キッシュ', 'M3')
-    assert bp._ambush(mem, 'キッシュ', (564, 208)) == S1
-    assert chart.ch9_route_leg(entry(mem, 'キッシュ'), (564, 208), S1) == (None, False)
+def confirm_station_redirect(mem, monkeypatch, general, station, unit=(564, 208)):
+    """Confirm the Y jump whose aim is one station leg."""
+    monkeypatch.setattr(bp.chart, 'moving_boss_cell', lambda ch: (898, 421))
+    monkeypatch.setattr(map_flow, '_target_roof_under_marker', lambda *a, **k: True)
+    mem['pursuit_aim'] = list(station)
+    mem['y_jumped_res'] = {bp.PURSUIT_STEP: [0.0, 0.0]}
+    bp._flow(mem)['boss_pursuit'] = {
+        'general': general, 'step': 'M1', 'phase': 'dest', 'reads': 1, 'seeks': 0,
+        'x_retries': 0, 'unit_world': list(unit), 'pre_detour_aim': list(station),
+        'aim_source': 'orbit'}
+    picker = SimpleNamespace(kind='map_target', marker=(132, 113), cursor=None,
+                             text='', hand=None, selected=None)
+    assert bp.step(picker, mem, object()) == [bp.pad('a')]
+
+
+def test_a_station_march_is_checked_after_one_leg(monkeypatch):
+    mem = memory()
+    launch(mem, 'トレビス', 'M1')
+    confirm_station_redirect(mem, monkeypatch, 'トレビス', S1)
+    marched = entry(mem, 'トレビス')
+    assert marched['orbit_cell'] == list(S1)
+    assert marched['field_need'] == bp.STATION_LEG
+    assert marched['field_need'] < bp.STATION_PASS
+    marched['pursuit_tick'] = mem['tick']          # the redirect has just happened
+    walk(mem, bp.STATION_LEG)
+    assert bp._candidate(mem)[0] == 'トレビス'      # the wall-clock cooldown does not hide it
+
+
+def test_a_hotloaded_station_wait_is_only_one_leg():
+    mem = memory()
+    launch(mem, 'トレビス', 'M1')
+    marched = entry(mem, 'トレビス')
+    marched.update(orbit_cell=list(S1), ambush_cell=list(S1), field_need=bp.STATION_PASS)
+    bp.track(mem)
+    assert marched['field_need'] == bp.STATION_LEG
+
+    del marched['field_need']                    # entries before the field clock existed
+    bp.track(mem)
+    assert marched['field_need'] == bp.STATION_LEG
+
+
+def test_a_hotloaded_waypoint_leg_is_short_and_a_confirmed_wait_stays_long():
+    mem = memory()
+    launch(mem, 'トレビス', 'M1')
+    marched = entry(mem, 'トレビス')
+    marched.update(orbit_cell=list(S1), ambush_cell=list(chart.CH9_BOSS_WAYPOINT),
+                   field_need=bp.STATION_PASS)
+    bp.track(mem)
+    assert marched['field_need'] == bp.WAYPOINT_LEG
+
+    marched.update(ambush_cell=list(S1), station_looks=1, field_need=bp.STATION_PASS)
+    bp.track(mem)
+    assert marched['field_need'] == bp.STATION_PASS
+
+
+def roster_probe(mem, names, selected, monkeypatch):
+    mem.update(boss_wave_generals={'トレビス': {'step': 'M1', 'launched': 1}})
+    bp._flow(mem)['boss_pursuit'] = {'general': 'トレビス', 'step': 'M1', 'phase': 'pick', 'reads': 1,
+                                     'seeks': 0, 'x_retries': 0, 'roster_top': True}
+    monkeypatch.setattr(bp.house, 'roster', lambda _screen: names)
+    screen = SimpleNamespace(kind='text', text='', hand=None, selected=selected, marker=None, cursor=None)
+    return bp.step(screen, mem, None)
+
+
+def downs(actions):
+    return [a for a in actions if a.get('buttons') == ['down']]
+
+
+def test_the_country_roster_is_scrolled_in_runs(monkeypatch):
+    from docich.hanjuku_speedrun.hanjuku.os_layer import roster
+    names = ['どうし'] + [f'G{i}' for i in range(roster.VISIBLE_NAME_ROWS - 1)]
+    actions = roster_probe(memory(), names, 'どうし', monkeypatch)
+    assert len(downs(actions)) == bp.ROSTER_SEEK_RUN < roster.VISIBLE_NAME_ROWS
+    assert all(a['type'] == 'wait' for a in actions[1::2])      # released between two presses
+
+
+def test_the_old_chart_scrolls_one_row_at_a_time(monkeypatch):
+    monkeypatch.setenv('DOCICH_HANJUKU_RTA_CHART', '0')
+    assert len(roster_probe(memory(), ['どうし', 'G1'], 'どうし', monkeypatch)) == 1
 
 
 def test_a_station_without_a_battle_is_given_up_in_the_end():
@@ -164,6 +262,6 @@ def test_the_boss_is_looked_for_as_soon_as_the_road_is_ours():
 
 def test_the_old_chart_keeps_the_waypoint(monkeypatch):
     monkeypatch.setenv('DOCICH_HANJUKU_RTA_CHART', '0')
-    mem = memory(boss_station_aims={'M1': list(S1)})         # left by the speedrun chart
+    mem = memory()
     assert launch(mem, 'トレビス', 'M1') == chart.CH9_BOSS_WAYPOINT
-    assert 'orbit_cell' not in entry(mem, 'トレビス')
+    assert set(entry(mem, 'トレビス')) == {'step', 'launched'}

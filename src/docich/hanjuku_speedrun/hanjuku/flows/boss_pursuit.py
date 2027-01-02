@@ -72,8 +72,8 @@ PURSUIT_LEAD_MAX = 240        # px, total offset cap
 # unit_world reading (owner 2026-11-21 wants the placement verified). 15
 # minutes samples the placement often while staying on the orbit.
 # Owner 2026-11-21: 波状攻撃でも削れるので、将軍待ちやバルムンク待ちは絶対に
-# しない. No waiting on the orbit: re-aim every PURSUIT_COOLDOWN so the waves
-# keep hitting the boss instead of parking.
+# しない. New waves keep launching; a measured station placement is left for
+# the boss round instead of re-aiming it on the wall-clock cooldown.
 AMBUSH_WAIT_TICKS = 0
 # Live g1288 2026-11-20 17:1x-17:2x: the roster route failed repeatedly
 # (roster_unreadable / an event dialogue where the roster should be) while the
@@ -286,13 +286,17 @@ def _evict_unreachable_waves(mem, wave):
 # Menus stop the field. In the 57 minutes between the last castle and the first
 # boss battle the map ran for about seven (a0007 2027-01-01): the rest was
 # launches and re-aims, three or four per general, and a round of the boss
-# takes about 410 s of field time. So a sortie marches straight to a cell on
-# the round, and a unit already there is left alone until a round has passed.
+# takes about 410 s of field time. So a sortie gets one re-aim, from the
+# waypoint to a cell on the round, and is left alone there until a round has
+# passed. The cliff corner at [564, 376] stops a march straight from イデ！
+# (a0008 2027-01-02, seven units).
 STATION_PX = 16           # a landing this near its station stands on it
-STATION_MARCH = 130       # field observations until the first direct march is checked
 STATION_PASS = 300        # field observations until a placed unit is looked at again
-STATION_LEG = 40          # field observations for one leg of the old route
+WAYPOINT_LEG = 8          # field observations to the waypoint (measured: 6)
+STATION_LEG = 14          # field observations to a station (measured: 11 to x 668)
 STATION_LOOKS = 2         # rounds without a battle before a station is given up
+ROSTER_SEEK_RUN = 5       # presses per look in the country roster (eight rows are visible)
+ROSTER_SEEK_RELEASE_MS = 50
 
 
 def _stations_on(mem):
@@ -304,59 +308,29 @@ def _is_station(cell):
     return _pair(cell) and tuple(cell) in chart.CH9_BOSS_STATIONS
 
 
-def _free_station(wave, entry=None):
-    """The station fewest others hold, or None when this general gave them up."""
+def _free_station(mem, wave, entry=None):
+    """The usable station fewest others hold, or None when this general gave them up."""
     if entry and entry.get('stations_off'):
         return None
     held = [tuple(e['orbit_cell']) for e in wave.values()
             if isinstance(e, dict) and e is not entry and _pair(e.get('orbit_cell'))]
-    return min(chart.CH9_BOSS_STATIONS, key=held.count)
+    open_stations = [c for c in chart.CH9_BOSS_STATIONS
+                     if not _target_aim_failed(mem, entry, c)]
+    return min(open_stations, key=held.count) if open_stations else None
 
 
-def _offer_station(mem, wave):
-    """Name the cell the next boss sortie marches to (read by navigation)."""
-    cell = (_free_station(wave) if _stations_on(mem)
-            and mem.get('boss_station_direct') != 'blocked' else None)
-    if cell is None:
-        mem.pop('boss_station_next', None)
-        mem.pop('boss_station_aims', None)      # a retried order takes the waypoint too
-    else:
-        mem['boss_station_next'] = list(cell)
+def _seek_down(mem):
+    """Scroll the country roster for a general below the window.
 
-
-def _stationed_launch(mem, wave, step):
-    """The record of a sortie that left for a station. One march proves the way."""
-    cell = (mem.get('boss_station_aims') or {}).get(step)
-    if not _stations_on(mem) or not _is_station(cell):
-        return {}
-    checking = any(isinstance(e, dict) and e.get('station_march') and e.get('field_need') == STATION_MARCH
-                   for e in wave.values())
-    first = mem.get('boss_station_direct') is None and not checking
-    return {'orbit_cell': list(cell), 'ambush_cell': list(cell), 'station_march': True,
-            'field': 0, 'field_need': STATION_MARCH if first else STATION_PASS}
-
-
-def _note_station(mem, general, entry, unit, arrived):
-    """One reading of a general sent to a station: did the march get there?
-
-    A unit still walking, but already east of the cliff line, came the open way.
+    One press per look took 20 s for the 24th row. The window shows eight rows,
+    so a run of five leaves three in common and no name is passed unread.
     """
-    if not (isinstance(entry, dict) and _pair(unit)):
-        return
-    arrived = arrived or unit[0] >= CH9_CLIFF_EAST_X
-    if not entry.pop('station_march', None) or mem.get('boss_station_direct') is not None:
-        return
-    mem['boss_station_direct'] = 'open' if arrived else 'blocked'
-    _record(mem, 'boss_station_reached' if arrived else 'boss_station_blocked', general=general,
-            observed_metric={'unit_world': list(unit), 'station': list(entry.get('orbit_cell') or ()),
-                             'field': entry.get('field')},
-            reason='イデ！からボスの通り道へ直行した隊が着いたため、続く隊も同じ道で出す' if arrived
-            else 'イデ！からの直行で通り道に着いていないため、北の中継点を回る従来の道へ戻す')
-    if not arrived:
-        mem.pop('boss_station_aims', None)
-        for other in (mem.get(LIST_KEY) or {}).values():
-            if isinstance(other, dict) and other.pop('station_march', None):
-                other['field_need'] = 0
+    if not _stations_on(mem):
+        return [pad('down')]
+    actions = [pad('down')]
+    for _ in range(ROSTER_SEEK_RUN - 1):
+        actions += [{'type': 'wait', 'ms': ROSTER_SEEK_RELEASE_MS}, pad('down')]
+    return actions
 
 
 def _rest(mem, entry, need):
@@ -398,9 +372,24 @@ def track(mem):
         if target == chart.boss_castle(ch) \
                 and isinstance(general, str) and general:
             if general not in wave:
-                wave[general] = {'step': step, 'launched': s.get('tick'),
-                                 **_stationed_launch(mem, wave, step)}
-    _offer_station(mem, wave)
+                wave[general] = {'step': step, 'launched': s.get('tick')}
+                _rest(mem, wave[general], WAYPOINT_LEG)     # walking to the waypoint
+    if _stations_on(mem):
+        for entry in wave.values():
+            # Entries carried across a hotload may predate the station clock,
+            # and an inherited long wait is only one leg until _hold_station
+            # confirms the landing. Give the entry its leg clock in place so
+            # it is checked instead of parked for another round.
+            if not isinstance(entry, dict) or entry.get('station_looks'):
+                continue
+            orbit = entry.get('orbit_cell')
+            if not _is_station(orbit):
+                continue
+            need = (WAYPOINT_LEG if entry.get('ambush_cell') == list(chart.CH9_BOSS_WAYPOINT)
+                    else STATION_LEG if _is_station(entry.get('ambush_cell')) else None)
+            if need is not None and (type(entry.get('field_need')) is not int
+                                     or entry['field_need'] > need):
+                entry['field_need'] = need
     _evict_unreachable_waves(mem, wave)
     _retire_evicted_orders(mem)
     home = {g for residents in garrison.values()
@@ -599,6 +588,28 @@ def _aim_failed(mem, entry, cell) -> bool:
     return chart.ch9_aim_failed(entry, cell) or _shared_aim_failed(mem, cell)
 
 
+def _station_failed(mem, entry, cell) -> bool:
+    """Whether one fixed station itself was rejected.
+
+    The stations stand exactly 16 px apart, while a general's ordinary failed
+    aim memory covers a 16 px neighbourhood. Use the shared blacklist's 8 px
+    resolution here, or one failed station would condemn its two neighbours
+    before they were ever tried. The failed aim is the exact cell issued by
+    the order, so this does not lose evidence.
+    """
+    failed = entry.get('failed_aims') if isinstance(entry, dict) else None
+    return (any(_pair(old) and _manhattan(old, cell) <= chart.CH9_SHARED_FAILED_ORBIT_PX
+                for old in failed or ())
+            or _shared_aim_failed(mem, cell))
+
+
+def _target_aim_failed(mem, entry, cell) -> bool:
+    """Rejected-aim evidence at the resolution appropriate for the target."""
+    if _is_station(cell):
+        return _station_failed(mem, entry, cell)
+    return _aim_failed(mem, entry, cell)
+
+
 def _note_redirect_move(mem, entry, probe, metric):
     """Remember the unit's measured cell and drop an aim the いどう never moved.
 
@@ -662,7 +673,10 @@ def _note_redirect_move(mem, entry, probe, metric):
         entry['ambush_offset'] = int(entry.get('ambush_offset') or 0) + 1
         entry['no_move_streak'] = int(entry.get('no_move_streak') or 0) + 1
         entry.pop('ambush_cell', None)
-        if _pair(entry.get('orbit_cell')) and _manhattan(failed_aim, entry['orbit_cell']) <= 16:
+        orbit = entry.get('orbit_cell')
+        orbit_radius = (chart.CH9_SHARED_FAILED_ORBIT_PX
+                        if _is_station(failed_aim) and _is_station(orbit) else 16)
+        if _pair(orbit) and _manhattan(failed_aim, orbit) <= orbit_radius:
             entry.pop('orbit_cell', None)
             entry.pop('orbit_since', None)
         metric['no_move'] = True
@@ -710,8 +724,8 @@ def _ambush(mem, general=None, unit=None):
         held = entry.get('orbit_cell')
         cell = (tuple(held) if _is_station(held)
                 else None if _pair(held) and not _is_station(held)
-                else _free_station(wave, entry))
-        if cell is not None and not _aim_failed(mem, entry, cell):
+                else _free_station(mem, wave, entry))
+        if cell is not None and not _target_aim_failed(mem, entry, cell):
             return cell
     distinct = _measured_orbit_cells(mem)
     if not distinct:
@@ -891,7 +905,10 @@ def _hold_station(mem, probe, unit, aim):
     _rest(mem, entry, STATION_PASS)
     spent = False
     if _is_station(aim):
-        _note_station(mem, probe['general'], entry, unit, True)
+        if not entry.get('station_looks'):
+            _record(mem, 'boss_station_reached', general=probe['general'],
+                    observed_metric={'unit_world': list(unit), 'station': list(aim)},
+                    reason='ボスの通り道の待ち伏せ地点に着いていることを確認した')
         entry['station_looks'] = int(entry.get('station_looks') or 0) + 1
         spent = entry['station_looks'] > STATION_LOOKS
     if spent:
@@ -899,7 +916,7 @@ def _hold_station(mem, probe, unit, aim):
         # the next look moves him to another part of the track, as before.
         entry.update(stations_off=True, field_need=0)
         entry.pop('orbit_cell', None)
-    elif _pair(aim) and not _aim_failed(mem, entry, aim):
+    elif _pair(aim) and not _target_aim_failed(mem, entry, aim):
         entry['orbit_cell'] = list(aim)
         entry.setdefault('orbit_since', int(mem.get('tick') or 0))
     if not probe.get('side_observed'):
@@ -984,7 +1001,8 @@ def _candidate(mem):
     best = None
     for general, e in wave.items():
         launched = e.get('launched')
-        if type(launched) is int and now - launched < march_min:
+        if (type(launched) is int and now - launched < march_min
+                and not (_stations_on(mem) and e.get('field_need'))):       # the field clock decides
             continue
         if _fell_after(mem, general, launched) or kept_from_boss(mem, general):
             continue
@@ -1008,12 +1026,16 @@ def _candidate(mem):
         unreachable = (unit_world is not None
                        and not chart.ch9_boss_approachable(_latched_unit(e, unit_world)))
         streak = int(e.get('no_move_streak') or 0)
-        cooldown = (PURSUIT_STUCK_COOLDOWN
-                    if (streak >= PURSUIT_STUCK_STREAK and not unreachable)
-                    else PURSUIT_COOLDOWN)
         last = e.get('pursuit_tick')
-        if type(last) is int and now - last < cooldown:
-            continue
+        if not (_stations_on(mem) and e.get('field_need')):
+            # In the station chart the moving-map clock above is the wait:
+            # applying the wall-clock cooldown as well would hide a failed
+            # one-cell march for another four minutes of menus.
+            cooldown = (PURSUIT_STUCK_COOLDOWN
+                        if (streak >= PURSUIT_STUCK_STREAK and not unreachable)
+                        else PURSUIT_COOLDOWN)
+            if type(last) is int and now - last < cooldown:
+                continue
         wait = e.get('ambush_until')
         if type(wait) is int and now < wait:
             continue
@@ -1306,7 +1328,7 @@ def step(screen, mem, frame):
             if probe['seeks'] > PURSUIT_LIST_LIMIT:
                 _close(mem, probe, 'general_not_found')
                 return [pad('b')]
-            return [pad('down')]
+            return _seek_down(mem)
         move = menu_move(screen, probe['general'])
         if move == 'here':
             # SELECT on the roster jumps the field view to this general —
@@ -1503,9 +1525,6 @@ def step(screen, mem, frame):
         pseudo = {'step': PURSUIT_STEP, 'target': goal, 'source': None}
         if recall_castle:
             if (mem.get('y_jumped') or {}).get(PURSUIT_STEP) == recall_castle:
-                sent = (mem.get(LIST_KEY) or {}).get(probe['general'])
-                _note_station(mem, probe['general'], sent,
-                              probe.get('unit_world') or (sent or {}).get('unit_world'), False)
                 (mem.get(LIST_KEY) or {}).pop(probe['general'], None)
                 mem.setdefault('boss_wave_evicted', {})[probe['general']] = probe.get('step')
                 _flow(mem)['boss_pursuit_fail_streak'] = 0
@@ -1539,14 +1558,13 @@ def step(screen, mem, frame):
             metric = _redirect_metric(mem, probe, marker)
             if placed:
                 metric['aim'] = list(placed)
-            _note_station(mem, probe['general'], entry, metric.get('unit_world'), False)
             _note_redirect_move(mem, entry, probe, metric)
             if placed:
                 if entry is None:
                     entry = (mem.get(LIST_KEY) or {}).get(probe['general'])
                 if entry is not None:
                     entry['ambush_until'] = int(mem.get('tick') or 0) + AMBUSH_WAIT_TICKS
-                    if not metric.get('no_move') or not _aim_failed(mem, entry, placed):
+                    if not metric.get('no_move') or not _target_aim_failed(mem, entry, placed):
                         entry['ambush_cell'] = list(placed)
                         residual = (mem.get('y_jumped_res') or {}).get(PURSUIT_STEP)
                         if isinstance(residual, list) and len(residual) == 2:
@@ -1561,12 +1579,14 @@ def step(screen, mem, frame):
                     # it instead of moving the general along the ring.
                     orbit = probe.get('pre_detour_aim')
                     if (probe.get('aim_source') == 'orbit' and _pair(orbit)
-                            and not _aim_failed(mem, entry, orbit)
+                            and not _target_aim_failed(mem, entry, orbit)
                             and entry.get('orbit_cell') != list(orbit)):
                         entry['orbit_cell'] = list(orbit)
                         entry['orbit_since'] = int(mem.get('tick') or 0)
-                    _rest(mem, entry, STATION_PASS if entry.get('orbit_cell') == list(placed)
-                          else STATION_LEG)
+                    # A redirect only starts the march. The long wait begins
+                    # when _hold_station has measured the unit on the station;
+                    # otherwise a blocked leg would sit unchecked for a round.
+                    _rest(mem, entry, STATION_LEG)
             _record(mem, 'boss_pursuit_redirected', chart_step=probe.get('step'),
                     general=probe['general'],
                     observed_metric=metric,
