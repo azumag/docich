@@ -4342,13 +4342,12 @@ ${soviet_reference_context}"
 			printf 'screenshot_source: %s\n' "${comment_issue_screenshot_source:--}"
 			printf '\n[operations]\n'
 			printf '%s\n' "$comment_ops_context_raw"
-			local comment_issue_profile_game="" comment_issue_game_state=""
-			comment_issue_profile_game=$(_comment_profile_field "$_game_profile_json" game 2>/dev/null || true)
-			case "$comment_issue_profile_game" in
-			hanjuku-hero | hanjuku-speedrun)
-				comment_issue_game_state=$(_comment_profile_field "$_game_profile_json" game_state 2>/dev/null || true)
-				;;
-			esac
+			local comment_issue_game_state=""
+			# game_state は profile launcher 側で 1500 字・制御文字除去済みで、
+			# 既にコメント返しプロンプトへ載る公開向け状態だけを持つ。半熟系へ
+			# 限定すると、障害Issueの証拠だけが他コーナーでは画面状態なしになり、
+			# 同じ報告の再現性がゲームごとに変わる。全profileで同じ bounded 値を残す。
+			comment_issue_game_state=$(_comment_profile_field "$_game_profile_json" game_state 2>/dev/null || true)
 			if [ -n "$comment_issue_game_state" ]; then
 				printf '\n[game_state]\n'
 				printf '%s\n' "$comment_issue_game_state"
