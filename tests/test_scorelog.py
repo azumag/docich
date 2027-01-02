@@ -1,3 +1,4 @@
+import datetime as dt
 import sys
 import unittest
 from pathlib import Path
@@ -31,6 +32,12 @@ class TimestampTest(unittest.TestCase):
             scorelog.parse_timestamp("2026-09-10T10:00:00Z"),
             1789034400.0,
         )
+
+    def test_now_iso_preserves_subsecond_precision(self):
+        moment = dt.datetime(2026, 9, 10, 10, 0, 0, 123456, tzinfo=dt.timezone.utc)
+        stamp = scorelog._now_iso(moment)
+        self.assertEqual(stamp, "2026-09-10T10:00:00.123456+00:00")
+        self.assertEqual(scorelog.parse_timestamp(stamp), moment.timestamp())
 
     def test_rejects_invalid_and_non_finite_timestamps(self):
         for bad in (None, True, "", "nan", "inf", "not-a-date", [], {}):

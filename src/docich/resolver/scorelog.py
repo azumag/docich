@@ -22,7 +22,6 @@ import datetime as dt
 import hashlib
 import json
 import math
-import time
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -46,8 +45,16 @@ def scores_path(state_dir, game: str) -> Path:
     return Path(state_dir) / SCORES_DIRNAME / f"{game}.jsonl"
 
 
-def _now_iso() -> str:
-    return time.strftime("%Y-%m-%dT%H:%M:%S%z")
+def _now_iso(now: dt.datetime | None = None) -> str:
+    """Local ISO timestamp precise enough for same-second corner ordering.
+
+    Corner state records ``started_at`` with fractional seconds.  The former
+    whole-second score timestamp could sort just before that start when a
+    match ended in the same second, making the match-limit check miss the
+    score it had just written and restart one extra game.
+    """
+    moment = now if now is not None else dt.datetime.now().astimezone()
+    return moment.astimezone().isoformat(timespec="microseconds")
 
 
 def parse_timestamp(value: object) -> float | None:
