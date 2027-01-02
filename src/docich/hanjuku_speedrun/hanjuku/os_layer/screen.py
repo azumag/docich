@@ -2176,7 +2176,10 @@ def parse(frame: Frame, *, phase: str | None = None) -> Screen:
         screen.hidden_battle_commands = all(
             any(line.y == y and line.spans() == [(176,label)] for line in grey)
             for y,label in _BATTLE_COMMANDS)
-        # A castle defense has no たいきゃく row, so its item box is the
+        # g713 and g2059 frames of this show the three-row box still sliding
+        # up (``grey_box_rising`` waits for it); whether a two-row one ever
+        # rests here is not known. As first read: a castle defense has no
+        # たいきゃく row, so its item box is the
         # two-row box one row lower than the three-row human command box
         # (g534 07:51 death frame: y192 たまごをつかう / y208 きりふだ, both
         # disabled grey, knight cursor on y192). The three-row rule above

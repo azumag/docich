@@ -2534,6 +2534,7 @@ def summon_turn_hold(screen, mem, kind, actions):
 
 
 RISING_BOX_LOOKS = 2
+RISING_BOX_GAP_TICKS = 3        # an unread look between two of these is still the same opening
 
 
 def grey_box_rising(screen, mem) -> bool:
@@ -2544,15 +2545,17 @@ def grey_box_rising(screen, mem) -> bool:
     15:48:39 and 15:48:43 (ミルフィーユ, 39 HP to バゲット 37) took two such
     frames for a menu with nothing in it and closed it, and the box was asked
     for twice more while the fight went on, 39 HP to 20. The same box at rest
-    offered おくのて, which won. A box that stays there is handled as before.
+    offered おくのて, which won. A box that stays there is handled as before,
+    also when another reading comes between its looks.
     """
     cur = mem.get('battle')
     if not isinstance(cur, dict):
         return False
-    seen, now = cur.pop('rising_box', None), int(mem.get('tick') or 0)
-    if not screen.disabled_item_box or screen.egg_rows or cur.get('egg_battle'):
+    if (not screen.disabled_item_box or screen.egg_rows
+            or cur.get('egg_battle') or mem.get('egg_battle')):
         return False
-    looks = seen[1] + 1 if isinstance(seen, list) and 0 <= now - seen[0] <= 1 else 1
+    seen, now = cur.get('rising_box'), int(mem.get('tick') or 0)
+    looks = seen[1] + 1 if isinstance(seen, list) and 0 <= now - seen[0] <= RISING_BOX_GAP_TICKS else 1
     cur['rising_box'] = [now, looks]
     return looks <= RISING_BOX_LOOKS
 
@@ -2773,7 +2776,7 @@ def _disabled_defense_pending(screen, mem, cur):
         probe['closed'] = True
         return [pad('b')] if screen.kind == 'battle_menu' else None
     if screen.kind == 'battle_menu':
-        return battle_menu_step(screen, mem)
+        return battle_menu_step(screen, mem)     # a probe starts only after ``grey_box_rising`` gave up
     # Complete combat/another foreground has its own handler. The original
     # two-down allowance is retained; no stale observation resets it.
     return None
@@ -3873,6 +3876,8 @@ def defender_egg_pending_step(screen, mem, phase=None):
     if guard.get('stage') not in ('opening', 'menu', 'selected') or guard.get('exhausted'):
         return None
     if screen.kind == 'battle_menu':
+        if grey_box_rising(screen, mem):
+            return [{'type': 'wait', 'ms': 50}]
         return battle_menu_step(screen, mem)
     if screen.kind == 'okunote_menu':
         return okunote_step(screen, mem)

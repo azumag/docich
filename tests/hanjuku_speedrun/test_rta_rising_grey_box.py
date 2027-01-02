@@ -52,8 +52,29 @@ def test_a_box_that_stays_is_handled_as_before():
     assert sent == [False] * battle_menus.RISING_BOX_LOOKS + [True]
 
 
+def test_an_unread_look_between_does_not_refill_the_wait():
+    screen, mem = parse(_frame('rising')), _fight()
+    waited = []
+    for _ in range(6):
+        waited.append(battle_menus.grey_box_rising(screen, mem))
+        mem['tick'] += 2
+    assert waited == [True] * battle_menus.RISING_BOX_LOOKS + [False] * (6 - battle_menus.RISING_BOX_LOOKS)
+    mem['tick'] += battle_menus.RISING_BOX_GAP_TICKS + 1
+    assert battle_menus.grey_box_rising(screen, mem)            # the next opening
+
+
+def test_the_box_opened_for_okunote_is_waited_for_too():
+    fight = _fight()
+    fight['battle']['okunote_egg_preempt'] = {'stage': 'opening'}
+    sent, state = _decide({'policy': fight}, 'rising')
+    assert sent == [] and not any(r['decision'] == 'battle_survival_unavailable' for r in state['_records'])
+    sent, _ = _decide(state, 'risen')
+    assert sent[0] == ['down']
+
+
 def test_a_summon_fight_keeps_its_own_box_rules():
     screen, mem = parse(_frame('rising')), _fight()
     mem['battle']['egg_battle'] = True
     assert not battle_menus.grey_box_rising(screen, mem)
+    assert not battle_menus.grey_box_rising(screen, {**_fight(), 'egg_battle': True})
     assert not battle_menus.grey_box_rising(screen, {'tick': 1})

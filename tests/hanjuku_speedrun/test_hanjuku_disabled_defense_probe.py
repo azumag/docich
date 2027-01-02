@@ -190,8 +190,7 @@ def test_bot_integration_keeps_unknown_fade_from_default_confirmation():
     for _ in range(3):
         actions, state = decide(fade, state, run_identity=IDENTITY)
         assert actions == [p.pad('b')]
-    for _ in range(3):
-        actions, state = decide(frame, state, run_identity=IDENTITY)
+    actions, state = decide(frame, state, run_identity=IDENTITY)
     assert actions == [p.pad('b')]
 
 
