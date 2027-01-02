@@ -1306,6 +1306,51 @@ def _caveats(data: dict, spec: CornerRuntimeSpec) -> dict:
     return caveats
 
 
+def _byline_text(value, key: str, *, maximum: int = 48) -> str:
+    """One bounded printable metadata phrase for the research-paper byline."""
+
+    if not isinstance(value, str) or not value.strip() or len(value) > 1600:
+        raise CornerRuntimeError(f"research-paper byline metadata is invalid: {key}")
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in value):
+        raise CornerRuntimeError(f"research-paper byline metadata is invalid: {key}")
+    text = " ".join(value.split())
+    return text if len(text) <= maximum else text[:maximum - 1].rstrip() + "…"
+
+
+def _byline_list(container: dict, key: str, plural: str, *, shown: int) -> str:
+    values = container.get(key)
+    if (not isinstance(values, list) or not values or len(values) > 8
+            or any(not isinstance(item, str) for item in values)):
+        raise CornerRuntimeError(f"research-paper byline metadata is invalid: {key}")
+    validated = [_byline_text(item, key) for item in values]
+    parts = validated[:shown]
+    if len(values) > shown:
+        parts.append(f"ほか{len(values) - shown}{plural}")
+    return "・".join(parts)
+
+
+def _research_paper_byline(container: dict) -> str:
+    """Compact visual provenance for a paper without adding a spoken chapter.
+
+    Authors, affiliations, field, publication date and review status are
+    generated required metadata but were previously absent from the broadcast
+    surface.  They are shown only as a bounded start-frame byline: narration
+    keeps the 30-second summary instead of spending time on metadata.
+    """
+
+    authors = _byline_list(container, "authors", "名", shown=3)
+    affiliations = _byline_list(container, "affiliations", "機関", shown=2)
+    field = _byline_text(container.get("field"), "field", maximum=48)
+    published = _byline_text(container.get("publishedAt"), "publishedAt", maximum=24)
+    review = _byline_text(container.get("reviewStatus"), "reviewStatus", maximum=24)
+    review_label = {
+        "preprint": "プレプリント",
+        "peer-reviewed": "査読済み",
+        "unknown": "査読状態不明",
+    }.get(review, review)
+    return f"著者: {authors} / 所属: {affiliations} / 分野: {field} / 公開: {published} / {review_label}"
+
+
 def render_overlay(data: dict, corner_id: str | None = None) -> dict:
     """Render the overlay payload for one corner fixture."""
 
@@ -1331,6 +1376,8 @@ def render_overlay(data: dict, corner_id: str | None = None) -> dict:
     }
     if spec.corner_id == "geography-world":
         overlay["mapSpec"] = validate_map_spec(container.get("mapSpec"))
+    if spec.corner_id == "research-paper":
+        overlay["paperByline"] = _research_paper_byline(container)
     return overlay
 
 
@@ -1357,6 +1404,9 @@ def progress_frames(data: dict, corner_id: str | None = None) -> tuple:
         "citationUrls": list(overlay["citationUrls"]),
         "caveats": dict(overlay["caveats"]),
     }
+    paper_byline = overlay.get("paperByline")
+    if isinstance(paper_byline, str) and paper_byline:
+        start_frame["byline"] = paper_byline
     summary_narration = container.get("summaryNarration")
     if isinstance(summary_narration, str) and summary_narration.strip():
         start_frame["narration"] = summary_narration

@@ -144,6 +144,10 @@ def test_runtime_overlay_keeps_sections_labels_and_citations():
     assert overlay["title"] == data["paper"]["title"]
     assert overlay["question"] == data["paper"]["researchQuestion"]
     assert overlay["summary"] == data["paper"]["thirtySecondSummary"]
+    assert overlay["paperByline"].startswith("著者: Fixture Author A・Fixture Author B / 所属: Fixture Lab")
+    assert "cross-field" in overlay["paperByline"]
+    assert "2026-09-15" in overlay["paperByline"]
+    assert "プレプリント" in overlay["paperByline"]
     assert tuple(section["key"] for section in overlay["sections"]) == RUNTIME_SECTION_ORDER
     assert overlay["segmentLabels"] == ["fact", "analysis", "caveat", "application"]
     assert data["paper"]["url"] in overlay["citationUrls"]
@@ -168,6 +172,8 @@ def test_runtime_progression_start_and_end_match_the_status_overlay():
     assert [frame["index"] for frame in frames] == list(range(len(frames)))
     assert all(frame["total"] == len(frames) for frame in frames)
     assert tuple(frame["key"] for frame in frames) == ("start",) + RUNTIME_SECTION_ORDER + ("end",)
+    assert frames[0]["byline"].startswith("著者: Fixture Author A・Fixture Author B")
+    assert all("byline" not in frame for frame in frames[1:])
 
     entry = status_overlay_entry(data)
     assert entry["totalFrames"] == len(frames)
@@ -353,3 +359,19 @@ def test_runtime_progression_rejects_emptied_caveat_value_and_text():
         pass
     else:
         raise AssertionError("status check accepted emptied caveat values")
+
+
+def test_runtime_rejects_malformed_paper_byline_metadata():
+    import copy
+
+    from docich.new_corner_runtime import load_corner_fixture, progress_frames
+
+    data = load_corner_fixture("research-paper", root=RUNTIME_ROOT)
+    mutated = copy.deepcopy(data)
+    mutated["paper"]["authors"] = "Fixture Author A"
+    try:
+        progress_frames(mutated)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("runtime progression accepted malformed authors metadata")

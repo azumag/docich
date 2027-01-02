@@ -106,6 +106,8 @@ h1{font-size:24px;line-height:1.1;letter-spacing:.03em;margin:0;font-weight:800;
 #label-tag.forecast{color:#c99fe8;border-color:#5a3a6b}
 #label-tag.caveat{color:#e8a88f;border-color:#6b4a3a}
 #heading{font-size:21px;font-weight:800;line-height:1.25;color:#eaf3fb;margin-bottom:8px}
+#byline{font-size:10px;line-height:1.35;color:#9db4c6;margin:-4px 0 7px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#byline:empty{display:none}
 #text{font-size:15px;line-height:1.65;color:#d5e4f0;white-space:pre-line}
 #stage.map-mode #heading{font-size:18px}#stage.map-mode #text{font-size:12px;line-height:1.55}
 #stage.observer-mode #heading{font-size:18px}#stage.observer-mode #text{font-size:12px;line-height:1.55}
@@ -131,6 +133,7 @@ h1{font-size:24px;line-height:1.1;letter-spacing:.03em;margin:0;font-weight:800;
 <section id="board">
 <span id="label-tag" hidden></span>
 <div id="heading"></div>
+<div id="byline"></div>
 <div id="text"></div>
 </section>
 </div>
@@ -302,6 +305,7 @@ function render(data,index){
  else if(frame.kind==='end'){tag.hidden=false;tag.textContent='caveat';tag.className='caveat';}
  else{tag.hidden=true;}
  document.getElementById('heading').textContent=frame.heading||'';
+ document.getElementById('byline').textContent=frame.byline||'';
  const textEl=document.getElementById('text');
  const isMap=frame.key==='worldMap'||frame.key==='haloWorldMap';
  const observerMaps=data.corner==='ai-civilization-observer'?data.observerMaps:null;
@@ -529,6 +533,9 @@ def load_payload(payload_file) -> dict:
             "heading": frame.get("heading"),
             "text": frame.get("text"),
         }
+        byline = frame.get("byline")
+        if isinstance(byline, str) and byline.strip():
+            item["byline"] = byline
         narration = frame.get("narration")
         if isinstance(narration, str) and narration.strip():
             item["narration"] = narration

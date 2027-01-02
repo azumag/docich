@@ -159,6 +159,8 @@ def test_research_paper_frames_have_bounded_natural_narration():
     assert all(utterances)
     assert all(len(text) <= MAX_FRAME_SPEECH_CHARS for text in utterances)
     assert all("http://" not in text and "https://" not in text for text in utterances)
+    assert frames[0]["byline"].startswith("著者: Fixture Author A・Fixture Author B")
+    assert "Fixture Author" not in utterances[0]
     # The shared fallback must speak the presented Japanese content rather
     # than internal schema key names when no explicit narration override is
     # present.
@@ -351,6 +353,11 @@ def test_preflight_pipeline_order_gates_and_payload_contract(tmp_path, monkeypat
     assert loaded["view"] == VIEW_NAME
     assert loaded["citationUrls"]
     assert loaded["statusEntry"]["totalFrames"] == len(loaded["frames"])
+    assert loaded["frames"][0]["byline"].startswith("著者: Fixture Author A・Fixture Author B")
+    assert all("byline" not in frame for frame in loaded["frames"][1:])
+    from docich.new_corner_view import HTML
+    assert 'id="byline"' in HTML
+    assert "frame.byline||''" in HTML
     evidence = json.loads(adapter.prepare_state_path.read_text(encoding="utf-8"))
     evidence = evidence["entries"][VIEW_NAME]
     assert evidence["corner"] == CORNER_ID
