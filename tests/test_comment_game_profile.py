@@ -273,6 +273,49 @@ def test_configured_game_without_intro_gets_a_minimal_non_soviet_profile():
     assert "ソ連ゲームのスコア・盤面・ピース・建国統計はこのゲームの状況ではありません" in profile["game_state"]
 
 
+def test_config_profile_includes_a_recent_completed_score(tmp_path):
+    scores = tmp_path / "scores"
+    scores.mkdir()
+    lines = [
+        {"ts": time.time() - 120, "game": "twenty48", "score": 1234, "source": "wrapper"},
+        {"ts": time.time(), "game": "twenty48", "score": True, "source": "wrapper"},
+        {"ts": time.time(), "game": "twenty48", "score": 9999, "source": "test"},
+    ]
+    (scores / "twenty48.jsonl").write_text(
+        "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in lines) + "{partial",
+        encoding="utf-8")
+
+    profile = game_profile.build("twenty48", state_dir=tmp_path)
+
+    fact = "直近の完了スコアは1234点（2分前）。"
+    assert fact in profile["game_state"]
+    assert fact in profile["ui_memo"]
+    assert "9999" not in profile["game_state"]
+
+
+def test_config_profile_omits_a_stale_or_missing_completed_score(tmp_path):
+    scores = tmp_path / "scores"
+    scores.mkdir()
+    stale = time.time() - game_profile._SCORE_FACT_MAX_AGE_S - 1
+    (scores / "ninvaders.jsonl").write_text(
+        json.dumps({"ts": stale, "game": "ninvaders", "score": 1200, "source": "wrapper"}) + "\n",
+        encoding="utf-8")
+
+    profile = game_profile.build("ninvaders", state_dir=tmp_path)
+    missing = game_profile.build("moon-buggy", state_dir=tmp_path)
+
+    assert "直近の完了スコア" not in profile["game_state"]
+    assert "直近の完了スコア" not in missing["ui_memo"]
+
+
+def test_completed_score_reader_fails_closed_on_invalid_utf8(tmp_path):
+    scores = tmp_path / "scores"
+    scores.mkdir()
+    (scores / "wumpus.jsonl").write_bytes(b"\xff\n")
+
+    assert game_profile.latest_completed_score_fact("wumpus", tmp_path) == ""
+
+
 def test_config_intro_launcher_emits_the_retro_game_profile():
     result = _run("twenty48", cwd=ROOT)
     assert result.returncode == 0, result.stderr
