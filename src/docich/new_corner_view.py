@@ -17,6 +17,7 @@ import json
 import math
 from pathlib import Path
 import re
+import time
 import uuid
 
 from .new_corner_runtime import (
@@ -57,6 +58,10 @@ BASEMAP_PATH = Path(__file__).resolve().parent / "assets" / "ne_110m_land_simpli
 MAX_BASEMAP_POINTS = 12000
 ACTIVE_FRAME_FILENAME = "active_frame.json"
 MAX_ACTIVE_FRAME_BYTES = 4096
+#: The manager rewrites this pointer about once per second while the corner is
+#: alive, even when one narration frame is still draining.  A pointer older
+#: than this is therefore evidence of a stopped manager, not a live frame.
+ACTIVE_FRAME_MAX_AGE_S = 10.0
 
 
 def view_name_for(corner_id: str) -> str:
@@ -549,7 +554,7 @@ def load_payload(payload_file) -> dict:
 
 
 
-def read_active_frame(path, frame_count: int) -> dict | None:
+def read_active_frame(path, frame_count: int, *, clock=time.time) -> dict | None:
     """Read the manager-published frame pointer without failing the board."""
 
     if path is None or type(frame_count) is not int or frame_count < 1:
@@ -568,10 +573,26 @@ def read_active_frame(path, frame_count: int) -> dict | None:
     if (type(index) is not int or isinstance(index, bool)
             or not 0 <= index < frame_count):
         return None
+    updated_at = data.get("updated_at")
+    if type(updated_at) not in (int, float) or isinstance(updated_at, bool):
+        return None
+    try:
+        updated_at_value = float(updated_at)
+        age = float(clock()) - updated_at_value
+    except (TypeError, ValueError, OverflowError):
+        return None
+    # A syntactically valid but stale pointer is worse than no pointer: it
+    # makes the browser treat a crashed manager's final frame as authoritative
+    # forever.  Future timestamps are invalid for the same fail-closed reason;
+    # manager and view share the same VM clock, so valid writes are never
+    # newer than the read.
+    if (not math.isfinite(updated_at_value) or not math.isfinite(age)
+            or not 0 <= age <= ACTIVE_FRAME_MAX_AGE_S):
+        return None
     return {
         "index": index,
         "speaking": data.get("speaking") is True,
-        "updatedAt": data.get("updated_at") if type(data.get("updated_at")) in (int, float) else None,
+        "updatedAt": updated_at_value,
     }
 
 
