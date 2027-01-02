@@ -54,23 +54,54 @@ def dispatch_waits(mem):
                for order in orders._pending_dispatch_orders(mem))
 
 
+def _recruits_unplaced(mem):
+    """This month's recruits have neither been seen in a castle nor marched out.
+
+    ``recruit_verification`` itself is only closed by a roster that shows the
+    introduced candidates; with none remembered it stayed open after both
+    recruits had fought a king (g2059 2027-01-02 09:34).
+    """
+    joined = mem.get('recruit_verification')
+    if not isinstance(joined, dict) or joined.get('placement') != 'unclassified':
+        return False
+    counted = mem.get('country_general_count')
+    names = counted.get('joined') if isinstance(counted, dict) else None
+    if not names or list(counted.get('scope') or ()) != [mem.get('chapter'), mem.get('month')]:
+        return True
+    listed = {name for row in (_world(mem).get('garrison') or {}).values()
+              if isinstance(row, (list, tuple)) for name in row}
+    since, stations = mem.get('general_rejoined_at') or {}, mem.get('general_station') or {}
+
+    def marched(name):
+        left = (stations.get(name) or {}).get('tick')
+        return type(left) is int and type(since.get(name)) is int and left >= since[name]
+    return any(name not in listed and not marched(name) for name in names)
+
+
 def _spare_general(mem):
     """A castle can send somebody, or this month's recruits are still unplaced."""
-    joined = mem.get('recruit_verification')
-    if isinstance(joined, dict) and joined.get('placement') == 'unclassified':
+    if _recruits_unplaced(mem):
         return True
     return any(isinstance(names, (list, tuple)) and len(set(names) - {NAME}) >= 2
                for names in (_world(mem).get('garrison') or {}).values())
 
 
 def _free(mem):
+    """Nothing else needs the map.
+
+    The estimated month end is not asked: a month counted 344 to 832
+    observations in this chapter because battles count too, so half of every
+    month was "close to its end" and the winner of a king stood camped while
+    nobody was left to send (g2059 2027-01-02 09:33). A month scene that does
+    cut a recall costs its few inputs; the recall's own step and hold limits
+    bound what follows.
+    """
     from docich.hanjuku_speedrun.hanjuku.flows import recall
     return not (any(mem.get(key) for key in _BUSY)
                 or recall.recall_state(mem)
                 or any(_flow(mem).get(key) for key in _BUSY_FLOWS)
                 or _plan_region(mem).get('attack')
                 or recall._dispatch_owner_foreign(mem)
-                or recall._month_end_soon(mem)
                 or dispatch_waits(mem))
 
 

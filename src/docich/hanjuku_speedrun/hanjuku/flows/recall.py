@@ -1688,9 +1688,9 @@ def _camp_recall_step(screen: Screen, mem, frame, *, observed_camps=None):
     if state is None:
         if screen.kind != 'map' or frame is None:
             return None
-        if _month_end_soon(mem):
-            return None     # the month-start scene would cut the destination picker
         from docich.hanjuku_speedrun.hanjuku.flows import site_camps
+        if not site_camps.on_trip(mem) and _month_end_soon(mem):
+            return None     # the month-start scene would cut the destination picker
         if (site_camps.dispatch_waits(mem) if site_camps.on_trip(mem)
                 else order_dispatch_starved(mem)):
             # docich#5077: a starved boss-phase dispatch takes the map first;
