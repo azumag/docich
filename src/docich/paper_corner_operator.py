@@ -14,9 +14,36 @@ from .adapters.program import PAPER_VIEW_NAME
 from .config import ConfigError, load_global
 from .paper_corner import PaperCornerError
 from .paper_corner_manual import ManualPaperCornerManager
-from .tmux import Tmux
+from .process_tree import descendant_pids, pidfd_process_running
+from .tmux import Tmux, TmuxError
 
 STARTUP_GRACE_SECONDS = 1.0
+WORKER_STOP_TIMEOUT_S = 5.0
+WORKER_STOP_POLL_S = 0.05
+# The production gateway withholds child stdout/stderr.  Like the smoke-test
+# helpers, reload therefore communicates its failure category only through a
+# bounded numeric exit code.  These codes are fixed operational categories,
+# never derived from runtime text, paths, process details or log content.
+RELOAD_EXIT_CODES = {
+    "disabled": 60,
+    "existing_state_unverifiable": 61,
+    "stop_state_unverifiable": 62,
+    "previous_worker_still_running": 63,
+    "window_create_failed": 64,
+    "start_missing": 65,
+    "new_state_unverifiable": 66,
+    "startup_exited": 67,
+}
+
+
+class ReloadWorkerError(PaperCornerError):
+    """PAPER reload failure carrying one fixed public exit category."""
+
+    def __init__(self, category: str, message: str) -> None:
+        super().__init__(message)
+        self.reload_exit_code = RELOAD_EXIT_CODES[category]
+
+
 # Diagnose-only mode deliberately communicates only a fixed category through
 # the process exit code. The gateway withholds child stdout/stderr in production,
 # so no game-switch detail, path, environment value or log body crosses the VM
@@ -119,6 +146,40 @@ def _recover_stale_manual_state(g) -> bool:
     return True
 
 
+def _worker_process_running(pid: int) -> bool:
+    """Tri-state pidfd liveness with the unknown direction failing closed."""
+    running = pidfd_process_running(pid)
+    if running is None:
+        raise ReloadWorkerError("stop_state_unverifiable", "PAPER trading worker stop state cannot be verified")
+    return running
+
+
+def _wait_for_worker_processes(
+    pids: list[int],
+    *,
+    timeout_s: float = WORKER_STOP_TIMEOUT_S,
+    clock=time.monotonic,
+    sleep_fn=time.sleep,
+) -> None:
+    """Wait until every captured process in the replaced pane tree is dead.
+
+    ``tmux kill-window`` returns after the window is removed, not after every
+    process in that pane has finished closing its ledger and network sockets.
+    Starting the replacement on timing alone can therefore overlap two workers
+    or make the replacement exit during startup.  The pidfd check is required
+    rather than optional: if the platform cannot prove death, the reload must
+    stop before creating a duplicate worker.
+    """
+    deadline = clock() + max(0.0, timeout_s)
+    while True:
+        remaining = [pid for pid in pids if _worker_process_running(pid)]
+        if not remaining:
+            return
+        if clock() >= deadline:
+            raise ReloadWorkerError("previous_worker_still_running", "previous PAPER trading worker did not stop")
+        sleep_fn(WORKER_STOP_POLL_S)
+
+
 def reload_worker(config_path: Path, *, tmux: Tmux | None = None, sleep=time.sleep) -> dict[str, object]:
     """Restart only the PAPER trading worker so it imports the reviewed main.
 
@@ -128,28 +189,56 @@ def reload_worker(config_path: Path, *, tmux: Tmux | None = None, sleep=time.sle
     """
     g = load_global(_repo_root(), config_path)
     if not getattr(g.trading, "paper_worker_enabled", False):
-        raise PaperCornerError("PAPER trading worker is disabled")
+        raise ReloadWorkerError("disabled", "PAPER trading worker is disabled")
 
     tm = tmux if tmux is not None else Tmux()
     tm.ensure_session()
     existed = tm.has_window("trading")
     if existed:
+        target = f"{tm.session}:trading"
+        try:
+            old_states = tm.pane_states_checked(target)
+        except Exception as exc:
+            # Do not destroy the only existing worker when even its replacement
+            # ordering cannot be verified.  A failed probe is operational noise;
+            # killing first would turn it into an avoidable worker outage.
+            raise ReloadWorkerError(
+                "existing_state_unverifiable",
+                "existing PAPER trading worker state cannot be verified",
+            ) from exc
+        root_pids = [pane.pid for pane in old_states if type(getattr(pane, "pid", None)) is int]
+        # tmux starts the window command through a shell.  Depending on shell
+        # exec optimisation, the pane leader can therefore exit while the
+        # Python worker child is still closing its ledger/network sockets.
+        # Snapshot the whole pre-kill descendant tree; waiting only for the
+        # pane leader would recreate the overlap this reload is meant to avoid.
+        old_pids = list(dict.fromkeys([*root_pids, *descendant_pids(root_pids)]))
+        # Prove the death-check mechanism before the destructive operation;
+        # after the window is gone there is no safe rollback if pidfds are
+        # unavailable.  The result itself is irrelevant here because even an
+        # already-dead pane is harmless to wait on.
+        for pid in old_pids:
+            _worker_process_running(pid)
         tm.kill_window("trading")
+        _wait_for_worker_processes(old_pids)
 
     bin_path = str(Path(g.repo_root) / "bin" / "docich")
-    tm.new_window(
-        "trading",
-        [bin_path, "--config", str(g.config_path), "run", "trading"],
-    )
+    try:
+        tm.new_window_checked(
+            "trading",
+            [bin_path, "--config", str(g.config_path), "run", "trading"],
+        )
+    except TmuxError as exc:
+        raise ReloadWorkerError("window_create_failed", "PAPER trading worker window could not be created") from exc
     sleep(STARTUP_GRACE_SECONDS)
     if not tm.has_window("trading"):
-        raise PaperCornerError("PAPER trading worker did not start")
+        raise ReloadWorkerError("start_missing", "PAPER trading worker did not start")
     try:
         states = tm.pane_states_checked(f"{tm.session}:trading")
     except Exception as exc:
-        raise PaperCornerError("PAPER trading worker state cannot be verified") from exc
+        raise ReloadWorkerError("new_state_unverifiable", "PAPER trading worker state cannot be verified") from exc
     if not states or any(getattr(pane, "dead", True) for pane in states):
-        raise PaperCornerError("PAPER trading worker exited during startup")
+        raise ReloadWorkerError("startup_exited", "PAPER trading worker exited during startup")
     return {"status": "reloaded" if existed else "started", "worker": "trading"}
 
 
@@ -217,7 +306,10 @@ def main(argv: list[str] | None = None) -> int:
             result = reload_worker(config_path)
         else:
             result = launch(config_path)
-    except (ConfigError, PaperCornerError, OSError, ValueError) as exc:
+    except PaperCornerError as exc:
+        print(f"docich: エラー: {exc}", file=sys.stderr)
+        return getattr(exc, "reload_exit_code", 2)
+    except (ConfigError, OSError, ValueError) as exc:
         print(f"docich: エラー: {exc}", file=sys.stderr)
         return 2
     print(json.dumps(result, separators=(",", ":")))

@@ -138,6 +138,159 @@ class PaperCornerOperatorTests(unittest.TestCase):
                 operator._recover_stale_manual_state(object())
         manager.save.assert_not_called()
 
+    def test_reload_waits_for_old_worker_before_recreating_window(self):
+        events = []
+
+        class FakeTmux:
+            session = 'docich'
+
+            def ensure_session(self):
+                events.append('ensure')
+
+            def has_window(self, name):
+                events.append(('has_window', name))
+                return True
+
+            def pane_states_checked(self, target):
+                events.append(('panes', target))
+                return [SimpleNamespace(dead=False, pid=123)]
+
+            def kill_window(self, name):
+                events.append(('kill', name))
+
+            def new_window_checked(self, name, cmd):
+                events.append(('create', name, tuple(cmd)))
+
+        repo = Path(tempfile.mkdtemp(prefix='paper-reload-'))
+        config = repo / 'config.toml'
+        fake_g = SimpleNamespace(
+            trading=SimpleNamespace(paper_worker_enabled=True),
+            repo_root=repo,
+            config_path=config,
+        )
+        tm = FakeTmux()
+
+        def wait(pids, **kwargs):
+            events.append(('wait', tuple(pids)))
+
+        with mock.patch.object(operator, 'load_global', return_value=fake_g), \
+             mock.patch.object(operator, 'descendant_pids', return_value=[456]), \
+             mock.patch.object(operator, '_worker_process_running', return_value=False), \
+             mock.patch.object(operator, '_wait_for_worker_processes', side_effect=wait):
+            result = operator.reload_worker(config, tmux=tm, sleep=lambda _seconds: None)
+
+        self.assertEqual(result, {'status': 'reloaded', 'worker': 'trading'})
+        self.assertLess(events.index(('kill', 'trading')), events.index(('wait', (123, 456))))
+        create_index = next(index for index, event in enumerate(events)
+                            if isinstance(event, tuple) and event[0] == 'create')
+        self.assertLess(events.index(('wait', (123, 456))), create_index)
+        create_event = events[create_index]
+        self.assertEqual(create_event[1], 'trading')
+        self.assertEqual(create_event[2][1:], ('--config', str(config), 'run', 'trading'))
+
+    def test_reload_does_not_create_duplicate_when_old_worker_does_not_stop(self):
+        events = []
+
+        class FakeTmux:
+            session = 'docich'
+
+            def ensure_session(self):
+                pass
+
+            def has_window(self, name):
+                return True
+
+            def pane_states_checked(self, target):
+                return [SimpleNamespace(dead=False, pid=123)]
+
+            def kill_window(self, name):
+                events.append(('kill', name))
+
+            def new_window_checked(self, name, cmd):
+                events.append(('create', name))
+
+        repo = Path(tempfile.mkdtemp(prefix='paper-reload-'))
+        fake_g = SimpleNamespace(
+            trading=SimpleNamespace(paper_worker_enabled=True),
+            repo_root=repo,
+            config_path=repo / 'config.toml',
+        )
+        with mock.patch.object(operator, 'load_global', return_value=fake_g), \
+             mock.patch.object(operator, 'descendant_pids', return_value=[]), \
+             mock.patch.object(operator, '_worker_process_running', return_value=True), \
+             mock.patch.object(operator, '_wait_for_worker_processes',
+                               side_effect=PaperCornerError('previous PAPER trading worker did not stop')):
+            with self.assertRaises(PaperCornerError):
+                operator.reload_worker(fake_g.config_path, tmux=FakeTmux())
+        self.assertIn(('kill', 'trading'), events)
+        self.assertNotIn(('create', 'trading'), events)
+
+    def test_reload_does_not_kill_when_stop_state_is_unverifiable(self):
+        events = []
+
+        class FakeTmux:
+            session = 'docich'
+
+            def ensure_session(self):
+                pass
+
+            def has_window(self, name):
+                return True
+
+            def pane_states_checked(self, target):
+                return [SimpleNamespace(dead=False, pid=123)]
+
+            def kill_window(self, name):
+                events.append(('kill', name))
+
+            def new_window_checked(self, name, cmd):
+                events.append(('create', name))
+
+        repo = Path(tempfile.mkdtemp(prefix='paper-reload-'))
+        fake_g = SimpleNamespace(
+            trading=SimpleNamespace(paper_worker_enabled=True),
+            repo_root=repo,
+            config_path=repo / 'config.toml',
+        )
+        with mock.patch.object(operator, 'load_global', return_value=fake_g), \
+             mock.patch.object(operator, 'descendant_pids', return_value=[]), \
+             mock.patch.object(operator, '_worker_process_running',
+                               side_effect=PaperCornerError('stop state cannot be verified')):
+            with self.assertRaises(PaperCornerError):
+                operator.reload_worker(fake_g.config_path, tmux=FakeTmux())
+        self.assertEqual(events, [])
+
+    def test_worker_stop_wait_uses_pidfd_and_fails_closed_when_unknown(self):
+        calls = []
+        clock_values = iter([0.0, 0.0])
+
+        def running(_pid):
+            calls.append('running')
+            return len(calls) == 1
+
+        sleeps = []
+        with mock.patch.object(operator, 'pidfd_process_running', side_effect=running):
+            operator._wait_for_worker_processes(
+                [123], timeout_s=1.0,
+                clock=lambda: next(clock_values, 0.0),
+                sleep_fn=sleeps.append,
+            )
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(sleeps, [operator.WORKER_STOP_POLL_S])
+
+        with mock.patch.object(operator, 'pidfd_process_running', return_value=None):
+            with self.assertRaises(PaperCornerError):
+                operator._wait_for_worker_processes([123], timeout_s=0.0, clock=lambda: 0.0, sleep_fn=lambda _s: None)
+
+        clock_values = iter([0.0, 1.0])
+        with mock.patch.object(operator, 'pidfd_process_running', return_value=True):
+            with self.assertRaisesRegex(PaperCornerError, 'did not stop'):
+                operator._wait_for_worker_processes(
+                    [123], timeout_s=0.5,
+                    clock=lambda: next(clock_values),
+                    sleep_fn=lambda _s: None,
+                )
+
     def test_prepare_failure_classifier_emits_only_fixed_categories(self):
         base = Path(tempfile.mkdtemp(prefix='paper-op-diag-'))
         fake_g = SimpleNamespace(state_dir=base)
