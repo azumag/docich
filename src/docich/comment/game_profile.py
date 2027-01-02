@@ -27,6 +27,7 @@ import os
 import re
 import stat
 import sys
+import sqlite3
 import time
 from pathlib import Path
 
@@ -56,6 +57,8 @@ WATCH_STREAK_VIEW = "watch-streak-view"
 WEATHER_VIEW = "weather-view"
 JIJI_NEWS_VIEW = "jiji-news-view"
 LAWSIM_VIEW = "lawsim-view"
+STOCK_PAPER_VIEW = "stock-paper-view"
+FX_PAPER_VIEW = "fx-paper-view"
 MYSTERY_PHASE_LABELS = {
     "intro": "事件発生",
     "investigate": "現場調査",
@@ -773,6 +776,160 @@ def jiji_news_profile_context(state_dir: Path | None) -> tuple[str, str]:
         f"現在のメイン画面: {JIJI_NEWS_VIEW} — {intro}", facts, state_suffix, 600)
     ui_memo = _facts_with_required_suffix(
         "【現在の時事ニュース】", facts, caution, 300)
+    if not game_state or not ui_memo:
+        return fallback, ""
+    return game_state, ui_memo
+
+
+_MARKET_PAPER_MARKETS = {
+    STOCK_PAPER_VIEW: "stocks",
+    FX_PAPER_VIEW: "fx",
+}
+_MARKET_PAPER_CLOSE_REASONS = {
+    "session_end": "時間切れ",
+    "risk_stop": "損失限度",
+    "stop_loss": "損切り",
+    "trailing_stop": "トレーリングストップ",
+    "take_profit": "利確",
+    "max_hold": "保有時間上限",
+    "signal_reverse": "逆方向シグナル",
+}
+_MARKET_SYMBOL_RE = re.compile(r"[A-Z0-9_]{3,20}")
+
+
+def _market_money_text(value: object) -> str:
+    """Compact signed yen text for validated numeric strings."""
+    try:
+        from decimal import Decimal, ROUND_HALF_UP
+
+        amount = Decimal(str(value))
+    except Exception:
+        return ""
+    if not amount.is_finite():
+        return ""
+    rounded = amount.quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+    if rounded == 0:
+        return "0円"
+    sign = "+" if rounded > 0 else "-"
+    return f"{sign}{abs(rounded)}円"
+
+
+def _latest_market_metric(db_path: Path) -> dict | None:
+    """Read the newest committed paper-trading metric without creating state.
+
+    The worker owns the SQLite writer.  Commentary may only observe committed
+    rows, so this opens the fixed database read-only; a missing/corrupt file is
+    simply absent evidence rather than a reason to create or repair production
+    trading state from the prompt path.
+    """
+    try:
+        if (stat.S_ISLNK(os.lstat(db_path.parent.parent).st_mode)
+                or stat.S_ISLNK(os.lstat(db_path.parent).st_mode)
+                or stat.S_ISLNK(os.lstat(db_path).st_mode)):
+            return None
+        connection = sqlite3.connect(
+            f"file:{db_path}?mode=ro", uri=True, timeout=0.2)
+        try:
+            row = connection.execute(
+                "SELECT body FROM metrics ORDER BY ts DESC LIMIT 1").fetchone()
+            fills = connection.execute(
+                "SELECT body FROM fills ORDER BY ts DESC LIMIT 12").fetchall()
+        finally:
+            connection.close()
+        if row is None:
+            return None
+        metric = json.loads(row[0])
+        if not isinstance(metric, dict):
+            return None
+        close_fill = None
+        for fill_row in fills:
+            fill = json.loads(fill_row[0])
+            if isinstance(fill, dict) and fill.get("kind") == "close":
+                close_fill = fill
+                break
+        return {"metric": metric, "close_fill": close_fill}
+    except Exception:
+        return None
+
+
+def market_paper_profile_context(game: str, state_dir: Path | None, *, clock=None) -> tuple[str, str]:
+    """Bounded current paper-trading facts for stock/FX result corners.
+
+    The account database is intentionally persistent across individual airing
+    runtimes: unlike generated-corner payloads, the paper account is the long
+    lived object the broadcast is reporting.  The active GameSwitch identity
+    still gates exposure, and only already-committed numeric metrics plus the
+    latest public close reason are copied into the prompt.  Raw quotes, feed
+    provenance, policy identifiers and audit metadata stay out of commentary.
+    """
+    blurb = VIEW_PROFILE_BLURBS[game]
+    fallback = non_soviet_game_state(game, blurb)
+    market = _MARKET_PAPER_MARKETS.get(game)
+    if market is None:
+        return fallback, ""
+    active = _active_runtime_identity(game, state_dir)
+    if active is None:
+        return fallback, ""
+    clock = time.time if clock is None else clock
+    db_path = Path(state_dir) / "market-paper" / market / "paper.sqlite3"
+    latest = _latest_market_metric(db_path)
+    if latest is None:
+        return fallback, ""
+    metric = latest["metric"]
+    try:
+        as_of = float(metric.get("as_of"))
+    except (TypeError, ValueError):
+        return fallback, ""
+    now = clock()
+    if not math.isfinite(as_of) or as_of > now + 5 or now - as_of > 90:
+        return fallback, ""
+
+    positions = metric.get("positions") if isinstance(metric.get("positions"), dict) else {}
+    # Account limits cap positions well below this; a larger object is corrupt
+    # persistent state, not evidence that should reach commentary.
+    if len(positions) > 20:
+        return fallback, ""
+    symbols = [symbol for symbol in sorted(positions)[:3]
+               if isinstance(symbol, str) and _MARKET_SYMBOL_RE.fullmatch(symbol)]
+    realized = _market_money_text(metric.get("realized_jpy"))
+    unrealized = _market_money_text(metric.get("unrealized_jpy"))
+    equity = _market_money_text(metric.get("equity_jpy"))
+    if not (realized and unrealized and equity):
+        return fallback, ""
+
+    holding = f"保有は{len(positions)}件"
+    if symbols:
+        holding += "（" + "、".join(symbols) + "）"
+    facts = [
+        f"評価資産は{equity}。",
+        f"確定損益は{realized}、含み損益は{unrealized}。",
+        holding + "。",
+    ]
+    try:
+        market_as_of = float(metric.get("market_as_of"))
+    except (TypeError, ValueError):
+        market_as_of = 0.0
+    if not math.isfinite(market_as_of) or now - market_as_of > 20:
+        facts.append("価格入力は確認中で、表示値は最新でない可能性がある。")
+    close_fill = latest.get("close_fill")
+    if isinstance(close_fill, dict):
+        symbol = close_fill.get("symbol")
+        pnl = _market_money_text(close_fill.get("net_pnl_jpy"))
+        reason = close_fill.get("reason")
+        if (isinstance(symbol, str) and _MARKET_SYMBOL_RE.fullmatch(symbol)
+                and pnl and isinstance(reason, str)):
+            reason_text = _MARKET_PAPER_CLOSE_REASONS.get(reason, "条件不明")
+            facts.append(f"直近の決済: {symbol}、{reason_text}で{pnl}。")
+    caution = "価格予測・投資助言・メモに無い売買理由は創作しないこと。"
+    state_suffix = (
+        "ソ連ゲームのスコア・盤面・ピース・建国統計はこのコーナーの状況ではありません。"
+        + caution
+    )
+    intro = blurb if blurb.endswith(("。", ".", "!", "?", "！", "？")) else blurb + "。"
+    game_state = _facts_with_required_suffix(
+        f"現在のメイン画面: {game} — {intro}", facts, state_suffix, 600)
+    ui_memo = _facts_with_required_suffix(
+        "【現在のペーパートレード】", facts, caution, 300)
     if not game_state or not ui_memo:
         return fallback, ""
     return game_state, ui_memo
@@ -1707,6 +1864,8 @@ def build(game: str, *, config: Path | None = None, state_dir: Path | None = Non
             dynamic_state, dynamic_ui_memo = jiji_news_profile_context(state_dir)
         elif game == LAWSIM_VIEW:
             dynamic_state, dynamic_ui_memo = lawsim_profile_context(state_dir)
+        elif game in _MARKET_PAPER_MARKETS:
+            dynamic_state, dynamic_ui_memo = market_paper_profile_context(game, state_dir)
         else:
             dynamic_state, dynamic_ui_memo = new_corner_profile_context(game, state_dir)
         if dynamic_ui_memo:

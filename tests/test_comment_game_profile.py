@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 import os
 import subprocess
 import sys
@@ -1269,3 +1270,83 @@ def test_lawsim_profile_falls_back_when_frame_sync_is_missing(tmp_path):
 
     assert profile["ui_memo"].startswith("【現在のメイン画面（lawsim-view）】")
     assert "穀物調達の強化" not in profile["game_state"]
+
+
+def _write_market_paper_runtime(state_dir, *, game="stock-paper-view", market="stocks",
+                                active_game=None, as_of=None):
+    active_game = active_game or game
+    active = {"game": active_game, "runtime_id": "g3-b2c3d4e5",
+              "generation": 3, "lease_id": "01234567-89ab-4cde-8123-456789abcdef"}
+    (state_dir / "game_switch.json").write_text(json.dumps({
+        "phase": "ready", "active": active}, ensure_ascii=False), encoding="utf-8")
+    root = state_dir / "market-paper" / market
+    root.mkdir(parents=True)
+    connection = sqlite3.connect(root / "paper.sqlite3")
+    try:
+        connection.executescript("""
+            CREATE TABLE metrics (ts REAL PRIMARY KEY, body TEXT NOT NULL);
+            CREATE TABLE fills (id TEXT PRIMARY KEY, ts REAL NOT NULL, body TEXT NOT NULL);
+        """)
+        now = time.time() if as_of is None else as_of
+        metric = {
+            "as_of": now,
+            "equity_jpy": "1002450.50",
+            "realized_jpy": "1200.25",
+            "unrealized_jpy": "1250.25",
+            "market_as_of": now,
+            "positions": {
+                "7203": {"side": 1},
+                "9984": {"side": 1},
+            },
+        }
+        fill = {
+            "kind": "close", "symbol": "6758", "net_pnl_jpy": "-340.5",
+            "reason": "stop_loss", "ts": now - 3,
+        }
+        connection.execute("INSERT INTO metrics VALUES (?,?)", (now, json.dumps(metric)))
+        connection.execute("INSERT INTO fills VALUES (?,?,?)",
+                           ("close-1", now - 3, json.dumps(fill)))
+        connection.commit()
+    finally:
+        connection.close()
+    return active
+
+
+def test_stock_paper_profile_uses_committed_metrics_without_investment_invention(tmp_path):
+    _write_market_paper_runtime(tmp_path)
+
+    profile = game_profile.build("stock-paper-view", state_dir=tmp_path)
+
+    assert "評価資産は+1002451円" in profile["game_state"]
+    assert "確定損益は+1200円、含み損益は+1250円" in profile["game_state"]
+    assert "保有は2件（7203、9984）" in profile["game_state"]
+    assert "直近の決済: 6758、損切りで-341円" in profile["game_state"]
+    assert "価格予測・投資助言" in profile["game_state"]
+    assert profile["ui_memo"].startswith("【現在のペーパートレード】評価資産は")
+
+
+def test_stock_paper_profile_falls_back_for_a_stale_metric(tmp_path):
+    _write_market_paper_runtime(tmp_path, as_of=time.time() - 120)
+
+    profile = game_profile.build("stock-paper-view", state_dir=tmp_path)
+
+    assert profile["ui_memo"].startswith("【現在のメイン画面（stock-paper-view）】")
+    assert "評価資産は" not in profile["game_state"]
+
+
+def test_stock_paper_profile_marks_stale_price_input_as_unconfirmed(tmp_path):
+    _write_market_paper_runtime(tmp_path)
+    db_path = tmp_path / "market-paper" / "stocks" / "paper.sqlite3"
+    connection = sqlite3.connect(db_path)
+    try:
+        row = connection.execute("SELECT ts,body FROM metrics ORDER BY ts DESC LIMIT 1").fetchone()
+        metric = json.loads(row[1])
+        metric["market_as_of"] = row[0] - 60
+        connection.execute("UPDATE metrics SET body=? WHERE ts=?", (json.dumps(metric), row[0]))
+        connection.commit()
+    finally:
+        connection.close()
+
+    profile = game_profile.build("stock-paper-view", state_dir=tmp_path)
+
+    assert "価格入力は確認中" in profile["game_state"]
