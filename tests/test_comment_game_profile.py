@@ -1000,3 +1000,88 @@ def test_launcher_accepts_an_optional_comments_file_and_bad_paths_fail_open(tmp_
     missing_profile = json.loads(missing.stdout)
     assert "ウゴカザル" not in missing_profile["game_state"]
     assert missing_profile["ui_memo"] == ""
+
+
+def _write_new_corner_runtime(state_dir, *, mutate_record=None, runtime_id="g2-abcdef12",
+                              active_game="geography-world-view", corner="geography-world",
+                              fixture="geography_world_corner/fixed_geography_example.json"):
+    record = json.loads(
+        (ROOT / "tests/fixtures" / fixture).read_text(encoding="utf-8"))
+    if mutate_record is not None:
+        mutate_record(record)
+    active = {"game": active_game, "runtime_id": runtime_id,
+              "generation": 2, "lease_id": "lease-1"}
+    runtime_dir = state_dir / "runtimes" / runtime_id
+    runtime_dir.mkdir(parents=True)
+    (state_dir / "game_switch.json").write_text(json.dumps({
+        "phase": "ready", "active": active}, ensure_ascii=False), encoding="utf-8")
+    (runtime_dir / "new_corner_runtime.json").write_text(json.dumps({
+        **active, "corner": corner, "status": "active"},
+        ensure_ascii=False), encoding="utf-8")
+    (runtime_dir / "new_corner_record.json").write_text(json.dumps({
+        "corner": corner, "record": record}, ensure_ascii=False), encoding="utf-8")
+    return record
+
+
+def test_new_corner_profile_uses_the_active_runtime_topic(tmp_path):
+    _write_new_corner_runtime(tmp_path)
+
+    profile = game_profile.build("geography-world-view", state_dir=tmp_path)
+
+    assert "放送テーマ: Why Singapore matters" in profile["game_state"]
+    assert "冒頭概要: A 30-second summary" in profile["game_state"]
+    assert "ソ連ゲームのスコア・盤面・ピース・建国統計はこのコーナーの状況ではありません" in profile["game_state"]
+    assert profile["ui_memo"].startswith("【現在の解説テーマ】放送テーマ: Why Singapore matters")
+    assert "このメモに無い細部" in profile["ui_memo"]
+
+
+def test_new_corner_profile_falls_back_when_the_runtime_identity_mismatches(tmp_path):
+    _write_new_corner_runtime(tmp_path, active_game="physics-view")
+
+    profile = game_profile.build("geography-world-view", state_dir=tmp_path)
+
+    assert profile["ui_memo"].startswith("【現在のメイン画面（geography-world-view）】")
+    assert "Why Singapore matters" not in profile["game_state"]
+    assert "放送テーマ:" not in profile["ui_memo"]
+
+
+def test_new_corner_profile_strips_prompt_metacharacters_from_generated_text(tmp_path):
+    def mutate(record):
+        topic = record["topic"]
+        topic["title"] = "Unsafe $`\\<> title"
+        topic["thirtySecondSummary"] = "Safe summary"
+
+    _write_new_corner_runtime(tmp_path, mutate_record=mutate)
+
+    profile = game_profile.build("geography-world-view", state_dir=tmp_path)
+
+    assert "Unsafe  title" in profile["game_state"]
+    for char in "$`\\<>":
+        assert char not in profile["game_state"]
+        assert char not in profile["ui_memo"]
+
+
+def test_new_corner_profile_includes_the_research_paper_byline(tmp_path):
+    _write_new_corner_runtime(
+        tmp_path, active_game="research-paper-view", corner="research-paper",
+        fixture="research_paper_corner/fixed_paper_example.json")
+
+    profile = game_profile.build("research-paper-view", state_dir=tmp_path)
+
+    assert "放送テーマ: Synthetic Fixture: Cross-Field Observability" in profile["game_state"]
+    assert "論文情報: 著者: Fixture Author A" in profile["game_state"]
+    assert "プレプリント" in profile["game_state"]
+    assert "論文情報:" in profile["ui_memo"] or "放送テーマ:" in profile["ui_memo"]
+
+
+def test_new_corner_profile_rejects_a_runtime_state_identity_mismatch(tmp_path):
+    _write_new_corner_runtime(tmp_path)
+    runtime_dir = tmp_path / "runtimes" / "g2-abcdef12"
+    state = json.loads((runtime_dir / "new_corner_runtime.json").read_text(encoding="utf-8"))
+    state["lease_id"] = "lease-2"
+    (runtime_dir / "new_corner_runtime.json").write_text(json.dumps(state), encoding="utf-8")
+
+    profile = game_profile.build("geography-world-view", state_dir=tmp_path)
+
+    assert profile["ui_memo"].startswith("【現在のメイン画面（geography-world-view）】")
+    assert "Why Singapore matters" not in profile["game_state"]

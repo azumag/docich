@@ -602,6 +602,83 @@ def yosou_profile_context(state_dir: Path | None) -> tuple[str, str]:
     return game_state, ui_memo
 
 
+def new_corner_profile_context(game: str, state_dir: Path | None) -> tuple[str, str]:
+    """Bounded airing topic facts for generated study corners.
+
+    The payload is regenerated for every runtime and removed with that
+    runtime.  Accept it only while ``game_switch.json`` names the same view
+    and runtime identity; otherwise the generic corner profile remains the
+    fail-closed answer rather than reusing a previous topic.
+    """
+    blurb = VIEW_PROFILE_BLURBS.get(game, "")
+    fallback = non_soviet_game_state(game, blurb)
+    if state_dir is None:
+        return fallback, ""
+    try:
+        from ..naming import runtime_directory
+        from ..new_corner_runtime import CORNER_SPECS, render_overlay
+
+        corner_id = game.removesuffix("-view")
+        if corner_id not in CORNER_SPECS or f"{corner_id}-view" != game:
+            return fallback, ""
+        root = Path(state_dir)
+        switch = _read_json_bounded(root / "game_switch.json", 256 * 1024)
+        active = switch.get("active") if isinstance(switch, dict) else None
+        if not isinstance(active, dict) or active.get("game") != game:
+            return fallback, ""
+        runtime_id = active.get("runtime_id")
+        if not isinstance(runtime_id, str) or not runtime_id:
+            return fallback, ""
+        runtimes = root / "runtimes"
+        runtime_dir = runtime_directory(root, runtime_id)
+        if (stat.S_ISLNK(os.lstat(runtimes).st_mode)
+                or stat.S_ISLNK(os.lstat(runtime_dir).st_mode)):
+            return fallback, ""
+
+        runtime_state = _read_json_bounded(runtime_dir / "new_corner_runtime.json", 16 * 1024)
+        if not isinstance(runtime_state, dict):
+            return fallback, ""
+        identity_keys = ("game", "runtime_id", "generation", "lease_id")
+        if (any(runtime_state.get(key) != active.get(key) for key in identity_keys)
+                or runtime_state.get("corner") != corner_id
+                or runtime_state.get("status") not in {"prepared", "active"}):
+            return fallback, ""
+
+        stored = _read_json_bounded(runtime_dir / "new_corner_record.json", 256 * 1024)
+        if not isinstance(stored, dict) or stored.get("corner") != corner_id:
+            return fallback, ""
+        record = stored.get("record")
+        if not isinstance(record, dict) or record.get("corner") != corner_id:
+            return fallback, ""
+        overlay = render_overlay(record, corner_id)
+    except Exception:
+        return fallback, ""
+
+    title = _bounded_public_text(overlay.get("title"), 96)
+    summary = _bounded_public_text(overlay.get("summary"), 220)
+    byline = _bounded_public_text(overlay.get("paperByline"), 160)
+    if not (title or summary or byline):
+        return fallback, ""
+
+    intro = blurb if blurb.endswith(("。", ".", "!", "?", "！", "？")) else blurb + "。"
+    topic = f"放送テーマ: {title}。" if title else ""
+    outline = f"冒頭概要: {summary}。" if summary else ""
+    paper = f"論文情報: {byline}。" if byline else ""
+    caution = "このメモに無い細部・出典本文・現在のframe番号は創作しないこと。"
+    facts = [fact for fact in (topic, outline, paper) if fact]
+    state_suffix = (
+        "ソ連ゲームのスコア・盤面・ピース・建国統計はこのコーナーの状況ではありません。"
+        + caution
+    )
+    game_state = _facts_with_required_suffix(
+        f"現在のメイン画面: {game} — {intro}", facts, state_suffix, 600)
+    ui_memo = _facts_with_required_suffix(
+        "【現在の解説テーマ】", facts, caution, 300)
+    if not game_state or not ui_memo:
+        return fallback, ""
+    return game_state, ui_memo
+
+
 def watch_streak_profile_context(state_dir: Path | None) -> tuple[str, str]:
     """Bounded airing watch-streak facts for game-state and chitchat UI memo."""
     fallback = non_soviet_game_state(WATCH_STREAK_VIEW, VIEW_PROFILE_BLURBS[WATCH_STREAK_VIEW])
@@ -1381,7 +1458,15 @@ def build(game: str, *, config: Path | None = None, state_dir: Path | None = Non
         return profile
     view_blurb = VIEW_PROFILE_BLURBS.get(game)
     if view_blurb is not None:
-        return generic_non_soviet_profile(game, view_blurb, corner=True)
+        profile = generic_non_soviet_profile(game, view_blurb, corner=True)
+        generated_state, generated_ui_memo = new_corner_profile_context(game, state_dir)
+        if generated_ui_memo:
+            # Only a validated payload for the exact active runtime replaces
+            # the static corner explanation; every missing/mismatched file
+            # keeps the generic fail-closed profile above.
+            profile["game_state"] = generated_state
+            profile["ui_memo"] = generated_ui_memo
+        return profile
     if not configured_game_entry_exists(game):
         return None
     # A malformed or unreadable config still proves that the active screen is a
