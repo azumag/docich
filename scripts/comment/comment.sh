@@ -1613,6 +1613,20 @@ print("返答ルール: スコア進捗・建国回数・状態を聞かれた�
 PY
 }
 
+# 非ソ連画面でソ連ゲームの質問へ答えるための compact な参考統計。
+# docich 側の launcher を正本にし、shell/native で同じ4行契約にする。
+# ここにはライブ盤面・次手補助・現在スコアを入れず、launcher 不在・失敗は空(=参考統計なし)へ倒す。
+_build_comment_soviet_reference_context() {
+	local launcher="${DOCICH_SOVIET_REFERENCE:-$_COMMENT_DOCICH_ROOT/bin/docich-soviet-reference}"
+	local history_dir="${TMP_HISTORY_DIR:-tmp/history}"
+	local russia_file="${RUSSIA_CREATION_HISTORY_FILE:-$history_dir/russia_creation_history.tsv}"
+	local soviet_file="${SOVIET_CREATION_HISTORY_FILE:-$history_dir/soviet_creation_history.tsv}"
+	[ -x "$launcher" ] || return 0
+	# score_history.txt は legacy game-state helper と同じく Soren root 固定。
+	# worker だけの SCORE_HISTORY_FILE override に従うと shell/native で入力がずれる。
+	timeout 5 "$launcher" "score_history.txt" "$russia_file" "$soviet_file" 2>/dev/null || true
+}
+
 # 【いまの配信・運用状況メモ】用の短い文脈を作る。
 # 視聴者は画面の作業中バナーや改善モードを見て「今なにしてるの」と聞いてくるが、コメント返し
 # プロンプトには VM の運用状態も裏側の作業内容も一切入っていなかった。ライブ状態ファイルと
@@ -4271,7 +4285,15 @@ generate_comment_response() {
 		game_state_context=$(_comment_soren91_game_state_note)
 	elif game_state_context=$(_comment_profile_field "$_game_profile_json" game_state) && [ -n "$game_state_context" ]; then
 		# 画面のゲームが profile を持つ間は、ソ連ゲームのスコア統計・盤面補助をそのゲームの状態として出さない。
-		:
+		# ただしコメントがソ連ゲームの話題へ戻った場合に備え、現在画面と明示的に分離した
+		# compact な終了スコア/建国履歴だけを別ブロックで残す。
+		local soviet_reference_context=""
+		soviet_reference_context=$(_build_comment_soviet_reference_context)
+		if [ -n "$soviet_reference_context" ]; then
+			game_state_context="${game_state_context}
+
+${soviet_reference_context}"
+		fi
 	else
 		game_state_context=$(_build_comment_game_context "$GAME_STATE")
 	fi

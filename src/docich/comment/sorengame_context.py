@@ -13,7 +13,7 @@ from pathlib import Path
 import re
 from typing import Mapping
 
-from . import game_profile, paper_corner_profile
+from . import game_profile, paper_corner_profile, soviet_reference
 from .contexts import GameContext, normalize_host_mode
 
 
@@ -128,18 +128,24 @@ class SorenGameContextProvider:
         canonical = self._read_json(canonical_path)
         active = canonical.get("active")
         game = active.get("game") if isinstance(active, dict) else None
+        non_soviet_screen = False
         if mode == "soren91":
             game_state = SOREN91_GAME_STATE_NOTE
         elif game == "external-video-view":
             game_state = self._flyhome_state_context(canonical)
+            non_soviet_screen = True
         elif game == MYSTERY_VIEW:
             game_state = self._mystery_state_context(canonical_path.parent)
+            non_soviet_screen = True
         elif game == YOSOU_VIEW:
             game_state = self._yosou_state_context(canonical_path.parent)
+            non_soviet_screen = True
         elif game == WATCH_STREAK_VIEW:
             game_state = self._watch_streak_state_context(canonical_path.parent)
+            non_soviet_screen = True
         elif game == DOUSHI_VIEW:
             game_state = self._doushi_state_context(canonical_path.parent)
+            non_soviet_screen = True
         elif isinstance(game, str) and game != "sorengame":
             profile = self._game_profile(game, state_dir=canonical_path.parent,
                                          comments_text=comments_text)
@@ -147,8 +153,16 @@ class SorenGameContextProvider:
                 (profile or {}).get("game_state")
                 or game_profile.non_soviet_game_state(game, GAME_BLURBS.get(game, ""))
             )
+            non_soviet_screen = True
         else:
             game_state = self._game_state_context()
+        if non_soviet_screen:
+            # Soviet questions remain routable while another corner owns the
+            # screen.  Append only the compact history reference here; the full
+            # live-board state stays exclusive to the Soviet screen itself.
+            reference = self._soviet_reference_context()
+            if reference:
+                game_state += "\n\n" + reference
         return GameContext(
             game_state_context=game_state,
             comment_ops_context=self._ops_context(mode),
@@ -414,6 +428,21 @@ class SorenGameContextProvider:
                           and row["game_num"] > latest_known_game - window]
                 parts.append(f"履歴Game#基準の直近{window}ゲーム内={len(recent)}回")
         return ", ".join(parts)
+
+    def _soviet_reference_context(self) -> str:
+        history_dir = self.env.get("TMP_HISTORY_DIR") or "tmp/history"
+        # Match the legacy score-history contract exactly: this file is fixed
+        # relative to the Soren root and must not follow worker-only overrides.
+        try:
+            return soviet_reference.build_reference(
+                self.root / "score_history.txt",
+                self._path("RUSSIA_CREATION_HISTORY_FILE", f"{history_dir}/russia_creation_history.tsv"),
+                self._path("SOVIET_CREATION_HISTORY_FILE", f"{history_dir}/soviet_creation_history.tsv"),
+            )
+        except Exception:
+            # The reference is additive context.  As in the legacy shell path,
+            # a broken local history file must not break comment generation.
+            return ""
 
     def _game_state_context(self) -> str:
         game_state_file = self._path("GAME_STATE", "game_state.json")
